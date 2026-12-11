@@ -1,4 +1,4 @@
-"""Read-only BLE bootloader/application discrimination; TBR-LORA-01."""
+"""Read-only BLE bootloader/application discrimination; draft decision id, never filed."""
 import asyncio
 import json
 from bleak import BleakScanner

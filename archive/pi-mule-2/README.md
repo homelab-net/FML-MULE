@@ -36,3 +36,18 @@ Kept only in the owner's encrypted offline backup (restic snapshots `ed9bcbc3`,
 
 Coordinates in the CoT test senders are public city-centre points, not a site.
 `tools/validate-identifiers.py` passes against this tree.
+
+## Contents
+
+- `campaign/` - TAK server probe scripts from the October 2026 bench campaign
+- `cocon-integration/` - COCON integration notes and field-test documents
+- `fml-gw/` - LoRa gateway, EUD bridge and bench control scripts
+- `mule-prototype/` - prototype deployment, recovery and radio session scripts
+- `peer/` - TAK peer, partition and multicast test harnesses
+- Top-level `cocon-mule-*.py` and `ts-setup-b.sh` - COCON field test drivers and
+  the bench Tailscale setup script
+
+## Edited in place
+
+`mule-prototype/probe-rak-bootloader.py` cited a decision id that was never
+filed; the docstring now says so instead of citing it.
