@@ -1,0 +1,1 @@
+{"pi1": {"ip": "192.168.8.230", "interface": "eth0"}, "pi2": {"ip": "192.168.8.139", "interface": "eth0"}, "bench": {"ip": "192.168.8.170", "interface": "wlp2s0"}}

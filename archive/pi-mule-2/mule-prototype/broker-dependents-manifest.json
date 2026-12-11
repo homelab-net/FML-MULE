@@ -1,0 +1,13 @@
+{
+  "created_dropins": [
+    "/home/mule_admin/.config/systemd/user/rabbitmq.service.d/91-broker-dependents.conf",
+    "/home/mule_admin/.config/systemd/user/opentakserver.service.d/91-broker-dependents.conf",
+    "/home/mule_admin/.config/systemd/user/eud-handler.service.d/91-broker-dependents.conf",
+    "/home/mule_admin/.config/systemd/user/cot-parser.service.d/91-broker-dependents.conf",
+    "/home/mule_admin/.config/systemd/user/postgresql.service.d/92-target-membership.conf",
+    "/home/mule_admin/.config/systemd/user/rabbitmq.service.d/92-target-membership.conf",
+    "/home/mule_admin/.config/systemd/user/martin.service.d/92-target-membership.conf",
+    "/home/mule_admin/.config/systemd/user/opentakserver.target.d/91-tile-member.conf"
+  ],
+  "trade": "TBR-HA-01"
+}
