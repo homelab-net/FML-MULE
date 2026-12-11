@@ -1,0 +1,18 @@
+{
+  "trade": "TBR-HA-01",
+  "files_created": [
+    "/home/mule_admin/.config/systemd/user/opentakserver.service.d/90-prototype-recovery.conf",
+    "/home/mule_admin/.config/containers/systemd/opentakserver.container.d/90-prototype-recovery.conf",
+    "/home/mule_admin/.config/systemd/user/eud-handler.service.d/90-prototype-recovery.conf",
+    "/home/mule_admin/.config/containers/systemd/eud-handler.container.d/90-prototype-recovery.conf",
+    "/home/mule_admin/.config/systemd/user/cot-parser.service.d/90-prototype-recovery.conf",
+    "/home/mule_admin/.config/systemd/user/postgresql.service.d/90-prototype-recovery.conf",
+    "/home/mule_admin/.config/containers/systemd/postgresql.container.d/90-prototype-recovery.conf",
+    "/home/mule_admin/.config/systemd/user/rabbitmq.service.d/90-prototype-recovery.conf",
+    "/home/mule_admin/.config/containers/systemd/rabbitmq.container.d/90-prototype-recovery.conf",
+    "/home/mule_admin/.config/systemd/user/martin.service.d/90-prototype-recovery.conf"
+  ],
+  "scope": "prototype only",
+  "trial_restart_delay_s": 10,
+  "trial_total_start_limit": 5
+}

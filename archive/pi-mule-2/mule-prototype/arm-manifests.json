@@ -1,0 +1,14 @@
+{
+  "postgres": {
+    "reference": "docker.io/library/postgres@sha256:1a43e6bb8872ccce507f8467e549a6166e8ff132ad26b49879f5ec86ee612868",
+    "amd64_siblings": [
+      "sha256:a85daf0dbd5e79586e850e3fe4b21b796799828ad015ce2166aeb98cc24da61c"
+    ]
+  },
+  "rabbitmq": {
+    "reference": "docker.io/library/rabbitmq@sha256:47c388129d4fc820f399d60d4e358c03a91617a657be024be7321be3387de819",
+    "amd64_siblings": [
+      "sha256:d5c647e05eebc9d42ddcd242375a55eaf5e88d2403bbdeb79a96744c532a29ba"
+    ]
+  }
+}
