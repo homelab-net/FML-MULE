@@ -1,0 +1,18 @@
+{
+  "source_revision": "4f90f27f3f455d029d889372bc80063a717cdff6",
+  "ots_image": "sha256:8a5e37ec0ed0fbf67c134f15c296f80b79679010ec98a53b8c88ab978d1aa4b7",
+  "images": {
+    "postgresql": "docker.io/library/postgres@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54",
+    "rabbitmq": "docker.io/library/rabbitmq@sha256:e582c0bc7766f3342496d8485efb5a1df782b5ce3886ad017e2eaae442311f69",
+    "martin": "ghcr.io/maplibre/martin@sha256:59902019bf9038926ff0c71174237d6852e64c457830a6349abe7090be8818ca"
+  },
+  "article": "Pi 4 LAN service trial",
+  "deviations": [
+    "Ethernet readiness replaces unresolved production mesh gate",
+    "Prototype state and environment files use the login account home",
+    "microSD hosts prototype database state; ADR-050 excludes it as the production baseline",
+    "PostgreSQL 16.15 and RabbitMQ 3.13.7-management use separately resolved ARM-capable candidate digests; production pins are unchanged",
+    "No RF settings, mesh, EUD AP, authentication ingress or automatic recovery are claimed",
+    "Synthetic map tile only; operator readout is the existing bench increment"
+  ]
+}
