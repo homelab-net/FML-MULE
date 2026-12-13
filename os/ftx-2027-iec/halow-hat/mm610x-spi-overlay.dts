@@ -1,0 +1,65 @@
+// Morse Micro MM610x on the Raspberry Pi SPI0 bus: the pinout of Morse's EKH01
+// evaluation HAT, which the Heltec HT-HC01P HAT uses ("this is the same pinout
+// used for the Raspberry Pi hat used in our EKH01 evaluation kit", Morse staff,
+// community.morsemicro.com topic 1081).
+//
+// Copied from Morse Micro's OpenWrt tree, file
+// target/linux/bcm27xx/patches-5.15/991-0003-dt-overlays-morse-add-spi-overlay-fragment.patch
+// (github.com/MorseMicro/openwrt), unchanged apart from these comments.
+// FTX 2027 experimental track, docs/experiments/ftx-2027-iec/.
+//
+// GPIO3 is also I2C1 SCL and GPIO7 is SPI0 CE1: an I2C RTC module on the
+// standard pins cannot share the header with this HAT.
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835", "brcm,bcm2836", "brcm,bcm2708", "brcm,bcm2709", "brcm,bcm2711";
+
+	fragment@0 {
+		target = <&spi0>;
+		frag0: __overlay__ {
+			pinctrl-0 = <&spi0_pins &spi0_cs_pins>;
+			cs-gpios = <&gpio 8 1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			mm6108: mm6108@0 {
+				compatible = "morse,mm610x-spi";
+				reg = <0>;	/* CE0 */
+				reset-gpios = <&gpio 5 0>;
+				power-gpios = <&gpio 3 0>,
+				              <&gpio 7 0>;
+				spi-irq-gpios = <&gpio 25 0>;
+				spi-max-frequency = <50000000>;
+				status = "okay";
+			};
+
+			spidev0: spidev@0 {
+				reg = <0>;	/* CE0 */
+				status = "disabled";
+			};
+
+			spidev1: spidev@1 {
+				reg = <1>;	/* CE1 */
+				status = "disabled";
+			};
+		};
+	};
+
+	fragment@1 {
+		target = <&gpio>;
+		__overlay__ {
+			spi0_cs_pins: spi0_cs_pins {
+				brcm,pins = <8>;
+				brcm,function = <1>; /* BCM2835_FSEL_GPIO_OUT */
+				brcm,pull = <2>; 	 /* SET SPI PINS AS PULL HIGH */
+			};
+			spi0_pins: spi0_pins {
+				brcm,pull = <2 2 2>; /* SET SPI PINS AS PULL HIGH */
+			};
+
+		};
+	};
+};

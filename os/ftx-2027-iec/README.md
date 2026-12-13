@@ -19,6 +19,7 @@ change any production decision. Every place it departs from one is listed in
 | `ots_bootstrap.py` | Replaces OpenTAKServer's published default administrator password, once. |
 | `templates/` | The configuration files the renderer fills: network, access point, DNS and DHCP, nginx, Martin, and the systemd units in `templates/units/`. |
 | `examples/` | An example deployment and two example nodes in `examples/nodes/`, with fake values only. |
+| `halow-hat/` | Optional: Wi-Fi HaLow on the node itself with a Heltec HT-HC01P HAT, by a Morse-patched kernel bundle and a bench test. Not used by `install.sh`. |
 
 ## Three kinds of data, kept apart
 
@@ -34,6 +35,7 @@ change any production decision. Every place it departs from one is listed in
 
 ## Tests
 
-`test/unit/test_ftx_render.py`, `test_ftx_status.py`, `test_ftx_mbtiles.py` and
+`test/unit/test_ftx_render.py`, `test_ftx_status.py`, `test_ftx_mbtiles.py`,
+`test_ftx_halow_hat.py` and
 the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`. The end
 to end laboratory run is `test/ftx-2027-iec/`.

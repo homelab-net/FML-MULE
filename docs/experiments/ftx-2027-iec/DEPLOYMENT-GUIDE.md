@@ -17,7 +17,7 @@ folder outside the checkout and edit the copies there.
 | Raspberry Pi 4 or 5, 4 GB minimum | 1 | The authority needs 8 GB to be comfortable: the lab used about 1.3 GB of memory with everything running. |
 | microSD or SSD, 32 GB or more | 1 | Maps take 150 to 400 MB per 20 km square at zooms 10 to 17. |
 | Official 5 V 3 A (Pi 4) or 5 V 5 A (Pi 5) supply | 1 | Commercial power for this exercise. |
-| HaLowLink 2, US version | 1 | Its own 5 V 2 A USB-C supply; do not power it from the Pi. Heltec HT-HC01P HaLow HATs on two spare Pi 4s may replace them if owner test O-15 passes (`VERIFICATION-AND-BACKLOG.md` section 5). |
+| HaLowLink 2, US version | 1 | Its own 5 V 2 A USB-C supply; do not power it from the Pi. Heltec HT-HC01P HaLow HATs on the nodes may replace them if owner test O-15 passes (`os/ftx-2027-iec/halow-hat/README.md`). |
 | Short Ethernet patch cable | 1 | Pi Ethernet port to the HaLowLink 2's LAN port. |
 | Meshtastic radio with USB | 1, authority only | For the gateway. Same firmware as every other radio. |
 | A laptop | 1 for the team | For flashing, building maps and the OpenTAKServer web page. |
