@@ -14,7 +14,7 @@ source-confirmed. No Raspberry Pi, HaLow unit, radio or phone has run it yet.
 | End to end smoke, `test/ftx-2027-iec/lab_smoke.py` | Same machine, node isolated on its own bridge | 22 of 22; record in `lab-smoke-2026-12-13.json` |
 | Gateway end to end against OpenTAKServer with two simulated `meshtasticd` 2.7.26 radios | Separate verification agent | Phone-style PLI to TAK: pass. TAK chat and PLI to LoRa: pass. Radio position report to TAK marker: pass |
 | Adversarial checks: unauthenticated CoT port, port access matrix, tile edge cases, path traversal | Separate verification agent | Found two defects (below, fixed); the rest sound |
-| Full `tools/lint.sh` | Same machine | Every step passes except gitleaks (two false positives, section 3) |
+| Full `tools/lint.sh` | Same machine | Every step passes after the gitleaks allowlist change approved on 2026-12-13 (section 3) |
 
 The 22 smoke checks: default admin password replaced and refused; admin login;
 users created; wrong-password enrollment refused (401); two enrollments
@@ -61,6 +61,7 @@ tags.
 | Medium | A gateway unit test failed with the radio libraries installed | Test fake updated |
 | Low | Martin's internal pages public | Denied at nginx |
 | Low | 30 s STP delay on every HaLow re-association | Forward delay 4 s |
+| Medium | The secret scan flagged a template placeholder (`hostapd.conf`) and the PEM armour text in the lab smoke test; neither holds a credential | Two narrow `.gitleaks.toml` allowlist entries, approved by the Program Owner on 2026-12-13. A literal passphrase or a certificate anywhere else still fails the scan (checked) |
 
 ### Open
 
@@ -72,7 +73,6 @@ tags.
 | Medium | Default `administrator`/`password` is live for the seconds between first start and bootstrap | A person on the Wi-Fi at first boot could sign in | Do not join phones until bootstrap finishes (guide); B-6 makes 443 wait for it |
 | Medium | Revoking a user does not revoke an issued client certificate | A removed participant's phone may still connect | Test OpenTAKServer's certificate revocation; else rotate the CA between exercises |
 | Medium | Phones on a Wi-Fi with no internet may route names over cellular | `ots.<domain>` fails to resolve | Procedure (mobile data off); handset test O-7 |
-| Medium | `tools/lint.sh` gitleaks step fails on two false positives from commit ab33564: the template line `wpa_passphrase=${wifi_psk}` in `os/ftx-2027-iec/templates/hostapd.conf`, and the PEM armour line that `test/ftx-2027-iec/lab_smoke.py` wraps around a lab-issued certificate | The full lint exits 1 on this branch; neither file holds a credential | Program Owner decides whether to allowlist both in `.gitleaks.toml` (the change was prepared and not made, because it alters a security control) |
 | Low | Martin's TileJSON advertises 127.0.0.1 | Only a client that reads TileJSON is affected; ATAK and iTAK use the z/x/y template | Set Martin's public URL (B-8) |
 | Low | `/oauth/token` on 8446 returns 500 | Cosmetic; enrollment uses `/Marti/api/tls` | None |
 
@@ -113,6 +113,38 @@ tags.
 | Insulated enclosures | HaLowLink 2 and Pis are rated to 0 °C at best |
 | A powered USB hub or short USB cable for the gateway radio | Stable serial connection |
 
+### HaLow HATs already owned: not the January link
+
+The Program Owner already holds two Heltec HT-HC01P Raspberry Pi HATs with
+HC01P V2 HaLow cards (902-928 MHz, 27 dBm) and U.FL-to-SMA whip antennas.
+Checked on 2026-12-13 from public sources by a research agent; nothing was run:
+
+| Question | Finding | Source |
+| --- | --- | --- |
+| Radio | Morse Micro MM6108 on the Pi's SPI bus; the mini PCIe edge connector carries SPI, not PCIe | Heltec wiki (HC01P); Heltec's Pi 4 image is named `rpi4-HT-HC01P-V2-SPI`; Morse staff on the Morse community forum |
+| Software Heltec ships | An OpenWrt 23.05 image (Morse 2.8.5) for Raspberry Pi 1 to 4. No Raspberry Pi OS image, no packaged driver, no Pi 5 build | Heltec download site and quick start |
+| Driver on Raspberry Pi OS | Out-of-tree `morse_driver`; Morse staff say kernel patching "was required as of our 1.15.3 release". The community build guide targets Bookworm; no published guide or success report for trixie was found, and one trixie build failed to compile | Morse community build thread, pages 1 and 2 (to 2026-08-14) |
+| Modes | Heltec's image offers AP, STA, mesh gate and mesh point. A layer 2 bridge (AP and STA in WDS mode) is how Morse's OpenWrt does it; Heltec does not document it | Heltec quick start; Morse forum |
+| FCC | Grant 2A2GJ-HT-HC01 ("WiFi HaLow Module", 903.5-926.5 MHz, single modular approval, antenna up to 2.5 dBi). Whether it covers the HC01P V2 card is **not confirmed**; the supplied whip's gain is not published | fccid.io record; model-difference letter not readable from here |
+| Temperature and power | Related Heltec datasheets give -40 to 85 °C; about 400 mA at 5 V for the amplifier at 27 dBm on the HC01 V2. The HAT draws from the Pi; its supply rail is not documented | Heltec HC01 V2 datasheet |
+| Reported problems | SPI start-up failures on a Pi 4 with this card ("CMD63"), driver crashes under load on OpenWrt | Morse community forum |
+
+Two ways to use them, neither planned for January:
+
+- **As HaLowLink-style bridges:** flash Heltec's OpenWrt image onto two
+  *additional* Pi 4s and wire each to a MULE node's Ethernet, as the HaLowLink 2
+  units are. WDS bridging on that image is untested, and the FCC coverage above
+  is open.
+- **Natively on the MULE Pis (trixie):** a custom kernel with Morse's patches,
+  a hand-made SPI overlay (more again for a Pi 5) and S1G builds of hostapd and
+  wpa_supplicant, which this program would then own. No published trixie
+  success exists to follow.
+
+The HaLowLink 2 stays the January plan because it bridges two nodes in its stock
+firmware. The HATs are backlog item B-13. Whether the native path is feasible at
+all has not been qualified by a separate agent (`AGENTS.md` Done rule 7), so it
+is recorded as unproven, not as blocked.
+
 ## 6. Owner-executed verification
 
 Each produces a dated evidence note under `docs/evidence/` before any claim is
@@ -149,6 +181,7 @@ upgraded to `HARDWARE-VERIFIED`.
 | B-10 | Third node on 802.11s; owner tests O-11 and O-12 | P3 | 1 to 2 sessions |
 | B-11 | MeshCore evaluation | P4 | Not started |
 | B-12 | After the exercise: decide which parts graduate through ADRs (gateway promotion, HaLow approach, enrollment) | Program Owner | |
+| B-13 | Heltec HT-HC01P HATs: confirm FCC coverage of the HC01P V2 card, then bring one pair up on two spare Pi 4s with Heltec's OpenWrt image, try a WDS bridge, and measure current at 27 dBm | P3 | 1 to 2 sessions |
 
 Estimated remaining engineering effort before the exercise: about 6 to 9
 working sessions, most of it hardware testing and the fixes it produces. The
