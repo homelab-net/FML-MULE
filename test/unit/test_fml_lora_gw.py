@@ -236,7 +236,13 @@ def test_radio_listener_survives_garbage_collection(
 
     from pubsub import pub
 
-    channel = NS(index=3, role=2, settings=NS(name="MULE-TEST"))
+    channel = NS(
+        index=3,
+        role=2,
+        settings=NS(
+            name="MULE-TEST", psk=bytes(32), module_settings=NS(position_precision=32)
+        ),
+    )
     node = NS(channels=[channel], localConfig=NS(lora=NS(hop_limit=0)))
 
     class FakeIface:
@@ -257,7 +263,16 @@ def test_radio_listener_survives_garbage_collection(
     got: list = []
     inbox = NS(put_nowait=got.append)
     loop = NS(call_soon_threadsafe=lambda fn, item: fn(item))
-    args = NS(uid=GW_UID, room=[ROOM], lora_format="text", pli_interval=60.0, dev="x")
+    args = NS(
+        uid=GW_UID,
+        room=[ROOM],
+        lora_format="text",
+        pli_interval=60.0,
+        dev="x",
+        channel="MULE-TEST",
+        allow_primary=False,
+        relay_node_positions=False,
+    )
     g = gw.Gateway(args)
     g.radio_up(loop, inbox)
     gc.collect()
@@ -648,7 +663,7 @@ def test_a_radio_fix_becomes_a_marker_not_a_contact() -> None:
     contact = ev.find("detail/contact")
     assert contact is not None and contact.get("endpoint") is None
     assert ev.find("detail/takv") is None
-    assert "Radio GPS" in (ev.findtext("detail/remarks") or "")
+    assert "radio GPS" in (ev.findtext("detail/remarks") or "")
 
 
 def test_radio_markers_coming_back_from_the_server_are_echoes() -> None:
@@ -673,14 +688,12 @@ def _pli(lat: float, lon: float) -> bytes:
     return _f(5, body)
 
 
-def test_a_tak_tracker_pli_is_read_as_a_radio_fix() -> None:
-    # firmware 2.7.26 TAK_TRACKER: callsign and device_callsign are both the
-    # owner long name (PositionModule.cpp).
-    m = _rx(_contact(b"Tracker 7", b"Tracker 7") + _pli(38.85, -104.95))
-    assert m is not None and (m.kind, m.source) == ("pli", "tracker")
-    out = only(tr().from_lora(m, now=0))
-    assert isinstance(out, gw.TakOut) and out.via == ""
-    assert ET.fromstring(out.xml).get("uid") == "MESHTASTIC-22509C08"  # noqa: S314
+def test_a_pli_whose_callsign_equals_its_uid_is_still_a_tak_client() -> None:
+    # No tracker guess: on firmware 2.7.26 a TAK_TRACKER's TAKPacket fails to
+    # encode (PB_VALIDATE_UTF8, FTX verification record), and the heuristic
+    # misfired on TAK clients whose callsign equals their uid.
+    m = _rx(_contact(b"Tracker7", b"Tracker7") + _pli(38.85, -104.95))
+    assert m is not None and (m.kind, m.source) == ("pli", "tak")
 
 
 def test_a_tak_client_pli_keeps_its_own_identity() -> None:
@@ -688,3 +701,13 @@ def test_a_tak_client_pli_keeps_its_own_identity() -> None:
     assert m is not None and (m.kind, m.source) == ("pli", "tak")
     out = only(tr().from_lora(m, now=0))
     assert ET.fromstring(out.xml).get("uid") == "ANDROID-0123456789ab"  # noqa: S314
+
+
+def test_a_manual_position_is_not_labelled_gps() -> None:
+    p = position_packet(388500000, -1049500000)
+    p["decoded"]["position"]["locationSource"] = "LOC_MANUAL"
+    m = gw.decode(p, 0, "!00000001", node_positions=True)
+    out = only(tr().from_lora(m, now=0))
+    ev = ET.fromstring(out.xml)  # noqa: S314 (built by the module under test)
+    assert ev.find("detail/precisionlocation").get("geopointsrc") == "USER"
+    assert "fixed" in (ev.findtext("detail/remarks") or "")

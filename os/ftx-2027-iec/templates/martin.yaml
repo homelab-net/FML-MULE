@@ -1,3 +1,4 @@
+---
 # FTX 2027 experimental node ${node_name}: Martin tile server configuration.
 # Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
 #
@@ -10,4 +11,4 @@ web_ui: disable
 worker_processes: 2
 mbtiles:
   sources:
-${martin_sources}
+    ${martin_sources}

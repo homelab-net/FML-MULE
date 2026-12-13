@@ -1,0 +1,170 @@
+# FTX 2027 verification and backlog
+
+**Status at 2026-12-13:** the software is built, installs, and passes every
+check that one cloud machine can run. Everything is `SIMULATED` or
+source-confirmed. No Raspberry Pi, HaLow unit, radio or phone has run it yet.
+
+## 1. Tests completed
+
+| Test | Where | Result |
+| --- | --- | --- |
+| Renderer, map tool, status page unit tests (`test/unit/test_ftx_render.py`, `test_ftx_mbtiles.py`, `test_ftx_status.py`) | Repository `.venv` | Pass (renderer 23; four files together 97 passed, 6 skipped where the radio libraries are absent) |
+| LoRa gateway unit tests with the radio libraries installed (`test/unit/test_fml_lora_gw.py`) | Separate venv with `tools/requirements-lora.txt` | 60 passed |
+| `install.sh --lab` on Ubuntu 24.04 x86_64 | Cloud machine | Exit 0; idempotent across seven runs |
+| End to end smoke, `test/ftx-2027-iec/lab_smoke.py` | Same machine, node isolated on its own bridge | 22 of 22; record in `lab-smoke-2026-12-13.json` |
+| Gateway end to end against OpenTAKServer with two simulated `meshtasticd` 2.7.26 radios | Separate verification agent | Phone-style PLI to TAK: pass. TAK chat and PLI to LoRa: pass. Radio position report to TAK marker: pass |
+| Adversarial checks: unauthenticated CoT port, port access matrix, tile edge cases, path traversal | Separate verification agent | Found two defects (below, fixed); the rest sound |
+| Full `tools/lint.sh` | Same machine | Every step passes except gitleaks (two false positives, section 3) |
+
+The 22 smoke checks: default admin password replaced and refused; admin login;
+users created; wrong-password enrollment refused (401); two enrollments
+succeed; CoT without a client certificate refused; plain port 8088 closed; the
+installed gateway certificate accepted; position relayed between two enrolled
+clients; All Chat relayed with the sender's name; the duplicate-callsign defect
+reproduces; tiles byte-identical to the store for both maps; offline map files
+download; map source XML points at the node; portal served.
+
+Memory with every service running (x86, an upper bound for arm64): about
+1.3 GB resident.
+
+## 2. Upstream claims checked independently
+
+A second agent re-read each claim the design rests on, in source at the stated
+tags.
+
+| Claim | Verdict |
+| --- | --- |
+| Meshtastic ATAK plugin 1.1.42 cannot bind Android app 2.7.14 or later | Confirmed in source |
+| Android 2.8.5 and Apple 2.7.30 run a local mutual-TLS TAK server on 127.0.0.1:8089 | Confirmed in source; not run on a phone |
+| 2.7.x uses V1 on port 72 (PLI and GeoChat only); 2.8.x uses V2 on port 78; 2.7.26 is the latest stable | Confirmed |
+| A TAK_TRACKER radio on 2.7.26 sends a usable PLI | **Refuted (simulated):** encoding fails and an empty packet goes out; TAK-role compression fails the same way. CLIENT-role uncompressed packets work |
+| Default-channel position clamp; Apple TAK server needs a private primary channel | Confirmed, plus: default position precision 13 gives about 3 km error |
+| OpenTAKServer 1.8.4 duplicate callsign drop, default admin password, `issue-certificate` crash | Confirmed and reproduced |
+| Martin 2.1.0 configuration keys | Confirmed by running it |
+| HaLowLink 2 two-unit bridge, 802.11s beta, 0 to 40 °C | Documented by the vendor; **FCC coverage of the HaLow radio unsettled** |
+| USGS tiles public domain; Esri and OpenStreetMap tiles not usable offline | Confirmed from the published terms |
+
+## 3. Defects
+
+### Found by verification and fixed in this branch
+
+| Severity | Defect | Fix |
+| --- | --- | --- |
+| Critical | The gateway's certificate name had hyphens and no matching OpenTAKServer user, so the gateway could not connect | Certificate and user `gw_<node>`; bootstrap creates the user; smoke check added |
+| High | Plain CoT port 8088 accepted unauthenticated positions from anyone on the Wi-Fi | That process is no longer installed; TCP streaming turned off; smoke check that 8088 is closed |
+| High | No time source on a Pi without a clock | chrony: authority as local source, access nodes follow it; administrator sets the time |
+| High | Radio settings that break the TAK path (TAK roles on 2.7.26, precision 13) | Guide prescribes CLIENT role and precision 32; gateway warns below 32; the TAK_TRACKER guess removed; position source labelled from the radio's own report |
+| Medium | Admin password shared to access nodes | Split: `secrets.env` (Wi-Fi only, shared) and `ots-admin.env` (authority only) |
+| Medium | RabbitMQ reachable from the Wi-Fi | Bound to loopback; confirmed 127.0.0.1 in the lab |
+| Medium | Each node advertised only itself as DNS | Every lease names the node and the authority |
+| Medium | Map source zoom and format could disagree with the store | Installer refuses a mismatch |
+| Medium | A gateway unit test failed with the radio libraries installed | Test fake updated |
+| Low | Martin's internal pages public | Denied at nginx |
+| Low | 30 s STP delay on every HaLow re-association | Forward delay 4 s |
+
+### Open
+
+| Severity | Defect or limit | Effect | Next step |
+| --- | --- | --- | --- |
+| High | Automatic startup never run under systemd | Boot order (bridge before dnsmasq, bootstrap timing) unproven | Boot a Debian 13 systemd container and run the installer without `--lab` (B-2) |
+| High | 2.7.26 role behaviour known only from the simulated daemon | If wrong, the radio settings in the guide are wrong | Owner test O-3 on one real radio |
+| Medium | OpenTAKServer drops a second device reusing a callsign, silently | That person never appears | Unique callsigns, enforced by procedure; consider an upstream report |
+| Medium | Default `administrator`/`password` is live for the seconds between first start and bootstrap | A person on the Wi-Fi at first boot could sign in | Do not join phones until bootstrap finishes (guide); B-6 makes 443 wait for it |
+| Medium | Revoking a user does not revoke an issued client certificate | A removed participant's phone may still connect | Test OpenTAKServer's certificate revocation; else rotate the CA between exercises |
+| Medium | Phones on a Wi-Fi with no internet may route names over cellular | `ots.<domain>` fails to resolve | Procedure (mobile data off); handset test O-7 |
+| Medium | `tools/lint.sh` gitleaks step fails on two false positives from commit ab33564: the template line `wpa_passphrase=${wifi_psk}` in `os/ftx-2027-iec/templates/hostapd.conf`, and the PEM armour line that `test/ftx-2027-iec/lab_smoke.py` wraps around a lab-issued certificate | The full lint exits 1 on this branch; neither file holds a credential | Program Owner decides whether to allowlist both in `.gitleaks.toml` (the change was prepared and not made, because it alters a security control) |
+| Low | Martin's TileJSON advertises 127.0.0.1 | Only a client that reads TileJSON is affected; ATAK and iTAK use the z/x/y template | Set Martin's public URL (B-8) |
+| Low | `/oauth/token` on 8446 returns 500 | Cosmetic; enrollment uses `/Marti/api/tls` | None |
+
+## 4. Upstream compatibility limits
+
+- Positions and GeoChat only over LoRa (2.7.x `TAKPacket` V1). Markers, routes,
+  files and receipts do not cross LoRa.
+- One firmware line for every radio. 2.8.x (alpha) cannot exchange compressed
+  TAK traffic with 2.7.x.
+- TAK and TAK_TRACKER device roles unusable on 2.7.23 to 2.7.26.
+- iTAK: no radio support; MBTiles import undocumented.
+- The Meshtastic ATAK plugin does not work with current Android apps; the
+  apps' built-in TAK servers replace it.
+- OpenTAKServer: unique callsigns; user names without hyphens; serves no tiles.
+- HaLowLink 2: 802.11s is beta; 0 to 40 °C; FCC coverage of the HaLow module to
+  be checked on the label.
+
+## 5. Hardware procurement
+
+### Mandatory for the exercise
+
+| Item | Quantity | Approximate cost (2026-12-13) |
+| --- | --- | --- |
+| HaLowLink 2, US version (GL.iNet US store) | 2 | $129.90 each |
+| 5 V 2 A USB-C supply for each HaLowLink 2 | 2 | Often included; check |
+| Short Ethernet patch cables | 2 | |
+| Raspberry Pi 4 or 5 with official supply; 8 GB for the authority | 2 | Already owned, or the N150 for testing |
+| microSD or SSD, 32 GB or more | 2 | |
+| Meshtastic radio with USB for the gateway | 1 | If not already owned |
+| Meshtastic radios for participants or trackers, GPS-equipped as wanted | As many as fielded | Owned devices first |
+
+### Recommended
+
+| Item | Why |
+| --- | --- |
+| A third HaLowLink 2 | Spare, and the third-node mesh test |
+| DS3231 RTC module for the authority | Keeps time across power cuts |
+| Insulated enclosures | HaLowLink 2 and Pis are rated to 0 °C at best |
+| A powered USB hub or short USB cable for the gateway radio | Stable serial connection |
+
+## 6. Owner-executed verification
+
+Each produces a dated evidence note under `docs/evidence/` before any claim is
+upgraded to `HARDWARE-VERIFIED`.
+
+| ID | Test | Pass condition |
+| --- | --- | --- |
+| O-1 | Install the authority on a Pi (or the N150) from a fresh image; reboot | Status page all green after boot with no internet |
+| O-2 | Two HaLowLink 2 units in Virtual Wire mode between the nodes | Ping across; a phone on node B enrolls with the authority on node A |
+| O-3 | One radio on 2.7.26: TAK_TRACKER role, then CLIENT role, watched by a second radio and the gateway | Confirms or refutes the empty-packet finding |
+| O-4 | ATAK phone: enroll, position, All Chat, map file import | Works with no internet |
+| O-5 | iPhone with iTAK: enroll, position, All Chat, map source and offline download | Works with no internet |
+| O-6 | iTAK opens an `.mbtiles` file directly | Recorded either way |
+| O-7 | Android and iOS with mobile data on and off on the MULE Wi-Fi | Names resolve; the phone stays on the Wi-Fi |
+| O-8 | Meshtastic app message on the deployment channel to TAK chat, and back | Both directions, sender shown |
+| O-9 | GPS tracker on CLIENT or TRACKER role | `MESHTASTIC-<id>` marker within a few metres of truth |
+| O-10 | Phone's own Meshtastic TAK server with ATAK and iTAK, out of Wi-Fi range | Position and chat over LoRa only |
+| O-11 | Power-cut recovery of one node | Services return; clock still right (with RTC) |
+| O-12 | Cold soak of a node and HaLow unit at exercise temperature | Link and services stay up for the planned period |
+
+## 7. Backlog, in priority order
+
+| ID | Item | Priority | Estimate |
+| --- | --- | --- | --- |
+| B-1 | Owner tests O-1 to O-5 on real hardware, with fixes from what they find | P0 | 2 to 4 sessions |
+| B-2 | systemd boot test in a Debian 13 container; fix any ordering faults | P0 | 1 session |
+| B-3 | Make the simulated-radio run (two `meshtasticd` containers, socat bridge) a lab smoke stage | P1 | 1 session |
+| B-4 | Owner tests O-6 to O-10; update the guide from results | P1 | 2 sessions |
+| B-5 | Install-time check that the radio's firmware, role and precision match the guide | P1 | Half a session |
+| B-6 | Hold OpenTAKServer's web port closed until bootstrap finishes | P2 | Half a session |
+| B-7 | Map files delivered in an enrollment data package so ATAK installs them automatically | P2 | 1 session, needs O-4 |
+| B-8 | Martin public URL in TileJSON | P3 | Small |
+| B-9 | Certificate revocation test and procedure | P3 | 1 session |
+| B-10 | Third node on 802.11s; owner tests O-11 and O-12 | P3 | 1 to 2 sessions |
+| B-11 | MeshCore evaluation | P4 | Not started |
+| B-12 | After the exercise: decide which parts graduate through ADRs (gateway promotion, HaLow approach, enrollment) | Program Owner | |
+
+Estimated remaining engineering effort before the exercise: about 6 to 9
+working sessions, most of it hardware testing and the fixes it produces. The
+exercise is about six weeks away, so the owner tests in B-1 should start as soon
+as the HaLowLink 2 units arrive.
+
+## 8. Continuation prompt
+
+For the next session on this track:
+
+> Continue the FML-MULE January 2027 experimental capability on branch
+> `ftx-2027-iec` (never `main`). Read
+> `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md` first, then work
+> the backlog in order, starting with B-2 (systemd boot test in a Debian 13
+> container) and B-3 (simulated-radio lab stage). Keep every claim
+> `SIMULATED` unless an owner evidence note exists. Re-run
+> `test/ftx-2027-iec/lab_smoke.py` and the unit tests after each change, and
+> record results here. Keep real names, locations, callsigns and keys out of the
+> repository.

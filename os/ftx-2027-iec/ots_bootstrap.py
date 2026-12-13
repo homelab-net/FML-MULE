@@ -14,7 +14,13 @@ It is idempotent: if the default password no longer works, it checks that the
 configured one does and exits 0; if neither works it fails, because an
 administrator nobody can log in as is a node nobody can run.
 
-Usage: ots_bootstrap.py --secrets /etc/fml-ftx/secrets.env [--api URL]
+It also creates any ``--create-user`` account that does not exist yet, with a
+random password nobody keeps: the LoRa gateway's, which authenticates by its
+certificate alone, and OpenTAKServer accepts a certificate only for an existing
+user whose name is its common name (eud_handler EudHandler.py handle_auth).
+
+Usage: ots_bootstrap.py --secrets /etc/fml-ftx/ots-admin.env
+                        [--create-user NAME ...] [--api URL]
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ from __future__ import annotations
 import argparse
 import http.cookiejar
 import json
+import secrets
 import sys
 import time
 import urllib.error
@@ -92,6 +99,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--secrets", required=True, type=Path)
     p.add_argument("--api", default="http://127.0.0.1:8081")
     p.add_argument("--wait", type=float, default=180)
+    p.add_argument("--create-user", action="append", default=[])
     a = p.parse_args(argv)
     new = read_secret(a.secrets, "OTS_ADMIN_PASSWORD")
     api = Api(a.api)
@@ -113,6 +121,28 @@ def main(argv: list[str]) -> int:
         print("the configured administrator password does not work", file=sys.stderr)
         return 1
     print("administrator password verified")
+    admin = Api(a.api)
+    admin.login(DEFAULT_USER, new)
+    for name in a.create_user:
+        pw = secrets.token_urlsafe(24)
+        status, body = admin.post(
+            "/api/user/add",
+            {
+                "username": name,
+                "password": pw,
+                "confirm_password": pw,
+                "roles": ["user"],
+            },
+        )
+        if status == 200:
+            print(f"created user {name}")
+        elif "exist" in json.dumps(body).lower():
+            print(f"user {name} already exists")
+        else:
+            print(
+                f"could not create user {name}: HTTP {status} {body}", file=sys.stderr
+            )
+            return 1
     return 0
 
 

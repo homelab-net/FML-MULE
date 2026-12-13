@@ -10,7 +10,9 @@
 Description=OpenTAKServer API (FTX experimental)
 Wants=network-online.target rabbitmq-server.service postgresql.service
 After=network-online.target rabbitmq-server.service postgresql.service
-Requires=eud_handler.service eud_handler_ssl.service cot_parser.service
+# The plain-TCP eud_handler (8088) is not installed: it accepted CoT from any
+# client on the Wi-Fi with no certificate (FTX verification, 2026-12-13).
+Requires=eud_handler_ssl.service cot_parser.service
 
 [Service]
 User=ots

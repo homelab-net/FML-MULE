@@ -7,9 +7,10 @@
 #
 #   --deployment  the deployment file every node shares (examples/deployment.yml)
 #   --node        this node's file (examples/nodes/mule-a.yml)
-#   --secrets     an existing secrets.env to reuse. An access node needs the
-#                 authority's, so every node broadcasts the same Wi-Fi
-#                 passphrase. The authority generates one when this is omitted.
+#   --secrets     an existing secrets.env to reuse. It holds only the Wi-Fi
+#                 passphrase. An access node needs the authority's, so every
+#                 node broadcasts the same one. The authority generates one
+#                 when this is omitted.
 #   --maps        a directory of <map-id>.mbtiles files to install
 #   --lab         install and configure the services but leave the host's
 #                 network alone: no bridge, no access point, no DHCP, nothing
@@ -92,9 +93,10 @@ ROLE=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["rol
 LORA=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1])).get("lora_device") or "")' "$NODE")
 
 # --- secrets -----------------------------------------------------------------
-# Generated on the node, mode 0600, never in the repository. Only the Wi-Fi
-# passphrase is shared between nodes; the OpenTAKServer secrets never leave the
-# authority.
+# Generated on the node, mode 0600, never in the repository. secrets.env holds
+# only the Wi-Fi passphrase and is the one file copied to access nodes; the
+# administrator password (ots-admin.env) and OpenTAKServer's own secrets
+# (ots.env) never leave the authority.
 say "secrets"
 install -d -m 0755 "$CONF"
 if [ -n "$SECRETS" ]; then
@@ -102,13 +104,26 @@ if [ -n "$SECRETS" ]; then
 elif [ ! -f "$CONF/secrets.env" ]; then
   [ "$ROLE" = authority ] || die "an access node needs --secrets from the authority"
   umask 077
-  {
-    printf 'WIFI_PSK=%s\n' "$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 20)"
-    printf 'OTS_ADMIN_PASSWORD=%s\n' "$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 20)"
-  } >"$CONF/secrets.env"
+  printf 'WIFI_PSK=%s\n' "$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 20)" \
+    >"$CONF/secrets.env"
   umask 022
 fi
 chmod 0600 "$CONF/secrets.env"
+if [ "$ROLE" = authority ]; then
+  if [ ! -f "$CONF/ots-admin.env" ]; then
+    umask 077
+    # An install from before 2026-12-13 kept this line in secrets.env; move it.
+    if grep -q '^OTS_ADMIN_PASSWORD=' "$CONF/secrets.env"; then
+      grep '^OTS_ADMIN_PASSWORD=' "$CONF/secrets.env" >"$CONF/ots-admin.env"
+    else
+      printf 'OTS_ADMIN_PASSWORD=%s\n' "$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 20)" \
+        >"$CONF/ots-admin.env"
+    fi
+    umask 022
+  fi
+  sed -i '/^OTS_ADMIN_PASSWORD=/d' "$CONF/secrets.env"
+  chmod 0600 "$CONF/ots-admin.env"
+fi
 
 # --- maps and Martin ---------------------------------------------------------
 say "Martin $MARTIN_VERSION and maps"
@@ -167,10 +182,20 @@ if [ "$ROLE" = authority ]; then
   fi
   runuser -u postgres -- psql -q -d ots -c "CREATE EXTENSION IF NOT EXISTS postgis;"
 
+  # RabbitMQ is OpenTAKServer's internal bus; nothing on the Wi-Fi may reach it.
+  # rabbitmq-env.conf(5): NODE_IP_ADDRESS binds AMQP and ERL_EPMD_ADDRESS the
+  # port mapper; the Erlang kernel's inet_dist_use_interface binds the
+  # distribution port (25672). All three default to every interface.
+  for kv in NODE_IP_ADDRESS=127.0.0.1 ERL_EPMD_ADDRESS=127.0.0.1 \
+    'SERVER_ADDITIONAL_ERL_ARGS="-kernel inet_dist_use_interface {127,0,0,1}"'; do
+    grep -qx "$kv" /etc/rabbitmq/rabbitmq-env.conf 2>/dev/null ||
+      printf '%s\n' "$kv" >>/etc/rabbitmq/rabbitmq-env.conf
+  done
   if [ "$LAB" -eq 1 ]; then
-    pgrep -x beam.smp >/dev/null || (rabbitmq-server -detached && sleep 8)
+    pgrep -x beam.smp >/dev/null || (runuser -u rabbitmq -- rabbitmq-server -detached && sleep 8)
   else
-    systemctl enable --now rabbitmq-server
+    systemctl enable rabbitmq-server
+    systemctl restart rabbitmq-server
   fi
 
   # The installer's own steps, from site-packages/opentakserver as upstream's
@@ -202,7 +227,9 @@ if [ "$ROLE" = authority ]; then
     # (certificate_authority.py generate_zip reads request.url_root). The
     # files are what the gateway needs, so the exit status is ignored and the
     # files are checked instead. Recorded in VERIFICATION-AND-BACKLOG.md.
-    gwname="gw-$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["name"])' "$NODE")"
+    # Underscores: OpenTAKServer refuses hyphens in the user name the
+    # certificate's common name must match.
+    gwname="gw_$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["name"].replace("-", "_"))' "$NODE")"
     ots_flask ots issue-certificate "$gwname" >/dev/null 2>&1 || true
     for f in "$gwname.pem" "$gwname.nopass.key"; do
       [ -s "$OTS_HOME/ca/certs/$gwname/$f" ] || die "gateway certificate $f was not issued"
@@ -221,10 +248,9 @@ if [ -n "$LORA" ]; then
   "$PREFIX/gw-venv/bin/pip" install -q "pytak==$PYTAK_VERSION"
   install -d -m 0750 -o root -g ftx-gw "$CONF/gw"
   if [ "$ROLE" = authority ]; then
-    name=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["name"])' "$NODE")
-    certdir="$OTS_HOME/ca/certs/gw-$name"
-    install -m 0640 -g ftx-gw "$certdir/gw-$name.pem" "$CONF/gw/gw.pem"
-    install -m 0640 -g ftx-gw "$certdir/gw-$name.nopass.key" "$CONF/gw/gw.key"
+    certdir="$OTS_HOME/ca/certs/$gwname"
+    install -m 0640 -g ftx-gw "$certdir/$gwname.pem" "$CONF/gw/gw.pem"
+    install -m 0640 -g ftx-gw "$certdir/$gwname.nopass.key" "$CONF/gw/gw.key"
     install -m 0644 "$OTS_HOME/ca/ca.pem" "$CONF/gw/ca.pem"
   else
     printf 'install.sh: copy gw.pem, gw.key and ca.pem for this gateway into %s/gw\n' "$CONF" >&2
@@ -245,7 +271,7 @@ git -C "$REPO" rev-parse HEAD >"$PREFIX/repo/COMMIT" 2>/dev/null || echo unknown
 say "render configuration"
 render=$(mktemp -d)
 python3 "$HERE/ftx_render.py" render --deployment "$DEPLOYMENT" --node "$NODE" \
-  --secrets "$CONF/secrets.env" --out "$render" >/dev/null
+  --secrets "$CONF/secrets.env" --out "$render" --maps-dir "$STATE/maps" >/dev/null
 # File by file, with explicit modes. Never copy the render root itself: it is a
 # mktemp directory (mode 0700), and copying it onto / with its metadata made /
 # unreadable to every non-root user in the first laboratory run (2026-12-13).
@@ -255,6 +281,13 @@ python3 "$HERE/ftx_render.py" render --deployment "$DEPLOYMENT" --node "$NODE" \
   install -D -m "$mode" "$render/$f" "/${f#./}"
 done
 rm -rf "$render"
+# Earlier builds of this track installed OpenTAKServer's plain-TCP CoT handler
+# (port 8088, no authentication). Remove it from a node installed by one.
+if [ -f /etc/systemd/system/eud_handler.service ] &&
+  grep -q 'ftx_render.py' /etc/systemd/system/eud_handler.service; then
+  [ "$LAB" -eq 1 ] || systemctl disable --now eud_handler.service || true
+  rm -f /etc/systemd/system/eud_handler.service
+fi
 # The directory is world-readable on purpose: Martin's unprivileged user reads
 # martin.yaml from it. The secret files inside carry their own modes (0600, or
 # 0640 group ots), and the gateway's key sits in gw/, mode 0750 group ftx-gw.
@@ -272,7 +305,7 @@ if [ "$LAB" -eq 1 ]; then
 fi
 
 say "network and services"
-DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony
 # Keep NetworkManager (Raspberry Pi OS default) off the interfaces networkd owns.
 if [ -d /etc/NetworkManager/conf.d ]; then
   cat >/etc/NetworkManager/conf.d/ftx-unmanaged.conf <<EOF
@@ -284,8 +317,8 @@ fi
 systemctl disable --now hostapd.service 2>/dev/null || true
 systemctl enable systemd-networkd
 systemctl daemon-reload
-units="systemd-networkd ftx-hostapd dnsmasq nginx ftx-martin ftx-status.timer"
-[ "$ROLE" = authority ] && units="$units opentakserver cot_parser eud_handler eud_handler_ssl ftx-ots-bootstrap"
+units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.timer"
+[ "$ROLE" = authority ] && units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap"
 [ -n "$LORA" ] && units="$units ftx-lora-gw"
 # Word splitting is intended: systemctl takes a unit list.
 # shellcheck disable=SC2086

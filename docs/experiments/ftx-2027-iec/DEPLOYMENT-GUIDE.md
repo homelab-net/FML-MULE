@@ -1,0 +1,234 @@
+# FTX 2027 deployment guide
+
+**Status:** experimental. Every step below was either run in the x86 lab
+(marked *lab-tested*) or comes from upstream documentation and has not yet been
+done on the real hardware (marked *untested*). Nothing here is
+`HARDWARE-VERIFIED`. The prototype supplements, and does not replace,
+established emergency or life-safety communications.
+
+Keep the deployment's real name, location, Wi-Fi passphrase, participant names,
+callsigns and radio keys out of this repository. Copy the example files to a
+folder outside the checkout and edit the copies there.
+
+## 1. What you need
+
+| Item | Each node | Notes |
+| --- | --- | --- |
+| Raspberry Pi 4 or 5, 4 GB minimum | 1 | The authority needs 8 GB to be comfortable: the lab used about 1.3 GB of memory with everything running. |
+| microSD or SSD, 32 GB or more | 1 | Maps take 150 to 400 MB per 20 km square at zooms 10 to 17. |
+| Official 5 V 3 A (Pi 4) or 5 V 5 A (Pi 5) supply | 1 | Commercial power for this exercise. |
+| HaLowLink 2, US version | 1 | Its own 5 V 2 A USB-C supply; do not power it from the Pi. |
+| Short Ethernet patch cable | 1 | Pi Ethernet port to the HaLowLink 2's LAN port. |
+| Meshtastic radio with USB | 1, authority only | For the gateway. Same firmware as every other radio. |
+| A laptop | 1 for the team | For flashing, building maps and the OpenTAKServer web page. |
+
+An Intel N150-class mini PC running Debian 13 can stand in for either node for
+pre-exercise testing, without pulling the rack Pis; the installer supports
+Debian 13 on x86_64 for that reason.
+
+## 2. Prepare the deployment files (on the laptop)
+
+1. Copy `os/ftx-2027-iec/examples/deployment.yml` and the two files in
+   `examples/nodes/` to a private folder.
+2. In `deployment.yml` set the `domain` (not `.local`), the `lan.prefix` (a /22
+   or larger that no participant's home network uses), the `wifi.ssid`, the
+   Meshtastic `channel_name` you will give the radios, and the maps. Keep
+   `region: us-915` in the United States.
+3. In each node file set `name`, `role` (one `authority`, the rest `access`),
+   `index` (1 for the authority, then 2, 3 and so on), `address` (the authority
+   uses `lan.authority_address`), the Wi-Fi interface (`wlan0`), the Ethernet
+   port wired to the HaLow unit (`eth0`) and, on the authority only,
+   `lora_device`.
+4. Check the files before going further (*lab-tested*):
+
+   ```sh
+   python3 os/ftx-2027-iec/ftx_render.py check --deployment PRIVATE/deployment.yml \
+     --node PRIVATE/mule-a.yml --maps-dir PRIVATE/maps
+   ```
+
+## 3. Build the offline maps (on the laptop, with internet)
+
+`tools/ftx-mbtiles.py` downloads from USGS The National Map, which is public
+domain. It refuses Esri and OpenStreetMap tile servers by not offering them, and
+refuses any other source unless you state the permission you hold.
+
+```sh
+# Size first. Bounding box is west,south,east,north in decimal degrees.
+# A negative longitude must be written with "=", as shown.
+python3 tools/ftx-mbtiles.py estimate --bbox=-105.30,39.90,-105.10,40.05 --zooms 10-16
+
+python3 tools/ftx-mbtiles.py build maps/usgs-imagery.mbtiles --source usgs-imagery \
+  --bbox=-105.30,39.90,-105.10,40.05 --zooms 10-16 --name "Exercise imagery"
+python3 tools/ftx-mbtiles.py build maps/usgs-topo.mbtiles --source usgs-topo \
+  --bbox=-105.30,39.90,-105.10,40.05 --zooms 10-16 --name "Exercise topo"
+python3 tools/ftx-mbtiles.py validate maps/usgs-imagery.mbtiles
+```
+
+The box above is an arbitrary public example, not an exercise area. A build can
+be stopped and resumed; it waits between requests to be polite to USGS. The file
+name before `.mbtiles` must equal the map's `id` in `deployment.yml`, and the
+installer refuses a file whose format or zoom range disagrees with the
+deployment file.
+
+## 4. Install each node (with internet, before the exercise)
+
+Start from a fresh Raspberry Pi OS Lite (64-bit, trixie) or Debian 13 image with
+SSH enabled. On each node, as root, from a checkout of the `ftx-2027-iec`
+branch:
+
+```sh
+# Authority first. It generates the Wi-Fi passphrase in /etc/fml-ftx/secrets.env.
+sudo os/ftx-2027-iec/install.sh --deployment PRIVATE/deployment.yml \
+  --node PRIVATE/mule-a.yml --maps PRIVATE/maps
+
+# Copy /etc/fml-ftx/secrets.env from the authority to the access node over SSH,
+# keep it mode 0600, then:
+sudo os/ftx-2027-iec/install.sh --deployment PRIVATE/deployment.yml \
+  --node PRIVATE/mule-b.yml --secrets PRIVATE/secrets.env --maps PRIVATE/maps
+```
+
+The installer downloads pinned versions (OpenTAKServer 1.8.4, its UI 1.8.2,
+Martin 2.1.0), checks their SHA-256 sums, writes the configuration, and enables
+every service at boot. Running it again is safe. After the reboot the node needs
+no internet. Installing with `--lab` on a laptop or cloud machine sets up the
+services without touching the network (*lab-tested*, seven runs).
+
+What runs at boot (*untested under systemd boot*): `systemd-networkd` (bridge
+`br0`), `ftx-hostapd`, `dnsmasq`, `nginx`, `chrony`, `ftx-martin`,
+`ftx-status.timer`; on the authority also `opentakserver`, `cot_parser`,
+`eud_handler_ssl`, the one-shot `ftx-ots-bootstrap`, and `ftx-lora-gw` when it
+has a radio.
+
+**The OpenTAKServer administrator password.** The first start creates
+`administrator` / `password`; `ftx-ots-bootstrap` replaces it within seconds of
+the first boot with the random one in `/etc/fml-ftx/ots-admin.env`
+(authority only, mode 0600). Do not join phones to the network until
+`systemctl status ftx-ots-bootstrap` shows it finished.
+
+## 5. Connect the HaLow link (*untested*)
+
+1. Wire each HaLowLink 2's LAN port to its Pi's Ethernet port, and nothing else
+   to either. A second path between the nodes would make a loop; the bridges run
+   STP and would block it, but do not rely on that.
+2. Power each unit from its own supply. Rated 0 to 40 °C: keep them inside
+   something insulated if the exercise is colder.
+3. With two nodes, set one unit as Access Point and the other as Extender in
+   the vendor's "Virtual Wire" mode, following GL.iNet's HaLowLink 2 guide, on a
+   laptop wired to each unit in turn. Leave the units in bridge mode: no DHCP or
+   routing of their own, so the MULE's DHCP and names serve both ends.
+4. For three or more nodes use the 802.11s mesh mode (beta, up to 10 peers and 4
+   hops), or keep the third node on its own until it has been tried.
+5. Check the label on each unit for an FCC ID before transmitting. This could
+   not be confirmed from here.
+6. Test: from the access node, `ping 10.77.0.1` (your authority address) and
+   open `http://status.<domain>/` from a phone on each node's Wi-Fi.
+
+## 6. Set the clock (each exercise day)
+
+A Pi has no clock of its own. The authority is the deployment's time source;
+access nodes follow it. Before phones join, set the authority from a watch or
+phone and check:
+
+```sh
+sudo chronyc manual on
+sudo chronyc settime "2027-01-23 07:00:00"   # local time, now
+chronyc tracking
+```
+
+The status page shows a clock warning while the time is before December 2026.
+An optional DS3231 RTC module keeps time across power cuts.
+
+## 7. Meshtastic radios
+
+These settings follow from upstream facts in `INITIAL-CAPABILITY.md` section 4.
+Set them with the Meshtastic app before the exercise.
+
+- **Firmware 2.7.26 on every radio**, phone radios, trackers and the gateway
+  radio alike. Do not mix in 2.8.x.
+- **Primary channel:** a private name (the `channel_name` in
+  `deployment.yml`) and a new random 32-byte key, shared by QR from the app.
+  The gateway refuses to start on a default channel.
+- **Channel position precision 32** (full). The default 13 puts markers about
+  3 km off.
+- **Device role CLIENT** on phone radios. Do **not** use TAK or TAK_TRACKER on
+  2.7.26: they send empty TAK packets. Confirm this on one real radio first
+  (owner test O-3).
+- **Standalone GPS units:** CLIENT or TRACKER role, GPS on, position broadcast
+  every few minutes. They appear on TAK as `MESHTASTIC-<id>` markers labelled
+  as radio fixes, stale after 15 minutes.
+- **Gateway radio** (USB on the authority): CLIENT role, same channel, no GPS
+  needed.
+
+Phones can also use LoRa without the MULE: Meshtastic for Android 2.8.5 and for
+iOS 2.7.30 each have a built-in TAK server (Settings, TAK Server) that exports a
+data package for ATAK or iTAK on the same phone. That is the fallback when a
+participant is out of Wi-Fi range.
+
+## 8. Enroll participants (*lab-tested with synthetic clients*)
+
+1. On the laptop, join the deployment Wi-Fi and open
+   `https://ots.<domain>/` (accept the self-signed certificate). Sign in as
+   `administrator` with the password from `/etc/fml-ftx/ots-admin.env`.
+2. Add one user per participant. User names may use letters, digits and
+   underscores, not hyphens. Give each a password to read out once.
+3. Each participant joins the Wi-Fi (the passphrase from `secrets.env`), opens
+   `http://enroll.<domain>/` for the instructions and the map files, then in
+   their TAK app adds a server:
+   - **ATAK:** Settings, Network Preferences, TAK Servers, Add. Address
+     `ots.<domain>`, port 8089, SSL, "Use authentication" and "Enroll for client
+     certificate" ticked, the user name and password.
+   - **iTAK:** Settings, Network, Servers, Add Server, Advanced. Host
+     `ots.<domain>`, port 8089, protocol SSL, then the user name and password
+     when asked.
+   The app fetches its certificate from port 8446. If the OpenTAKServer web page
+   offers a QR code for the user, it carries the same details; the lab tested
+   the manual path only.
+4. **Every device needs its own callsign.** OpenTAKServer silently drops a
+   second device that reuses a callsign (reproduced in the lab).
+5. **Phones on a network with no internet:** on Android, turn mobile data off,
+   or accept "stay connected" when Android warns the Wi-Fi has no internet; on
+   iOS, allow ATAK or iTAK "Local Network" access when asked.
+
+Revoking a participant: disable or delete the user in the web page. A device
+whose certificate was already issued keeps it until the CA is rotated (backlog).
+
+## 9. Offline maps on phones (*untested on phones*)
+
+- **ATAK:** download `http://maps.<domain>/maps/<id>.mbtiles` from the portal
+  and move it to `atak/imagery/` on the phone (or open it with ATAK). It then
+  works anywhere, with no network. The portal also offers
+  `http://maps.<domain>/sources/<id>.xml`, a map source that streams from the
+  node while on Wi-Fi.
+- **iTAK:** iTAK does not document MBTiles import. Import the map source XML
+  from the portal (it points at the node), then use iTAK's download-area tool
+  while on the MULE's Wi-Fi to keep the area for offline use. If an iPhone does
+  import the `.mbtiles` file directly, record it (owner test O-6).
+
+## 10. Day-of checks
+
+- `http://status.<domain>/` on each node: every line green, clock plausible.
+- Two phones on different nodes see each other's positions and exchange a chat
+  in All Chat Rooms.
+- A message typed in a phone's Meshtastic app on the deployment channel appears
+  in TAK chat from the gateway, and a TAK chat reaches the Meshtastic app.
+
+## 11. Adding a node
+
+Write a new node file with the next `index` (up to 9) and its own `address`
+inside the prefix, install it with the shared `secrets.env` and `--maps`, and
+add its HaLow unit to the mesh. Each node hands out DHCP from its own /24, so
+nodes never collide. Only one node may have `role: authority` and only one may
+run the LoRa gateway.
+
+## 12. Troubleshooting
+
+| Symptom | Look at |
+| --- | --- |
+| Phone gets no address | `journalctl -u dnsmasq -u ftx-hostapd` on that node; `ip link show br0`. |
+| Phone joins but `ots.<domain>` does not resolve | The phone is using cellular DNS: turn mobile data off. |
+| Enrollment fails with 401 | User name or password; hyphens are not allowed in user names. |
+| A device never appears | Duplicate callsign; the clock (positions dated before the server's time look stale). |
+| No LoRa traffic in TAK | `journalctl -u ftx-lora-gw`; channel name and key; firmware 2.7.26; CLIENT role. |
+| Markers about 3 km off | Channel position precision is not 32. |
+| Maps blank | The map's `id`, format and zooms must match `deployment.yml`; `ftx-mbtiles.py validate`. |
+| Nodes cannot reach each other | HaLow units' link light; cabling; both units in Virtual Wire mode. |

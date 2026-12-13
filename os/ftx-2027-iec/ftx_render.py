@@ -225,6 +225,32 @@ def resolve_maps(deployment: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def check_map_stores(maps: list[dict[str, Any]], maps_dir: Path) -> None:
+    """Refuse a map whose MBTiles disagrees with what the deployment says.
+
+    The map source tells the phone which zooms and which format to ask for; a
+    source claiming z16 jpg against a z14 png store shows blank map past z14.
+    A store not yet present is skipped: the check runs again on the node.
+    """
+    import sqlite3
+
+    for m in maps:
+        path = maps_dir / f"{m['id']}.mbtiles"
+        if not path.is_file():
+            continue
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        meta = dict(db.execute("SELECT name, value FROM metadata"))
+        db.close()
+        want = {"format": m["format"], "minzoom": str(m["min_zoom"])}
+        want["maxzoom"] = str(m["max_zoom"])
+        wrong = {k: (v, meta.get(k)) for k, v in want.items() if meta.get(k) != v}
+        if wrong:
+            raise DeploymentError(
+                f"map {m['id']}: deployment and store disagree "
+                + ", ".join(f"{k} {a} vs {b}" for k, (a, b) in wrong.items())
+            )
+
+
 def check(deployment: dict[str, Any], node: dict[str, Any], root: Path = REPO) -> Node:
     """Every refusal the renderer makes, without writing anything."""
     leaked = find_secret_keys(deployment) + find_secret_keys(node)
@@ -293,6 +319,9 @@ def plan(
         "etc/nginx/sites-available/ftx-portal": "nginx-portal.conf",
         "etc/fml-ftx/martin.yaml": "martin.yaml",
         "etc/systemd/system/ftx-martin.service": "units/ftx-martin.service",
+        "etc/chrony/conf.d/ftx.conf": "chrony-authority.conf"
+        if n.role == "authority"
+        else "chrony-access.conf",
         "etc/systemd/system/ftx-hostapd.service": "units/ftx-hostapd.service",
         "etc/systemd/system/ftx-status.service": "units/ftx-status.service",
         "etc/systemd/system/ftx-status.timer": "units/ftx-status.timer",
@@ -303,7 +332,6 @@ def plan(
             "etc/nginx/sites-available/ftx-ots": "nginx-ots.conf",
             "etc/systemd/system/opentakserver.service": "units/opentakserver.service",
             "etc/systemd/system/cot_parser.service": "units/cot_parser.service",
-            "etc/systemd/system/eud_handler.service": "units/eud_handler.service",
             "etc/systemd/system/eud_handler_ssl.service": (
                 "units/eud_handler_ssl.service"
             ),
@@ -333,8 +361,13 @@ def values_for(
     names = f"address=/ots.{domain}/{n.authority}\n" + "\n".join(
         f"address=/{s}.{domain}/{n.address}" for s in SERVICE_NAMES if s != "ots"
     )
-    martin_sources = "\n".join(
-        f"    {m['id']}: /var/lib/fml-ftx/maps/{m['id']}.mbtiles" for m in maps
+    # This node first, then the authority: a phone keeps a name server when
+    # one of the two is down.
+    dns = str(n.address) if n.address == n.authority else f"{n.address},{n.authority}"
+    # The template indents the first entry, so the template itself stays
+    # valid YAML for yamllint.
+    martin_sources = "\n    ".join(
+        f"{m['id']}: /var/lib/fml-ftx/maps/{m['id']}.mbtiles" for m in maps
     )
     map_rows = (
         "\n".join(
@@ -346,6 +379,10 @@ def values_for(
         )
         or "<li>No maps are loaded on this node yet.</li>"
     )
+    # OpenTAKServer binds a certificate to the user its common name names, and
+    # refuses hyphens in user names (defaultconfig.py, 1.8.4), so the gateway's
+    # identity uses underscores.
+    gw_user = "gw_" + n.name.replace("-", "_")
     gw_args = ""
     if n.lora_device:
         gw_args = (
@@ -372,11 +409,15 @@ def values_for(
         "dhcp_last": str(last),
         "domain": domain,
         "dns_names": names,
-        "martin_sources": martin_sources or "    {}",
+        "dns_servers": dns,
+        "martin_sources": martin_sources or "{}",
         "map_rows": map_rows,
         "deployment_name": deployment.get("name", "exercise"),
         "gw_args": gw_args,
         "lora_device": n.lora_device or "",
+        "gw_user": gw_user,
+        "bootstrap_args": f"--create-user {gw_user}" if n.lora_device else "",
+        "prefix": str(n.network),
     }
 
 
@@ -455,9 +496,12 @@ def main(argv: list[str]) -> int:
     p.add_argument("--node", required=True, type=Path)
     p.add_argument("--secrets", type=Path)
     p.add_argument("--out", type=Path)
+    p.add_argument("--maps-dir", type=Path, help="check the MBTiles stores here")
     a = p.parse_args(argv)
     try:
         dep, node = _load_yaml(a.deployment), _load_yaml(a.node)
+        if a.maps_dir:
+            check_map_stores(resolve_maps(dep), a.maps_dir)
         if a.command == "check":
             n = check(dep, node)
             print(f"ok: {n.name} ({n.role}) at {n.address}")

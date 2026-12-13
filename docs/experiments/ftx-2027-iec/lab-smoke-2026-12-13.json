@@ -1,0 +1,116 @@
+{
+  "when": "2026-12-13T08:13:14Z",
+  "tier": "SIMULATED",
+  "results": [
+    {
+      "check": "default admin password replaced and new one verified",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "published default password refused afterwards",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "admin login",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "create user alpha",
+      "ok": true,
+      "detail": "HTTP 200"
+    },
+    {
+      "check": "create user bravo",
+      "ok": true,
+      "detail": "HTTP 200"
+    },
+    {
+      "check": "enrollment with a wrong password refused",
+      "ok": true,
+      "detail": "HTTP 401"
+    },
+    {
+      "check": "enroll alpha over 8446",
+      "ok": true,
+      "detail": "HTTP 200"
+    },
+    {
+      "check": "enroll bravo over 8446",
+      "ok": true,
+      "detail": "HTTP 200"
+    },
+    {
+      "check": "CoT stream refuses a client with no certificate",
+      "ok": true,
+      "detail": "SSLError"
+    },
+    {
+      "check": "plain-TCP CoT port 8088 is closed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "the installed gateway certificate is accepted (its user exists)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "bravo receives alpha's position over 8089",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "bravo receives alpha's All Chat Rooms message",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "the message keeps its sender",
+      "ok": true,
+      "detail": "ALPHA-660221"
+    },
+    {
+      "check": "known OTS 1.8.4 defect: reused callsign on a new device is dropped",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "tiles for usgs-imagery served byte-identical in XYZ order",
+      "ok": true,
+      "detail": "5/5"
+    },
+    {
+      "check": "offline file usgs-imagery.mbtiles downloads whole",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "map source usgs-imagery.xml names the local tile URL",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "tiles for usgs-topo served byte-identical in XYZ order",
+      "ok": true,
+      "detail": "5/5"
+    },
+    {
+      "check": "offline file usgs-topo.mbtiles downloads whole",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "map source usgs-topo.xml names the local tile URL",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "participant portal serves",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

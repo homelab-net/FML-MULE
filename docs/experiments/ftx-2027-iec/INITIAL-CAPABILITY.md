@@ -1,0 +1,164 @@
+# FTX 2027 initial capability: requirements, architecture and deviations
+
+**Status:** experimental, `SIMULATED` where exercised at all. Written
+2026-12-13 for the late-January 2027 winter field exercise, on the Program
+Owner's direction of the same date ("Simplify implementation, not capability").
+This document records what the prototype is, where it departs from the
+production architecture, and the upstream facts it depends on. It changes no
+ADR, trade or CONOPS text.
+
+## 1. Requirements and how each is met
+
+| # | Owner requirement | How the prototype meets it | Evidence today |
+| --- | --- | --- | --- |
+| R1 | Two initial Raspberry Pi infrastructure nodes | One **authority** node (OpenTAKServer, maps, gateway) and one or more **access** nodes, installed by `os/ftx-2027-iec/install.sh` on Debian 13 or Raspberry Pi OS (trixie) | Lab install on x86 only |
+| R2 | Wi-Fi HaLow IP connectivity | A Morse Micro HaLowLink 2 on each node's Ethernet port, in its stock "Virtual Wire" bridge mode for two nodes; 802.11s mesh for three or more | Documented by the vendor; nothing bought or tested |
+| R3 | Conventional Wi-Fi for Android and iOS | `hostapd` on the Pi's onboard radio, bridged with the HaLow port into one LAN; channel and country from `regions/us-915/profile.yml` | Rendered and unit-tested; not run on a Pi |
+| R4 | Independent Meshtastic interoperability | (a) the bench LoRa gateway (`test/bench/fml-lora-gw.py`) as an OpenTAKServer client on the authority's USB radio; (b) phones may also use the Meshtastic apps' own built-in TAK servers with no MULE at all | Gateway: unit tests plus an independent end to end run on simulated `meshtasticd`; phone path: source-read only |
+| R5 | OpenTAKServer hosting and administration | OpenTAKServer 1.8.4 from PyPI, pinned, with its web UI, behind nginx; four upstream processes minus the unauthenticated one | Lab: 22 of 22 end to end checks |
+| R6 | ATAK and iTAK as primary interfaces | Enrollment over 8446 and mutual-TLS CoT on 8089, the flow ATAK and iTAK use | Lab, synthetic clients; real phones not yet |
+| R7 | Position and text exchange | GeoChat to All Chat Rooms and direct messages; position (PLI) | Lab: chat and position relayed between two enrolled clients |
+| R8 | GPS-equipped standalone Meshtastic devices | The gateway's `--relay-node-positions` turns a radio's own position report into a TAK marker labelled as a radio fix | Unit tests; simulated radio run (verification record) |
+| R9 | Local maps and downloadable offline imagery | Martin 2.1.0 serves per-map MBTiles as `z/x/y` behind nginx; the same files download for offline import; `tools/ftx-mbtiles.py` builds them from USGS public-domain services | Lab: tiles byte-identical to the store |
+| R10 | Authorized offline enrollment through a local AP | WPA2 access point plus a per-person OpenTAKServer account; enrollment by username and password or QR token | Lab: enrollment works and a wrong password is refused |
+| R11 | Automatic startup | systemd units for every service, enabled by the installer, `Restart=on-failure` | Units rendered; never booted under systemd (the lab has no systemd as PID 1) |
+| R12 | Reproducible installation | One installer, pinned versions and SHA-256 checks, idempotent (run seven times in the lab) | Lab |
+| R13 | Additional authorized Pi nodes | A new node is a new `nodes/<name>.yml` and the shared `secrets.env`; DHCP ranges, names and time are derived per node | Renderer tests for nine nodes |
+| R14 | No internet | No WAN, no upstream DNS, no internet map sources; OpenTAKServer plugin and map-source downloads turned off | Lab ran with the node isolated on its own bridge |
+
+## 2. Experimental architecture
+
+```text
+   Phones (ATAK, iTAK)           Phones (ATAK, iTAK)        Meshtastic radios
+        | Wi-Fi                        | Wi-Fi                 (phones' own, trackers)
+   +----+----------------+       +-----+--------------+              ^
+   | Node A: authority   |       | Node B: access     |              | LoRa 915 MHz
+   |  hostapd  br0       |       |  hostapd  br0      |              |
+   |  dnsmasq  chrony    |       |  dnsmasq  chrony   |       +------+------+
+   |  OpenTAKServer      |       |  Martin + maps     |       | USB radio   |
+   |  Martin + maps      |       |  status page       |       | on node A   |
+   |  LoRa gateway ------+-------+--------------------+------>| (gateway)   |
+   |  status page        |       |                    |       +-------------+
+   +----+----------------+       +-----+--------------+
+        | eth0                         | eth0
+   [HaLowLink 2] ~~~~ 902-928 MHz ~~~~ [HaLowLink 2]
+```
+
+- **One layer 2 segment.** Each node's bridge `br0` holds its access point and
+  the Ethernet port wired to its HaLow unit; the HaLow units bridge the two
+  ports. Phones on either node and every service share one IP prefix from the
+  deployment file. STP is on, with a 4 s forward delay, so a wrong second cable
+  blocks rather than loops.
+- **One authority.** OpenTAKServer runs only on node A. Every node runs its own
+  DHCP from a disjoint range, its own name server, Martin with the same maps,
+  the participant portal and a status page, so Wi-Fi, names and maps survive the
+  loss of any one node. TAK survives only while node A does.
+- **Time.** Node A is the deployment's clock (chrony, local stratum); the others
+  follow it. Its own time is set by the administrator before the exercise, or
+  from an optional RTC module.
+- **LoRa.** One gateway, on node A, relays GeoChat and position between
+  OpenTAKServer and one private Meshtastic channel. Only one gateway may run per
+  deployment: two would each relay the same traffic (the gateway's own loop
+  notes).
+- **What runs where** is decided by `ftx_render.py` from three inputs kept apart:
+  common software, the shared deployment file, and each node's identity and
+  secrets.
+
+### Bearers are not switched automatically
+
+A phone uses the Wi-Fi/HaLow network while it can reach a node. The LoRa path
+is separate: it carries what the gateway relays, or what a participant's own
+radio and Meshtastic app carry. Nothing moves a phone from one to the other.
+A participant who walks out of Wi-Fi range keeps the downloaded maps and, with
+a paired radio, Meshtastic chat and positions; OpenTAKServer then shows that
+person's position from LoRa only if their radio reports it.
+
+## 3. Departures from the production architecture
+
+Each row is a recorded experimental deviation, made on the Program Owner's
+2026-12-13 direction. None supersedes the production decision.
+
+| Production decision | Experimental implementation | Why, and what it costs |
+| --- | --- | --- |
+| `FML-ADR-079`, `FML-ADR-081`, `FML-ADR-088`: mkosi-built, reproducible Debian image | Stock Debian 13 or Raspberry Pi OS plus `install.sh` with pinned versions | The image pipeline is not finished. Cost: the base OS is not byte-reproducible; drift between nodes is possible. |
+| `FML-ADR-029`: rootless Podman Quadlets, digest-pinned images | Native processes under systemd: OpenTAKServer in a virtualenv as user `ots`, Martin as a SHA-256-checked binary with `DynamicUser` | OpenTAKServer's published containers float on `:master`. Cost: weaker isolation than rootless containers. |
+| `FML-ADR-035`, `FML-ADR-046`, `FML-ADR-049`: service controller, status aggregator, service authority registry | One predefined authority; systemd `Restart=on-failure`; a 30 s status page | Their trades are open. Cost: no failover of the TAK service. |
+| `TBR-HA-01` open: production units carry no `Restart=` | Units restart on failure | Native supervision is what the tasking asks for. |
+| `FML-ADR-024`, `FML-ADR-053`, `FML-ADR-056`, `FML-ADR-062`: 802.11s plus batman-adv on the host, HaLow as a mac80211 mesh interface | HaLow as an external Ethernet bridge (HaLowLink 2); a plain Linux bridge with STP on the host | The Pi kernel has no supported HaLow driver path in time. Cost: no host-level mesh routing or link metrics; a second path between nodes must be avoided by cabling. `FML-ADR-056` (only AP interfaces share a bridge with the mesh) is respected in spirit: the uplink port is wired to the HaLow unit and nothing else. |
+| `FML-ADR-047`, `FML-ADR-087`, `FML-ADR-084`, `FML-ADR-038`: Mission Trust Service, signed roster, isolated onboarding network, EAP-TLS | WPA2-PSK access point plus OpenTAKServer's own accounts and certificate enrollment | Application-native authentication, as the tasking allows. Cost: anyone with the Wi-Fi passphrase reaches the portal and the maps (not TAK). |
+| `FML-ADR-042`: battery-backed RTC, credential validity fails closed | chrony from the authority; administrator sets the time; RTC module optional | A Pi 4 has no RTC. Cost: a wrong clock makes positions look stale (see the backlog). |
+| `FML-ADR-063`: per-deployment field prefix from the mission package | Per-deployment prefix from `deployment.yml` | Same intent, simpler input. |
+| `FML-ADR-068`, `FML-ADR-069`: WAN forwarding and pooling | WAN disabled | The exercise is offline by design. |
+| `FML-ADR-073`: one MBTiles per mission behind ingress | Several MBTiles per deployment behind nginx at `/tiles/<map>/z/x/y` | Imagery and topography are separate stores. Interface unchanged. |
+| `FML-ADR-048`: gateway translation upstream-first | The bench gateway (option 3) fielded experimentally | Option 1 (OpenTAKServer's Meshtastic path) still garbles uncompressed packets and drops LoRa chat; option 2 (TAK Meshtastic Gateway 1.1.0) still has the reboot and channel defects, both unchanged upstream since October. The bench gateway is the only one that has carried two-way chat across real LoRa (`docs/evidence/TBR-NET-02/2026-10-18-itak-reply-rule-and-two-way-dm-across-lora.md`). |
+| `AGENTS.md`: production code never imports from `test/` | The node runs `test/bench/fml-lora-gw.py` directly | It is a bench instrument fielded for an experiment, not promoted to `services/gateways/`. Promotion would need its own ADR. |
+| `FML-ADR-031`: one service name per service behind ingress | Fixed names `ots.`, `maps.`, `enroll.`, `status.` under the deployment domain | Same intent. |
+
+### Conflicts raised, not resolved silently
+
+`AGENTS.md` says a new feature increment should wait unless it serves the next
+hardware demonstration. This track is a hardware demonstration the Program Owner
+scheduled, so it meets that test; its software lives outside `mule/` and
+`services/` so that nothing production depends on it. The Program Owner should
+decide, after the exercise, which parts graduate through ADRs.
+
+## 4. Upstream facts the design rests on
+
+Each fact was read in source or official documentation on 2026-12-13 and checked
+again by a separate verification agent. The full record, with file and line
+references, is in `VERIFICATION-AND-BACKLOG.md` section 2.
+
+1. **The Meshtastic ATAK plugin is dead with current apps.** Plugin 1.1.42 binds
+   a service the Android app renamed in 2.7.14 and stopped exporting in 2.8.0;
+   Meshtastic's own documentation says not to install it.
+2. **Both phone apps now carry a TAK server.** Meshtastic-Android 2.8.5 and
+   Meshtastic-Apple 2.7.30 each run a mutual-TLS TAK server on 127.0.0.1:8089
+   that stock ATAK or iTAK on the same phone connects to by importing a data
+   package. That is how a participant uses TAK over LoRa with no MULE. A phone
+   can hold that connection and the MULE's OpenTAKServer connection as two
+   servers; whether ATAK and iTAK handle both at once is an owner test.
+3. **Firmware 2.7.26 is the stable line; 2.8.x is alpha.** On 2.7.x the apps
+   carry TAK as `TAKPacket` V1 on port 72, positions and GeoChat only. 2.8.x
+   moves to port 78 and cannot talk V1-compressed traffic. **Every radio in the
+   exercise shall run the same 2.7.26 firmware.**
+4. **On 2.7.26 the TAK and TAK_TRACKER roles break the TAK path.** Their
+   compression step fails to encode (`PB_VALIDATE_UTF8`, enabled from 2.7.23)
+   and sends an empty payload; this reproduced in the pinned 2.7.26
+   `meshtasticd` image. Uncompressed packets from a **CLIENT**-role radio arrive
+   intact. So phone radios use the CLIENT role, standalone GPS units send
+   ordinary position reports (CLIENT or TRACKER role), and TAK_TRACKER is not
+   used. This rests on the simulated daemon and shall be confirmed on one real
+   radio first (owner test O-3).
+5. **The private channel matters twice.** On a default channel the firmware
+   stretches position reports to at least an hour, and the iOS app's TAK server
+   refuses to send anything. The deployment uses a primary channel with its own
+   name and key, and channel position precision 32 (the default, 13, moved a
+   simulated radio about 3 km).
+6. **OpenTAKServer 1.8.4** creates `administrator`/`password` on first start
+   (the installer replaces it), holds callsigns unique (a second device reusing
+   a callsign is silently dropped), refuses hyphens in user names, and serves no
+   map tiles of its own.
+7. **iTAK 2.12.3** has no Meshtastic or Bluetooth radio support and documents
+   KML, KMZ, GeoPDF, data packages and custom map sources; whether it imports an
+   MBTiles file is not documented. The prototype therefore gives iPhones a map
+   source to stream and cache from the node, and gives ATAK the MBTiles file.
+8. **ATAK-CIV** reads a raster MBTiles with the plain four-column `tiles` table
+   and `name` and `format` metadata (public source, 2024); the map tool writes
+   exactly that.
+9. **USGS The National Map** imagery and topographic tiles are public domain.
+   Esri basemap terms forbid harvesting tiles and OpenStreetMap's tile servers
+   forbid offline use; neither is a source here.
+10. **HaLowLink 2** (Morse Micro, US version, $129.90 at GL.iNet's US store on
+    2026-12-13): stock firmware bridges two units "just like an Ethernet cable";
+    802.11s is a beta feature (up to 10 peers, 4 hops); rated 0 to 40 °C;
+    powered by 5 V 2 A USB-C. Whether its HaLow radio is covered by an FCC grant
+    could not be confirmed from here: check the unit's label.
+
+## 5. What is deliberately not in this increment
+
+- No custom protocol, mobile application, mapping engine or orchestration
+  framework.
+- No host-level HaLow driver, batman-adv or second authority (the networked
+  MULE, increment 2, is in the backlog).
+- No MeshCore (tasking priority 4; not started).
+- No automatic switching between bearers.

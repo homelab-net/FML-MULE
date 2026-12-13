@@ -28,6 +28,10 @@ SETTINGS = {
     # OTS's own Meshtastic path garbles uncompressed TAKPackets
     # (docs/evidence/TBR-NET-02/2026-10-23-opentakserver-meshtastic-option-1-trial.md).
     "OTS_ENABLE_MESHTASTIC": (False, "the FTX LoRa gateway carries LoRa"),
+    # Default True: the plain-TCP CoT port 8088 accepted any client on the Wi-Fi
+    # with no certificate (FTX verification, 2026-12-13). Enrollment is the
+    # only way in.
+    "OTS_ENABLE_TCP_STREAMING_PORT": (False, "no unauthenticated CoT port"),
     # Default 127.0.0.1, kept: only nginx reaches the API.
     "OTS_LISTENER_ADDRESS": ("127.0.0.1", "nginx is the only front end"),
 }

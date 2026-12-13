@@ -7,7 +7,8 @@
 # For a machine where `install.sh --lab` was run: a cloud container or a laptop.
 # It creates a dummy br0 holding the node address, names the services in
 # /etc/hosts, and starts PostgreSQL, RabbitMQ, the four OpenTAKServer processes,
-# Martin and nginx with the same commands the rendered units carry. A field node
+# Martin and nginx with the same commands the rendered units carry. The
+# plain-TCP eud_handler is not started: the node does not install it. A field node
 # uses the units instead; nothing here is used there.
 
 set -eu
@@ -52,7 +53,6 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 ots cot_parser cot_parser
-ots eud_handler eud_handler
 ots eud_handler_ssl eud_handler --ssl
 
 pgrep -f "/opt/fml-ftx/bin/martin" >/dev/null ||

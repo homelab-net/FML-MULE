@@ -1,3 +1,4 @@
+---
 # Example access node: extends Wi-Fi and maps over HaLow to the authority.
 name: mule-b
 role: access

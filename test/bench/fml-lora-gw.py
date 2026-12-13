@@ -122,6 +122,8 @@ NODE_PREFIX = "MESHTASTIC-"
 #: (firmware 2.7.26 NodeDB.cpp installRoleDefaults), so a live tracker never
 #: goes stale and a silent one is shown stale within 15 minutes.
 NODE_STALE_S = 900.0
+#: Channel position_precision that keeps a radio's full fix (32 bits).
+FULL_POSITION_PRECISION = 32
 #: CoT type for a radio that is not a TAK user: equipment, sensor. The same type
 #: the Meshtastic ATAK plugin 1.1.42 drew Meshtastic nodes with.
 NODE_COT_TYPE = "a-f-G-E-S"
@@ -214,10 +216,13 @@ def build_node_position(
     offers to message it, and its remarks say it is a radio fix rather than a
     phone, which is how a participant tells the two apart (tasking section 5).
     """
-    ev, det = _event(NODE_COT_TYPE, uid, point, NODE_STALE_S, "m-g")
+    fixed = source == "fixed"
+    ev, det = _event(NODE_COT_TYPE, uid, point, NODE_STALE_S, "h-e" if fixed else "m-g")
     ET.SubElement(det, "contact", {"callsign": name})
-    ET.SubElement(det, "precisionlocation", {"geopointsrc": "GPS", "altsrc": "GPS"})
-    ET.SubElement(det, "remarks").text = f"Radio GPS position ({source}), via LoRa"
+    src = "USER" if fixed else "GPS"
+    ET.SubElement(det, "precisionlocation", {"geopointsrc": src, "altsrc": src})
+    what = "fixed position typed into the radio" if fixed else "radio GPS position"
+    ET.SubElement(det, "remarks").text = f"Meshtastic radio, {what}, via LoRa"
     return ET.tostring(ev)
 
 
@@ -305,9 +310,11 @@ class LoraIn:
     point: tuple[float, float, float] | None = None
     uid: str = ""  # Contact.device_callsign: the sender's own uid, if carried
     # Where a position came from: "tak" (a TAK client, usually the phone's GPS),
-    # "tracker" (a TAK_TRACKER radio's own GPS) or "node" (a plain radio's own
-    # POSITION_APP report). Only "tak" positions belong to a person's TAK
-    # identity; the other two are radio fixes.
+    # "node" (a plain radio's own POSITION_APP report, from its GPS) or "fixed"
+    # (a radio reporting a position its owner typed in). Only "tak" positions
+    # belong to a person's TAK identity. There is deliberately no TAK_TRACKER
+    # guess: on firmware 2.7.26 that role's TAKPacket fails to encode
+    # (PB_VALIDATE_UTF8), see the FTX verification record.
     source: str = "tak"
 
 
@@ -718,7 +725,6 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
     if any(not ch.isprintable() for ch in callsign):
         raise WireError("callsign is not printable")
     uid = _string(contact.get(2, b""), compressed, UID_MAX)
-    raw_device_callsign = uid
     if uid and not UID_PATTERN.fullmatch(uid):
         uid = ""  # not a well-formed uid: the far side mints one instead
     # payload_variant is a oneof (pli 5, chat 6, detail 7): the last one wins.
@@ -744,15 +750,7 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
         if not isinstance(alt, int):
             raise WireError("PLI altitude is not a varint")
         alt = (alt & 0xFFFFFFFF) - (1 << 32) if alt & 0x80000000 else alt & 0xFFFFFFFF
-        # A firmware 2.7.26 TAK_TRACKER fills callsign and device_callsign with
-        # the same owner long name (PositionModule.cpp); a TAK client puts its
-        # own uid in device_callsign. Equal fields therefore mean a radio fix.
-        # A heuristic, recorded as one in the FTX verification record.
-        tracker = bool(raw_device_callsign) and raw_device_callsign == callsign
-        source = "tracker" if tracker else "tak"
-        return LoraIn(
-            "pli", "", callsign, point=(lat, lon, float(alt)), uid=uid, source=source
-        )
+        return LoraIn("pli", "", callsign, point=(lat, lon, float(alt)), uid=uid)
     return None
 
 
@@ -809,7 +807,10 @@ def decode(
         if point is None:
             return None
         name = ((packet.get("_user") or {}).get("longName")) or node
-        return LoraIn("pli", node, name, point=point, source="node")
+        manual = (d.get("position") or {}).get("locationSource") == "LOC_MANUAL"
+        return LoraIn(
+            "pli", node, name, point=point, source="fixed" if manual else "node"
+        )
     if d.get("portnum") != "ATAK_PLUGIN":
         return None
     payload = d.get("payload")
@@ -915,6 +916,16 @@ class Gateway:
             self.a.allow_primary,
         )
         self.me = self.iface.getMyNodeInfo()["user"]["id"]
+        if self.a.relay_node_positions:
+            precision = self.iface.localNode.channels[
+                self.ch
+            ].settings.module_settings.position_precision
+            if precision < FULL_POSITION_PRECISION:
+                # Meshtastic truncates positions on a channel to this many bits;
+                # the default 13 put a simulated radio about 3 km off (FTX
+                # verification record). Warn, do not refuse: the operator may
+                # have chosen it.
+                log("warning", channel_position_precision=precision, wants=32)
 
         def on_rx(packet: dict[str, Any], interface: Any) -> None:  # noqa: ANN401
             user = (interface.nodes or {}).get(packet.get("fromId"), {}).get("user")

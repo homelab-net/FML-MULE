@@ -5,7 +5,7 @@ Run with the OpenTAKServer virtualenv's Python, which carries ``cryptography``,
 after ``install.sh --lab`` and ``lab-up.sh``:
 
   sudo /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/lab_smoke.py \
-      --secrets /etc/fml-ftx/secrets.env --out results.json
+      --secrets /etc/fml-ftx/ots-admin.env --out results.json
 
 It drives the node the way a participant's phone does, with synthetic clients
 in place of ATAK and iTAK:
@@ -16,7 +16,9 @@ in place of ATAK and iTAK:
    iTAK make (``/Marti/api/tls/signClient/v2``), and refuses a wrong password;
 4. connects both to the 8089 mutual-TLS CoT stream, announces each, and checks
    that a GeoChat to All Chat Rooms from one reaches the other with its sender;
-5. refuses a CoT connection that presents no client certificate;
+5. refuses a CoT connection that presents no client certificate, and keeps
+   the unauthenticated plain-TCP CoT port 8088 closed;
+5a. connects with the installed LoRa gateway certificate, as the gateway does;
 6. fetches tiles through nginx and Martin and compares them byte for byte with
    the MBTiles store, which proves the TMS row order end to end;
 7. downloads the offline map file and the map source.
@@ -36,6 +38,7 @@ import socket
 import sqlite3
 import ssl
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -79,9 +82,11 @@ class Results:
 
 
 def server_context() -> ssl.SSLContext:
-    """Trust only the node's own CA. Its server certificate names
-    'opentakserver', not the service name, so the name is not checked; the
-    chain still is."""
+    """Trust only the node's own CA.
+
+    Its server certificate names 'opentakserver', not the service name, so
+    the name is not checked; the chain still is.
+    """
     ctx = ssl.create_default_context(cafile=str(CA))
     ctx.check_hostname = False
     return ctx
@@ -102,7 +107,7 @@ def enroll(host: str, user: str, password: str, tmp: Path) -> tuple[Path, Path, 
     pem = csr.public_bytes(serialization.Encoding.PEM).decode()
     body = "\n".join(ln for ln in pem.splitlines() if "-----" not in ln).encode()
     auth = base64.b64encode(f"{user}:{password}".encode()).decode()
-    req = urllib.request.Request(  # noqa: S310 (https to the lab node)
+    req = urllib.request.Request(
         f"https://{host}:8446/Marti/api/tls/signClient/v2?clientUid={uuid.uuid4()}",
         data=body,
         headers={
@@ -115,7 +120,7 @@ def enroll(host: str, user: str, password: str, tmp: Path) -> tuple[Path, Path, 
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, context=server_context(), timeout=30) as r:
+        with urllib.request.urlopen(req, context=server_context(), timeout=30) as r:  # noqa: S310
             doc = json.loads(r.read())
             status = r.status
     except urllib.error.HTTPError as e:
@@ -155,9 +160,11 @@ def now(offset: float = 0) -> str:
 
 
 def sa(uid: str, callsign: str, lat: float, lon: float) -> bytes:
-    """An ATAK-style SA: takv and a contact endpoint, which iTAK needs before it
-    will reply to a contact (docs/evidence/TBR-NET-02/2026-10-18-itak-reply-rule-
-    and-two-way-dm-across-lora.md)."""
+    """Build an ATAK-style SA, with takv and a contact endpoint.
+
+    iTAK needs both before it will reply to a contact
+    (docs/evidence/TBR-NET-02/2026-10-18-itak-reply-rule-and-two-way-dm-across-lora.md).
+    """
     return (
         f'<event version="2.0" uid="{uid}" type="a-f-G-U-C" how="m-g" '
         f'time="{now()}" start="{now()}" stale="{now(300)}">'
@@ -169,7 +176,7 @@ def sa(uid: str, callsign: str, lat: float, lon: float) -> bytes:
 
 
 def geochat(uid: str, callsign: str, text: str, msg_id: str) -> bytes:
-    """A GeoChat to All Chat Rooms in ATAK's wire shape."""
+    """Build a GeoChat to All Chat Rooms in ATAK's wire shape."""
     return (
         f'<event version="2.0" uid="GeoChat.{uid}.All Chat Rooms.{msg_id}" '
         f'type="b-t-f" how="h-g-i-g-o" time="{now()}" start="{now()}" '
@@ -218,7 +225,7 @@ def tile_check(host: str, map_id: str, results: Results) -> None:
     for z, x, row, data in rows:
         y = (2**z - 1) - row  # TMS -> XYZ
         url = f"http://{host}/tiles/{map_id}/{z}/{x}/{y}"
-        with urllib.request.urlopen(url, timeout=10) as r:  # noqa: S310
+        with urllib.request.urlopen(url, timeout=10) as r:
             matched += r.read() == bytes(data)
     results.add(
         f"tiles for {map_id} served byte-identical in XYZ order",
@@ -227,7 +234,7 @@ def tile_check(host: str, map_id: str, results: Results) -> None:
     )
 
 
-def main(argv: list[str]) -> int:  # noqa: PLR0915 (one linear procedure)
+def main(argv: list[str]) -> int:
     """Run every check; exit 0 only if all pass."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--secrets", required=True, type=Path)
@@ -236,16 +243,21 @@ def main(argv: list[str]) -> int:  # noqa: PLR0915 (one linear procedure)
     p.add_argument("--out", type=Path)
     a = p.parse_args(argv)
     res = Results()
-    tmp = Path("/tmp/ftx-smoke")
-    tmp.mkdir(exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="ftx-smoke-"))
 
-    rc = ots_bootstrap.main(["--secrets", str(a.secrets), "--wait", "120"])
+    gw_user = json.loads(Path("/etc/fml-ftx/node.json").read_text())["node"]
+    gw_user = "gw_" + gw_user.replace("-", "_")
+    rc = ots_bootstrap.main(
+        ["--secrets", str(a.secrets), "--wait", "120", "--create-user", gw_user]
+    )
     res.add("default admin password replaced and new one verified", rc == 0)
     api = ots_bootstrap.Api("http://127.0.0.1:8081")
     admin_pw = ots_bootstrap.read_secret(a.secrets, "OTS_ADMIN_PASSWORD")
     res.add(
         "published default password refused afterwards",
-        not ots_bootstrap.Api("http://127.0.0.1:8081").login("administrator", "password"),
+        not ots_bootstrap.Api("http://127.0.0.1:8081").login(
+            "administrator", "password"
+        ),
     )
     res.add("admin login", api.login("administrator", admin_pw))
 
@@ -254,9 +266,14 @@ def main(argv: list[str]) -> int:  # noqa: PLR0915 (one linear procedure)
     users = {}
     for role in ("alpha", "bravo"):
         name, pw = f"{role}{run}", secrets.token_urlsafe(12)
-        status, body = api.post(
+        status, _body = api.post(
             "/api/user/add",
-            {"username": name, "password": pw, "confirm_password": pw, "roles": ["user"]},
+            {
+                "username": name,
+                "password": pw,
+                "confirm_password": pw,
+                "roles": ["user"],
+            },
         )
         res.add(f"create user {role}", status == 200, f"HTTP {status}")
         if status == 200:
@@ -275,9 +292,32 @@ def main(argv: list[str]) -> int:  # noqa: PLR0915 (one linear procedure)
         cot_connect(a.host, None, None).recv(1)
         res.add("CoT stream refuses a client with no certificate", False)
     except (ssl.SSLError, OSError) as e:
-        res.add("CoT stream refuses a client with no certificate", True, type(e).__name__)
+        res.add(
+            "CoT stream refuses a client with no certificate", True, type(e).__name__
+        )
 
-    if len(creds) == 2:  # noqa: PLR2004
+    try:
+        socket.create_connection((a.host, 8088), timeout=3).close()
+        res.add("plain-TCP CoT port 8088 is closed", False, "connection accepted")
+    except OSError:
+        res.add("plain-TCP CoT port 8088 is closed", True)
+
+    gw_dir = Path("/etc/fml-ftx/gw")
+    if (gw_dir / "gw.pem").exists() and len(creds) == 2:
+        listener = cot_connect(a.host, *creds["bravo"])
+        listener.sendall(sa(f"lst-{run}", f"LISTEN-{run}", 38.8, -104.9))
+        g = cot_connect(a.host, gw_dir / "gw.pem", gw_dir / "gw.key")
+        guid = f"fml-ftx-gw-{run}"
+        g.sendall(sa(guid, f"GW-{run}", 0.0, 0.0))
+        seen = read_events(listener, 8)
+        res.add(
+            "the installed gateway certificate is accepted (its user exists)",
+            any(e.get("uid") == guid for e in seen),
+        )
+        g.close()
+        listener.close()
+
+    if len(creds) == 2:
         ua, ub = f"ANDROID-{uuid.uuid4().hex[:12]}", f"{uuid.uuid4()}"
         sa_ = cot_connect(a.host, *creds["alpha"])
         sb = cot_connect(a.host, *creds["bravo"])
@@ -322,23 +362,24 @@ def main(argv: list[str]) -> int:  # noqa: PLR0915 (one linear procedure)
 
     for m in sorted(MAPS.glob("*.mbtiles")):
         tile_check(a.maps_host, m.stem, res)
-        with urllib.request.urlopen(  # noqa: S310
+        with urllib.request.urlopen(
             f"http://{a.maps_host}/maps/{m.name}", timeout=10
         ) as r:
             res.add(
                 f"offline file {m.name} downloads whole",
                 r.read() == m.read_bytes(),
             )
-        with urllib.request.urlopen(  # noqa: S310
+        with urllib.request.urlopen(
             f"http://{a.maps_host}/sources/{m.stem}.xml", timeout=10
         ) as r:
             src = ET.fromstring(r.read())  # noqa: S314
             res.add(
                 f"map source {m.stem}.xml names the local tile URL",
-                f"maps.{a.host.split('.', 1)[1]}/tiles/{m.stem}/" in (src.findtext("url") or ""),
+                f"maps.{a.host.split('.', 1)[1]}/tiles/{m.stem}/"
+                in (src.findtext("url") or ""),
             )
 
-    with urllib.request.urlopen(f"http://{a.maps_host}/", timeout=10) as r:  # noqa: S310
+    with urllib.request.urlopen(f"http://{a.maps_host}/", timeout=10) as r:
         res.add("participant portal serves", r.status == 200)
 
     if a.out:

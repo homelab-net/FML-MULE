@@ -14,3 +14,7 @@ Kind=bridge
 # The kernel default is off. On, so a second path between nodes (a venue LAN
 # plugged into an uplink port, say) is blocked rather than looping.
 STP=yes
+# systemd.netdev(5): "ForwardDelaySec= ... the time spent in the listening and
+# learning states". The kernel default, 15 s, costs 30 s of LAN loss each time a
+# HaLow unit re-associates; 4 s is the IEEE 802.1D minimum.
+ForwardDelaySec=4

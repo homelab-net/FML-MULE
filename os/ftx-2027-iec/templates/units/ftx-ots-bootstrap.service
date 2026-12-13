@@ -1,6 +1,7 @@
 # FTX 2027 experimental authority node: replace OpenTAKServer's published
 # default administrator password with the one in secrets.env. Idempotent; see
-# os/ftx-2027-iec/ots_bootstrap.py.
+# os/ftx-2027-iec/ots_bootstrap.py. It also creates the gateway's user, which
+# OpenTAKServer needs before it accepts the gateway's certificate.
 [Unit]
 Description=Replace the OpenTAKServer default admin password (FTX experimental)
 After=opentakserver.service
@@ -9,7 +10,7 @@ Requires=opentakserver.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ots_bootstrap.py --secrets /etc/fml-ftx/secrets.env
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ots_bootstrap.py --secrets /etc/fml-ftx/ots-admin.env ${bootstrap_args}
 
 [Install]
 WantedBy=multi-user.target

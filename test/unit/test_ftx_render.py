@@ -154,3 +154,68 @@ def test_ots_config_turns_off_what_needs_the_internet(tmp_path: Path) -> None:
     assert conf["OTS_PROFILE_MAP_SOURCES"] is False
     assert conf["OTS_ENABLE_PLUGINS"] is False
     assert conf["KEEP"] == 1
+
+
+def test_no_unauthenticated_cot_handler_is_rendered(tmp_path: Path) -> None:
+    files = r.render(
+        dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path / "a"
+    )
+    assert not any(f.name == "eud_handler.service" for f in files)
+    unit = (tmp_path / "a/etc/systemd/system/opentakserver.service").read_text()
+    assert "eud_handler.service " not in unit.split("Requires=")[1].splitlines()[0]
+    boot = (tmp_path / "a/etc/systemd/system/ftx-ots-bootstrap.service").read_text()
+    assert "--create-user gw_mule_a" in boot  # the gateway's certificate user
+
+
+def test_access_nodes_follow_the_authority_clock(tmp_path: Path) -> None:
+    s = r.read_secrets(secrets_file(tmp_path))
+    r.render(dep(), node("mule-a"), s, tmp_path / "a")
+    r.render(dep(), node("mule-b"), s, tmp_path / "b")
+    assert "local stratum" in (tmp_path / "a/etc/chrony/conf.d/ftx.conf").read_text()
+    assert "server 10.77.0.1" in (tmp_path / "b/etc/chrony/conf.d/ftx.conf").read_text()
+    dns = (tmp_path / "b/etc/dnsmasq.d/ftx.conf").read_text()
+    assert "dns-server,10.77.0.2,10.77.0.1" in dns
+
+
+def test_a_store_that_disagrees_with_the_deployment_is_refused(tmp_path: Path) -> None:
+    mb_spec = importlib.util.spec_from_file_location(
+        "ftx_mbtiles_r", ROOT / "tools" / "ftx-mbtiles.py"
+    )
+    assert mb_spec is not None and mb_spec.loader is not None
+    mb = importlib.util.module_from_spec(mb_spec)
+    sys.modules["ftx_mbtiles_r"] = mb
+    mb_spec.loader.exec_module(mb)
+    mb.synthetic(
+        tmp_path / "usgs-imagery.mbtiles", (-105.0, 38.8, -104.9, 38.9), (10, 12)
+    )
+    maps = r.resolve_maps(dep())[:1]  # jpg, 10-16 in the example
+    with pytest.raises(r.DeploymentError, match="disagree"):
+        r.check_map_stores(maps, tmp_path)
+    maps[0] |= {"format": "png", "max_zoom": 12}
+    r.check_map_stores(maps, tmp_path)
+
+
+def test_bootstrap_creates_missing_users_with_an_unkept_password(
+    monkeypatch: object,
+) -> None:
+    boot = _load("ots_bootstrap", ROOT / "os" / "ftx-2027-iec" / "ots_bootstrap.py")
+    calls = []
+
+    class FakeApi:
+        def __init__(self, base: str) -> None:
+            self.base = base
+
+        def login(self, user: str, password: str) -> bool:
+            return password != boot.DEFAULT_PASSWORD  # default already replaced
+
+        def post(self, path: str, body: dict) -> tuple[int, dict]:
+            calls.append((path, body))
+            return 200, {}
+
+    monkeypatch.setattr(boot, "Api", FakeApi)
+    monkeypatch.setattr(boot, "wait_up", lambda api, s: None)
+    monkeypatch.setattr(boot, "read_secret", lambda p, k: "configured-pw")
+    assert boot.main(["--secrets", "x", "--create-user", "gw_mule_a"]) == 0
+    ((path, body),) = calls
+    assert path == "/api/user/add" and body["username"] == "gw_mule_a"
+    assert body["password"] not in ("configured-pw", boot.DEFAULT_PASSWORD)
