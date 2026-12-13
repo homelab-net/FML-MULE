@@ -67,8 +67,29 @@ def test_only_the_authority_gets_the_tak_server(tmp_path: Path) -> None:
     b = r.render(dep(), node("mule-b"), s, tmp_path / "b")
     assert any(f.name == "opentakserver.service" for f in a)
     assert not any(f.name == "opentakserver.service" for f in b)
-    assert any(f.name == "ftx-lora-gw.service" for f in a)  # has lora_device
-    assert not any(f.name == "ftx-lora-gw.service" for f in b)
+
+
+def _gw_unit(tmp_path: Path, name: str) -> str:
+    out = tmp_path / name
+    r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+    return (out / "etc/systemd/system/ftx-lora-gw.service").read_text()
+
+
+def test_the_authority_gateway_relays_through_the_tak_server(tmp_path: Path) -> None:
+    unit = _gw_unit(tmp_path, "mule-a")
+    assert "--host ots.ftx.lan" in unit
+    assert "--cert /etc/fml-ftx/gw/gw.pem" in unit
+    assert "--tak multicast" not in unit
+    assert "--standby-while-reachable" not in unit
+
+
+def test_an_access_gateway_is_a_multicast_standby(tmp_path: Path) -> None:
+    unit = _gw_unit(tmp_path, "mule-b")
+    b = r.resolve_node(dep(), node("mule-b"))
+    assert "--tak multicast" in unit
+    assert f"--multicast-if {b.address}" in unit
+    assert f"--standby-while-reachable ots.ftx.lan:{r.TAK_TLS_PORT}" in unit
+    assert "--cert" not in unit  # no TAK server session from this node
 
 
 def test_gateway_relays_positions_no_faster_than_the_airtime_budget(

@@ -14,7 +14,7 @@ ADR, trade or CONOPS text.
 | R1 | Two initial Raspberry Pi infrastructure nodes | One **authority** node (OpenTAKServer, maps, gateway) and one or more **access** nodes, installed by `os/ftx-2027-iec/install.sh` on Debian 13 or Raspberry Pi OS (trixie) | Lab install on x86 only |
 | R2 | Wi-Fi HaLow IP connectivity | A Morse Micro HaLowLink 2 on each node's Ethernet port, in its stock "Virtual Wire" bridge mode for two nodes; 802.11s mesh for three or more | Documented by the vendor; nothing bought or tested |
 | R3 | Conventional Wi-Fi for Android and iOS | `hostapd` on the Pi's onboard radio, bridged with the HaLow port into one LAN; channel and country from `regions/us-915/profile.yml` | Rendered and unit-tested; not run on a Pi |
-| R4 | Independent Meshtastic interoperability | (a) the bench LoRa gateway (`test/bench/fml-lora-gw.py`) as an OpenTAKServer client on the authority's USB radio; (b) phones may also use the Meshtastic apps' own built-in TAK servers with no MULE at all | Gateway: unit tests plus an independent end to end run on simulated `meshtasticd`; phone path: source-read only |
+| R4 | Independent Meshtastic interoperability | (a) the bench LoRa gateway (`test/bench/fml-lora-gw.py`) as an OpenTAKServer client on the authority's USB radio, and on an access node's radio as a standby LoRa fallback (section 5); (b) phones may also use the Meshtastic apps' own built-in TAK servers with no MULE at all | Gateway: unit tests plus an independent end to end run on simulated `meshtasticd`; phone path: source-read only |
 | R5 | OpenTAKServer hosting and administration | OpenTAKServer 1.8.4 from PyPI, pinned, with its web UI, behind nginx; four upstream processes minus the unauthenticated one | Lab: 22 of 22 end to end checks |
 | R6 | ATAK and iTAK as primary interfaces | Enrollment over 8446 and mutual-TLS CoT on 8089, the flow ATAK and iTAK use | Lab, synthetic clients; real phones not yet |
 | R7 | Position and text exchange | GeoChat to All Chat Rooms and direct messages; position (PLI) | Lab: chat and position relayed between two enrolled clients |
@@ -102,6 +102,16 @@ scheduled, so it meets that test; its software lives outside `mule/` and
 `services/` so that nothing production depends on it. The Program Owner should
 decide, after the exercise, which parts graduate through ADRs.
 
+The LoRa fallback (section 5) bridges ATAK multicast to LoRa in the bench
+gateway. `AGENTS.md` rule 6 and `FML-ADR-048` prefer upstream, and the TAK
+Meshtastic Gateway already bridges multicast to LoRa. Its version 1.1.0 lists
+no option to stand by or relay only when a server is unreachable (its PyPI page,
+read 2026-12-13), and it is set up around one TAK client's address. With HaLow
+up it would put every message on the air a second time; that is why the
+fallback is in the bench gateway instead. If that gateway gains a standby, or a
+supervisor starting and stopping it proves simpler, the upstream route should
+replace this one.
+
 ## 4. Upstream facts the design rests on
 
 Each fact was read in source or official documentation on 2026-12-13 and checked
@@ -154,33 +164,40 @@ references, is in `VERIFICATION-AND-BACKLOG.md` section 2.
     powered by 5 V 2 A USB-C. Whether its HaLow radio is covered by an FCC grant
     could not be confirmed from here: check the unit's label.
 
-## 5. Planned: LoRa fallback between the nodes (not built)
+## 5. LoRa fallback between the nodes (built, SIMULATED)
 
 The Program Owner asked on 2026-12-13 that the two nodes stay connected over
 Meshtastic when HaLow between them drops, with plain relay radios extending the
 separation. This follows the production design: LoRa is a separate non-IP
 degraded plane that carries only selected traffic (`FML-ADR-026`; CONOPS
 sections 35, 36 and 40: PLI, short text, status), and peer ATAK continues where
-local networking survives (CONOPS section 21). Nothing below is built yet.
+local networking survives (CONOPS section 21). It is built in the bench gateway
+`test/bench/fml-lora-gw.py` and wired into both node roles by the installer.
+Nothing about it has met a radio or a phone.
 
 | Part | Design |
 | --- | --- |
 | Radios | Each node gets its own USB Meshtastic radio and gateway. Relay radios in between need nothing else (`DEPLOYMENT-GUIDE.md` section 7) |
 | Node A (authority) | Unchanged: its gateway relays between OpenTAKServer and LoRa all the time |
-| Node B (access), HaLow up | Its gateway stands by, so each message crosses LoRa once |
-| Node B, HaLow down | Its gateway becomes active when it cannot reach `ots.<domain>:8089` for about 30 s, and talks to node B's phones over ATAK's standard multicast for positions and GeoChat (PyTAK supports multicast). Node B has no TAK server, so there is no second authority to reconcile |
-| Failback | Standby again after about 60 s of reaching the authority; phones reconnect to OpenTAKServer on their own |
+| Node B (access), HaLow up | Its gateway stands by and drops what it hears either way, so each message crosses LoRa once |
+| Node B, HaLow down | It probes `ots.<domain>:8089` every 10 s and becomes active after 3 failures in a row (about 30 s). It then talks to node B's phones over ATAK's default multicast groups: SA on 239.2.3.1:6969 and GeoChat on 224.10.10.1:17012, time-to-live 1, on node B's own address only. Node B has no TAK server, so there is no second authority to reconcile |
+| Failback | Standby again after 6 successful probes in a row (about 60 s); phones reconnect to OpenTAKServer on their own |
 | What crosses | Positions (at most one per person every 120 s) and GeoChat, both ways. Not markers, files, maps or anything else |
-| Duplicates | The gateway already drops its own echoes and repeated messages for 10 minutes; TAK clients replace a position by its identity. A message may show twice while a node switches over |
+| Formats | CoT XML only. A multicast datagram in TAK protocol version 1 (starts with byte `0xbf`) is counted as `multicast_protobuf` and not relayed, because which one ATAK sends on the mesh groups is unconfirmed (owner test O-18) |
+| Duplicates | The gateway drops its own echoes and repeated messages for 10 minutes and does not hear its own multicast; TAK clients replace a position by its identity. A message may show twice while a node switches over |
 | Coexistence | Independent antennas (CONOPS section 36). The HaLowLink 2 controls its own reconnection scanning, so the CONOPS priority for LoRa over aggressive HaLow reconnection cannot be enforced from the Pi |
 
-Assumptions to confirm before relying on it: ATAK sends and receives the default
-multicast groups while also connected to a server; iTAK's multicast support is
-unknown, so an iPhone on node B may see nothing in fallback unless it has its
-own radio; phones must keep receiving multicast with the screen off.
+The software digital twin run on 2026-12-13 (`VERIFICATION-AND-BACKLOG.md`
+section 2) exercised standby, failover, both directions and failback against
+two simulated Meshtastic radios, the lab OpenTAKServer and a fake phone in its
+own network namespace. That is `SIMULATED`: it says nothing about range,
+airtime under load, or what real phones do.
 
-Estimate: two to three working sessions to build and test against simulated
-radios, plus owner tests on two radios and two phones. Backlog item B-14.
+Assumptions still to confirm on phones: ATAK sends and receives the default
+multicast groups while also connected to a server, and in XML; iTAK's
+multicast support is unknown, so an iPhone on node B may see nothing in
+fallback unless it has its own radio; phones must keep receiving multicast
+with the screen off. Owner tests O-16 to O-19.
 
 ## 6. What is deliberately not in this increment
 
@@ -189,5 +206,5 @@ radios, plus owner tests on two radios and two phones. Backlog item B-14.
 - No host-level HaLow driver, batman-adv or second authority (the networked
   MULE, increment 2, is in the backlog).
 - No MeshCore (tasking priority 4; not started).
-- No automatic switching between bearers for phones (section 5 plans it
-  between the nodes).
+- No automatic switching between bearers for phones. Section 5 switches
+  node B between HaLow and LoRa for positions and chat only.

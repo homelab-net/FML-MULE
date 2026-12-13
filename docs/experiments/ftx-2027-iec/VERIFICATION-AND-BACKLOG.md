@@ -8,13 +8,14 @@ source-confirmed. No Raspberry Pi, HaLow unit, radio or phone has run it yet.
 
 | Test | Where | Result |
 | --- | --- | --- |
-| Renderer, map tool, status page unit tests (`test/unit/test_ftx_render.py`, `test_ftx_mbtiles.py`, `test_ftx_status.py`) | Repository `.venv` | Pass (renderer 23; four files together 97 passed, 6 skipped where the radio libraries are absent) |
-| LoRa gateway unit tests with the radio libraries installed (`test/unit/test_fml_lora_gw.py`) | Separate venv with `tools/requirements-lora.txt` | 60 passed |
+| Renderer, map tool, status page unit tests (`test/unit/test_ftx_render.py`, `test_ftx_mbtiles.py`, `test_ftx_status.py`) | Repository `.venv` | Pass (renderer 26; five files with the HaLow HAT tests, 110 passed and 6 skipped where the radio libraries are absent) |
+| LoRa gateway unit tests with the radio libraries installed (`test/unit/test_fml_lora_gw.py`) | Separate venv with `tools/requirements-lora.txt` | 66 passed |
 | `install.sh --lab` on Ubuntu 24.04 x86_64 | Cloud machine | Exit 0; idempotent across seven runs |
 | End to end smoke, `test/ftx-2027-iec/lab_smoke.py` | Same machine, node isolated on its own bridge | 22 of 22; record in `lab-smoke-2026-12-13.json` |
 | Gateway end to end against OpenTAKServer with two simulated `meshtasticd` 2.7.26 radios | Separate verification agent | Phone-style PLI to TAK: pass. TAK chat and PLI to LoRa: pass. Radio position report to TAK marker: pass |
 | Adversarial checks: unauthenticated CoT port, port access matrix, tile edge cases, path traversal | Separate verification agent | Found two defects (below, fixed); the rest sound |
 | HaLow HAT bundle, `os/ftx-2027-iec/halow-hat/build-bundle.sh` (2026-12-13) | x86_64 cross build | Builds: Morse 6.12.21 kernel (21 min on 4 cores), `morse.ko` and `dot11ah.ko` with version magic `6.12.21-v8-halow+` and the `morse,mm610x-spi` device-tree alias, firmware, overlay; 37 MB bundle. `morse_cli`, `wpa_supplicant_s1g` and `hostapd_s1g` compile with the installer's options (x86 check; the Pi builds them natively). Nothing run on a Pi |
+| LoRa fallback between the nodes (`INITIAL-CAPABILITY.md` section 5), software digital twin (2026-12-13) | Cloud machine: lab OpenTAKServer, two simulated `meshtasticd` 2.7.26 radios bridged by `socat`, node A's gateway in server mode with its installed certificate, node B's gateway in multicast mode on a separate bridge, a fake phone in its own network namespace, and a TCP listener standing in for the authority | `SIMULATED`, all pass. Standby: phone SA and chat and LoRa traffic dropped (`standby_dropped` 3), nothing reached the server. Authority removed: active 21 s later. Phone SA and GeoChat on the multicast groups reached a TAK server client over LoRa. A server position and All Chat reached the phone on 239.2.3.1 and 224.10.10.1, chat text intact. Authority back: standby 60 s later, and a phone chat sent then did not reach the server. A second cycle repeated it |
 | Full `tools/lint.sh` | Same machine | Every step passes after the gitleaks allowlist change approved on 2026-12-13 (section 3) |
 
 The 22 smoke checks: default admin password replaced and refused; admin login;
@@ -184,6 +185,10 @@ upgraded to `HARDWARE-VERIFIED`.
 | O-13 | A relay radio between two radios out of each other's range: CLIENT role, then ROUTER with rebroadcast mode set back to All | TAK positions and chat cross in both cases; with ROUTER left at its default, they do not |
 | O-14 | Three HaLowLink 2 units in 802.11s mesh mode, the middle one on a power bank | Ping and enrollment across the relay |
 | O-15 | Heltec HATs on the two MULE Pi 4s with the optional HaLow kernel bundle: the bench test in `os/ftx-2027-iec/halow-hat/README.md` (driver loads, interface appears, the two nodes link by 802.11s, the link joins `br0`, a phone on node B enrolls with node A, one-hour soak). Record antenna, separation, orientation and power first (`docs/evidence/README.md`) | Every step passes by about 2026-12-27; otherwise buy HaLowLink 2 units |
+| O-16 | LoRa fallback with two radios on the bench: node A and node B each with a radio, HaLow up, then HaLow unplugged, then plugged back in. Watch `journalctl -u ftx-lora-gw` on node B | Node B logs `"failover"` with `"relaying": true` about 30 s after the unplug and `false` about 60 s after the replug; nothing is relayed twice while HaLow is up |
+| O-17 | O-16 with an ATAK phone on each node, mesh SA left at its default, then a relay radio in between with the two nodes out of each other's LoRa range | With HaLow down: the node A phone sees the node B phone move and All Chat crosses both ways; the node B phone reconnects to the server on its own after failback |
+| O-18 | Capture ATAK's mesh traffic on node B's Wi-Fi (`tcpdump -i br0 -X udp port 6969 or udp port 17012`) | Record whether it is XML (`<event`) or TAK protocol version 1 (first byte `0xbf`); if the latter, the gateway counts it as `multicast_protobuf` and B-15 is needed |
+| O-19 | O-17 with iTAK on node B, and with each phone's screen off for five minutes | Record whether iTAK sends and receives mesh SA and chat, and whether a sleeping phone still receives |
 
 ## 7. Backlog, in priority order
 
@@ -202,10 +207,11 @@ upgraded to `HARDWARE-VERIFIED`.
 | B-11 | MeshCore evaluation | P4 | Not started |
 | B-12 | After the exercise: decide which parts graduate through ADRs (gateway promotion, HaLow approach, enrollment) | Program Owner | |
 | B-13 | Heltec HT-HC01P HATs on the MULE Pis (`os/ftx-2027-iec/halow-hat/`): owner test O-15; if it passes, start the mesh and bridge at boot and record the setup in the deployment guide. Confirm FCC coverage of the HC01P V2 card | P1, decide by about 2026-12-27 | 1 session after O-15 passes |
-| B-14 | LoRa fallback between the nodes (`INITIAL-CAPABILITY.md` section 5): node B gateway with standby and multicast modes, failover and failback, tested against two simulated radios; then owner tests with two radios and phones | P1 if wanted for January | 2 to 3 sessions |
+| B-14 | LoRa fallback between the nodes (`INITIAL-CAPABILITY.md` section 5): built and `SIMULATED` on 2026-12-13. Left: owner tests O-16 to O-19 and fixes from what they find | P1 if wanted for January | 1 session after the owner tests |
+| B-15 | Only if O-18 shows ATAK sends TAK protocol version 1 on the mesh groups: decode and encode it in the gateway | P2 | 1 session |
 
 Estimated remaining engineering effort before the exercise: about 6 to 9
-working sessions, or 8 to 12 with the LoRa fallback (B-14), most of it hardware
+working sessions, plus about 1 for fixes from the LoRa fallback owner tests (B-14), most of it hardware
 testing and the fixes it produces. The exercise is about six weeks away, so the
 owner tests in B-1 should start as soon as the HaLowLink 2 units arrive.
 

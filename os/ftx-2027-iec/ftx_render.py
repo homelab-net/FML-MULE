@@ -45,8 +45,9 @@ REPO = HERE.parents[1]
 
 #: The roles a node may take. "authority" runs the one predefined OpenTAKServer
 #: (tasking section 3: "One predefined authoritative OTS instance"); "access"
-#: extends the access network and the maps over HaLow. Every node may carry the
-#: LoRa gateway, but only one should (see Translator loop notes in the gateway).
+#: extends the access network and the maps over HaLow. Any node may carry a
+#: LoRa gateway: the authority's relays all the time, an access node's only
+#: while the authority cannot be reached, so each message crosses LoRa once.
 ROLES = ("authority", "access")
 
 #: Keys that would put a secret into a file meant to be copied between nodes.
@@ -71,6 +72,10 @@ SSID_MAX_BYTES = 32
 #: max_channel_util_percent). Ten phones every 60 s through two relays would
 #: need about 50 %; every 120 s, about 25 %. The gateway's own default is 60 s.
 LORA_PLI_INTERVAL_S = 120
+
+#: OpenTAKServer's mutual-TLS CoT port, the one phones and the gateway use
+#: (templates/nginx-ots.conf and the eud_handler_ssl unit).
+TAK_TLS_PORT = 8089
 
 
 class DeploymentError(ValueError):
@@ -394,12 +399,26 @@ def values_for(
     gw_user = "gw_" + n.name.replace("-", "_")
     gw_args = ""
     if n.lora_device:
-        gw_args = (
-            f"--host ots.{domain} --dev {n.lora_device} "
-            f"--channel {lora['channel_name']} --allow-primary "
-            f"--pli-interval {LORA_PLI_INTERVAL_S}"
+        common = (
+            f"--dev {n.lora_device} --channel {lora['channel_name']} "
+            f"--allow-primary --pli-interval {LORA_PLI_INTERVAL_S}"
             + (" --relay-node-positions" if lora.get("relay_node_positions") else "")
         )
+        if n.role == "authority":
+            # Relays between OpenTAKServer and LoRa all the time.
+            gw_args = (
+                f"--host ots.{domain} {common} --cert /etc/fml-ftx/gw/gw.pem "
+                "--key /etc/fml-ftx/gw/gw.key --ca /etc/fml-ftx/gw/ca.pem "
+                "--no-hostname-check"
+            )
+        else:
+            # The LoRa fallback between nodes (INITIAL-CAPABILITY.md section 5):
+            # no TAK server here, so ATAK's own multicast on this node's access
+            # network, relayed only while the authority cannot be reached.
+            gw_args = (
+                f"--tak multicast --multicast-if {n.address} "
+                f"--standby-while-reachable ots.{domain}:{TAK_TLS_PORT} {common}"
+            )
     return {
         "node_name": n.name,
         "role": n.role,

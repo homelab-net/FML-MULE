@@ -2,8 +2,10 @@
 # Rendered by os/ftx-2027-iec/ftx_render.py. Runs the bench gateway
 # (test/bench/fml-lora-gw.py) as an experimental field service; see
 # docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md for why the bench
-# instrument is fielded and what it does not do. Its client certificate names
-# the OpenTAKServer user ${gw_user}, which ftx-ots-bootstrap creates.
+# instrument is fielded and what it does not do. On the authority its client
+# certificate names the OpenTAKServer user ${gw_user}, which ftx-ots-bootstrap
+# creates; on an access node it uses ATAK multicast and stands by while the
+# authority is reachable (INITIAL-CAPABILITY.md section 5).
 [Unit]
 Description=LoRa TAK gateway on ${lora_device} (FTX experimental)
 After=network-online.target
@@ -13,7 +15,7 @@ Wants=network-online.target
 User=ftx-gw
 Group=dialout
 WorkingDirectory=/opt/fml-ftx/repo
-ExecStart=/opt/fml-ftx/gw-venv/bin/python test/bench/fml-lora-gw.py ${gw_args} --cert /etc/fml-ftx/gw/gw.pem --key /etc/fml-ftx/gw/gw.key --ca /etc/fml-ftx/gw/ca.pem --no-hostname-check --callsign GW-${node_name} --uid fml-ftx-gw-${node_name}
+ExecStart=/opt/fml-ftx/gw-venv/bin/python test/bench/fml-lora-gw.py ${gw_args} --callsign GW-${node_name} --uid fml-ftx-gw-${node_name}
 Restart=always
 RestartSec=10s
 

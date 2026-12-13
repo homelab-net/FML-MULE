@@ -17,6 +17,14 @@ authoritative and reconnects across a swap. Transport is PyTAK
 (`pytak.protocol_factory`, FML-ADR-033); this file adds the reconnect loop PyTAK's
 workers lack, and the translation.
 
+MULTICAST MODE. With ``--tak multicast`` the TAK side is not a server but ATAK's
+default mesh groups on one interface (SA and GeoChat, CoT XML only, time-to-live
+1, no loopback), for a node with no TAK server of its own. It is meant to run
+with ``--standby-while-reachable`` as the FTX access node's LoRa fallback
+(``docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md`` section 5). This is close
+to what option 2 above does; it lives here because option 2 has no standby, so
+with the IP link up it would put every message on the air a second time.
+
 WHAT IT CARRIES. GeoChat and PLI only (Meshtastic bandwidth), in FML-ADR-070's
 encoding: upstream's TAKPacket on the ATAK plugin port, sender in
 `Contact.callsign`, recipient in `GeoChat.to`. With ``--lora-format text`` it
@@ -55,8 +63,10 @@ THE RULES IT HOLDS, and where they come from:
   own, or a remote EUD's uid it relays for, is an echo and is dropped; a
   chat reaching several of its sessions is acted on once (by messageId). This
   does NOT dedupe across two gateways attached to one server: with the IP mesh
-  up, two gateways would each relay the same traffic. Relaying only while a node
-  is partitioned from the authority is the intended fix (plan S3), not built yet.
+  up, two gateways would each relay the same traffic. ``--standby-while-reachable``
+  is the fix (plan S3): such a gateway relays nothing, either way, while it can
+  open a TCP connection to the authority, and only after FAILOVER_AFTER failed
+  probes in a row; it stands by again after FAILBACK_AFTER successes.
 - A uid this gateway itself put on LoRa that comes back from LoRa is an echo
   and is refused, so a node that re-sends LoRa traffic cannot loop it.
 - Bare Meshtastic text is attributed to a TAK identity only when its node sent
@@ -86,6 +96,8 @@ import glob
 import hashlib
 import json
 import re
+import socket
+import struct
 import sys
 import time
 import uuid
@@ -147,6 +159,29 @@ QUEUE_AGE_S = 120.0
 PROXY_PER_NODE = 8
 PROXY_TOTAL = 32
 PROXY_IDLE_S = 900.0
+#: ATAK's default multicast groups, for a gateway with no TAK server behind it
+#: (FTX LoRa fallback, docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md
+#: section 5). ATAK-CIV source at 889eee2 (2024-10-18): CotService
+#: _addDefaultInputs adds "SA Multicast" 239.2.3.1:6969 as input and output;
+#: ChatManagerMapComponent sends All Chat Rooms to 224.10.10.1:17012
+#: (chat_preferences.xml defaults).
+SA_GROUP = ("239.2.3.1", 6969)
+CHAT_GROUP = ("224.10.10.1", 17012)
+#: The first byte of a TAK protocol version 1 mesh datagram (0xbf, then the
+#: version, then 0xbf); version 0 is the CoT XML this gateway decodes.
+TAK_PROTO_MAGIC = b"\xbf"
+#: Link-local only: the access network is one bridge and nothing routes it.
+MULTICAST_TTL = 1
+#: A standby gateway relays only while the authority's TAK server cannot be
+#: reached, so each message crosses LoRa once while HaLow is up (FML-ADR-026:
+#: LoRa is the degraded plane). One TCP connect probe every PROBE_INTERVAL_S;
+#: FAILOVER_AFTER failures in a row make it relay (about 30 s), and
+#: FAILBACK_AFTER successes in a row make it stand by again (about 60 s), so a
+#: link that flaps does not switch on every probe.
+PROBE_INTERVAL_S = 10.0
+PROBE_TIMEOUT_S = 5.0
+FAILOVER_AFTER = 3
+FAILBACK_AFTER = 6
 PROXY_SA_REFRESH_S = 60.0
 SEEN_MESSAGE_TTL_S = 600.0
 #: Upstream's own string limits (meshtastic protobufs, atak.options max_size),
@@ -886,6 +921,56 @@ class Proxy:
     task: asyncio.Task | None = None
 
 
+@dataclass
+class Failover:
+    """Whether a standby gateway relays, from probes of the authority.
+
+    Pure: fed one probe result at a time, it says whether to relay. A gateway
+    with no standby target is built active and never fed.
+    """
+
+    active: bool = False
+    fails: int = 0
+    oks: int = 0
+
+    def observe(self, reachable: bool) -> bool:
+        """Record one probe; return whether this gateway relays now."""
+        if reachable:
+            self.oks, self.fails = self.oks + 1, 0
+            if self.active and self.oks >= FAILBACK_AFTER:
+                self.active = False
+        else:
+            self.fails, self.oks = self.fails + 1, 0
+            if not self.active and self.fails >= FAILOVER_AFTER:
+                self.active = True
+        return self.active
+
+
+def multicast_socket(group: tuple[str, int], iface: str) -> socket.socket:
+    """Open a non-blocking UDP socket joined to `group` on the interface `iface`.
+
+    Loopback is off, so the gateway never reads back what it sent; other hosts
+    on the access network, the phones, receive it as usual.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("", group[1]))
+    membership = struct.pack(
+        "4s4s", socket.inet_aton(group[0]), socket.inet_aton(iface)
+    )
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(iface))
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, MULTICAST_TTL)
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 0)
+    sock.setblocking(False)
+    return sock
+
+
+def multicast_group_for(xml: bytes) -> tuple[str, int]:
+    """Return the ATAK multicast group a CoT event belongs on."""
+    return CHAT_GROUP if b'type="b-t-f"' in xml else SA_GROUP
+
+
 class Gateway:
     """Radio + PyTAK connections around a Translator."""
 
@@ -899,7 +984,17 @@ class Gateway:
         self.stats = dict.fromkeys(
             ("to_tak", "to_lora", "refused", "flushed", "overflow", "connects"), 0
         )
-        self.stats.update(proxies=0, proxy_fallback=0)
+        self.stats.update(
+            proxies=0, proxy_fallback=0, standby_dropped=0, multicast_protobuf=0
+        )
+        standby = getattr(a, "standby_while_reachable", None)
+        self.failover = Failover(active=standby is None)
+        self.multicast = getattr(a, "tak", "server") == "multicast"
+        self.mc: dict[tuple[str, int], socket.socket] = {}
+
+    def relaying(self) -> bool:
+        """Whether this gateway relays now (always, unless it is a standby)."""
+        return self.failover.active
 
     def radio_up(self, loop: asyncio.AbstractEventLoop, inbox: asyncio.Queue) -> None:
         """Open the radio and route accepted packets into the event loop."""
@@ -1026,12 +1121,17 @@ class Gateway:
         """Forward accepted LoRa messages to the server."""
         while True:
             m: LoraIn = await inbox.get()
+            if not self.relaying():
+                self.stats["standby_dropped"] += 1
+                continue
             for out in self.apply(self.tr.from_lora(m), "lora"):
                 # The sender as the server sees it, after any attribution.
                 sender = out.callsign or m.callsign
                 log("lora->tak", kind=m.kind, sender=sender, to=m.to)
                 self.stats["to_tak"] += 1
-                if not (out.via and await self.proxy_send(out)):
+                if self.multicast:
+                    self.multicast_send(out.xml)
+                elif not (out.via and await self.proxy_send(out)):
                     await self.tak_send(out.xml)
 
     # ---- per-remote-EUD sessions -------------------------------------------
@@ -1147,14 +1247,71 @@ class Gateway:
             except asyncio.IncompleteReadError:
                 raise ConnectionError("server closed") from None
             start = frame.find(b"<event")
-            if start >= 0:
+            if start >= 0 and self.relaying():
                 self.apply(self.tr.from_tak(frame[start:], time.time()), "tak")
 
     async def keepalive(self) -> None:
-        """Re-send this gateway's SA every 30 s."""
-        while True:
+        """Re-send this gateway's SA every 30 s (server mode only)."""
+        while not self.multicast:
             await asyncio.sleep(30)
             await self.tak_send(self.announce(), hold=False)
+
+    # ---- multicast mode: no TAK server behind this gateway -----------------
+
+    def multicast_send(self, xml: bytes) -> None:
+        """Send one CoT event to the ATAK multicast group it belongs on."""
+        group = multicast_group_for(xml)
+        try:
+            self.mc[group].sendto(xml, group)
+        except (OSError, KeyError) as e:
+            log("multicast send error", group=group[0], err=str(e)[:80])
+
+    async def multicast_session(self) -> None:
+        """Read ATAK's SA and chat multicast and relay it, while relaying."""
+        loop = asyncio.get_running_loop()
+        for group in (SA_GROUP, CHAT_GROUP):
+            self.mc[group] = multicast_socket(group, self.a.multicast_if)
+        log("multicast joined", iface=self.a.multicast_if)
+
+        async def read(group: tuple[str, int]) -> None:
+            sock = self.mc[group]
+            while True:
+                self.on_multicast(await loop.sock_recv(sock, 65535))
+
+        await asyncio.gather(read(SA_GROUP), read(CHAT_GROUP))
+
+    def on_multicast(self, data: bytes) -> None:
+        """Relay one multicast datagram from a phone to LoRa, while relaying."""
+        if data[:1] == TAK_PROTO_MAGIC:
+            # TAK protocol version 1 (protobuf) on the mesh. Only XML (version
+            # 0) is decoded here; counted so an owner test can see whether the
+            # phones send it.
+            self.stats["multicast_protobuf"] += 1
+            return
+        start = data.find(b"<event")
+        if start < 0:
+            return
+        if not self.relaying():
+            self.stats["standby_dropped"] += 1
+            return
+        self.apply(self.tr.from_tak(data[start:], time.time()), "multicast")
+
+    async def probe(self) -> None:
+        """Probe the authority and switch between standby and relaying."""
+        host, port = self.a.standby_while_reachable.rsplit(":", 1)
+        while True:
+            try:
+                _, writer = await asyncio.wait_for(
+                    asyncio.open_connection(host, int(port)), PROBE_TIMEOUT_S
+                )
+                writer.close()
+                reachable = True
+            except (OSError, TimeoutError):
+                reachable = False
+            was = self.failover.active
+            if self.failover.observe(reachable) != was:
+                log("failover", relaying=self.failover.active, authority=host)
+            await asyncio.sleep(PROBE_INTERVAL_S)
 
     async def report(self) -> None:
         """Log counters every 60 s."""
@@ -1167,7 +1324,12 @@ class Gateway:
         loop, inbox = asyncio.get_running_loop(), asyncio.Queue()
         self.radio_up(loop, inbox)
         tasks = [self.pump_lora(inbox), self.keepalive(), self.report()]
+        if getattr(self.a, "standby_while_reachable", None):
+            tasks.append(self.probe())
         self.background = [asyncio.create_task(c) for c in tasks]
+        if self.multicast:
+            await self.multicast_session()
+            return
         while True:
             try:
                 await self.session()
@@ -1184,9 +1346,25 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--host", default="tak.field")
     p.add_argument("--port", type=int, default=8089)
-    p.add_argument("--cert", required=True)
-    p.add_argument("--key", required=True)
-    p.add_argument("--ca", required=True)
+    p.add_argument("--cert", help="client certificate (server mode)")
+    p.add_argument("--key", help="client key (server mode)")
+    p.add_argument("--ca", help="CA certificate (server mode)")
+    p.add_argument(
+        "--tak",
+        choices=["server", "multicast"],
+        default="server",
+        help="where TAK traffic comes from: a TAK server (default), or ATAK's "
+        "standard multicast on the local network, for a node with no server",
+    )
+    p.add_argument(
+        "--multicast-if",
+        help="the IPv4 address of the interface to join multicast on",
+    )
+    p.add_argument(
+        "--standby-while-reachable",
+        metavar="HOST:PORT",
+        help="relay only while this TAK server cannot be reached",
+    )
     p.add_argument(
         "--no-hostname-check",
         action="store_true",
@@ -1215,6 +1393,10 @@ def main() -> None:
     p.add_argument("--pli-interval", type=float, default=60.0)
     a = p.parse_args()
     a.room = a.room or [ALL_CHAT]
+    if a.tak == "server" and not (a.cert and a.key and a.ca):
+        p.error("server mode needs --cert, --key and --ca")
+    if a.tak == "multicast" and not a.multicast_if:
+        p.error("multicast mode needs --multicast-if")
     asyncio.run(Gateway(a).run())
 
 

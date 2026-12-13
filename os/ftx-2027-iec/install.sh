@@ -252,9 +252,10 @@ if [ -n "$LORA" ]; then
     install -m 0640 -g ftx-gw "$certdir/$gwname.pem" "$CONF/gw/gw.pem"
     install -m 0640 -g ftx-gw "$certdir/$gwname.nopass.key" "$CONF/gw/gw.key"
     install -m 0644 "$OTS_HOME/ca/ca.pem" "$CONF/gw/ca.pem"
-  else
-    printf 'install.sh: copy gw.pem, gw.key and ca.pem for this gateway into %s/gw\n' "$CONF" >&2
   fi
+  # An access node's gateway needs no certificate: it uses ATAK multicast on
+  # this node's own network and relays only while the authority is unreachable
+  # (docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md section 5).
 fi
 
 # --- the repository subset the node runs -------------------------------------

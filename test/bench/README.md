@@ -96,6 +96,12 @@ bound to the recipient. It carries each sender's own uid in
 `Contact.device_callsign`, so a user is one identity whether reached over IP or
 LoRa, and it refuses a carried uid that already belongs to a local client.
 
+With `--standby-while-reachable HOST:PORT` it relays nothing while it can reach
+that server and takes over after about 30 s without it; with `--tak multicast`
+its TAK side is ATAK's default mesh multicast on one interface instead of a
+server. Together they are the FTX access node's LoRa fallback
+(`docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md` section 5).
+
 It reads upstream's compressed `TAKPacket` strings as well as plain ones,
 honouring `is_compressed`, through a bounded pure-Python Unishox2 decoder
 (`unishox2_decode.py`, ported from the reference implementation) and

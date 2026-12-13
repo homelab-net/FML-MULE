@@ -19,7 +19,7 @@ folder outside the checkout and edit the copies there.
 | Official 5 V 3 A (Pi 4) or 5 V 5 A (Pi 5) supply | 1 | Commercial power for this exercise. |
 | HaLowLink 2, US version | 1 | Its own 5 V 2 A USB-C supply; do not power it from the Pi. Heltec HT-HC01P HaLow HATs on the nodes may replace them if owner test O-15 passes (`os/ftx-2027-iec/halow-hat/README.md`). |
 | Short Ethernet patch cable | 1 | Pi Ethernet port to the HaLowLink 2's LAN port. |
-| Meshtastic radio with USB | 1, authority only | For the gateway. Same firmware as every other radio. |
+| Meshtastic radio with USB | 1 | For the gateway. Same firmware as every other radio. The access node's radio is only for the LoRa fallback between the nodes (section 7); without it, set no `lora_device` in its node file. |
 | A laptop | 1 for the team | For flashing, building maps and the OpenTAKServer web page. |
 
 An Intel N150-class mini PC running Debian 13 can stand in for either node for
@@ -37,7 +37,7 @@ Debian 13 on x86_64 for that reason.
 3. In each node file set `name`, `role` (one `authority`, the rest `access`),
    `index` (1 for the authority, then 2, 3 and so on), `address` (the authority
    uses `lan.authority_address`), the Wi-Fi interface (`wlan0`), the Ethernet
-   port wired to the HaLow unit (`eth0`) and, on the authority only,
+   port wired to the HaLow unit (`eth0`) and, where the node has a radio,
    `lora_device`.
 4. Check the files before going further (*lab-tested*):
 
@@ -96,8 +96,8 @@ services without touching the network (*lab-tested*, seven runs).
 What runs at boot (*untested under systemd boot*): `systemd-networkd` (bridge
 `br0`), `ftx-hostapd`, `dnsmasq`, `nginx`, `chrony`, `ftx-martin`,
 `ftx-status.timer`; on the authority also `opentakserver`, `cot_parser`,
-`eud_handler_ssl`, the one-shot `ftx-ots-bootstrap`, and `ftx-lora-gw` when it
-has a radio.
+`eud_handler_ssl` and the one-shot `ftx-ots-bootstrap`; on either node
+`ftx-lora-gw` when its node file names a `lora_device`.
 
 **The OpenTAKServer administrator password.** The first start creates
 `administrator` / `password`; `ftx-ots-bootstrap` replaces it within seconds of
@@ -164,7 +164,7 @@ Set them with the Meshtastic app before the exercise.
 - **Standalone GPS units:** CLIENT or TRACKER role, GPS on, position broadcast
   every few minutes. They appear on TAK as `MESHTASTIC-<id>` markers labelled
   as radio fixes, stale after 15 minutes.
-- **Gateway radio** (USB on the authority): CLIENT role, same channel, no GPS
+- **Gateway radios** (USB on each node): CLIENT role, same channel, no GPS
   needed.
 
 ### Relay radios to extend LoRa range
@@ -192,6 +192,29 @@ traffic; it needs no MULE and no phone. From the 2.7.26 firmware source:
   preset, and the firmware holds back some sends above 40 % channel use. The
   gateway therefore relays each TAK identity's position at most every 120 s.
   MediumFast is about three times faster on air with less range.
+
+### LoRa fallback between the nodes (*simulated only*)
+
+With a radio on each node, the two nodes keep exchanging positions and All
+Chat over LoRa when HaLow between them drops (`INITIAL-CAPABILITY.md`
+section 5). Nothing extra to set up beyond the radio and `lora_device` in the
+access node's file; the installer configures both gateways.
+
+- **HaLow up:** node B's gateway stands by and relays nothing. Phones on both
+  nodes use OpenTAKServer as usual.
+- **HaLow down:** after about 30 s node B's gateway starts relaying between
+  LoRa and ATAK's mesh multicast on node B's Wi-Fi. ATAK phones on node B see
+  node A's people and All Chat, at most one position per person every 120 s.
+  Markers, files, maps and direct chats do not cross.
+- **HaLow back:** about 60 s later node B's gateway stands by again and phones
+  reconnect to the server on their own. A message may show twice around a
+  switch.
+- **Check it:** `journalctl -u ftx-lora-gw` on node B shows `"failover"` lines
+  when it switches, and a `"stats"` line every minute.
+- **Not known yet:** whether ATAK keeps mesh SA on while connected to a server,
+  whether iTAK does mesh SA at all, and whether a phone with its screen off
+  still receives it. Owner tests O-16 to O-19 settle these before anyone relies
+  on it.
 
 Phones can also use LoRa without the MULE: Meshtastic for Android 2.8.5 and for
 iOS 2.7.30 each have a built-in TAK server (Settings, TAK Server) that exports a

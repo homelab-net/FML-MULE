@@ -9,6 +9,7 @@ it is absent (CI); the bench host runs it.
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import random
@@ -16,6 +17,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -711,3 +713,100 @@ def test_a_manual_position_is_not_labelled_gps() -> None:
     ev = ET.fromstring(out.xml)  # noqa: S314 (built by the module under test)
     assert ev.find("detail/precisionlocation").get("geopointsrc") == "USER"
     assert "fixed" in (ev.findtext("detail/remarks") or "")
+
+
+# ----------------------------------------- FTX 2027: LoRa fallback between nodes
+# A node with no TAK server relays ATAK multicast to LoRa, and only while the
+# authority's server cannot be reached (INITIAL-CAPABILITY.md section 5).
+
+
+def test_standby_switches_only_after_consecutive_probes() -> None:
+    f = gw.Failover()
+    for _ in range(gw.FAILOVER_AFTER - 1):
+        assert f.observe(reachable=False) is False
+    assert f.observe(reachable=True) is False  # one success resets the count
+    for _ in range(gw.FAILOVER_AFTER - 1):
+        assert f.observe(reachable=False) is False
+    assert f.observe(reachable=False) is True  # HaLow down: relay
+    for _ in range(gw.FAILBACK_AFTER - 1):
+        assert f.observe(reachable=True) is True
+    assert f.observe(reachable=False) is True  # a flap does not fail back
+    for _ in range(gw.FAILBACK_AFTER - 1):
+        assert f.observe(reachable=True) is True
+    assert f.observe(reachable=True) is False  # authority back: stand by
+
+
+def test_chat_goes_to_the_chat_group_and_everything_else_to_sa() -> None:
+    chat = gw.build_geochat("IP1", IP_UID, gw.ALL_CHAT, gw.ALL_CHAT, "hi")
+    pli = gw.build_pli("IP1", IP_UID, (1.0, 2.0, 3.0))
+    assert gw.multicast_group_for(chat) == gw.CHAT_GROUP
+    assert gw.multicast_group_for(pli) == gw.SA_GROUP
+
+
+def _multicast_gateway(standby: str | None) -> tuple[Any, list, list]:
+    from types import SimpleNamespace as NS
+
+    args = NS(
+        uid=GW_UID,
+        room=[ROOM],
+        lora_format="tak",
+        pli_interval=60.0,
+        dev="x",
+        tak="multicast",
+        multicast_if="10.77.0.2",
+        standby_while_reachable=standby,
+    )
+    g = gw.Gateway(args)
+    on_air: list = []
+    to_phones: list = []
+    g.lora_send = on_air.append
+    g.multicast_send = to_phones.append
+    return g, on_air, to_phones
+
+
+def test_a_standby_gateway_relays_nothing_either_way() -> None:
+    g, on_air, to_phones = _multicast_gateway("ots.ftx.lan:8089")
+    g.on_multicast(gw.build_pli("IP1", IP_UID, (1.0, 2.0, 3.0)))
+    inbox: asyncio.Queue = asyncio.Queue()
+    inbox.put_nowait(gw.LoraIn("pli", NODE, "R1", point=(1.0, 2.0, 3.0)))
+
+    async def one() -> None:
+        task = asyncio.create_task(g.pump_lora(inbox))
+        await asyncio.sleep(0.05)
+        task.cancel()
+
+    asyncio.run(one())
+    assert on_air == []
+    assert to_phones == []
+    assert g.stats["standby_dropped"] == 2
+
+
+def test_an_active_multicast_gateway_relays_both_ways() -> None:
+    g, on_air, to_phones = _multicast_gateway("ots.ftx.lan:8089")
+    for _ in range(gw.FAILOVER_AFTER):
+        g.failover.observe(reachable=False)
+    g.on_multicast(gw.build_pli("IP1", IP_UID, (1.0, 2.0, 3.0)))
+    assert [o.kind for o in on_air] == ["pli"]
+    inbox: asyncio.Queue = asyncio.Queue()
+    inbox.put_nowait(gw.LoraIn("pli", NODE, "R1", point=(1.0, 2.0, 3.0)))
+
+    async def one() -> None:
+        task = asyncio.create_task(g.pump_lora(inbox))
+        await asyncio.sleep(0.05)
+        task.cancel()
+
+    asyncio.run(one())
+    assert len(to_phones) == 1
+    assert b'callsign="R1"' in to_phones[0]
+
+
+def test_protobuf_mesh_datagrams_are_counted_not_guessed_at() -> None:
+    g, on_air, _ = _multicast_gateway(None)
+    g.on_multicast(b"\xbf\x01\xbf\x12\x00")
+    assert on_air == []
+    assert g.stats["multicast_protobuf"] == 1
+
+
+def test_a_gateway_with_no_standby_target_always_relays() -> None:
+    g, _, _ = _multicast_gateway(None)
+    assert g.relaying() is True
