@@ -176,8 +176,16 @@ fi
 # is done when tools/lint.sh passes, and a command that omits the shell tests
 # makes that sentence untrue. Two failures survived unnoticed that way.
 
+# bats runs the tests in parallel when GNU parallel is installed (bats-core
+# documents `--jobs` as needing it). Every test plants its violations in its
+# own $BATS_TEST_TMPDIR, so no two share a tree. tools/install-deps.sh installs
+# parallel; without it the tests run one at a time, as before.
 if have bats; then
-  run "bats" bats test/unit
+  if have parallel; then
+    run "bats" bats --jobs "$(getconf _NPROCESSORS_ONLN)" test/unit
+  else
+    run "bats" bats test/unit
+  fi
 else
   skip "bats" bats
 fi
