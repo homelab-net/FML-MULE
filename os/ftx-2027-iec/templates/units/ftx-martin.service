@@ -1,0 +1,20 @@
+# FTX 2027 experimental node ${node_name}: Martin tile server.
+# Rendered by os/ftx-2027-iec/ftx_render.py. A native binary under a dynamic
+# unprivileged user with read-only maps, standing in for the production
+# rootless Quadlet (services/quadlets/martin.container, FML-ADR-029).
+[Unit]
+Description=Martin local map tiles (FTX experimental)
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/opt/fml-ftx/bin/martin --config /etc/fml-ftx/martin.yaml
+ReadOnlyPaths=/var/lib/fml-ftx/maps
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

@@ -49,6 +49,7 @@ gate in `os/release/README.md`.
 | `fixtures/` | Recorded output captured from real hardware, replayed against fakes. |
 | `stages/` | Qualification stage definitions. One directory per stage. |
 | `bench/` | Bench procedures and instrumentation notes. |
+| `ftx-2027-iec/` | Experimental (FTX 2027): the laboratory start-up and end to end smoke test of an FTX node. |
 | `results/` | Measured data from stage execution. Structured, currently empty. |
 
 ## Can these tests fail?

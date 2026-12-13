@@ -111,6 +111,20 @@ CHANNEL = "MULE-TEST"
 #: Not "MESH-": iTAK appears to treat MESH-* contacts as reachable only through
 #: its own Meshtastic radio and silently drops replies to them (bench, 2026-10-18).
 MESH_PREFIX = "FMLR-"
+#: The uid prefix for a plain Meshtastic radio's own position. It matches the
+#: phone apps' "Mesh to CoT" uid, MESHTASTIC-%08X (Meshtastic-Android 2.8.5
+#: MeshNodeCoTConversion.kt, aligned with Meshtastic-Apple TAKMeshtasticBridge),
+#: so one radio is one marker whichever bridge drew it.
+NODE_PREFIX = "MESHTASTIC-"
+#: How long a radio's own position stays fresh on the TAK map. 15 minutes is
+#: the phone apps' own Mesh-to-CoT stale time (Meshtastic-Android 2.8.5
+#: TAKDefaults.kt); a TAK_TRACKER reports every 180 s on a private channel
+#: (firmware 2.7.26 NodeDB.cpp installRoleDefaults), so a live tracker never
+#: goes stale and a silent one is shown stale within 15 minutes.
+NODE_STALE_S = 900.0
+#: CoT type for a radio that is not a TAK user: equipment, sensor. The same type
+#: the Meshtastic ATAK plugin 1.1.42 drew Meshtastic nodes with.
+NODE_COT_TYPE = "a-f-G-E-S"
 #: FML-ADR-070: the usable Meshtastic payload is 231 bytes.
 USABLE_BYTES = 231
 #: Measured 2026-10-18 on the bench's meshtastic 2.7.11 protobufs: a chat
@@ -189,6 +203,22 @@ def _event(
         },
     )
     return ev, ET.SubElement(ev, "detail")
+
+
+def build_node_position(
+    name: str, uid: str, point: tuple[float, float, float], source: str
+) -> bytes:
+    """Build a marker for a Meshtastic radio's own GPS position.
+
+    It is deliberately not a contact: no endpoint and no takv, so no TAK client
+    offers to message it, and its remarks say it is a radio fix rather than a
+    phone, which is how a participant tells the two apart (tasking section 5).
+    """
+    ev, det = _event(NODE_COT_TYPE, uid, point, NODE_STALE_S, "m-g")
+    ET.SubElement(det, "contact", {"callsign": name})
+    ET.SubElement(det, "precisionlocation", {"geopointsrc": "GPS", "altsrc": "GPS"})
+    ET.SubElement(det, "remarks").text = f"Radio GPS position ({source}), via LoRa"
+    return ET.tostring(ev)
 
 
 def build_geochat(
@@ -274,6 +304,11 @@ class LoraIn:
     text: str = ""
     point: tuple[float, float, float] | None = None
     uid: str = ""  # Contact.device_callsign: the sender's own uid, if carried
+    # Where a position came from: "tak" (a TAK client, usually the phone's GPS),
+    # "tracker" (a TAK_TRACKER radio's own GPS) or "node" (a plain radio's own
+    # POSITION_APP report). Only "tak" positions belong to a person's TAK
+    # identity; the other two are radio fixes.
+    source: str = "tak"
 
 
 @dataclass(frozen=True)
@@ -363,6 +398,7 @@ class Translator:
         return (
             sender_uid == self.own_uid
             or sender_uid.startswith(MESH_PREFIX)
+            or sender_uid.startswith(NODE_PREFIX)
             or sender_uid in self.mesh_eud
         )
 
@@ -423,6 +459,15 @@ class Translator:
     def from_lora(self, m: LoraIn, now: float | None = None) -> list[Action]:
         """Decide what one accepted LoRa message becomes on the TAK side."""
         now = time.time() if now is None else now
+        if m.kind == "pli" and m.source != "tak":
+            # A radio's own fix: a marker on the gateway's own session, never a
+            # proxied TAK identity, and never learned as one (it would mark a
+            # phone user's TAK-role radio ambiguous for text attribution).
+            if m.point is None:
+                return [Refused("radio position without a fix")]
+            uid = node_uid(m.node)
+            xml = build_node_position(m.callsign, uid, m.point, m.source)
+            return [TakOut(xml, "", m.callsign, m.point)]
         if m.kind == "text":
             m = self._attribute(m, now)
         else:
@@ -673,6 +718,7 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
     if any(not ch.isprintable() for ch in callsign):
         raise WireError("callsign is not printable")
     uid = _string(contact.get(2, b""), compressed, UID_MAX)
+    raw_device_callsign = uid
     if uid and not UID_PATTERN.fullmatch(uid):
         uid = ""  # not a well-formed uid: the far side mints one instead
     # payload_variant is a oneof (pli 5, chat 6, detail 7): the last one wins.
@@ -698,12 +744,55 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
         if not isinstance(alt, int):
             raise WireError("PLI altitude is not a varint")
         alt = (alt & 0xFFFFFFFF) - (1 << 32) if alt & 0x80000000 else alt & 0xFFFFFFFF
-        return LoraIn("pli", "", callsign, point=(lat, lon, float(alt)), uid=uid)
+        # A firmware 2.7.26 TAK_TRACKER fills callsign and device_callsign with
+        # the same owner long name (PositionModule.cpp); a TAK client puts its
+        # own uid in device_callsign. Equal fields therefore mean a radio fix.
+        # A heuristic, recorded as one in the FTX verification record.
+        tracker = bool(raw_device_callsign) and raw_device_callsign == callsign
+        source = "tracker" if tracker else "tak"
+        return LoraIn(
+            "pli", "", callsign, point=(lat, lon, float(alt)), uid=uid, source=source
+        )
     return None
 
 
-def decode(packet: dict[str, Any], channel: int, me: str) -> LoraIn | None:
-    """Turn a received Meshtastic packet into a LoraIn, or None if not accepted."""
+def node_uid(node: str) -> str:
+    """MESHTASTIC-%08X for a node id such as "!22509c08"."""
+    try:
+        return f"{NODE_PREFIX}{int(node.lstrip('!'), 16):08X}"
+    except ValueError:
+        return f"{NODE_PREFIX}{re.sub(r'[^A-Za-z0-9]', '', node)[:16]}"
+
+
+def read_position(position: dict[str, Any]) -> tuple[float, float, float] | None:
+    """Return (lat, lon, alt) from a decoded Position, or None without a fix.
+
+    The library adds float latitude/longitude beside the integer latitudeI and
+    longitudeI fields (1e-7 degrees). A position of exactly 0,0, or one with no
+    coordinates, is the firmware saying it has no fix.
+    """
+    lat_i, lon_i = position.get("latitudeI"), position.get("longitudeI")
+    if isinstance(lat_i, int) and isinstance(lon_i, int):
+        lat, lon = lat_i / 1e7, lon_i / 1e7
+    else:
+        lat, lon = position.get("latitude"), position.get("longitude")
+        if not isinstance(lat, int | float) or not isinstance(lon, int | float):
+            return None
+    if (lat, lon) == (0, 0) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    alt = position.get("altitude", 0)
+    return float(lat), float(lon), float(alt if isinstance(alt, int | float) else 0)
+
+
+def decode(
+    packet: dict[str, Any], channel: int, me: str, node_positions: bool = False
+) -> LoraIn | None:
+    """Turn a received Meshtastic packet into a LoraIn, or None if not accepted.
+
+    ``node_positions`` also accepts plain POSITION_APP reports on the channel,
+    so a standalone GPS radio shows on the TAK map (off by default, as the phone
+    apps' Mesh-to-CoT is).
+    """
     d = packet.get("decoded") or {}
     on_channel = packet.get("channel", 0) == channel
     direct_to_me = bool(packet.get("pkiEncrypted")) and packet.get("toId") == me
@@ -713,6 +802,14 @@ def decode(packet: dict[str, Any], channel: int, me: str) -> LoraIn | None:
     if d.get("portnum") == "TEXT_MESSAGE_APP" and on_channel:
         name = ((packet.get("_user") or {}).get("longName")) or node
         return LoraIn("text", node, name, text=d.get("text", ""))
+    if d.get("portnum") == "POSITION_APP" and on_channel and node_positions:
+        if node == me:
+            return None
+        point = read_position(d.get("position") or {})
+        if point is None:
+            return None
+        name = ((packet.get("_user") or {}).get("longName")) or node
+        return LoraIn("pli", node, name, point=point, source="node")
     if d.get("portnum") != "ATAK_PLUGIN":
         return None
     payload = d.get("payload")
@@ -725,7 +822,44 @@ def decode(packet: dict[str, Any], channel: int, me: str) -> LoraIn | None:
         return None
     if m is None:
         return None
-    return LoraIn(m.kind, node, m.callsign or node, m.to, m.text, m.point, m.uid)
+    return LoraIn(
+        m.kind, node, m.callsign or node, m.to, m.text, m.point, m.uid, m.source
+    )
+
+
+#: A channel key the operator generated: 16 or 32 bytes (AES-128 or AES-256).
+#: A one-byte psk is a shorthand for the published default key, and an empty
+#: one is no encryption (Meshtastic channel.proto, ChannelSettings.psk).
+PRIVATE_PSK_LENGTHS = (16, 32)
+
+
+def select_channel(
+    channels: list[tuple[int, int, str, bytes]], name: str, allow_primary: bool
+) -> int:
+    """Pick the channel index the gateway relays, or refuse.
+
+    ``channels`` is (index, role, name, psk) per slot; role 0 is DISABLED.
+    The bench rule was "never index 0", because there index 0 was the public
+    mesh. The FTX deployment instead makes its private channel the primary,
+    because the phone apps' built-in TAK servers only relay on a primary channel
+    with a non-default name and key (Meshtastic-Apple 2.7.30). So index 0 is
+    accepted only when asked for and only when its key is an operator's key.
+    """
+    found = [c for c in channels if c[1] and c[2] == name]
+    if len(found) != 1:
+        raise SystemExit(f"FAIL: channel {name!r} not found exactly once")
+    index, _role, _name, psk = found[0]
+    if index == 0:
+        if not allow_primary:
+            raise SystemExit(
+                f"FAIL: {name!r} is the primary channel; pass --allow-primary"
+            )
+        if len(psk) not in PRIVATE_PSK_LENGTHS:
+            raise SystemExit(
+                f"FAIL: primary channel {name!r} has a default or empty key; "
+                "set a private key before relaying on it"
+            )
+    return index
 
 
 @dataclass
@@ -772,18 +906,24 @@ class Gateway:
         from pubsub import pub
 
         self.iface = SerialInterface(self.a.dev or glob.glob("/dev/ttyACM*")[0])
-        idx = [
-            c.index
-            for c in self.iface.localNode.channels
-            if c.role and c.settings.name == CHANNEL
-        ]
-        if len(idx) != 1 or idx[0] == 0:
-            raise SystemExit("FAIL: MULE-TEST not found exactly once off index 0")
-        self.ch, self.me = idx[0], self.iface.getMyNodeInfo()["user"]["id"]
+        self.ch = select_channel(
+            [
+                (c.index, c.role, c.settings.name, bytes(c.settings.psk))
+                for c in self.iface.localNode.channels
+            ],
+            self.a.channel,
+            self.a.allow_primary,
+        )
+        self.me = self.iface.getMyNodeInfo()["user"]["id"]
 
         def on_rx(packet: dict[str, Any], interface: Any) -> None:  # noqa: ANN401
             user = (interface.nodes or {}).get(packet.get("fromId"), {}).get("user")
-            m = decode({**packet, "_user": user}, self.ch, self.me)
+            m = decode(
+                {**packet, "_user": user},
+                self.ch,
+                self.me,
+                self.a.relay_node_positions,
+            )
             if m is not None:
                 loop.call_soon_threadsafe(inbox.put_nowait, m)
                 return
@@ -1050,6 +1190,17 @@ def main() -> None:
         help='relayed room, repeatable (default: "All Chat Rooms")',
     )
     p.add_argument("--lora-format", choices=["tak", "text"], default="tak")
+    p.add_argument("--channel", default=CHANNEL, help="relayed channel name")
+    p.add_argument(
+        "--allow-primary",
+        action="store_true",
+        help="allow the relayed channel to be the primary, if its key is private",
+    )
+    p.add_argument(
+        "--relay-node-positions",
+        action="store_true",
+        help="show plain Meshtastic radios' own GPS positions on the TAK map",
+    )
     p.add_argument("--pli-interval", type=float, default=60.0)
     a = p.parse_args()
     a.room = a.room or [ALL_CHAT]

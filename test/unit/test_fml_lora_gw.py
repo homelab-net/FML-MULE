@@ -578,3 +578,113 @@ def test_an_oversize_position_is_refused_before_transmission() -> None:
     assert g.stats["refused"] == 1
     g.lora_send(gw.LoraOut("pli", "^all", "IP1", point=(1, 2, 3), uid=IP_UID))
     assert len(sent) == 1
+
+
+# ------------------------------------------- FTX 2027: channels and radio fixes
+# The FTX deployment relays its private primary channel and shows standalone GPS
+# radios as markers (docs/experiments/ftx-2027-iec/). These pin both.
+
+PRIVATE_KEY = bytes(range(32))
+
+
+def test_bench_rule_still_refuses_the_primary_channel_by_default() -> None:
+    chans = [(0, 1, "FTX", PRIVATE_KEY)]
+    with pytest.raises(SystemExit, match="allow-primary"):
+        gw.select_channel(chans, "FTX", allow_primary=False)
+
+
+def test_primary_channel_accepted_only_with_an_operator_key() -> None:
+    assert gw.select_channel([(0, 1, "FTX", PRIVATE_KEY)], "FTX", True) == 0
+    for psk in (b"", b"\x01", bytes(8)):  # none, default shorthand, too short
+        with pytest.raises(SystemExit, match="default or empty key"):
+            gw.select_channel([(0, 1, "FTX", psk)], "FTX", True)
+
+
+def test_secondary_channel_needs_no_flag_and_must_be_unique() -> None:
+    chans = [(0, 1, "LongFast", b"\x01"), (2, 2, "FTX", PRIVATE_KEY)]
+    assert gw.select_channel(chans, "FTX", False) == 2
+    with pytest.raises(SystemExit, match="exactly once"):
+        gw.select_channel([*chans, (3, 2, "FTX", PRIVATE_KEY)], "FTX", False)
+    with pytest.raises(SystemExit, match="exactly once"):
+        gw.select_channel([(2, 0, "FTX", PRIVATE_KEY)], "FTX", False)  # disabled
+
+
+def position_packet(lat_i: int, lon_i: int, frm: str = NODE) -> dict:
+    return {
+        "fromId": frm,
+        "channel": 0,
+        "decoded": {
+            "portnum": "POSITION_APP",
+            "position": {"latitudeI": lat_i, "longitudeI": lon_i, "altitude": 1830},
+        },
+        "_user": {"longName": "Tracker 7"},
+    }
+
+
+def test_node_positions_are_ignored_unless_enabled() -> None:
+    p = position_packet(388500000, -1049500000)
+    assert gw.decode(p, 0, "!00000001") is None
+    m = gw.decode(p, 0, "!00000001", node_positions=True)
+    assert m is not None and (m.kind, m.source, m.callsign) == (
+        "pli",
+        "node",
+        "Tracker 7",
+    )
+    assert m.point == pytest.approx((38.85, -104.95, 1830.0))
+
+
+def test_a_position_without_a_fix_or_from_itself_is_dropped() -> None:
+    assert gw.decode(position_packet(0, 0), 0, "!00000001", True) is None
+    assert gw.decode(position_packet(388500000, -1049500000), 0, NODE, True) is None
+
+
+def test_a_radio_fix_becomes_a_marker_not_a_contact() -> None:
+    m = gw.decode(position_packet(388500000, -1049500000), 0, "!00000001", True)
+    out = only(tr().from_lora(m, now=0))
+    assert isinstance(out, gw.TakOut) and out.via == ""  # gateway's own session
+    ev = ET.fromstring(out.xml)  # noqa: S314 (built by the module under test)
+    assert ev.get("uid") == "MESHTASTIC-22509C08"
+    assert ev.get("type") == gw.NODE_COT_TYPE
+    contact = ev.find("detail/contact")
+    assert contact is not None and contact.get("endpoint") is None
+    assert ev.find("detail/takv") is None
+    assert "Radio GPS" in (ev.findtext("detail/remarks") or "")
+
+
+def test_radio_markers_coming_back_from_the_server_are_echoes() -> None:
+    assert tr().is_echo("MESHTASTIC-22509C08")
+    assert not tr().is_echo("ANDROID-0123456789ab")
+
+
+def test_node_uid_matches_the_phone_apps_mesh_to_cot_form() -> None:
+    assert gw.node_uid("!0000beef") == "MESHTASTIC-0000BEEF"
+
+
+def _pli(lat: float, lon: float) -> bytes:
+    """TAKPacket.pli (field 5): sfixed32 latitude_i and longitude_i."""
+    import struct
+
+    body = (
+        bytes([1 << 3 | 5])
+        + struct.pack("<i", int(lat * 1e7))
+        + bytes([2 << 3 | 5])
+        + struct.pack("<i", int(lon * 1e7))
+    )
+    return _f(5, body)
+
+
+def test_a_tak_tracker_pli_is_read_as_a_radio_fix() -> None:
+    # firmware 2.7.26 TAK_TRACKER: callsign and device_callsign are both the
+    # owner long name (PositionModule.cpp).
+    m = _rx(_contact(b"Tracker 7", b"Tracker 7") + _pli(38.85, -104.95))
+    assert m is not None and (m.kind, m.source) == ("pli", "tracker")
+    out = only(tr().from_lora(m, now=0))
+    assert isinstance(out, gw.TakOut) and out.via == ""
+    assert ET.fromstring(out.xml).get("uid") == "MESHTASTIC-22509C08"  # noqa: S314
+
+
+def test_a_tak_client_pli_keeps_its_own_identity() -> None:
+    m = _rx(_contact(b"ALPHA", b"ANDROID-0123456789ab") + _pli(38.85, -104.95))
+    assert m is not None and (m.kind, m.source) == ("pli", "tak")
+    out = only(tr().from_lora(m, now=0))
+    assert ET.fromstring(out.xml).get("uid") == "ANDROID-0123456789ab"  # noqa: S314

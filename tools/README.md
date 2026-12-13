@@ -31,6 +31,7 @@ installs the toolchain the others are checked by, so it needs `apt-get`,
 | `gen-status.sh` | Generate `STATUS.md`. Never hand-edit that file. |
 | `gen-traceability.sh` | Generate the requirement traceability matrix. |
 | `validate-mission.py` | Validate mission packages against the schema and the repository rules. |
+| `ftx-mbtiles.py` | Experimental (FTX 2027): build a raster MBTiles from a public-domain or licensed tile source, size one, or check one against what ATAK reads. |
 
 ## Before opening a pull request
 

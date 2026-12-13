@@ -1,0 +1,156 @@
+"""Tests for the FTX 2027 experimental node renderer (os/ftx-2027-iec/).
+
+Each refusal is a mistake that would field a broken or non-compliant node, so
+each is pinned with the input that triggers it, and the example deployment is
+rendered whole so a template change that leaves a placeholder fails here.
+"""
+
+from __future__ import annotations
+
+import copy
+import importlib.util
+import itertools
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+EX = ROOT / "os" / "ftx-2027-iec" / "examples"
+
+
+def _load(name: str, path: Path) -> object:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod  # dataclasses look the module up while building
+    spec.loader.exec_module(mod)
+    return mod
+
+
+r = _load("ftx_render", ROOT / "os" / "ftx-2027-iec" / "ftx_render.py")
+cfg = _load("ots_config", ROOT / "os" / "ftx-2027-iec" / "ots_config.py")
+
+
+def dep() -> dict:
+    return yaml.safe_load((EX / "deployment.yml").read_text("utf-8"))
+
+
+def node(name: str = "mule-a") -> dict:
+    return yaml.safe_load((EX / "nodes" / f"{name}.yml").read_text("utf-8"))
+
+
+def secrets_file(tmp_path: Path, psk: str = "example-only-passphrase") -> Path:
+    p = tmp_path / "secrets.env"
+    p.write_text(f"WIFI_PSK={psk}\n")
+    p.chmod(0o600)
+    return p
+
+
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_example_nodes_render_with_no_placeholder_left(
+    tmp_path: Path, name: str
+) -> None:
+    out = tmp_path / "root"
+    files = r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+    assert files
+    for f in files:
+        assert "${" not in f.read_text("utf-8"), f
+    hostapd = out / "etc/hostapd/ftx.conf"
+    assert hostapd.stat().st_mode & 0o077 == 0  # carries the passphrase
+
+
+def test_only_the_authority_gets_the_tak_server(tmp_path: Path) -> None:
+    s = r.read_secrets(secrets_file(tmp_path))
+    a = r.render(dep(), node("mule-a"), s, tmp_path / "a")
+    b = r.render(dep(), node("mule-b"), s, tmp_path / "b")
+    assert any(f.name == "opentakserver.service" for f in a)
+    assert not any(f.name == "opentakserver.service" for f in b)
+    assert any(f.name == "ftx-lora-gw.service" for f in a)  # has lora_device
+    assert not any(f.name == "ftx-lora-gw.service" for f in b)
+
+
+def test_access_point_channel_and_country_come_from_the_region_profile() -> None:
+    d = dep()
+    region = r.load_region("us-915")
+    del d["wifi"]["channel"]
+    ap = r.resolve_ap(d, region)
+    assert (ap["country"], ap["channel"]) == (
+        region["region"]["country_code"],
+        region["wifi"]["ap_channel"],
+    )
+    d["wifi"]["channel"] = 6
+    assert r.resolve_ap(d, region)["hw_mode"] == "g"
+    d["wifi"]["channel"] = 13  # not a US channel, not in the profile
+    with pytest.raises(r.DeploymentError, match="not permitted"):
+        r.resolve_ap(d, region)
+
+
+def test_dhcp_slices_never_overlap_across_nine_nodes() -> None:
+    d, seen = dep(), []
+    for i in range(1, 10):
+        n = node("mule-b") | {"index": i, "address": f"10.77.0.{i + 1}"}
+        first, last = r.dhcp_slice(r.resolve_node(d, n))
+        seen.append((int(first), int(last)))
+    seen.sort()
+    for (_, a_last), (b_first, _) in itertools.pairwise(seen):
+        assert a_last < b_first
+
+
+@pytest.mark.parametrize(
+    ("mutate", "match"),
+    [
+        (lambda d, n: d["wifi"].__setitem__("psk", "x" * 12), "secret-bearing"),
+        (lambda d, n: n.__setitem__("address", "10.77.0.9"), "authority node"),
+        (lambda d, n: n.__setitem__("role", "gateway"), "role must be"),
+        (lambda d, n: d.__setitem__("domain", "ftx.local"), "local DNS suffix"),
+        (lambda d, n: d["lan"].__setitem__("prefix", "10.77.0.0/24"), "/22 or larger"),
+        (lambda d, n: d["maps"][0].pop("attribution"), "attribution is required"),
+        (lambda d, n: d["maps"].append(dict(d["maps"][0])), "unique"),
+        (lambda d, n: d["wifi"].__setitem__("ssid", "x" * 33), "1 to 32 bytes"),
+        (lambda d, n: d["meshtastic"].pop("channel_name"), "channel_name"),
+        (lambda d, n: n.__setitem__("index", 0), "index must be"),
+    ],
+)
+def test_refusals(mutate: object, match: str) -> None:
+    d, n = copy.deepcopy(dep()), copy.deepcopy(node())
+    mutate(d, n)
+    with pytest.raises(r.DeploymentError, match=match):
+        r.check(d, n)
+
+
+def test_secrets_file_must_be_private_and_hold_a_valid_passphrase(
+    tmp_path: Path,
+) -> None:
+    p = secrets_file(tmp_path)
+    p.chmod(0o640)
+    with pytest.raises(r.DeploymentError, match="readable by group"):
+        r.read_secrets(p)
+    with pytest.raises(r.DeploymentError, match="8 to 63"):
+        r.read_secrets(secrets_file(tmp_path, psk="short"))
+
+
+def test_names_resolve_ots_to_the_authority_and_the_rest_locally(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "b"
+    r.render(dep(), node("mule-b"), r.read_secrets(secrets_file(tmp_path)), out)
+    conf = (out / "etc/dnsmasq.d/ftx.conf").read_text()
+    assert "address=/ots.ftx.lan/10.77.0.1" in conf
+    for name in ("maps", "enroll", "status"):
+        assert f"address=/{name}.ftx.lan/10.77.0.2" in conf
+
+
+def test_map_source_points_at_the_local_tile_route() -> None:
+    xml = r.map_source_xml(r.resolve_maps(dep())[0], "ftx.lan")
+    assert "http://maps.ftx.lan/tiles/usgs-imagery/{$z}/{$x}/{$y}" in xml
+
+
+def test_ots_config_turns_off_what_needs_the_internet(tmp_path: Path) -> None:
+    p = tmp_path / "config.yml"
+    p.write_text(yaml.safe_dump({"OTS_PROFILE_MAP_SOURCES": True, "KEEP": 1}))
+    conf = cfg.apply(p)
+    assert conf["OTS_PROFILE_MAP_SOURCES"] is False
+    assert conf["OTS_ENABLE_PLUGINS"] is False
+    assert conf["KEEP"] == 1

@@ -1,0 +1,7 @@
+# Example access node: extends Wi-Fi and maps over HaLow to the authority.
+name: mule-b
+role: access
+index: 2
+address: 10.77.0.2
+ap_interface: wlan0
+uplink_interface: eth0

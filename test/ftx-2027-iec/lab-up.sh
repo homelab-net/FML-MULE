@@ -1,0 +1,66 @@
+#!/bin/bash
+# Start an FTX 2027 lab install's services by hand, without systemd as PID 1.
+#
+# Usage: sudo test/ftx-2027-iec/lab-up.sh [ADDRESS/PREFIX] [DOMAIN]
+#        defaults: 10.77.0.1/16 ftx.lan (the example deployment)
+#
+# For a machine where `install.sh --lab` was run: a cloud container or a laptop.
+# It creates a dummy br0 holding the node address, names the services in
+# /etc/hosts, and starts PostgreSQL, RabbitMQ, the four OpenTAKServer processes,
+# Martin and nginx with the same commands the rendered units carry. A field node
+# uses the units instead; nothing here is used there.
+
+set -eu
+
+ADDR=${1:-10.77.0.1/16}
+DOMAIN=${2:-ftx.lan}
+IP=${ADDR%/*}
+LOG=/var/log/fml-ftx-lab
+mkdir -p "$LOG"
+
+if ! ip link show br0 >/dev/null 2>&1; then
+  # A bridge, as on the node; a dummy device is not available in every kernel.
+  ip link add br0 type bridge
+  ip addr add "$ADDR" dev br0
+  ip link set br0 up
+fi
+for name in ots enroll maps status; do
+  grep -q " $name.$DOMAIN\$" /etc/hosts || printf '%s %s.%s\n' "$IP" "$name" "$DOMAIN" >>/etc/hosts
+done
+
+pg_lsclusters -h | grep -q online || pg_ctlcluster "$(pg_lsclusters -h | awk '{print $1; exit}')" main start
+# As its own user, the way the distribution unit runs it; started as root in the
+# first laboratory run it kept no log and its channels failed with 541.
+pgrep -x beam.smp >/dev/null || runuser -u rabbitmq -- rabbitmq-server -detached
+for _ in $(seq 1 30); do
+  rabbitmqctl -q status >/dev/null 2>&1 && break
+  sleep 2
+done
+
+ots() {
+  # $1 log name, rest: the command the rendered unit's ExecStart runs
+  name=$1
+  shift
+  pgrep -f "/opt/fml-ftx/ots-venv/bin/$*\$" >/dev/null && return 0
+  (cd /var/lib/ots && runuser -u ots -- sh -c \
+    'set -a; . /etc/fml-ftx/ots.env; set +a; exec "$@"' sh "/opt/fml-ftx/ots-venv/bin/$1" "${@:2}" \
+    >>"$LOG/$name.log" 2>&1 &)
+}
+ots opentakserver opentakserver
+for _ in $(seq 1 60); do
+  curl -s -o /dev/null http://127.0.0.1:8081/api/health && break
+  sleep 2
+done
+ots cot_parser cot_parser
+ots eud_handler eud_handler
+ots eud_handler_ssl eud_handler --ssl
+
+pgrep -f "/opt/fml-ftx/bin/martin" >/dev/null ||
+  (runuser -u nobody -- /opt/fml-ftx/bin/martin --config /etc/fml-ftx/martin.yaml \
+    >>"$LOG/martin.log" 2>&1 &)
+
+nginx -t -q
+if pgrep -x nginx >/dev/null; then nginx -s reload; else nginx; fi
+
+python3 /opt/fml-ftx/ftx_status.py --node /etc/fml-ftx/node.json --out /var/lib/fml-ftx/www
+printf 'lab services started; logs in %s\n' "$LOG"

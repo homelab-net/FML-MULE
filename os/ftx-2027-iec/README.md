@@ -1,0 +1,39 @@
+# FTX 2027 experimental node software
+
+**Experimental track.** This directory installs the January 2027 initial
+experimental capability: two or more Raspberry Pi nodes on a standard Debian
+installation, one OpenTAKServer, local maps, an access point, enrollment and a
+LoRa gateway. It is not the production image (`os/image/`) and it does not
+change any production decision. Every place it departs from one is listed in
+`docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md`, and how to use it is in
+`docs/experiments/ftx-2027-iec/DEPLOYMENT-GUIDE.md`.
+
+## What is here
+
+| File or directory | What it answers |
+| --- | --- |
+| `install.sh` | Installs one node from a checkout: pinned OpenTAKServer, Martin, the gateway, the rendered configuration. `--lab` leaves the host network alone. |
+| `ftx_render.py` | Turns the shared deployment file and one node file into that node's configuration, and refuses inputs that would field a broken or non-compliant node. |
+| `ftx_status.py` | Writes the status page participants and the administrator read. |
+| `ots_config.py` | Sets the few OpenTAKServer options an offline node needs. |
+| `ots_bootstrap.py` | Replaces OpenTAKServer's published default administrator password, once. |
+| `templates/` | The configuration files the renderer fills: network, access point, DNS and DHCP, nginx, Martin, and the systemd units in `templates/units/`. |
+| `examples/` | An example deployment and two example nodes in `examples/nodes/`, with fake values only. |
+
+## Three kinds of data, kept apart
+
+- **Common software:** this directory and the files it installs. The same on
+  every node.
+- **Deployment configuration:** one `deployment.yml` shared by every node of a
+  deployment. No secret and no real identity belongs in it, and the renderer
+  refuses a key that looks like a secret.
+- **Node identity and credentials:** one node file per node, and a
+  `secrets.env` generated on the authority node, mode 0600, never committed.
+  Access nodes receive a copy of it so they broadcast the same Wi-Fi
+  passphrase. OpenTAKServer's own secrets never leave the authority.
+
+## Tests
+
+`test/unit/test_ftx_render.py`, `test_ftx_status.py`, `test_ftx_mbtiles.py` and
+the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`. The end
+to end laboratory run is `test/ftx-2027-iec/`.

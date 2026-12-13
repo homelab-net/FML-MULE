@@ -1,0 +1,21 @@
+# FTX 2027 experimental node ${node_name}: IP <-> LoRa TAK gateway.
+# Rendered by os/ftx-2027-iec/ftx_render.py. Runs the bench gateway
+# (test/bench/fml-lora-gw.py) as an experimental field service; see
+# INITIAL-CAPABILITY.md for why the bench instrument is fielded and what it
+# does not do. Its client certificate is enrolled from the authority's
+# OpenTAKServer by install.sh.
+[Unit]
+Description=LoRa TAK gateway on ${lora_device} (FTX experimental)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ftx-gw
+Group=dialout
+WorkingDirectory=/opt/fml-ftx/repo
+ExecStart=/opt/fml-ftx/gw-venv/bin/python test/bench/fml-lora-gw.py ${gw_args} --cert /etc/fml-ftx/gw/gw.pem --key /etc/fml-ftx/gw/gw.key --ca /etc/fml-ftx/gw/ca.pem --no-hostname-check --callsign GW-${node_name} --uid fml-ftx-gw-${node_name}
+Restart=always
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

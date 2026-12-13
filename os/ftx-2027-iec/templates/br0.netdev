@@ -1,0 +1,16 @@
+# FTX 2027 experimental node: the one layer 2 segment for EUD access.
+# Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
+#
+# systemd.netdev(5): "Kind=bridge" creates a bridge. The access point
+# (hostapd bridge=br0) and the uplink to the HaLow unit join it, so phones on
+# any node and every node's services share one LAN. Deviation from FML-ADR-024
+# and FML-ADR-056 (no batman-adv on the host): see INITIAL-CAPABILITY.md.
+[NetDev]
+Name=br0
+Kind=bridge
+
+[Bridge]
+# systemd.netdev(5): "STP= ... When unset, the kernel's default will be used."
+# The kernel default is off. On, so a second path between nodes (a venue LAN
+# plugged into an uplink port, say) is blocked rather than looping.
+STP=yes

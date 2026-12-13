@@ -1,0 +1,20 @@
+# FTX 2027 experimental authority node: OpenTAKServer EUD TCP handler.
+# Rendered by os/ftx-2027-iec/ftx_render.py. Unit shape from
+# OpenTAKServer-Installer debian_installer.sh at commit 0381aac.
+[Unit]
+Description=OpenTAKServer EUD TCP handler (FTX experimental)
+Wants=network-online.target rabbitmq-server.service
+After=network-online.target rabbitmq-server.service
+PartOf=opentakserver.service
+
+[Service]
+User=ots
+Group=ots
+EnvironmentFile=/etc/fml-ftx/ots.env
+WorkingDirectory=/var/lib/ots
+ExecStart=/opt/fml-ftx/ots-venv/bin/eud_handler
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

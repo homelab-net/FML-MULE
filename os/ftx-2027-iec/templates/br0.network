@@ -1,0 +1,10 @@
+# FTX 2027 experimental node ${node_name}: static address on the shared LAN.
+# Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
+[Match]
+Name=br0
+
+[Network]
+Address=${address}/${prefixlen}
+# No Gateway= and no DNS=: WAN is disabled in this deployment (tasking
+# section 3), so the node has no default route to offer anyone.
+ConfigureWithoutCarrier=yes

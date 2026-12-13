@@ -1,0 +1,41 @@
+# Example FTX 2027 deployment. Fake values only: no real exercise name,
+# location, callsign or credential belongs in this repository (AGENTS.md,
+# "Committing anything real"). Copy it outside the repository, edit the copy,
+# and give the same copy to every node of the deployment.
+name: Example winter FTX
+# Local DNS suffix. Not .local (that is mDNS, RFC 6762).
+domain: ftx.lan
+# The repository region profile that supplies the access point channel and
+# country (regions/us-915/profile.yml).
+region: us-915
+lan:
+  # Per deployment (FML-ADR-063). /22 or larger: node i hands out DHCP from the
+  # i-th /24 inside it.
+  prefix: 10.77.0.0/16
+  authority_address: 10.77.0.1
+wifi:
+  ssid: FTX-EXAMPLE
+  # Omit to use the region profile's ap_channel (149, 5 GHz). 1, 6 or 11 move
+  # the access point to 2.4 GHz for range, as the profile permits.
+  channel: 6
+meshtastic:
+  # The radios' private primary channel name. Its key is set on the radios, not
+  # here (deployment guide, "Meshtastic radios").
+  channel_name: FTXEXAMPLE
+  # Show standalone GPS radios (trackers) on the TAK map.
+  relay_node_positions: true
+maps:
+  # Each id needs /var/lib/fml-ftx/maps/<id>.mbtiles on every node that serves
+  # maps; tools/ftx-mbtiles.py builds one.
+  - id: usgs-imagery
+    title: USGS imagery (exercise area)
+    format: jpg
+    min_zoom: 10
+    max_zoom: 16
+    attribution: "USGS The National Map: Imagery Only (public domain)"
+  - id: usgs-topo
+    title: USGS topo (exercise area)
+    format: jpg
+    min_zoom: 10
+    max_zoom: 16
+    attribution: "USGS The National Map: US Topo (public domain)"

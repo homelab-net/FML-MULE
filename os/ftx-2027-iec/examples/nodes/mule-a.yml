@@ -1,0 +1,10 @@
+# Example authority node: runs the one OpenTAKServer, maps, and the LoRa gateway.
+name: mule-a
+role: authority
+index: 1
+address: 10.77.0.1
+ap_interface: wlan0
+# Wired to this node's HaLow bridge unit, and to nothing else.
+uplink_interface: eth0
+# The USB Meshtastic radio. Omit the line on a node without one.
+lora_device: /dev/ttyACM0
