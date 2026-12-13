@@ -154,11 +154,40 @@ references, is in `VERIFICATION-AND-BACKLOG.md` section 2.
     powered by 5 V 2 A USB-C. Whether its HaLow radio is covered by an FCC grant
     could not be confirmed from here: check the unit's label.
 
-## 5. What is deliberately not in this increment
+## 5. Planned: LoRa fallback between the nodes (not built)
+
+The Program Owner asked on 2026-12-13 that the two nodes stay connected over
+Meshtastic when HaLow between them drops, with plain relay radios extending the
+separation. This follows the production design: LoRa is a separate non-IP
+degraded plane that carries only selected traffic (`FML-ADR-026`; CONOPS
+sections 35, 36 and 40: PLI, short text, status), and peer ATAK continues where
+local networking survives (CONOPS section 21). Nothing below is built yet.
+
+| Part | Design |
+| --- | --- |
+| Radios | Each node gets its own USB Meshtastic radio and gateway. Relay radios in between need nothing else (`DEPLOYMENT-GUIDE.md` section 7) |
+| Node A (authority) | Unchanged: its gateway relays between OpenTAKServer and LoRa all the time |
+| Node B (access), HaLow up | Its gateway stands by, so each message crosses LoRa once |
+| Node B, HaLow down | Its gateway becomes active when it cannot reach `ots.<domain>:8089` for about 30 s, and talks to node B's phones over ATAK's standard multicast for positions and GeoChat (PyTAK supports multicast). Node B has no TAK server, so there is no second authority to reconcile |
+| Failback | Standby again after about 60 s of reaching the authority; phones reconnect to OpenTAKServer on their own |
+| What crosses | Positions (at most one per person every 120 s) and GeoChat, both ways. Not markers, files, maps or anything else |
+| Duplicates | The gateway already drops its own echoes and repeated messages for 10 minutes; TAK clients replace a position by its identity. A message may show twice while a node switches over |
+| Coexistence | Independent antennas (CONOPS section 36). The HaLowLink 2 controls its own reconnection scanning, so the CONOPS priority for LoRa over aggressive HaLow reconnection cannot be enforced from the Pi |
+
+Assumptions to confirm before relying on it: ATAK sends and receives the default
+multicast groups while also connected to a server; iTAK's multicast support is
+unknown, so an iPhone on node B may see nothing in fallback unless it has its
+own radio; phones must keep receiving multicast with the screen off.
+
+Estimate: two to three working sessions to build and test against simulated
+radios, plus owner tests on two radios and two phones. Backlog item B-14.
+
+## 6. What is deliberately not in this increment
 
 - No custom protocol, mobile application, mapping engine or orchestration
   framework.
 - No host-level HaLow driver, batman-adv or second authority (the networked
   MULE, increment 2, is in the backlog).
 - No MeshCore (tasking priority 4; not started).
-- No automatic switching between bearers.
+- No automatic switching between bearers for phones (section 5 plans it
+  between the nodes).

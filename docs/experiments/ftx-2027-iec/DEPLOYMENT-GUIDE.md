@@ -123,6 +123,14 @@ the first boot with the random one in `/etc/fml-ftx/ots-admin.env`
 6. Test: from the access node, `ping 10.77.0.1` (your authority address) and
    open `http://status.<domain>/` from a phone on each node's Wi-Fi.
 
+### A HaLow relay between the nodes (*untested*)
+
+Two HaLowLink 2 units in Virtual Wire mode join exactly two points. To put a
+relay between the nodes (on a ridge, for example), switch all three units to
+the vendor's 802.11s mesh mode (beta: up to 10 peers and 4 hops) and power the
+middle unit from a 5 V 2 A USB-C power bank. No third Pi is needed. Try it at
+home before relying on it (owner test O-14).
+
 ## 6. Set the clock (each exercise day)
 
 A Pi has no clock of its own. The authority is the deployment's time source;
@@ -158,6 +166,32 @@ Set them with the Meshtastic app before the exercise.
   as radio fixes, stale after 15 minutes.
 - **Gateway radio** (USB on the authority): CLIENT role, same channel, no GPS
   needed.
+
+### Relay radios to extend LoRa range
+
+Any plain Meshtastic radio on the same settings relays the deployment's
+traffic; it needs no MULE and no phone. From the 2.7.26 firmware source:
+
+- **What it relays:** every packet on the channel, including the TAK positions
+  and GeoChat that the gateway and the phones' Meshtastic apps send (TAKPacket),
+  Meshtastic text messages and radio positions. Nothing IP crosses LoRa: no maps,
+  files, markers, enrollment or full TAK data.
+- **Settings:** firmware 2.7.26, US region, the same modem preset, the same
+  private channel and key, GPS optional. Role **CLIENT**, or **ROUTER** for a
+  well-placed relay because a router always repeats.
+- **A ROUTER drops TAK traffic unless you change one setting.** When a radio
+  is switched to ROUTER, 2.7.26 sets its rebroadcast mode to "core port numbers
+  only", which drops TAK packets (`NodeDB::installRoleDefaults`,
+  `Router.cpp`). After choosing ROUTER, set Device, Rebroadcast mode back to
+  **All**. Owner test O-13 confirms it.
+- **Avoid** CLIENT_MUTE (never relays) and REPEATER (deprecated; the firmware
+  turns it into CLIENT).
+- **Hops:** the default hop limit of 3 allows two relays between any two
+  radios; the maximum is 7. Every hop transmits the packet again.
+- **Airtime:** a TAK position takes about 1 s on air at the default LongFast
+  preset, and the firmware holds back some sends above 40 % channel use. The
+  gateway therefore relays each TAK identity's position at most every 120 s.
+  MediumFast is about three times faster on air with less range.
 
 Phones can also use LoRa without the MULE: Meshtastic for Android 2.8.5 and for
 iOS 2.7.30 each have a built-in TAK server (Settings, TAK Server) that exports a

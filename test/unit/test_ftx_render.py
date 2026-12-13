@@ -71,6 +71,16 @@ def test_only_the_authority_gets_the_tak_server(tmp_path: Path) -> None:
     assert not any(f.name == "ftx-lora-gw.service" for f in b)
 
 
+def test_gateway_relays_positions_no_faster_than_the_airtime_budget(
+    tmp_path: Path,
+) -> None:
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    unit = (tmp_path / "etc/systemd/system/ftx-lora-gw.service").read_text()
+    assert f"--pli-interval {r.LORA_PLI_INTERVAL_S}" in unit
+    gw = _load("fml_lora_gw_args", ROOT / "test" / "bench" / "fml-lora-gw.py")
+    assert r.LORA_PLI_INTERVAL_S > gw.Translator.pli_interval_s  # slower than default
+
+
 def test_access_point_channel_and_country_come_from_the_region_profile() -> None:
     d = dep()
     region = r.load_region("us-915")

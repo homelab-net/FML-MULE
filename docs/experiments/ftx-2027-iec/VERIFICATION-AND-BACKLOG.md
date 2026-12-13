@@ -80,6 +80,16 @@ tags.
 
 - Positions and GeoChat only over LoRa (2.7.x `TAKPacket` V1). Markers, routes,
   files and receipts do not cross LoRa.
+- Relay radios on 2.7.26 repeat TAK packets in the default rebroadcast mode,
+  but switching a radio to ROUTER sets "core port numbers only", which drops
+  them (`src/mesh/NodeDB.cpp` `installRoleDefaults`; `src/mesh/Router.cpp`
+  `shouldIgnoreNonstandardPorts`). REPEATER is deprecated and becomes CLIENT
+  (`src/modules/AdminModule.cpp`). Hop limit default 3, maximum 7
+  (`src/mesh/MeshTypes.h`).
+- LoRa airtime: about 0.7, 1.0 and 1.3 s for 60, 100 and 140 byte packets at
+  US LongFast (SF11, 250 kHz, CR 4/5, 16-symbol preamble, standard LoRa
+  time-on-air formula); about 0.3 s for 100 bytes at MediumFast. The firmware
+  holds back some sends above 40 % channel use (`src/airtime.h`).
 - One firmware line for every radio. 2.8.x (alpha) cannot exchange compressed
   TAK traffic with 2.7.x.
 - TAK and TAK_TRACKER device roles unusable on 2.7.23 to 2.7.26.
@@ -109,6 +119,8 @@ tags.
 | Item | Why |
 | --- | --- |
 | A third HaLowLink 2 | Spare, and the third-node mesh test |
+| A second USB Meshtastic radio, for node B | Needed for the LoRa fallback between the nodes (B-14) |
+| One or more relay Meshtastic radios with batteries | To extend LoRa range between the nodes and the teams |
 | DS3231 RTC module for the authority | Keeps time across power cuts |
 | Insulated enclosures | HaLowLink 2 and Pis are rated to 0 °C at best |
 | A powered USB hub or short USB cable for the gateway radio | Stable serial connection |
@@ -164,6 +176,8 @@ upgraded to `HARDWARE-VERIFIED`.
 | O-10 | Phone's own Meshtastic TAK server with ATAK and iTAK, out of Wi-Fi range | Position and chat over LoRa only |
 | O-11 | Power-cut recovery of one node | Services return; clock still right (with RTC) |
 | O-12 | Cold soak of a node and HaLow unit at exercise temperature | Link and services stay up for the planned period |
+| O-13 | A relay radio between two radios out of each other's range: CLIENT role, then ROUTER with rebroadcast mode set back to All | TAK positions and chat cross in both cases; with ROUTER left at its default, they do not |
+| O-14 | Three HaLowLink 2 units in 802.11s mesh mode, the middle one on a power bank | Ping and enrollment across the relay |
 
 ## 7. Backlog, in priority order
 
@@ -172,7 +186,7 @@ upgraded to `HARDWARE-VERIFIED`.
 | B-1 | Owner tests O-1 to O-5 on real hardware, with fixes from what they find | P0 | 2 to 4 sessions |
 | B-2 | systemd boot test in a Debian 13 container; fix any ordering faults | P0 | 1 session |
 | B-3 | Make the simulated-radio run (two `meshtasticd` containers, socat bridge) a lab smoke stage | P1 | 1 session |
-| B-4 | Owner tests O-6 to O-10; update the guide from results | P1 | 2 sessions |
+| B-4 | Owner tests O-6 to O-10, O-13 and O-14; update the guide from results | P1 | 2 sessions |
 | B-5 | Install-time check that the radio's firmware, role and precision match the guide | P1 | Half a session |
 | B-6 | Hold OpenTAKServer's web port closed until bootstrap finishes | P2 | Half a session |
 | B-7 | Map files delivered in an enrollment data package so ATAK installs them automatically | P2 | 1 session, needs O-4 |
@@ -182,11 +196,12 @@ upgraded to `HARDWARE-VERIFIED`.
 | B-11 | MeshCore evaluation | P4 | Not started |
 | B-12 | After the exercise: decide which parts graduate through ADRs (gateway promotion, HaLow approach, enrollment) | Program Owner | |
 | B-13 | Heltec HT-HC01P HATs: confirm FCC coverage of the HC01P V2 card, then bring one pair up on two spare Pi 4s with Heltec's OpenWrt image, try a WDS bridge, and measure current at 27 dBm | P3 | 1 to 2 sessions |
+| B-14 | LoRa fallback between the nodes (`INITIAL-CAPABILITY.md` section 5): node B gateway with standby and multicast modes, failover and failback, tested against two simulated radios; then owner tests with two radios and phones | P1 if wanted for January | 2 to 3 sessions |
 
 Estimated remaining engineering effort before the exercise: about 6 to 9
-working sessions, most of it hardware testing and the fixes it produces. The
-exercise is about six weeks away, so the owner tests in B-1 should start as soon
-as the HaLowLink 2 units arrive.
+working sessions, or 8 to 12 with the LoRa fallback (B-14), most of it hardware
+testing and the fixes it produces. The exercise is about six weeks away, so the
+owner tests in B-1 should start as soon as the HaLowLink 2 units arrive.
 
 ## 8. Continuation prompt
 

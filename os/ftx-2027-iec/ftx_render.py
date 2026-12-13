@@ -63,6 +63,15 @@ MAP_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 #: hostapd ssid limit (IEEE 802.11: SSID is 0-32 octets).
 SSID_MAX_BYTES = 32
 
+#: Seconds between relayed positions per TAK identity. A TAKPacket of about
+#: 100 bytes takes about 1 s on air at US LongFast (SF11, 250 kHz, CR 4/5,
+#: 16-symbol preamble; the LoRa time-on-air formula, worked in
+#: VERIFICATION-AND-BACKLOG.md section 4), and every relay hop sends it again.
+#: Firmware 2.7.26 stops some sends above 40 % channel use (airtime.h
+#: max_channel_util_percent). Ten phones every 60 s through two relays would
+#: need about 50 %; every 120 s, about 25 %. The gateway's own default is 60 s.
+LORA_PLI_INTERVAL_S = 120
+
 
 class DeploymentError(ValueError):
     """The deployment data cannot produce a working, compliant node."""
@@ -387,7 +396,8 @@ def values_for(
     if n.lora_device:
         gw_args = (
             f"--host ots.{domain} --dev {n.lora_device} "
-            f"--channel {lora['channel_name']} --allow-primary"
+            f"--channel {lora['channel_name']} --allow-primary "
+            f"--pli-interval {LORA_PLI_INTERVAL_S}"
             + (" --relay-node-positions" if lora.get("relay_node_positions") else "")
         )
     return {
