@@ -125,7 +125,7 @@ tags.
 | Insulated enclosures | HaLowLink 2 and Pis are rated to 0 °C at best |
 | A powered USB hub or short USB cable for the gateway radio | Stable serial connection |
 
-### HaLow HATs already owned: not the January link
+### HaLow HATs already owned: a bench test before buying
 
 The Program Owner already holds two Heltec HT-HC01P Raspberry Pi HATs with
 HC01P V2 HaLow cards (902-928 MHz, 27 dBm) and U.FL-to-SMA whip antennas.
@@ -141,21 +141,21 @@ Checked on 2026-12-13 from public sources by a research agent; nothing was run:
 | Temperature and power | Related Heltec datasheets give -40 to 85 °C; about 400 mA at 5 V for the amplifier at 27 dBm on the HC01 V2. The HAT draws from the Pi; its supply rail is not documented | Heltec HC01 V2 datasheet |
 | Reported problems | SPI start-up failures on a Pi 4 with this card ("CMD63"), driver crashes under load on OpenWrt | Morse community forum |
 
-Two ways to use them, neither planned for January:
+Routes checked on 2026-12-13 (a second research pass, sources in the
+Morse Micro GitHub repositories and community forum):
 
-- **As HaLowLink-style bridges:** flash Heltec's OpenWrt image onto two
-  *additional* Pi 4s and wire each to a MULE node's Ethernet, as the HaLowLink 2
-  units are. WDS bridging on that image is untested, and the FCC coverage above
-  is open.
-- **Natively on the MULE Pis (trixie):** a custom kernel with Morse's patches,
-  a hand-made SPI overlay (more again for a Pi 5) and S1G builds of hostapd and
-  wpa_supplicant, which this program would then own. No published trixie
-  success exists to follow.
+| Route | Finding | Effort | Risk |
+| --- | --- | --- | --- |
+| Docker on Raspberry Pi OS | A container runs on the host's kernel. The driver needs Morse's patches in the kernel itself, including `drivers/spi/spi.c` (Morse `rpi-linux` commit 74f17ce), so a container cannot supply it. It can serve as a build environment | None as a driver route | |
+| **Spare Pi 4s as bridges** | Heltec's OpenWrt image, or Morse's own `mm6108-ekh01-spi` image with Heltec's V2 board file, on two extra Pi 4s wired to the MULE nodes' Ethernet. Morse OpenWrt bridges an AP and a four-address client into one LAN. The MULE software is unchanged | 1 to 2 sessions | Medium: start-up SPI failures reported on Heltec's image |
+| Morse kernel on trixie, on the MULE Pis | Trixie's 6.12 kernel plus Morse's `mm/rpi-6.12.21` patches, the matching driver, `hostapd_s1g`, `morse_cli`, the SPI overlay (same pins as Morse's EKH01 kit) and Heltec's board file. Kernel packages then held. No published trixie success; Morse staff advise OpenWrt for an access point | 3 to 5 sessions | Medium to high |
+| OpenWrt as host, MULE services in Docker | Docker is not in Morse's Pi 4 build and add-on kernel modules must match its exact kernel, so it means building Morse OpenWrt from source with Docker enabled, then containerising the whole stack | 4 to 6 sessions | High: leaves the program's Debian install path |
+| Older Raspberry Pi OS (bookworm) | Where the community guide works, but the installer supports trixie only | As the trixie route, plus installer work | Medium to high |
 
-The HaLowLink 2 stays the January plan because it bridges two nodes in its stock
-firmware. The HATs are backlog item B-13. Whether the native path is feasible at
-all has not been qualified by a separate agent (`AGENTS.md` Done rule 7), so it
-is recorded as unproven, not as blocked.
+Recommendation: bench-test the spare-Pi bridge route first, and decide by about
+2026-12-27 whether to buy HaLowLink 2 units so delivery still fits before the
+exercise. Owner test O-15 is the go or no-go. FCC coverage of the HC01P V2 card
+remains open (grant 2A2GJ-HT-HC01 names model HT-HC01).
 
 ## 6. Owner-executed verification
 
@@ -178,6 +178,7 @@ upgraded to `HARDWARE-VERIFIED`.
 | O-12 | Cold soak of a node and HaLow unit at exercise temperature | Link and services stay up for the planned period |
 | O-13 | A relay radio between two radios out of each other's range: CLIENT role, then ROUTER with rebroadcast mode set back to All | TAK positions and chat cross in both cases; with ROUTER left at its default, they do not |
 | O-14 | Three HaLowLink 2 units in 802.11s mesh mode, the middle one on a power bank | Ping and enrollment across the relay |
+| O-15 | Heltec HATs on two spare Pi 4s: flash Heltec's V2 image (or Morse's EKH01 SPI image with the V2 board file); check the driver loads and the HaLow interface appears; set AP with WDS and client with four-address mode, each bridged to its Ethernet; then a laptop on the far side gets DHCP from the near node, and a one-hour soak shows no drops. Record antenna, separation, orientation and power first (`docs/evidence/README.md`) | All steps pass by about 2026-12-27; otherwise buy HaLowLink 2 units |
 
 ## 7. Backlog, in priority order
 
@@ -195,7 +196,7 @@ upgraded to `HARDWARE-VERIFIED`.
 | B-10 | Third node on 802.11s; owner tests O-11 and O-12 | P3 | 1 to 2 sessions |
 | B-11 | MeshCore evaluation | P4 | Not started |
 | B-12 | After the exercise: decide which parts graduate through ADRs (gateway promotion, HaLow approach, enrollment) | Program Owner | |
-| B-13 | Heltec HT-HC01P HATs: confirm FCC coverage of the HC01P V2 card, then bring one pair up on two spare Pi 4s with Heltec's OpenWrt image, try a WDS bridge, and measure current at 27 dBm | P3 | 1 to 2 sessions |
+| B-13 | Heltec HT-HC01P HATs as spare-Pi bridges (owner test O-15); if they pass, record the setup in the deployment guide and drop the HaLowLink 2 purchase. Confirm FCC coverage of the HC01P V2 card | P1, decide by about 2026-12-27 | 1 to 2 sessions |
 | B-14 | LoRa fallback between the nodes (`INITIAL-CAPABILITY.md` section 5): node B gateway with standby and multicast modes, failover and failback, tested against two simulated radios; then owner tests with two radios and phones | P1 if wanted for January | 2 to 3 sessions |
 
 Estimated remaining engineering effort before the exercise: about 6 to 9
