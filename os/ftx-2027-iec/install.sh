@@ -353,6 +353,11 @@ if [ -n "$LORA" ] || [ "$STANDARD" -eq 1 ]; then
     # heard on LoRa that the wizard shows (backlog B-18).
     [ -e "$CONF/refused-radios.txt" ] || install -m 0644 /dev/null "$CONF/refused-radios.txt"
     install -d -m 0755 -o ftx-gw -g ftx-gw /var/lib/fml-ftx/gw
+  fi
+  if [ "$ROLE" = authority ] && [ -n "$LORA" ]; then
+    # The certificate exists only when a radio does (issued above). The
+    # standard install on a node with no radio yet has neither; failing here
+    # stopped every fresh node before setup mode (audit, 2026-12-14).
     certdir="$OTS_HOME/ca/certs/$gwname"
     install -m 0640 -g ftx-gw "$certdir/$gwname.pem" "$CONF/gw/gw.pem"
     install -m 0640 -g ftx-gw "$certdir/$gwname.nopass.key" "$CONF/gw/gw.key"
@@ -366,10 +371,18 @@ fi
 # --- the repository subset the node runs -------------------------------------
 say "node software"
 install -d "$PREFIX/repo"
-for d in mule os/ftx-2027-iec test/bench tools; do
-  install -d "$PREFIX/repo/$d"
-  cp -a "$REPO/$d/." "$PREFIX/repo/$d/"
-done
+# regions/: the setup page's own configure step runs install.sh from this
+# copy, and the renderer reads the region profile from it; without it every
+# node set up from the page stopped at preflight (lab, 2026-12-14).
+# The setup page's configure step runs this script from that copy itself, and
+# copying it onto itself failed ("are the same file"), stopping every node set
+# up from the page (lab, 2026-12-14).
+if [ "$REPO" != "$(realpath "$PREFIX/repo" 2>/dev/null || true)" ]; then
+  for d in mule os/ftx-2027-iec regions test/bench tools; do
+    install -d "$PREFIX/repo/$d"
+    cp -a "$REPO/$d/." "$PREFIX/repo/$d/"
+  done
+fi
 install -m 0755 "$HERE/ftx_status.py" "$PREFIX/ftx_status.py"
 install -m 0755 "$HERE/ftx_heal.py" "$PREFIX/ftx_heal.py"
 git -C "$REPO" rev-parse HEAD >"$PREFIX/repo/COMMIT" 2>/dev/null || echo unknown >"$PREFIX/repo/COMMIT"

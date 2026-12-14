@@ -453,6 +453,73 @@ def test_sync_copies_the_host_resumes_and_then_stays_quiet(
     assert not su.sync("http://host", here, staging, asked.append, served)
 
 
+def test_a_node_with_internet_downloads_the_maps_itself(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    # The Program Owner's rule (2026-12-14): WAN when the node has it.
+    host_maps, here = tmp_path / "host", tmp_path / "here"
+    host_staging = tmp_path / "hst"
+    _stage(host_staging, "aor-h-topo")
+    su.request_apply(host_staging)({"add": [{"id": "aor-h-topo", "title": "h"}]})
+    su.apply(host_staging, host_maps, node_conf, mb, render, tmp_path / "hr")
+    manifest = json.loads((host_maps / "manifest.json").read_text())
+    recipe = manifest["maps"][0]["pull"]
+    assert recipe["source"] == "usgs-topo" and len(recipe["bounds"]) == 4
+    served = Served(host_maps)
+    pulled: list[str] = []
+
+    def from_source(m: dict, staging: Path) -> bool:
+        pulled.append(m["id"])
+        mb.synthetic(staging / m["file"], BOX, (10, 11))
+        return True
+
+    asked: list[dict] = []
+    staging = tmp_path / "st"
+    assert su.sync(
+        "http://host", here, staging, asked.append, served, lambda: True, from_source
+    )
+    assert pulled == ["aor-h-topo"]
+    assert [c for c in served.calls if c[0] != "manifest.json"] == []  # no copy
+    su.request_apply(staging)(asked[0])
+    su.apply(staging, here, node_conf, mb, render, tmp_path / "r")
+    # Its own store differs byte for byte from the host's; it is not copied again.
+    assert not su.sync(
+        "http://host", here, staging, asked.append, served, lambda: True, from_source
+    )
+    # Without internet the same map would come over HaLow instead.
+    assert su.sync(
+        "http://host", tmp_path / "other", tmp_path / "st2", asked.append, served
+    )
+    assert ("aor-h-topo.mbtiles", 0) in served.calls
+
+
+def test_the_estimate_samples_the_whole_plan(tmp_path: Path) -> None:
+    import random
+
+    bbox = su.aor_bbox(38.83, -104.82)
+    maps = su.plan_maps(mb, bbox, 14, 13)
+    every = set(mb.tiles_in(bbox, (10, 14)))
+    picked = su.sample_tiles(mb, bbox, (10, 14), 500, random.Random(1))  # noqa: S311 - a test sample
+    assert len(picked) == 500 and set(picked) <= every
+    # Uniform over tiles, so the deepest zoom, most of the plan, gets most picks.
+    deep = sum(1 for z, _x, _y in picked if z == 14) / len(picked)
+    assert 0.6 < deep < 0.85
+    ticks = iter(range(10**6))
+    e = su.estimate_pull(
+        mb,
+        maps,
+        bbox,
+        fetch=lambda _url: b"x" * 1000,
+        clock=lambda: next(ticks) * 0.05,
+        rng=random.Random(2),  # noqa: S311 - a test sample
+        n=10,
+        workers=4,
+    )
+    tiles = sum(m["tiles"] for m in maps)
+    assert e["bytes"] == pytest.approx(tiles * 1000)
+    assert e["seconds"] == pytest.approx(tiles * (0.05 + su.BUILD_DELAY_S) / 4)
+
+
 def test_sync_refuses_a_file_that_does_not_match_the_manifest(tmp_path: Path) -> None:
     host = tmp_path / "host"
     host.mkdir()
@@ -504,13 +571,20 @@ def server(tmp_path: Path) -> Iterator[tuple[int, FakeApi]]:
 
 
 def _req(
-    port: int, method: str, path: str, form: dict | None = None, cookie: str = ""
+    port: int,
+    method: str,
+    path: str,
+    form: dict | None = None,
+    cookie: str = "",
+    real_ip: str = "",
 ) -> tuple[int, dict, str]:
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     body = urllib.parse.urlencode(form or {})
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
     if cookie:
         headers["Cookie"] = cookie
+    if real_ip:  # what nginx passes on
+        headers["X-Real-IP"] = real_ip
     c.request(method, path, body if method == "POST" else None, headers)
     r = c.getresponse()
     return r.status, dict(r.getheaders()), r.read().decode()
@@ -664,32 +738,48 @@ def test_a_client_joins_only_after_approval_and_renders(tmp_path: Path) -> None:
     clock = Clock()
     reg = su.NodeRegistry(tmp_path / "nodes.json", clock)
     dep, _node, sec = su.host_config("Ex", "W", "a-long-admin-pw")
-    token, code = reg.request()
-    assert len(code) == 4 and reg.pending() == [(token, code)]
+    token, code = reg.request("10.77.255.7")
+    assert len(code) == su.JOIN_CODE_DIGITS == 6
+    assert reg.pending() == [("10.77.255.7", clock.t)]  # the code is not listed
     assert reg.bundle(token, dep, sec) is None
-    assert reg.approve(token) == 2
+    with pytest.raises(su.SetupError, match="shows that code"):
+        reg.approve(f"{(int(code) + 1) % 10**6:06d}")
+    assert reg.approve(code) == 2
     b = reg.bundle(token, dep, sec)
     assert b is not None and "OTS_ADMIN_PASSWORD" not in b["secrets"]
     assert b["secrets"]["WIFI_PSK"] == sec["WIFI_PSK"]
     assert b["node"]["role"] == "access" and b["node"]["address"] == "10.77.0.2"
     _render_ok(tmp_path, b["deployment"], b["node"], b["secrets"])
     # A second node gets the next index, and the registry survives a restart.
-    t2, _ = reg.request()
-    assert su.NodeRegistry(tmp_path / "nodes.json", clock).approve(t2) == 3
+    _t2, c2 = reg.request("10.77.255.8")
+    assert su.NodeRegistry(tmp_path / "nodes.json", clock).approve(c2) == 3
+
+
+def test_one_waiting_request_per_address(tmp_path: Path) -> None:
+    # Anyone who reaches the join API cannot fill the list from one address,
+    # and a node that asks again replaces its own request.
+    reg = su.NodeRegistry(tmp_path / "nodes.json", Clock())
+    _t, first = reg.request("10.77.255.9")
+    _t, second = reg.request("10.77.255.9")
+    assert len(reg.pending()) == 1
+    if first != second:
+        with pytest.raises(su.SetupError):
+            reg.approve(first)
+    assert reg.approve(second) == 2
 
 
 def test_join_requests_expire_and_a_deployment_stops_at_nine(tmp_path: Path) -> None:
     clock = Clock()
     reg = su.NodeRegistry(tmp_path / "nodes.json", clock)
-    old, _ = reg.request()
+    _old, code = reg.request("10.77.255.2")
     clock.t += su.JOIN_REQUEST_S
     assert reg.pending() == []
-    with pytest.raises(su.SetupError, match="expired"):
-        reg.approve(old)
-    for _ in range(8):
-        reg.approve(reg.request()[0])
+    with pytest.raises(su.SetupError, match="shows that code"):
+        reg.approve(code)
+    for i in range(8):
+        reg.approve(reg.request(f"10.77.255.{10 + i}")[1])
     with pytest.raises(su.SetupError, match="nine"):
-        reg.approve(reg.request()[0])
+        reg.approve(reg.request("10.77.255.30")[1])
 
 
 def test_setup_mode_is_a_lone_host_on_its_own_subnet(tmp_path: Path) -> None:
@@ -702,6 +792,10 @@ def test_setup_mode_is_a_lone_host_on_its_own_subnet(tmp_path: Path) -> None:
     dep = yaml.safe_load((conf / "deployment.yml").read_text())
     node = yaml.safe_load((conf / "node.yml").read_text())
     assert node["address"] == su.SETUP_ADDRESS == dep["lan"]["authority_address"]
+    # Installing again (the one-line install run twice) keeps the setup Wi-Fi.
+    secrets_before = (conf / "secrets.env").read_text()
+    assert su.setup_mode(conf) == wifi
+    assert (conf / "secrets.env").read_text() == secrets_before
     out = tmp_path / "root"
     render.render(dep, node, render.read_secrets(conf / "secrets.env"), out)
     uplink = (out / "etc/systemd/network/12-ftx-uplink.network").read_text()
@@ -763,7 +857,8 @@ def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> No
 
     def call(path: str, method: str = "GET") -> tuple[int, Any]:
         c = http.client.HTTPConnection("127.0.0.1", hport, timeout=5)
-        c.request(method, path)
+        # The client asks from its HaLow-side join address, as nginx reports.
+        c.request(method, path, headers={"X-Real-IP": "10.77.255.40"})
         r = c.getresponse()
         return r.status, json.loads(r.read() or b"null")
 
@@ -777,7 +872,7 @@ def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> No
     assert "TAK host" in body and "Join a TAK host" in body
     _s, _h, body = _req(cport, "POST", "/setup/client")
     assert client_asked[0] == {"uplink": True}
-    code = body.split("font-size:2em>")[1][:4]
+    code = body.split("font-size:2em>")[1][:6]
     assert "Waiting for approval" in body
     # Nothing is handed over before approval.
     token = client.joining["token"]
@@ -786,9 +881,9 @@ def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> No
     _s, headers, _ = _req(hport, "POST", "/setup/login", {"password": "right"})
     cookie = headers["Set-Cookie"].split(";")[0]
     page_ = _req(hport, "GET", "/setup/", cookie=cookie)[2]
-    assert f"<b>{code}</b>" in page_
+    assert code not in page_ and "from 10.77.255.40" in page_
     csrf = page_.split("name=csrf value=")[1].split(">")[0]
-    _req(hport, "POST", "/setup/approve", {"csrf": csrf, "token": token}, cookie)
+    _req(hport, "POST", "/setup/approve", {"csrf": csrf, "code": code}, cookie)
     body = _req(cport, "GET", "/setup/")[2]
     assert "Joined" in body
     got = client_asked[-1]["configure"]
@@ -796,6 +891,45 @@ def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> No
     assert got["secrets"]["WIFI_PSK"] == sec["WIFI_PSK"]
     assert "OTS_ADMIN_PASSWORD" not in got["secrets"]
     _render_ok(tmp_path, got["deployment"], got["node"], got["secrets"])
+
+
+def test_join_requests_come_only_from_the_halow_side(tmp_path: Path) -> None:
+    hconf = tmp_path / "hconf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(hconf, dep, node, sec)
+    port = _serve(_wizard(tmp_path / "h", hconf, lambda _r: None))
+    # A phone on the host's Wi-Fi gets an address from a node's DHCP slice.
+    for ip in ("10.77.1.20", "10.77.0.5", "127.0.0.1"):
+        assert _req(port, "POST", "/setup/node/request", real_ip=ip)[0] == 403
+    status, _h, body = _req(port, "POST", "/setup/node/request", real_ip="10.77.255.3")
+    assert status == 200 and len(json.loads(body)["code"]) == 6
+
+
+def test_setup_mode_answers_only_on_its_setup_wifi(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+    asked: list[dict] = []
+    port = _serve(_wizard(tmp_path, conf, asked.append))
+    assert _req(port, "GET", "/setup/", real_ip="10.78.4.20")[0] == 200
+    # From the HaLow side, where a client waiting to join also has an address.
+    assert _req(port, "GET", "/setup/", real_ip="10.77.255.40")[0] == 403
+    assert _req(port, "POST", "/setup/client", real_ip="10.77.0.1")[0] == 403
+    assert asked == []
+
+
+def test_the_root_step_configures_only_a_node_in_setup_mode(tmp_path: Path) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)  # set up: no setup-mode marker
+    (state / "staging").mkdir(parents=True)
+    other = su.host_config("Other", "OTHER", "another-long-pw")
+    (state / "staging" / "request.json").write_text(
+        json.dumps(
+            {"configure": {"deployment": other[0], "node": other[1], "secrets": {}}}
+        )
+    )
+    assert su.main(["apply", "--conf", str(conf), "--state", str(state)]) == 1
+    assert yaml.safe_load((conf / "deployment.yml").read_text())["name"] == "Ex"
 
 
 def test_the_host_page_asks_for_the_configuration(tmp_path: Path) -> None:

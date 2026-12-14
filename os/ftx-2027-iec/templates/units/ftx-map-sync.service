@@ -1,5 +1,9 @@
 # FTX 2027 experimental access node ${node_name}: copy the host's maps when
 # they change (os/ftx-2027-iec/ftx_setup.py sync). Rendered by ftx_render.py.
+# With internet the node downloads the same area itself over WAN, which can
+# take hours; systemd.service(5): TimeoutStartSec= "Defaults to
+# DefaultTimeoutStartSec= set in the manager" "except when Type=oneshot is
+# used, in which case the timeout is disabled by default", so no limit is set.
 [Unit]
 Description=Copy maps from the FTX host node
 After=network-online.target

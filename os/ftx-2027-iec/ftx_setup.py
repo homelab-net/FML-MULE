@@ -35,9 +35,11 @@ import http.client
 import http.cookiejar
 import http.server
 import importlib.util
+import ipaddress
 import json
 import math
 import os
+import random
 import re
 import secrets
 import shutil
@@ -75,10 +77,17 @@ MIN_ZOOM = 10
 #: Default parallel requests to the public map server per map. Not measured:
 #: the USGS servers could not be reached from where this was written.
 PULL_WORKERS = 4
+#: ftx-mbtiles.py build's default pause between one worker's tiles (its delay
+#: argument), which Pull leaves as it is.
+BUILD_DELAY_S = 0.25
 #: Space left free on the card when a pull is projected to fill it.
 DISK_RESERVE_BYTES = 2 * 1024**3
 #: A pull's size is projected from this many fetched tiles before it is trusted.
 PROJECTION_SAMPLE_TILES = 200
+#: Tiles fetched per map, spread at random over the whole plan, to estimate a
+#: pull's size and time before it starts (audit, 2026-12-14). A sample, not a
+#: measurement: the page says so.
+ESTIMATE_SAMPLE_TILES = 24
 #: OpenTAKServer user names: letters, digits, underscores, periods
 #: (defaultconfig.py, 1.8.4), no hyphens.
 USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_.]{1,64}")
@@ -514,6 +523,73 @@ def plan_maps(
     return out
 
 
+def sample_tiles(
+    mb: ModuleType,
+    bbox: tuple[float, float, float, float],
+    zooms: tuple[int, int],
+    n: int,
+    rng: random.Random,
+) -> list[tuple[int, int, int]]:
+    """Pick n tiles at random from the whole plan, each tile equally likely.
+
+    Most tiles of a plan are at its deepest zoom, so a uniform pick over the
+    tiles (not over the zooms) is what makes the average tile size fair.
+    """
+    w, s, e, n_ = bbox
+    ranges = []
+    for z in range(zooms[0], zooms[1] + 1):
+        x0, y0 = mb.tile_xy(w, n_, z)
+        x1, y1 = mb.tile_xy(e, s, z)
+        ranges.append((z, x0, y0, x1 - x0 + 1, y1 - y0 + 1))
+    total = sum(cols * rows for *_, cols, rows in ranges)
+    out = []
+    for _ in range(min(n, total)):
+        i = rng.randrange(total)
+        for z, x0, y0, cols, rows in ranges:
+            if i < cols * rows:
+                out.append((z, x0 + i % cols, y0 + i // cols))
+                break
+            i -= cols * rows
+    return out
+
+
+def estimate_pull(
+    mb: ModuleType,
+    maps: list[dict[str, Any]],
+    bbox: tuple[float, float, float, float],
+    fetch: Callable[[str], bytes],
+    clock: Callable[[], float] = time.monotonic,
+    rng: random.Random | None = None,
+    n: int = ESTIMATE_SAMPLE_TILES,
+    workers: int = PULL_WORKERS,
+) -> dict[str, float]:
+    """Estimate a pull's bytes and seconds from a random sample of its tiles.
+
+    Time counts each worker's fetches one after another, as ftx-mbtiles.py
+    build does, with its pause between tiles.
+    """
+    rng = rng or random.Random()  # noqa: S311 - sampling, not security
+    total_bytes = total_s = 0.0
+    sampled = 0
+    for m in maps:
+        tiles = sample_tiles(mb, bbox, tuple(m["zooms"]), n, rng)
+        got, spent = 0, 0.0
+        for z, x, y in tiles:
+            t0 = clock()
+            try:
+                got += len(fetch(m["template"].format(z=z, x=x, y=y)))
+            except (OSError, ValueError):
+                pass
+            spent += clock() - t0
+        if not tiles:
+            continue
+        sampled += len(tiles)
+        per_tile_s = spent / len(tiles) + BUILD_DELAY_S
+        total_bytes += m["tiles"] * got / len(tiles)
+        total_s += m["tiles"] * per_tile_s / workers
+    return {"bytes": total_bytes, "seconds": total_s, "sampled": sampled}
+
+
 def evictable(maps_dir: Path, keep: set[str]) -> list[Path]:
     """List stores a pull may remove for room, oldest first, never one in keep."""
     stores = [p for p in maps_dir.glob("*.mbtiles") if p.stem not in keep]
@@ -763,13 +839,40 @@ def apply(
     return [m["id"] for m in entries]
 
 
+def pull_recipe(map_id: str, path: Path) -> dict[str, Any] | None:
+    """Return how to download a store again, from its id and metadata.
+
+    An AOR pull names its stores <set>-imagery and <set>-topo (plan_maps), and
+    ftx-mbtiles.py build records bounds and zooms in the store's metadata, so a
+    node with internet can make the same store itself instead of copying it.
+    """
+    kind = map_id.rsplit("-", 1)[-1]
+    source = {k: src for k, src, _ in AOR_MAPS}.get(kind)
+    if source is None:
+        return None
+    try:
+        meta = mb_metadata(path)
+        bounds = [float(v) for v in meta["bounds"].split(",")]
+        zooms = [int(meta["minzoom"]), int(meta["maxzoom"])]
+    except (KeyError, ValueError, sqlite3.Error):
+        return None
+    return {"source": source, "bounds": bounds, "zooms": zooms}
+
+
 def publish_manifest(maps_dir: Path, entries: list[dict[str, Any]]) -> None:
     """maps/manifest.json, which access nodes copy from (served at /maps/)."""
     files = []
     for e in entries:
         p = maps_dir / f"{e['id']}.mbtiles"
+        recipe = pull_recipe(str(e["id"]), p)
         files.append(
-            {**e, "file": p.name, "size": p.stat().st_size, "sha256": file_sha256(p)}
+            {
+                **e,
+                "file": p.name,
+                "size": p.stat().st_size,
+                "sha256": file_sha256(p),
+                **({"pull": recipe} if recipe else {}),
+            }
         )
     tmp = maps_dir / "manifest.json.new"
     tmp.write_text(json.dumps({"maps": files}, indent=1))
@@ -786,30 +889,69 @@ def http_get(url: str, start: int = 0, timeout: float = 30) -> http.client.HTTPR
     return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310
 
 
+def pull_from_source(
+    mb: ModuleType, m: dict[str, Any], staging: Path, fetch: Callable[[str], bytes]
+) -> bool:
+    """Download one of the host's stores from its source over WAN; True if whole.
+
+    A partial store is kept in staging and finished on the next run, as on
+    the host (ftx-mbtiles.py build resumes).
+    """
+    recipe = m["pull"]
+    template, attribution = mb.SOURCES[recipe["source"]]
+    w, s, e, n = (float(v) for v in recipe["bounds"])
+    stats = mb.build(
+        staging / m["file"],
+        template,
+        attribution,
+        m["title"],
+        (w, s, e, n),
+        tuple(recipe["zooms"]),
+        fetch=fetch,
+        workers=PULL_WORKERS,
+    )
+    return not stats["failed"] and not mb.validate(staging / m["file"])
+
+
 def sync(
     base: str,
     maps_dir: Path,
     staging: Path,
     request: Callable[[dict[str, Any]], None],
     opener: Callable[..., Any] = http_get,
+    online: Callable[[], bool] = lambda: False,
+    from_source: Callable[[dict[str, Any], Path], bool] | None = None,
 ) -> bool:
-    """Copy the host's maps into staging when they differ; True if it did.
+    """Bring this node's maps to the host's set; True if anything changed.
 
-    Resumes a partial download with an HTTP range request, and checks each
-    file's SHA-256 against the host's manifest before asking for an apply.
+    The Program Owner's rule (2026-12-14): a node with normal internet
+    downloads each map itself over WAN; without it, it copies the host's store
+    over HaLow. A copy resumes with an HTTP range request and is checked
+    against the host's SHA-256 before the apply; a download is checked as ATAK
+    reads it, since tiles fetched at another time need not match byte for byte.
+    The sets are compared by map id, so a store made here is not copied again.
     """
     with opener(f"{base}/maps/manifest.json") as r:
         remote = json.loads(r.read())
     local_path = maps_dir / "manifest.json"
     local = json.loads(local_path.read_text()) if local_path.exists() else {"maps": []}
-    if [m["sha256"] for m in remote["maps"]] == [m["sha256"] for m in local["maps"]]:
+    if [m["id"] for m in remote["maps"]] == [m["id"] for m in local["maps"]]:
         return False
     staging.mkdir(parents=True, exist_ok=True)
-    have_here = {m["id"]: m["sha256"] for m in local["maps"]}
+    have_here = {m["id"] for m in local["maps"]}
+    use_wan = online()
     add = []
     for m in remote["maps"]:
-        if have_here.get(m["id"]) == m["sha256"]:
+        if m["id"] in have_here:
             shutil.copyfile(maps_dir / m["file"], staging / m["file"])
+            add.append({"id": m["id"], "title": m["title"]})
+            continue
+        if use_wan and from_source is not None and m.get("pull"):
+            if not from_source(m, staging):
+                raise SetupError(
+                    f"{m['file']}: some tiles did not download over the internet; "
+                    "the next run finishes it"
+                )
             add.append({"id": m["id"], "title": m["title"]})
             continue
         dest = staging / m["file"]
@@ -853,12 +995,13 @@ MESHTASTIC_PSK_BYTES = 32
 MIN_ADMIN_PASSWORD = 12
 #: How long a client's join request waits for the administrator's approval.
 JOIN_REQUEST_S = 30 * 60
+#: Digits in a node's join code. Six, typed by the administrator from the
+#: joining node's own screen (audit, 2026-12-14).
+JOIN_CODE_DIGITS = 6
 
 
 def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
     """Return the node file for this index: .1 is the host."""
-    import ipaddress
-
     net = ipaddress.IPv4Network(prefix)
     return {
         "name": f"mule-{index}",
@@ -928,16 +1071,24 @@ UPLINK_PORT = "eth0"
 JOIN_SECRETS = "join-secrets.env"
 
 
+def join_network(prefix: str = DEFAULT_PREFIX) -> ipaddress.IPv4Network:
+    """Return the /24 joining clients take on the HaLow side (x.y.255.0/24).
+
+    No node index and no DHCP slice uses it, so the host accepts node join
+    requests only from it: a phone on the Wi-Fi gets its address elsewhere.
+    """
+    base = ipaddress.IPv4Network(prefix).network_address + (255 << 8)
+    return ipaddress.IPv4Network(f"{base}/24")
+
+
 def uplink_for_join(rand: Callable[[int], bytes] = os.urandom) -> list[list[str]]:
     """Return the commands that put a client in setup mode on the host's network.
 
     A temporary address in the deployment's subnet, outside the node indexes,
     on the uplink port only; the node's own setup Wi-Fi stays as it is.
     """
-    import ipaddress
-
     host = 2 + rand(1)[0] % 250
-    addr = ipaddress.IPv4Network(DEFAULT_PREFIX).network_address + (255 << 8) + host
+    addr = join_network().network_address + host
     net = ipaddress.IPv4Network(DEFAULT_PREFIX).prefixlen
     return [
         ["/usr/sbin/ip", "link", "set", UPLINK_PORT, "up"],
@@ -960,6 +1111,28 @@ def write_conf(
     sec.write_text("".join(f"{k}={v}\n" for k, v in env.items()))
 
 
+def in_join_network(address: str) -> bool:
+    """Whether an address is one a joining node takes on the HaLow side."""
+    try:
+        return ipaddress.ip_address(address) in join_network()
+    except ValueError:
+        return False
+
+
+def on_setup_wifi(address: str) -> bool:
+    """Whether a request comes from this node's own setup Wi-Fi (or itself).
+
+    In setup mode the page answers nobody else: a client waiting to join also
+    has an address on the HaLow side, where its unprotected "Make this the TAK
+    host" button was reachable (audit, 2026-12-14).
+    """
+    try:
+        a = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return a.is_loopback or a in ipaddress.IPv4Network(SETUP_LAN)
+
+
 def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[str, str]:
     """Put an unconfigured node into setup mode; return its setup Wi-Fi.
 
@@ -969,6 +1142,14 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
     """
     if (conf / "deployment.yml").exists() and not (conf / SETUP_MARKER).exists():
         raise SetupError("this node is already set up; nothing was changed")
+    wifi = conf / "setup-wifi.txt"
+    if (conf / SETUP_MARKER).exists() and wifi.exists():
+        # Installing again (bootstrap.sh run twice) keeps the setup Wi-Fi the
+        # deployer already has on the label or the screen.
+        kept = dict(
+            line.split("=", 1) for line in wifi.read_text().splitlines() if "=" in line
+        )
+        return {"ssid": kept["SETUP_SSID"], "passphrase": kept["SETUP_PASSPHRASE"]}
     suffix = rand(2).hex().upper()
     ssid = f"FTX-SETUP-{suffix}"
     deployment, node, env = host_config("FTX setup", ssid, rand(16).hex(), rand)
@@ -979,7 +1160,6 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
     node["uplink_interface"] = "setupnone0"
     write_conf(conf, deployment, node, env)
     (conf / SETUP_MARKER).write_text("")
-    wifi = conf / "setup-wifi.txt"
     wifi.touch(mode=0o600)
     wifi.write_text(f"SETUP_SSID={ssid}\nSETUP_PASSPHRASE={env['WIFI_PSK']}\n")
     return {"ssid": ssid, "passphrase": env["WIFI_PSK"]}
@@ -1152,9 +1332,11 @@ class NodeRegistry:
     """The host's list of nodes: join requests, approvals and indexes.
 
     The Program Owner chose on 2026-12-14 that a node joins by approval in the
-    wizard. A client asks with a random token and a short code shown on both
-    screens; the administrator approves on the host's setup page; only then
-    does the token fetch the deployment and its secrets.
+    wizard. A client asks with a random token and gets a six-digit code that
+    only its own screen shows; the administrator approves by typing that code on
+    the host's setup page, so a request made by anyone else cannot be the one
+    approved (audit, 2026-12-14). Only then does the token fetch the deployment
+    and its secrets. Each address keeps one waiting request.
     """
 
     def __init__(self, path: Path, clock: Callable[[], float] = time.time) -> None:
@@ -1171,35 +1353,60 @@ class NodeRegistry:
         tmp.write_text(json.dumps(self.data, indent=1))
         os.replace(tmp, self.path)
 
-    def request(self) -> tuple[str, str]:
-        """Record a join request; return its token and the code to compare."""
+    def request(self, origin: str = "") -> tuple[str, str]:
+        """Record a join request from origin; return its token and its code.
+
+        A newer request from the same address replaces its waiting one, so one
+        address cannot fill the list and a node that asks again is not blocked.
+        """
         with self.lock:
+            nodes = self.data["nodes"]
+            for t in [
+                t
+                for t, n in nodes.items()
+                if n["index"] is None and n.get("from") == origin
+            ]:
+                del nodes[t]
             token = secrets.token_urlsafe(24)
-            code = f"{secrets.randbelow(10000):04d}"
-            self.data["nodes"][token] = {
+            code = f"{secrets.randbelow(10**JOIN_CODE_DIGITS):0{JOIN_CODE_DIGITS}d}"
+            nodes[token] = {
                 "code": code,
+                "from": origin,
                 "asked": self.clock(),
                 "index": None,
             }
             self._save()
             return token, code
 
-    def pending(self) -> list[tuple[str, str]]:
-        """List requests waiting, newest first, as (token, code)."""
+    def pending(self) -> list[tuple[str, float]]:
+        """List the addresses waiting, newest first, as (address, asked)."""
         now = self.clock()
         rows = [
-            (t, n["code"], n["asked"])
-            for t, n in self.data["nodes"].items()
+            (n.get("from", ""), n["asked"])
+            for n in self.data["nodes"].values()
             if n["index"] is None and now - n["asked"] < JOIN_REQUEST_S
         ]
-        return [(t, c) for t, c, _ in sorted(rows, key=lambda r: -r[2])]
+        return sorted(rows, key=lambda r: -r[1])
 
-    def approve(self, token: str) -> int:
-        """Give the request the next free index; return it."""
+    def approve(self, code: str) -> int:
+        """Approve the waiting request whose code was typed; return its index."""
+        typed = "".join(ch for ch in code if ch.isdigit())
         with self.lock:
-            node = self.data["nodes"].get(token)
-            if node is None or self.clock() - node["asked"] >= JOIN_REQUEST_S:
-                raise SetupError("that request has expired; ask again from the node")
+            now = self.clock()
+            match = [
+                n
+                for n in self.data["nodes"].values()
+                if n["index"] is None
+                and now - n["asked"] < JOIN_REQUEST_S
+                and len(typed) == JOIN_CODE_DIGITS
+                and hmac.compare_digest(n["code"], typed)
+            ]
+            if len(match) != 1:
+                raise SetupError(
+                    "no node waiting shows that code; check it on the node's "
+                    "screen, or ask again from the node"
+                )
+            node = match[0]
             if node["index"] is None:
                 used = {n["index"] for n in self.data["nodes"].values() if n["index"]}
                 free = [i for i in range(2, 10) if i not in used]
@@ -1351,9 +1558,9 @@ def host_call(path: str, method: str = "GET", base: str = "https://10.77.0.1") -
     """Call the host's node-join API from a client in setup mode.
 
     The client has no trust anchor for the host's certificate yet, so it is not
-    verified. What stops a look-alike host is the four-digit code: the client
-    shows the code the host gave it, and the administrator approves only a code
-    listed on the real host's own setup page.
+    verified. What stops a look-alike host is the code: the client shows the
+    code the host gave it, and the administrator types it on the real host's
+    own setup page, where only a real request carries it.
     """
     import ssl
 
@@ -1493,16 +1700,16 @@ class Wizard:
         return page(
             "Waiting for approval",
             f"<p>Code <b style=font-size:2em>{html.escape(str(j['code']))}</b></p>"
-            "<p>On the host's setup page, approve the node showing this code. "
+            "<p>On the host's setup page, type this code to approve this node. "
             "This page checks every 5 seconds.</p>",
             refresh=True,
         )
 
     # --- on the host: nodes asking to join ----------------------------------
 
-    def node_request(self) -> dict[str, str]:
+    def node_request(self, origin: str) -> dict[str, str]:
         """Record a client's request to join; return its token and code."""
-        token, code = self.registry.request()
+        token, code = self.registry.request(origin)
         return {"token": token, "code": code}
 
     def node_status(self, token: str) -> tuple[int, dict[str, Any] | None]:
@@ -1524,22 +1731,26 @@ class Wizard:
         waiting = self.registry.pending()
         if not waiting:
             return ""
+        now = self.registry.clock()
         rows = "".join(
-            f"<tr><td><b>{html.escape(code)}</b></td><td>"
-            "<form method=post action=approve style=margin:0>"
-            f"<input type=hidden name=csrf value={csrf}>"
-            f"<input type=hidden name=token value={html.escape(token)}>"
-            "<button>Approve</button></form></td></tr>"
-            for token, code in waiting
+            f"<li>from {html.escape(origin or 'unknown')}, "
+            f"{max(0, int((now - asked) // 60))} min ago</li>"
+            for origin, asked in waiting
         )
+        # The codes are not listed: the administrator reads the code from the
+        # node being set up, so a request someone else made cannot be picked.
         return (
-            "<h2>Nodes asking to join</h2><p>Approve only the code shown on the "
-            f"node you are setting up.</p><table>{rows}</table>"
+            f"<h2>Nodes asking to join</h2><ul>{rows}</ul>"
+            "<form method=post action=approve>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            "<p>Type the six-digit code shown on the node you are setting up"
+            "<br><input name=code inputmode=numeric autocomplete=off size=8 "
+            "required></p><button>Approve</button></form>"
         )
 
     def approve(self, form: dict[str, str]) -> str:
-        """Approve a node's join request."""
-        index = self.registry.approve(form.get("token", ""))
+        """Approve the node whose code the administrator typed."""
+        index = self.registry.approve(form.get("code", ""))
         return f"Approved: it joins as mule-{index} and restarts."
 
     def home(self, csrf: str, note: str = "") -> bytes:
@@ -1806,6 +2017,7 @@ class Wizard:
             int(form.get("topo_max", TOPO_MAX_ZOOM)),
         )
         self.plan = {"bbox": bbox, "maps": maps}
+        est = self._estimate_html(maps, bbox)
         rows = "".join(
             f"<tr><td>{html.escape(m['title'])}</td><td>{m['zooms'][0]} to "
             f"{m['zooms'][1]}</td><td>{m['tiles']:,}</td></tr>"
@@ -1816,14 +2028,45 @@ class Wizard:
             f"<p>Centre {lat:.5f}, {lon:.5f}. Corners {s:.4f}, {w:.4f} to "
             f"{n:.4f}, {e:.4f}.</p>"
             f"<table><tr><th>Map</th><th>Zooms</th><th>Tiles</th></tr>{rows}</table>"
-            "<p>The size shows once the first tiles arrive. The maps already here "
-            "stay in use; the oldest are removed only if the card would fill. Other "
-            "nodes copy the result from this one afterwards.</p>"
+            f"{est}"
+            "<p>The maps already here stay in use; the oldest are removed only if "
+            "the card would fill. Other nodes download the same area themselves "
+            "when they have internet, and otherwise copy it from this one over "
+            "HaLow.</p>"
             "<form method=post action=start>"
             f"<input type=hidden name=csrf value={csrf}>"
             "<button>Start the map pull</button></form><p><a href=./>Back</a></p>"
         )
         return page("Check the area", body)
+
+    def _estimate_html(
+        self, maps: list[dict[str, Any]], bbox: tuple[float, float, float, float]
+    ) -> str:
+        """Size and time from sampled tiles, or why there is none yet."""
+        if not self.online():
+            return (
+                "<p>No internet now, so no size estimate. It shows here once the "
+                "node has internet.</p>"
+            )
+        e = estimate_pull(self.mb, maps, bbox, self.mb.fetch_http)
+        if not e["bytes"]:
+            return "<p class=bad>The sample tiles did not download; no estimate.</p>"
+        gb, hours = e["bytes"] / 1024**3, e["seconds"] / 3600
+        free = shutil.disk_usage(self.maps_dir if self.maps_dir.exists() else "/").free
+        older = sum(p.stat().st_size for p in self.maps_dir.glob("*.mbtiles"))
+        room = (free + older - DISK_RESERVE_BYTES) / 1024**3
+        out = (
+            f"<p>Estimate from {int(e['sampled'])} sample tiles over this "
+            f"connection: about <b>{gb:.1f} GB</b> and about <b>{hours:.1f} "
+            "hours</b>. A sample can be off by half or more either way.</p>"
+        )
+        if gb > room:
+            out += (
+                f"<p class=bad>That is more than this card can hold, about "
+                f"{room:.1f} GB even with the older maps removed. Lower the zooms."
+                "</p>"
+            )
+        return out
 
     def start(self) -> str:
         """Start the planned pull, or say why not."""
@@ -1952,10 +2195,22 @@ def make_handler(wiz: Wizard) -> type:
         def _json(self, status: int, body: object) -> None:
             self._send(json.dumps(body).encode(), status, ctype="application/json")
 
+        def _not_setup_wifi(self) -> None:
+            self._send(
+                page(
+                    "Not here",
+                    "<p>This node's setup page answers only on its own setup "
+                    "Wi-Fi.</p>",
+                ),
+                403,
+            )
+
         def do_GET(self) -> None:
             if self.path.startswith(JOIN_PREFIX):
                 return self._send(wiz.join_page())
             if wiz.in_setup_mode():
+                if not on_setup_wifi(self._client()):
+                    return self._not_setup_wifi()
                 return self._send(wiz.setup_home())
             node = re.fullmatch(
                 re.escape(SETUP_PREFIX) + r"node/([A-Za-z0-9_-]{16,64})", self.path
@@ -1983,6 +2238,8 @@ def make_handler(wiz: Wizard) -> type:
             form = self._form()
             action = self.path.rstrip("/").rsplit("/", 1)[-1]
             if wiz.in_setup_mode():
+                if not on_setup_wifi(self._client()):
+                    return self._not_setup_wifi()
                 try:
                     if action == "host":
                         return self._send(wiz.setup_host(form))
@@ -1992,9 +2249,13 @@ def make_handler(wiz: Wizard) -> type:
                     return self._send(wiz.setup_home(str(e)), 400)
                 return self._send(wiz.setup_home())
             if self.path == SETUP_PREFIX + "node/request":
-                if not wiz.join_throttle.allow("node:" + self._client()):
+                origin = self._client()
+                if not in_join_network(origin):
+                    # Joining nodes ask from the HaLow side (join_network()).
+                    return self._json(403, {"error": "not from a joining node"})
+                if not wiz.join_throttle.allow("node:" + origin):
                     return self._json(429, {"error": "too many requests"})
-                return self._json(200, wiz.node_request())
+                return self._json(200, wiz.node_request(origin))
             if self.path.startswith(JOIN_PREFIX):
                 if not wiz.join_throttle.allow(self._client()):
                     return self._send(
@@ -2101,6 +2362,11 @@ def main(argv: list[str]) -> int:
             return 0
         if body.get("configure"):
             req.unlink()
+            if not (a.conf / SETUP_MARKER).exists():
+                # Only a node in setup mode is configured from the page; a
+                # set-up node keeps its settings (audit, 2026-12-14).
+                print("refused: this node is already set up", file=sys.stderr)
+                return 1
             configure(a.conf, body["configure"])
             # install.sh --configure downloads nothing and ends by rebooting.
             subprocess.run(  # noqa: S603 - the installed tree's own installer
@@ -2173,7 +2439,14 @@ def main(argv: list[str]) -> int:
     if a.command == "sync":
         if not a.source:
             p.error("sync needs --from")
-        done = sync(a.source.rstrip("/"), a.maps, staging, request_apply(staging))
+        done = sync(
+            a.source.rstrip("/"),
+            a.maps,
+            staging,
+            request_apply(staging),
+            online=internet_ok,
+            from_source=lambda m, st: pull_from_source(mb, m, st, mb.fetch_http),
+        )
         print("copied" if done else "current")
         return 0
     api = lambda: OtsApi(a.api)  # noqa: E731

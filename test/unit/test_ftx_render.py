@@ -130,6 +130,19 @@ def test_only_the_tak_host_runs_the_tak_health_check(tmp_path: Path) -> None:
     assert 'ftx-setup ftx-heal.timer"' in install
 
 
+def test_the_installed_copy_holds_what_the_setup_page_configure_reads() -> None:
+    # The setup page's root step runs install.sh --configure from the node's
+    # installed copy, and the renderer reads the region profile beside it.
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    copied = next(
+        x.strip() for x in install.splitlines() if x.strip().startswith("for d in mule")
+    )
+    assert "regions" in copied.split()
+    assert (ROOT / "regions" / "us-915" / "profile.yml").exists()
+    # ... and that run must not copy the installed copy onto itself.
+    assert '[ "$REPO" != "$(realpath "$PREFIX/repo"' in install
+
+
 def test_an_access_gateway_is_a_multicast_standby(tmp_path: Path) -> None:
     unit = _gw_unit(tmp_path, "mule-b")
     b = r.resolve_node(dep(), node("mule-b"))

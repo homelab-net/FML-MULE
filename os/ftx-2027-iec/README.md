@@ -12,6 +12,7 @@ change any production decision. Every place it departs from one is listed in
 
 | File or directory | What it answers |
 | --- | --- |
+| `bootstrap.sh` | The one-line install: run by `curl ... \| sudo sh` on a fresh node, it installs git and Python, clones or updates this branch in `/opt/fml-ftx/src`, runs `install.sh` and restarts. Run again, it updates the node and keeps its settings. |
 | `install.sh` | Installs one node from a checkout: pinned OpenTAKServer, Martin, the gateway, the rendered configuration. `--standard` installs every node the same way and puts it in setup mode; `--configure` applies what the setup page chose, offline; `--lab` leaves the host network alone. |
 | `ftx_render.py` | Turns the shared deployment file and one node file into that node's configuration, and refuses inputs that would field a broken or non-compliant node. |
 | `ftx_status.py` | Writes the status page participants and the administrator read, including each HaLow link to the other nodes and when it went down. |
