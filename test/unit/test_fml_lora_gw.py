@@ -668,6 +668,39 @@ def test_a_radio_fix_becomes_a_marker_not_a_contact() -> None:
     assert "radio GPS" in (ev.findtext("detail/remarks") or "")
 
 
+def test_a_radio_fix_carries_the_time_the_radio_took_it() -> None:
+    # CONOPS section 28: a late or rebroadcast fix must not look current.
+    from datetime import UTC, datetime
+
+    now = datetime(2027, 1, 20, 12, 0, tzinfo=UTC).timestamp()
+    took = now - 120
+    assert gw.fix_time({"timestamp": int(took), "time": int(now)}, now) == took
+    assert gw.fix_time({"time": int(took)}, now) == took  # no GPS timestamp sent
+    assert gw.fix_time({"time": 0}, now) is None  # a radio with no clock
+    assert gw.fix_time({"time": int(now + 3600)}, now) is None  # clock far ahead
+    assert gw.fix_time({"time": int(now + 30)}, now) == now  # a small step
+    pkt = position_packet(388500000, -1049500000)
+    pkt["decoded"]["position"]["time"] = int(time.time()) - 60
+    decoded = gw.decode(pkt, 0, "!00000001", True)
+    assert decoded is not None and decoded.fix_at == pkt["decoded"]["position"]["time"]
+    m = gw.LoraIn(
+        "pli", NODE, "RADIO", point=(38.8, -104.8, 0.0), source="node", fix_at=took
+    )
+    out = only(tr().from_lora(m, now=now))
+    ev = ET.fromstring(out.xml)  # noqa: S314 (built by the module under test)
+    assert ev.get("time") == gw.cot_time(at=took)
+    assert ev.get("stale") == gw.cot_time(gw.NODE_STALE_S, at=took)
+    late = gw.LoraIn(
+        "pli",
+        NODE,
+        "RADIO",
+        point=(38.8, -104.8, 0.0),
+        source="node",
+        fix_at=now - gw.NODE_STALE_S,
+    )
+    assert isinstance(only(tr().from_lora(late, now=now)), gw.Refused)
+
+
 def test_radio_markers_coming_back_from_the_server_are_echoes() -> None:
     assert tr().is_echo("MESHTASTIC-22509C08")
     assert not tr().is_echo("ANDROID-0123456789ab")

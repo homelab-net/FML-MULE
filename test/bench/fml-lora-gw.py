@@ -138,6 +138,13 @@ NODE_PREFIX = "MESHTASTIC-"
 #: (firmware 2.7.26 NodeDB.cpp installRoleDefaults), so a live tracker never
 #: goes stale and a silent one is shown stale within 15 minutes.
 NODE_STALE_S = 900.0
+#: A radio's fix stamped more than this far ahead of the gateway's clock is not
+#: believed; the relay time is used instead. Clock steps of a few seconds
+#: between a GPS radio and a chrony-fed node are expected.
+FIX_AHEAD_S = 60.0
+#: A fix stamped before this is a radio with no real clock, not an old fix:
+#: Meshtastic radios without a valid time send 0 (PositionModule.cpp).
+EARLIEST_FIX = datetime(2026, 12, 1, tzinfo=UTC).timestamp()
 #: Channel position_precision that keeps a radio's full fix (32 bits).
 FULL_POSITION_PRECISION = 32
 #: CoT type for a radio that is not a TAK user: equipment, sensor. The same type
@@ -242,17 +249,40 @@ def log(ev: str, **kw: Any) -> None:  # noqa: ANN401 (free-form JSON fields)
     print(json.dumps({"ev": ev, "t": round(time.time(), 3), **kw}), flush=True)
 
 
-def cot_time(offset: float = 0) -> str:
-    """Return a CoT timestamp offset seconds from now."""
-    t = datetime.now(UTC) + timedelta(seconds=offset)
+def cot_time(offset: float = 0, at: float | None = None) -> str:
+    """Return a CoT timestamp offset seconds from now (or from the epoch time at)."""
+    base = datetime.now(UTC) if at is None else datetime.fromtimestamp(at, UTC)
+    t = base + timedelta(seconds=offset)
     return t.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def fix_time(position: dict[str, Any], now: float) -> float | None:
+    """Return when a radio took its fix, if it says and the time is sane.
+
+    Firmware 2.7.26 puts the GPS solution's time in ``timestamp`` when the
+    radio's position flags ask for it, and the time it built the report in
+    ``time`` when it has a valid clock, else 0 (PositionModule.cpp
+    allocPositionPacket). mesh.proto: timestamp is the "actual timestamp of GPS
+    solution". The first sane one wins; None means the radio gave no usable
+    time and the gateway's own receive time stands (CONOPS section 28).
+    """
+    for key in ("timestamp", "time"):
+        t = position.get(key)
+        if isinstance(t, int | float) and EARLIEST_FIX <= t <= now + FIX_AHEAD_S:
+            return float(min(t, now))
+    return None
 
 
 # ---------------------------------------------------------------- CoT builders
 
 
 def _event(
-    typ: str, uid: str, point: tuple[float, float, float], stale: float, how: str
+    typ: str,
+    uid: str,
+    point: tuple[float, float, float],
+    stale: float,
+    how: str,
+    at: float | None = None,
 ) -> tuple[ET.Element, ET.Element]:
     ev = ET.Element(
         "event",
@@ -261,9 +291,9 @@ def _event(
             "type": typ,
             "uid": uid,
             "how": how,
-            "time": cot_time(),
-            "start": cot_time(),
-            "stale": cot_time(stale),
+            "time": cot_time(at=at),
+            "start": cot_time(at=at),
+            "stale": cot_time(stale, at=at),
         },
     )
     lat, lon, hae = point
@@ -282,16 +312,24 @@ def _event(
 
 
 def build_node_position(
-    name: str, uid: str, point: tuple[float, float, float], source: str
+    name: str,
+    uid: str,
+    point: tuple[float, float, float],
+    source: str,
+    at: float | None = None,
 ) -> bytes:
     """Build a marker for a Meshtastic radio's own GPS position.
 
     It is deliberately not a contact: no endpoint and no takv, so no TAK client
     offers to message it, and its remarks say it is a radio fix rather than a
     phone, which is how a participant tells the two apart (tasking section 5).
+    at is when the radio took the fix (fix_time()); the marker goes stale
+    NODE_STALE_S after it, so a late or rebroadcast fix does not look current.
     """
     fixed = source == "fixed"
-    ev, det = _event(NODE_COT_TYPE, uid, point, NODE_STALE_S, "h-e" if fixed else "m-g")
+    ev, det = _event(
+        NODE_COT_TYPE, uid, point, NODE_STALE_S, "h-e" if fixed else "m-g", at
+    )
     ET.SubElement(det, "contact", {"callsign": name})
     src = "USER" if fixed else "GPS"
     ET.SubElement(det, "precisionlocation", {"geopointsrc": src, "altsrc": src})
@@ -391,6 +429,7 @@ class LoraIn:
     # (PB_VALIDATE_UTF8), see the FTX verification record.
     source: str = "tak"
     cot: bytes = b""  # kind "cot": a CoT event from port 257 (atak_forwarder)
+    fix_at: float | None = None  # when a radio took its own fix (fix_time())
 
 
 @dataclass(frozen=True)
@@ -571,7 +610,10 @@ class Translator:
             if m.point is None:
                 return [Refused("radio position without a fix")]
             uid = node_uid(m.node)
-            xml = build_node_position(m.callsign, uid, m.point, m.source)
+            if m.fix_at is not None and now - m.fix_at >= NODE_STALE_S:
+                # Already stale when it arrived: a late or rebroadcast fix.
+                return [Refused("radio fix older than the stale time")]
+            xml = build_node_position(m.callsign, uid, m.point, m.source, m.fix_at)
             return [TakOut(xml, "", m.callsign, m.point)]
         if m.kind == "text":
             m = self._attribute(m, now)
@@ -1004,9 +1046,15 @@ def decode(
         if point is None:
             return None
         name = ((packet.get("_user") or {}).get("longName")) or node
-        manual = (d.get("position") or {}).get("locationSource") == "LOC_MANUAL"
+        pos = d.get("position") or {}
+        manual = pos.get("locationSource") == "LOC_MANUAL"
         return LoraIn(
-            "pli", node, name, point=point, source="fixed" if manual else "node"
+            "pli",
+            node,
+            name,
+            point=point,
+            source="fixed" if manual else "node",
+            fix_at=None if manual else fix_time(pos, time.time()),
         )
     if d.get("portnum") != "ATAK_PLUGIN":
         return None
