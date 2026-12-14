@@ -302,3 +302,12 @@ def test_usb_internet_is_matched_by_driver_and_never_bridged(tmp_path: Path) -> 
     assert "Driver=" in match and "Name=" not in match
     assert "ipheth" in match and "rndis_host" in match
     assert "DHCP=ipv4" in wan and "Bridge=" not in wan
+
+
+def test_blocked_accounts_are_refused_on_the_marti_api(tmp_path: Path) -> None:
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    conf = (tmp_path / "etc/nginx/sites-available/ftx-ots").read_text()
+    assert "include /etc/fml-ftx/blocked-users.map;" in conf
+    marti = conf[conf.index("listen 8443 ssl;") :]
+    marti = marti[: marti.index("location /")]
+    assert "if ($ftx_blocked) { return 403; }" in marti

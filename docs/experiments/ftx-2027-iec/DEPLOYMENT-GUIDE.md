@@ -384,6 +384,13 @@ connection of a blocked one. A connection already open carries on until then;
 **Disconnect everyone now** ends every open connection, and the other phones
 reconnect by themselves. **Unblock** restores the account.
 
+The same certificate is also refused on port 8443, where phones fetch data
+packages, missions and the list of who is on the network. OpenTAKServer itself
+checks only that a certificate on 8443 is signed by its CA, so the wizard
+keeps a list of blocked accounts that the node's web server refuses
+(*lab-tested*). A block made in OpenTAKServer's own page reaches 8443 the next
+time the wizard's page is opened, so block from the wizard.
+
 ## 9. Offline maps on phones (*untested on phones*)
 
 - **ATAK, main path: the live map.** Tap "live map" on the portal

@@ -912,3 +912,69 @@ def test_the_qr_code_is_drawn_when_the_library_is_there() -> None:
     assert qrcode is not None
     svg = su.qr_svg("https://meshtastic.org/e/#CgUSAQE")
     assert svg is not None and svg.startswith("<svg")
+
+
+# --- blocked accounts on the Marti API, 8443 (backlog B-9) ----------------------
+
+
+def test_the_blocklist_matches_whole_names_only_and_reads_back(tmp_path: Path) -> None:
+    import re
+
+    text = su.blocked_map(["b9.dot", "alpha", "alpha"])
+    keys = [ln.split('"')[1][1:] for ln in text.splitlines() if ln.startswith('"')]
+    assert len(keys) == 2
+
+    def refused(dn: str) -> bool:
+        return any(re.search(k, dn) for k in keys)
+
+    assert refused("CN=alpha") and refused("CN=b9.dot") and refused("O=x,CN=alpha")
+    assert not refused("CN=b9xdot") and not refused("CN=alphabet")
+    assert not refused("CN=xalpha")
+    (tmp_path / su.BLOCKED_MAP).write_text(text)
+    assert su.blocked_names(tmp_path) == {"alpha", "b9.dot"}
+    assert su.blocked_names(tmp_path / "none") == set()
+    with pytest.raises(su.SetupError):
+        su.blocked_map(['x" 0; default 1; "'])
+
+
+def test_the_root_step_writes_the_map_and_reloads_only_on_change(
+    tmp_path: Path,
+) -> None:
+    reloads: list[int] = []
+    assert su.write_blocked(tmp_path, ["alpha"], lambda: reloads.append(1))
+    assert not su.write_blocked(tmp_path, ["alpha"], lambda: reloads.append(1))
+    assert su.write_blocked(tmp_path, [], lambda: reloads.append(1))
+    assert reloads == [1, 1]
+    assert su.blocked_names(tmp_path) == set()
+    assert (tmp_path / su.BLOCKED_MAP).stat().st_mode & 0o777 == 0o644
+
+
+def test_the_wizard_keeps_nginx_in_step_with_blocked_accounts(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    asked: list[dict] = []
+
+    def ask(req: dict) -> None:
+        asked.append(req)
+        su.request_apply(tmp_path / "st")(req)
+
+    wiz = _wizard(tmp_path, conf, ask)
+    wiz.sync_blocked([("alpha", True)])
+    assert asked == []  # nothing blocked, nothing to write
+    wiz.sync_blocked([("alpha", False), ("bravo", True)])
+    assert asked[-1] == {"blocklist": ["alpha"]}
+    # A newer list replaces a blocklist still waiting.
+    wiz.sync_blocked([("alpha", False), ("bravo", False)])
+    assert asked[-1] == {"blocklist": ["alpha", "bravo"]}
+    n = len(asked)
+    wiz.sync_blocked([("alpha", False), ("bravo", False)])
+    assert len(asked) == n  # the same list is already waiting
+    # Any other waiting request is left alone.
+    su.request_apply(tmp_path / "st")({"add": []})
+    wiz.sync_blocked([("alpha", True), ("bravo", True)])
+    assert len(asked) == n
+    # Once applied, a matching list asks nothing.
+    (tmp_path / "st" / "request.json").unlink()
+    su.write_blocked(conf, ["alpha", "bravo"], lambda: None)
+    wiz.sync_blocked([("alpha", False), ("bravo", False)])
+    assert len(asked) == n

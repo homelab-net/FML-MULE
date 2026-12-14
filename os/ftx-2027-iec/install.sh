@@ -175,6 +175,9 @@ if [ "$ROLE" = authority ]; then
   # radio channel key, never the administrator password (ftx_setup.py).
   install -m 0640 -g ftx-setup /dev/null "$CONF/join-secrets.env"
   grep -E '^(WIFI_PSK|MESHTASTIC_PSK)=' "$CONF/secrets.env" >"$CONF/join-secrets.env" || true
+  # Accounts refused on the Marti API (templates/nginx-ots.conf includes it);
+  # kept across reinstalls, rewritten by the wizard's root step.
+  [ -e "$CONF/blocked-users.map" ] || install -m 0644 /dev/null "$CONF/blocked-users.map"
 fi
 # The node keeps its own copies, which the wizard's map installs rewrite. After
 # the first install the wizard owns the map list, so a reinstall keeps it.

@@ -991,6 +991,52 @@ def configure(conf: Path, req: dict[str, Any]) -> None:
     (conf / SETUP_MARKER).unlink(missing_ok=True)
 
 
+#: Accounts nginx refuses on the Marti API (8443), one regex a line. A blocked
+#: account's certificate kept working there: OpenTAKServer 1.8.4's
+#: verify_client_cert (blueprints/marti_api/marti_api.py) checks only the CA
+#: signature, and /Marti/api/clientEndPoints checks nothing (lab, 2026-12-14).
+#: Written by the root step, read by templates/nginx-ots.conf.
+BLOCKED_MAP = "blocked-users.map"
+
+
+def blocked_map(names: list[str]) -> str:
+    """Return the nginx map lines that refuse these accounts' certificates.
+
+    nginx's $ssl_client_s_dn is the subject "according to RFC 2253" (nginx
+    ngx_http_ssl_module), and OpenTAKServer issues CN=<user name> only, so a
+    whole common name is matched wherever it sits in the subject.
+    """
+    lines = ["# Written by ftx_setup.py: accounts blocked in the setup wizard."]
+    for name in sorted(set(names)):
+        if not USERNAME_PATTERN.fullmatch(name):
+            raise SetupError(f"not a user name: {name!r}")
+        lines.append(f'"~(^|,)CN={re.escape(name)}(,|$)" 1;')
+    return "\n".join(lines) + "\n"
+
+
+def blocked_names(conf: Path) -> set[str]:
+    """Return the accounts the map file refuses now."""
+    path = conf / BLOCKED_MAP
+    if not path.exists():
+        return set()
+    found = re.findall(r"CN=((?:\\.|[^(,\\])+)\(,", path.read_text())
+    return {n.replace("\\", "") for n in found}
+
+
+def write_blocked(conf: Path, names: list[str], reload: Callable[[], object]) -> bool:
+    """As root: write the map and reload nginx if it changed; return whether."""
+    text = blocked_map(names)
+    path = conf / BLOCKED_MAP
+    if path.exists() and path.read_text() == text:
+        return False
+    tmp = path.with_suffix(".new")
+    tmp.write_text(text)
+    tmp.chmod(0o644)
+    os.replace(tmp, path)
+    reload()
+    return True
+
+
 #: The LoRa gateway's environment, which has the meshtastic package (install.sh).
 GW_PYTHON = "/opt/fml-ftx/gw-venv/bin/python"
 #: Written by install.sh --configure from ftx_radio.py url: the channel as the
@@ -1556,6 +1602,7 @@ class Wizard:
             accounts = list_users(self.admin_password(), self.api())
         except (SetupError, OSError, ValueError):
             return "<p class=bad>The account list could not be read.</p>"
+        self.sync_blocked(accounts)
         if not accounts:
             return ""
         rows = []
@@ -1585,7 +1632,33 @@ class Wizard:
         """Block or unblock the named account."""
         name, blocked = form.get("name", ""), form.get("blocked") == "1"
         set_blocked(name, blocked, self.admin_password(), self.api())
+        self.sync_blocked(list_users(self.admin_password(), self.api()))
         return f"{name} is {'blocked' if blocked else 'unblocked'}."
+
+    def sync_blocked(self, accounts: list[tuple[str, bool]]) -> None:
+        """Ask the root step to refuse blocked accounts on 8443 too.
+
+        Run on every account list, so a block made in OpenTAKServer's own page
+        reaches nginx the next time this page is opened. The request carries
+        the whole list, so it may replace an older blocklist request still
+        waiting (a page view just before a Block did, in the lab); any other
+        waiting request is left alone and the next page view retries.
+        """
+        if not self.conf:
+            return
+        inactive = {name for name, active in accounts if not active}
+        waiting = self.staging / "request.json"
+        try:
+            pending = json.loads(waiting.read_text()) if waiting.exists() else None
+        except (OSError, ValueError):
+            pending = {}
+        if pending is None and inactive == blocked_names(self.conf):
+            return
+        if pending is not None and set(pending) != {"blocklist"}:
+            return
+        if pending is not None and set(pending["blocklist"]) == inactive:
+            return
+        self.request({"blocklist": sorted(inactive)})
 
     def disconnect(self) -> str:
         """Ask the root step to restart the CoT service, dropping every phone."""
@@ -1941,6 +2014,17 @@ def main(argv: list[str]) -> int:
                 ["/bin/bash", str(HERE / "install.sh"), "--configure"],
                 check=False,
             )
+            return 0
+        if "blocklist" in body:
+            req.unlink()
+            changed = write_blocked(
+                a.conf,
+                [str(n) for n in body["blocklist"]],
+                lambda: subprocess.run(
+                    ["/usr/bin/systemctl", "reload", "nginx.service"], check=False
+                ),
+            )
+            print("8443 blocklist", "updated" if changed else "unchanged")
             return 0
         if body.get("radio"):
             req.unlink()
