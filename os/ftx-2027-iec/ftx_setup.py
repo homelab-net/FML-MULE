@@ -2421,7 +2421,9 @@ def main(argv: list[str]) -> int:
                 mb,
                 render,
                 restart=lambda: subprocess.run(
-                    ["/usr/bin/systemctl", "try-restart", "ftx-martin.service"],
+                    # restart, not try-restart: Martin is not running on a
+                    # node that had no maps (its unit's condition).
+                    ["/usr/bin/systemctl", "restart", "ftx-martin.service"],
                     check=False,
                 ),
             )

@@ -4,6 +4,15 @@
 # rootless Quadlet (services/quadlets/martin.container, FML-ADR-029).
 [Unit]
 Description=Martin local map tiles (FTX experimental)
+# Martin exits with "No tile sources found" on a node with no maps yet (setup
+# mode, or a host before its first pull), and Restart= then looped it every
+# 5 s (systemd boot test, 2026-12-14). systemd.unit(5): ConditionPathExistsGlob=
+# "checks for the existence of at least one file or directory matching the
+# specified globbing pattern"; when it fails "the starting of the unit will be
+# (mostly silently) skipped" and "Failing conditions or asserts will not
+# result in the unit being moved into the "failed" state." The map install
+# (ftx_setup.py apply) restarts it, which starts it once a map is there.
+ConditionPathExistsGlob=/var/lib/fml-ftx/maps/*.mbtiles
 After=network-online.target
 
 [Service]

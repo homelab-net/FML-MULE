@@ -143,6 +143,21 @@ def test_the_installed_copy_holds_what_the_setup_page_configure_reads() -> None:
     assert '[ "$REPO" != "$(realpath "$PREFIX/repo"' in install
 
 
+def test_units_survive_a_boot_under_systemd(tmp_path: Path) -> None:
+    # Found in the systemd boot test (B-2, 2026-12-14): cot_parser exits 0 when
+    # it starts before OpenTAKServer declares its exchange, and Martin exits
+    # with no tile sources on a node that has no maps yet.
+    out = tmp_path / "mule-a"
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), out)
+    units = out / "etc/systemd/system"
+    parser = (units / "cot_parser.service").read_text().splitlines()
+    assert "Restart=always" in parser and "Restart=on-failure" not in parser
+    martin = (units / "ftx-martin.service").read_text().splitlines()
+    assert "ConditionPathExistsGlob=/var/lib/fml-ftx/maps/*.mbtiles" in martin
+    setup = (ROOT / "os" / "ftx-2027-iec" / "ftx_setup.py").read_text()
+    assert '"try-restart", "ftx-martin.service"' not in setup  # it starts it
+
+
 def test_an_access_gateway_is_a_multicast_standby(tmp_path: Path) -> None:
     unit = _gw_unit(tmp_path, "mule-b")
     b = r.resolve_node(dep(), node("mule-b"))
