@@ -13,6 +13,9 @@ The end to end check of an FTX node on an ordinary Linux machine, after
 - `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway
   stops, then plugs a second radio in its place and checks it is set up and the
   gateway comes back on it (backlog B-22).
+- `dm-twin.py` sends direct messages both ways between a phone on node B and a
+  person behind node A while HaLow is down, through node B's gateway and two
+  simulated radios, and checks the other phones on node B do not get them.
 
 Every result is `SIMULATED`. No radio, no phone, no Raspberry Pi. The recorded
 run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.

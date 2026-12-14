@@ -833,6 +833,141 @@ def test_an_active_multicast_gateway_relays_both_ways() -> None:
     assert b'callsign="R1"' in to_phones[0]
 
 
+def _active(g: object) -> None:
+    for _ in range(gw.FAILOVER_AFTER):
+        g.failover.observe(reachable=False)
+
+
+def _pump(g: object, *items: object) -> None:
+    inbox: asyncio.Queue = asyncio.Queue()
+    for m in items:
+        inbox.put_nowait(m)
+
+    async def run() -> None:
+        task = asyncio.create_task(g.pump_lora(inbox))
+        await asyncio.sleep(0.05)
+        task.cancel()
+
+    asyncio.run(run())
+
+
+HOST_UID = "ANDROID-host-person"
+PHONE_UID = "ANDROID-node-b-phone"
+
+
+def test_remote_contacts_name_the_gateway_as_their_direct_endpoint() -> None:
+    """In multicast mode a phone must send a remote contact's DM to the gateway.
+
+    With the server endpoint ("*:-1:stcp") a phone on a node with no server has
+    nowhere to send a reply while HaLow is down.
+    """
+    g, _, to_phones = _multicast_gateway("ots.ftx.lan:8089")
+    _active(g)
+    _pump(g, gw.LoraIn("pli", NODE, "HOST1", point=(1.0, 2.0, 3.0), uid=HOST_UID))
+    assert len(to_phones) == 1
+    assert b'endpoint="10.77.0.2:4242:tcp"' in to_phones[0]
+    assert b"stcp" not in to_phones[0]
+
+
+def test_a_server_mode_gateway_keeps_the_server_endpoint() -> None:
+    t = tr()
+    out = only(
+        t.from_lora(
+            gw.LoraIn("pli", NODE, "HOST1", point=(1.0, 2.0, 3.0), uid=HOST_UID)
+        )
+    )
+    assert b'endpoint="*:-1:stcp"' in out.xml
+
+
+def _phone_sa(endpoint: str) -> bytes:
+    xml = gw.build_pli("PHONE1", PHONE_UID, (1.0, 2.0, 3.0), endpoint=endpoint)
+    return xml
+
+
+def test_a_direct_message_from_lora_goes_to_the_one_phone() -> None:
+    """A DM for one phone on this node is not put on the shared chat group."""
+    g, _, to_phones = _multicast_gateway("ots.ftx.lan:8089")
+    _active(g)
+    g.on_multicast(_phone_sa("10.77.0.50:4242:tcp"))
+    sent: list = []
+
+    async def direct_send(direct: tuple[str, int], xml: bytes) -> bool:
+        sent.append((direct, xml))
+        return True
+
+    g.direct_send = direct_send
+    _pump(
+        g, gw.LoraIn("chat", NODE, "HOST1", to="PHONE1", text="just you", uid=HOST_UID)
+    )
+    assert to_phones == []
+    assert len(sent) == 1
+    assert sent[0][0] == ("10.77.0.50", 4242)
+    assert b"just you" in sent[0][1]
+    assert g.stats["direct_out"] == 1
+
+
+def test_a_direct_message_with_no_phone_endpoint_still_reaches_the_chat_group() -> None:
+    g, _, to_phones = _multicast_gateway("ots.ftx.lan:8089")
+    _active(g)
+    g.on_multicast(_phone_sa(gw.SERVER_ENDPOINT))
+    _pump(g, gw.LoraIn("chat", NODE, "HOST1", to="PHONE1", text="hi", uid=HOST_UID))
+    assert len(to_phones) == 1
+    assert g.stats["direct_fallback"] == 1
+
+
+def test_a_phone_reply_on_the_direct_port_goes_to_the_remote_node() -> None:
+    """The reply path: a phone's DM to a remote contact crosses LoRa to its node."""
+    g, on_air, _ = _multicast_gateway("ots.ftx.lan:8089")
+    _active(g)
+    g.on_multicast(_phone_sa("10.77.0.50:4242:tcp"))
+    _pump(g, gw.LoraIn("pli", NODE, "HOST1", point=(1.0, 2.0, 3.0), uid=HOST_UID))
+    on_air.clear()
+    reply = gw.build_geochat("PHONE1", PHONE_UID, "HOST1", HOST_UID, "back to you")
+
+    async def run() -> None:
+        server = await asyncio.start_server(g.on_direct, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        _, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"<?xml version='1.0'?>" + reply)
+        await writer.drain()
+        writer.close()
+        for _ in range(50):
+            if on_air:
+                break
+            await asyncio.sleep(0.01)
+        server.close()
+
+    asyncio.run(run())
+    out = only(on_air)
+    assert (out.kind, out.dest, out.to) == ("chat", NODE, "HOST1")
+    assert out.text == "back to you"
+    assert g.stats["direct_in"] == 1
+
+
+def test_a_standby_gateway_relays_nothing_from_the_direct_port() -> None:
+    g, on_air, _ = _multicast_gateway("ots.ftx.lan:8089")
+    reply = gw.build_geochat("PHONE1", PHONE_UID, "HOST1", HOST_UID, "hi")
+    g.from_phone(reply, "direct")
+    assert on_air == []
+    assert g.stats["standby_dropped"] == 1
+
+
+def test_only_a_phone_tcp_endpoint_is_a_direct_address() -> None:
+    assert gw.parse_endpoint("10.77.0.50:4242:tcp") == ("10.77.0.50", 4242)
+    for bad in (
+        "*:-1:stcp",
+        "10.77.0.50:4242:udp",
+        "phone.lan:4242:tcp",
+        "0.0.0.0:4242:tcp",
+        "239.2.3.1:6969:tcp",
+        "10.77.0.50:0:tcp",
+        "10.77.0.50:70000:tcp",
+        "10.77.0.50:4242",
+        "",
+    ):
+        assert gw.parse_endpoint(bad) is None, bad
+
+
 def test_protobuf_mesh_datagrams_are_counted_not_guessed_at() -> None:
     g, on_air, _ = _multicast_gateway(None)
     g.on_multicast(b"\xbf\x01\xbf\x12\x00")

@@ -24,6 +24,10 @@ with ``--standby-while-reachable`` as the FTX access node's LoRa fallback
 (``docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md`` section 5). This is close
 to what option 2 above does; it lives here because option 2 has no standby, so
 with the IP link up it would put every message on the air a second time.
+Direct messages use ATAK's direct TCP port (DIRECT_PORT): the people behind the
+other node are given this gateway's own port as their endpoint, so a phone's
+direct message to one of them comes here; a direct message for one phone goes
+to the endpoint that phone gave in its SA, not to the chat group.
 
 WHAT IT CARRIES. GeoChat and PLI only (Meshtastic bandwidth), in FML-ADR-070's
 encoding: upstream's TAKPacket on the ATAK plugin port, sender in
@@ -94,6 +98,7 @@ import asyncio
 import configparser
 import glob
 import hashlib
+import ipaddress
 import json
 import os
 import random
@@ -218,6 +223,24 @@ CHAT_GROUP = ("224.10.10.1", 17012)
 TAK_PROTO_MAGIC = b"\xbf"
 #: Link-local only: the access network is one bridge and nothing routes it.
 MULTICAST_TTL = 1
+#: ATAK's direct CoT port, for direct messages in multicast mode. ATAK-CIV
+#: source at 889eee2 (2024-10-18): CotService _addDefaultInputs adds
+#: "0.0.0.0:4242:tcp" ("Default TCP"); GeoChatService gives a peer's chat
+#: endpoint as NetworkUtils.getIP() + ":4242:tcp"; and CommsMapComponent
+#: sendCoTToEndpoint sends to a "host:port:tcp" endpoint with
+#: commo.sendCoTTcpDirect, refusing any other protocol. So a contact whose SA
+#: names "<node>:4242:tcp" gets its direct messages there. How ATAK reads a
+#: contact's SA endpoint is in its commo library, not read here (owner test
+#: O-17 checks it on a phone).
+DIRECT_PORT = 4242
+#: The endpoint a TAK server contact carries ("streaming", via the server).
+SERVER_ENDPOINT = "*:-1:stcp"
+#: Bounds on what a phone may send the direct port in one connection.
+DIRECT_READ_MAX = 65536
+DIRECT_TIMEOUT_S = 10.0
+DIRECT_CONNECTIONS_MAX = 16
+#: One CoT event in a direct TCP stream (XML, TAK protocol version 0).
+EVENT_RE = re.compile(rb"<event\b[^>]*/>|<event\b.*?</event>", re.DOTALL)
 #: A standby gateway relays only while the authority's TAK server cannot be
 #: reached, so each message crosses LoRa once while HaLow is up (FML-ADR-026:
 #: LoRa is the degraded plane). One TCP connect probe every PROBE_INTERVAL_S;
@@ -382,15 +405,23 @@ def build_geochat(
 
 
 def build_pli(
-    callsign: str, uid: str, point: tuple[float, float, float], remarks: str = ""
+    callsign: str,
+    uid: str,
+    point: tuple[float, float, float],
+    remarks: str = "",
+    endpoint: str = SERVER_ENDPOINT,
 ) -> bytes:
-    """Build a position (SA) event."""
+    """Build a position (SA) event.
+
+    `endpoint` is where a phone sends this contact's direct messages: via the
+    server by default; in multicast mode the gateway's own direct port.
+    """
     ev, det = _event("a-f-G-U-C", uid, point, 180, "m-g")
     # endpoint and takv are what make a TAK server register the sender as a
     # connected, routable contact (direct messages are routed to it by callsign);
     # without them OpenTAKServer and TAK Server 5.8 both relay its SA but list
     # no client endpoint for it.
-    ET.SubElement(det, "contact", {"callsign": callsign, "endpoint": "*:-1:stcp"})
+    ET.SubElement(det, "contact", {"callsign": callsign, "endpoint": endpoint})
     ET.SubElement(
         det,
         "takv",
@@ -405,6 +436,25 @@ def build_pli(
     if remarks:
         ET.SubElement(det, "remarks").text = remarks
     return ET.tostring(ev)
+
+
+def parse_endpoint(endpoint: str) -> tuple[str, int] | None:
+    """Return (IPv4 address, port) for a phone's "host:port:tcp" SA endpoint.
+
+    Anything else (a server contact's "*:-1:stcp", UDP, a name) is None: the
+    gateway sends direct messages only to an address it can open by itself.
+    """
+    parts = endpoint.split(":")
+    if len(parts) != 3 or parts[2].lower() != "tcp":
+        return None
+    try:
+        addr = ipaddress.IPv4Address(parts[0])
+        port = int(parts[1])
+    except ValueError:
+        return None
+    if addr.is_unspecified or addr.is_multicast or not 0 < port < 65536:
+        return None
+    return str(addr), port
 
 
 # ---------------------------------------------------------------- translation
@@ -453,6 +503,7 @@ class TakOut:
     via: str = ""
     callsign: str = ""
     point: tuple[float, float, float] | None = None
+    to_uid: str = ""  # a direct message's recipient, for delivery to one phone
 
 
 @dataclass(frozen=True)
@@ -494,7 +545,12 @@ class Translator:
     rooms: frozenset[str]
     lora_format: str = "tak"
     pli_interval_s: float = 60.0
+    # Multicast mode: the endpoint remote contacts carry, so a phone sends their
+    # direct messages to this gateway ("" means via the server).
+    own_endpoint: str = ""
     roster: dict[str, str] = field(default_factory=dict)  # uid -> uid (IP side)
+    # uid -> (address, port) a phone named in its SA for its direct messages
+    endpoints: dict[str, tuple[str, int]] = field(default_factory=dict)
     callsign_key: dict[str, str] = field(default_factory=dict)  # callsign -> uid
     # MESH uid -> (node, callsign): one entry per EUD behind a remote MULE
     mesh_eud: dict[str, tuple[str, str]] = field(default_factory=dict)
@@ -628,7 +684,13 @@ class Translator:
         if m.kind == "pli":
             if m.point is None:
                 return [Refused("LoRa PLI without a position")]
-            xml = build_pli(m.callsign, uid, m.point, "via LoRa gateway")
+            xml = build_pli(
+                m.callsign,
+                uid,
+                m.point,
+                "via LoRa gateway",
+                self.own_endpoint or SERVER_ENDPOINT,
+            )
             return [TakOut(xml, uid, m.callsign, m.point)]
         if m.kind == "text" or m.to in self.rooms:  # text: stock app, room only
             room = self.text_room if m.kind == "text" else m.to
@@ -645,7 +707,7 @@ class Translator:
             decision.target,
         )
         xml = build_geochat(m.callsign, uid, to_callsign, decision.target, m.text)
-        return [TakOut(xml, uid, m.callsign)]
+        return [TakOut(xml, uid, m.callsign, to_uid=decision.target)]
 
     # TAK -> LoRa -------------------------------------------------------------
 
@@ -778,6 +840,11 @@ class Translator:
         callsign = contact.get("callsign", uid) if contact is not None else uid
         self.roster[uid] = uid
         self.callsign_key[callsign] = uid
+        direct = (
+            parse_endpoint(contact.get("endpoint", "")) if contact is not None else None
+        )
+        if direct is not None:
+            self.endpoints[uid] = direct
         if self.lora_format == "text":
             return []  # the stock app cannot show a TAK position
         last = self.last_pli.get(uid)
@@ -1205,6 +1272,11 @@ class Gateway:
         """Hold arguments and state; nothing connects until run()."""
         self.a = a
         self.tr = Translator(a.uid, frozenset(a.room), a.lora_format, a.pli_interval)
+        self.multicast = getattr(a, "tak", "server") == "multicast"
+        if self.multicast:
+            # Phones send remote contacts' direct messages here (DIRECT_PORT).
+            self.tr.own_endpoint = f"{a.multicast_if}:{DIRECT_PORT}:tcp"
+        self.direct_open = 0
         self.writer: asyncio.StreamWriter | None = None
         self.pending: list[tuple[float, bytes]] = []
         self.proxies: dict[str, Proxy] = {}
@@ -1212,11 +1284,16 @@ class Gateway:
             ("to_tak", "to_lora", "refused", "flushed", "overflow", "connects"), 0
         )
         self.stats.update(
-            proxies=0, proxy_fallback=0, standby_dropped=0, multicast_protobuf=0
+            proxies=0,
+            proxy_fallback=0,
+            standby_dropped=0,
+            multicast_protobuf=0,
+            direct_in=0,
+            direct_out=0,
+            direct_fallback=0,
         )
         standby = getattr(a, "standby_while_reachable", None)
         self.failover = Failover(active=standby is None)
-        self.multicast = getattr(a, "tak", "server") == "multicast"
         self.mc: dict[tuple[str, int], socket.socket] = {}
         self.refused_mtime: float | None = None
         # Pins on port 257 (B-20): reassembly, and packets waiting to go out.
@@ -1415,7 +1492,7 @@ class Gateway:
                 log("lora->tak", kind=m.kind, sender=sender, to=m.to)
                 self.stats["to_tak"] += 1
                 if self.multicast:
-                    self.multicast_send(out.xml)
+                    await self.to_phones(out)
                 elif not (out.via and await self.proxy_send(out)):
                     await self.tak_send(out.xml)
 
@@ -1557,16 +1634,90 @@ class Gateway:
         for group in (SA_GROUP, CHAT_GROUP):
             self.mc[group] = multicast_socket(group, self.a.multicast_if)
         log("multicast joined", iface=self.a.multicast_if)
+        server = await asyncio.start_server(
+            self.on_direct, self.a.multicast_if, DIRECT_PORT
+        )
+        log("direct port open", port=DIRECT_PORT)
 
         async def read(group: tuple[str, int]) -> None:
             sock = self.mc[group]
             while True:
                 self.on_multicast(await loop.sock_recv(sock, 65535))
 
-        await asyncio.gather(read(SA_GROUP), read(CHAT_GROUP))
+        async with server:
+            await asyncio.gather(read(SA_GROUP), read(CHAT_GROUP))
+
+    async def to_phones(self, out: TakOut) -> None:
+        """Give one item to this node's phones.
+
+        A direct message goes to its recipient's own direct endpoint, so the
+        other phones on the Wi-Fi never receive it; only if the recipient named
+        none, or it does not answer, does it go to the chat group.
+        """
+        direct = self.tr.endpoints.get(out.to_uid) if out.to_uid else None
+        if direct is not None:
+            if await self.direct_send(direct, out.xml):
+                self.stats["direct_out"] += 1
+                return
+            log("direct send failed", to=out.to_uid)
+        if out.to_uid:
+            self.stats["direct_fallback"] += 1
+        self.multicast_send(out.xml)
+
+    async def direct_send(self, direct: tuple[str, int], xml: bytes) -> bool:
+        """Send one CoT event to a phone's direct port; False if it fails."""
+        try:
+            _, writer = await asyncio.wait_for(
+                asyncio.open_connection(*direct), PROBE_TIMEOUT_S
+            )
+        except (OSError, TimeoutError):
+            return False
+        try:
+            writer.write(xml)
+            await asyncio.wait_for(writer.drain(), PROBE_TIMEOUT_S)
+            return True
+        except (OSError, TimeoutError):
+            return False
+        finally:
+            writer.close()
+
+    async def on_direct(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        """Read the CoT a phone sends this gateway's direct port and relay it.
+
+        This is where a phone on this node sends a direct message to a contact
+        behind the other node, because the gateway gave that contact this
+        endpoint (Translator.own_endpoint).
+        """
+        if self.direct_open >= DIRECT_CONNECTIONS_MAX:
+            writer.close()
+            return
+        self.direct_open += 1
+        data = b""
+        try:
+            while len(data) < DIRECT_READ_MAX:
+                chunk = await asyncio.wait_for(
+                    reader.read(DIRECT_READ_MAX - len(data)), DIRECT_TIMEOUT_S
+                )
+                if not chunk:
+                    break
+                data += chunk
+        except (OSError, TimeoutError):
+            pass
+        finally:
+            self.direct_open -= 1
+            writer.close()
+        for event in EVENT_RE.findall(data):
+            self.stats["direct_in"] += 1
+            self.from_phone(event, "direct")
 
     def on_multicast(self, data: bytes) -> None:
         """Relay one multicast datagram from a phone to LoRa, while relaying."""
+        self.from_phone(data, "multicast")
+
+    def from_phone(self, data: bytes, source: str) -> None:
+        """Relay one CoT event from a phone on this node to LoRa, while relaying."""
         if data[:1] == TAK_PROTO_MAGIC:
             # TAK protocol version 1 (protobuf) on the mesh. Only XML (version
             # 0) is decoded here; counted so an owner test can see whether the
@@ -1579,7 +1730,7 @@ class Gateway:
         if not self.relaying():
             self.stats["standby_dropped"] += 1
             return
-        self.apply(self.tr.from_tak(data[start:], time.time()), "multicast")
+        self.apply(self.tr.from_tak(data[start:], time.time()), source)
 
     async def probe(self) -> None:
         """Probe the authority and switch between standby and relaying."""

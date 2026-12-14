@@ -335,16 +335,21 @@ access node's file; the installer configures both gateways.
 - **HaLow down:** after about 30 s node B's gateway starts relaying between
   LoRa and ATAK's mesh multicast on node B's Wi-Fi. ATAK phones on node B see
   node A's people and All Chat, at most one position per person every 120 s.
-  Markers, files, maps and direct chats do not cross.
+  Direct chats cross both ways: node B's gateway gives node A's people its
+  own address on port 4242 as their direct address, so a node B phone's
+  direct chat goes to the gateway and over LoRa, and a direct chat for one
+  node B phone goes to that phone only. Markers, files and maps do not cross
+  this way.
 - **HaLow back:** about 60 s later node B's gateway stands by again and phones
   reconnect to the server on their own. A message may show twice around a
   switch.
 - **Check it:** `journalctl -u ftx-lora-gw` on node B shows `"failover"` lines
   when it switches, and a `"stats"` line every minute.
 - **Not known yet:** whether ATAK keeps mesh SA on while connected to a server,
-  whether iTAK does mesh SA at all, and whether a phone with its screen off
-  still receives it. Owner tests O-16 to O-19 settle these before anyone relies
-  on it.
+  whether iTAK does mesh SA at all, whether a phone with its screen off
+  still receives it, and whether ATAK sends a direct chat to the address the
+  gateway gives (it does in ATAK's own source; not seen on a phone). Owner
+  tests O-16 to O-19 settle these before anyone relies on it.
 
 **An iPhone with its own radio, through the Meshtastic app's TAK server**
 (*read from the app's source, version 2.7.30; untested on a phone*). In
