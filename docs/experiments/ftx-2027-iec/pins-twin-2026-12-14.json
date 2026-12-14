@@ -1,0 +1,16 @@
+{
+ "tier": "SIMULATED",
+ "radios": "two meshtasticd 2.7.26 (pinned image), simulated, linked by UDP",
+ "fountain_blocks_from": "the ATAK plugin's FountainCodec",
+ "when": "2026-12-14T19:14:08Z",
+ "results": {
+  "single step: text crosses": true,
+  "small pin in both apps' single-packet forms reaches the gateway": true,
+  "the gateway makes it CoT for the server": true,
+  "a fountain transfer reassembles at the gateway": true,
+  "its COMPLETE ack reaches the phone radio, addressed to it": true,
+  "a server pin becomes a LoRa send": true,
+  "the phone radio hears the iOS form": true,
+  "the phone radio hears the plugin form": true
+ }
+}

@@ -8,6 +8,8 @@ The end to end check of an FTX node on an ordinary Linux machine, after
 - `lab_smoke.py` drives the node the way a phone does, with synthetic clients:
   administrator password replacement, enrollment over 8446, mutual-TLS CoT on
   8089, chat between two clients, tile and offline-map delivery.
+- `pins-twin.py` passes map pins between two simulated Meshtastic radios
+  through the LoRa gateway's code, both apps' forms both ways (backlog B-20).
 
 Every result is `SIMULATED`. No radio, no phone, no Raspberry Pi. The recorded
 run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.

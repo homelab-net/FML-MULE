@@ -96,6 +96,7 @@ import glob
 import hashlib
 import json
 import os
+import random
 import re
 import socket
 import struct
@@ -103,6 +104,7 @@ import sys
 import time
 import uuid
 import xml.etree.ElementTree as ET
+import zlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -110,6 +112,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import atak_forwarder
 from unishox2_decode import Unishox2Error
 from unishox2_decode import decode as unishox2_decode
 
@@ -156,6 +159,29 @@ UID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}")
 NODE_ID = re.compile(r"![0-9a-f]{8}")
 # How long a TAK user heard on LoRa stays on --heard's list (an hour).
 HEARD_WINDOW_S = 3600.0
+# Map pins and other markers (FTX backlog B-20), on port 257 (atak_forwarder).
+# CoT types relayed, by prefix: markers ("a-" without a TAK client's takv or
+# contact endpoint, which is a person's position), map points, routes and
+# drawings. Chat, pings and deletes are not.
+PIN_TYPE_PREFIXES = ("a-", "b-m-p-", "b-m-r", "u-d-")
+# Server details a pin does not need on the air.
+PIN_STRIP = ("_flow-tags_", "__serverdestination", "__meshtastic")
+# The largest compressed pin sent: three source blocks for either app, so at
+# most five packets an app, ten for both. A spot-map pin with a sentence of
+# remarks compressed to 449 bytes (lab, 2026-12-14): five packets an app.
+PIN_MAX_ZLIB = 3 * atak_forwarder.PLUGIN_BLOCK - 1
+# At most this many port 257 packets in PIN_WINDOW_S. At LongFast a full
+# packet is about 1.6 s on air (FountainChunkManager's estimate), so 30 is
+# about 48 s in ten minutes, 8 % of the channel; the firmware holds sends back
+# above 40 % channel use.
+PIN_PACKET_BUDGET = 30
+PIN_WINDOW_S = 600.0
+# An unchanged pin is not sent again within this, nor sent back to LoRa when
+# the server relays one this gateway brought in from LoRa.
+PIN_REPEAT_S = 1800.0
+# Seconds between port 257 packets this gateway sends (the plugin waits 1.6 s
+# at LongFast, getInterPacketDelay).
+FORWARDER_GAP_S = 2.0
 #: Plain Meshtastic text is sent as "CALLSIGN: body".
 TEXT_FRAMING_BYTES = 2
 QUEUE_MAX = 50
@@ -357,6 +383,16 @@ class LoraIn:
     # guess: on firmware 2.7.26 that role's TAKPacket fails to encode
     # (PB_VALIDATE_UTF8), see the FTX verification record.
     source: str = "tak"
+    cot: bytes = b""  # kind "cot": a CoT event from port 257 (atak_forwarder)
+
+
+@dataclass(frozen=True)
+class ForwarderIn:
+    """One port 257 packet, before reassembly (the gateway holds the state)."""
+
+    node: str
+    callsign: str
+    payload: bytes
 
 
 @dataclass(frozen=True)
@@ -377,13 +413,14 @@ class TakOut:
 class LoraOut:
     """Something to put on the air."""
 
-    kind: str  # "chat" | "pli" | "text"
+    kind: str  # "chat" | "pli" | "text" | "cot"
     dest: str  # "^all" or a node id
     callsign: str
     to: str = ""
     text: str = ""
     point: tuple[float, float, float] | None = None
     uid: str = ""  # the IP-side sender's uid, carried in Contact.device_callsign
+    cot: bytes = b""  # kind "cot": the CoT event for port 257
 
 
 @dataclass(frozen=True)
@@ -424,6 +461,11 @@ class Translator:
     # can be forged, so this stops a lost or blocked radio, not an attacker;
     # a new channel key is the full cut-off.
     refused_nodes: frozenset[str] = frozenset()
+    # Pins (B-20): uid -> when it came in from LoRa; uid -> (content, when sent
+    # to LoRa); when each pin was sent and its packets, for PIN_PACKET_BUDGET.
+    pin_from_lora: dict[str, float] = field(default_factory=dict)
+    pin_sent: dict[str, tuple[str, float]] = field(default_factory=dict)
+    pin_times: list[tuple[float, int]] = field(default_factory=list)
 
     def mesh_uid(self, node: str, callsign: str) -> str:
         """Return the uid this gateway mints for one EUD behind a remote MULE.
@@ -513,6 +555,8 @@ class Translator:
         now = time.time() if now is None else now
         if m.node in self.refused_nodes:
             return [Refused("radio refused by the administrator")]
+        if m.kind == "cot":
+            return self._lora_pin(m, now)
         if m.kind == "pli" and m.source != "tak":
             # A radio's own fix: a marker on the gateway's own session, never a
             # proxied TAK identity, and never learned as one (it would mark a
@@ -570,9 +614,61 @@ class Translator:
             return []
         if typ == "b-t-f":
             return self._chat(det)
-        if typ.startswith("a-f-"):
+        if typ.startswith("a-f-") and is_person(det):
             return self._pli(ev, det, uid, now)
+        if is_pin_type(typ) and not is_person(det):
+            return self._pin(ev, uid, now)
         return []
+
+    # Pins, both ways (FTX backlog B-20) --------------------------------------
+
+    def _lora_pin(self, m: LoraIn, now: float) -> list[Action]:
+        try:
+            ev = ET.fromstring(m.cot)  # noqa: S314 - expat, no external entities
+        except ET.ParseError:
+            return [Refused("port 257 CoT does not parse")]
+        typ, uid = ev.get("type", ""), ev.get("uid", "")
+        det = ev.find("detail")
+        if ev.tag != "event" or not UID_PATTERN.fullmatch(uid):
+            return [Refused("port 257 CoT without a usable uid")]
+        if not is_pin_type(typ) or (det is not None and is_person(det)):
+            return [Refused(f"port 257 CoT type {typ!r} is not relayed")]
+        if ev.find("point") is None:
+            return [Refused("port 257 CoT without a point")]
+        sent = self.pin_sent.get(uid)
+        if sent and now - sent[1] < PIN_REPEAT_S:
+            return [Refused("echo of a pin this gateway put on LoRa")]
+        self.pin_from_lora[uid] = now
+        return [TakOut(ET.tostring(ev), "", m.callsign)]
+
+    def _pin(self, ev: ET.Element, uid: str, now: float) -> list[Action]:
+        if self.lora_format == "text" or not UID_PATTERN.fullmatch(uid):
+            return []
+        came = self.pin_from_lora.get(uid)
+        if came is not None and now - came < PIN_REPEAT_S:
+            return []  # the server relaying a pin that came from LoRa
+        det = ev.find("detail")
+        if det is not None:
+            for name in PIN_STRIP:
+                for child in det.findall(name):
+                    det.remove(child)
+        body = ET.tostring(ev)
+        content = content_key(ev)
+        sent = self.pin_sent.get(uid)
+        if sent and sent[0] == content and now - sent[1] < PIN_REPEAT_S:
+            return []
+        size = len(zlib.compress(body))
+        if size > PIN_MAX_ZLIB:
+            return [Refused(f"pin {uid} is too large for LoRa")]
+        packets = atak_forwarder.packet_count(size)
+        self.pin_times = [(t, n) for t, n in self.pin_times if now - t < PIN_WINDOW_S]
+        if sum(n for _t, n in self.pin_times) + packets > PIN_PACKET_BUDGET:
+            return [Refused("pin airtime budget used up")]
+        self.pin_times.append((now, packets))
+        self.pin_sent[uid] = (content, now)
+        contact = det.find("contact") if det is not None else None
+        callsign = contact.get("callsign", uid) if contact is not None else uid
+        return [LoraOut("cot", "^all", callsign, uid=uid, cot=body)]
 
     def _chat(self, det: ET.Element) -> list[Action]:
         chat, rem = det.find("__chat"), det.find("remarks")
@@ -801,6 +897,27 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
     return None
 
 
+def is_person(det: ET.Element) -> bool:
+    """Whether a CoT detail is a TAK client's own position (takv or endpoint)."""
+    contact = det.find("contact")
+    return det.find("takv") is not None or (
+        contact is not None and bool(contact.get("endpoint"))
+    )
+
+
+def is_pin_type(typ: str) -> bool:
+    """Whether a CoT type is one the gateway relays as a pin (B-20)."""
+    return typ.startswith(PIN_TYPE_PREFIXES)
+
+
+def content_key(ev: ET.Element) -> str:
+    """Return what makes a pin different, leaving out its times."""
+    keep = ET.Element("k", {"type": ev.get("type", "")})
+    for child in ev:
+        keep.append(child)
+    return ET.tostring(keep).decode()
+
+
 def node_uid(node: str) -> str:
     """MESHTASTIC-%08X for a node id such as "!22509c08"."""
     try:
@@ -873,6 +990,23 @@ def decode(
     return LoraIn(
         m.kind, node, m.callsign or node, m.to, m.text, m.point, m.uid, m.source
     )
+
+
+def forwarder_in(packet: dict[str, Any], channel: int, me: str) -> ForwarderIn | None:
+    """Return a port 257 packet on the relayed channel, or to this radio."""
+    d = packet.get("decoded") or {}
+    if d.get("portnum") != "ATAK_FORWARDER":
+        return None
+    on_channel = packet.get("channel", 0) == channel
+    to_me = packet.get("toId") == me
+    node = packet.get("fromId") or ""
+    payload = d.get("payload")
+    if not (on_channel or to_me) or node == me:
+        return None
+    if not isinstance(payload, bytes | bytearray) or not payload:
+        return None
+    name = ((packet.get("_user") or {}).get("longName")) or node
+    return ForwarderIn(node, name, bytes(payload))
 
 
 #: A channel key the operator generated: 16 or 32 bytes (AES-128 or AES-256).
@@ -1004,6 +1138,9 @@ class Gateway:
         self.multicast = getattr(a, "tak", "server") == "multicast"
         self.mc: dict[tuple[str, int], socket.socket] = {}
         self.refused_mtime: float | None = None
+        # Pins on port 257 (B-20): reassembly, and packets waiting to go out.
+        self.forwarder = atak_forwarder.Receiver()
+        self.forwarder_out: asyncio.Queue[bytes] = asyncio.Queue()
 
     def relaying(self) -> bool:
         """Whether this gateway relays now (always, unless it is a standby)."""
@@ -1046,6 +1183,10 @@ class Gateway:
             if m is not None:
                 loop.call_soon_threadsafe(inbox.put_nowait, m)
                 return
+            f = forwarder_in({**packet, "_user": user}, self.ch, self.me)
+            if f is not None:
+                loop.call_soon_threadsafe(inbox.put_nowait, f)
+                return
             port = (packet.get("decoded") or {}).get("portnum")
             if port in ("ATAK_PLUGIN", "TEXT_MESSAGE_APP"):
                 # Metadata only, never content: shows where an EUD's traffic
@@ -1072,8 +1213,47 @@ class Gateway:
             rooms=sorted(self.a.room),
         )
 
+    def forwarder_in(self, f: ForwarderIn) -> LoraIn | None:
+        """Reassemble one port 257 packet; acknowledge a finished transfer."""
+        got = self.forwarder.add(f.payload, f.node, time.time())
+        if got.reply is not None:
+            # The sender retries up to three times without this
+            # (FountainChunkManager.sendTransfer, GenericCoTHandler).
+            self.iface.sendData(
+                got.reply,
+                destinationId=f.node,
+                portNum=atak_forwarder.PORT,
+                channelIndex=self.ch,
+                wantAck=False,
+            )
+        if got.xml is None:
+            if got.reason not in ("waiting for more blocks", "an ack"):
+                log("lora refused", frm=f.node, reason=got.reason)
+            return None
+        return LoraIn("cot", f.node, f.callsign, cot=got.xml)
+
+    async def forwarder_send(self) -> None:
+        """Send queued port 257 packets, spaced for airtime."""
+        while True:
+            packet = await self.forwarder_out.get()
+            self.iface.sendData(
+                packet,
+                destinationId="^all",
+                portNum=atak_forwarder.PORT,
+                channelIndex=self.ch,
+                wantAck=False,
+            )
+            await asyncio.sleep(FORWARDER_GAP_S)
+
     def lora_send(self, out: LoraOut) -> None:
         """Put one LoraOut on the air, if its encoded payload fits."""
+        if out.kind == "cot":
+            packets = atak_forwarder.outbound(out.cot, lambda: random.getrandbits(24))
+            for packet in packets:
+                self.forwarder_out.put_nowait(packet)
+            self.stats["to_lora"] += 1
+            log("tak->lora", kind="cot", uid=out.uid, packets=len(packets))
+            return
         payload, port = encode(out, self.a.uid)
         if len(payload) > USABLE_BYTES:
             # The framing constants are a pre-check on chat only; this is the
@@ -1133,11 +1313,19 @@ class Gateway:
     async def pump_lora(self, inbox: asyncio.Queue) -> None:
         """Forward accepted LoRa messages to the server."""
         while True:
-            m: LoraIn = await inbox.get()
+            m: LoraIn | ForwarderIn = await inbox.get()
             self.load_refused()
+            if m.node in self.tr.refused_nodes:
+                self.stats["refused"] += 1
+                continue  # not reassembled, not acknowledged
             if not self.relaying():
                 self.stats["standby_dropped"] += 1
                 continue
+            if isinstance(m, ForwarderIn):
+                got = self.forwarder_in(m)
+                if got is None:
+                    continue
+                m = got
             for out in self.apply(self.tr.from_lora(m), "lora"):
                 # The sender as the server sees it, after any attribution.
                 sender = out.callsign or m.callsign
@@ -1379,7 +1567,12 @@ class Gateway:
         """Run until killed, reconnecting across authority swaps."""
         loop, inbox = asyncio.get_running_loop(), asyncio.Queue()
         self.radio_up(loop, inbox)
-        tasks = [self.pump_lora(inbox), self.keepalive(), self.report()]
+        tasks = [
+            self.pump_lora(inbox),
+            self.keepalive(),
+            self.report(),
+            self.forwarder_send(),
+        ]
         if getattr(self.a, "standby_while_reachable", None):
             tasks.append(self.probe())
         self.background = [asyncio.create_task(c) for c in tasks]

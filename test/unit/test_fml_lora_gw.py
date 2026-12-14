@@ -866,3 +866,113 @@ def test_the_gateway_rereads_the_refused_file_and_writes_who_it_heard(
     assert json.loads(heard.read_text()) == [
         {"node": NODE, "callsign": "ALPHA", "uid": "uid-a", "last_heard": 9940}
     ]
+
+
+# --- map pins on port 257 (FTX backlog B-20) -------------------------------------
+
+af = sys.modules["atak_forwarder"]
+
+
+def pin_xml(uid: str = "pin-1", typ: str = "b-m-p-s-m", lat: str = "38.83") -> bytes:
+    return (
+        f'<event version="2.0" uid="{uid}" type="{typ}" how="h-g-i-g-o" '
+        'time="2026-12-14T19:00:00Z" start="2026-12-14T19:00:00Z" '
+        f'stale="2027-12-14T19:00:00Z"><point lat="{lat}" lon="-104.82" '
+        'hae="0" ce="9" le="9"/><detail><contact callsign="Rally"/>'
+        '<_flow-tags_ TAK-Server-abc="2026-12-14T19:00:00Z"/>'
+        "</detail></event>"
+    ).encode()
+
+
+def test_a_pin_from_lora_reaches_the_server_and_people_do_not() -> None:
+    t = tr()
+    out = only(t.from_lora(gw.LoraIn("cot", NODE, "LORA1", cot=pin_xml())))
+    assert isinstance(out, gw.TakOut) and b'uid="pin-1"' in out.xml
+    person = gw.build_pli("ALPHA", "uid-a", (1.0, 2.0, 3.0))
+    chat = gw.build_geochat("A", "uid-a", ROOM, ROOM, "hi")
+    for bad in (person, chat, b"<event", pin_xml(uid="bad uid")):
+        assert isinstance(
+            only(t.from_lora(gw.LoraIn("cot", NODE, "L", cot=bad))), gw.Refused
+        )
+
+
+def test_a_server_pin_goes_to_lora_once_stripped_and_not_back() -> None:
+    t = tr()
+    out = only(t.from_tak(pin_xml(), 0))
+    assert isinstance(out, gw.LoraOut) and out.kind == "cot" and out.uid == "pin-1"
+    assert b"_flow-tags_" not in out.cot and b'callsign="Rally"' in out.cot
+    assert t.from_tak(pin_xml(), 10) == []  # unchanged: not sent again
+    moved = only(t.from_tak(pin_xml(lat="38.90"), 20))
+    assert isinstance(moved, gw.LoraOut)
+    # A pin that came in from LoRa is not sent back when the server relays it.
+    t.from_lora(gw.LoraIn("cot", NODE, "L", cot=pin_xml(uid="from-radio")), 30)
+    assert t.from_tak(pin_xml(uid="from-radio"), 31) == []
+    # And a pin this gateway sent, heard again on LoRa, is an echo.
+    echo = only(t.from_lora(gw.LoraIn("cot", NODE, "L", cot=pin_xml()), 40))
+    assert isinstance(echo, gw.Refused)
+
+
+def test_friendly_markers_are_pins_and_tak_clients_stay_positions() -> None:
+    t = tr()
+    marker = only(t.from_tak(pin_xml(uid="m1", typ="a-f-G-U-C"), 0))
+    assert isinstance(marker, gw.LoraOut) and marker.kind == "cot"
+    person = only(t.from_tak(gw.build_pli("ALPHA", "uid-a", (1.0, 2.0, 3.0)), 0))
+    assert isinstance(person, gw.LoraOut) and person.kind == "pli"
+    assert t.from_tak(pin_xml(uid="x", typ="t-x-c-t"), 0) == []
+
+
+def test_pins_stop_at_the_airtime_budget_and_size_limit() -> None:
+    t = tr()
+    sent, refused, now = 0, 0, 0.0
+    for i in range(40):
+        got = t.from_tak(pin_xml(uid=f"p{i}"), now)
+        sent += isinstance(got[0], gw.LoraOut)
+        refused += isinstance(got[0], gw.Refused)
+    small = af.packet_count(len(gw.zlib.compress(pin_xml())))
+    assert sent == gw.PIN_PACKET_BUDGET // small and refused == 40 - sent
+    later = only(t.from_tak(pin_xml(uid="later"), gw.PIN_WINDOW_S + 1))
+    assert isinstance(later, gw.LoraOut)
+    import hashlib
+
+    noise = "".join(hashlib.sha256(bytes([i])).hexdigest() for i in range(40))
+    huge = pin_xml(uid="huge").replace(
+        b"</detail>", f"<remarks>{noise}</remarks></detail>".encode()
+    )
+    assert isinstance(only(tr().from_tak(huge, 0)), gw.Refused)
+
+
+def test_port_257_packets_are_taken_from_the_channel_only() -> None:
+    pkt = {
+        "decoded": {"portnum": "ATAK_FORWARDER", "payload": b"\x78\x9c"},
+        "channel": 1,
+        "fromId": NODE,
+        "toId": "^all",
+        "_user": {"longName": "ALPHA"},
+    }
+    got = gw.forwarder_in(pkt, 1, "!00000001")
+    assert got == gw.ForwarderIn(NODE, "ALPHA", b"\x78\x9c")
+    assert gw.forwarder_in({**pkt, "channel": 0}, 1, "!00000001") is None
+    assert gw.forwarder_in({**pkt, "fromId": "!00000001"}, 1, "!00000001") is None
+
+
+def test_the_gateway_reassembles_acknowledges_and_queues_pins(tmp_path: Path) -> None:
+    from types import SimpleNamespace as NS
+
+    args = NS(uid=GW_UID, room=[ROOM], lora_format="tak", pli_interval=60.0)
+    g = gw.Gateway(args)
+    g.ch = 0
+    sent: list = []
+    g.iface = NS(sendData=lambda *a, **k: sent.append((a, k)))
+    big = pin_xml().replace(
+        b"</detail>", b"<remarks>" + bytes(range(65, 91)) * 20 + b"</remarks></detail>"
+    )
+    payload = bytes([af.TYPE_COT]) + gw.zlib.compress(big, 0)
+    packets = af.fountain(payload, af.PLUGIN_BLOCK, iter(range(1, 99)).__next__)
+    results = [g.forwarder_in(gw.ForwarderIn(NODE, "ALPHA", p)) for p in packets]
+    done = [r for r in results if r is not None]
+    assert len(done) == 1 and done[0].kind == "cot" and done[0].cot == big
+    ((ack_args, ack_kw),) = sent
+    assert ack_kw["destinationId"] == NODE and ack_kw["portNum"] == af.PORT
+    assert ack_args[0][6] == af.ACK_COMPLETE
+    g.lora_send(gw.LoraOut("cot", "^all", "Rally", uid="pin-1", cot=pin_xml()))
+    assert g.forwarder_out.qsize() == 2  # one packet for each app

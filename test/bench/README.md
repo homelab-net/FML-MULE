@@ -19,6 +19,8 @@ driven by the shell procedure beside it, and `capture-telemetry.py`,
 `tak-blackhole-relay.py`, `tak-partition-analyze.py`,
 `tak-partition-sweep-analyze.py` and `wintak-export.js`, which are run directly.
 `unishox2_decode.py` is not run; it is the module `fml-lora-gw.py` imports to read compressed strings.
+`atak_forwarder.py` is not run either: `fml-lora-gw.py` imports it to carry map pins on Meshtastic's
+ATAK_FORWARDER port in the forms the ATAK plugin and the iOS app use (FTX backlog B-20).
 Two of the procedures emit
 `SIMULATED` transport numbers (below), which by rule say nothing physical, one
 serves the operator status view from the node's real readings, one induces a

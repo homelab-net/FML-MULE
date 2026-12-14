@@ -321,6 +321,27 @@ Settings, TAK Server:
   (Map settings, Import MBTiles) and shows radio positions on it; TAK users
   relayed from the server show in iTAK, not in the Meshtastic app.
 
+**Map pins over LoRa, both ways** (*simulated only*: two simulated radios
+and the gateway's code; no phone app yet, owner test O-20). A pin, marker,
+route point or drawing that someone off the Wi-Fi drops in iTAK (through the
+Meshtastic app) or in ATAK with the Meshtastic plugin reaches the TAK server
+through the host's gateway, and one shared on the server reaches their phones.
+
+- **What goes:** markers, map points, routes and drawings. Positions and chat
+  go the way they always did; pings and deletes do not go at all.
+- **Airtime:** a pin with a sentence of remarks takes five radio packets for
+  each app, about 16 seconds of LongFast airtime in all, and a bare pin two
+  packets. The gateway sends at most 30 packets of pins in any ten minutes,
+  sends an unchanged pin once, and refuses one too large for three blocks.
+  Pins that miss the budget are dropped, not queued: share fewer pins, or
+  share them again later.
+- **Two apps, two forms:** the iPhone app and the ATAK plugin put pins on the
+  air in forms the other app does not read, so the gateway sends each pin in
+  both. A pin from an iPhone off the Wi-Fi reaches ATAK users off the Wi-Fi
+  only through the server, so the host has to be in radio range.
+- **A lost packet** can lose the pin: the gateway does not resend, to save
+  airtime.
+
 **A blocked account still on LoRa.** Blocking (section 8) stops a person's
 TAK server connection only. With the channel key, their radio still reaches
 the server through a gateway and still hears the mesh. Changing the channel
