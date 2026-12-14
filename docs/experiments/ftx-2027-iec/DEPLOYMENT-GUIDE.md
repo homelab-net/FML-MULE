@@ -10,23 +10,47 @@ Keep the deployment's real name, location, Wi-Fi passphrase, participant names,
 callsigns and radio keys out of this repository. Copy the example files to a
 folder outside the checkout and edit the copies there.
 
+## Quick start
+
+On each node, a fresh Raspberry Pi OS Lite (64-bit, trixie) or Debian 13
+image with internet, run this one line:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/homelab-net/FML-MULE/ftx-2027-iec/os/ftx-2027-iec/bootstrap.sh | sudo sh
+```
+
+It installs git, downloads this branch to `/opt/fml-ftx/src`, installs
+everything either role needs, and restarts the node in setup mode. Everything
+after that happens on the setup page (section 4). Running the same line again
+on a node updates it: on a node already set up, its settings are kept. The
+install from files and the laptop steps in sections 2 and 3 are the older path,
+kept as an alternative. One laptop step is left on the standard path: putting
+the host's HaLowLink 2 into Access Point mode (section 5, backlog B-21).
+
+*Lab-tested:* the line ran twice in a clean Ubuntu 24.04 container (`--lab`,
+no restart), and the second run kept the setup Wi-Fi. Not tested on a Pi or
+on Debian 13 (owner test O-1).
+
 ## 1. What you need
 
 | Item | Each node | Notes |
 | --- | --- | --- |
 | Raspberry Pi 4 or 5, 4 GB minimum | 1 | The authority needs 8 GB to be comfortable: the lab used about 1.3 GB of memory with everything running. |
-| microSD or SSD, 32 GB or more | 1 | Maps take 150 to 400 MB per 20 km square at zooms 10 to 17. |
+| microSD or SSD, 64 GB | 1 | The setup page pulls a 50 mile square: satellite to zoom 18 (about 600,000 tiles) and topographic to zoom 16. The page estimates the size from sample tiles before it starts; no real pull has been measured yet (owner test B-17). |
 | Official 5 V 3 A (Pi 4) or 5 V 5 A (Pi 5) supply | 1 | Commercial power for this exercise. |
 | HaLowLink 2, US version | 1 | Its own 5 V 2 A USB-C supply; do not power it from the Pi. Heltec HT-HC01P HaLow HATs on the nodes may replace them if owner test O-15 passes (`os/ftx-2027-iec/halow-hat/README.md`). |
 | Short Ethernet patch cable | 1 | Pi Ethernet port to the HaLowLink 2: the WAN port on the host's unit, either port on the others (section 5). |
 | Meshtastic radio with USB | 1 | For the gateway. Same firmware as every other radio. The access node's radio is only for the LoRa fallback between the nodes (section 7); without it, set no `lora_device` in its node file. |
-| A laptop | 1 for the team | For flashing, building maps and the OpenTAKServer web page. |
+| A laptop | 1 for the team | For flashing the cards and one HaLowLink 2 step (section 5). Maps are pulled by the setup page, not the laptop. |
 
 An Intel N150-class mini PC running Debian 13 can stand in for either node for
 pre-exercise testing, without pulling the rack Pis; the installer supports
 Debian 13 on x86_64 for that reason.
 
 ## 2. Prepare the deployment files (on the laptop)
+
+Only for the alternative install from files. The standard install (Quick
+start) writes these files from the setup page.
 
 1. Copy `os/ftx-2027-iec/examples/deployment.yml` and the two files in
    `examples/nodes/` to a private folder.
@@ -47,6 +71,9 @@ Debian 13 on x86_64 for that reason.
    ```
 
 ## 3. Build the offline maps (on the laptop, with internet)
+
+Only for the alternative install from files. On the standard path the host's
+setup page pulls the maps for the area you pick (section 4).
 
 `tools/ftx-mbtiles.py` downloads from USGS The National Map, which is public
 domain. It refuses Esri and OpenStreetMap tile servers by not offering them, and
@@ -77,33 +104,32 @@ SSH enabled.
 
 ### The standard install and the one setup page (*partly lab-tested; in progress*)
 
-Every node gets the same install, with no file to write. On each node, as root,
-from a checkout of the `ftx-2027-iec` branch, with internet:
-
-```sh
-sudo os/ftx-2027-iec/install.sh --standard
-```
-
-It installs the software for either role and puts the node in setup mode. The
+Every node gets the same install, with no file to write: the one line in the
+Quick start, which runs `os/ftx-2027-iec/install.sh --standard` from its copy
+of the branch. It installs the software for either role and puts the node in
+setup mode. The
 last lines it prints are the node's setup Wi-Fi, `FTX-SETUP-` and four letters,
 with its passphrase (also kept in `/etc/fml-ftx/setup-wifi.txt`, mode 0600).
 Join that Wi-Fi from a phone or laptop and open `https://ots.ftx.lan/setup/`.
-The page offers two buttons:
+In setup mode the page answers only on that setup Wi-Fi, never on the HaLow
+side. It offers two buttons:
 
 1. **Make this the TAK host**, on the first node: type the exercise name, the
    Wi-Fi name participants will see, and the administrator password twice.
    The Wi-Fi passphrase is made for you and shown on the next page; a
-   Meshtastic channel key is made too, for radio setup (not built yet, B-16).
+   Meshtastic channel key is made too, and radios are set to it (section 7).
    The node configures itself with no internet
    and restarts. The administrator password is also the TAK administrator's
    (step 8).
    Plug the node's Meshtastic radio into a USB port first: it is found and
    set to the exercise's channel during this step (*simulated only*).
 2. **Join a TAK host**, on every other node, after cabling it to its HaLow unit
-   (step 5): the page shows a four-digit code. On the host's setup page
-   (`https://ots.<domain>/setup/`, signed in), approve the node showing that
-   code. The new node then fetches the deployment and its secrets from the
-   host, configures itself and restarts on the same Wi-Fi.
+   (step 5): the page shows a six-digit code. On the host's setup page
+   (`https://ots.<domain>/setup/`, signed in), the waiting nodes are listed by
+   address with no code; type the code from the new node's screen and press
+   **Approve**. The new node then fetches the deployment and its secrets from
+   the host, configures itself and restarts on the same Wi-Fi. The host takes
+   join requests only from the HaLow side, one waiting request per address.
 
 What is tested: the host's configure step ran offline on the lab node and the
 administrator password changed to the chosen one; the host and client pages
@@ -113,9 +139,10 @@ over real HaLow units (backlog B-16).
 
 A client in setup mode reaches the host at 10.77.0.1 over its Ethernet port
 without checking the host's certificate, because it has none to check against
-yet. The four-digit code approved on the host is what stops a stranger's node
-joining; anyone who could put a fake host on that cable during setup could
-hand a client a wrong configuration. Set nodes up on a cable you control.
+yet. The code typed on the host is what stops a stranger's node joining: a
+request someone else made carries a code only their screen shows. Anyone who
+could put a fake host on that cable during setup could hand a client a wrong
+configuration, so set nodes up on a cable you control.
 
 ### Alternative: install from files
 
@@ -335,6 +362,13 @@ through the host's gateway, and one shared on the server reaches their phones.
   sends an unchanged pin once, and refuses one too large for three blocks.
   Pins that miss the budget are dropped, not queued: share fewer pins, or
   share them again later.
+- **Which phones:** an iPhone with the Meshtastic app 2.7.x and iTAK. On
+  Android, pins need ATAK with the Meshtastic plugin 1.1.42, and that plugin
+  binds only to a Meshtastic app older than 2.7.14 (section 4 of
+  `INITIAL-CAPABILITY.md`). Whether that older app works with 2.7.26 radios,
+  and whether newer Android apps' built-in TAK server carries pins at all, is
+  owner test O-20. Until then, count pins from Android phones off the Wi-Fi as
+  not available; positions and chat from them still work.
 - **Two apps, two forms:** the iPhone app and the ATAK plugin put pins on the
   air in forms the other app does not read, so the gateway sends each pin in
   both. A pin from an iPhone off the Wi-Fi reaches ATAK users off the Wi-Fi
@@ -392,8 +426,12 @@ only gate: anyone who has it can make a TAK identity.
 **The setup wizard (*lab-tested; in progress*).** `https://ots.<domain>/setup/`,
 signed in with the administrator's password, picks the area of operations (map
 click, latitude and longitude, or MGRS), pulls its maps when the node has
-internet, and makes accounts for others. Access nodes copy the host's maps by
-themselves. What it does not do yet is in backlog item B-16.
+internet, and makes accounts for others. Before a pull it estimates the size
+and the time from a sample of tiles over the node's connection, and warns when
+the card cannot hold it. Access nodes get the host's maps by themselves: a node
+with internet downloads the same area itself, and one without copies it from
+the host over HaLow (the Program Owner's rule, 2026-12-14). What it does not do
+yet is in backlog item B-16.
 
 **Internet for a map pull (*untested on a Pi*).** Plug a phone into the node
 by USB with USB tethering on, or a USB Ethernet adapter cabled to a router.

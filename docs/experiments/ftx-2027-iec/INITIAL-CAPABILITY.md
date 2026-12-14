@@ -24,7 +24,7 @@ ADR, trade or CONOPS text.
 | R11 | Automatic startup | systemd units for every service, enabled by the installer, `Restart=on-failure` | Units rendered; never booted under systemd (the lab has no systemd as PID 1) |
 | R12 | Reproducible installation | One installer, pinned versions and SHA-256 checks, idempotent (run seven times in the lab) | Lab |
 | R13 | Additional authorized Pi nodes | A new node is a new `nodes/<name>.yml` and the shared `secrets.env`; DHCP ranges, names and time are derived per node | Renderer tests for nine nodes |
-| R14 | No internet | No WAN, no upstream DNS, no internet map sources; OpenTAKServer plugin and map-source downloads turned off | Lab ran with the node isolated on its own bridge |
+| R14 | No internet | No internet needed in the field: no upstream DNS, no internet map sources while serving; OpenTAKServer plugin and map-source downloads turned off. Before the exercise a node with internet over a USB tether or adapter pulls its maps over it, for itself only (section 3) | Lab ran with the node isolated on its own bridge |
 
 ## 2. Experimental architecture
 
@@ -88,7 +88,8 @@ Each row is a recorded experimental deviation, made on the Program Owner's
 | `FML-ADR-047`, `FML-ADR-087`, `FML-ADR-084`, `FML-ADR-038`: Mission Trust Service, signed roster, isolated onboarding network, EAP-TLS | WPA2-PSK access point plus OpenTAKServer's own accounts and certificate enrollment | Application-native authentication, as the tasking allows. Cost: anyone with the Wi-Fi passphrase reaches the portal and the maps, and, through the open join page the Program Owner chose on 2026-12-14, can make a TAK account and enroll. |
 | `FML-ADR-042`: battery-backed RTC, credential validity fails closed | chrony from the authority; administrator sets the time; RTC module optional | A Pi 4 has no RTC. Cost: a wrong clock makes positions look stale (see the backlog). |
 | `FML-ADR-063`: per-deployment field prefix from the mission package | Per-deployment prefix from `deployment.yml` | Same intent, simpler input. |
-| `FML-ADR-068`, `FML-ADR-069`: WAN forwarding and pooling | WAN disabled | The exercise is offline by design. |
+| `FML-ADR-068`, `FML-ADR-069`: WAN forwarding and pooling | No WAN forwarding: a WAN link (USB tether or adapter) serves only the node's own map pull | The exercise is offline by design. |
+| `FML-ADR-072`: WAN tile fetch is guarded enrichment, not a provisioning path | The setup page provisions the maps over WAN: the host pulls the area picked, and an access node with internet downloads the same area itself, otherwise it copies the host's stores over HaLow. Accepted by the Program Owner on 2026-12-14 | Maps are pulled at setup, as the Program Owner chose. Cost: a node set up with no internet anywhere has no maps until it can copy them, and the pulled stores are not the ephemeral cache class `FML-ADR-072` describes; they are kept until space runs short. |
 | `FML-ADR-073`: one MBTiles per mission behind ingress | Several MBTiles per deployment behind nginx at `/tiles/<map>/z/x/y` | Imagery and topography are separate stores. Interface unchanged. |
 | `FML-ADR-048`: gateway translation upstream-first | The bench gateway (option 3) fielded experimentally | Option 1 (OpenTAKServer's Meshtastic path) still garbles uncompressed packets and drops LoRa chat; option 2 (TAK Meshtastic Gateway 1.1.0) still has the reboot and channel defects, both unchanged upstream since October. The bench gateway is the only one that has carried two-way chat across real LoRa (`docs/evidence/TBR-NET-02/2026-10-18-itak-reply-rule-and-two-way-dm-across-lora.md`). |
 | `AGENTS.md`: production code never imports from `test/` | The node runs `test/bench/fml-lora-gw.py` directly | It is a bench instrument fielded for an experiment, not promoted to `services/gateways/`. Promotion would need its own ADR. |
@@ -118,9 +119,14 @@ Each fact was read in source or official documentation on 2026-12-13 and checked
 again by a separate verification agent. The full record, with file and line
 references, is in `VERIFICATION-AND-BACKLOG.md` section 2.
 
-1. **The Meshtastic ATAK plugin is dead with current apps.** Plugin 1.1.42 binds
-   a service the Android app renamed in 2.7.14 and stopped exporting in 2.8.0;
-   Meshtastic's own documentation says not to install it.
+1. **The Meshtastic ATAK plugin works only with old Android apps.** Plugin
+   1.1.42 binds a service the Android app renamed in 2.7.14 and stopped
+   exporting in 2.8.0; Meshtastic's own documentation says not to install it.
+   So positions and chat from Android off the Wi-Fi go through the app's
+   built-in TAK server (fact 2), and map pins from Android need the plugin with
+   an app older than 2.7.14; whether that pairing works with 2.7.26 radios is
+   owner test O-20, and until it passes pins from Android off the Wi-Fi are
+   not counted on (DEPLOYMENT-GUIDE.md section 7).
 2. **Both phone apps now carry a TAK server.** Meshtastic-Android 2.8.5 and
    Meshtastic-Apple 2.7.30 each run a mutual-TLS TAK server on 127.0.0.1:8089
    that stock ATAK or iTAK on the same phone connects to by importing a data
