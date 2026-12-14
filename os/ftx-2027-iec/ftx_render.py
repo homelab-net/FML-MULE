@@ -328,6 +328,7 @@ def plan(
         "etc/systemd/network/10-ftx-br0.netdev": "br0.netdev",
         "etc/systemd/network/11-ftx-br0.network": "br0.network",
         "etc/systemd/network/12-ftx-uplink.network": "uplink.network",
+        "etc/systemd/network/20-ftx-wan.network": "wan.network",
         "etc/hostapd/ftx.conf": "hostapd.conf",
         "etc/dnsmasq.d/ftx.conf": "dnsmasq.conf",
         "etc/nginx/sites-available/ftx-portal": "nginx-portal.conf",

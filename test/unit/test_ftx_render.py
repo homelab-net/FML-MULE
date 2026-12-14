@@ -290,3 +290,13 @@ def test_the_wizard_runs_on_the_host_and_maps_sync_to_access_nodes(
         assert "proxy_pass http://127.0.0.1:8090;" in block[: block.index("}")]
     portal = (tmp_path / "b/var/lib/fml-ftx/www/index.html").read_text()
     assert 'href="https://ots.ftx.lan/join/"' in portal
+
+
+def test_usb_internet_is_matched_by_driver_and_never_bridged(tmp_path: Path) -> None:
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    text = (tmp_path / "etc/systemd/network/20-ftx-wan.network").read_text()
+    wan = "\n".join(ln for ln in text.splitlines() if not ln.startswith("#"))
+    match = wan[wan.index("[Match]") : wan.index("[Network]")]
+    assert "Driver=" in match and "Name=" not in match
+    assert "ipheth" in match and "rndis_host" in match
+    assert "DHCP=ipv4" in wan and "Bridge=" not in wan

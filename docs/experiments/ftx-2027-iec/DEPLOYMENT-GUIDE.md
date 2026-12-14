@@ -285,6 +285,14 @@ click, latitude and longitude, or MGRS), pulls its maps when the node has
 internet, and makes accounts for others. Access nodes copy the host's maps by
 themselves. What it does not do yet is in backlog item B-16.
 
+**Internet for a map pull (*untested on a Pi*).** Plug a phone into the node
+by USB with USB tethering on, or a USB Ethernet adapter cabled to a router.
+The node takes an address by DHCP on that link for itself only; nothing is
+forwarded to the exercise Wi-Fi. Do not plug a router into the port cabled to
+the HaLow unit: that port is part of the exercise network. On Raspberry Pi OS,
+NetworkManager may also try to manage the tethered link; owner test B-17
+checks the wizard shows "Internet for a map pull: yes".
+
 **Blocking a participant (*lab-tested*).** In the wizard's account list, press
 **Block** (or disable or delete the user in OpenTAKServer's web page). The
 phone's certificate stops working the next time it connects to port 8089:

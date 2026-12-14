@@ -1,0 +1,17 @@
+# FTX 2027 experimental node ${node_name}: internet for the setup wizard's map
+# pull over whatever USB network is plugged in: a phone's USB tethering (Android
+# rndis or ncm, iPhone ipheth) or a USB Ethernet adapter. The Program Owner
+# chose on 2026-12-14 to use whatever WAN is available. The node uses it for
+# itself only: nothing here forwards the access network to it.
+# Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
+#
+# systemd.network(5), [Match] Driver=: "A whitespace-separated list of
+# shell-style globs matching the driver currently bound to the device". Omitted,
+# this file would match every interface, br0 and the HaLow port included.
+# [Network] DHCP=: "Enables DHCPv4 and/or DHCPv6 client support." Omitted, the
+# interface gets no address and the pull has no route.
+[Match]
+Driver=rndis_host cdc_ether cdc_ncm ipheth r8152 ax88179_178a asix
+
+[Network]
+DHCP=ipv4
