@@ -1,18 +1,18 @@
-# HaLow HAT on the node itself (optional)
+# HaLow HAT on the node itself
 
 **Status:** experimental and `UNVERIFIED`. The bundle builds in a laboratory;
 nothing here has run on a Raspberry Pi, a HaLow card or a radio link.
 
 This puts Wi-Fi HaLow on an FTX 2027 node with the Heltec HT-HC01P Raspberry Pi
-HAT and its HC01P V2 card (Morse Micro MM6108 on the SPI bus) instead of an
-external HaLowLink 2 bridge. It is optional: `install.sh` neither needs nor
-touches it, and `--remove` puts the stock kernel back. The HaLowLink 2 remains
-the fallback (`docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`,
-owner test O-15, decision by about 2026-12-27).
+HAT and its HC01P V2 card (Morse Micro MM6108 on the SPI bus). It is the HaLow
+path for the exercise: on 2026-12-14 the Program Owner chose the HATs already
+owned over buying HaLowLink 2 units. `install.sh` does not install it yet
+(backlog B-13), and `--remove` puts the stock kernel back. Owner test O-15 is
+the go or no-go; if it fails, the nodes fall back to LoRa between them
+(`docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`).
 
-It is closer to the production design than the HaLowLink 2 is: HaLow appears as
-a standard mac80211 interface on the node and links by 802.11s
-(`FML-ADR-062`, `FML-ADR-024`).
+HaLow appears as a standard mac80211 interface on the node and links by
+802.11s, as the production design has it (`FML-ADR-062`, `FML-ADR-024`).
 
 ## Why a custom kernel
 
@@ -85,7 +85,7 @@ Each step is a go or no-go. Stop at the first no-go and send the output.
    ```
 
    Go if the peer appears and the ping loses nothing.
-6. **Bridge.** Unplug any HaLowLink 2 or Ethernet link between the nodes first.
+6. **Bridge.** Unplug any Ethernet link between the nodes first.
    On each node: `sudo ip addr flush dev wlan1; sudo ip link set wlan1 master br0`.
    Go if a phone on node B's Wi-Fi gets an address, opens
    `http://status.<domain>/` on node A, and enrolls with OpenTAKServer.

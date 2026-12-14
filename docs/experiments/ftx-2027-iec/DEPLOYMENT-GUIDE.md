@@ -24,8 +24,13 @@ everything either role needs, and restarts the node in setup mode. Everything
 after that happens on the setup page (section 4). Running the same line again
 on a node updates it: on a node already set up, its settings are kept. The
 install from files and the laptop steps in sections 2 and 3 are the older path,
-kept as an alternative. One laptop step is left on the standard path: putting
-the host's HaLowLink 2 into Access Point mode (section 5, backlog B-21).
+kept as an alternative.
+
+HaLow between the nodes is the Heltec HT-HC01P HAT on each Pi, the hardware
+already owned (Program Owner, 2026-12-14: no HaLowLink 2). The one line does
+not set the HAT up yet: its kernel is installed once by hand and the link is
+started by hand, both per section 5, until backlog B-13 puts it on the setup
+page.
 
 *Lab-tested:* the line ran twice in a clean Ubuntu 24.04 container (`--lab`,
 no restart), and the second run kept the setup Wi-Fi. Not tested on a Pi or
@@ -37,11 +42,10 @@ on Debian 13 (owner test O-1).
 | --- | --- | --- |
 | Raspberry Pi 4 or 5, 4 GB minimum | 1 | The authority needs 8 GB to be comfortable: the lab used about 1.3 GB of memory with everything running. |
 | microSD or SSD, 64 GB | 1 | The setup page pulls a 50 mile square: satellite to zoom 18 (about 600,000 tiles) and topographic to zoom 16. The page estimates the size from sample tiles before it starts; no real pull has been measured yet (owner test B-17). |
-| Official 5 V 3 A (Pi 4) or 5 V 5 A (Pi 5) supply | 1 | Commercial power for this exercise. |
-| HaLowLink 2, US version | 1 | Its own 5 V 2 A USB-C supply; do not power it from the Pi. Heltec HT-HC01P HaLow HATs on the nodes may replace them if owner test O-15 passes (`os/ftx-2027-iec/halow-hat/README.md`). |
-| Short Ethernet patch cable | 1 | Pi Ethernet port to the HaLowLink 2: the WAN port on the host's unit, either port on the others (section 5). |
+| Official 5 V 3 A supply (Pi 4) | 1 | Commercial power for this exercise. The HaLow HAT draws from the Pi, so use the official supply, not a phone charger. |
+| Heltec HT-HC01P HAT with its HC01P V2 HaLow card and antenna | 1 | Already owned. A Pi 4: the HAT kernel is built for the Pi 4 only (section 5). Owner test O-15 is the go or no-go. |
 | Meshtastic radio with USB | 1 | For the gateway. Same firmware as every other radio. The access node's radio is only for the LoRa fallback between the nodes (section 7); without it, set no `lora_device` in its node file. |
-| A laptop | 1 for the team | For flashing the cards and one HaLowLink 2 step (section 5). Maps are pulled by the setup page, not the laptop. |
+| A Linux PC with internet | 1 for the team | For flashing the cards and building the HAT kernel bundle once (about an hour, section 5). Maps are pulled by the setup page, not the PC. |
 
 An Intel N150-class mini PC running Debian 13 can stand in for either node for
 pre-exercise testing, without pulling the rack Pis; the installer supports
@@ -60,9 +64,9 @@ start) writes these files from the setup page.
    `region: us-915` in the United States.
 3. In each node file set `name`, `role` (one `authority`, the rest `access`),
    `index` (1 for the authority, then 2, 3 and so on), `address` (the authority
-   uses `lan.authority_address`), the Wi-Fi interface (`wlan0`), the Ethernet
-   port wired to the HaLow unit (`eth0`) and, where the node has a radio,
-   `lora_device`.
+   uses `lan.authority_address`), the Wi-Fi interface (`wlan0`), the uplink
+   interface (`wlan1`, the HAT's HaLow interface; `eth0` only for an Ethernet
+   bench link) and, where the node has a radio, `lora_device`.
 4. Check the files before going further (*lab-tested*):
 
    ```sh
@@ -123,8 +127,8 @@ side. It offers two buttons:
    (step 8).
    Plug the node's Meshtastic radio into a USB port first: it is found and
    set to the exercise's channel during this step (*simulated only*).
-2. **Join a TAK host**, on every other node, after cabling it to its HaLow unit
-   (step 5): the page shows a six-digit code. On the host's setup page
+2. **Join a TAK host**, on every other node, once it can reach the host
+   (section 5): the page shows a six-digit code. On the host's setup page
    (`https://ots.<domain>/setup/`, signed in), the waiting nodes are listed by
    address with no code; type the code from the new node's screen and press
    **Approve**. The new node then fetches the deployment and its secrets from
@@ -135,9 +139,15 @@ What is tested: the host's configure step ran offline on the lab node and the
 administrator password changed to the chosen one; the host and client pages
 and a two-node join run end to end in unit tests. Not tested: the setup Wi-Fi,
 `--standard` from a fresh image, the restart, and a client reaching the host
-over real HaLow units (backlog B-16).
+over real HaLow (backlog B-16).
 
-A client in setup mode reaches the host at 10.77.0.1 over its Ethernet port
+**Known gap:** a client in setup mode asks the host over its Ethernet port
+(`eth0`) only. Until backlog B-13 makes the join use the HAT's mesh, join each
+client over a short Ethernet cable between the two Pis, then remove the cable
+and start the HaLow link (section 5). Never leave the cable in with HaLow up: a
+second path makes a loop.
+
+A client in setup mode reaches the host at 10.77.0.1 over that port
 without checking the host's certificate, because it has none to check against
 yet. The code typed on the host is what stops a stranger's node joining: a
 request someone else made carries a code only their screen shows. Anyone who
@@ -182,49 +192,59 @@ the lab on 2026-12-14, fixed). Do not join phones to the network until
 
 ## 5. Connect the HaLow link (*untested*)
 
-Which port matters. GL.iNet's HaLowLink 2 user guide (section 12.2, read
-2026-12-14) says of an **Access Point** unit's ports: LAN, "Connect a computer
-to get a 192.168.12.x IP and access the management interface at
-`https://192.168.12.1`"; WAN, "Connect this to your existing network/router."
-Of an **Extender**, both: "Connect a computer to use the Extender's HaLow
-connection." So the host's unit is cabled by its **WAN** port: on its LAN port
-the unit would hand the node a 192.168.12.x address of its own.
+Each node carries a Heltec HT-HC01P HAT with an HC01P V2 card (Morse Micro
+MM6108). The nodes link by 802.11s, a mesh that finds its peers by itself once
+they share a mesh name, channel and key, and each node bridges that link into
+`br0` with its access point. This is the production design's way (HaLow as a
+mac80211 mesh interface, `FML-ADR-062`), and it needs no box, supply or cable
+between the Pi and the radio.
 
-1. **Host's unit (Access Point):** out of the box it is a router with its own
-   DHCP. Once, on a laptop cabled to its LAN port, open
-   `https://192.168.12.1`, run the Wizard and pick the network mode that makes
-   it a plain HaLow Access Point (the guide, section 6.1: "which will change it
-   from a Router with HaLow Access Point to a HaLow Access Point"). Then cable
-   its **WAN** port to the host Pi's Ethernet port. This is the one step that
-   still needs the vendor's page (backlog B-21).
-2. **Each other node's unit (Extender):** no laptop. Hold its Mode button until
-   the Status light flashes aqua, release, and wait for solid aqua (section 3:
-   "Hold down the Mode button"). Cable either Ethernet port to that node's Pi.
-3. **Pair them by button** (section 3.1): press and release the Mode button on
-   the Access Point (green Status light), then on the Extender (aqua). When the
-   Extender's Wi-Fi HaLow light is solid purple, the link is up. A failed try
-   flashes quickly for 120 seconds before the next.
-   Then set the node up on the setup page (section 4): a client node asks the
-   host over this link, and you approve its code there.
-   Nothing else to either unit, and no second cable between the nodes: a
-   second path would make a loop. The bridges run STP and would block it, but
-   do not rely on that.
-4. Power each unit from its own supply. Rated 0 to 40 °C: keep them inside
-   something insulated if the exercise is colder.
-5. For three or more nodes use the 802.11s mesh mode (beta, up to 10 peers and 4
-   hops), or keep the third node on its own until it has been tried.
-6. Check the label on each unit for an FCC ID before transmitting. This could
-   not be confirmed from here.
-7. Test: from the access node, `ping 10.77.0.1` (your authority address) and
-   open `http://status.<domain>/` from a phone on each node's Wi-Fi.
+Nothing here has run on a Pi or a HaLow card. Every step is in
+`os/ftx-2027-iec/halow-hat/README.md`; in short:
 
-### A HaLow relay between the nodes (*untested*)
+1. **Build the kernel bundle once** on a Linux PC with internet (about an
+   hour): Morse's patched Raspberry Pi 4 kernel and its HaLow driver. The
+   stock kernel cannot load the driver, which is why this is a separate step.
+2. **Install it on each Pi** with Heltec's board file `bcf_HC01P-V2.bin` (from
+   Heltec's HT-HC01P V2 page), then reboot. The stock kernel stays installed
+   beside it, and `--remove` goes back to it.
+3. **Start the link** on each node with the same mesh profile
+   (`halow-mesh.conf.example`: channel, operating class and passphrase), and
+   put the HaLow interface (`wlan1`) into `br0`. Today this is by hand and does
+   not survive a restart. Making it start at boot, and having the setup page
+   write the profile, is backlog B-13.
+4. **Choose the channel** away from the Meshtastic radios' frequency: both are
+   in 902-928 MHz (`os/ftx-2027-iec/halow-hat/README.md`, Before transmitting).
+   Mount the HaLow and LoRa antennas as far apart as the case allows.
+5. **Check the card's label for an FCC ID** before the first transmission.
+   Heltec's grant names model HT-HC01; coverage of the HC01P V2 card is not
+   confirmed.
+6. Test: from the access node, `ping 10.77.0.1` (your authority address) and
+   open `http://status.<domain>/` from a phone on each node's Wi-Fi. The status
+   page shows each node link and when it went down; it checks the other node
+   over the network, so it works the same on the HAT.
 
-Two HaLowLink 2 units in Virtual Wire mode join exactly two points. To put a
-relay between the nodes (on a ridge, for example), switch all three units to
-the vendor's 802.11s mesh mode (beta: up to 10 peers and 4 hops) and power the
-middle unit from a 5 V 2 A USB-C power bank. No third Pi is needed. Try it at
-home before relying on it (owner test O-14).
+Owner test O-15 is the go or no-go for all of this. If it fails, the nodes
+still talk over the LoRa fallback (positions and chat only, section 7); the
+5 GHz link on the ALFA adapters (backlog B-24) is the other option, at shorter
+range.
+
+### Three or more nodes (*untested*)
+
+An 802.11s mesh relays through any node that hears both others, up to the
+driver's limits, so a third node with a HAT can sit between the first two. A
+relay with no Pi is not possible on the HAT path. Try it at home before
+relying on it.
+
+### HaLowLink 2 (not planned for this exercise)
+
+Kept for reference; the Program Owner chose on 2026-12-14 to use the HATs
+already owned. GL.iNet's HaLowLink 2 user guide (section 12.2, read
+2026-12-14) says an Access Point unit's LAN port gives a computer "a
+192.168.12.x IP", so a host's unit would be cabled by its **WAN** port, after
+a laptop puts it from router mode into plain Access Point mode (section 6.1;
+backlog B-21). Extenders pair to it by pressing the Mode button on each unit
+(section 3.1).
 
 ## 6. Set the clock (each exercise day)
 
@@ -436,8 +456,8 @@ yet is in backlog item B-16.
 **Internet for a map pull (*untested on a Pi*).** Plug a phone into the node
 by USB with USB tethering on, or a USB Ethernet adapter cabled to a router.
 The node takes an address by DHCP on that link for itself only; nothing is
-forwarded to the exercise Wi-Fi. Do not plug a router into the port cabled to
-the HaLow unit: that port is part of the exercise network. On Raspberry Pi OS,
+forwarded to the exercise Wi-Fi. Do not plug a router into the node's own
+Ethernet port (`eth0`): it is part of the exercise network. On Raspberry Pi OS,
 NetworkManager may also try to manage the tethered link; owner test B-17
 checks the wizard shows "Internet for a map pull: yes".
 
@@ -500,8 +520,10 @@ met hardware.
 - **The whole node hangs:** the board's hardware watchdog reboots it after 15
   seconds. Owner test O-21 checks the board has one.
 - **A HaLow link drops:** the status page shows "Link to mule-2" (or "Link to
-  TAK host" on a client) as red, with the time it went down. Nothing reconnects
-  it but the HaLow units; check their power and link light.
+  TAK host" on a client) as red, with the time it went down. The 802.11s mesh
+  should rejoin by itself when the peer is heard again (untested); nothing restarts the HaLow
+  link if its driver stops (`dmesg | grep -i morse`; restarting the node is the
+  fix today).
 
 ### Power cuts and the SD card (*untested*)
 
@@ -530,7 +552,8 @@ writing is the most likely way to lose data or a card.
 
 Write a new node file with the next `index` (up to 9) and its own `address`
 inside the prefix, install it with the shared `secrets.env` and `--maps`, and
-add its HaLow unit to the mesh. Each node hands out DHCP from its own /24, so
+fit and start its HaLow HAT with the same mesh profile (section 5). Each node
+hands out DHCP from its own /24, so
 nodes never collide. Only one node may have `role: authority` and only one may
 run the LoRa gateway.
 
@@ -545,6 +568,6 @@ run the LoRa gateway.
 | No LoRa traffic in TAK | `journalctl -u ftx-lora-gw`; channel name and key; firmware 2.7.26; CLIENT role. |
 | Markers about 3 km off | Channel position precision is not 32. |
 | Maps blank | The map's `id`, format and zooms must match `deployment.yml`; `ftx-mbtiles.py validate`. |
-| Nodes cannot reach each other | HaLow units' link light; cabling; both units in Virtual Wire mode. |
+| Nodes cannot reach each other | `iw dev wlan1 station dump` on each node lists the other; same channel, operating class and passphrase in both mesh profiles; `wlan1` is in `br0` (`bridge link`); `dmesg \| grep -i morse` for driver errors. |
 | The LoRa gateway keeps restarting | `journalctl -u ftx-lora-gw`: "no Meshtastic radio plugged in" means no radio answered on USB. |
 | "No TAK restarts in the last hour" is red | `journalctl -u ftx-heal` names the process restarted; `/var/lib/fml-ftx/heal.json` keeps the last 20. |

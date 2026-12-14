@@ -57,7 +57,7 @@ tags.
 | Default-channel position clamp; Apple TAK server needs a private primary channel | Confirmed, plus: default position precision 13 gives about 3 km error |
 | OpenTAKServer 1.8.4 duplicate callsign drop, default admin password, `issue-certificate` crash | Confirmed and reproduced |
 | Martin 2.1.0 configuration keys | Confirmed by running it |
-| HaLowLink 2 two-unit bridge, 802.11s beta, 0 to 40 °C | Documented by the vendor; **FCC coverage of the HaLow radio unsettled** |
+| HaLowLink 2 two-unit bridge, 802.11s beta, 0 to 40 °C (not used: the HATs are the HaLow path since 2026-12-14) | Documented by the vendor; **FCC coverage of the HaLow radio unsettled** |
 | USGS tiles public domain; Esri and OpenStreetMap tiles not usable offline | Confirmed from the published terms |
 
 ## 3. Defects
@@ -90,7 +90,9 @@ tags.
 
 | Severity | Defect or limit | Effect | Next step |
 | --- | --- | --- | --- |
-| High | Automatic startup never run under systemd | Boot order (bridge before dnsmasq, bootstrap timing) unproven | Boot a Debian 13 systemd container and run the installer without `--lab` (B-2) |
+| High | The HaLow HAT link is started by hand and does not survive a restart; the setup page does not write the mesh profile | A node restarted in the field comes back without HaLow until someone starts it | B-13 |
+| High | A client in setup mode asks to join over `eth0` only (`ftx_setup.py` `UPLINK_PORT`) | With the HAT, a client joins over a temporary Ethernet cable between the Pis, removed before HaLow starts (`DEPLOYMENT-GUIDE.md` section 4) | B-13 |
+| Medium | Automatic startup run under systemd only in an Ubuntu container (B-2, section 1) | Boot on a Pi, with hostapd and a radio, unproven | Owner test O-1 |
 | High | 2.7.26 role behaviour known only from the simulated daemon | If wrong, the radio settings in the guide are wrong | Owner test O-3 on one real radio |
 | Medium | OpenTAKServer drops a second device reusing a callsign, silently | That person never appears | Unique callsigns, enforced by procedure; consider an upstream report |
 | Medium | Default `administrator`/`password` is live for the seconds between first start and bootstrap | A person on the Wi-Fi at first boot could sign in | Do not join phones until bootstrap finishes (guide); B-6 makes 443 wait for it |
@@ -121,8 +123,10 @@ tags.
   apps' built-in TAK servers replace it for positions and chat. Map pins from
   Android depend on the plugin until owner test O-20 says otherwise.
 - OpenTAKServer: unique callsigns; user names without hyphens; serves no tiles.
-- HaLowLink 2: 802.11s is beta; 0 to 40 °C; FCC coverage of the HaLow module to
-  be checked on the label.
+- Heltec HT-HC01P HAT: no Raspberry Pi OS driver from Heltec; Morse's
+  out-of-tree driver on Morse's patched Pi 4 kernel only, untried on trixie by
+  anyone published; SPI start-up failures ("CMD63") reported on a Pi 4. FCC
+  coverage of the HC01P V2 card to be checked on its label.
 
 ## 5. Hardware procurement
 
@@ -130,10 +134,9 @@ tags.
 
 | Item | Quantity | Approximate cost (2026-12-13) |
 | --- | --- | --- |
-| HaLowLink 2, US version (GL.iNet US store) | 2 | $129.90 each |
-| 5 V 2 A USB-C supply for each HaLowLink 2 | 2 | Often included; check |
-| Short Ethernet patch cables | 2 | |
-| Raspberry Pi 4 or 5 with official supply; 8 GB for the authority | 2 | Already owned, or the N150 for testing |
+| Heltec HT-HC01P HAT with HC01P V2 card and antenna | 2 | Already owned (HaLow between the nodes) |
+| Raspberry Pi 4 with official 5 V 3 A supply; 8 GB for the authority | 2 | Already owned, or the N150 for testing without HaLow. Pi 4, because the HAT kernel is built for it |
+| Short Ethernet patch cable | 1 | To join a client to the host during setup, until B-13; removed before HaLow starts |
 | microSD or SSD, 64 GB | 2 | |
 | Meshtastic radio with USB for the gateway | 1 | If not already owned |
 | Meshtastic radios for participants or trackers, GPS-equipped as wanted | As many as fielded | Owned devices first |
@@ -162,14 +165,13 @@ with the configuration `docs/evidence/README.md` asks for.
 
 | Item | Why |
 | --- | --- |
-| A third HaLowLink 2 | Spare, and the third-node mesh test |
 | A second USB Meshtastic radio, for node B | Needed for the LoRa fallback between the nodes (B-14) |
 | One or more relay Meshtastic radios with batteries | To extend LoRa range between the nodes and the teams |
 | DS3231 RTC module for the authority | Keeps time across power cuts |
-| Insulated enclosures | HaLowLink 2 and Pis are rated to 0 °C at best |
+| Insulated enclosures | Pis are rated to 0 °C at best |
 | A powered USB hub or short USB cable for the gateway radio | Stable serial connection |
 
-### HaLow HATs already owned: a bench test before buying
+### HaLow HATs already owned: the HaLow path for the exercise
 
 The Program Owner already holds two Heltec HT-HC01P Raspberry Pi HATs with
 HC01P V2 HaLow cards (902-928 MHz, 27 dBm) and U.FL-to-SMA whip antennas.
@@ -201,9 +203,11 @@ MULE Pis by the Morse kernel route, kept optional and reversible in
 `os/ftx-2027-iec/halow-hat/`: Morse release 1.17.9 (the set reported working
 with Heltec's V2 board file), Morse's Raspberry Pi 6.12.21 kernel installed
 beside the stock kernel, and an 802.11s link as the production design has it
-(`FML-ADR-062`). Owner test O-15 is the go or no-go; decide by about 2026-12-27
-whether to buy HaLowLink 2 units so delivery still fits. FCC coverage of the
-HC01P V2 card remains open (grant 2A2GJ-HT-HC01 names model HT-HC01).
+(`FML-ADR-062`). On 2026-12-14 the Program Owner confirmed the HATs are the
+HaLow path for the exercise and HaLowLink 2 units will not be bought. Owner
+test O-15 is the go or no-go; if it fails, the nodes fall back to LoRa
+between them (positions and chat, B-14) or the 5 GHz link (B-24). FCC coverage
+of the HC01P V2 card remains open (grant 2A2GJ-HT-HC01 names model HT-HC01).
 
 ## 6. Owner-executed verification
 
@@ -213,7 +217,7 @@ upgraded to `HARDWARE-VERIFIED`.
 | ID | Test | Pass condition |
 | --- | --- | --- |
 | O-1 | Run the one-line install (DEPLOYMENT-GUIDE.md Quick start) on a Pi from a fresh image; set it up as the host on the setup page; reboot with no internet | It restarts into setup mode with the setup Wi-Fi printed; after the setup page, the status page is all green with no internet |
-| O-2 | Two HaLowLink 2 units in Virtual Wire mode between the nodes, paired by their Mode buttons, the host's unit cabled by its WAN port | Ping across; a phone on node B enrolls with the authority on node A |
+| O-2 | Not planned: two HaLowLink 2 units between the nodes. Replaced by O-15 (Program Owner, 2026-12-14) | |
 | O-3 | One radio on 2.7.26: TAK_TRACKER role, then CLIENT role, watched by a second radio and the gateway | Confirms or refutes the empty-packet finding |
 | O-4 | ATAK phone: enroll, position, All Chat, live map source from the portal (opened with Import Manager), offline map file import | Works with no internet; the live map loads on a phone on each node, and still loads on node B with HaLow unplugged |
 | O-5 | iPhone with iTAK: enroll, position, All Chat, map source and offline download | Works with no internet |
@@ -223,10 +227,10 @@ upgraded to `HARDWARE-VERIFIED`.
 | O-9 | GPS tracker on CLIENT or TRACKER role | `MESHTASTIC-<id>` marker within a few metres of truth |
 | O-10 | Phone's own Meshtastic TAK server with ATAK and iTAK, out of Wi-Fi range | Position and chat over LoRa only |
 | O-11 | Power-cut recovery of one node | Services return; clock still right (with RTC) |
-| O-12 | Cold soak of a node and HaLow unit at exercise temperature | Link and services stay up for the planned period |
+| O-12 | Cold soak of a node with its HaLow HAT at exercise temperature | Link and services stay up for the planned period |
 | O-13 | A relay radio between two radios out of each other's range: CLIENT role, then ROUTER with rebroadcast mode set back to All | TAK positions and chat cross in both cases; with ROUTER left at its default, they do not |
-| O-14 | Three HaLowLink 2 units in 802.11s mesh mode, the middle one on a power bank | Ping and enrollment across the relay |
-| O-15 | Heltec HATs on the two MULE Pi 4s with the optional HaLow kernel bundle: the bench test in `os/ftx-2027-iec/halow-hat/README.md` (driver loads, interface appears, the two nodes link by 802.11s, the link joins `br0`, a phone on node B enrolls with node A, one-hour soak). Record antenna, separation, orientation and power first (`docs/evidence/README.md`) | Every step passes by about 2026-12-27; otherwise buy HaLowLink 2 units |
+| O-14 | Not planned: three HaLowLink 2 units. On the HAT path a relay is a third node with a HAT (DEPLOYMENT-GUIDE.md section 5) | |
+| O-15 | Heltec HATs on the two MULE Pi 4s with the optional HaLow kernel bundle: the bench test in `os/ftx-2027-iec/halow-hat/README.md` (driver loads, interface appears, the two nodes link by 802.11s, the link joins `br0`, a phone on node B enrolls with node A, one-hour soak). Record antenna, separation, orientation and power first (`docs/evidence/README.md`) | Every step passes. It decides whether HaLow is in the exercise at all, so it comes first after O-1 |
 | O-16 | LoRa fallback with two radios on the bench: node A and node B each with a radio, HaLow up, then HaLow unplugged, then plugged back in. Watch `journalctl -u ftx-lora-gw` on node B | Node B logs `"failover"` with `"relaying": true` about 30 s after the unplug and `false` about 60 s after the replug; nothing is relayed twice while HaLow is up |
 | O-17 | O-16 with an ATAK phone on each node, mesh SA left at its default, then a relay radio in between with the two nodes out of each other's LoRa range | With HaLow down: the node A phone sees the node B phone move and All Chat crosses both ways; the node B phone reconnects to the server on its own after failback |
 | O-18 | Capture ATAK's mesh traffic on node B's Wi-Fi (`tcpdump -i br0 -X udp port 6969 or udp port 17012`) | Record whether it is XML (`<event`) or TAK protocol version 1 (first byte `0xbf`); if the latter, the gateway counts it as `multicast_protobuf` and B-15 is needed |
@@ -238,7 +242,7 @@ upgraded to `HARDWARE-VERIFIED`.
 
 | ID | Item | Priority | Estimate |
 | --- | --- | --- | --- |
-| B-1 | Owner tests O-1 to O-5 on real hardware, with fixes from what they find | P0 | 2 to 4 sessions |
+| B-1 | Owner tests O-1, O-15 and O-3 to O-5 on real hardware, with fixes from what they find | P0 | 2 to 4 sessions |
 | B-2 | ~~systemd boot test; fix any ordering faults~~ Done 2026-12-14 in an Ubuntu 24.04 container standing in for Debian 13 (section 1): two faults fixed, smoke 17 of 17 after a host setup and restart under systemd. Left: the gateway unit with a radio under systemd, and a real Debian 13 or Pi boot (O-1) | P0 | Owner test |
 | B-3 | Make the simulated-radio run (two `meshtasticd` containers, socat bridge) a lab smoke stage | P1 | 1 session |
 | B-4 | Owner tests O-6 to O-10, O-13 and O-14; update the guide from results | P1 | 2 sessions |
@@ -250,10 +254,10 @@ upgraded to `HARDWARE-VERIFIED`.
 | B-10 | Third node on 802.11s; owner tests O-11 and O-12 | P3 | 1 to 2 sessions |
 | B-11 | MeshCore evaluation | P4 | Not started |
 | B-12 | After the exercise: decide which parts graduate through ADRs (gateway promotion, HaLow approach, enrollment) | Program Owner | |
-| B-13 | Heltec HT-HC01P HATs on the MULE Pis (`os/ftx-2027-iec/halow-hat/`): owner test O-15; if it passes, start the mesh and bridge at boot and record the setup in the deployment guide. Confirm FCC coverage of the HC01P V2 card. For the one setup page: an 802.11s mesh finds its peers by itself once they share a mesh name and key, which the host page would make; open question for after O-15 is how a new node gets them before it can reach the host (a setup mesh with its own key, approved by the same four-digit code, is the first candidate) | P1, decide by about 2026-12-27 | 1 session after O-15 passes |
+| B-13 | HaLow on the Heltec HT-HC01P HATs, the exercise's HaLow path (Program Owner, 2026-12-14). In order: (1) owner test O-15 on the bench; (2) the HAT kernel in the standard install, from a bundle built once on a PC and copied to the node, or a prebuilt bundle if publishing one is approved; (3) the mesh and its bridge membership start at boot, after the driver, with the interface name read from the driver rather than assumed; (4) the setup page writes the mesh profile: the host makes the mesh name, channel and key, and a new node gets them before it can reach the host (first candidate: a setup mesh with its own key, the node still approved by the six-digit code); (5) the join request goes over the HaLow interface instead of `eth0`. Steps 3 to 5 can be built and `SIMULATED` on `mac80211_hwsim` 802.11s before O-15; only steps 1 and 2 need the HAT. Confirm FCC coverage of the HC01P V2 card. The status page's link alarm already works over it: it checks the other node over the network | P0 | 2 to 3 sessions, 1 of them after O-15 |
 | B-14 | LoRa fallback between the nodes (`INITIAL-CAPABILITY.md` section 5): built and `SIMULATED` on 2026-12-13. Left: owner tests O-16 to O-19 and fixes from what they find | P1 if wanted for January | 1 session after the owner tests |
 | B-15 | Only if O-18 shows ATAK sends TAK protocol version 1 on the mesh groups: decode and encode it in the gateway | P2 | 1 session |
-| B-16 | Setup wizard, remaining steps in order: ~~one first page on every node to choose TAK host or client~~ (built: `install.sh --standard` and the setup page; owner test from a fresh image still open); ~~internet over any WAN~~ (built, owner test B-17); ~~Meshtastic radios configured when plugged in, and the channel as a QR code for phone apps~~ (built, simulated; owner test with a real radio and both phone apps still open); ~~HaLow nodes discovered and approved~~ (Extenders pair by the units' Mode buttons with no laptop, and the node joins by its code approved on the host; the host unit's router-mode step is B-21); ~~a button to block a user~~ (built) | P0 for a dummy-proof setup | 2 to 3 sessions |
+| B-16 | Setup wizard, remaining steps in order: ~~one first page on every node to choose TAK host or client~~ (built: `install.sh --standard` and the setup page; owner test from a fresh image still open); ~~internet over any WAN~~ (built, owner test B-17); ~~Meshtastic radios configured when plugged in, and the channel as a QR code for phone apps~~ (built, simulated; owner test with a real radio and both phone apps still open); HaLow nodes discovered and approved (built for the HaLowLink 2, which is not used; for the HATs this is B-13 steps 3 to 5); ~~a button to block a user~~ (built) | P0 for a dummy-proof setup | 2 to 3 sessions |
 | B-17 | Owner test of the wizard's map pull on a node with internet over an Android and an iPhone USB tether and a USB Ethernet adapter: the wizard shows internet, real tile sizes, how long a 50 mile square takes, and the space it fills | P0 | At the Pi |
 | B-18 | Refuse a blocked person's radio at the gateway by its node number: built on the host's gateway, with the setup page's list of radios heard in the last hour (2026-12-14, unit tests only). Stops them reaching the server over LoRa, not listening; node numbers can be forged, so changing the channel key stays the full cut-off. Left: copy the list to access nodes' gateways, and a run against simulated radios | P2 | Half a session |
 | B-19 | Read and send the Meshtastic 2.8 TAK format (port 78, compressed CoT) in the gateway, so radios on 2.8 firmware are not silently dropped. Until then every radio stays on 2.7.26 | P2, only if any radio moves to 2.8 | 1 to 2 sessions |
@@ -262,13 +266,14 @@ upgraded to `HARDWARE-VERIFIED`.
 | B-23 | One-line install: `os/ftx-2027-iec/bootstrap.sh` run by `curl ... \| sudo sh`, which installs git and Python, clones or pulls the branch into `/opt/fml-ftx/src`, runs the install and restarts; run again, it updates and keeps the node's settings. Built, lab-tested in a clean container (section 1). Left: owner test O-1 on a Pi | P0 | Owner test |
 | B-24 | A 5 GHz backup link between the nodes on the two ALFA AWUS036ACM adapters (802.11s, already run between two Pis on 2026-10-11, `docs/evidence/TBR-RF-01/`): its key handed out with the node join, a second path between the nodes, its own status page line, failover tests, antennas outside the case (section 5). Program Owner, 2026-12-14: on the backlog, to build if time allows after owner tests O-1 and O-3 pass. Speed between nodes, not range; proper use of two links needs the full MULE's mesh routing (`TBR-RF-01`) | P3 | 2 to 3 sessions plus bench |
 | B-25 | Optional hardening: a bridge firewall rule (nftables, bridge family) on the host that drops traffic from the participant access point port with a source address in the node join range. Today a phone that sets its own address in that range can still add a join request, though it cannot be approved without the six-digit code on the real node's screen. Breaks only joining over the participant Wi-Fi, which is not a supported path; HaLowLink 2, HAT, Ethernet bench and a laptop on the HaLow side keep working. Program Owner, 2026-12-14: leave it for now | P3 | Half a session |
-| B-21 | The host's HaLowLink 2 out of router mode without a laptop: the node itself sets its unit to Access Point mode through the unit's own interface, so the deployer only presses Mode buttons. Its interface for this is not documented in the user guide; learn it from a unit on the bench first. Until then one laptop step remains (DEPLOYMENT-GUIDE.md section 5) | P1 | 1 session once a unit is on the bench |
+| B-21 | Not needed: it was the host's HaLowLink 2 out of router mode, and no HaLowLink 2 is used (Program Owner, 2026-12-14) | Closed | |
 
 Estimated remaining engineering effort before the exercise: about 6 to 9
 working sessions, plus about 1 for fixes from the LoRa fallback owner tests
 (B-14) and 2 to 3 for the rest of the setup wizard (B-16), most of it hardware
 testing and the fixes it produces. The exercise is about six weeks away, so the
-owner tests in B-1 should start as soon as the HaLowLink 2 units arrive.
+owner tests in B-1, O-15 first among the hardware ones, should start as soon as
+the Pis are free.
 
 ## 8. Continuation prompt
 
@@ -277,8 +282,9 @@ For the next session on this track:
 > Continue the FML-MULE January 2027 experimental capability on branch
 > `ftx-2027-iec` (never `main`). Read
 > `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md` first, then work
-> the backlog in order, starting with B-2 (systemd boot test in a Debian 13
-> container) and B-3 (simulated-radio lab stage). Keep every claim
+> the backlog in order, starting with B-13 steps 3 to 5 (the HaLow HAT's mesh
+> at boot, its profile from the setup page and the join over it), simulated on
+> `mac80211_hwsim` until owner test O-15 has run. Keep every claim
 > `SIMULATED` unless an owner evidence note exists. Re-run
 > `test/ftx-2027-iec/lab_smoke.py` and the unit tests after each change, and
 > record results here. Keep real names, locations, callsigns and keys out of the

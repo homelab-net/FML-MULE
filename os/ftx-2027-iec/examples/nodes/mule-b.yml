@@ -5,6 +5,8 @@ role: access
 index: 2
 address: 10.77.0.2
 ap_interface: wlan0
+# wlan1 for the Heltec HaLow HAT once its link starts at boot (backlog B-13);
+# eth0 for an Ethernet bench link between the nodes.
 uplink_interface: eth0
 # Optional: a USB Meshtastic radio for the LoRa fallback between nodes. Its
 # gateway stands by while the authority is reachable over HaLow and relays

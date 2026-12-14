@@ -12,7 +12,7 @@ ADR, trade or CONOPS text.
 | # | Owner requirement | How the prototype meets it | Evidence today |
 | --- | --- | --- | --- |
 | R1 | Two initial Raspberry Pi infrastructure nodes | One **authority** node (OpenTAKServer, maps, gateway) and one or more **access** nodes, installed by `os/ftx-2027-iec/install.sh` on Debian 13 or Raspberry Pi OS (trixie) | Lab install on x86 only |
-| R2 | Wi-Fi HaLow IP connectivity | A Morse Micro HaLowLink 2 on each node's Ethernet port, in its stock "Virtual Wire" bridge mode for two nodes; 802.11s mesh for three or more | Documented by the vendor; nothing bought or tested |
+| R2 | Wi-Fi HaLow IP connectivity | The Heltec HT-HC01P HAT already owned on each Pi (Morse Micro MM6108), on Morse's patched kernel installed beside the stock one; the nodes link by 802.11s and each bridges the HaLow interface into `br0` (Program Owner, 2026-12-14: no HaLowLink 2) | Kernel and driver bundle builds in the lab; nothing run on a Pi or a card (owner test O-15). Started by hand today; at boot and from the setup page is backlog B-13 |
 | R3 | Conventional Wi-Fi for Android and iOS | `hostapd` on the Pi's onboard radio, bridged with the HaLow port into one LAN; channel and country from `regions/us-915/profile.yml` | Rendered and unit-tested; not run on a Pi |
 | R4 | Independent Meshtastic interoperability | (a) the bench LoRa gateway (`test/bench/fml-lora-gw.py`) as an OpenTAKServer client on the authority's USB radio, and on an access node's radio as a standby LoRa fallback (section 5); (b) phones may also use the Meshtastic apps' own built-in TAK servers with no MULE at all | Gateway: unit tests plus an independent end to end run on simulated `meshtasticd`; phone path: source-read only |
 | R5 | OpenTAKServer hosting and administration | OpenTAKServer 1.8.4 from PyPI, pinned, with its web UI, behind nginx; four upstream processes minus the unauthenticated one | Lab: 24 of 24 end to end checks |
@@ -40,13 +40,13 @@ ADR, trade or CONOPS text.
    |  LoRa gateway ------+-------+--------------------+------>| (gateway)   |
    |  status page        |       |                    |       +-------------+
    +----+----------------+       +-----+--------------+
-        | eth0                         | eth0
-   [HaLowLink 2] ~~~~ 902-928 MHz ~~~~ [HaLowLink 2]
+        | wlan1                        | wlan1
+   [HaLow HAT]  ~~~~ 902-928 MHz 802.11s ~~~~  [HaLow HAT]
 ```
 
 - **One layer 2 segment.** Each node's bridge `br0` holds its access point and
-  the Ethernet port wired to its HaLow unit; the HaLow units bridge the two
-  ports. Phones on either node and every service share one IP prefix from the
+  its HAT's 802.11s HaLow interface; the mesh joins the two bridges. Phones on
+  either node and every service share one IP prefix from the
   deployment file. STP is on, with a 4 s forward delay, so a wrong second cable
   blocks rather than loops.
 - **One authority.** OpenTAKServer runs only on node A. Every node runs its own
@@ -84,7 +84,7 @@ Each row is a recorded experimental deviation, made on the Program Owner's
 | `FML-ADR-029`: rootless Podman Quadlets, digest-pinned images | Native processes under systemd: OpenTAKServer in a virtualenv as user `ots`, Martin as a SHA-256-checked binary with `DynamicUser` | OpenTAKServer's published containers float on `:master`. Cost: weaker isolation than rootless containers. |
 | `FML-ADR-035`, `FML-ADR-046`, `FML-ADR-049`: service controller, status aggregator, service authority registry | One predefined authority; systemd `Restart=on-failure`; a 30 s status page | Their trades are open. Cost: no failover of the TAK service. |
 | `TBR-HA-01` open: production units carry no `Restart=` | Units restart on failure. On the Program Owner's 2026-12-14 direction (backlog B-22): the LoRa gateway also restarts when its radio goes or its loop hangs (systemd watchdog), a timer on the host restarts an OpenTAKServer process that runs but stops answering on its port, and the board's hardware watchdog reboots a hung node | Native supervision is what the tasking asks for. Cost: a fault that recurs becomes a restart loop instead of a stop, and a restart drops every TAK connection for a few seconds; still no failover. |
-| `FML-ADR-024`, `FML-ADR-053`, `FML-ADR-056`, `FML-ADR-062`: 802.11s plus batman-adv on the host, HaLow as a mac80211 mesh interface | HaLow as an external Ethernet bridge (HaLowLink 2); a plain Linux bridge with STP on the host | The Pi kernel has no supported HaLow driver path in time. Cost: no host-level mesh routing or link metrics; a second path between nodes must be avoided by cabling. `FML-ADR-056` (only AP interfaces share a bridge with the mesh) is respected in spirit: the uplink port is wired to the HaLow unit and nothing else. |
+| `FML-ADR-024`, `FML-ADR-053`: 802.11s plus batman-adv on the host | HaLow as a mac80211 802.11s interface on the HAT, as `FML-ADR-062` has it, bridged straight into `br0` with the access point; no batman-adv; a plain Linux bridge with STP. Before 2026-12-14 this row recorded an external HaLowLink 2 bridge, dropped by the Program Owner for the HATs already owned | Two nodes need no routing beyond 802.11s's own, and the HaLow driver on Morse's kernel is already the untried part; batman-adv on that kernel has not been tried. Cost: no batman-adv routing or link metrics beyond 802.11s's own; a second path between nodes (the Ethernet cable used to join a client, until B-13) must be removed before HaLow starts. |
 | `FML-ADR-047`, `FML-ADR-087`, `FML-ADR-084`, `FML-ADR-038`: Mission Trust Service, signed roster, isolated onboarding network, EAP-TLS | WPA2-PSK access point plus OpenTAKServer's own accounts and certificate enrollment | Application-native authentication, as the tasking allows. Cost: anyone with the Wi-Fi passphrase reaches the portal and the maps, and, through the open join page the Program Owner chose on 2026-12-14, can make a TAK account and enroll. |
 | `FML-ADR-042`: battery-backed RTC, credential validity fails closed | chrony from the authority; administrator sets the time; RTC module optional | A Pi 4 has no RTC. Cost: a wrong clock makes positions look stale (see the backlog). |
 | `FML-ADR-063`: per-deployment field prefix from the mission package | Per-deployment prefix from `deployment.yml` | Same intent, simpler input. |
@@ -164,11 +164,13 @@ references, is in `VERIFICATION-AND-BACKLOG.md` section 2.
 9. **USGS The National Map** imagery and topographic tiles are public domain.
    Esri basemap terms forbid harvesting tiles and OpenStreetMap's tile servers
    forbid offline use; neither is a source here.
-10. **HaLowLink 2** (Morse Micro, US version, $129.90 at GL.iNet's US store on
-    2026-12-13): stock firmware bridges two units "just like an Ethernet cable";
-    802.11s is a beta feature (up to 10 peers, 4 hops); rated 0 to 40 °C;
-    powered by 5 V 2 A USB-C. Whether its HaLow radio is covered by an FCC grant
-    could not be confirmed from here: check the unit's label.
+10. **Heltec HT-HC01P HAT** with the HC01P V2 card: Morse Micro MM6108 on the
+    Pi's SPI bus; Heltec ships an OpenWrt image only, so the Raspberry Pi OS
+    route is Morse's patched kernel and out-of-tree driver
+    (`VERIFICATION-AND-BACKLOG.md` section 5). FCC grant 2A2GJ-HT-HC01 names
+    model HT-HC01; whether it covers the HC01P V2 card is not confirmed: check
+    the card's label. The HaLowLink 2, considered until 2026-12-14, is not
+    used.
 
 ## 5. LoRa fallback between the nodes (built, SIMULATED)
 
@@ -191,7 +193,7 @@ Nothing about it has met a radio or a phone.
 | What crosses | Positions (at most one per person every 120 s) and GeoChat, both ways. Not markers, files, maps or anything else |
 | Formats | CoT XML only. A multicast datagram in TAK protocol version 1 (starts with byte `0xbf`) is counted as `multicast_protobuf` and not relayed, because which one ATAK sends on the mesh groups is unconfirmed (owner test O-18) |
 | Duplicates | The gateway drops its own echoes and repeated messages for 10 minutes and does not hear its own multicast; TAK clients replace a position by its identity. A message may show twice while a node switches over |
-| Coexistence | Independent antennas (CONOPS section 36). The HaLowLink 2 controls its own reconnection scanning, so the CONOPS priority for LoRa over aggressive HaLow reconnection cannot be enforced from the Pi |
+| Coexistence | Independent antennas (CONOPS section 36), both in 902-928 MHz, so the HaLow channel is chosen clear of the LoRa frequency and the antennas mounted apart. With the HAT, HaLow reconnection is `wpa_supplicant_s1g` on the Pi, so the CONOPS priority for LoRa over aggressive HaLow reconnection could be enforced there; nothing does it yet |
 
 The software digital twin run on 2026-12-13 (`VERIFICATION-AND-BACKLOG.md`
 section 2) exercised standby, failover, both directions and failback against
@@ -209,8 +211,8 @@ with the screen off. Owner tests O-16 to O-19.
 
 - No custom protocol, mobile application, mapping engine or orchestration
   framework.
-- No host-level HaLow driver, batman-adv or second authority (the networked
-  MULE, increment 2, is in the backlog).
+- No batman-adv or second authority (the networked MULE, increment 2, is in
+  the backlog). The HaLow driver is on the host, through the HAT.
 - No MeshCore (tasking priority 4; not started).
 - No automatic switching between bearers for phones. Section 5 switches
   node B between HaLow and LoRa for positions and chat only.
