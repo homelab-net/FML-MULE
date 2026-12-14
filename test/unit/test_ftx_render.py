@@ -268,3 +268,25 @@ def test_bootstrap_creates_missing_users_with_an_unkept_password(
     ((path, body),) = calls
     assert path == "/api/user/add" and body["username"] == "gw_mule_a"
     assert body["password"] not in ("configured-pw", boot.DEFAULT_PASSWORD)
+
+
+def test_the_wizard_runs_on_the_host_and_maps_sync_to_access_nodes(
+    tmp_path: Path,
+) -> None:
+    s = r.read_secrets(secrets_file(tmp_path))
+    a = r.render(dep(), node("mule-a"), s, tmp_path / "a")
+    b = r.render(dep(), node("mule-b"), s, tmp_path / "b")
+    names_a = {p.name for p in a}
+    names_b = {p.name for p in b}
+    assert "ftx-setup.service" in names_a and "ftx-setup.service" not in names_b
+    assert "ftx-map-sync.timer" in names_b and "ftx-map-sync.timer" not in names_a
+    for names in (names_a, names_b):
+        assert {"ftx-maps-apply.path", "ftx-maps-apply.service"} <= names
+    sync = (tmp_path / "b/etc/systemd/system/ftx-map-sync.service").read_text()
+    assert f"--from http://{node('mule-a')['address']}" in sync
+    ots = (tmp_path / "a/etc/nginx/sites-available/ftx-ots").read_text()
+    for path in ("/setup/", "/join/"):
+        block = ots[ots.index(f"location {path} {{") :]
+        assert "proxy_pass http://127.0.0.1:8090;" in block[: block.index("}")]
+    portal = (tmp_path / "b/var/lib/fml-ftx/www/index.html").read_text()
+    assert 'href="https://ots.ftx.lan/join/"' in portal

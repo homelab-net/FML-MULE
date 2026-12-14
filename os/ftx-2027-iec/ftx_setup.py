@@ -1008,7 +1008,14 @@ class Wizard:
             )
         if s["error"]:
             out += f"<p class=bad>{html.escape(s['error'])}</p>"
-        if s["finished"]:
+        refused = self.staging / "apply-error.txt"
+        if refused.exists():
+            out += (
+                "<p class=bad>Installing the maps was refused: "
+                + html.escape(refused.read_text().strip())
+                + "</p>"
+            )
+        elif s["finished"]:
             out += "<p class=ok>Done. The new maps are being installed.</p>"
         if s["running"]:
             out += (
@@ -1256,7 +1263,7 @@ def read_env(path: Path, key: str) -> str:
 def main(argv: list[str]) -> int:
     """Command-line entry point."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("command", choices=["serve", "apply", "sync"])
+    p.add_argument("command", choices=["serve", "apply", "sync", "manifest"])
     p.add_argument("--conf", type=Path, default=Path("/etc/fml-ftx"))
     p.add_argument("--state", type=Path, default=Path("/var/lib/fml-ftx/setup"))
     p.add_argument("--maps", type=Path, default=Path("/var/lib/fml-ftx/maps"))
@@ -1267,19 +1274,35 @@ def main(argv: list[str]) -> int:
     a = p.parse_args(argv)
     staging = a.state / "staging"
     mb = tools_module(a.tools)
+    if a.command == "manifest":
+        import yaml
+
+        dep = yaml.safe_load((a.conf / "deployment.yml").read_text())
+        publish_manifest(a.maps, list(dep.get("maps") or []))
+        return 0
     if a.command == "apply":
         render = _load("ftx_render", HERE / "ftx_render.py")
-        installed = apply(
-            staging,
-            a.maps,
-            a.conf,
-            mb,
-            render,
-            restart=lambda: subprocess.run(
-                ["/usr/bin/systemctl", "try-restart", "ftx-martin.service"],
-                check=False,
-            ),
-        )
+        try:
+            installed = apply(
+                staging,
+                a.maps,
+                a.conf,
+                mb,
+                render,
+                restart=lambda: subprocess.run(
+                    ["/usr/bin/systemctl", "try-restart", "ftx-martin.service"],
+                    check=False,
+                ),
+            )
+        except Exception as e:
+            # Moved aside, or the path unit would run this again at once.
+            req = staging / "request.json"
+            if req.exists():
+                os.replace(req, staging / "request.failed")
+            (staging / "apply-error.txt").write_text(f"{e}\n")
+            print(f"apply refused: {e}", file=sys.stderr)
+            return 1
+        (staging / "apply-error.txt").unlink(missing_ok=True)
         print("maps now:", ", ".join(installed))
         return 0
     if a.command == "sync":

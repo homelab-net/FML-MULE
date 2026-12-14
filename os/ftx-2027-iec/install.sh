@@ -125,6 +125,34 @@ if [ "$ROLE" = authority ]; then
   chmod 0600 "$CONF/ots-admin.env"
 fi
 
+# --- the setup wizard's user and state -----------------------------------------
+# ftx_setup.py runs as ftx-setup: the wizard on the host, the map sync on access
+# nodes. It writes only its staging directory; ftx-maps-apply (root) installs.
+id ftx-setup >/dev/null 2>&1 || useradd --system --no-create-home \
+  --shell /usr/sbin/nologin ftx-setup
+install -d -m 0750 -o ftx-setup -g ftx-setup "$STATE/setup" "$STATE/setup/staging"
+if [ "$ROLE" = authority ]; then
+  # The wizard signs in to OpenTAKServer as the administrator to add users.
+  chgrp ftx-setup "$CONF/ots-admin.env"
+  chmod 0640 "$CONF/ots-admin.env"
+fi
+# The node keeps its own copies, which the wizard's map installs rewrite. After
+# the first install the wizard owns the map list, so a reinstall keeps it.
+python3 - "$DEPLOYMENT" "$CONF/deployment.yml" <<'PYEOF'
+import sys, yaml
+new = yaml.safe_load(open(sys.argv[1]))
+try:
+    old = yaml.safe_load(open(sys.argv[2])) or {}
+except FileNotFoundError:
+    old = {}
+if old.get("maps"):
+    new["maps"] = old["maps"]
+with open(sys.argv[2], "w") as f:
+    yaml.safe_dump(new, f, sort_keys=False)
+PYEOF
+install -m 0644 "$NODE" "$CONF/node.yml"
+chmod 0644 "$CONF/deployment.yml"
+
 # --- maps and Martin ---------------------------------------------------------
 say "Martin $MARTIN_VERSION and maps"
 install -d "$PREFIX/bin" "$STATE/maps" "$STATE/www"
@@ -271,7 +299,7 @@ git -C "$REPO" rev-parse HEAD >"$PREFIX/repo/COMMIT" 2>/dev/null || echo unknown
 # --- render and apply ---------------------------------------------------------
 say "render configuration"
 render=$(mktemp -d)
-python3 "$HERE/ftx_render.py" render --deployment "$DEPLOYMENT" --node "$NODE" \
+python3 "$HERE/ftx_render.py" render --deployment "$CONF/deployment.yml" --node "$CONF/node.yml" \
   --secrets "$CONF/secrets.env" --out "$render" --maps-dir "$STATE/maps" >/dev/null
 # File by file, with explicit modes. Never copy the render root itself: it is a
 # mktemp directory (mode 0700), and copying it onto / with its metadata made /
@@ -282,6 +310,8 @@ python3 "$HERE/ftx_render.py" render --deployment "$DEPLOYMENT" --node "$NODE" \
   install -D -m "$mode" "$render/$f" "/${f#./}"
 done
 rm -rf "$render"
+# maps/manifest.json: what access nodes copy from the host.
+python3 "$HERE/ftx_setup.py" manifest --tools "$REPO/tools"
 # Earlier builds of this track installed OpenTAKServer's plain-TCP CoT handler
 # (port 8088, no authentication). Remove it from a node installed by one.
 if [ -f /etc/systemd/system/eud_handler.service ] &&
@@ -318,8 +348,12 @@ fi
 systemctl disable --now hostapd.service 2>/dev/null || true
 systemctl enable systemd-networkd
 systemctl daemon-reload
-units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.timer"
-[ "$ROLE" = authority ] && units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap"
+units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-maps-apply.path"
+if [ "$ROLE" = authority ]; then
+  units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup"
+else
+  units="$units ftx-map-sync.timer"
+fi
 [ -n "$LORA" ] && units="$units ftx-lora-gw"
 # Word splitting is intended: systemctl takes a unit list.
 # shellcheck disable=SC2086

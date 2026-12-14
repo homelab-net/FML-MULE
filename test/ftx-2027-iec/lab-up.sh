@@ -5,9 +5,9 @@
 #        defaults: 10.77.0.1/16 ftx.lan (the example deployment)
 #
 # For a machine where `install.sh --lab` was run: a cloud container or a laptop.
-# It creates a dummy br0 holding the node address, names the services in
+# It creates a bridge br0 holding the node address, names the services in
 # /etc/hosts, and starts PostgreSQL, RabbitMQ, the four OpenTAKServer processes,
-# Martin and nginx with the same commands the rendered units carry. The
+# Martin, the setup wizard and nginx with the same commands the rendered units carry. The
 # plain-TCP eud_handler is not started: the node does not install it. A field node
 # uses the units instead; nothing here is used there.
 
@@ -58,6 +58,15 @@ ots eud_handler_ssl eud_handler --ssl
 pgrep -f "/opt/fml-ftx/bin/martin" >/dev/null ||
   (runuser -u nobody -- /opt/fml-ftx/bin/martin --config /etc/fml-ftx/martin.yaml \
     >>"$LOG/martin.log" 2>&1 &)
+
+# The setup wizard, as its unit runs it. No systemd here, so the root map
+# install its path unit would start is run by hand (ftx_setup.py apply).
+if [ -f /etc/systemd/system/ftx-setup.service ] &&
+  ! pgrep -f "ftx_setup.py serve" >/dev/null; then
+  (runuser -u ftx-setup -- /usr/bin/python3 \
+    /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_setup.py serve \
+    --tools /opt/fml-ftx/repo/tools >>"$LOG/setup.log" 2>&1 &)
+fi
 
 nginx -t -q
 if pgrep -x nginx >/dev/null; then nginx -s reload; else nginx; fi

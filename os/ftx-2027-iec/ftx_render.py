@@ -340,6 +340,8 @@ def plan(
         "etc/systemd/system/ftx-status.service": "units/ftx-status.service",
         "etc/systemd/system/ftx-status.timer": "units/ftx-status.timer",
         "var/lib/fml-ftx/www/index.html": "portal-index.html",
+        "etc/systemd/system/ftx-maps-apply.path": "units/ftx-maps-apply.path",
+        "etc/systemd/system/ftx-maps-apply.service": "units/ftx-maps-apply.service",
     }
     if n.role == "authority":
         files |= {
@@ -352,6 +354,13 @@ def plan(
             "etc/systemd/system/ftx-ots-bootstrap.service": (
                 "units/ftx-ots-bootstrap.service"
             ),
+            "etc/systemd/system/ftx-setup.service": "units/ftx-setup.service",
+        }
+    else:
+        # Access nodes copy the host's maps (ftx_setup.py sync).
+        files |= {
+            "etc/systemd/system/ftx-map-sync.service": "units/ftx-map-sync.service",
+            "etc/systemd/system/ftx-map-sync.timer": "units/ftx-map-sync.timer",
         }
     if n.lora_device:
         files["etc/systemd/system/ftx-lora-gw.service"] = "units/ftx-lora-gw.service"

@@ -1,0 +1,10 @@
+# FTX 2027 experimental node ${node_name}: install maps when the wizard or the
+# map sync leaves a request. Rendered by ftx_render.py.
+[Unit]
+Description=Watch for FTX map install requests
+
+[Path]
+PathExists=/var/lib/fml-ftx/setup/staging/request.json
+
+[Install]
+WantedBy=multi-user.target

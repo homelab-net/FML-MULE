@@ -11,21 +11,24 @@ source-confirmed. No Raspberry Pi, HaLow unit, radio or phone has run it yet.
 | Renderer, map tool, status page unit tests (`test/unit/test_ftx_render.py`, `test_ftx_mbtiles.py`, `test_ftx_status.py`) | Repository `.venv` | Pass (renderer 28; five files with the HaLow HAT tests, 112 passed and 6 skipped where the radio libraries are absent) |
 | LoRa gateway unit tests with the radio libraries installed (`test/unit/test_fml_lora_gw.py`) | Separate venv with `tools/requirements-lora.txt` | 66 passed |
 | `install.sh --lab` on Ubuntu 24.04 x86_64 | Cloud machine | Exit 0; idempotent across seven runs |
-| End to end smoke, `test/ftx-2027-iec/lab_smoke.py` | Same machine, node isolated on its own bridge | 24 of 24 on 2026-12-14; record in `lab-smoke-2026-12-14.json` |
+| End to end smoke, `test/ftx-2027-iec/lab_smoke.py` | Same machine, node isolated on its own bridge | 26 of 26 on 2026-12-14, with the setup wizard installed; record in `lab-smoke-2026-12-14.json` |
 | Gateway end to end against OpenTAKServer with two simulated `meshtasticd` 2.7.26 radios | Separate verification agent | Phone-style PLI to TAK: pass. TAK chat and PLI to LoRa: pass. Radio position report to TAK marker: pass |
 | Adversarial checks: unauthenticated CoT port, port access matrix, tile edge cases, path traversal | Separate verification agent | Found two defects (below, fixed); the rest sound |
 | HaLow HAT bundle, `os/ftx-2027-iec/halow-hat/build-bundle.sh` (2026-12-13) | x86_64 cross build | Builds: Morse 6.12.21 kernel (21 min on 4 cores), `morse.ko` and `dot11ah.ko` with version magic `6.12.21-v8-halow+` and the `morse,mm610x-spi` device-tree alias, firmware, overlay; 37 MB bundle. `morse_cli`, `wpa_supplicant_s1g` and `hostapd_s1g` compile with the installer's options (x86 check; the Pi builds them natively). Nothing run on a Pi |
 | LoRa fallback between the nodes (`INITIAL-CAPABILITY.md` section 5), software digital twin (2026-12-13) | Cloud machine: lab OpenTAKServer, two simulated `meshtasticd` 2.7.26 radios bridged by `socat`, node A's gateway in server mode with its installed certificate, node B's gateway in multicast mode on a separate bridge, a fake phone in its own network namespace, and a TCP listener standing in for the authority | `SIMULATED`, all pass. Standby: phone SA and chat and LoRa traffic dropped (`standby_dropped` 3), nothing reached the server. Authority removed: active 21 s later. Phone SA and GeoChat on the multicast groups reached a TAK server client over LoRa. A server position and All Chat reached the phone on 239.2.3.1 and 224.10.10.1, chat text intact. Authority back: standby 60 s later, and a phone chat sent then did not reach the server. A second cycle repeated it |
+| Setup wizard (`os/ftx-2027-iec/ftx_setup.py`), unit tests (2026-12-14) | Repository `.venv` | 40 passed: MGRS against the independent `mgrs` package at 11 points, the 50 mile square, sign-in lockout, sessions and form tokens, the open join page and its throttle, map pulls with removal of the oldest maps only when the card would fill, the root install step, and a client node's resumable, checksum-checked map copy |
+| Setup wizard through nginx on the lab node (2026-12-14) | Cloud machine, after `install.sh --lab` | `SIMULATED`: the administrator's password signs in and a wrong one is refused (401); an MGRS centre plans 608,529 satellite tiles (zoom 10 to 18) and 38,660 topographic (10 to 16); with no internet the pull refuses to start; a user made from the wizard and one from the join page both reach OpenTAKServer. No real map pull: the USGS servers are not reachable from this machine |
 | Full `tools/lint.sh` | Same machine | Every step passes after the gitleaks allowlist change approved on 2026-12-13 (section 3) |
 
-The 24 smoke checks: default admin password replaced and refused; admin login;
+The 26 smoke checks: default admin password replaced and refused; admin login;
 users created; wrong-password enrollment refused (401); two enrollments
 succeed; CoT without a client certificate refused; plain port 8088 closed; the
 installed gateway certificate accepted; position relayed between two enrolled
 clients; All Chat relayed with the sender's name; the duplicate-callsign defect
 reproduces; tiles byte-identical to the store for both maps; offline map files
 download; map source XML points at the node and is offered as a download
-(added 2026-12-14, after the first run showed it opening as text); portal served.
+(added 2026-12-14, after the first run showed it opening as text); portal served;
+a newcomer makes an account on the open join page and enrolls with it.
 
 Memory with every service running (x86, an upper bound for arm64): about
 1.3 GB resident.
@@ -210,9 +213,12 @@ upgraded to `HARDWARE-VERIFIED`.
 | B-13 | Heltec HT-HC01P HATs on the MULE Pis (`os/ftx-2027-iec/halow-hat/`): owner test O-15; if it passes, start the mesh and bridge at boot and record the setup in the deployment guide. Confirm FCC coverage of the HC01P V2 card | P1, decide by about 2026-12-27 | 1 session after O-15 passes |
 | B-14 | LoRa fallback between the nodes (`INITIAL-CAPABILITY.md` section 5): built and `SIMULATED` on 2026-12-13. Left: owner tests O-16 to O-19 and fixes from what they find | P1 if wanted for January | 1 session after the owner tests |
 | B-15 | Only if O-18 shows ATAK sends TAK protocol version 1 on the mesh groups: decode and encode it in the gateway | P2 | 1 session |
+| B-16 | Setup wizard, remaining steps in order: one first page on every node to choose TAK host or client and set the administrator password, Wi-Fi name and passphrase and Meshtastic key there (replacing the deployment and node files and the copied secrets file); internet over a phone's USB tethering or any WAN; Meshtastic radios configured when plugged in, and the channel as a QR code for phone apps; HaLow nodes discovered and approved; a button to block a user | P0 for a dummy-proof setup | 4 to 6 sessions |
+| B-17 | Owner test of the wizard's map pull on a node with internet: real tile sizes, how long a 50 mile square takes, and the space it fills | P0 | At the Pi |
 
 Estimated remaining engineering effort before the exercise: about 6 to 9
-working sessions, plus about 1 for fixes from the LoRa fallback owner tests (B-14), most of it hardware
+working sessions, plus about 1 for fixes from the LoRa fallback owner tests
+(B-14) and 4 to 6 for the rest of the setup wizard (B-16), most of it hardware
 testing and the fixes it produces. The exercise is about six weeks away, so the
 owner tests in B-1 should start as soon as the HaLowLink 2 units arrive.
 

@@ -246,6 +246,17 @@ participant is out of Wi-Fi range.
    or accept "stay connected" when Android warns the Wi-Fi has no internet; on
    iOS, allow ATAK or iTAK "Local Network" access when asked.
 
+**Making accounts without the administrator (*lab-tested*).** Anyone on the
+Wi-Fi can open `https://ots.<domain>/join/`, choose a user name and password,
+and then enroll with them as in step 3. The Wi-Fi passphrase is therefore the
+only gate: anyone who has it can make a TAK identity.
+
+**The setup wizard (*lab-tested; in progress*).** `https://ots.<domain>/setup/`,
+signed in with the administrator's password, picks the area of operations (map
+click, latitude and longitude, or MGRS), pulls its maps when the node has
+internet, and makes accounts for others. Access nodes copy the host's maps by
+themselves. What it does not do yet is in backlog item B-16.
+
 Revoking a participant: disable or delete the user in the web page. A device
 whose certificate was already issued keeps it until the CA is rotated (backlog).
 

@@ -7,4 +7,5 @@ unfilled.
 
 `units/` holds the systemd units: the four OpenTAKServer processes in the shape
 OpenTAKServer's own installer writes them, Martin, the access point, the status
-page timer, the administrator-password bootstrap and the LoRa gateway.
+page timer, the administrator-password bootstrap, the LoRa gateway, the setup
+wizard, the root map install it requests, and access nodes' map copy timer.

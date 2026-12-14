@@ -1,0 +1,24 @@
+# FTX 2027 experimental authority node ${node_name}: the setup wizard and the
+# open join page (os/ftx-2027-iec/ftx_setup.py), behind nginx at
+# https://ots.${domain}/setup/ and /join/. Rendered by ftx_render.py.
+# It runs unprivileged: it downloads maps into its own staging directory and
+# asks ftx-maps-apply.path to install them as root.
+[Unit]
+Description=FTX setup wizard (experimental)
+After=network-online.target opentakserver.service
+Wants=network-online.target
+
+[Service]
+User=ftx-setup
+Group=ftx-setup
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_setup.py serve --tools /opt/fml-ftx/repo/tools
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/fml-ftx/setup
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

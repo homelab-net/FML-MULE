@@ -41,6 +41,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
@@ -287,6 +288,30 @@ def main(argv: list[str]) -> int:
         res.add(f"enroll {role} over 8446", status == 200, f"HTTP {status}")
         if status == 200:
             creds[role] = (cert, key)
+
+    # The open join page (ftx_setup.py): a newcomer makes their own account,
+    # then enrolls with it exactly as an administrator-made account does.
+    joiner, join_pw = f"join{run}", secrets.token_urlsafe(12)
+    form = urllib.parse.urlencode(
+        {"username": joiner, "password": join_pw, "password2": join_pw}
+    ).encode()
+    try:
+        direct = urllib.request.build_opener(  # no proxy: the lab node is local
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=server_context()),
+        )
+        with direct.open(
+            urllib.request.Request(f"https://{a.host}/join/", data=form),
+            timeout=20,
+        ) as r:
+            joined = r.status == 200 and b"You have an account" in r.read()
+    except (urllib.error.URLError, OSError) as e:
+        joined = False
+        res.add("open join page makes an account", False, str(e))
+    if joined:
+        res.add("open join page makes an account", True)
+        _, _, status = enroll(a.host, joiner, join_pw, tmp)
+        res.add("a joined account enrolls over 8446", status == 200, f"HTTP {status}")
 
     try:
         cot_connect(a.host, None, None).recv(1)

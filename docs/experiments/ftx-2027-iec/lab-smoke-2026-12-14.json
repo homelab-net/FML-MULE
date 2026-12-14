@@ -1,5 +1,5 @@
 {
-  "when": "2026-12-14T03:32:11Z",
+  "when": "2026-12-14T17:18:05Z",
   "tier": "SIMULATED",
   "results": [
     {
@@ -43,6 +43,16 @@
       "detail": "HTTP 200"
     },
     {
+      "check": "open join page makes an account",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "a joined account enrolls over 8446",
+      "ok": true,
+      "detail": "HTTP 200"
+    },
+    {
       "check": "CoT stream refuses a client with no certificate",
       "ok": true,
       "detail": "SSLError"
@@ -70,7 +80,7 @@
     {
       "check": "the message keeps its sender",
       "ok": true,
-      "detail": "ALPHA-c83c2b"
+      "detail": "ALPHA-d5ae6b"
     },
     {
       "check": "known OTS 1.8.4 defect: reused callsign on a new device is dropped",

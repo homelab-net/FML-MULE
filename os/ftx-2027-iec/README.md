@@ -17,7 +17,7 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_status.py` | Writes the status page participants and the administrator read. |
 | `ots_config.py` | Sets the few OpenTAKServer options an offline node needs. |
 | `ots_bootstrap.py` | Replaces OpenTAKServer's published default administrator password, once. |
-| `ftx_setup.py` | The setup wizard: sign-in with the TAK administrator's password, the area of operations and its map pull, adding users, the open join page, and copying maps between nodes. **In progress:** tested in software only and not yet installed by `install.sh`. |
+| `ftx_setup.py` | The setup wizard: sign-in with the TAK administrator's password, the area of operations and its map pull, adding users, the open join page, and copying maps between nodes. Installed by `install.sh`: the wizard on the host, the map copy on access nodes, and the root map install (`ftx-maps-apply`) on both. **In progress** (backlog B-16). |
 | `templates/` | The configuration files the renderer fills: network, access point, DNS and DHCP, nginx, Martin, and the systemd units in `templates/units/`. |
 | `examples/` | An example deployment and two example nodes in `examples/nodes/`, with fake values only. |
 | `halow-hat/` | Optional: Wi-Fi HaLow on the node itself with a Heltec HT-HC01P HAT, by a Morse-patched kernel bundle and a bench test. Not used by `install.sh`. |
