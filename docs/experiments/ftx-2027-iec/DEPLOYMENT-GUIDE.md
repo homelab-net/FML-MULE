@@ -73,8 +73,51 @@ deployment file.
 ## 4. Install each node (with internet, before the exercise)
 
 Start from a fresh Raspberry Pi OS Lite (64-bit, trixie) or Debian 13 image with
-SSH enabled. On each node, as root, from a checkout of the `ftx-2027-iec`
-branch:
+SSH enabled.
+
+### The standard install and the one setup page (*partly lab-tested; in progress*)
+
+Every node gets the same install, with no file to write. On each node, as root,
+from a checkout of the `ftx-2027-iec` branch, with internet:
+
+```sh
+sudo os/ftx-2027-iec/install.sh --standard
+```
+
+It installs the software for either role and puts the node in setup mode. The
+last lines it prints are the node's setup Wi-Fi, `FTX-SETUP-` and four letters,
+with its passphrase (also kept in `/etc/fml-ftx/setup-wifi.txt`, mode 0600).
+Join that Wi-Fi from a phone or laptop and open `https://ots.ftx.lan/setup/`.
+The page offers two buttons:
+
+1. **Make this the TAK host**, on the first node: type the exercise name, the
+   Wi-Fi name participants will see, and the administrator password twice.
+   The Wi-Fi passphrase is made for you and shown on the next page; a
+   Meshtastic channel key is made too, for radio setup (not built yet, B-16).
+   The node configures itself with no internet
+   and restarts. The administrator password is also the TAK administrator's
+   (step 8).
+2. **Join a TAK host**, on every other node, after cabling it to its HaLow unit
+   (step 5): the page shows a four-digit code. On the host's setup page
+   (`https://ots.<domain>/setup/`, signed in), approve the node showing that
+   code. The new node then fetches the deployment and its secrets from the
+   host, configures itself and restarts on the same Wi-Fi.
+
+What is tested: the host's configure step ran offline on the lab node and the
+administrator password changed to the chosen one; the host and client pages
+and a two-node join run end to end in unit tests. Not tested: the setup Wi-Fi,
+`--standard` from a fresh image, the restart, and a client reaching the host
+over real HaLow units (backlog B-16).
+
+A client in setup mode reaches the host at 10.77.0.1 over its Ethernet port
+without checking the host's certificate, because it has none to check against
+yet. The four-digit code approved on the host is what stops a stranger's node
+joining; anyone who could put a fake host on that cable during setup could
+hand a client a wrong configuration. Set nodes up on a cable you control.
+
+### Alternative: install from files
+
+The earlier path, kept for a laptop-prepared deployment. On each node, as root:
 
 ```sh
 # Authority first. It generates the Wi-Fi passphrase in /etc/fml-ftx/secrets.env.
@@ -101,8 +144,11 @@ What runs at boot (*untested under systemd boot*): `systemd-networkd` (bridge
 
 **The OpenTAKServer administrator password.** The first start creates
 `administrator` / `password`; `ftx-ots-bootstrap` replaces it within seconds of
-the first boot with the random one in `/etc/fml-ftx/ots-admin.env`
-(authority only, mode 0600). Do not join phones to the network until
+the first boot with the one in `/etc/fml-ftx/ots-admin.env` (authority only):
+random on the file path, the one typed on the setup page on the standard path.
+OpenTAKServer's password-change email is turned off, because with no mail
+server every change otherwise failed after saving the new password (found in
+the lab on 2026-12-14, fixed). Do not join phones to the network until
 `systemctl status ftx-ots-bootstrap` shows it finished.
 
 ## 5. Connect the HaLow link (*untested*)

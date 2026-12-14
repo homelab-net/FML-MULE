@@ -2,8 +2,17 @@
 # Install one FTX 2027 experimental node on a standard Linux distribution.
 #
 # Usage:
+#   sudo os/ftx-2027-iec/install.sh --standard [--lab]
+#   sudo os/ftx-2027-iec/install.sh --configure [--lab]
 #   sudo os/ftx-2027-iec/install.sh --deployment FILE --node FILE
 #        [--secrets FILE] [--maps DIR] [--lab]
+#
+#   --standard    the same install on every node, with no file to write: all
+#                 the software for either role, then setup mode, in which the
+#                 node broadcasts a setup Wi-Fi printed at the end and the setup
+#                 wizard picks TAK host or client (backlog B-16, in progress).
+#   --configure   apply the files the setup wizard wrote in /etc/fml-ftx. Needs
+#                 no internet: it downloads nothing, so --standard comes first.
 #
 #   --deployment  the deployment file every node shares (examples/deployment.yml)
 #   --node        this node's file (examples/nodes/mule-a.yml)
@@ -50,9 +59,11 @@ die() {
 }
 say() { printf '\n== %s ==\n' "$*"; }
 
-DEPLOYMENT='' NODE='' SECRETS='' MAPS='' LAB=0
+DEPLOYMENT='' NODE='' SECRETS='' MAPS='' LAB=0 STANDARD=0 OFFLINE=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --standard) STANDARD=1 && shift ;;
+    --configure) OFFLINE=1 && shift ;;
     --deployment) DEPLOYMENT=$2 && shift 2 ;;
     --node) NODE=$2 && shift 2 ;;
     --secrets) SECRETS=$2 && shift 2 ;;
@@ -61,10 +72,20 @@ while [ $# -gt 0 ]; do
     *) die "unknown argument $1 (see the usage comment at the top)" ;;
   esac
 done
+[ "$(id -u)" -eq 0 ] || die "run as root"
+if [ "$STANDARD" -eq 1 ]; then
+  # Setup mode: a placeholder deployment the wizard replaces. Its node is a
+  # host on its own, with the uplink port left out of the bridge so that two
+  # nodes in setup mode never meet each other's DHCP.
+  install -d -m 0755 "$CONF"
+  python3 "$HERE/ftx_setup.py" setup-mode --conf "$CONF"
+fi
+if [ "$STANDARD" -eq 1 ] || [ "$OFFLINE" -eq 1 ]; then
+  DEPLOYMENT=$CONF/deployment.yml NODE=$CONF/node.yml
+fi
 if [ -z "$DEPLOYMENT" ] || [ -z "$NODE" ]; then
   die "--deployment and --node are required"
 fi
-[ "$(id -u)" -eq 0 ] || die "run as root"
 DEPLOYMENT=$(realpath "$DEPLOYMENT")
 NODE=$(realpath "$NODE")
 
@@ -83,14 +104,21 @@ case "$ARCH" in
   x86_64) MARTIN_SHA256=$MARTIN_SHA256_X86_64 ;;
 esac
 
-apt-get update -q
-DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3 python3-yaml \
-  python3-venv curl ca-certificates openssl unzip nginx
+if [ "$OFFLINE" -eq 0 ]; then
+  apt-get update -q
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3 python3-yaml \
+    python3-venv curl ca-certificates openssl unzip nginx
+fi
 
 # The renderer refuses before anything is installed if the inputs are wrong.
 python3 "$HERE/ftx_render.py" check --deployment "$DEPLOYMENT" --node "$NODE"
 ROLE=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["role"])' "$NODE")
 LORA=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1])).get("lora_device") or "")' "$NODE")
+# --standard installs the software of both roles on every node; the role the
+# wizard picks later decides which of it runs.
+SOFT_ROLE=$ROLE
+[ "$STANDARD" -eq 1 ] && SOFT_ROLE=authority
+[ "$OFFLINE" -eq 1 ] && [ ! -x "$PREFIX/bin/martin" ] && die "--configure needs --standard first"
 
 # --- secrets -----------------------------------------------------------------
 # Generated on the node, mode 0600, never in the repository. secrets.env holds
@@ -99,7 +127,7 @@ LORA=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1])).get(
 # (ots.env) never leave the authority.
 say "secrets"
 install -d -m 0755 "$CONF"
-if [ -n "$SECRETS" ]; then
+if [ -n "$SECRETS" ] && [ "$(realpath "$SECRETS")" != "$CONF/secrets.env" ]; then
   install -m 0600 "$SECRETS" "$CONF/secrets.env"
 elif [ ! -f "$CONF/secrets.env" ]; then
   [ "$ROLE" = authority ] || die "an access node needs --secrets from the authority"
@@ -110,9 +138,17 @@ elif [ ! -f "$CONF/secrets.env" ]; then
 fi
 chmod 0600 "$CONF/secrets.env"
 if [ "$ROLE" = authority ]; then
+  # A password in secrets.env is a new one: the setup wizard's host page put it
+  # there, or an install from before 2026-12-13 kept it there. It replaces the
+  # stored one, which ots_bootstrap.py then changes from (--previous).
+  if grep -q '^OTS_ADMIN_PASSWORD=' "$CONF/secrets.env" &&
+    [ -f "$CONF/ots-admin.env" ] &&
+    ! grep -qxF "$(grep '^OTS_ADMIN_PASSWORD=' "$CONF/secrets.env")" "$CONF/ots-admin.env"; then
+    install -m 0600 "$CONF/ots-admin.env" "$CONF/ots-admin.previous"
+    rm -f "$CONF/ots-admin.env"
+  fi
   if [ ! -f "$CONF/ots-admin.env" ]; then
     umask 077
-    # An install from before 2026-12-13 kept this line in secrets.env; move it.
     if grep -q '^OTS_ADMIN_PASSWORD=' "$CONF/secrets.env"; then
       grep '^OTS_ADMIN_PASSWORD=' "$CONF/secrets.env" >"$CONF/ots-admin.env"
     else
@@ -135,10 +171,14 @@ if [ "$ROLE" = authority ]; then
   # The wizard signs in to OpenTAKServer as the administrator to add users.
   chgrp ftx-setup "$CONF/ots-admin.env"
   chmod 0640 "$CONF/ots-admin.env"
+  # What an approved client node receives: the shared Wi-Fi passphrase and
+  # radio channel key, never the administrator password (ftx_setup.py).
+  install -m 0640 -g ftx-setup /dev/null "$CONF/join-secrets.env"
+  grep -E '^(WIFI_PSK|MESHTASTIC_PSK)=' "$CONF/secrets.env" >"$CONF/join-secrets.env" || true
 fi
 # The node keeps its own copies, which the wizard's map installs rewrite. After
 # the first install the wizard owns the map list, so a reinstall keeps it.
-python3 - "$DEPLOYMENT" "$CONF/deployment.yml" <<'PYEOF'
+[ "$DEPLOYMENT" = "$CONF/deployment.yml" ] || python3 - "$DEPLOYMENT" "$CONF/deployment.yml" <<'PYEOF'
 import sys, yaml
 new = yaml.safe_load(open(sys.argv[1]))
 try:
@@ -150,7 +190,7 @@ if old.get("maps"):
 with open(sys.argv[2], "w") as f:
     yaml.safe_dump(new, f, sort_keys=False)
 PYEOF
-install -m 0644 "$NODE" "$CONF/node.yml"
+[ "$NODE" = "$CONF/node.yml" ] || install -m 0644 "$NODE" "$CONF/node.yml"
 chmod 0644 "$CONF/deployment.yml"
 
 # --- maps and Martin ---------------------------------------------------------
@@ -158,11 +198,13 @@ say "Martin $MARTIN_VERSION and maps"
 install -d "$PREFIX/bin" "$STATE/maps" "$STATE/www"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-curl -fsSL -o "$tmp/martin.tgz" \
-  "https://github.com/maplibre/martin/releases/download/martin-v$MARTIN_VERSION/martin-$ARCH-unknown-linux-gnu.tar.gz"
-echo "$MARTIN_SHA256  $tmp/martin.tgz" | sha256sum -c -
-tar -xzf "$tmp/martin.tgz" -C "$tmp" martin
-install -m 0755 "$tmp/martin" "$PREFIX/bin/martin"
+if ! "$PREFIX/bin/martin" --version 2>/dev/null | grep -q "$MARTIN_VERSION"; then
+  curl -fsSL -o "$tmp/martin.tgz" \
+    "https://github.com/maplibre/martin/releases/download/martin-v$MARTIN_VERSION/martin-$ARCH-unknown-linux-gnu.tar.gz"
+  echo "$MARTIN_SHA256  $tmp/martin.tgz" | sha256sum -c -
+  tar -xzf "$tmp/martin.tgz" -C "$tmp" martin
+  install -m 0755 "$tmp/martin" "$PREFIX/bin/martin"
+fi
 if [ -n "$MAPS" ]; then
   for f in "$MAPS"/*.mbtiles; do
     [ -e "$f" ] || continue
@@ -172,17 +214,22 @@ if [ -n "$MAPS" ]; then
 fi
 
 # --- OpenTAKServer (authority only) -----------------------------------------
-if [ "$ROLE" = authority ]; then
+if [ "$SOFT_ROLE" = authority ]; then
   say "OpenTAKServer $OTS_VERSION"
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql postgis \
-    rabbitmq-server python3-dev gcc libnginx-mod-stream
+  if [ "$OFFLINE" -eq 0 ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql postgis \
+      rabbitmq-server python3-dev gcc libnginx-mod-stream
+    PG=$(pg_config --version | grep -oE '[0-9]+' | head -1)
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q "postgresql-$PG-postgis-3"
+  fi
   PG=$(pg_config --version | grep -oE '[0-9]+' | head -1)
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q "postgresql-$PG-postgis-3"
   id ots >/dev/null 2>&1 || useradd --system --home-dir "$OTS_HOME" --create-home \
     --shell /usr/sbin/nologin ots
-  python3 -m venv "$PREFIX/ots-venv"
-  "$PREFIX/ots-venv/bin/pip" install -q --upgrade pip
-  "$PREFIX/ots-venv/bin/pip" install -q "opentakserver==$OTS_VERSION"
+  if [ "$OFFLINE" -eq 0 ]; then
+    python3 -m venv "$PREFIX/ots-venv"
+    "$PREFIX/ots-venv/bin/pip" install -q --upgrade pip
+    "$PREFIX/ots-venv/bin/pip" install -q "opentakserver==$OTS_VERSION"
+  fi
 
   if [ ! -f "$CONF/ots.env" ]; then
     umask 077
@@ -242,11 +289,14 @@ if [ "$ROLE" = authority ]; then
   ots_flask ots create-ca
 
   say "OpenTAKServer UI $OTS_UI_VERSION"
-  curl -fsSL -o "$tmp/ui.zip" \
-    "https://github.com/brian7704/OpenTAKServer-UI/releases/download/v$OTS_UI_VERSION/OpenTAKServer-UI-v$OTS_UI_VERSION.zip"
-  echo "$OTS_UI_SHA256  $tmp/ui.zip" | sha256sum -c -
-  rm -rf /var/www/html/opentakserver
-  unzip -q "$tmp/ui.zip" -d /var/www/html/
+  if [ "$(cat /var/www/html/opentakserver/.fml-ui-version 2>/dev/null)" != "$OTS_UI_VERSION" ]; then
+    curl -fsSL -o "$tmp/ui.zip" \
+      "https://github.com/brian7704/OpenTAKServer-UI/releases/download/v$OTS_UI_VERSION/OpenTAKServer-UI-v$OTS_UI_VERSION.zip"
+    echo "$OTS_UI_SHA256  $tmp/ui.zip" | sha256sum -c -
+    rm -rf /var/www/html/opentakserver
+    unzip -q "$tmp/ui.zip" -d /var/www/html/
+    printf '%s\n' "$OTS_UI_VERSION" >/var/www/html/opentakserver/.fml-ui-version
+  fi
 
   if [ -n "$LORA" ]; then
     # The gateway is an OpenTAKServer client with its own certificate.
@@ -266,14 +316,16 @@ if [ "$ROLE" = authority ]; then
 fi
 
 # --- LoRa gateway ------------------------------------------------------------
-if [ -n "$LORA" ]; then
+if [ -n "$LORA" ] || [ "$STANDARD" -eq 1 ]; then
   say "LoRa gateway"
   id ftx-gw >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin \
     --groups dialout ftx-gw
-  python3 -m venv "$PREFIX/gw-venv"
-  # The same version-pinned lock the LoRa bench installs (tools/install-deps.sh).
-  "$PREFIX/gw-venv/bin/pip" install -q -r "$REPO/tools/requirements-lora.txt"
-  "$PREFIX/gw-venv/bin/pip" install -q "pytak==$PYTAK_VERSION"
+  if [ "$OFFLINE" -eq 0 ]; then
+    python3 -m venv "$PREFIX/gw-venv"
+    # The same version-pinned lock the LoRa bench installs (tools/install-deps.sh).
+    "$PREFIX/gw-venv/bin/pip" install -q -r "$REPO/tools/requirements-lora.txt"
+    "$PREFIX/gw-venv/bin/pip" install -q "pytak==$PYTAK_VERSION"
+  fi
   install -d -m 0750 -o root -g ftx-gw "$CONF/gw"
   if [ "$ROLE" = authority ]; then
     certdir="$OTS_HOME/ca/certs/$gwname"
@@ -336,7 +388,8 @@ if [ "$LAB" -eq 1 ]; then
 fi
 
 say "network and services"
-DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony
+[ "$OFFLINE" -eq 1 ] ||
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony
 # Keep NetworkManager (Raspberry Pi OS default) off the interfaces networkd owns.
 if [ -d /etc/NetworkManager/conf.d ]; then
   cat >/etc/NetworkManager/conf.d/ftx-unmanaged.conf <<EOF
@@ -355,7 +408,25 @@ else
   units="$units ftx-map-sync.timer"
 fi
 [ -n "$LORA" ] && units="$units ftx-lora-gw"
+if [ "$ROLE" != authority ]; then
+  # A node that ran as host before (setup mode, or a changed role) stops the
+  # TAK server and the wizard: only the host runs them.
+  for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup; do
+    systemctl disable "$u" 2>/dev/null || true
+  done
+fi
 # Word splitting is intended: systemctl takes a unit list.
 # shellcheck disable=SC2086
 systemctl enable $units
+if [ "$OFFLINE" -eq 1 ]; then
+  # The setup wizard started this: restart into the chosen role.
+  say "configured as $ROLE; restarting"
+  systemctl reboot
+  exit 0
+fi
+if [ "$STANDARD" -eq 1 ]; then
+  say "installed in setup mode"
+  printf 'After a reboot, join the Wi-Fi below and open https://ots.ftx.lan/setup/\n'
+  sed -n 's/^SETUP_/  /p' "$CONF/setup-wifi.txt"
+fi
 say "installed; reboot to bring the access point up"

@@ -916,6 +916,81 @@ def host_config(
     return deployment, node_for(1), secrets_env
 
 
+#: The marker that says this node has not been set up yet.
+SETUP_MARKER = "setup-mode"
+#: Setup mode's own network, apart from DEFAULT_PREFIX.
+SETUP_LAN = "10.78.0.0/16"
+SETUP_ADDRESS = "10.78.0.1"
+#: The port cabled to the HaLow unit, as node_for() names it.
+UPLINK_PORT = "eth0"
+#: On the host: the shared secrets a joining client receives, readable by the
+#: wizard (install.sh writes it; secrets.env itself stays root-only).
+JOIN_SECRETS = "join-secrets.env"
+
+
+def uplink_for_join(rand: Callable[[int], bytes] = os.urandom) -> list[list[str]]:
+    """Return the commands that put a client in setup mode on the host's network.
+
+    A temporary address in the deployment's subnet, outside the node indexes,
+    on the uplink port only; the node's own setup Wi-Fi stays as it is.
+    """
+    import ipaddress
+
+    host = 2 + rand(1)[0] % 250
+    addr = ipaddress.IPv4Network(DEFAULT_PREFIX).network_address + (255 << 8) + host
+    net = ipaddress.IPv4Network(DEFAULT_PREFIX).prefixlen
+    return [
+        ["/usr/sbin/ip", "link", "set", UPLINK_PORT, "up"],
+        ["/usr/sbin/ip", "addr", "replace", f"{addr}/{net}", "dev", UPLINK_PORT],
+    ]
+
+
+def write_conf(
+    conf: Path, deployment: dict[str, Any], node: dict[str, Any], env: dict[str, str]
+) -> None:
+    """Write deployment.yml, node.yml and secrets.env (0600) into conf."""
+    import yaml
+
+    conf.mkdir(parents=True, exist_ok=True)
+    (conf / "deployment.yml").write_text(yaml.safe_dump(deployment, sort_keys=False))
+    (conf / "node.yml").write_text(yaml.safe_dump(node, sort_keys=False))
+    sec = conf / "secrets.env"
+    sec.touch(mode=0o600)
+    sec.chmod(0o600)
+    sec.write_text("".join(f"{k}={v}\n" for k, v in env.items()))
+
+
+def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[str, str]:
+    """Put an unconfigured node into setup mode; return its setup Wi-Fi.
+
+    The node is a host on its own: its uplink port is left out of the bridge
+    (an interface name that matches nothing), so nodes in setup mode never meet
+    each other's DHCP. Its Wi-Fi is the setup Wi-Fi printed by the installer.
+    """
+    if (conf / "deployment.yml").exists() and not (conf / SETUP_MARKER).exists():
+        raise SetupError("this node is already set up; nothing was changed")
+    suffix = rand(2).hex().upper()
+    ssid = f"FTX-SETUP-{suffix}"
+    deployment, node, env = host_config("FTX setup", ssid, rand(16).hex(), rand)
+    # A subnet apart from the deployment's, so a client in setup mode can reach
+    # the host at 10.77.0.1 over its uplink port without its own address in the way.
+    deployment["lan"] = {"prefix": SETUP_LAN, "authority_address": SETUP_ADDRESS}
+    node["address"] = SETUP_ADDRESS
+    node["uplink_interface"] = "setupnone0"
+    write_conf(conf, deployment, node, env)
+    (conf / SETUP_MARKER).write_text("")
+    wifi = conf / "setup-wifi.txt"
+    wifi.touch(mode=0o600)
+    wifi.write_text(f"SETUP_SSID={ssid}\nSETUP_PASSPHRASE={env['WIFI_PSK']}\n")
+    return {"ssid": ssid, "passphrase": env["WIFI_PSK"]}
+
+
+def configure(conf: Path, req: dict[str, Any]) -> None:
+    """As root: write the wizard's chosen configuration and leave setup mode."""
+    write_conf(conf, req["deployment"], req["node"], req["secrets"])
+    (conf / SETUP_MARKER).unlink(missing_ok=True)
+
+
 class NodeRegistry:
     """The host's list of nodes: join requests, approvals and indexes.
 
@@ -1115,6 +1190,29 @@ def local_tile(maps_dir: Path) -> Callable[[int, int, int], bytes | None]:
     return read
 
 
+def host_call(path: str, method: str = "GET", base: str = "https://10.77.0.1") -> Any:  # noqa: ANN401
+    """Call the host's node-join API from a client in setup mode.
+
+    The client has no trust anchor for the host's certificate yet, so it is not
+    verified. What stops a look-alike host is the four-digit code: the client
+    shows the code the host gave it, and the administrator approves only a code
+    listed on the real host's own setup page.
+    """
+    import ssl
+
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx)
+    )
+    req = urllib.request.Request(  # noqa: S310 - the host on the HaLow link
+        base + path, data=b"" if method == "POST" else None, method=method
+    )
+    with opener.open(req, timeout=10) as r:
+        return r.status, json.loads(r.read() or b"null")
+
+
 class Wizard:
     """The wizard's state, shared by every request."""
 
@@ -1129,8 +1227,13 @@ class Wizard:
         online: Callable[[], bool] = internet_ok,
         request: Callable[[dict[str, Any]], None] | None = None,
         join_throttle: Throttle | None = None,
+        conf: Path | None = None,
+        host: Callable[..., Any] = host_call,
     ) -> None:
         """Hold everything a request needs."""
+        self.conf, self.host = conf, host
+        self.registry = NodeRegistry(staging.parent / "nodes.json")
+        self.joining: dict[str, Any] | None = None
         self.gate, self.mb, self.staging, self.maps_dir = gate, mb, staging, maps_dir
         self.admin_password, self.api, self.online = admin_password, api, online
         self.request = request or request_apply(staging)
@@ -1138,6 +1241,146 @@ class Wizard:
         self.pull: Pull | None = None
         self.plan: dict[str, Any] | None = None
         self.added: list[str] = []
+
+    # --- setup mode: one page on every node --------------------------------
+
+    def in_setup_mode(self) -> bool:
+        """Whether this node has not been set up yet."""
+        return bool(self.conf and (self.conf / SETUP_MARKER).exists())
+
+    def setup_home(self, note: str = "") -> bytes:
+        """Choose TAK host or client, or show a client's join in progress."""
+        if self.joining:
+            return self.setup_client_poll()
+        msg = f"<p class=bad>{html.escape(note)}</p>" if note else ""
+        return page(
+            "Set up this node",
+            msg + "<p>Every node is the same. Pick what this one is.</p>"
+            "<h2>TAK host</h2><p>The first node of an exercise: it runs the TAK "
+            "server and the maps. You choose the names and the administrator "
+            "password; the Wi-Fi passphrase and radio key are made for you.</p>"
+            "<form method=post action=host>"
+            "<p>Exercise name<br><input name=exercise size=30 required></p>"
+            "<p>Wi-Fi name participants will see<br><input name=ssid size=30 "
+            "required></p>"
+            f"<p>Administrator password, at least {MIN_ADMIN_PASSWORD} characters"
+            "<br><input name=password type=password size=30 required><br>"
+            "<input name=password2 type=password size=30 required> again</p>"
+            "<button>Make this the TAK host</button></form>"
+            "<h2>Client</h2><p>Any other node. Cable it to its HaLow unit, then "
+            "press the button: the host's setup page asks you to approve it.</p>"
+            "<form method=post action=client>"
+            "<button>Join a TAK host</button></form>",
+        )
+
+    def setup_host(self, form: dict[str, str]) -> bytes:
+        """Make this node the host of a new deployment."""
+        pw = form.get("password", "")
+        if pw != form.get("password2", ""):
+            raise SetupError("the two passwords do not match")
+        deployment, node, env = host_config(
+            form.get("exercise", ""), form.get("ssid", ""), pw
+        )
+        self.request(
+            {"configure": {"deployment": deployment, "node": node, "secrets": env}}
+        )
+        return page(
+            "Setting up the TAK host",
+            "<p>The node is configuring itself and will restart in a few minutes. "
+            "Then join this Wi-Fi and open "
+            f"<b>https://ots.{html.escape(deployment['domain'])}/setup/</b>, signed "
+            "in with your administrator password, to pick the area and approve "
+            "other nodes.</p>"
+            f"<p>Wi-Fi <b>{html.escape(deployment['wifi']['ssid'])}</b>, passphrase "
+            f"<b><code>{html.escape(env['WIFI_PSK'])}</code></b>. Note it now: "
+            "it is shown once here and later on the host's setup page.</p>",
+        )
+
+    def setup_client_start(self) -> bytes:
+        """Reach the host over the uplink and ask to join."""
+        self.request({"uplink": True})
+        self.joining = {"token": None, "code": None, "tries": 0}
+        return self.setup_client_poll()
+
+    def setup_client_poll(self) -> bytes:
+        """One step of a client's join: ask, then wait for approval."""
+        j = self.joining or {}
+        j["tries"] = j.get("tries", 0) + 1
+        try:
+            if not j.get("token"):
+                status, body = self.host("/setup/node/request", "POST")
+                j["token"], j["code"] = body["token"], body["code"]
+            status, body = self.host(f"/setup/node/{j['token']}")
+        except (OSError, ValueError, KeyError, TypeError):
+            return page(
+                "Looking for the TAK host",
+                "<p>No answer from the host yet. Check this node is cabled to its "
+                "HaLow unit and the host is set up. Trying again every 5 seconds."
+                "</p>",
+                refresh=True,
+            )
+        if status == 200 and body:
+            self.request({"configure": body})
+            self.joining = None
+            return page(
+                "Joined",
+                "<p>Approved. This node is configuring itself and will restart "
+                "in a few minutes as part of "
+                f"<b>{html.escape(str(body['deployment']['name']))}</b>, "
+                f"Wi-Fi <b>{html.escape(str(body['deployment']['wifi']['ssid']))}"
+                "</b>.</p>",
+            )
+        return page(
+            "Waiting for approval",
+            f"<p>Code <b style=font-size:2em>{html.escape(str(j['code']))}</b></p>"
+            "<p>On the host's setup page, approve the node showing this code. "
+            "This page checks every 5 seconds.</p>",
+            refresh=True,
+        )
+
+    # --- on the host: nodes asking to join ----------------------------------
+
+    def node_request(self) -> dict[str, str]:
+        """Record a client's request to join; return its token and code."""
+        token, code = self.registry.request()
+        return {"token": token, "code": code}
+
+    def node_status(self, token: str) -> tuple[int, dict[str, Any] | None]:
+        """202 while waiting; 200 with the bundle once approved."""
+        import yaml
+
+        if self.conf is None:
+            return 404, None
+        deployment = yaml.safe_load((self.conf / "deployment.yml").read_text())
+        env = {}
+        for line in (self.conf / JOIN_SECRETS).read_text().splitlines():
+            k, _, v = line.partition("=")
+            if k:
+                env[k.strip()] = v.strip()
+        bundle = self.registry.bundle(token, deployment, env)
+        return (200, bundle) if bundle else (202, None)
+
+    def _nodes_html(self, csrf: str) -> str:
+        waiting = self.registry.pending()
+        if not waiting:
+            return ""
+        rows = "".join(
+            f"<tr><td><b>{html.escape(code)}</b></td><td>"
+            "<form method=post action=approve style=margin:0>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            f"<input type=hidden name=token value={html.escape(token)}>"
+            "<button>Approve</button></form></td></tr>"
+            for token, code in waiting
+        )
+        return (
+            "<h2>Nodes asking to join</h2><p>Approve only the code shown on the "
+            f"node you are setting up.</p><table>{rows}</table>"
+        )
+
+    def approve(self, form: dict[str, str]) -> str:
+        """Approve a node's join request."""
+        index = self.registry.approve(form.get("token", ""))
+        return f"Approved: it joins as mule-{index} and restarts."
 
     def home(self, csrf: str, note: str = "") -> bytes:
         """Status, the AOR form and the users form."""
@@ -1152,6 +1395,7 @@ class Wizard:
             f"<li>Free space: {shutil.disk_usage(self.maps_dir).free / 1024**3:.1f} GB"
             "</li></ul>"
         )
+        parts.append(self._nodes_html(csrf))
         parts.append(self._pull_html(csrf))
         parts.append(
             "<h2>1. Area of operations</h2>"
@@ -1424,9 +1668,20 @@ def make_handler(wiz: Wizard) -> type:
                 ).items()
             }
 
+        def _json(self, status: int, body: object) -> None:
+            self._send(json.dumps(body).encode(), status, ctype="application/json")
+
         def do_GET(self) -> None:
             if self.path.startswith(JOIN_PREFIX):
                 return self._send(wiz.join_page())
+            if wiz.in_setup_mode():
+                return self._send(wiz.setup_home())
+            node = re.fullmatch(
+                re.escape(SETUP_PREFIX) + r"node/([A-Za-z0-9_-]{16,64})", self.path
+            )
+            if node:
+                status, body = wiz.node_status(node.group(1))
+                return self._json(status, body)
             csrf = wiz.gate.csrf(self._sid())
             if csrf is None:
                 return self._login_page()
@@ -1445,6 +1700,20 @@ def make_handler(wiz: Wizard) -> type:
 
         def do_POST(self) -> None:
             form = self._form()
+            action = self.path.rstrip("/").rsplit("/", 1)[-1]
+            if wiz.in_setup_mode():
+                try:
+                    if action == "host":
+                        return self._send(wiz.setup_host(form))
+                    if action == "client":
+                        return self._send(wiz.setup_client_start())
+                except SetupError as e:
+                    return self._send(wiz.setup_home(str(e)), 400)
+                return self._send(wiz.setup_home())
+            if self.path == SETUP_PREFIX + "node/request":
+                if not wiz.join_throttle.allow("node:" + self._client()):
+                    return self._json(429, {"error": "too many requests"})
+                return self._json(200, wiz.node_request())
             if self.path.startswith(JOIN_PREFIX):
                 if not wiz.join_throttle.allow(self._client()):
                     return self._send(
@@ -1488,6 +1757,8 @@ def make_handler(wiz: Wizard) -> type:
                     return self._send(wiz.home(csrf, html.escape(wiz.block(form))))
                 if action == "disconnect":
                     return self._send(wiz.home(csrf, html.escape(wiz.disconnect())))
+                if action == "approve":
+                    return self._send(wiz.home(csrf, html.escape(wiz.approve(form))))
             except (SetupError, ValueError) as e:
                 return self._send(
                     wiz.home(csrf, f"<b class=bad>{html.escape(str(e))}</b>")
@@ -1512,7 +1783,9 @@ def read_env(path: Path, key: str) -> str:
 def main(argv: list[str]) -> int:
     """Command-line entry point."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("command", choices=["serve", "apply", "sync", "manifest"])
+    p.add_argument(
+        "command", choices=["serve", "apply", "sync", "manifest", "setup-mode"]
+    )
     p.add_argument("--conf", type=Path, default=Path("/etc/fml-ftx"))
     p.add_argument("--state", type=Path, default=Path("/var/lib/fml-ftx/setup"))
     p.add_argument("--maps", type=Path, default=Path("/var/lib/fml-ftx/maps"))
@@ -1523,6 +1796,10 @@ def main(argv: list[str]) -> int:
     a = p.parse_args(argv)
     staging = a.state / "staging"
     mb = tools_module(a.tools)
+    if a.command == "setup-mode":
+        wifi = setup_mode(a.conf)
+        print(f"setup Wi-Fi {wifi['ssid']}")
+        return 0
     if a.command == "manifest":
         import yaml
 
@@ -1531,7 +1808,22 @@ def main(argv: list[str]) -> int:
         return 0
     if a.command == "apply":
         req = staging / "request.json"
-        if json.loads(req.read_text()).get("disconnect"):
+        body = json.loads(req.read_text())
+        if body.get("uplink"):
+            req.unlink()
+            for cmd in uplink_for_join():
+                subprocess.run(cmd, check=False)  # noqa: S603 - fixed commands
+            return 0
+        if body.get("configure"):
+            req.unlink()
+            configure(a.conf, body["configure"])
+            # install.sh --configure downloads nothing and ends by rebooting.
+            subprocess.run(  # noqa: S603 - the installed tree's own installer
+                ["/bin/bash", str(HERE / "install.sh"), "--configure"],
+                check=False,
+            )
+            return 0
+        if body.get("disconnect"):
             req.unlink()
             subprocess.run(
                 ["/usr/bin/systemctl", "restart", "eud_handler_ssl.service"],
@@ -1577,6 +1869,7 @@ def main(argv: list[str]) -> int:
         a.maps,
         admin_password=lambda: read_env(a.conf / "ots-admin.env", "OTS_ADMIN_PASSWORD"),
         api=api,
+        conf=a.conf,
     )
     host, _, port = a.listen.rpartition(":")
     server = http.server.ThreadingHTTPServer((host, int(port)), make_handler(wiz))

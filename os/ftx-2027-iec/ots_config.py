@@ -32,6 +32,15 @@ SETTINGS = {
     # with no certificate (FTX verification, 2026-12-13). Enrollment is the
     # only way in.
     "OTS_ENABLE_TCP_STREAMING_PORT": (False, "no unauthenticated CoT port"),
+    # Flask-Security-Too 5.8.3 defaults this True, and changeable.py sends the
+    # notice inside the password change request:
+    #   "if cv("SEND_PASSWORD_CHANGE_EMAIL"):
+    #        send_mail(subject, user.email, "change_notice", user=user)"
+    # OTS 1.8.4 leaves MAIL_SERVER at smtp.gmail.com, so with no internet the
+    # lookup fails and /api/password/change answers 500 after it has already
+    # saved the new password (lab, 2026-12-14). The wizard's host page and the
+    # OTS admin page both change passwords offline.
+    "SECURITY_SEND_PASSWORD_CHANGE_EMAIL": (False, "no mail server on the node"),
     # Default 127.0.0.1, kept: only nginx reaches the API.
     "OTS_LISTENER_ADDRESS": ("127.0.0.1", "nginx is the only front end"),
 }

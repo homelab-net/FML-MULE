@@ -100,15 +100,25 @@ def main(argv: list[str]) -> int:
     p.add_argument("--api", default="http://127.0.0.1:8081")
     p.add_argument("--wait", type=float, default=180)
     p.add_argument("--create-user", action="append", default=[])
+    p.add_argument(
+        "--previous",
+        type=Path,
+        help="an earlier ots-admin.env whose password to change from, if present",
+    )
     a = p.parse_args(argv)
     new = read_secret(a.secrets, "OTS_ADMIN_PASSWORD")
     api = Api(a.api)
     wait_up(api, a.wait)
-    if api.login(DEFAULT_USER, DEFAULT_PASSWORD):
+    current = DEFAULT_PASSWORD
+    if a.previous and a.previous.exists() and not api.login(DEFAULT_USER, current):
+        # Setup mode ran OpenTAKServer with a random password; the wizard's
+        # host page chose the real one (os/ftx-2027-iec/ftx_setup.py).
+        current = read_secret(a.previous, "OTS_ADMIN_PASSWORD")
+    if current != new and api.login(DEFAULT_USER, current):
         status, body = api.post(
             "/api/password/change",
             {
-                "password": DEFAULT_PASSWORD,
+                "password": current,
                 "new_password": new,
                 "new_password_confirm": new,
             },

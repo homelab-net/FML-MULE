@@ -10,7 +10,7 @@ Requires=opentakserver.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ots_bootstrap.py --secrets /etc/fml-ftx/ots-admin.env ${bootstrap_args}
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ots_bootstrap.py --secrets /etc/fml-ftx/ots-admin.env --previous /etc/fml-ftx/ots-admin.previous ${bootstrap_args}
 
 [Install]
 WantedBy=multi-user.target

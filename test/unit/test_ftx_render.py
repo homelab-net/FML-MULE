@@ -202,6 +202,8 @@ def test_ots_config_turns_off_what_needs_the_internet(tmp_path: Path) -> None:
     conf = cfg.apply(p)
     assert conf["OTS_PROFILE_MAP_SOURCES"] is False
     assert conf["OTS_ENABLE_PLUGINS"] is False
+    # Offline, the change-notice mail turns every password change into a 500.
+    assert conf["SECURITY_SEND_PASSWORD_CHANGE_EMAIL"] is False
     assert conf["KEEP"] == 1
 
 

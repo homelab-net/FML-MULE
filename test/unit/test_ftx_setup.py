@@ -690,3 +690,128 @@ def test_join_requests_expire_and_a_deployment_stops_at_nine(tmp_path: Path) -> 
         reg.approve(reg.request()[0])
     with pytest.raises(su.SetupError, match="nine"):
         reg.approve(reg.request()[0])
+
+
+def test_setup_mode_is_a_lone_host_on_its_own_subnet(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    wifi = su.setup_mode(conf)
+    assert wifi["ssid"].startswith("FTX-SETUP-") and len(wifi["passphrase"]) == 20
+    assert (conf / su.SETUP_MARKER).exists()
+    assert oct((conf / "setup-wifi.txt").stat().st_mode & 0o777) == "0o600"
+    assert oct((conf / "secrets.env").stat().st_mode & 0o777) == "0o600"
+    dep = yaml.safe_load((conf / "deployment.yml").read_text())
+    node = yaml.safe_load((conf / "node.yml").read_text())
+    assert node["address"] == su.SETUP_ADDRESS == dep["lan"]["authority_address"]
+    out = tmp_path / "root"
+    render.render(dep, node, render.read_secrets(conf / "secrets.env"), out)
+    uplink = (out / "etc/systemd/network/12-ftx-uplink.network").read_text()
+    assert "Name=setupnone0" in uplink  # the HaLow port stays out of the bridge
+    su.configure(
+        conf, {"deployment": dep, "node": node, "secrets": {"WIFI_PSK": "x" * 20}}
+    )
+    assert not (conf / su.SETUP_MARKER).exists()
+    with pytest.raises(su.SetupError, match="already set up"):
+        su.setup_mode(conf)
+
+
+def test_a_joining_client_takes_an_address_outside_every_node(tmp_path: Path) -> None:
+    cmds = su.uplink_for_join(lambda n: bytes([7] * n))
+    assert cmds[1][-3:] == ["10.77.255.9/16", "dev", su.UPLINK_PORT]
+    for k in range(1, 10):
+        assert su.node_for(k)["address"] != "10.77.255.9"
+
+
+def _wizard(
+    tmp: Path,
+    conf: Path,
+    request: Callable[[dict], None],
+    host: Callable[..., tuple[int, object]] | None = None,
+) -> su.Wizard:
+    kw = {"host": host} if host else {}
+    (tmp / "maps").mkdir(parents=True, exist_ok=True)
+    return su.Wizard(
+        su.Gate(lambda pw: pw == "right"),
+        mb,
+        tmp / "st",
+        tmp / "maps",
+        admin_password=lambda: "right",
+        api=FakeUserApi,
+        online=lambda: False,
+        request=request,
+        conf=conf,
+        **kw,
+    )
+
+
+def _serve(wiz: su.Wizard) -> int:
+    srv = su.http.server.ThreadingHTTPServer(("127.0.0.1", 0), su.make_handler(wiz))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv.server_address[1]
+
+
+def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> None:
+    # The host, already set up, holding the shared secrets a client receives.
+    hconf = tmp_path / "hconf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(hconf, dep, node, sec)
+    (hconf / su.JOIN_SECRETS).write_text(
+        f"WIFI_PSK={sec['WIFI_PSK']}\nMESHTASTIC_PSK={sec['MESHTASTIC_PSK']}\n"
+    )
+    host_asked: list[dict] = []
+    host = _wizard(tmp_path / "h", hconf, host_asked.append)
+    hport = _serve(host)
+
+    def call(path: str, method: str = "GET") -> tuple[int, Any]:
+        c = http.client.HTTPConnection("127.0.0.1", hport, timeout=5)
+        c.request(method, path)
+        r = c.getresponse()
+        return r.status, json.loads(r.read() or b"null")
+
+    # A fresh node in setup mode: the page needs no sign-in yet.
+    cconf = tmp_path / "cconf"
+    su.setup_mode(cconf)
+    client_asked: list[dict] = []
+    client = _wizard(tmp_path / "c", cconf, client_asked.append, host=call)
+    cport = _serve(client)
+    body = _req(cport, "GET", "/setup/")[2]
+    assert "TAK host" in body and "Join a TAK host" in body
+    _s, _h, body = _req(cport, "POST", "/setup/client")
+    assert client_asked[0] == {"uplink": True}
+    code = body.split("font-size:2em>")[1][:4]
+    assert "Waiting for approval" in body
+    # Nothing is handed over before approval.
+    token = client.joining["token"]
+    assert call(f"/setup/node/{token}")[0] == 202
+    # The administrator signs in on the host and approves the matching code.
+    _s, headers, _ = _req(hport, "POST", "/setup/login", {"password": "right"})
+    cookie = headers["Set-Cookie"].split(";")[0]
+    page_ = _req(hport, "GET", "/setup/", cookie=cookie)[2]
+    assert f"<b>{code}</b>" in page_
+    csrf = page_.split("name=csrf value=")[1].split(">")[0]
+    _req(hport, "POST", "/setup/approve", {"csrf": csrf, "token": token}, cookie)
+    body = _req(cport, "GET", "/setup/")[2]
+    assert "Joined" in body
+    got = client_asked[-1]["configure"]
+    assert got["node"]["role"] == "access" and got["node"]["address"] == "10.77.0.2"
+    assert got["secrets"]["WIFI_PSK"] == sec["WIFI_PSK"]
+    assert "OTS_ADMIN_PASSWORD" not in got["secrets"]
+    _render_ok(tmp_path, got["deployment"], got["node"], got["secrets"])
+
+
+def test_the_host_page_asks_for_the_configuration(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+    asked: list[dict] = []
+    port = _serve(_wizard(tmp_path, conf, asked.append))
+    form = {
+        "exercise": "Winter",
+        "ssid": "WINTER",
+        "password": "a-long-admin-pw",
+        "password2": "a-long-admin-pw",
+    }
+    assert _req(port, "POST", "/setup/host", {**form, "password2": "x"})[0] == 400
+    body = _req(port, "POST", "/setup/host", form)[2]
+    cfg = asked[0]["configure"]
+    assert cfg["node"]["role"] == "authority"
+    assert cfg["secrets"]["OTS_ADMIN_PASSWORD"] == "a-long-admin-pw"  # noqa: S105
+    assert cfg["secrets"]["WIFI_PSK"] in body and "WINTER" in body
