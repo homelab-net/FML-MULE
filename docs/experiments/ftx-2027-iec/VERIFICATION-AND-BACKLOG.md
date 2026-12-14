@@ -216,6 +216,8 @@ upgraded to `HARDWARE-VERIFIED`.
 | B-15 | Only if O-18 shows ATAK sends TAK protocol version 1 on the mesh groups: decode and encode it in the gateway | P2 | 1 session |
 | B-16 | Setup wizard, remaining steps in order: one first page on every node to choose TAK host or client and set the administrator password, Wi-Fi name and passphrase and Meshtastic key there (replacing the deployment and node files and the copied secrets file); internet over a phone's USB tethering or any WAN; Meshtastic radios configured when plugged in, and the channel as a QR code for phone apps; HaLow nodes discovered and approved; a button to block a user | P0 for a dummy-proof setup | 4 to 6 sessions |
 | B-17 | Owner test of the wizard's map pull on a node with internet: real tile sizes, how long a 50 mile square takes, and the space it fills | P0 | At the Pi |
+| B-18 | Refuse a blocked person's radio at the gateway by its node number, from the wizard's account list. Stops them reaching the server over LoRa, not listening; node numbers can be forged, so changing the channel key stays the full cut-off | P2 | Half a session |
+| B-19 | Read and send the Meshtastic 2.8 TAK format (port 78, compressed CoT) in the gateway, so radios on 2.8 firmware are not silently dropped. Until then every radio stays on 2.7.26 | P2, only if any radio moves to 2.8 | 1 to 2 sessions |
 
 Estimated remaining engineering effort before the exercise: about 6 to 9
 working sessions, plus about 1 for fixes from the LoRa fallback owner tests

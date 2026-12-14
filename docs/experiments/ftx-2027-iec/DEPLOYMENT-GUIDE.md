@@ -216,6 +216,34 @@ access node's file; the installer configures both gateways.
   still receives it. Owner tests O-16 to O-19 settle these before anyone relies
   on it.
 
+**An iPhone with its own radio, through the Meshtastic app's TAK server**
+(*read from the app's source, version 2.7.30; untested on a phone*). In
+Settings, TAK Server:
+
+- **Read-Only Mode off.** On, the phone's position and chat never reach the
+  mesh. The app turns it on by itself while the radio is on a default channel.
+- **Do not press "Fix Channel".** It replaces the primary channel with a new
+  random one named TAK and the Short Fast preset, which leaves the deployment.
+  Scan the deployment's channel QR code instead.
+- **TAK Channel Index:** the deployment's channel, normally the primary (0).
+  The gateway listens only there.
+- **Mesh to CoT Converter:** on to see plain trackers in iTAK; a TAK user's own
+  radio may then also show as a second marker.
+- **Team and Role** apply only in the TAK device roles, which 2.7.26 must not
+  use; **mTLS on port 8089** is only the link between the app and iTAK on the
+  same phone, not the MULE's server.
+- **Firmware 2.7.26.** From 2.8.0 the app sends TAK traffic on the newer port
+  78 format, which the gateway does not read (B-19).
+- **Maps:** the Meshtastic app can import the portal's offline `.mbtiles` file
+  (Map settings, Import MBTiles) and shows radio positions on it; TAK users
+  relayed from the server show in iTAK, not in the Meshtastic app.
+
+**A blocked account still on LoRa.** Blocking (section 8) stops a person's
+TAK server connection only. With the channel key, their radio still reaches
+the server through a gateway and still hears the mesh. Changing the channel
+key stops that, at the cost of every other radio and phone rescanning the new
+QR code; refusing their radio at the gateway is backlog B-18.
+
 Phones can also use LoRa without the MULE: Meshtastic for Android 2.8.5 and for
 iOS 2.7.30 each have a built-in TAK server (Settings, TAK Server) that exports a
 data package for ATAK or iTAK on the same phone. That is the fallback when a
