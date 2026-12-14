@@ -484,7 +484,7 @@ def test_sync_refuses_a_file_that_does_not_match_the_manifest(tmp_path: Path) ->
 
 @pytest.fixture
 def server(tmp_path: Path) -> Iterator[tuple[int, FakeApi]]:
-    api = FakeApi(admin="right")
+    api = FakeUserApi(admin="right")
     wiz = su.Wizard(
         su.Gate(lambda pw: pw == "right"),
         mb,
@@ -530,8 +530,15 @@ def test_setup_needs_the_admin_password_and_a_form_token(
         "HttpOnly" in headers["Set-Cookie"]
         and "SameSite=Strict" in headers["Set-Cookie"]
     )
+    _req(
+        port,
+        "POST",
+        "/join/",
+        {"username": "kilo", "password": "long-enough", "password2": "long-enough"},
+    )
     status, _h, body = _req(port, "GET", "/setup/", cookie=cookie)
     assert "Area of operations" in body
+    assert "<td>kilo</td><td>active</td>" in body and "Block</button>" in body
     refused = _req(port, "POST", "/setup/users", {"names": "x"}, cookie)
     assert refused[0] == 403
 
@@ -549,3 +556,63 @@ def test_the_join_page_is_open_and_throttled(server: tuple[int, FakeApi]) -> Non
     assert _req(port, "POST", "/join/", {**form, "username": "golf"})[0] == 200
     assert _req(port, "POST", "/join/", {**form, "username": "hotel"})[0] == 429
     assert "hotel" not in api.users
+
+
+# --- blocking ---------------------------------------------------------------------
+
+
+class FakeUserApi(FakeApi):
+    """FakeApi with OpenTAKServer's list, deactivate and activate calls."""
+
+    def __init__(self, admin: str = "right", users: tuple[str, ...] = ()) -> None:
+        """Hold the users; all start active."""
+        super().__init__(admin, users)
+        self.active = dict.fromkeys(users, True)
+        self.opener = self
+        self.base = ""
+
+    def post(self, path: str, body: dict[str, Any]) -> tuple[int, dict]:
+        """Answer deactivate and activate as 1.8.4 does; else as FakeApi."""
+        if path == "/api/user/add":
+            self.active.setdefault(body["username"], True)
+        if path in ("/api/user/deactivate", "/api/user/activate"):
+            assert self.logged_in
+            self.active[body["username"]] = path.endswith("/activate")
+            return 200, {"success": True}
+        return super().post(path, body)
+
+    def open(self, url: str, timeout: float = 10) -> io.BytesIO:
+        """Serve /api/users/all."""
+        assert url == "/api/users/all" and self.logged_in
+        rows = [{"username": "administrator", "active": True}]
+        rows += [{"username": "gw_mule_a", "active": True}]
+        rows += [{"username": n, "active": a} for n, a in self.active.items()]
+        return io.BytesIO(json.dumps(rows).encode())
+
+
+def test_blocking_deactivates_and_unblocking_restores() -> None:
+    api = FakeUserApi(users=("alpha", "bravo"))
+    assert su.list_users("right", api) == [("alpha", True), ("bravo", True)]
+    su.set_blocked("alpha", True, "right", api)
+    assert su.list_users("right", api) == [("alpha", False), ("bravo", True)]
+    su.set_blocked("alpha", False, "right", api)
+    assert api.active["alpha"] is True
+    with pytest.raises(su.SetupError):
+        su.set_blocked("administrator", True, "right", api)
+    with pytest.raises(su.SetupError):
+        su.set_blocked("alpha", True, "wrong", api)
+
+
+def test_disconnect_everyone_asks_the_root_step(tmp_path: Path) -> None:
+    asked: list[dict] = []
+    wiz = su.Wizard(
+        su.Gate(lambda _pw: True),
+        mb,
+        tmp_path / "st",
+        tmp_path / "maps",
+        admin_password=lambda: "right",
+        api=FakeUserApi,
+        request=asked.append,
+    )
+    wiz.disconnect()
+    assert asked == [{"disconnect": True}]

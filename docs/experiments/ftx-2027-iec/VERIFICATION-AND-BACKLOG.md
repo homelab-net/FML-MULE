@@ -18,6 +18,7 @@ source-confirmed. No Raspberry Pi, HaLow unit, radio or phone has run it yet.
 | LoRa fallback between the nodes (`INITIAL-CAPABILITY.md` section 5), software digital twin (2026-12-13) | Cloud machine: lab OpenTAKServer, two simulated `meshtasticd` 2.7.26 radios bridged by `socat`, node A's gateway in server mode with its installed certificate, node B's gateway in multicast mode on a separate bridge, a fake phone in its own network namespace, and a TCP listener standing in for the authority | `SIMULATED`, all pass. Standby: phone SA and chat and LoRa traffic dropped (`standby_dropped` 3), nothing reached the server. Authority removed: active 21 s later. Phone SA and GeoChat on the multicast groups reached a TAK server client over LoRa. A server position and All Chat reached the phone on 239.2.3.1 and 224.10.10.1, chat text intact. Authority back: standby 60 s later, and a phone chat sent then did not reach the server. A second cycle repeated it |
 | Setup wizard (`os/ftx-2027-iec/ftx_setup.py`), unit tests (2026-12-14) | Repository `.venv` | 40 passed: MGRS against the independent `mgrs` package at 11 points, the 50 mile square, sign-in lockout, sessions and form tokens, the open join page and its throttle, map pulls with removal of the oldest maps only when the card would fill, the root install step, and a client node's resumable, checksum-checked map copy |
 | Setup wizard through nginx on the lab node (2026-12-14) | Cloud machine, after `install.sh --lab` | `SIMULATED`: the administrator's password signs in and a wrong one is refused (401); an MGRS centre plans 608,529 satellite tiles (zoom 10 to 18) and 38,660 topographic (10 to 16); with no internet the pull refuses to start; a user made from the wizard and one from the join page both reach OpenTAKServer. No real map pull: the USGS servers are not reachable from this machine |
+| Blocking an account (2026-12-14) | Lab node, real OpenTAKServer 1.8.4 | `SIMULATED`, synthetic clients: an enrolled client's position reaches another client; after **Block** in the wizard (and separately after deactivating and after deleting through the API) the same certificate connects but its positions no longer arrive; after unblocking they do again. A connection open at the moment of blocking kept delivering until it reconnected |
 | Full `tools/lint.sh` | Same machine | Every step passes after the gitleaks allowlist change approved on 2026-12-13 (section 3) |
 
 The 26 smoke checks: default admin password replaced and refused; admin login;
@@ -77,7 +78,7 @@ tags.
 | High | 2.7.26 role behaviour known only from the simulated daemon | If wrong, the radio settings in the guide are wrong | Owner test O-3 on one real radio |
 | Medium | OpenTAKServer drops a second device reusing a callsign, silently | That person never appears | Unique callsigns, enforced by procedure; consider an upstream report |
 | Medium | Default `administrator`/`password` is live for the seconds between first start and bootstrap | A person on the Wi-Fi at first boot could sign in | Do not join phones until bootstrap finishes (guide); B-6 makes 443 wait for it |
-| Medium | Revoking a user does not revoke an issued client certificate | A removed participant's phone may still connect | Test OpenTAKServer's certificate revocation; else rotate the CA between exercises |
+| Low | Blocking a user stops their certificate on the CoT port (8089) only when the phone next connects, and the Marti API on 8443 was not tested with a blocked user | An open connection carries on until a reconnect or **Disconnect everyone now**; a blocked phone may still fetch from 8443 | Test 8443 with a blocked user (B-9); rotate the CA between exercises |
 | Medium | Phones on a Wi-Fi with no internet may route names over cellular | `ots.<domain>` fails to resolve | Procedure (mobile data off); handset test O-7 |
 | Low | Martin's TileJSON advertises 127.0.0.1 | Only a client that reads TileJSON is affected; ATAK and iTAK use the z/x/y template | Set Martin's public URL (B-8) |
 | Low | `/oauth/token` on 8446 returns 500 | Cosmetic; enrollment uses `/Marti/api/tls` | None |
@@ -206,7 +207,7 @@ upgraded to `HARDWARE-VERIFIED`.
 | B-6 | Hold OpenTAKServer's web port closed until bootstrap finishes | P2 | Half a session |
 | B-7 | Map files delivered in an enrollment data package so ATAK installs them automatically | P2 | 1 session, needs O-4 |
 | B-8 | Martin public URL in TileJSON | P3 | Small |
-| B-9 | Certificate revocation test and procedure | P3 | 1 session |
+| B-9 | Blocking is built and lab-tested on 8089 (2026-12-14); left: the Marti API on 8443 with a blocked user, and rotating the CA between exercises | P3 | Half a session |
 | B-10 | Third node on 802.11s; owner tests O-11 and O-12 | P3 | 1 to 2 sessions |
 | B-11 | MeshCore evaluation | P4 | Not started |
 | B-12 | After the exercise: decide which parts graduate through ADRs (gateway promotion, HaLow approach, enrollment) | Program Owner | |

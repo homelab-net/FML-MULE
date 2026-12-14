@@ -257,8 +257,13 @@ click, latitude and longitude, or MGRS), pulls its maps when the node has
 internet, and makes accounts for others. Access nodes copy the host's maps by
 themselves. What it does not do yet is in backlog item B-16.
 
-Revoking a participant: disable or delete the user in the web page. A device
-whose certificate was already issued keeps it until the CA is rotated (backlog).
+**Blocking a participant (*lab-tested*).** In the wizard's account list, press
+**Block** (or disable or delete the user in OpenTAKServer's web page). The
+phone's certificate stops working the next time it connects to port 8089:
+OpenTAKServer looks the account up by the certificate's name and closes the
+connection of a blocked one. A connection already open carries on until then;
+**Disconnect everyone now** ends every open connection, and the other phones
+reconnect by themselves. **Unblock** restores the account.
 
 ## 9. Offline maps on phones (*untested on phones*)
 

@@ -300,6 +300,53 @@ class OtsApi:
                 return e.code, {}
 
 
+def ots_get(api: OtsApi, path: str) -> list | dict | None:
+    """GET JSON from OpenTAKServer with the api's session."""
+    with api.opener.open(api.base + path, timeout=10) as r:
+        return json.loads(r.read() or b"null")
+
+
+def list_users(admin_password: str, api: OtsApi) -> list[tuple[str, bool]]:
+    """Every account as (name, active), the administrator and gateways left out."""
+    admin_login(admin_password, api)
+    rows = []
+    for u in ots_get(api, "/api/users/all") or []:
+        name = str(u.get("username", ""))
+        if name == "administrator" or name.startswith("gw_"):
+            continue
+        rows.append((name, bool(u.get("active"))))
+    return sorted(rows)
+
+
+def set_blocked(name: str, blocked: bool, admin_password: str, api: OtsApi) -> None:
+    """Block or unblock one account.
+
+    OpenTAKServer's CoT handler looks the account up by the certificate's
+    common name and closes the connection of one that is deactivated or gone
+    (EudHandler.py, 1.8.4), so blocking stops an already-issued certificate.
+    Measured in the lab on 2026-12-14: a blocked account's positions stop
+    reaching others when its phone next connects; an open connection carries
+    on until then, which disconnect_all() ends.
+    """
+    if not USERNAME_PATTERN.fullmatch(name) or name == "administrator":
+        raise SetupError("that account cannot be blocked here")
+    admin_login(admin_password, api)
+    path = "/api/user/deactivate" if blocked else "/api/user/activate"
+    status, body = api.post(path, {"username": name})
+    if status != 200 or not body.get("success", True):
+        if "already" not in json.dumps(body):
+            raise SetupError(f"OpenTAKServer refused: HTTP {status}")
+
+
+def admin_login(admin_password: str, api: OtsApi) -> None:
+    """Sign the api in as the administrator, or refuse."""
+    status, _ = api.post(
+        "/api/login", {"username": "administrator", "password": admin_password}
+    )
+    if status != 200:
+        raise SetupError("OpenTAKServer refused the administrator login")
+
+
 def add_users(
     names: list[str],
     admin_password: str,
@@ -307,11 +354,7 @@ def add_users(
     token: Callable[[], str] = lambda: secrets.token_urlsafe(9),
 ) -> list[tuple[str, str, str]]:
     """Create each user; return (name, password or "", outcome) rows."""
-    status, _ = api.post(
-        "/api/login", {"username": "administrator", "password": admin_password}
-    )
-    if status != 200:
-        raise SetupError("OpenTAKServer refused the administrator login")
+    admin_login(admin_password, api)
     rows = []
     for name in names:
         pw = token()
@@ -977,6 +1020,7 @@ class Wizard:
             "<textarea name=names rows=5 cols=30></textarea><br>"
             "<button>Create the users</button></form>"
         )
+        parts.append(self._accounts_html(csrf))
         if self.added:
             parts.append(
                 "<p>Added from this page since the node started: "
@@ -985,6 +1029,47 @@ class Wizard:
             )
         running = bool(self.pull and self.pull.state["running"])
         return page("FTX node setup", "".join(parts), refresh=running)
+
+    def _accounts_html(self, csrf: str) -> str:
+        try:
+            accounts = list_users(self.admin_password(), self.api())
+        except (SetupError, OSError, ValueError):
+            return "<p class=bad>The account list could not be read.</p>"
+        if not accounts:
+            return ""
+        rows = []
+        for name, active in accounts:
+            verb, value = ("Block", "1") if active else ("Unblock", "0")
+            rows.append(
+                f"<tr><td>{html.escape(name)}</td>"
+                f"<td>{'active' if active else '<b class=bad>blocked</b>'}</td><td>"
+                "<form method=post action=block style=margin:0>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                f"<input type=hidden name=name value={html.escape(name)}>"
+                f"<input type=hidden name=blocked value={value}>"
+                f"<button>{verb}</button></form></td></tr>"
+            )
+        return (
+            "<h3>Accounts</h3><p>Block a lost phone or someone who should leave. "
+            "Their certificate stops working the next time their phone connects; "
+            "<b>Disconnect everyone now</b> makes that happen at once (every phone "
+            "reconnects by itself within about a minute).</p>"
+            f"<table><tr><th>User</th><th>State</th><th></th></tr>{''.join(rows)}"
+            "</table><form method=post action=disconnect>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            "<button>Disconnect everyone now</button></form>"
+        )
+
+    def block(self, form: dict[str, str]) -> str:
+        """Block or unblock the named account."""
+        name, blocked = form.get("name", ""), form.get("blocked") == "1"
+        set_blocked(name, blocked, self.admin_password(), self.api())
+        return f"{name} is {'blocked' if blocked else 'unblocked'}."
+
+    def disconnect(self) -> str:
+        """Ask the root step to restart the CoT service, dropping every phone."""
+        self.request({"disconnect": True})
+        return "Disconnecting everyone; phones reconnect by themselves."
 
     def _pull_html(self, csrf: str) -> str:
         if not self.pull:
@@ -1239,6 +1324,10 @@ def make_handler(wiz: Wizard) -> type:
                     return self._redirect()
                 if action == "users":
                     return self._send(wiz.users(form))
+                if action == "block":
+                    return self._send(wiz.home(csrf, html.escape(wiz.block(form))))
+                if action == "disconnect":
+                    return self._send(wiz.home(csrf, html.escape(wiz.disconnect())))
             except (SetupError, ValueError) as e:
                 return self._send(
                     wiz.home(csrf, f"<b class=bad>{html.escape(str(e))}</b>")
@@ -1281,6 +1370,15 @@ def main(argv: list[str]) -> int:
         publish_manifest(a.maps, list(dep.get("maps") or []))
         return 0
     if a.command == "apply":
+        req = staging / "request.json"
+        if json.loads(req.read_text()).get("disconnect"):
+            req.unlink()
+            subprocess.run(
+                ["/usr/bin/systemctl", "restart", "eud_handler_ssl.service"],
+                check=False,
+            )
+            print("CoT service restarted: every phone reconnects")
+            return 0
         render = _load("ftx_render", HERE / "ftx_render.py")
         try:
             installed = apply(
