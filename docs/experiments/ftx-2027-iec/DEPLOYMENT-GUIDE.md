@@ -325,7 +325,13 @@ Settings, TAK Server:
 TAK server connection only. With the channel key, their radio still reaches
 the server through a gateway and still hears the mesh. Changing the channel
 key stops that, at the cost of every other radio and phone rescanning the new
-QR code; refusing their radio at the gateway is backlog B-18.
+QR code. Short of that, the setup page lists the people heard on LoRa in the
+last hour, by callsign and radio number, under **3. Meshtastic radios**:
+**Refuse** stops the host's gateway relaying that radio to the server, and
+**Allow** undoes it (*simulated only*, in unit tests; not run against radios).
+It does not stop the radio listening, and a radio's number can be copied.
+Access nodes' gateways do not get the list yet; they relay only while the host
+is unreachable.
 
 Phones can also use LoRa without the MULE: Meshtastic for Android 2.8.5 and for
 iOS 2.7.30 each have a built-in TAK server (Settings, TAK Server) that exports a

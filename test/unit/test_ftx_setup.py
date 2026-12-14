@@ -978,3 +978,50 @@ def test_the_wizard_keeps_nginx_in_step_with_blocked_accounts(tmp_path: Path) ->
     su.write_blocked(conf, ["alpha", "bravo"], lambda: None)
     wiz.sync_blocked([("alpha", False), ("bravo", False)])
     assert len(asked) == n
+
+
+# --- radios refused at the gateway (backlog B-18) -------------------------------
+
+
+def test_refused_radios_round_trip_and_bad_ids_are_refused(tmp_path: Path) -> None:
+    assert su.refused_radios(tmp_path) == set()
+    su.write_refused(tmp_path, ["!0000beef", "!22509c08", "!0000beef"])
+    assert su.refused_radios(tmp_path) == {"!0000beef", "!22509c08"}
+    with pytest.raises(su.SetupError):
+        su.write_refused(tmp_path, ["!22509c08\n!evil"])
+    assert su.refused_radios(tmp_path) == {"!0000beef", "!22509c08"}
+
+
+def test_the_heard_list_is_read_defensively(tmp_path: Path) -> None:
+    path = tmp_path / "heard.json"
+    assert su.heard_radios(path) == []
+    path.write_text("{}")
+    assert su.heard_radios(path) == []
+    path.write_text(
+        json.dumps([{"node": "!22509c08", "callsign": "A"}, {"node": "x"}, 3])
+    )
+    assert su.heard_radios(path) == [{"node": "!22509c08", "callsign": "A"}]
+
+
+def test_the_wizard_lists_heard_radios_and_refuses_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    wiz.radios = list
+    wiz.heard = lambda: [{"node": "!22509c08", "callsign": "ALPHA <b>"}]
+    monkeypatch.setattr(su, "list_users", lambda *_a: [])
+    body = wiz.home("tok").decode()
+    assert "ALPHA &lt;b&gt;" in body and "<code>!22509c08</code>" in body
+    assert "Refuse</button>" in body
+    wiz.refuse({"node": "!22509c08", "refused": "1"})
+    assert asked[-1] == {"refuse_radios": ["!22509c08"]}
+    su.write_refused(conf, ["!22509c08", "!0000beef"])
+    body = wiz.home("tok").decode()
+    assert "(not heard lately)" in body and "Allow</button>" in body
+    wiz.refuse({"node": "!22509c08", "refused": "0"})
+    assert asked[-1] == {"refuse_radios": ["!0000beef"]}
+    with pytest.raises(su.SetupError):
+        wiz.refuse({"node": "bad", "refused": "1"})

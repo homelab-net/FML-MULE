@@ -95,6 +95,7 @@ import configparser
 import glob
 import hashlib
 import json
+import os
 import re
 import socket
 import struct
@@ -150,6 +151,11 @@ TAK_FRAMING_BYTES = 12
 UID_FRAMING_BYTES = 2
 #: What a carried uid may look like: ATAK/iTAK UUIDs, ANDROID-* ids, Windows SIDs.
 UID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}")
+# A Meshtastic node id as the python library names it: "!" and the 32-bit node
+# number in eight hex digits (meshtastic mesh_interface: f"!{num:08x}").
+NODE_ID = re.compile(r"![0-9a-f]{8}")
+# How long a TAK user heard on LoRa stays on --heard's list (an hour).
+HEARD_WINDOW_S = 3600.0
 #: Plain Meshtastic text is sent as "CALLSIGN: body".
 TEXT_FRAMING_BYTES = 2
 QUEUE_MAX = 50
@@ -414,6 +420,10 @@ class Translator:
     # node -> (callsign, uid, last seen, ambiguous), from TAKPackets heard on LoRa
     node_seen: dict[str, tuple[str, str, float, bool]] = field(default_factory=dict)
     sent_uid: dict[str, float] = field(default_factory=dict)  # uid put on LoRa -> t
+    # Radios the administrator refused (FTX backlog B-18), by node id. Node ids
+    # can be forged, so this stops a lost or blocked radio, not an attacker;
+    # a new channel key is the full cut-off.
+    refused_nodes: frozenset[str] = frozenset()
 
     def mesh_uid(self, node: str, callsign: str) -> str:
         """Return the uid this gateway mints for one EUD behind a remote MULE.
@@ -501,6 +511,8 @@ class Translator:
     def from_lora(self, m: LoraIn, now: float | None = None) -> list[Action]:
         """Decide what one accepted LoRa message becomes on the TAK side."""
         now = time.time() if now is None else now
+        if m.node in self.refused_nodes:
+            return [Refused("radio refused by the administrator")]
         if m.kind == "pli" and m.source != "tak":
             # A radio's own fix: a marker on the gateway's own session, never a
             # proxied TAK identity, and never learned as one (it would mark a
@@ -991,6 +1003,7 @@ class Gateway:
         self.failover = Failover(active=standby is None)
         self.multicast = getattr(a, "tak", "server") == "multicast"
         self.mc: dict[tuple[str, int], socket.socket] = {}
+        self.refused_mtime: float | None = None
 
     def relaying(self) -> bool:
         """Whether this gateway relays now (always, unless it is a standby)."""
@@ -1121,6 +1134,7 @@ class Gateway:
         """Forward accepted LoRa messages to the server."""
         while True:
             m: LoraIn = await inbox.get()
+            self.load_refused()
             if not self.relaying():
                 self.stats["standby_dropped"] += 1
                 continue
@@ -1313,11 +1327,53 @@ class Gateway:
                 log("failover", relaying=self.failover.active, authority=host)
             await asyncio.sleep(PROBE_INTERVAL_S)
 
+    def load_refused(self) -> None:
+        """Re-read --refused-radios when the file changes: one node id a line."""
+        path = getattr(self.a, "refused_radios", None)
+        if not path:
+            return
+        try:
+            mtime = os.stat(path).st_mtime
+        except OSError:
+            mtime = None
+        if mtime == self.refused_mtime:
+            return
+        self.refused_mtime = mtime
+        nodes = set()
+        if mtime is not None:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    word = line.split("#", 1)[0].strip()
+                    if NODE_ID.fullmatch(word):
+                        nodes.add(word)
+        self.tr.refused_nodes = frozenset(nodes)
+        log("refused radios", count=len(nodes))
+
+    def write_heard(self, now: float | None = None) -> None:
+        """Write the TAK users heard on LoRa recently, for the setup wizard."""
+        path = getattr(self.a, "heard", None)
+        if not path:
+            return
+        now = time.time() if now is None else now
+        rows = [
+            {"node": node, "callsign": cs, "uid": uid, "last_heard": int(t)}
+            for node, (cs, uid, t, _amb) in sorted(self.tr.node_seen.items())
+            if now - t < HEARD_WINDOW_S
+        ]
+        tmp = f"{path}.new"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(rows, f)
+        os.replace(tmp, path)
+
     async def report(self) -> None:
-        """Log counters every 60 s."""
+        """Log counters and refresh the heard list every 60 s."""
         while True:
             await asyncio.sleep(60)
             log("stats", **self.stats)
+            try:
+                self.write_heard()
+            except OSError as e:
+                log("heard list not written", err=str(e)[:120])
 
     async def run(self) -> None:
         """Run until killed, reconnecting across authority swaps."""
@@ -1391,6 +1447,11 @@ def main() -> None:
         help="show plain Meshtastic radios' own GPS positions on the TAK map",
     )
     p.add_argument("--pli-interval", type=float, default=60.0)
+    p.add_argument(
+        "--refused-radios",
+        help="file of radio node ids (!xxxxxxxx) whose traffic is dropped",
+    )
+    p.add_argument("--heard", help="where to write the TAK users heard on LoRa")
     a = p.parse_args()
     a.room = a.room or [ALL_CHAT]
     if a.tak == "server" and not (a.cert and a.key and a.ca):

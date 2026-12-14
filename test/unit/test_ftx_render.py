@@ -81,6 +81,9 @@ def test_the_authority_gateway_relays_through_the_tak_server(tmp_path: Path) -> 
     assert "--cert /etc/fml-ftx/gw/gw.pem" in unit
     assert "--tak multicast" not in unit
     assert "--standby-while-reachable" not in unit
+    # The setup wizard's refused radios and heard list (backlog B-18).
+    assert "--refused-radios /etc/fml-ftx/refused-radios.txt" in unit
+    assert "--heard /var/lib/fml-ftx/gw/heard.json" in unit
 
 
 def test_an_access_gateway_is_a_multicast_standby(tmp_path: Path) -> None:

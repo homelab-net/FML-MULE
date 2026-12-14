@@ -416,10 +416,13 @@ def values_for(
         )
         if n.role == "authority":
             # Relays between OpenTAKServer and LoRa all the time.
+            # Radios refused from the setup wizard, and the TAK users it heard
+            # on LoRa for the wizard's list (backlog B-18; ftx_setup.py).
             gw_args = (
                 f"--host ots.{domain} {common} --cert /etc/fml-ftx/gw/gw.pem "
                 "--key /etc/fml-ftx/gw/gw.key --ca /etc/fml-ftx/gw/ca.pem "
-                "--no-hostname-check"
+                "--no-hostname-check --refused-radios /etc/fml-ftx/refused-radios.txt "
+                "--heard /var/lib/fml-ftx/gw/heard.json"
             )
         else:
             # The LoRa fallback between nodes (INITIAL-CAPABILITY.md section 5):

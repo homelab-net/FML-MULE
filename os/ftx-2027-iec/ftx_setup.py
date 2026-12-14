@@ -1037,6 +1037,54 @@ def write_blocked(conf: Path, names: list[str], reload: Callable[[], object]) ->
     return True
 
 
+#: Radio node ids the LoRa gateway drops (backlog B-18), one a line; written
+#: by the root step, read by the gateway's --refused-radios.
+REFUSED_RADIOS = "refused-radios.txt"
+#: The gateway's list of TAK users heard on LoRa in the last hour (--heard).
+HEARD_FILE = Path("/var/lib/fml-ftx/gw/heard.json")
+#: A Meshtastic node id, as the gateway writes it (test/bench/fml-lora-gw.py).
+NODE_ID = re.compile(r"![0-9a-f]{8}")
+
+
+def refused_radios(conf: Path) -> set[str]:
+    """Return the radio node ids the gateway refuses now."""
+    path = conf / REFUSED_RADIOS
+    if not path.exists():
+        return set()
+    words = (ln.split("#", 1)[0].strip() for ln in path.read_text().splitlines())
+    return {w for w in words if NODE_ID.fullmatch(w)}
+
+
+def write_refused(conf: Path, nodes: list[str]) -> None:
+    """As root: write the refused radios; the gateway re-reads the file."""
+    bad = [n for n in nodes if not NODE_ID.fullmatch(n)]
+    if bad:
+        raise SetupError(f"not a radio node id: {bad[0]!r}")
+    path = conf / REFUSED_RADIOS
+    tmp = path.with_suffix(".new")
+    tmp.write_text(
+        "# Written by ftx_setup.py: radios refused in the setup wizard.\n"
+        + "".join(f"{n}\n" for n in sorted(set(nodes)))
+    )
+    tmp.chmod(0o644)
+    os.replace(tmp, path)
+
+
+def heard_radios(path: Path = HEARD_FILE) -> list[dict[str, Any]]:
+    """Return the TAK users the gateway heard on LoRa, or none if unreadable."""
+    try:
+        rows = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    if not isinstance(rows, list):
+        return []
+    return [
+        r
+        for r in rows
+        if isinstance(r, dict) and NODE_ID.fullmatch(str(r.get("node", "")))
+    ]
+
+
 #: The LoRa gateway's environment, which has the meshtastic package (install.sh).
 GW_PYTHON = "/opt/fml-ftx/gw-venv/bin/python"
 #: Written by install.sh --configure from ftx_radio.py url: the channel as the
@@ -1339,9 +1387,10 @@ class Wizard:
         conf: Path | None = None,
         host: Callable[..., Any] = host_call,
         radios: Callable[[], list[str]] = radio_devices,
+        heard: Callable[[], list[dict[str, Any]]] = heard_radios,
     ) -> None:
         """Hold everything a request needs."""
-        self.conf, self.host, self.radios = conf, host, radios
+        self.conf, self.host, self.radios, self.heard = conf, host, radios, heard
         self.registry = NodeRegistry(staging.parent / "nodes.json")
         self.joining: dict[str, Any] | None = None
         self.gate, self.mb, self.staging, self.maps_dir = gate, mb, staging, maps_dir
@@ -1569,6 +1618,7 @@ class Wizard:
             out.append(
                 "<p>No channel yet: this node was not set up from this page.</p>"
             )
+        out.append(self._heard_html(csrf))
         result = self.staging / RADIO_RESULT
         if result.exists():
             out.append(f"<p><b>{html.escape(result.read_text().strip())}</b></p>")
@@ -1587,6 +1637,47 @@ class Wizard:
             + (f"<table>{rows}</table>" if rows else "<p>No radio plugged in.</p>")
         )
         return "".join(out)
+
+    def _heard_html(self, csrf: str) -> str:
+        refused = refused_radios(self.conf) if self.conf else set()
+        heard = {r["node"]: r for r in self.heard()}
+        rows = []
+        for node in sorted(set(heard) | refused):
+            name = str(heard.get(node, {}).get("callsign", "")) or "(not heard lately)"
+            off = node in refused
+            verb, value = ("Allow", "0") if off else ("Refuse", "1")
+            rows.append(
+                f"<tr><td>{html.escape(name)}</td><td><code>{html.escape(node)}"
+                f"</code></td><td>{'<b class=bad>refused</b>' if off else 'relayed'}"
+                "</td><td><form method=post action=refuse style=margin:0>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                f"<input type=hidden name=node value={html.escape(node)}>"
+                f"<input type=hidden name=refused value={value}>"
+                f"<button>{verb}</button></form></td></tr>"
+            )
+        if not rows:
+            return ""
+        return (
+            "<h3>Radios heard on LoRa</h3><p>People reaching the TAK server by "
+            "their own radio in the last hour. <b>Refuse</b> stops this node "
+            "relaying a radio, for one that is lost or whose user is blocked. A "
+            "radio's number can be copied, so it does not stop someone "
+            "determined: only a new channel key does.</p>"
+            f"<table>{''.join(rows)}</table>"
+        )
+
+    def refuse(self, form: dict[str, str]) -> str:
+        """Ask the root step to refuse or allow one radio at the gateway."""
+        node = form.get("node", "")
+        if not NODE_ID.fullmatch(node):
+            raise SetupError("not a radio node id")
+        nodes = refused_radios(self.conf) if self.conf else set()
+        if form.get("refused") == "1":
+            nodes.add(node)
+        else:
+            nodes.discard(node)
+        self.request({"refuse_radios": sorted(nodes)})
+        return f"Radio {node} will be {'refused' if node in nodes else 'relayed'}."
 
     def radio(self, form: dict[str, str]) -> str:
         """Ask the root step to set up a plugged-in radio."""
@@ -1949,6 +2040,8 @@ def make_handler(wiz: Wizard) -> type:
                     return self._send(wiz.home(csrf, html.escape(wiz.disconnect())))
                 if action == "approve":
                     return self._send(wiz.home(csrf, html.escape(wiz.approve(form))))
+                if action == "refuse":
+                    return self._send(wiz.home(csrf, html.escape(wiz.refuse(form))))
                 if action == "radio":
                     return self._send(wiz.home(csrf, html.escape(wiz.radio(form))))
             except (SetupError, ValueError) as e:
@@ -2014,6 +2107,11 @@ def main(argv: list[str]) -> int:
                 ["/bin/bash", str(HERE / "install.sh"), "--configure"],
                 check=False,
             )
+            return 0
+        if "refuse_radios" in body:
+            req.unlink()
+            write_refused(a.conf, [str(n) for n in body["refuse_radios"]])
+            print("refused radios written; the gateway reads them at its next packet")
             return 0
         if "blocklist" in body:
             req.unlink()

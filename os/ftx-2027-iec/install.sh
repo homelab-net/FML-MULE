@@ -349,6 +349,10 @@ if [ -n "$LORA" ] || [ "$STANDARD" -eq 1 ]; then
   fi
   install -d -m 0750 -o root -g ftx-gw "$CONF/gw"
   if [ "$ROLE" = authority ]; then
+    # Radios refused from the setup wizard, and the gateway's list of TAK users
+    # heard on LoRa that the wizard shows (backlog B-18).
+    [ -e "$CONF/refused-radios.txt" ] || install -m 0644 /dev/null "$CONF/refused-radios.txt"
+    install -d -m 0755 -o ftx-gw -g ftx-gw /var/lib/fml-ftx/gw
     certdir="$OTS_HOME/ca/certs/$gwname"
     install -m 0640 -g ftx-gw "$certdir/$gwname.pem" "$CONF/gw/gw.pem"
     install -m 0640 -g ftx-gw "$certdir/$gwname.nopass.key" "$CONF/gw/gw.key"

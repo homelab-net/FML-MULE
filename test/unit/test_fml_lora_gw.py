@@ -810,3 +810,59 @@ def test_protobuf_mesh_datagrams_are_counted_not_guessed_at() -> None:
 def test_a_gateway_with_no_standby_target_always_relays() -> None:
     g, _, _ = _multicast_gateway(None)
     assert g.relaying() is True
+
+
+# --- radios refused by the administrator (FTX backlog B-18) ---------------------
+
+
+def test_a_refused_radio_reaches_nothing_and_others_still_do() -> None:
+    t = tr()
+    t.refused_nodes = frozenset({NODE})
+    for m in (
+        gw.LoraIn("chat", NODE, "LORA1", to=ROOM, text="hi"),
+        gw.LoraIn("pli", NODE, "LORA1", point=(38.8, -104.8, 0.0)),
+        gw.LoraIn("pli", NODE, "RADIO", point=(38.8, -104.8, 0.0), source="node"),
+    ):
+        got = only(t.from_lora(m))
+        assert isinstance(got, gw.Refused)
+        assert got.reason == "radio refused by the administrator"
+    other = only(t.from_lora(gw.LoraIn("chat", "!0000beef", "L2", to=ROOM, text="x")))
+    assert isinstance(other, gw.TakOut)
+
+
+def test_the_gateway_rereads_the_refused_file_and_writes_who_it_heard(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace as NS
+
+    refused, heard = tmp_path / "refused.txt", tmp_path / "heard.json"
+    args = NS(
+        uid=GW_UID,
+        room=[ROOM],
+        lora_format="tak",
+        pli_interval=60.0,
+        refused_radios=str(refused),
+        heard=str(heard),
+    )
+    g = gw.Gateway(args)
+    g.load_refused()
+    assert g.tr.refused_nodes == frozenset()  # no file yet: refuse nothing
+    refused.write_text(f"# header\n{NODE}\n!NOTANID\n!0000beef  # lost\n")
+    g.load_refused()
+    assert g.tr.refused_nodes == frozenset({NODE, "!0000beef"})
+    refused.write_text("")
+    import os
+
+    os.utime(refused, (time.time() + 5, time.time() + 5))
+    g.load_refused()
+    assert g.tr.refused_nodes == frozenset()
+
+    now = 10_000.0
+    g.tr.node_seen = {
+        NODE: ("ALPHA", "uid-a", now - 60, False),
+        "!0000beef": ("OLD", "uid-o", now - 2 * gw.HEARD_WINDOW_S, False),
+    }
+    g.write_heard(now)
+    assert json.loads(heard.read_text()) == [
+        {"node": NODE, "callsign": "ALPHA", "uid": "uid-a", "last_heard": 9940}
+    ]
