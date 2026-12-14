@@ -1,0 +1,1308 @@
+#!/usr/bin/env python3
+"""The FTX 2027 setup wizard: area of operations, map pull and field onboarding.
+
+EXPERIMENTAL TRACK (docs/experiments/ftx-2027-iec/). A small web page on the
+authority node, reached at https://ots.<domain>/setup/ from the deployer's
+laptop or phone, so a headless node needs no keyboard or screen. It is not the
+production design: `FML-ADR-084` (isolated onboarding network), `FML-ADR-047`
+(Mission Trust Service) and `FML-ADR-036` (step-ca) are the decided route, and
+INITIAL-CAPABILITY.md section 3 records the departure.
+
+The Program Owner's choices (2026-12-14): maps are pulled online at setup time
+from an area of operations (AOR) the deployer picks, which sets a 50 by 50 mile
+map zone; satellite to zoom 18; users are dynamic, with new onboards in the
+field. Everything else here is a default he may override.
+
+Commands:
+
+  serve   the wizard itself, as user ftx-setup, on 127.0.0.1 behind nginx
+  apply   as root: install the maps a pull left in staging (ftx-maps-apply.path)
+  sync    an access node: copy node A's maps into staging, then apply
+  code    write a new setup code's hash and print the code once
+
+Privilege split. The wizard downloads into its own staging directory and asks
+for an apply by writing a request file; a root path unit validates and installs
+it. The web process never writes /etc or restarts a service itself.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import html
+import http.client
+import http.cookiejar
+import http.server
+import importlib.util
+import json
+import math
+import os
+import re
+import secrets
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+
+#: The map zone the Program Owner set on 2026-12-14: a square 50 miles a side,
+#: centred on the AOR the deployer picks.
+AOR_SIDE_MILES = 50.0
+#: International mile (exact, NIST SP 811 appendix B).
+METRES_PER_MILE = 1609.344
+#: Mean Earth radius, IUGG (6371.0088 km), for the square's corner offsets.
+EARTH_RADIUS_M = 6371008.8
+#: The Program Owner chose zoom 18 for satellite on 2026-12-14.
+IMAGERY_MAX_ZOOM = 18
+#: Default, not his choice: topographic raster stops at 16 because each zoom
+#: level quadruples its size and the contour detail stops changing; he may raise
+#: it in the form.
+TOPO_MAX_ZOOM = 16
+#: Lowest zoom pulled: about 150 m per pixel at the equator, a regional view.
+MIN_ZOOM = 10
+#: Default parallel requests to the public map server per map. Not measured:
+#: the USGS servers could not be reached from where this was written.
+PULL_WORKERS = 4
+#: Space left free on the card when a pull is projected to fill it.
+DISK_RESERVE_BYTES = 2 * 1024**3
+#: A pull's size is projected from this many fetched tiles before it is trusted.
+PROJECTION_SAMPLE_TILES = 200
+#: OpenTAKServer user names: letters, digits, underscores, periods
+#: (defaultconfig.py, 1.8.4), no hyphens.
+USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_.]{1,64}")
+#: Failed setup-code attempts allowed in LOCKOUT_S before the page refuses.
+MAX_FAILED_LOGINS = 10
+LOCKOUT_S = 15 * 60
+#: A wizard session lasts an exercise day.
+SESSION_S = 12 * 3600
+#: The open join page: account creations allowed per phone address per window.
+JOIN_LIMIT = 5
+JOIN_WINDOW_S = 10 * 60
+#: Shortest password the join page accepts. OpenTAKServer 1.8.4 sets no minimum
+#: of its own (defaultconfig.py); this is a floor, not a policy.
+MIN_JOIN_PASSWORD = 8
+#: Where nginx forwards the wizard and the join page (nginx-ots.conf).
+SETUP_PREFIX = "/setup/"
+JOIN_PREFIX = "/join/"
+#: Where the internet check connects: the map source itself.
+MAP_HOST = ("basemap.nationalmap.gov", 443)
+
+#: The two maps one AOR pull makes: kind, builder source, title.
+AOR_MAPS = (
+    ("imagery", "usgs-imagery", "Satellite"),
+    ("topo", "usgs-topo", "Topographic"),
+)
+
+
+class SetupError(ValueError):
+    """An input the wizard refuses, with a message for the deployer."""
+
+
+def _load(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def tools_module(tools_dir: Path) -> ModuleType:
+    """Load the map builder (tools/ftx-mbtiles.py) by path."""
+    return _load("ftx_mbtiles", tools_dir / "ftx-mbtiles.py")
+
+
+# --- position -----------------------------------------------------------------
+
+_MGRS = re.compile(r"(\d{1,2})([C-HJ-NP-X])([A-HJ-NP-Z])([A-HJ-NP-V])(\d*)")
+#: Minimum northing of each latitude band (NGA MGRS; as in the proj4js mgrs
+#: module's getMinNorthing).
+_BAND_MIN_NORTHING = dict(
+    zip(
+        "CDEFGHJKLMNPQRSTUVWX",
+        (
+            1100000,
+            2000000,
+            2800000,
+            3700000,
+            4600000,
+            5500000,
+            6400000,
+            7300000,
+            8200000,
+            9100000,
+            0,
+            800000,
+            1700000,
+            2600000,
+            3500000,
+            4400000,
+            5300000,
+            6200000,
+            7000000,
+            7900000,
+        ),
+        strict=True,
+    )
+)
+
+
+def _letter_steps(origin: str, target: str, last: str) -> int:
+    """How many 100 km squares from origin to target, skipping I and O."""
+    cur, steps, wrapped = ord(origin), 0, False
+    while chr(cur) != target:
+        cur += 1
+        if chr(cur) in "IO":
+            cur += 1
+        if cur > ord(last):
+            if wrapped:
+                raise SetupError(f"MGRS letter {target} is not valid here")
+            cur, wrapped = ord("A"), True
+        steps += 1
+    return steps
+
+
+def utm_to_latlon(zone: int, band: str, easting: float, northing: float) -> tuple:
+    """WGS 84 UTM to latitude and longitude (Snyder, USGS PP 1395, eq. 8-12)."""
+    k0, a, ecc = 0.9996, 6378137.0, 0.00669438
+    e1 = (1 - math.sqrt(1 - ecc)) / (1 + math.sqrt(1 - ecc))
+    ep = ecc / (1 - ecc)
+    x, y = easting - 500000.0, northing
+    if band < "N":
+        y -= 10000000.0
+    mu = (y / k0) / (a * (1 - ecc / 4 - 3 * ecc**2 / 64 - 5 * ecc**3 / 256))
+    p = (
+        mu
+        + (3 * e1 / 2 - 27 * e1**3 / 32) * math.sin(2 * mu)
+        + (21 * e1**2 / 16 - 55 * e1**4 / 32) * math.sin(4 * mu)
+        + (151 * e1**3 / 96) * math.sin(6 * mu)
+    )
+    n1 = a / math.sqrt(1 - ecc * math.sin(p) ** 2)
+    t1, c1 = math.tan(p) ** 2, ep * math.cos(p) ** 2
+    r1 = a * (1 - ecc) / (1 - ecc * math.sin(p) ** 2) ** 1.5
+    d = x / (n1 * k0)
+    lat = p - (n1 * math.tan(p) / r1) * (
+        d**2 / 2
+        - (5 + 3 * t1 + 10 * c1 - 4 * c1**2 - 9 * ep) * d**4 / 24
+        + (61 + 90 * t1 + 298 * c1 + 45 * t1**2 - 252 * ep - 3 * c1**2) * d**6 / 720
+    )
+    lon = (
+        d
+        - (1 + 2 * t1 + c1) * d**3 / 6
+        + (5 - 2 * c1 + 28 * t1 - 3 * c1**2 + 8 * ep + 24 * t1**2) * d**5 / 120
+    ) / math.cos(p)
+    return math.degrees(lat), (zone - 1) * 6 - 180 + 3 + math.degrees(lon)
+
+
+def mgrs_to_latlon(text: str) -> tuple[float, float]:
+    """Return the south-west corner of an MGRS square as latitude, longitude."""
+    s = re.sub(r"\s+", "", text).upper()
+    m = _MGRS.fullmatch(s)
+    if not m:
+        raise SetupError(f"{text!r} is not an MGRS reference")
+    zone, band, col, row, digits = m.groups()
+    z = int(zone)
+    if not 1 <= z <= 60 or len(digits) % 2 or len(digits) > 10:
+        raise SetupError(f"{text!r} is not an MGRS reference")
+    half = len(digits) // 2
+    scale = 10 ** (5 - half)
+    east = int(digits[:half] or 0) * scale
+    north = int(digits[half:] or 0) * scale
+    sset = z % 6 or 6
+    east += 100000 * (1 + _letter_steps("AJSAJS"[sset - 1], col, "Z"))
+    north100k = 100000 * _letter_steps("AFAFAF"[sset - 1], row, "V")
+    while north100k < _BAND_MIN_NORTHING[band]:
+        north100k += 2000000
+    return utm_to_latlon(z, band, east, north + north100k)
+
+
+def parse_position(text: str) -> tuple[float, float]:
+    """Latitude, longitude from "lat, lon" in decimal degrees or MGRS."""
+    t = text.strip()
+    nums = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)", t)
+    if nums:
+        lat, lon = float(nums.group(1)), float(nums.group(2))
+        if not (-80 <= lat <= 84 and -180 <= lon <= 180):
+            raise SetupError("latitude must be -80 to 84 and longitude -180 to 180")
+        return lat, lon
+    return mgrs_to_latlon(t)
+
+
+def aor_bbox(
+    lat: float, lon: float, side_miles: float = AOR_SIDE_MILES
+) -> tuple[float, float, float, float]:
+    """West, south, east, north of the square side_miles a side around lat, lon."""
+    half = side_miles * METRES_PER_MILE / 2
+    dlat = math.degrees(half / EARTH_RADIUS_M)
+    dlon = math.degrees(half / (EARTH_RADIUS_M * math.cos(math.radians(lat))))
+    return lon - dlon, lat - dlat, lon + dlon, lat + dlat
+
+
+# --- users --------------------------------------------------------------------
+
+
+def parse_usernames(text: str) -> list[str]:
+    """One user name a line; refuse what OpenTAKServer would refuse."""
+    names, bad = [], []
+    for line in text.splitlines():
+        name = line.strip()
+        if not name:
+            continue
+        (names if USERNAME_PATTERN.fullmatch(name) else bad).append(name)
+    if bad:
+        raise SetupError(
+            "user names may use letters, digits, underscores and periods only: "
+            + ", ".join(bad)
+        )
+    if len(set(n.lower() for n in names)) != len(names):
+        raise SetupError("the list names someone twice")
+    return names
+
+
+class OtsApi:
+    """A cookie-holding JSON client for OpenTAKServer's web API on loopback."""
+
+    def __init__(self, base: str) -> None:
+        """Remember the base URL; nothing connects yet."""
+        self.base = base.rstrip("/")
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
+        )
+
+    def post(self, path: str, body: dict[str, Any]) -> tuple[int, dict]:
+        """POST JSON; return the status and the decoded body ({} if none)."""
+        req = urllib.request.Request(  # noqa: S310 (loopback http)
+            self.base + path,
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with self.opener.open(req, timeout=10) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"{}")
+            except json.JSONDecodeError:
+                return e.code, {}
+
+
+def add_users(
+    names: list[str],
+    admin_password: str,
+    api: OtsApi,
+    token: Callable[[], str] = lambda: secrets.token_urlsafe(9),
+) -> list[tuple[str, str, str]]:
+    """Create each user; return (name, password or "", outcome) rows."""
+    status, _ = api.post(
+        "/api/login", {"username": "administrator", "password": admin_password}
+    )
+    if status != 200:
+        raise SetupError("OpenTAKServer refused the administrator login")
+    rows = []
+    for name in names:
+        pw = token()
+        status, body = api.post(
+            "/api/user/add",
+            {
+                "username": name,
+                "password": pw,
+                "confirm_password": pw,
+                "roles": ["user"],
+            },
+        )
+        if status == 200:
+            rows.append((name, pw, "created"))
+        elif "exist" in json.dumps(body).lower():
+            rows.append((name, "", "already exists"))
+        else:
+            rows.append((name, "", f"refused (HTTP {status})"))
+    return rows
+
+
+# --- access -------------------------------------------------------------------
+
+
+class Gate:
+    """Sign-in with the TAK administrator's password, sessions, and a lockout.
+
+    The Program Owner chose on 2026-12-14 that the deployer uses the same login
+    as the TAK administrator, so there is no second credential to manage.
+    """
+
+    def __init__(
+        self, verify: Callable[[str], bool], clock: Callable[[], float] = time.time
+    ) -> None:
+        """verify(password) asks OpenTAKServer; sessions live in memory only."""
+        self.verify = verify
+        self.clock = clock
+        self.failures: list[float] = []
+        self.sessions: dict[str, tuple[float, str]] = {}
+        self.lock = threading.Lock()
+
+    def locked(self) -> bool:
+        """Whether too many wrong passwords were tried recently."""
+        now = self.clock()
+        self.failures = [t for t in self.failures if now - t < LOCKOUT_S]
+        return len(self.failures) >= MAX_FAILED_LOGINS
+
+    def login(self, password: str) -> str | None:
+        """Return a new session id for the right password, else None."""
+        with self.lock:
+            if self.locked():
+                return None
+        ok = bool(password) and self.verify(password)
+        with self.lock:
+            if not ok:
+                self.failures.append(self.clock())
+                return None
+            sid = secrets.token_urlsafe(32)
+            self.sessions[sid] = (self.clock() + SESSION_S, secrets.token_urlsafe(16))
+            return sid
+
+    def csrf(self, sid: str | None) -> str | None:
+        """Return the session's form token, or None if the session is not valid."""
+        with self.lock:
+            entry = self.sessions.get(sid or "")
+            if entry is None or entry[0] < self.clock():
+                self.sessions.pop(sid or "", None)
+                return None
+            return entry[1]
+
+
+def admin_verifier(api: Callable[[], OtsApi]) -> Callable[[str], bool]:
+    """Check a password against OpenTAKServer's administrator login."""
+
+    def verify(password: str) -> bool:
+        try:
+            status, _ = api().post(
+                "/api/login", {"username": "administrator", "password": password}
+            )
+        except OSError:
+            return False
+        return status == 200
+
+    return verify
+
+
+class Throttle:
+    """At most `limit` uses per key in `window` seconds (the open join page)."""
+
+    def __init__(
+        self, limit: int, window: float, clock: Callable[[], float] = time.time
+    ) -> None:
+        """Remember the limit; uses are kept in memory only."""
+        self.limit, self.window, self.clock = limit, window, clock
+        self.uses: dict[str, list[float]] = {}
+        self.lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        """Count one use for key; False once over the limit."""
+        with self.lock:
+            now = self.clock()
+            recent = [t for t in self.uses.get(key, []) if now - t < self.window]
+            if len(recent) >= self.limit:
+                self.uses[key] = recent
+                return False
+            self.uses[key] = [*recent, now]
+            return True
+
+
+# --- pulling and applying maps ------------------------------------------------
+
+
+def internet_ok(addr: tuple[str, int] = MAP_HOST, timeout: float = 3.0) -> bool:
+    """Whether the map server answers a TCP connection over whatever WAN exists."""
+    try:
+        with socket.create_connection(addr, timeout):
+            return True
+    except OSError:
+        return False
+
+
+def map_set_id(stamp: float) -> str:
+    """Name one AOR pull: kept beside earlier pulls, not over them."""
+    return time.strftime("aor-%y%m%d-%H%M", time.gmtime(stamp))
+
+
+def plan_maps(
+    mb: ModuleType,
+    bbox: tuple[float, float, float, float],
+    imagery_max: int = IMAGERY_MAX_ZOOM,
+    topo_max: int = TOPO_MAX_ZOOM,
+    stamp: float | None = None,
+) -> list[dict[str, Any]]:
+    """List the maps one pull makes, with exact tile counts."""
+    if not MIN_ZOOM <= topo_max <= 18 or not MIN_ZOOM <= imagery_max <= 19:
+        raise SetupError("zoom out of range")
+    prefix = map_set_id(time.time() if stamp is None else stamp)
+    w, s, e, n = bbox
+    where = f"{(s + n) / 2:.3f}, {(w + e) / 2:.3f}"
+    day = prefix[4:10]
+    out = []
+    for kind, source, title in AOR_MAPS:
+        zmax = imagery_max if kind == "imagery" else topo_max
+        template, attribution = mb.SOURCES[source]
+        out.append(
+            {
+                "id": f"{prefix}-{kind}",
+                "set": prefix,
+                "source": source,
+                "template": template,
+                "title": f"{title} {where} ({day})",
+                "attribution": attribution,
+                "zooms": [MIN_ZOOM, zmax],
+                "tiles": mb.count(bbox, (MIN_ZOOM, zmax)),
+            }
+        )
+    return out
+
+
+def evictable(maps_dir: Path, keep: set[str]) -> list[Path]:
+    """List stores a pull may remove for room, oldest first, never one in keep."""
+    stores = [p for p in maps_dir.glob("*.mbtiles") if p.stem not in keep]
+    return sorted(stores, key=lambda p: p.stat().st_mtime)
+
+
+class Pull:
+    """One background map pull into staging, with progress for the page.
+
+    Maps already on the node stay: the Program Owner chose on 2026-12-14 that a
+    new AOR does not replace them, except where the card would otherwise fill.
+    Then the oldest stores go first, through the same root apply step.
+    """
+
+    def __init__(
+        self,
+        mb: ModuleType,
+        staging: Path,
+        maps_dir: Path,
+        maps: list[dict[str, Any]],
+        bbox: tuple[float, float, float, float],
+        request: Callable[[dict[str, Any]], None],
+        workers: int = PULL_WORKERS,
+        fetch: Callable[[str], bytes] | None = None,
+        free_bytes: Callable[[], int] | None = None,
+    ) -> None:
+        """Set up; start() runs it."""
+        self.mb, self.staging, self.maps_dir = mb, staging, maps_dir
+        self.maps, self.bbox, self.request, self.workers = maps, bbox, request, workers
+        self.fetch = fetch or mb.fetch_http
+        self.free_bytes = free_bytes or (lambda: shutil.disk_usage(staging).free)
+        self.state: dict[str, Any] = {
+            "running": False,
+            "map": "",
+            "done": 0,
+            "total": sum(m["tiles"] for m in maps),
+            "bytes": 0,
+            "failed": 0,
+            "removed": [],
+            "error": "",
+            "finished": False,
+        }
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self.thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        """Run in a background thread."""
+        self.state["running"] = True
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        """Ask the pull to stop after the current batch; it can be resumed."""
+        self._stop.set()
+
+    def _make_room(self) -> None:
+        done, have = self.state["done"], self.state["bytes"]
+        if done < PROJECTION_SAMPLE_TILES or not have:
+            return
+        need = (self.state["total"] - done) * have / done
+        short = need - (self.free_bytes() - DISK_RESERVE_BYTES)
+        if short <= 0:
+            return
+        keep = {m["id"] for m in self.maps}
+        remove = []
+        for store in evictable(self.maps_dir, keep):
+            if short <= 0:
+                break
+            remove.append(store.stem)
+            short -= store.stat().st_size
+        if short > 0:
+            self.state["error"] = (
+                f"not enough space: about {need / 1024**3:.1f} GB more is needed "
+                "even with the older maps removed. Lower the zooms, then start again."
+            )
+            self._stop.set()
+            return
+        self.request({"add": [], "remove": remove})
+        self.state["removed"] += remove
+
+    def run(self) -> None:
+        """Pull every map, then ask for them to be installed."""
+        self.staging.mkdir(parents=True, exist_ok=True)
+        base = 0
+        try:
+            for m in self.maps:
+                self.state["map"] = m["title"]
+
+                def progress(done: int, _total: int, base: int = base) -> None:
+                    self.state["done"] = base + done
+                    self._make_room()
+
+                stats = self.mb.build(
+                    self.staging / f"{m['id']}.mbtiles",
+                    m["template"],
+                    m["attribution"],
+                    m["title"],
+                    self.bbox,
+                    tuple(m["zooms"]),
+                    fetch=self._counting_fetch,
+                    workers=self.workers,
+                    progress=progress,
+                    stop=self._stop.is_set,
+                )
+                self.state["failed"] += stats["failed"]
+                base += m["tiles"]
+                if self._stop.is_set():
+                    break
+            if self._stop.is_set():
+                return
+            if self.state["failed"]:
+                self.state["error"] = (
+                    f"{self.state['failed']} tiles failed to download. Start the pull "
+                    "again to retry them; finished tiles are kept."
+                )
+                return
+            self.request(
+                {
+                    "add": [{"id": m["id"], "title": m["title"]} for m in self.maps],
+                    "remove": [],
+                }
+            )
+            self.state["finished"] = True
+        except Exception as e:
+            self.state["error"] = f"pull failed: {e}"
+        finally:
+            self.state["running"] = False
+
+    def _counting_fetch(self, url: str) -> bytes:
+        data = self.fetch(url)
+        with self._lock:
+            self.state["bytes"] += len(data)
+        return data
+
+
+def request_apply(staging: Path) -> Callable[[dict[str, Any]], None]:
+    """Return a function that asks the root apply unit to act.
+
+    The unit is ftx-maps-apply.path.
+
+    The request is written whole and renamed into place, so the path unit never
+    reads half a file.
+    """
+
+    def ask(req: dict[str, Any]) -> None:
+        staging.mkdir(parents=True, exist_ok=True)
+        tmp = staging / "request.json.new"
+        tmp.write_text(json.dumps(req))
+        os.replace(tmp, staging / "request.json")
+
+    return ask
+
+
+def file_sha256(path: Path) -> str:
+    """SHA-256 of a file, read in 1 MiB blocks."""
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while block := f.read(1 << 20):
+            h.update(block)
+    return h.hexdigest()
+
+
+def mb_metadata(path: Path) -> dict[str, str]:
+    """Read an MBTiles file's metadata table."""
+    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
+        return dict(db.execute("SELECT name, value FROM metadata"))
+
+
+def apply(
+    staging: Path,
+    maps_dir: Path,
+    conf: Path,
+    mb: ModuleType,
+    render: ModuleType,
+    out_root: Path = Path("/"),
+    restart: Callable[[], None] = lambda: None,
+) -> list[str]:
+    """Carry out staging/request.json as root; return the maps now installed.
+
+    A request adds stores from staging, removes named stores, or with
+    ``replace`` makes the node's maps exactly the added set (an access node
+    copying the host). Every added store is validated as ATAK reads it before
+    anything moves, and the map list is rebuilt from the stores' own metadata,
+    so the renderer's store check cannot disagree with them.
+    """
+    import yaml  # the node's python3-yaml, as the renderer uses
+
+    req_path = staging / "request.json"
+    req = json.loads(req_path.read_text())
+    dep_path, node_path = conf / "deployment.yml", conf / "node.yml"
+    dep = yaml.safe_load(dep_path.read_text())
+    remove = set(req.get("remove", []))
+    added = []
+    for a in req.get("add", []):
+        mid = str(a["id"])
+        if not render.MAP_ID_PATTERN.fullmatch(mid):
+            raise SetupError(f"map id {mid!r} refused")
+        problems = mb.validate(staging / f"{mid}.mbtiles")
+        if problems:
+            raise SetupError(f"{mid}: " + "; ".join(problems))
+        added.append((mid, str(a.get("title", mid))))
+    keep = [] if req.get("replace") else list(dep.get("maps") or [])
+    entries = [m for m in keep if m["id"] not in remove | {a for a, _ in added}]
+    maps_dir.mkdir(parents=True, exist_ok=True)
+    for mid, title in added:
+        dest = maps_dir / f"{mid}.mbtiles"
+        os.replace(staging / f"{mid}.mbtiles", dest)
+        meta = mb_metadata(dest)
+        entries.append(
+            {
+                "id": mid,
+                "title": title,
+                "format": meta["format"],
+                "min_zoom": int(meta["minzoom"]),
+                "max_zoom": int(meta["maxzoom"]),
+                "attribution": meta["attribution"],
+            }
+        )
+    current = {m["id"] for m in entries}
+    for old in maps_dir.glob("*.mbtiles"):
+        if old.stem not in current:
+            old.unlink()
+    dep["maps"] = entries
+    tmp = dep_path.with_suffix(".yml.new")
+    tmp.write_text(yaml.safe_dump(dep, sort_keys=False))
+    os.replace(tmp, dep_path)
+    render.check_map_stores(render.resolve_maps(dep), maps_dir)
+    node = yaml.safe_load(node_path.read_text())
+    rendered = staging / "render"
+    shutil.rmtree(rendered, ignore_errors=True)
+    render.render(dep, node, render.read_secrets(conf / "secrets.env"), rendered)
+    for f in rendered.rglob("*"):
+        rel = f.relative_to(rendered).as_posix()
+        if f.is_file() and rel.startswith(("etc/fml-ftx/martin.yaml", "var/lib/")):
+            dest = out_root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(f, dest)
+            dest.chmod(0o644)
+    for old in (out_root / "var/lib/fml-ftx/www/sources").glob("*.xml"):
+        if old.stem not in current:
+            old.unlink()
+    shutil.rmtree(rendered, ignore_errors=True)
+    publish_manifest(maps_dir, entries)
+    req_path.unlink()
+    restart()
+    return [m["id"] for m in entries]
+
+
+def publish_manifest(maps_dir: Path, entries: list[dict[str, Any]]) -> None:
+    """maps/manifest.json, which access nodes copy from (served at /maps/)."""
+    files = []
+    for e in entries:
+        p = maps_dir / f"{e['id']}.mbtiles"
+        files.append(
+            {**e, "file": p.name, "size": p.stat().st_size, "sha256": file_sha256(p)}
+        )
+    tmp = maps_dir / "manifest.json.new"
+    tmp.write_text(json.dumps({"maps": files}, indent=1))
+    os.replace(tmp, maps_dir / "manifest.json")
+
+
+# --- an access node copying the host's maps -------------------------------------
+
+
+def http_get(url: str, start: int = 0, timeout: float = 30) -> http.client.HTTPResponse:
+    """Open url, asking for bytes from start onwards."""
+    headers = {"Range": f"bytes={start}-"} if start else {}
+    req = urllib.request.Request(url, headers=headers)  # noqa: S310 (the host, LAN)
+    return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310
+
+
+def sync(
+    base: str,
+    maps_dir: Path,
+    staging: Path,
+    request: Callable[[dict[str, Any]], None],
+    opener: Callable[..., Any] = http_get,
+) -> bool:
+    """Copy the host's maps into staging when they differ; True if it did.
+
+    Resumes a partial download with an HTTP range request, and checks each
+    file's SHA-256 against the host's manifest before asking for an apply.
+    """
+    with opener(f"{base}/maps/manifest.json") as r:
+        remote = json.loads(r.read())
+    local_path = maps_dir / "manifest.json"
+    local = json.loads(local_path.read_text()) if local_path.exists() else {"maps": []}
+    if [m["sha256"] for m in remote["maps"]] == [m["sha256"] for m in local["maps"]]:
+        return False
+    staging.mkdir(parents=True, exist_ok=True)
+    have_here = {m["id"]: m["sha256"] for m in local["maps"]}
+    add = []
+    for m in remote["maps"]:
+        if have_here.get(m["id"]) == m["sha256"]:
+            shutil.copyfile(maps_dir / m["file"], staging / m["file"])
+            add.append({"id": m["id"], "title": m["title"]})
+            continue
+        dest = staging / m["file"]
+        if dest.exists() and dest.stat().st_size >= m["size"]:
+            if file_sha256(dest) == m["sha256"]:
+                add.append({"id": m["id"], "title": m["title"]})
+                continue
+            dest.unlink()
+        have = dest.stat().st_size if dest.exists() else 0
+        with opener(f"{base}/maps/{m['file']}", have) as r:
+            if have and getattr(r, "status", 206) != 206:
+                have = 0  # the server ignored the range: start over
+            with dest.open("ab" if have else "wb") as f:
+                shutil.copyfileobj(r, f, 1 << 20)
+        if file_sha256(dest) != m["sha256"]:
+            dest.unlink()
+            raise SetupError(f"{m['file']} did not match the host's checksum")
+        add.append({"id": m["id"], "title": m["title"]})
+    request({"add": add, "remove": [], "replace": True})
+    return True
+
+
+# --- the open join page -------------------------------------------------------
+
+
+def join(
+    form: dict[str, str],
+    admin_password: str,
+    api: OtsApi,
+) -> str:
+    """Create the account a newcomer asked for; return what to tell them.
+
+    The Program Owner chose on 2026-12-14 that anyone who gets onto the network
+    can join: the Wi-Fi passphrase is the only gate, as recorded in
+    INITIAL-CAPABILITY.md section 3.
+    """
+    names = parse_usernames(form.get("username", ""))
+    if len(names) != 1:
+        raise SetupError("type one user name")
+    pw, again = form.get("password", ""), form.get("password2", "")
+    if len(pw) < MIN_JOIN_PASSWORD or pw != again:
+        raise SetupError(
+            f"the two passwords must match and be at least {MIN_JOIN_PASSWORD} "
+            "characters"
+        )
+    rows = add_users(names, admin_password, api, token=lambda: pw)
+    _name, _pw, outcome = rows[0]
+    if outcome != "created":
+        raise SetupError(f"that user name {outcome}; pick another")
+    return names[0]
+
+
+# --- the pages ----------------------------------------------------------------
+
+STYLE = (
+    "body{font-family:sans-serif;max-width:46em;margin:1em auto;padding:0 1em}"
+    "table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3em .6em}"
+    "input,textarea{font-size:1em}.bad{color:#b00}.ok{color:#070}"
+    "#map{position:relative;width:384px;height:384px;overflow:hidden;"
+    "border:1px solid #999;cursor:crosshair;background:#ddd}"
+    "#map img{position:absolute;width:128px;height:128px}"
+)
+
+#: A three-by-three tile map: arrows pan, plus and minus zoom, a click fills
+#: the centre field. No library: nothing to vendor or fetch from the internet.
+MAP_JS = """
+<div id=map></div>
+<p><button type=button onclick="mv(0,-1)">&uarr;</button>
+<button type=button onclick="mv(0,1)">&darr;</button>
+<button type=button onclick="mv(-1,0)">&larr;</button>
+<button type=button onclick="mv(1,0)">&rarr;</button>
+<button type=button onclick="zm(1)">+</button>
+<button type=button onclick="zm(-1)">&minus;</button></p>
+<script>
+var z=4,cx=3,cy=6;
+function draw(){var m=document.getElementById('map');m.innerHTML='';
+for(var i=0;i<3;i++)for(var j=0;j<3;j++){var n=1<<z,x=((cx-1+i)%n+n)%n,
+y=cy-1+j;if(y<0||y>=n)continue;var im=document.createElement('img');
+im.src='basemap/'+z+'/'+x+'/'+y;im.style.left=i*128+'px';im.style.top=j*128+'px';
+m.appendChild(im);}}
+function mv(dx,dy){cx+=dx;cy+=dy;draw();}
+function zm(d){if(z+d<1||z+d>15)return;cx=d>0?cx*2+1:cx>>1;cy=d>0?cy*2+1:cy>>1;
+z+=d;draw();}
+document.getElementById('map').onclick=function(e){var r=this.getBoundingClientRect(),
+n=1<<z,tx=cx-1+(e.clientX-r.left)/128,ty=cy-1+(e.clientY-r.top)/128,
+lon=tx/n*360-180,lat=Math.atan(Math.sinh(Math.PI*(1-2*ty/n)))*180/Math.PI;
+document.getElementsByName('position')[0].value=lat.toFixed(5)+', '+lon.toFixed(5);};
+draw();
+</script>
+"""
+
+
+def page(title: str, body: str, refresh: bool = False) -> bytes:
+    """Build a whole HTML page."""
+    meta = '<meta http-equiv="refresh" content="5">' if refresh else ""
+    return (
+        "<!doctype html><html><head><meta charset=utf-8>"
+        '<meta name=viewport content="width=device-width">'
+        f"{meta}<title>{html.escape(title)}</title><style>{STYLE}</style></head>"
+        f"<body><h1>{html.escape(title)}</h1>{body}</body></html>"
+    ).encode()
+
+
+def basemap_tile(
+    z: int,
+    x: int,
+    y: int,
+    online: Callable[[], bool],
+    mb: ModuleType,
+    local: Callable[[int, int, int], bytes | None],
+) -> bytes | None:
+    """Find a tile for the area picker: this node's maps, else the topo source."""
+    data = local(z, x, y)
+    if data is not None:
+        return data
+    if not online():
+        return None
+    template, _ = mb.SOURCES["usgs-topo"]
+    try:
+        return mb.fetch_http(template.format(z=z, x=x, y=y), timeout=10)
+    except (urllib.error.URLError, OSError):
+        return None
+
+
+def local_tile(maps_dir: Path) -> Callable[[int, int, int], bytes | None]:
+    """Read a tile from the newest topographic store on this node, if any."""
+
+    def read(z: int, x: int, y: int) -> bytes | None:
+        stores = sorted(
+            maps_dir.glob("*topo*.mbtiles"), key=lambda p: p.stat().st_mtime
+        )
+        for store in reversed(stores):
+            with sqlite3.connect(f"file:{store}?mode=ro", uri=True) as db:
+                row = db.execute(
+                    "SELECT tile_data FROM tiles WHERE zoom_level=? AND "
+                    "tile_column=? AND tile_row=?",
+                    (z, x, (2**z - 1) - y),
+                ).fetchone()
+            if row:
+                return bytes(row[0])
+        return None
+
+    return read
+
+
+class Wizard:
+    """The wizard's state, shared by every request."""
+
+    def __init__(
+        self,
+        gate: Gate,
+        mb: ModuleType,
+        staging: Path,
+        maps_dir: Path,
+        admin_password: Callable[[], str],
+        api: Callable[[], OtsApi],
+        online: Callable[[], bool] = internet_ok,
+        request: Callable[[dict[str, Any]], None] | None = None,
+        join_throttle: Throttle | None = None,
+    ) -> None:
+        """Hold everything a request needs."""
+        self.gate, self.mb, self.staging, self.maps_dir = gate, mb, staging, maps_dir
+        self.admin_password, self.api, self.online = admin_password, api, online
+        self.request = request or request_apply(staging)
+        self.join_throttle = join_throttle or Throttle(JOIN_LIMIT, JOIN_WINDOW_S)
+        self.pull: Pull | None = None
+        self.plan: dict[str, Any] | None = None
+        self.added: list[str] = []
+
+    def home(self, csrf: str, note: str = "") -> bytes:
+        """Status, the AOR form and the users form."""
+        online = self.online()
+        maps = sorted(p.stem for p in self.maps_dir.glob("*.mbtiles"))
+        parts = [f"<p>{note}</p>" if note else ""]
+        parts.append(
+            "<h2>Node</h2><ul>"
+            f"<li>Internet for a map pull: "
+            f"{'<b class=ok>yes</b>' if online else '<b class=bad>no</b>'}</li>"
+            f"<li>Maps on this node: {html.escape(', '.join(maps) or 'none')}</li>"
+            f"<li>Free space: {shutil.disk_usage(self.maps_dir).free / 1024**3:.1f} GB"
+            "</li></ul>"
+        )
+        parts.append(self._pull_html(csrf))
+        parts.append(
+            "<h2>1. Area of operations</h2>"
+            f"<p>A square {AOR_SIDE_MILES:g} miles a side around the centre. Click "
+            "the map, or type latitude and longitude (<code>38.83, -104.82</code>) "
+            "or MGRS (<code>13S EC 12345 67890</code>). A new area is added beside "
+            "the maps already here; older maps are removed only if the card would "
+            "fill.</p>"
+            f"{MAP_JS}"
+            "<form method=post action=plan>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            "<p><input name=position size=30 required> centre<br>"
+            f"Satellite to zoom <input name=imagery_max value={IMAGERY_MAX_ZOOM} "
+            "size=2>, topographic to zoom "
+            f"<input name=topo_max value={TOPO_MAX_ZOOM} size=2></p>"
+            "<button>Show the area and its size</button></form>"
+        )
+        parts.append(
+            "<h2>2. Users</h2>"
+            "<p>Anyone on the Wi-Fi can make their own account at "
+            "<code>https://ots.&lt;domain&gt;/join/</code>. To make accounts for "
+            "others, type one user name a line; each gets a random password, shown "
+            "once.</p>"
+            "<form method=post action=users>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            "<textarea name=names rows=5 cols=30></textarea><br>"
+            "<button>Create the users</button></form>"
+        )
+        if self.added:
+            parts.append(
+                "<p>Added from this page since the node started: "
+                + html.escape(", ".join(self.added))
+                + "</p>"
+            )
+        running = bool(self.pull and self.pull.state["running"])
+        return page("FTX node setup", "".join(parts), refresh=running)
+
+    def _pull_html(self, csrf: str) -> str:
+        if not self.pull:
+            return ""
+        s = self.pull.state
+        pct = 100 * s["done"] / s["total"] if s["total"] else 0
+        out = (
+            "<h2>Map pull</h2>"
+            f"<p>{html.escape(s['map'])}: {s['done']:,} of {s['total']:,} tiles "
+            f"({pct:.1f} %), {s['bytes'] / 1024**3:.2f} GB fetched"
+        )
+        if s["done"] >= PROJECTION_SAMPLE_TILES and s["bytes"]:
+            est = s["total"] * s["bytes"] / max(s["done"], 1) / 1024**3
+            out += f", about {est:.1f} GB in all"
+        out += "</p>"
+        if s["removed"]:
+            out += (
+                "<p>Removed to make room: "
+                + html.escape(", ".join(s["removed"]))
+                + "</p>"
+            )
+        if s["error"]:
+            out += f"<p class=bad>{html.escape(s['error'])}</p>"
+        if s["finished"]:
+            out += "<p class=ok>Done. The new maps are being installed.</p>"
+        if s["running"]:
+            out += (
+                "<form method=post action=stop>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                "<button>Stop (finished tiles are kept)</button></form>"
+            )
+        return out
+
+    def make_plan(self, form: dict[str, str], csrf: str) -> bytes:
+        """Show the area and tile counts, with a button to start."""
+        lat, lon = parse_position(form.get("position", ""))
+        bbox = aor_bbox(lat, lon)
+        maps = plan_maps(
+            self.mb,
+            bbox,
+            int(form.get("imagery_max", IMAGERY_MAX_ZOOM)),
+            int(form.get("topo_max", TOPO_MAX_ZOOM)),
+        )
+        self.plan = {"bbox": bbox, "maps": maps}
+        rows = "".join(
+            f"<tr><td>{html.escape(m['title'])}</td><td>{m['zooms'][0]} to "
+            f"{m['zooms'][1]}</td><td>{m['tiles']:,}</td></tr>"
+            for m in maps
+        )
+        w, s, e, n = bbox
+        body = (
+            f"<p>Centre {lat:.5f}, {lon:.5f}. Corners {s:.4f}, {w:.4f} to "
+            f"{n:.4f}, {e:.4f}.</p>"
+            f"<table><tr><th>Map</th><th>Zooms</th><th>Tiles</th></tr>{rows}</table>"
+            "<p>The size shows once the first tiles arrive. The maps already here "
+            "stay in use; the oldest are removed only if the card would fill. Other "
+            "nodes copy the result from this one afterwards.</p>"
+            "<form method=post action=start>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            "<button>Start the map pull</button></form><p><a href=./>Back</a></p>"
+        )
+        return page("Check the area", body)
+
+    def start(self) -> str:
+        """Start the planned pull, or say why not."""
+        if self.pull and self.pull.state["running"]:
+            return "A pull is already running."
+        if not self.plan:
+            return "Pick the area first."
+        if not self.online():
+            return "This node has no internet. Connect it, then start again."
+        self.pull = Pull(
+            self.mb,
+            self.staging,
+            self.maps_dir,
+            self.plan["maps"],
+            self.plan["bbox"],
+            self.request,
+        )
+        self.pull.start()
+        return "Map pull started."
+
+    def users(self, form: dict[str, str]) -> bytes:
+        """Create users and show their passwords once."""
+        names = parse_usernames(form.get("names", ""))
+        rows = add_users(names, self.admin_password(), self.api())
+        self.added += [n for n, _pw, outcome in rows if outcome == "created"]
+        trs = "".join(
+            f"<tr><td>{html.escape(n)}</td><td><code>{html.escape(pw)}</code></td>"
+            f"<td>{html.escape(o)}</td></tr>"
+            for n, pw, o in rows
+        )
+        body = (
+            "<p>Print or note these now: the passwords are not stored and are not "
+            "shown again.</p>"
+            f"<table><tr><th>User</th><th>Password</th><th></th></tr>{trs}</table>"
+            "<p><a href=./>Back</a></p>"
+        )
+        return page("New users", body)
+
+    def join_page(self, note: str = "", done: str = "") -> bytes:
+        """Show the open join form, or what to do next once joined."""
+        if done:
+            return page(
+                "You have an account",
+                f"<p>User name <b>{html.escape(done)}</b>, with the password you "
+                "chose. Now add the server in ATAK or iTAK, as the steps at "
+                "<code>http://enroll.&lt;domain&gt;/</code> show, using this user "
+                "name and password. Pick a callsign nobody else uses.</p>",
+            )
+        msg = f"<p class=bad>{html.escape(note)}</p>" if note else ""
+        return page(
+            "Join the exercise network",
+            msg + "<form method=post action=./>"
+            "<p>User name (letters, digits, underscores)<br>"
+            "<input name=username size=24 required></p>"
+            f"<p>Password, at least {MIN_JOIN_PASSWORD} characters<br>"
+            "<input name=password type=password size=24 required><br>"
+            "<input name=password2 type=password size=24 required> again</p>"
+            "<button>Make my account</button></form>",
+        )
+
+
+def make_handler(wiz: Wizard) -> type:
+    """Build the request handler class bound to one Wizard."""
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        server_version = "ftx-setup"
+
+        def log_message(self, fmt: str, *args: object) -> None:
+            sys.stderr.write("setup: " + fmt % args + "\n")
+
+        def _sid(self) -> str | None:
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                k, _, v = part.strip().partition("=")
+                if k == "ftxsetup":
+                    return v
+            return None
+
+        def _send(
+            self,
+            body: bytes,
+            status: int = 200,
+            cookie: str = "",
+            ctype: str = "text/html; charset=utf-8",
+        ) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            if cookie:
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _redirect(self, cookie: str = "") -> None:
+            self.send_response(303)
+            self.send_header("Location", SETUP_PREFIX)
+            if cookie:
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+
+        def _client(self) -> str:
+            # nginx passes the phone's address; the socket's is always loopback.
+            return self.headers.get("X-Real-IP") or self.client_address[0]
+
+        def _login_page(self, note: str = "") -> None:
+            msg = f"<p class=bad>{html.escape(note)}</p>" if note else ""
+            self._send(
+                page(
+                    "FTX node setup",
+                    msg + "<p>Sign in with the TAK administrator's password.</p>"
+                    "<form method=post action=login><input name=password "
+                    "type=password size=24 required> <button>Sign in</button></form>",
+                ),
+                401 if note else 200,
+            )
+
+        def _form(self) -> dict[str, str]:
+            length = min(int(self.headers.get("Content-Length") or 0), 65536)
+            return {
+                k: v[0]
+                for k, v in urllib.parse.parse_qs(
+                    self.rfile.read(length).decode("utf-8", "replace")
+                ).items()
+            }
+
+        def do_GET(self) -> None:
+            if self.path.startswith(JOIN_PREFIX):
+                return self._send(wiz.join_page())
+            csrf = wiz.gate.csrf(self._sid())
+            if csrf is None:
+                return self._login_page()
+            tile = re.fullmatch(
+                re.escape(SETUP_PREFIX) + r"basemap/(\d+)/(\d+)/(\d+)", self.path
+            )
+            if tile:
+                z, x, y = (int(v) for v in tile.groups())
+                data = basemap_tile(
+                    z, x, y, wiz.online, wiz.mb, local_tile(wiz.maps_dir)
+                )
+                if data is None:
+                    return self._send(b"", 404, ctype="image/png")
+                return self._send(data, ctype="image/jpeg")
+            return self._send(wiz.home(csrf))
+
+        def do_POST(self) -> None:
+            form = self._form()
+            if self.path.startswith(JOIN_PREFIX):
+                if not wiz.join_throttle.allow(self._client()):
+                    return self._send(
+                        wiz.join_page("Too many tries. Wait ten minutes."), 429
+                    )
+                try:
+                    name = join(form, wiz.admin_password(), wiz.api())
+                except SetupError as e:
+                    return self._send(wiz.join_page(str(e)), 400)
+                return self._send(wiz.join_page(done=name))
+            action = self.path.rstrip("/").rsplit("/", 1)[-1]
+            if action == "login":
+                sid = wiz.gate.login(form.get("password", ""))
+                if sid is None:
+                    note = (
+                        "Too many wrong passwords. Wait 15 minutes."
+                        if wiz.gate.locked()
+                        else "That password is not right."
+                    )
+                    return self._login_page(note)
+                return self._redirect(
+                    f"ftxsetup={sid}; Path={SETUP_PREFIX}; HttpOnly; Secure; "
+                    "SameSite=Strict"
+                )
+            csrf = wiz.gate.csrf(self._sid())
+            if csrf is None:
+                return self._login_page()
+            if not hmac.compare_digest(form.get("csrf", ""), csrf):
+                return self._send(page("Refused", "<p>Form expired.</p>"), 403)
+            try:
+                if action == "plan":
+                    return self._send(wiz.make_plan(form, csrf))
+                if action == "start":
+                    return self._send(wiz.home(csrf, html.escape(wiz.start())))
+                if action == "stop" and wiz.pull:
+                    wiz.pull.stop()
+                    return self._redirect()
+                if action == "users":
+                    return self._send(wiz.users(form))
+            except (SetupError, ValueError) as e:
+                return self._send(
+                    wiz.home(csrf, f"<b class=bad>{html.escape(str(e))}</b>")
+                )
+            return self._redirect()
+
+    return Handler
+
+
+# --- command line -------------------------------------------------------------
+
+
+def read_env(path: Path, key: str) -> str:
+    """One KEY=VALUE from an env file."""
+    for line in path.read_text("utf-8").splitlines():
+        k, _, v = line.partition("=")
+        if k.strip() == key:
+            return v.strip()
+    raise SystemExit(f"{key} is not in {path}")
+
+
+def main(argv: list[str]) -> int:
+    """Command-line entry point."""
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("command", choices=["serve", "apply", "sync"])
+    p.add_argument("--conf", type=Path, default=Path("/etc/fml-ftx"))
+    p.add_argument("--state", type=Path, default=Path("/var/lib/fml-ftx/setup"))
+    p.add_argument("--maps", type=Path, default=Path("/var/lib/fml-ftx/maps"))
+    p.add_argument("--tools", type=Path, default=HERE.parent.parent / "tools")
+    p.add_argument("--listen", default="127.0.0.1:8090")
+    p.add_argument("--api", default="http://127.0.0.1:8081")
+    p.add_argument("--from", dest="source", help="the host, http://<address> (sync)")
+    a = p.parse_args(argv)
+    staging = a.state / "staging"
+    mb = tools_module(a.tools)
+    if a.command == "apply":
+        render = _load("ftx_render", HERE / "ftx_render.py")
+        installed = apply(
+            staging,
+            a.maps,
+            a.conf,
+            mb,
+            render,
+            restart=lambda: subprocess.run(
+                ["/usr/bin/systemctl", "try-restart", "ftx-martin.service"],
+                check=False,
+            ),
+        )
+        print("maps now:", ", ".join(installed))
+        return 0
+    if a.command == "sync":
+        if not a.source:
+            p.error("sync needs --from")
+        done = sync(a.source.rstrip("/"), a.maps, staging, request_apply(staging))
+        print("copied" if done else "current")
+        return 0
+    api = lambda: OtsApi(a.api)  # noqa: E731
+    wiz = Wizard(
+        Gate(admin_verifier(api)),
+        mb,
+        staging,
+        a.maps,
+        admin_password=lambda: read_env(a.conf / "ots-admin.env", "OTS_ADMIN_PASSWORD"),
+        api=api,
+    )
+    host, _, port = a.listen.rpartition(":")
+    server = http.server.ThreadingHTTPServer((host, int(port)), make_handler(wiz))
+    print(f"setup wizard on {a.listen}", flush=True)
+    server.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

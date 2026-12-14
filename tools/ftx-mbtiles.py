@@ -23,6 +23,7 @@ Usage:
   ftx-mbtiles.py estimate --bbox W,S,E,N --zooms 10-16
   ftx-mbtiles.py build OUT.mbtiles --source usgs-imagery --bbox W,S,E,N
                  --zooms 10-16 --name "Exercise imagery" [--delay 0.25]
+                 [--workers 1]
   ftx-mbtiles.py synthetic OUT.mbtiles --bbox W,S,E,N --zooms 10-12
   ftx-mbtiles.py validate FILE.mbtiles
 """
@@ -39,6 +40,7 @@ import urllib.error
 import urllib.request
 import zlib
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 #: XYZ templates; {z}/{y}/{x} order as the ArcGIS REST tile endpoint takes it.
@@ -54,6 +56,10 @@ SOURCES = {
         "USGS The National Map: US Topo (public domain)",
     ),
 }
+
+#: Tiles fetched between commits and progress reports: small enough that an
+#: interrupted build loses little, large enough to keep the workers busy.
+BATCH_TILES = 200
 
 #: Web Mercator latitude limit (EPSG:3857).
 MAX_LAT = 85.05112878
@@ -187,11 +193,17 @@ def build(
     fetch: Callable[[str], bytes] = fetch_http,
     sleep: Callable[[float], None] = time.sleep,
     retries: int = 3,
+    workers: int = 1,
+    progress: Callable[[int, int], None] | None = None,
+    stop: Callable[[], bool] | None = None,
 ) -> dict[str, int]:
     """Copy every tile in bbox/zooms into out, resuming a partial file.
 
-    One request at a time with ``delay`` between them, so a public server sees
-    a polite client. A tile already in the file is not fetched again.
+    Each of ``workers`` makes one request at a time with ``delay`` between
+    them, so a public server sees at most ``workers`` polite clients. A tile
+    already in the file is not fetched again, so an interrupted build resumes.
+    ``progress(done, total)`` is called after each batch; ``stop()`` returning
+    true ends the build early with what it has committed.
     """
     db = create(out)
     have = {
@@ -200,32 +212,61 @@ def build(
     }
     fmt: str | None = None
     stats = {"fetched": 0, "skipped": 0, "failed": 0, "bytes": 0}
-    for z, x, y in tiles_in(bbox, zooms):
-        row = tms_row(z, y)
-        if (z, x, row) in have:
-            stats["skipped"] += 1
-            continue
-        data = None
+    total = count(bbox, zooms)
+
+    def one(t: tuple[int, int, int]) -> tuple[int, int, int, bytes | None]:
+        z, x, y = t
         for attempt in range(retries):
             try:
                 data = fetch(template.format(z=z, x=x, y=y))
-                break
             except (urllib.error.URLError, OSError):
                 sleep(delay * (2**attempt) + 1)
-        if data is None:
-            stats["failed"] += 1
-            continue
-        tile_fmt = detect_format(data)
-        if fmt is None:
-            fmt = tile_fmt
-        elif tile_fmt != fmt:
-            raise MapError(f"mixed tile formats ({fmt} then {tile_fmt}) at {z}/{x}/{y}")
-        db.execute("INSERT INTO tiles VALUES (?, ?, ?, ?)", (z, x, row, data))
-        stats["fetched"] += 1
-        stats["bytes"] += len(data)
-        if stats["fetched"] % 200 == 0:
+                continue
+            sleep(delay)
+            return z, x, y, data
+        return z, x, y, None
+
+    def batches() -> Iterator[list[tuple[int, int, int]]]:
+        batch: list[tuple[int, int, int]] = []
+        for z, x, y in tiles_in(bbox, zooms):
+            if (z, x, tms_row(z, y)) in have:
+                stats["skipped"] += 1
+                continue
+            batch.append((z, x, y))
+            if len(batch) >= BATCH_TILES:
+                yield batch
+                batch = []
+        if batch:
+            yield batch
+
+    pool = ThreadPoolExecutor(max_workers=workers) if workers > 1 else None
+    try:
+        for batch in batches():
+            if stop is not None and stop():
+                break
+            results = pool.map(one, batch) if pool else map(one, batch)
+            for z, x, y, data in results:
+                if data is None:
+                    stats["failed"] += 1
+                    continue
+                tile_fmt = detect_format(data)
+                if fmt is None:
+                    fmt = tile_fmt
+                elif tile_fmt != fmt:
+                    raise MapError(
+                        f"mixed tile formats ({fmt} then {tile_fmt}) at {z}/{x}/{y}"
+                    )
+                db.execute(
+                    "INSERT INTO tiles VALUES (?, ?, ?, ?)", (z, x, tms_row(z, y), data)
+                )
+                stats["fetched"] += 1
+                stats["bytes"] += len(data)
             db.commit()
-        sleep(delay)
+            if progress is not None:
+                progress(stats["fetched"] + stats["skipped"] + stats["failed"], total)
+    finally:
+        if pool:
+            pool.shutdown(cancel_futures=True)
     db.commit()
     if fmt is None:
         row = db.execute("SELECT tile_data FROM tiles LIMIT 1").fetchone()
@@ -369,6 +410,9 @@ def main(argv: list[str]) -> int:
     b.add_argument("--license", help="permission held, for a non-built-in source")
     b.add_argument("--name", required=True)
     b.add_argument("--delay", type=float, default=0.25)
+    b.add_argument(
+        "--workers", type=int, default=1, help="parallel requests (default 1)"
+    )
     a = p.parse_args(argv)
     try:
         if a.cmd == "validate":
@@ -393,7 +437,16 @@ def main(argv: list[str]) -> int:
             template, attribution = a.source, a.license
         else:
             raise MapError("use a built-in source, or an XYZ template with --license")
-        stats = build(a.file, template, attribution, a.name, bbox, zooms, a.delay)
+        stats = build(
+            a.file,
+            template,
+            attribution,
+            a.name,
+            bbox,
+            zooms,
+            a.delay,
+            workers=a.workers,
+        )
         print(stats)
         print(summary(a.file))
         return 1 if stats["failed"] else 0

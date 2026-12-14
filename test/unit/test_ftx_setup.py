@@ -1,0 +1,551 @@
+"""Tests for the FTX 2027 setup wizard (os/ftx-2027-iec/ftx_setup.py).
+
+Every result is SIMULATED: fake map servers, a fake OpenTAKServer API and
+synthetic map stores. Nothing here has met a Pi, a phone or the USGS servers.
+"""
+
+from __future__ import annotations
+
+import http.client
+import importlib.util
+import io
+import json
+import math
+import sys
+import threading
+import types
+import urllib.parse
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+FTX = ROOT / "os" / "ftx-2027-iec"
+
+
+def _load(name: str, path: Path) -> types.ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+su = _load("ftx_setup", FTX / "ftx_setup.py")
+render = _load("ftx_render", FTX / "ftx_render.py")
+mb = su.tools_module(ROOT / "tools")
+
+#: A small box (about 2 km) so stores stay tiny; not an exercise location.
+BOX = (-98.01, 38.0, -97.99, 38.02)
+
+
+# --- position -----------------------------------------------------------------
+
+#: South-west corners from the independent `mgrs` package 1.5.0 (GeoTrans), read
+#: on 2026-12-14 with MGRS().toLatLon(); this module's own code produced none.
+MGRS_REFERENCE = [
+    ("18SUJ2348306479", 38.88946279084268, -77.03524202349628),
+    ("13SEC1234567890", 38.55936312626955, -104.85830910946932),
+    ("4QFJ1234567890", 21.40979667221744, -157.9160811742076),
+    ("33UXP0500044000", 48.24051735665232, 16.414193393176863),
+    ("11SMS8000012000", 32.64542573251731, -117.21324738715595),
+    ("19TCJ5000050000", 43.787856792629924, -70.8642838130829),
+    ("16TFK4532198765", 40.62694672666277, -85.28176779817257),
+    ("34HCH8000060000", -33.793363469944744, 19.703737980990425),
+    ("55HFA1234567890", -35.52624373909404, 148.23910965581365),
+    ("13SDD1234", 39.15075450732772, -106.01841673207261),
+    ("32VNM0000000000", 59.53834912845794, 9.0),
+]
+
+
+@pytest.mark.parametrize(("ref", "lat", "lon"), MGRS_REFERENCE)
+def test_mgrs_matches_an_independent_implementation(
+    ref: str, lat: float, lon: float
+) -> None:
+    got = su.mgrs_to_latlon(ref)
+    # 1e-5 degrees is about a metre: well inside a 50 mile square.
+    assert got == pytest.approx((lat, lon), abs=1e-5)
+
+
+def test_mgrs_accepts_spaces_and_lower_case() -> None:
+    assert su.parse_position("13s ec 12345 67890") == pytest.approx(
+        su.mgrs_to_latlon("13SEC1234567890")
+    )
+
+
+@pytest.mark.parametrize(
+    "bad", ["13SEC123", "61SEC1234567890", "13IEC12345", "13SEW1234567890", "nowhere"]
+)
+def test_bad_positions_are_refused(bad: str) -> None:
+    with pytest.raises(su.SetupError):
+        su.parse_position(bad)
+
+
+def test_decimal_degrees_and_their_limits() -> None:
+    assert su.parse_position(" 38.83, -104.82 ") == (38.83, -104.82)
+    assert su.parse_position("38.83 -104.82") == (38.83, -104.82)
+    with pytest.raises(su.SetupError):
+        su.parse_position("91, 0")
+
+
+def _metres(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * su.EARTH_RADIUS_M * math.asin(math.sqrt(h))
+
+
+def test_the_aor_is_a_square_of_the_chosen_side() -> None:
+    lat, lon = 38.5, -104.8
+    w, s, e, n = su.aor_bbox(lat, lon)
+    side = su.AOR_SIDE_MILES * su.METRES_PER_MILE
+    assert _metres(s, lon, n, lon) == pytest.approx(side, rel=1e-6)
+    assert _metres(lat, w, lat, e) == pytest.approx(side, rel=1e-3)
+
+
+# --- planning -------------------------------------------------------------------
+
+
+def test_a_plan_names_a_new_set_and_counts_every_tile() -> None:
+    maps = su.plan_maps(mb, BOX, 18, 16, stamp=0)
+    assert [m["id"] for m in maps] == [
+        "aor-700101-0000-imagery",
+        "aor-700101-0000-topo",
+    ]
+    for m in maps:
+        assert render.MAP_ID_PATTERN.fullmatch(m["id"])
+        assert m["tiles"] == mb.count(BOX, tuple(m["zooms"]))
+    assert maps[0]["zooms"] == [su.MIN_ZOOM, su.IMAGERY_MAX_ZOOM]
+
+
+@pytest.mark.parametrize(("img", "topo"), [(20, 16), (18, 9), (9, 16)])
+def test_zooms_out_of_range_are_refused(img: int, topo: int) -> None:
+    with pytest.raises(su.SetupError):
+        su.plan_maps(mb, BOX, img, topo)
+
+
+# --- users and the gate -------------------------------------------------------
+
+
+def test_user_names_follow_opentakserver_rules() -> None:
+    assert su.parse_usernames("alpha\n\n bravo_2 \ncharlie.3") == [
+        "alpha",
+        "bravo_2",
+        "charlie.3",
+    ]
+    with pytest.raises(su.SetupError, match="letters"):
+        su.parse_usernames("good\nbad-name")
+    with pytest.raises(su.SetupError, match="twice"):
+        su.parse_usernames("Alpha\nalpha")
+
+
+class FakeApi:
+    """OpenTAKServer's login and user-add, in memory."""
+
+    def __init__(self, admin: str = "right", users: tuple[str, ...] = ()) -> None:
+        """Hold the administrator password and existing users."""
+        self.admin, self.users, self.logged_in = admin, dict.fromkeys(users, ""), False
+
+    def post(self, path: str, body: dict[str, Any]) -> tuple[int, dict]:
+        """Answer as OpenTAKServer 1.8.4 does, for the two calls used."""
+        if path == "/api/login":
+            self.logged_in = body["password"] == self.admin
+            return (200 if self.logged_in else 401), {}
+        assert self.logged_in, "user add without an administrator session"
+        if body["username"] in self.users:
+            return 400, {"error": "User already exists"}
+        assert body["password"] == body["confirm_password"]
+        self.users[body["username"]] = body["password"]
+        return 200, {}
+
+
+def test_users_get_random_passwords_and_existing_ones_are_reported() -> None:
+    api = FakeApi(users=("bravo",))
+    rows = su.add_users(["alpha", "bravo"], "right", api)
+    assert rows[0][0] == "alpha" and rows[0][2] == "created"
+    assert api.users["alpha"] == rows[0][1] and len(rows[0][1]) >= 12
+    assert rows[1] == ("bravo", "", "already exists")
+    with pytest.raises(su.SetupError):
+        su.add_users(["x"], "wrong", FakeApi())
+
+
+class Clock:
+    """A clock the test moves by hand."""
+
+    def __init__(self) -> None:
+        """Start at an arbitrary time."""
+        self.t = 1000.0
+
+    def __call__(self) -> float:
+        """Return the current time."""
+        return self.t
+
+
+def test_the_gate_uses_the_admin_password_and_locks_out_guessing() -> None:
+    clock = Clock()
+    gate = su.Gate(lambda pw: pw == "right", clock)
+    for _ in range(su.MAX_FAILED_LOGINS):
+        assert gate.login("wrong") is None
+    assert gate.locked()
+    assert gate.login("right") is None  # even the right one, while locked
+    clock.t += su.LOCKOUT_S + 1
+    sid = gate.login("right")
+    assert sid and gate.csrf(sid)
+    assert gate.csrf("forged") is None
+    clock.t += su.SESSION_S + 1
+    assert gate.csrf(sid) is None
+
+
+def test_the_admin_verifier_asks_opentakserver() -> None:
+    verify = su.admin_verifier(lambda: FakeApi(admin="s3cret"))
+    assert verify("s3cret") and not verify("nope")
+
+
+def test_the_join_throttle_counts_per_address() -> None:
+    clock = Clock()
+    t = su.Throttle(2, 60, clock)
+    assert t.allow("a") and t.allow("a") and not t.allow("a")
+    assert t.allow("b")
+    clock.t += 61
+    assert t.allow("a")
+
+
+def test_joining_makes_the_account_the_newcomer_asked_for() -> None:
+    api = FakeApi()
+    form = {"username": "delta", "password": "long-enough", "password2": "long-enough"}
+    assert su.join(form, "right", api) == "delta"
+    assert api.users["delta"] == "long-enough"
+    with pytest.raises(su.SetupError, match="pick another"):
+        su.join(form, "right", api)
+    with pytest.raises(su.SetupError, match="match"):
+        su.join({**form, "username": "echo", "password2": "different"}, "right", api)
+    with pytest.raises(su.SetupError, match="match"):
+        su.join(
+            {"username": "echo", "password": "short", "password2": "short"},
+            "right",
+            api,
+        )
+
+
+# --- pulling --------------------------------------------------------------------
+
+
+def _pull(
+    tmp: Path, maps_dir: Path, free: int, request: Callable[[dict], None]
+) -> su.Pull:
+    tile = mb.png_solid((10, 20, 30))
+    maps = su.plan_maps(mb, BOX, 13, 12, stamp=0)
+    return su.Pull(
+        mb,
+        tmp / "staging",
+        maps_dir,
+        maps,
+        BOX,
+        request,
+        workers=2,
+        fetch=lambda _u: tile,
+        free_bytes=lambda: free,
+    )
+
+
+def test_a_pull_builds_every_map_then_asks_for_them_to_be_added(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mb, "BATCH_TILES", 5)
+    asked: list[dict] = []
+    pull = _pull(tmp_path, tmp_path / "maps", 10**12, asked.append)
+    pull.run()
+    assert pull.state["finished"] and not pull.state["error"]
+    assert asked == [
+        {"add": [{"id": m["id"], "title": m["title"]} for m in pull.maps], "remove": []}
+    ]
+    for m in pull.maps:
+        assert mb.validate(tmp_path / "staging" / f"{m['id']}.mbtiles") == []
+    assert pull.state["done"] == pull.state["total"]
+
+
+def _store(path: Path, mtime: float) -> Path:
+    mb.synthetic(path, BOX, (10, 11))
+    import os
+
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+def test_old_maps_go_only_when_the_card_would_fill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(su, "PROJECTION_SAMPLE_TILES", 5)
+    monkeypatch.setattr(su, "DISK_RESERVE_BYTES", 0)
+    monkeypatch.setattr(mb, "BATCH_TILES", 5)
+    maps_dir = tmp_path / "maps"
+    maps_dir.mkdir()
+    old = _store(maps_dir / "aor-old-topo.mbtiles", 100)
+    _store(maps_dir / "aor-new-topo.mbtiles", 200)
+    asked: list[dict] = []
+    # Room for everything: nothing is removed.
+    _pull(tmp_path, maps_dir, 10**12, asked.append).run()
+    assert all(not r["remove"] for r in asked)
+    # Room short by less than the oldest store: only the oldest is removed.
+    asked.clear()
+    pull = _pull(tmp_path / "b", maps_dir, 0, asked.append)
+    total = pull.state["total"]
+    tile = len(mb.png_solid((10, 20, 30)))
+    pull.free_bytes = lambda: total * tile - old.stat().st_size + 1
+    pull.run()
+    removed = [r for r in asked if r["remove"]]
+    assert removed[0]["remove"] == ["aor-old-topo"]
+    assert pull.state["finished"]
+
+
+def test_a_pull_that_cannot_fit_stops_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(su, "PROJECTION_SAMPLE_TILES", 5)
+    monkeypatch.setattr(mb, "BATCH_TILES", 5)
+    asked: list[dict] = []
+    pull = _pull(tmp_path, tmp_path / "maps", 0, asked.append)
+    (tmp_path / "maps").mkdir()
+    pull.run()
+    assert "not enough space" in pull.state["error"]
+    assert not pull.state["finished"] and asked == []
+
+
+def test_failed_tiles_hold_the_maps_back(tmp_path: Path) -> None:
+    asked: list[dict] = []
+    pull = _pull(tmp_path, tmp_path / "maps", 10**12, asked.append)
+
+    def fail(_u: str) -> bytes:
+        raise OSError("unreachable")
+
+    pull.fetch = fail
+    pull.run()
+    assert "failed to download" in pull.state["error"] and asked == []
+
+
+# --- applying -------------------------------------------------------------------
+
+
+@pytest.fixture
+def node_conf(tmp_path: Path) -> Path:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    ex = FTX / "examples"
+    dep = yaml.safe_load((ex / "deployment.yml").read_text())
+    dep["maps"] = []
+    (conf / "deployment.yml").write_text(yaml.safe_dump(dep))
+    (conf / "node.yml").write_text((ex / "nodes" / "mule-a.yml").read_text())
+    (conf / "secrets.env").write_text("WIFI_PSK=example-only-passphrase\n")
+    (conf / "secrets.env").chmod(0o600)
+    return conf
+
+
+def _stage(staging: Path, mid: str) -> None:
+    staging.mkdir(parents=True, exist_ok=True)
+    mb.synthetic(staging / f"{mid}.mbtiles", BOX, (10, 11))
+
+
+def test_apply_adds_beside_what_is_there_and_renders_the_portal(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    staging, maps_dir, root = tmp_path / "st", tmp_path / "maps", tmp_path / "root"
+    restarted: list[int] = []
+    for i, mid in enumerate(["aor-a-topo", "aor-b-topo"]):
+        _stage(staging, mid)
+        su.request_apply(staging)(
+            {"add": [{"id": mid, "title": f"T{i}"}], "remove": []}
+        )
+        got = su.apply(
+            staging, maps_dir, node_conf, mb, render, root, lambda: restarted.append(1)
+        )
+    assert got == ["aor-a-topo", "aor-b-topo"]
+    assert sorted(p.stem for p in maps_dir.glob("*.mbtiles")) == got
+    assert len(restarted) == 2 and not (staging / "request.json").exists()
+    martin = (root / "etc/fml-ftx/martin.yaml").read_text()
+    assert "aor-a-topo" in martin and "aor-b-topo" in martin
+    portal = (root / "var/lib/fml-ftx/www/index.html").read_text()
+    assert 'href="/sources/aor-b-topo.xml"' in portal
+    manifest = json.loads((maps_dir / "manifest.json").read_text())
+    assert [m["id"] for m in manifest["maps"]] == got
+    assert manifest["maps"][0]["sha256"] == su.file_sha256(
+        maps_dir / "aor-a-topo.mbtiles"
+    )
+
+
+def test_apply_removes_and_replaces_on_request(tmp_path: Path, node_conf: Path) -> None:
+    staging, maps_dir, root = tmp_path / "st", tmp_path / "maps", tmp_path / "root"
+    ask = su.request_apply(staging)
+    for mid in ["aor-a-topo", "aor-b-topo"]:
+        _stage(staging, mid)
+        ask({"add": [{"id": mid, "title": mid}], "remove": []})
+        su.apply(staging, maps_dir, node_conf, mb, render, root)
+    ask({"add": [], "remove": ["aor-a-topo"]})
+    assert su.apply(staging, maps_dir, node_conf, mb, render, root) == ["aor-b-topo"]
+    assert not (root / "var/lib/fml-ftx/www/sources/aor-a-topo.xml").exists()
+    _stage(staging, "aor-c-topo")
+    ask({"add": [{"id": "aor-c-topo", "title": "c"}], "remove": [], "replace": True})
+    assert su.apply(staging, maps_dir, node_conf, mb, render, root) == ["aor-c-topo"]
+    assert [p.stem for p in maps_dir.glob("*.mbtiles")] == ["aor-c-topo"]
+
+
+def test_apply_refuses_a_bad_store_or_id_and_moves_nothing(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    staging, maps_dir = tmp_path / "st", tmp_path / "maps"
+    staging.mkdir()
+    (staging / "aor-x-topo.mbtiles").write_bytes(b"not sqlite")
+    ask = su.request_apply(staging)
+    ask({"add": [{"id": "aor-x-topo", "title": "x"}], "remove": []})
+    with pytest.raises(Exception):  # noqa: B017 - validate or sqlite, either refuses
+        su.apply(staging, maps_dir, node_conf, mb, render, tmp_path / "r")
+    assert not maps_dir.exists() or not list(maps_dir.glob("*.mbtiles"))
+    ask({"add": [{"id": "../etc", "title": "x"}], "remove": []})
+    with pytest.raises(su.SetupError, match="refused"):
+        su.apply(staging, maps_dir, node_conf, mb, render, tmp_path / "r")
+
+
+# --- an access node copying the host's maps -------------------------------------
+
+
+class Served:
+    """A fake host: files under a directory, with HTTP range support."""
+
+    def __init__(self, root: Path) -> None:
+        """Serve files under root; remember each request."""
+        self.root, self.calls = root, []
+
+    def __call__(self, url: str, start: int = 0) -> io.BytesIO:
+        """Open url from start, as a ranged GET would."""
+        rel = urllib.parse.urlparse(url).path.removeprefix("/maps/")
+        self.calls.append((rel, start))
+        data = (self.root / rel).read_bytes()[start:]
+        resp = io.BytesIO(data)
+        resp.status = 206 if start else 200  # type: ignore[attr-defined]
+        return resp
+
+
+def test_sync_copies_the_host_resumes_and_then_stays_quiet(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    host_maps, here = tmp_path / "host", tmp_path / "here"
+    host_staging = tmp_path / "hst"
+    _stage(host_staging, "aor-h-topo")
+    su.request_apply(host_staging)({"add": [{"id": "aor-h-topo", "title": "h"}]})
+    su.apply(host_staging, host_maps, node_conf, mb, render, tmp_path / "hr")
+    staging = tmp_path / "st"
+    staging.mkdir()
+    whole = (host_maps / "aor-h-topo.mbtiles").read_bytes()
+    (staging / "aor-h-topo.mbtiles").write_bytes(whole[:1000])  # interrupted earlier
+    served = Served(host_maps)
+    asked: list[dict] = []
+    assert su.sync("http://host", here, staging, asked.append, served)
+    assert ("aor-h-topo.mbtiles", 1000) in served.calls
+    assert (staging / "aor-h-topo.mbtiles").read_bytes() == whole
+    assert asked == [
+        {"add": [{"id": "aor-h-topo", "title": "h"}], "remove": [], "replace": True}
+    ]
+    su.request_apply(staging)(asked[0])
+    su.apply(staging, here, node_conf, mb, render, tmp_path / "r")
+    assert not su.sync("http://host", here, staging, asked.append, served)
+
+
+def test_sync_refuses_a_file_that_does_not_match_the_manifest(tmp_path: Path) -> None:
+    host = tmp_path / "host"
+    host.mkdir()
+    (host / "aor-z-topo.mbtiles").write_bytes(b"tampered")
+    (host / "manifest.json").write_text(
+        json.dumps(
+            {
+                "maps": [
+                    {
+                        "id": "aor-z-topo",
+                        "title": "z",
+                        "file": "aor-z-topo.mbtiles",
+                        "size": 8,
+                        "sha256": "0" * 64,
+                    }
+                ]
+            }
+        )
+    )
+    with pytest.raises(su.SetupError, match="checksum"):
+        su.sync(
+            "http://host", tmp_path / "here", tmp_path / "st", [].append, Served(host)
+        )
+    assert not (tmp_path / "st" / "aor-z-topo.mbtiles").exists()
+
+
+# --- the web pages --------------------------------------------------------------
+
+
+@pytest.fixture
+def server(tmp_path: Path) -> Iterator[tuple[int, FakeApi]]:
+    api = FakeApi(admin="right")
+    wiz = su.Wizard(
+        su.Gate(lambda pw: pw == "right"),
+        mb,
+        tmp_path / "st",
+        tmp_path / "maps",
+        admin_password=lambda: "right",
+        api=lambda: api,
+        online=lambda: False,
+        request=[].append,
+        join_throttle=su.Throttle(2, 600),
+    )
+    (tmp_path / "maps").mkdir()
+    srv = su.http.server.ThreadingHTTPServer(("127.0.0.1", 0), su.make_handler(wiz))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv.server_address[1], api
+    srv.shutdown()
+
+
+def _req(
+    port: int, method: str, path: str, form: dict | None = None, cookie: str = ""
+) -> tuple[int, dict, str]:
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    body = urllib.parse.urlencode(form or {})
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    if cookie:
+        headers["Cookie"] = cookie
+    c.request(method, path, body if method == "POST" else None, headers)
+    r = c.getresponse()
+    return r.status, dict(r.getheaders()), r.read().decode()
+
+
+def test_setup_needs_the_admin_password_and_a_form_token(
+    server: tuple[int, FakeApi],
+) -> None:
+    port, _api = server
+    status, _h, body = _req(port, "GET", "/setup/")
+    assert status == 200 and "administrator" in body and "Area" not in body
+    assert _req(port, "POST", "/setup/login", {"password": "wrong"})[0] == 401
+    status, headers, _ = _req(port, "POST", "/setup/login", {"password": "right"})
+    assert status == 303
+    cookie = headers["Set-Cookie"].split(";")[0]
+    assert (
+        "HttpOnly" in headers["Set-Cookie"]
+        and "SameSite=Strict" in headers["Set-Cookie"]
+    )
+    status, _h, body = _req(port, "GET", "/setup/", cookie=cookie)
+    assert "Area of operations" in body
+    refused = _req(port, "POST", "/setup/users", {"names": "x"}, cookie)
+    assert refused[0] == 403
+
+
+def test_the_join_page_is_open_and_throttled(server: tuple[int, FakeApi]) -> None:
+    port, api = server
+    assert "Make my account" in _req(port, "GET", "/join/")[2]
+    form = {
+        "username": "foxtrot",
+        "password": "long-enough",
+        "password2": "long-enough",
+    }
+    status, _h, body = _req(port, "POST", "/join/", form)
+    assert status == 200 and "foxtrot" in body and api.users["foxtrot"] == "long-enough"
+    assert _req(port, "POST", "/join/", {**form, "username": "golf"})[0] == 200
+    assert _req(port, "POST", "/join/", {**form, "username": "hotel"})[0] == 429
+    assert "hotel" not in api.users

@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import sqlite3
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -168,3 +169,76 @@ def test_only_built_in_sources_or_a_named_licence() -> None:
         )
         == 2
     )
+
+
+def test_parallel_build_fetches_each_tile_once_and_reports_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mb, "BATCH_TILES", 5)
+    tile = mb.png_solid((4, 5, 6))
+    fetched: list[str] = []
+    lock = threading.Lock()
+
+    def fetch(url: str) -> bytes:
+        with lock:
+            fetched.append(url)
+        return tile
+
+    seen: list[tuple[int, int]] = []
+    out = tmp_path / "p.mbtiles"
+    stats = mb.build(
+        out,
+        "https://t/{z}/{y}/{x}",
+        "S",
+        "P",
+        BBOX,
+        (10, 13),
+        fetch=fetch,
+        sleep=lambda _s: None,
+        workers=4,
+        progress=lambda done, total: seen.append((done, total)),
+    )
+    total = mb.count(BBOX, (10, 13))
+    assert stats["fetched"] == total and len(set(fetched)) == len(fetched) == total
+    assert mb.validate(out) == []
+    assert seen[-1] == (total, total)
+    assert len(seen) == -(-total // mb.BATCH_TILES)
+
+
+def test_a_stopped_build_keeps_what_it_committed_and_resumes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mb, "BATCH_TILES", 5)
+    tile = mb.png_solid((7, 8, 9))
+    calls = {"n": 0}
+
+    def stop() -> bool:
+        calls["n"] += 1
+        return calls["n"] > 1  # after the first batch
+
+    out = tmp_path / "s.mbtiles"
+    first = mb.build(
+        out,
+        "https://t/{z}/{y}/{x}",
+        "S",
+        "S",
+        BBOX,
+        (10, 14),
+        fetch=lambda _u: tile,
+        sleep=lambda _s: None,
+        stop=stop,
+    )
+    total = mb.count(BBOX, (10, 14))
+    assert first["fetched"] == mb.BATCH_TILES < total
+    rest = mb.build(
+        out,
+        "https://t/{z}/{y}/{x}",
+        "S",
+        "S",
+        BBOX,
+        (10, 14),
+        fetch=lambda _u: tile,
+        sleep=lambda _s: None,
+    )
+    assert rest["skipped"] == mb.BATCH_TILES
+    assert rest["fetched"] == total - mb.BATCH_TILES
