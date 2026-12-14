@@ -991,6 +991,69 @@ def configure(conf: Path, req: dict[str, Any]) -> None:
     (conf / SETUP_MARKER).unlink(missing_ok=True)
 
 
+#: The LoRa gateway's environment, which has the meshtastic package (install.sh).
+GW_PYTHON = "/opt/fml-ftx/gw-venv/bin/python"
+#: Written by install.sh --configure from ftx_radio.py url: the channel as the
+#: Meshtastic apps' share link. Holds the channel key, so 0640 root:ftx-setup.
+CHANNEL_URL_FILE = "meshtastic-url.txt"
+#: The root step's answer to the last "set up this radio", for the page.
+RADIO_RESULT = "radio-result.txt"
+#: Where udev lists USB serial devices by a name that survives replugging.
+SERIAL_BY_ID = Path("/dev/serial/by-id")
+
+
+def radio_devices(by_id: Path = SERIAL_BY_ID) -> list[str]:
+    """USB serial devices plugged into this node, by their stable name."""
+    return sorted(str(p) for p in by_id.iterdir()) if by_id.is_dir() else []
+
+
+def qr_svg(text: str) -> str | None:
+    """Return the text as a QR code in SVG, or None without python3-qrcode."""
+    try:
+        import qrcode
+        import qrcode.image.svg
+    except ImportError:
+        return None
+    img = qrcode.make(text, image_factory=qrcode.image.svg.SvgPathImage)
+    return img.to_string(encoding="unicode")
+
+
+def set_up_radio(
+    conf: Path,
+    staging: Path,
+    dev: str,
+    devices: list[str],
+    run: Callable[[list[str]], subprocess.CompletedProcess[str]],
+) -> str:
+    """As root: set the plugged-in radio dev to the exercise's channel.
+
+    Only a device that is plugged in now, and never this node's own gateway
+    radio, which the gateway holds open.
+    """
+    import yaml
+
+    node = yaml.safe_load((conf / "node.yml").read_text()) or {}
+    if dev not in devices:
+        result = "That radio is no longer plugged in."
+    elif dev == node.get("lora_device"):
+        result = "That is this node's own gateway radio; it was set up with the node."
+    else:
+        cmd = [GW_PYTHON, str(HERE / "ftx_radio.py"), "configure", "--dev", dev]
+        try:
+            done = run([*cmd, "--conf", str(conf)])
+        except subprocess.TimeoutExpired:
+            done = subprocess.CompletedProcess(cmd, 1, "", "no answer in time")
+        text = (done.stdout + done.stderr).strip().splitlines()
+        last = text[-1] if text else ""
+        result = (
+            f"{Path(dev).name}: {last or 'set up'}. Unplug it."
+            if done.returncode == 0
+            else f"{Path(dev).name} was not set up: {last or 'no answer'}"
+        )
+    (staging / RADIO_RESULT).write_text(result + "\n")
+    return result
+
+
 class NodeRegistry:
     """The host's list of nodes: join requests, approvals and indexes.
 
@@ -1229,9 +1292,10 @@ class Wizard:
         join_throttle: Throttle | None = None,
         conf: Path | None = None,
         host: Callable[..., Any] = host_call,
+        radios: Callable[[], list[str]] = radio_devices,
     ) -> None:
         """Hold everything a request needs."""
-        self.conf, self.host = conf, host
+        self.conf, self.host, self.radios = conf, host, radios
         self.registry = NodeRegistry(staging.parent / "nodes.json")
         self.joining: dict[str, Any] | None = None
         self.gate, self.mb, self.staging, self.maps_dir = gate, mb, staging, maps_dir
@@ -1425,6 +1489,7 @@ class Wizard:
             "<button>Create the users</button></form>"
         )
         parts.append(self._accounts_html(csrf))
+        parts.append(self._radios_html(csrf))
         if self.added:
             parts.append(
                 "<p>Added from this page since the node started: "
@@ -1433,6 +1498,57 @@ class Wizard:
             )
         running = bool(self.pull and self.pull.state["running"])
         return page("FTX node setup", "".join(parts), refresh=running)
+
+    def _radios_html(self, csrf: str) -> str:
+        url_file = self.conf / CHANNEL_URL_FILE if self.conf else None
+        url = url_file.read_text().strip() if url_file and url_file.exists() else ""
+        out = ["<h2>3. Meshtastic radios</h2>"]
+        if url:
+            svg = qr_svg(url)
+            out.append(
+                "<p>For a phone with its own radio: in the Meshtastic app, scan "
+                "this code (Settings, Channels, or the QR button) and accept the "
+                "channel. Scan it in the app, not the phone's camera. It holds the "
+                "channel key: show it only to people who may join.</p>"
+                + (
+                    "<div style='background:#fff;width:280px;padding:8px'>"
+                    f"{svg.replace('<svg ', '<svg style=width:100%;height:auto ', 1)}"
+                    "</div>"
+                    if svg
+                    else "<p class=bad>The QR code could not be drawn.</p>"
+                )
+            )
+        else:
+            out.append(
+                "<p>No channel yet: this node was not set up from this page.</p>"
+            )
+        result = self.staging / RADIO_RESULT
+        if result.exists():
+            out.append(f"<p><b>{html.escape(result.read_text().strip())}</b></p>")
+        rows = "".join(
+            f"<tr><td>{html.escape(Path(dev).name)}</td><td>"
+            "<form method=post action=radio style=margin:0>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            f"<input type=hidden name=dev value={html.escape(dev)}>"
+            "<button>Set up this radio</button></form></td></tr>"
+            for dev in self.radios()
+        )
+        out.append(
+            "<p>Or plug a radio into this node by USB and press its button: it "
+            "gets the exercise's channel, region and settings. It overwrites the "
+            "radio's own channel, and the radio restarts; allow a minute.</p>"
+            + (f"<table>{rows}</table>" if rows else "<p>No radio plugged in.</p>")
+        )
+        return "".join(out)
+
+    def radio(self, form: dict[str, str]) -> str:
+        """Ask the root step to set up a plugged-in radio."""
+        dev = form.get("dev", "")
+        if dev not in self.radios():
+            raise SetupError("that radio is not plugged in")
+        (self.staging / RADIO_RESULT).unlink(missing_ok=True)
+        self.request({"radio": dev})
+        return "Setting the radio up; reload this page in a minute."
 
     def _accounts_html(self, csrf: str) -> str:
         try:
@@ -1759,6 +1875,8 @@ def make_handler(wiz: Wizard) -> type:
                     return self._send(wiz.home(csrf, html.escape(wiz.disconnect())))
                 if action == "approve":
                     return self._send(wiz.home(csrf, html.escape(wiz.approve(form))))
+                if action == "radio":
+                    return self._send(wiz.home(csrf, html.escape(wiz.radio(form))))
             except (SetupError, ValueError) as e:
                 return self._send(
                     wiz.home(csrf, f"<b class=bad>{html.escape(str(e))}</b>")
@@ -1821,6 +1939,20 @@ def main(argv: list[str]) -> int:
             subprocess.run(  # noqa: S603 - the installed tree's own installer
                 ["/bin/bash", str(HERE / "install.sh"), "--configure"],
                 check=False,
+            )
+            return 0
+        if body.get("radio"):
+            req.unlink()
+            print(
+                set_up_radio(
+                    a.conf,
+                    staging,
+                    str(body["radio"]),
+                    radio_devices(),
+                    lambda cmd: subprocess.run(  # noqa: S603 - fixed program
+                        cmd, capture_output=True, text=True, check=False, timeout=300
+                    ),
+                )
             )
             return 0
         if body.get("disconnect"):

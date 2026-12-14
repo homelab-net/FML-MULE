@@ -815,3 +815,100 @@ def test_the_host_page_asks_for_the_configuration(tmp_path: Path) -> None:
     assert cfg["node"]["role"] == "authority"
     assert cfg["secrets"]["OTS_ADMIN_PASSWORD"] == "a-long-admin-pw"  # noqa: S105
     assert cfg["secrets"]["WIFI_PSK"] in body and "WINTER" in body
+
+
+# --- Meshtastic radios (backlog B-16) ------------------------------------------
+
+
+def test_radios_are_listed_by_their_stable_name(tmp_path: Path) -> None:
+    by_id = tmp_path / "by-id"
+    assert su.radio_devices(by_id) == []
+    by_id.mkdir()
+    for n in ("usb-B_radio-if00", "usb-A_radio-if00"):
+        (by_id / n).touch()
+    assert su.radio_devices(by_id) == [
+        str(by_id / "usb-A_radio-if00"),
+        str(by_id / "usb-B_radio-if00"),
+    ]
+
+
+def test_setting_up_a_radio_runs_the_radio_tool_on_that_device_only(
+    tmp_path: Path,
+) -> None:
+    conf, staging = tmp_path / "conf", tmp_path / "st"
+    staging.mkdir()
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    node["lora_device"] = "/dev/serial/by-id/own"
+    su.write_conf(conf, dep, node, sec)
+    ran: list[list[str]] = []
+
+    def ok(cmd: list[str]) -> su.subprocess.CompletedProcess[str]:
+        ran.append(cmd)
+        return su.subprocess.CompletedProcess(cmd, 0, "set up and checked\n", "")
+
+    plugged = ["/dev/serial/by-id/own", "/dev/serial/by-id/theirs"]
+    assert "no longer plugged in" in su.set_up_radio(
+        conf, staging, "/dev/serial/by-id/gone", plugged, ok
+    )
+    assert "own gateway radio" in su.set_up_radio(
+        conf, staging, "/dev/serial/by-id/own", plugged, ok
+    )
+    assert ran == []
+    got = su.set_up_radio(conf, staging, "/dev/serial/by-id/theirs", plugged, ok)
+    assert got == "theirs: set up and checked. Unplug it."
+    assert ran[0][0] == su.GW_PYTHON
+    assert ran[0][1].endswith("ftx_radio.py")
+    assert ran[0][2:] == [
+        "configure",
+        "--dev",
+        "/dev/serial/by-id/theirs",
+        "--conf",
+        str(conf),
+    ]
+    assert (staging / su.RADIO_RESULT).read_text().strip() == got
+
+    def fails(cmd: list[str]) -> su.subprocess.CompletedProcess[str]:
+        return su.subprocess.CompletedProcess(cmd, 1, "", "no radio answered\n")
+
+    def hangs(cmd: list[str]) -> su.subprocess.CompletedProcess[str]:
+        raise su.subprocess.TimeoutExpired(cmd, 300)
+
+    assert "not set up: no radio answered" in su.set_up_radio(
+        conf, staging, "/dev/serial/by-id/theirs", plugged, fails
+    )
+    assert "not set up: no answer in time" in su.set_up_radio(
+        conf, staging, "/dev/serial/by-id/theirs", plugged, hangs
+    )
+
+
+def test_the_wizard_shows_the_channel_code_and_sets_up_plugged_radios(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    wiz.radios = lambda: ["/dev/serial/by-id/usb-radio-if00"]
+    monkeypatch.setattr(su, "list_users", lambda *_a: [])
+    body = wiz.home("tok").decode()
+    assert "No channel yet" in body
+    assert "usb-radio-if00" in body and "Set up this radio" in body
+
+    (conf / su.CHANNEL_URL_FILE).write_text("https://meshtastic.org/e/#CgUSAQE\n")
+    monkeypatch.setattr(su, "qr_svg", lambda text: f"<svg data-text='{text}'></svg>")
+    body = wiz.home("tok").decode()
+    assert "<svg style=width:100%;height:auto data-text='https://meshtastic" in body
+
+    with pytest.raises(su.SetupError):
+        wiz.radio({"dev": "/dev/ttyS0"})
+    assert asked == []
+    wiz.radio({"dev": "/dev/serial/by-id/usb-radio-if00"})
+    assert asked == [{"radio": "/dev/serial/by-id/usb-radio-if00"}]
+
+
+def test_the_qr_code_is_drawn_when_the_library_is_there() -> None:
+    qrcode = pytest.importorskip("qrcode")
+    assert qrcode is not None
+    svg = su.qr_svg("https://meshtastic.org/e/#CgUSAQE")
+    assert svg is not None and svg.startswith("<svg")

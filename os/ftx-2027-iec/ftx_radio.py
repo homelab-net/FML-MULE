@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Set a Meshtastic radio to the exercise's channel, from the setup wizard.
+
+EXPERIMENTAL TRACK (docs/experiments/ftx-2027-iec/). Backlog B-16: radios are
+set up when plugged in, so nobody types a channel key into the Meshtastic app.
+Runs as root in the LoRa gateway's environment (it needs the ``meshtastic``
+package, pinned in tools/requirements-lora.txt).
+
+Usage:
+  ftx_radio.py configure --conf /etc/fml-ftx (--dev PATH | --tcp HOST[:PORT])
+  ftx_radio.py detect --conf /etc/fml-ftx
+      Find this node's own radio among the USB serial devices, set it up, and
+      name it as lora_device in node.yml. Prints the device path, or nothing.
+  ftx_radio.py url --conf /etc/fml-ftx
+      Print the channel as a Meshtastic share link, for a phone app's QR scan.
+
+What it sets, each the value DEPLOYMENT-GUIDE.md section 7 already asks for by
+hand: the region, the LongFast preset at the default hop limit, role CLIENT,
+and channel 0 with the exercise's name, its 32-byte key and full position
+precision. Nothing else on the radio changes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import logging
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+#: Deployment region profile -> the Meshtastic firmware's RegionCode name.
+#: DEPLOYMENT-GUIDE.md section 7 and INITIAL-CAPABILITY.md section 4 set the US
+#: region for the us-915 profile (regions/us-915/profile.yml).
+MESHTASTIC_REGION = {"us-915": "US"}
+#: The firmware's default preset; the airtime figures in DEPLOYMENT-GUIDE.md
+#: section 7 (about 1 s per TAK position) assume it.
+MODEM_PRESET = "LONG_FAST"
+#: The firmware's default: two relays between any two radios (section 7).
+HOP_LIMIT = 3
+#: Full precision. The default 13 puts markers about 3 km off (section 7).
+POSITION_PRECISION = 32
+#: TAK and TAK_TRACKER send empty TAK packets on 2.7.26 (section 7, owner
+#: test O-3), so every radio this sets up is a CLIENT.
+DEVICE_ROLE = "CLIENT"
+#: Seconds to wait for a radio to answer before it counts as not a radio.
+CONNECT_TIMEOUT_S = 20
+#: A region change reboots the radio; how long to keep trying to read it back.
+READBACK_S = 90
+#: Pause between admin messages to one radio (see apply()).
+ADMIN_GAP_S = 0.5
+#: Where udev lists USB serial devices by a name that survives replugging.
+SERIAL_BY_ID = Path("/dev/serial/by-id")
+
+
+@dataclass(frozen=True)
+class Wanted:
+    """The settings every radio of this deployment carries."""
+
+    channel_name: str
+    psk: bytes
+    region: str
+
+
+def read_env(path: Path) -> dict[str, str]:
+    """Read a KEY=value file."""
+    out = {}
+    for line in path.read_text().splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def wanted(conf: Path) -> Wanted:
+    """Read the channel the wizard chose from the node's configuration."""
+    dep = yaml.safe_load((conf / "deployment.yml").read_text())
+    name = (dep.get("meshtastic") or {}).get("channel_name") or ""
+    secrets = read_env(conf / "secrets.env")
+    psk = base64.b64decode(secrets.get("MESHTASTIC_PSK", ""))
+    region = MESHTASTIC_REGION.get(dep.get("region", ""))
+    if not name or len(psk) != 32 or region is None:
+        raise SystemExit(
+            "no Meshtastic channel in this node's configuration: set the node "
+            "up on the setup page first"
+        )
+    return Wanted(name, psk, region)
+
+
+def apply(node: Any, want: Wanted) -> None:  # noqa: ANN401 - meshtastic is untyped
+    """Write the deployment's settings to a connected radio (a meshtastic Node).
+
+    One settings transaction, so the radio reboots once, at the end.
+    """
+    from meshtastic.protobuf import channel_pb2, config_pb2
+
+    # The firmware wants an admin session key. Sent at once, the transaction's
+    # first messages went out before the key's answer and the simulated
+    # 2.7.26 radio applied only the channel (lab, 2026-12-14); so ask first,
+    # wait, and space the writes.
+    node.ensureSessionKey()
+    time.sleep(ADMIN_GAP_S * 4)
+    node.beginSettingsTransaction()
+    time.sleep(ADMIN_GAP_S)
+    lora = node.localConfig.lora
+    lora.region = config_pb2.Config.LoRaConfig.RegionCode.Value(want.region)
+    lora.use_preset = True
+    lora.modem_preset = config_pb2.Config.LoRaConfig.ModemPreset.Value(MODEM_PRESET)
+    lora.hop_limit = HOP_LIMIT
+    lora.tx_enabled = True
+    node.writeConfig("lora")
+    time.sleep(ADMIN_GAP_S)
+    node.localConfig.device.role = config_pb2.Config.DeviceConfig.Role.Value(
+        DEVICE_ROLE
+    )
+    node.writeConfig("device")
+    time.sleep(ADMIN_GAP_S)
+    ch = node.channels[0]
+    ch.role = channel_pb2.Channel.Role.PRIMARY
+    ch.settings.name = want.channel_name
+    ch.settings.psk = want.psk
+    ch.settings.module_settings.position_precision = POSITION_PRECISION
+    node.writeChannel(0)
+    time.sleep(ADMIN_GAP_S)
+    node.commitSettingsTransaction()
+
+
+def mismatches(node: Any, want: Wanted) -> list[str]:  # noqa: ANN401 - as apply()
+    """Return what on the radio differs from the deployment; empty when none."""
+    from meshtastic.protobuf import config_pb2
+
+    lora_t = config_pb2.Config.LoRaConfig
+    lora, dev = node.localConfig.lora, node.localConfig.device
+    ch = node.channels[0].settings if node.channels else None
+    checks = [
+        ("region", lora_t.RegionCode.Name(lora.region), want.region),
+        ("modem preset", lora_t.ModemPreset.Name(lora.modem_preset), MODEM_PRESET),
+        ("hop limit", lora.hop_limit, HOP_LIMIT),
+        ("transmit", lora.tx_enabled, True),
+        (
+            "role",
+            config_pb2.Config.DeviceConfig.Role.Name(dev.role),
+            DEVICE_ROLE,
+        ),
+        ("channel name", ch.name if ch else None, want.channel_name),
+        ("channel key", ch.psk if ch else None, want.psk),
+        (
+            "position precision",
+            ch.module_settings.position_precision if ch else None,
+            POSITION_PRECISION,
+        ),
+    ]
+    out = []
+    for label, have, need in checks:
+        if have != need:
+            shown = "(key differs)" if label == "channel key" else repr(have)
+            out.append(f"{label}: {shown}")
+    return out
+
+
+def channel_url(want: Wanted) -> str:
+    """Return the channel as the Meshtastic apps' share link (Node.getURL)."""
+    from meshtastic.protobuf import apponly_pb2, channel_pb2, config_pb2
+
+    cs = apponly_pb2.ChannelSet()
+    s = channel_pb2.ChannelSettings(name=want.channel_name, psk=want.psk)
+    s.module_settings.position_precision = POSITION_PRECISION
+    cs.settings.append(s)
+    lora_t = config_pb2.Config.LoRaConfig
+    cs.lora_config.use_preset = True
+    cs.lora_config.modem_preset = lora_t.ModemPreset.Value(MODEM_PRESET)
+    cs.lora_config.region = lora_t.RegionCode.Value(want.region)
+    cs.lora_config.hop_limit = HOP_LIMIT
+    cs.lora_config.tx_enabled = True
+    b = base64.urlsafe_b64encode(cs.SerializeToString()).decode().rstrip("=")
+    return f"https://meshtastic.org/e/#{b}"
+
+
+def connect(dev: str | None = None, tcp: str | None = None) -> Any:  # noqa: ANN401
+    """Open a radio over USB serial or TCP (a simulated radio in the lab)."""
+    if tcp:
+        from meshtastic.tcp_interface import TCPInterface
+
+        host, _, port = tcp.partition(":")
+        return TCPInterface(
+            host, portNumber=int(port or 4403), timeout=CONNECT_TIMEOUT_S
+        )
+    from meshtastic.serial_interface import SerialInterface
+
+    return SerialInterface(dev, timeout=CONNECT_TIMEOUT_S)
+
+
+def try_connect(dev: str | None, tcp: str | None, wait: float) -> Any | None:  # noqa: ANN401
+    """Connect, or return None if nothing answers within wait seconds."""
+    box: list[Any] = []
+
+    def run() -> None:
+        try:
+            box.append(connect(dev, tcp))
+        except Exception:
+            return
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(wait)
+    return box[0] if box else None
+
+
+def configure(
+    want: Wanted,
+    dev: str | None = None,
+    tcp: str | None = None,
+    iface: Any = None,  # noqa: ANN401 - an open meshtastic interface
+) -> None:
+    """Set one radio up and read it back after its reboot.
+
+    iface: the radio already open on dev, if the caller has it. Opening a
+    serial port twice in a row lost the second connection's configuration in
+    the lab, so detect() hands over the one it found the radio with.
+    """
+    iface = iface or try_connect(dev, tcp, CONNECT_TIMEOUT_S + 5)
+    if iface is None:
+        raise SystemExit(f"no Meshtastic radio answered on {dev or tcp}")
+    try:
+        if not mismatches(iface.localNode, want):
+            print("already set up for this exercise")
+            return
+        apply(iface.localNode, want)
+    finally:
+        iface.close()
+    deadline = time.monotonic() + READBACK_S
+    last: list[str] = ["the radio did not come back after its restart"]
+    while time.monotonic() < deadline:
+        time.sleep(5)
+        iface = try_connect(dev, tcp, CONNECT_TIMEOUT_S + 5)
+        if iface is None:
+            continue
+        try:
+            last = mismatches(iface.localNode, want)
+        finally:
+            iface.close()
+        if not last:
+            print("set up and checked")
+            return
+    raise SystemExit("the radio did not take the settings: " + "; ".join(last))
+
+
+def serial_devices(by_id: Path = SERIAL_BY_ID) -> list[str]:
+    """USB serial devices by their stable name, sorted."""
+    return sorted(str(p) for p in by_id.iterdir()) if by_id.is_dir() else []
+
+
+def set_lora_device(conf: Path, dev: str) -> None:
+    """Name dev as this node's gateway radio in node.yml."""
+    path = conf / "node.yml"
+    node = yaml.safe_load(path.read_text())
+    node["lora_device"] = dev
+    path.write_text(yaml.safe_dump(node, sort_keys=False))
+
+
+def detect(conf: Path, devices: list[str]) -> str | None:
+    """Set up the first device that answers as a radio; return its path."""
+    want = wanted(conf)
+    for dev in devices:
+        iface = try_connect(dev, None, CONNECT_TIMEOUT_S + 5)
+        if iface is None:
+            continue
+        configure(want, dev=dev, iface=iface)
+        set_lora_device(conf, dev)
+        return dev
+    return None
+
+
+def main(argv: list[str]) -> int:
+    """Command-line entry point."""
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("command", choices=["configure", "detect", "url"])
+    p.add_argument("--conf", type=Path, default=Path("/etc/fml-ftx"))
+    p.add_argument("--dev")
+    p.add_argument("--tcp", help="a simulated radio's HOST[:PORT], for the lab")
+    a = p.parse_args(argv)
+    # The library logs a traceback each time a radio drops the link to reboot,
+    # which configure() expects; its own message says what went wrong.
+    logging.getLogger("meshtastic").setLevel(logging.CRITICAL)
+    if a.command == "url":
+        print(channel_url(wanted(a.conf)))
+    elif a.command == "configure":
+        if not (a.dev or a.tcp):
+            p.error("configure needs --dev or --tcp")
+        configure(wanted(a.conf), a.dev, a.tcp)
+    else:
+        dev = detect(a.conf, serial_devices())
+        if dev:
+            print(dev)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

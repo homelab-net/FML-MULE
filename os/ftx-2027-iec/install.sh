@@ -107,7 +107,7 @@ esac
 if [ "$OFFLINE" -eq 0 ]; then
   apt-get update -q
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3 python3-yaml \
-    python3-venv curl ca-certificates openssl unzip nginx
+    python3-venv python3-qrcode curl ca-certificates openssl unzip nginx
 fi
 
 # The renderer refuses before anything is installed if the inputs are wrong.
@@ -192,6 +192,24 @@ with open(sys.argv[2], "w") as f:
 PYEOF
 [ "$NODE" = "$CONF/node.yml" ] || install -m 0644 "$NODE" "$CONF/node.yml"
 chmod 0644 "$CONF/deployment.yml"
+
+# --- Meshtastic radio (backlog B-16) -----------------------------------------
+# On the setup page's path, the node's own radio, plugged in by USB before
+# setup, is found and set to the exercise's channel, so nobody types a key
+# into the Meshtastic app; it then becomes this node's gateway radio. On the
+# host, the channel is also written as the apps' share link for the wizard's
+# QR code (ftx_radio.py).
+if [ "$OFFLINE" -eq 1 ] && [ -x "$PREFIX/gw-venv/bin/python" ]; then
+  if [ -z "$LORA" ] && [ "$LAB" -eq 0 ]; then
+    LORA=$("$PREFIX/gw-venv/bin/python" "$HERE/ftx_radio.py" detect --conf "$CONF" || true)
+    if [ -n "$LORA" ]; then say "radio $LORA set up for this exercise"; fi
+  fi
+  if [ "$ROLE" = authority ]; then
+    install -m 0640 -g ftx-setup /dev/null "$CONF/meshtastic-url.txt"
+    "$PREFIX/gw-venv/bin/python" "$HERE/ftx_radio.py" url --conf "$CONF" \
+      >"$CONF/meshtastic-url.txt" || true
+  fi
+fi
 
 # --- maps and Martin ---------------------------------------------------------
 say "Martin $MARTIN_VERSION and maps"

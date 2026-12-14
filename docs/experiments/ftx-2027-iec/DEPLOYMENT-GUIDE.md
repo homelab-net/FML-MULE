@@ -97,6 +97,8 @@ The page offers two buttons:
    The node configures itself with no internet
    and restarts. The administrator password is also the TAK administrator's
    (step 8).
+   Plug the node's Meshtastic radio into a USB port first: it is found and
+   set to the exercise's channel during this step (*simulated only*).
 2. **Join a TAK host**, on every other node, after cabling it to its HaLow unit
    (step 5): the page shows a four-digit code. On the host's setup page
    (`https://ots.<domain>/setup/`, signed in), approve the node showing that
@@ -195,7 +197,22 @@ An optional DS3231 RTC module keeps time across power cuts.
 ## 7. Meshtastic radios
 
 These settings follow from upstream facts in `INITIAL-CAPABILITY.md` section 4.
-Set them with the Meshtastic app before the exercise.
+On the standard path the nodes set them (*simulated only*, against a
+simulated 2.7.26 radio exposed as a USB serial port; no real radio yet):
+
+- **Each node's own radio:** plugged in by USB before the setup button is
+  pressed, it is found, set up and used as that node's gateway radio.
+- **Participants' radios:** plug one into the host by USB; it appears under
+  **3. Meshtastic radios** on the setup page. Press **Set up this radio**,
+  wait about a minute for the result line, unplug it, plug in the next. It
+  overwrites the radio's own primary channel.
+- **Phones with their own radio:** the same section shows the channel as a QR
+  code. Scan it inside the Meshtastic app and accept the channel. A phone's
+  camera app would open the link on the Meshtastic website instead; the key
+  sits after the `#`, which browsers do not send to the website. The code
+  holds the channel key, so show it only to people who may join.
+
+What the nodes set, and what to set by hand on the file path:
 
 - **Firmware 2.7.26 on every radio**, phone radios, trackers and the gateway
   radio alike. Do not mix in 2.8.x.

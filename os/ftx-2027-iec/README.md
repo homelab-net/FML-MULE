@@ -20,6 +20,7 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_setup.py` | The setup wizard: sign-in with the TAK administrator's password, the area of operations and its map pull, adding users, the open join page, and copying maps between nodes. Installed by `install.sh`: the wizard on the host, the map copy on access nodes, and the root map install (`ftx-maps-apply`) on both. **In progress** (backlog B-16). |
 | `templates/` | The configuration files the renderer fills: network, access point, DNS and DHCP, nginx, Martin, and the systemd units in `templates/units/`. |
 | `examples/` | An example deployment and two example nodes in `examples/nodes/`, with fake values only. |
+| `ftx_radio.py` | Sets a Meshtastic radio plugged in by USB to the exercise's channel, region and settings, and writes the channel as the Meshtastic apps' share link for the setup page's QR code. Runs as root in the LoRa gateway's environment. |
 | `halow-hat/` | Optional: Wi-Fi HaLow on the node itself with a Heltec HT-HC01P HAT, by a Morse-patched kernel bundle and a bench test. Not used by `install.sh`. |
 
 ## Three kinds of data, kept apart

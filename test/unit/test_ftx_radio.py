@@ -1,0 +1,182 @@
+"""Tests for os/ftx-2027-iec/ftx_radio.py: a radio set to the exercise's channel.
+
+Needs the meshtastic package (tools/requirements-lora.txt) and skips without it.
+SIMULATED at best: these drive a fake node holding the firmware's real protobuf
+messages, and say nothing about a real radio.
+"""
+
+from __future__ import annotations
+
+import base64
+import importlib.util
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("meshtastic")
+
+from meshtastic.protobuf import (
+    apponly_pb2,
+    channel_pb2,
+    config_pb2,
+    localonly_pb2,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+HERE = ROOT / "os" / "ftx-2027-iec"
+
+
+def _load(name: str, path: Path) -> types.ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+fr = _load("ftx_radio", HERE / "ftx_radio.py")
+su = _load("ftx_setup_for_radio", HERE / "ftx_setup.py")
+
+#: A fixed key, so the test's expectations are data, not the code's own output.
+KEY = bytes(range(32))
+
+
+class FakeNode:
+    """A meshtastic Node's settings surface, with the firmware's messages."""
+
+    def __init__(self) -> None:
+        """Start as a radio straight from the factory."""
+        self.localConfig = localonly_pb2.LocalConfig()
+        self.channels = [channel_pb2.Channel(index=0)]
+        self.calls: list[str] = []
+
+    def ensureSessionKey(self) -> None:
+        """Record the call."""
+        self.calls.append("session")
+
+    def beginSettingsTransaction(self) -> None:
+        """Record the call."""
+        self.calls.append("begin")
+
+    def writeConfig(self, name: str) -> None:
+        """Record the call."""
+        self.calls.append(f"config:{name}")
+
+    def writeChannel(self, index: int) -> None:
+        """Record the call."""
+        self.calls.append(f"channel:{index}")
+
+    def commitSettingsTransaction(self) -> None:
+        """Record the call."""
+        self.calls.append("commit")
+
+
+@pytest.fixture(autouse=True)
+def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fr, "ADMIN_GAP_S", 0)
+
+
+def want() -> object:
+    return fr.Wanted("WINTER", KEY, "US")
+
+
+def test_a_new_radio_differs_and_is_set_in_one_transaction() -> None:
+    node = FakeNode()
+    assert fr.mismatches(node, want())
+    fr.apply(node, want())
+    assert node.calls == [
+        "session",
+        "begin",
+        "config:lora",
+        "config:device",
+        "channel:0",
+        "commit",
+    ]
+    assert fr.mismatches(node, want()) == []
+    lora = node.localConfig.lora
+    assert lora.region == config_pb2.Config.LoRaConfig.RegionCode.US
+    assert lora.modem_preset == config_pb2.Config.LoRaConfig.ModemPreset.LONG_FAST
+    assert lora.hop_limit == 3 and lora.tx_enabled and lora.use_preset
+    assert node.localConfig.device.role == config_pb2.Config.DeviceConfig.Role.CLIENT
+    ch = node.channels[0]
+    assert ch.role == channel_pb2.Channel.Role.PRIMARY
+    assert (ch.settings.name, ch.settings.psk) == ("WINTER", KEY)
+    assert ch.settings.module_settings.position_precision == 32
+
+
+def test_each_wrong_setting_is_named_and_the_key_is_not_shown() -> None:
+    node = FakeNode()
+    fr.apply(node, want())
+    node.channels[0].settings.psk = b"\x01"
+    node.localConfig.device.role = config_pb2.Config.DeviceConfig.Role.TAK
+    node.channels[0].settings.module_settings.position_precision = 13
+    got = fr.mismatches(node, want())
+    assert got == [
+        "role: 'TAK'",
+        "channel key: (key differs)",
+        "position precision: 13",
+    ]
+
+
+def test_the_share_link_carries_the_channel_and_region() -> None:
+    url = fr.channel_url(want())
+    assert url.startswith("https://meshtastic.org/e/#")
+    b = url.split("#", 1)[1]
+    cs = apponly_pb2.ChannelSet()
+    cs.ParseFromString(base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)))
+    assert len(cs.settings) == 1
+    s = cs.settings[0]
+    assert (s.name, s.psk, s.module_settings.position_precision) == (
+        "WINTER",
+        KEY,
+        32,
+    )
+    assert cs.lora_config.region == config_pb2.Config.LoRaConfig.RegionCode.US
+    assert cs.lora_config.use_preset and cs.lora_config.tx_enabled
+
+
+def test_the_channel_comes_from_the_setup_page_configuration(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Winter 27", "WINTER", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)
+    w = fr.wanted(conf)
+    assert w.channel_name == "WINTER27"
+    assert w.psk == base64.b64decode(sec["MESHTASTIC_PSK"]) and len(w.psk) == 32
+    assert w.region == "US"
+    (conf / "secrets.env").write_text("WIFI_PSK=x\n")
+    with pytest.raises(SystemExit, match="set the node up"):
+        fr.wanted(conf)
+
+
+def test_detect_takes_the_first_radio_and_names_it_the_gateway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)
+
+    class Iface:
+        def close(self) -> None:
+            """Nothing to close."""
+
+    answers = {"/dev/serial/by-id/b": Iface(), "/dev/serial/by-id/c": Iface()}
+    monkeypatch.setattr(fr, "try_connect", lambda dev, _tcp, _w: answers.get(dev))
+    configured: list[str] = []
+
+    def fake_configure(_w: object, dev: str, iface: object) -> None:
+        assert iface is answers[dev]  # the open radio, not a second opening
+        configured.append(dev)
+
+    monkeypatch.setattr(fr, "configure", fake_configure)
+    devs = ["/dev/serial/by-id/a", "/dev/serial/by-id/b", "/dev/serial/by-id/c"]
+    assert fr.detect(conf, devs) == "/dev/serial/by-id/b"
+    assert configured == ["/dev/serial/by-id/b"]
+    import yaml
+
+    saved = yaml.safe_load((conf / "node.yml").read_text())
+    assert saved["lora_device"] == "/dev/serial/by-id/b"
+    assert saved["role"] == "authority"
+    assert fr.detect(conf, ["/dev/serial/by-id/a"]) is None
