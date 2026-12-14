@@ -1331,8 +1331,9 @@ class Wizard:
             "<br><input name=password type=password size=30 required><br>"
             "<input name=password2 type=password size=30 required> again</p>"
             "<button>Make this the TAK host</button></form>"
-            "<h2>Client</h2><p>Any other node. Cable it to its HaLow unit, then "
-            "press the button: the host's setup page asks you to approve it.</p>"
+            "<h2>Client</h2><p>Any other node. Pair its HaLow unit with the "
+            "host's by their Mode buttons, cable it to this node, then press the "
+            "button: the host's setup page asks you to approve it.</p>"
             "<form method=post action=client>"
             "<button>Join a TAK host</button></form>",
         )

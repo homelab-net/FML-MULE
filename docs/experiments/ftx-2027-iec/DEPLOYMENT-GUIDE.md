@@ -18,7 +18,7 @@ folder outside the checkout and edit the copies there.
 | microSD or SSD, 32 GB or more | 1 | Maps take 150 to 400 MB per 20 km square at zooms 10 to 17. |
 | Official 5 V 3 A (Pi 4) or 5 V 5 A (Pi 5) supply | 1 | Commercial power for this exercise. |
 | HaLowLink 2, US version | 1 | Its own 5 V 2 A USB-C supply; do not power it from the Pi. Heltec HT-HC01P HaLow HATs on the nodes may replace them if owner test O-15 passes (`os/ftx-2027-iec/halow-hat/README.md`). |
-| Short Ethernet patch cable | 1 | Pi Ethernet port to the HaLowLink 2's LAN port. |
+| Short Ethernet patch cable | 1 | Pi Ethernet port to the HaLowLink 2: the WAN port on the host's unit, either port on the others (section 5). |
 | Meshtastic radio with USB | 1 | For the gateway. Same firmware as every other radio. The access node's radio is only for the LoRa fallback between the nodes (section 7); without it, set no `lora_device` in its node file. |
 | A laptop | 1 for the team | For flashing, building maps and the OpenTAKServer web page. |
 
@@ -155,20 +155,40 @@ the lab on 2026-12-14, fixed). Do not join phones to the network until
 
 ## 5. Connect the HaLow link (*untested*)
 
-1. Wire each HaLowLink 2's LAN port to its Pi's Ethernet port, and nothing else
-   to either. A second path between the nodes would make a loop; the bridges run
-   STP and would block it, but do not rely on that.
-2. Power each unit from its own supply. Rated 0 to 40 °C: keep them inside
+Which port matters. GL.iNet's HaLowLink 2 user guide (section 12.2, read
+2026-12-14) says of an **Access Point** unit's ports: LAN, "Connect a computer
+to get a 192.168.12.x IP and access the management interface at
+`https://192.168.12.1`"; WAN, "Connect this to your existing network/router."
+Of an **Extender**, both: "Connect a computer to use the Extender's HaLow
+connection." So the host's unit is cabled by its **WAN** port: on its LAN port
+the unit would hand the node a 192.168.12.x address of its own.
+
+1. **Host's unit (Access Point):** out of the box it is a router with its own
+   DHCP. Once, on a laptop cabled to its LAN port, open
+   `https://192.168.12.1`, run the Wizard and pick the network mode that makes
+   it a plain HaLow Access Point (the guide, section 6.1: "which will change it
+   from a Router with HaLow Access Point to a HaLow Access Point"). Then cable
+   its **WAN** port to the host Pi's Ethernet port. This is the one step that
+   still needs the vendor's page (backlog B-21).
+2. **Each other node's unit (Extender):** no laptop. Hold its Mode button until
+   the Status light flashes aqua, release, and wait for solid aqua (section 3:
+   "Hold down the Mode button"). Cable either Ethernet port to that node's Pi.
+3. **Pair them by button** (section 3.1): press and release the Mode button on
+   the Access Point (green Status light), then on the Extender (aqua). When the
+   Extender's Wi-Fi HaLow light is solid purple, the link is up. A failed try
+   flashes quickly for 120 seconds before the next.
+   Then set the node up on the setup page (section 4): a client node asks the
+   host over this link, and you approve its code there.
+   Nothing else to either unit, and no second cable between the nodes: a
+   second path would make a loop. The bridges run STP and would block it, but
+   do not rely on that.
+4. Power each unit from its own supply. Rated 0 to 40 °C: keep them inside
    something insulated if the exercise is colder.
-3. With two nodes, set one unit as Access Point and the other as Extender in
-   the vendor's "Virtual Wire" mode, following GL.iNet's HaLowLink 2 guide, on a
-   laptop wired to each unit in turn. Leave the units in bridge mode: no DHCP or
-   routing of their own, so the MULE's DHCP and names serve both ends.
-4. For three or more nodes use the 802.11s mesh mode (beta, up to 10 peers and 4
+5. For three or more nodes use the 802.11s mesh mode (beta, up to 10 peers and 4
    hops), or keep the third node on its own until it has been tried.
-5. Check the label on each unit for an FCC ID before transmitting. This could
+6. Check the label on each unit for an FCC ID before transmitting. This could
    not be confirmed from here.
-6. Test: from the access node, `ping 10.77.0.1` (your authority address) and
+7. Test: from the access node, `ping 10.77.0.1` (your authority address) and
    open `http://status.<domain>/` from a phone on each node's Wi-Fi.
 
 ### A HaLow relay between the nodes (*untested*)
