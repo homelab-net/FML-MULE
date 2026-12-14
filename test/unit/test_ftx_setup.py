@@ -616,3 +616,77 @@ def test_disconnect_everyone_asks_the_root_step(tmp_path: Path) -> None:
     )
     wiz.disconnect()
     assert asked == [{"disconnect": True}]
+
+
+# --- one setup for every node ---------------------------------------------------
+
+
+def _render_ok(tmp: Path, deployment: dict, node: dict, secrets_env: dict) -> None:
+    sec = tmp / f"{node['name']}.env"
+    sec.write_text("".join(f"{k}={v}\n" for k, v in secrets_env.items()))
+    sec.chmod(0o600)
+    render.check(deployment, node)
+    files = render.render(
+        deployment, node, render.read_secrets(sec), tmp / node["name"]
+    )
+    assert files
+
+
+def test_the_host_page_makes_a_deployment_the_renderer_accepts(tmp_path: Path) -> None:
+    dep, node, sec = su.host_config("Winter FTX 27", "FTX-WIFI", "a-long-admin-pw")
+    assert node["role"] == "authority" and node["address"] == "10.77.0.1"
+    assert render.find_secret_keys(dep) == []  # no secret in the shared file
+    assert len(sec["WIFI_PSK"]) == su.WIFI_PSK_LENGTH
+    assert len(__import__("base64").b64decode(sec["MESHTASTIC_PSK"])) == 32
+    assert dep["meshtastic"]["channel_name"] == "WINTERFTX27"
+    _render_ok(tmp_path, dep, node, sec)
+    hostapd = (tmp_path / "mule-1/etc/hostapd/ftx.conf").read_text()
+    assert f"wpa_passphrase={sec['WIFI_PSK']}" in hostapd and "ssid=FTX-WIFI" in hostapd
+
+
+@pytest.mark.parametrize(
+    ("name", "ssid", "pw", "match"),
+    [
+        ("", "W", "a-long-admin-pw", "name"),
+        ("X", "", "a-long-admin-pw", "Wi-Fi"),
+        ("X", "W" * 33, "a-long-admin-pw", "Wi-Fi"),
+        ("X", "W", "short", "password"),
+    ],
+)
+def test_the_host_page_refuses_bad_input(
+    name: str, ssid: str, pw: str, match: str
+) -> None:
+    with pytest.raises(su.SetupError, match=match):
+        su.host_config(name, ssid, pw)
+
+
+def test_a_client_joins_only_after_approval_and_renders(tmp_path: Path) -> None:
+    clock = Clock()
+    reg = su.NodeRegistry(tmp_path / "nodes.json", clock)
+    dep, _node, sec = su.host_config("Ex", "W", "a-long-admin-pw")
+    token, code = reg.request()
+    assert len(code) == 4 and reg.pending() == [(token, code)]
+    assert reg.bundle(token, dep, sec) is None
+    assert reg.approve(token) == 2
+    b = reg.bundle(token, dep, sec)
+    assert b is not None and "OTS_ADMIN_PASSWORD" not in b["secrets"]
+    assert b["secrets"]["WIFI_PSK"] == sec["WIFI_PSK"]
+    assert b["node"]["role"] == "access" and b["node"]["address"] == "10.77.0.2"
+    _render_ok(tmp_path, b["deployment"], b["node"], b["secrets"])
+    # A second node gets the next index, and the registry survives a restart.
+    t2, _ = reg.request()
+    assert su.NodeRegistry(tmp_path / "nodes.json", clock).approve(t2) == 3
+
+
+def test_join_requests_expire_and_a_deployment_stops_at_nine(tmp_path: Path) -> None:
+    clock = Clock()
+    reg = su.NodeRegistry(tmp_path / "nodes.json", clock)
+    old, _ = reg.request()
+    clock.t += su.JOIN_REQUEST_S
+    assert reg.pending() == []
+    with pytest.raises(su.SetupError, match="expired"):
+        reg.approve(old)
+    for _ in range(8):
+        reg.approve(reg.request()[0])
+    with pytest.raises(su.SetupError, match="nine"):
+        reg.approve(reg.request()[0])

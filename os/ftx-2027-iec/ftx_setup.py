@@ -832,6 +832,166 @@ def sync(
     return True
 
 
+# --- one setup for every node: TAK host or client --------------------------------
+
+#: The address plan every deployment made by the wizard uses: one /16, the host
+#: at .1 and clients at .2 to .9 (ftx_render.py allows indexes 1 to 9). A
+#: deployment needing another plan still has the deployment file.
+DEFAULT_PREFIX = "10.77.0.0/16"
+DEFAULT_DOMAIN = "ftx.lan"
+#: Region profile; the only one this track has (regions/us-915).
+DEFAULT_REGION = "us-915"
+#: 2.4 GHz channel 6: one of the three that do not overlap (1, 6, 11).
+DEFAULT_WIFI_CHANNEL = 6
+#: WPA2 takes 8 to 63 characters; 20 random letters and digits is about 119
+#: bits, typed once from the wizard's last page.
+WIFI_PSK_LENGTH = 20
+#: The Meshtastic channel key: 32 random bytes is AES-256, the longest the
+#: firmware takes (channel.proto, psk).
+MESHTASTIC_PSK_BYTES = 32
+#: Shortest administrator password the host page accepts.
+MIN_ADMIN_PASSWORD = 12
+#: How long a client's join request waits for the administrator's approval.
+JOIN_REQUEST_S = 30 * 60
+
+
+def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
+    """Return the node file for this index: .1 is the host."""
+    import ipaddress
+
+    net = ipaddress.IPv4Network(prefix)
+    return {
+        "name": f"mule-{index}",
+        "role": "authority" if index == 1 else "access",
+        "index": index,
+        "address": str(net.network_address + index),
+        "ap_interface": "wlan0",
+        "uplink_interface": "eth0",
+    }
+
+
+def host_config(
+    exercise: str,
+    ssid: str,
+    admin_password: str,
+    rand: Callable[[int], bytes] = os.urandom,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
+    """Make a new deployment from the host page: deployment, node, secrets.
+
+    Nobody types a passphrase or key: the Wi-Fi passphrase and the Meshtastic
+    channel key are generated here and shown once on the last page.
+    """
+    exercise, ssid = exercise.strip(), ssid.strip()
+    if not exercise or len(exercise) > 60:
+        raise SetupError("give the exercise a name of up to 60 characters")
+    if not 1 <= len(ssid.encode()) <= 32:
+        raise SetupError("the Wi-Fi name must be 1 to 32 characters")
+    if len(admin_password) < MIN_ADMIN_PASSWORD:
+        raise SetupError(
+            f"the administrator password must be at least {MIN_ADMIN_PASSWORD} "
+            "characters"
+        )
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
+    psk = "".join(alphabet[b % len(alphabet)] for b in rand(WIFI_PSK_LENGTH))
+    channel = re.sub(r"[^A-Za-z0-9]", "", exercise.upper())[:11] or "FTX"
+    deployment = {
+        "name": exercise,
+        "domain": DEFAULT_DOMAIN,
+        "region": DEFAULT_REGION,
+        "lan": {
+            "prefix": DEFAULT_PREFIX,
+            "authority_address": node_for(1)["address"],
+        },
+        "wifi": {"ssid": ssid, "channel": DEFAULT_WIFI_CHANNEL},
+        "meshtastic": {"channel_name": channel, "relay_node_positions": True},
+        "maps": [],
+    }
+    import base64
+
+    secrets_env = {
+        "WIFI_PSK": psk,
+        "MESHTASTIC_PSK": base64.b64encode(rand(MESHTASTIC_PSK_BYTES)).decode(),
+        "OTS_ADMIN_PASSWORD": admin_password,
+    }
+    return deployment, node_for(1), secrets_env
+
+
+class NodeRegistry:
+    """The host's list of nodes: join requests, approvals and indexes.
+
+    The Program Owner chose on 2026-12-14 that a node joins by approval in the
+    wizard. A client asks with a random token and a short code shown on both
+    screens; the administrator approves on the host's setup page; only then
+    does the token fetch the deployment and its secrets.
+    """
+
+    def __init__(self, path: Path, clock: Callable[[], float] = time.time) -> None:
+        """Load the registry kept at path, if any."""
+        self.path, self.clock = path, clock
+        self.lock = threading.Lock()
+        self.data: dict[str, Any] = (
+            json.loads(path.read_text()) if path.exists() else {"nodes": {}}
+        )
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".new")
+        tmp.write_text(json.dumps(self.data, indent=1))
+        os.replace(tmp, self.path)
+
+    def request(self) -> tuple[str, str]:
+        """Record a join request; return its token and the code to compare."""
+        with self.lock:
+            token = secrets.token_urlsafe(24)
+            code = f"{secrets.randbelow(10000):04d}"
+            self.data["nodes"][token] = {
+                "code": code,
+                "asked": self.clock(),
+                "index": None,
+            }
+            self._save()
+            return token, code
+
+    def pending(self) -> list[tuple[str, str]]:
+        """List requests waiting, newest first, as (token, code)."""
+        now = self.clock()
+        rows = [
+            (t, n["code"], n["asked"])
+            for t, n in self.data["nodes"].items()
+            if n["index"] is None and now - n["asked"] < JOIN_REQUEST_S
+        ]
+        return [(t, c) for t, c, _ in sorted(rows, key=lambda r: -r[2])]
+
+    def approve(self, token: str) -> int:
+        """Give the request the next free index; return it."""
+        with self.lock:
+            node = self.data["nodes"].get(token)
+            if node is None or self.clock() - node["asked"] >= JOIN_REQUEST_S:
+                raise SetupError("that request has expired; ask again from the node")
+            if node["index"] is None:
+                used = {n["index"] for n in self.data["nodes"].values() if n["index"]}
+                free = [i for i in range(2, 10) if i not in used]
+                if not free:
+                    raise SetupError("this deployment already has nine nodes")
+                node["index"] = free[0]
+                self._save()
+            return int(node["index"])
+
+    def bundle(
+        self, token: str, deployment: dict[str, Any], secrets_env: dict[str, str]
+    ) -> dict[str, Any] | None:
+        """Return what an approved client receives, or None until approved."""
+        node = self.data["nodes"].get(token)
+        if node is None or node["index"] is None:
+            return None
+        shared = {k: v for k, v in secrets_env.items() if k != "OTS_ADMIN_PASSWORD"}
+        return {
+            "deployment": deployment,
+            "node": node_for(int(node["index"]), deployment["lan"]["prefix"]),
+            "secrets": shared,
+        }
+
+
 # --- the open join page -------------------------------------------------------
 
 
