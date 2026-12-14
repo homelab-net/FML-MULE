@@ -6,15 +6,40 @@
 # certificate names the OpenTAKServer user ${gw_user}, which ftx-ots-bootstrap
 # creates; on an access node it uses ATAK multicast and stands by while the
 # authority is reachable (INITIAL-CAPABILITY.md section 5).
+#
+# Resiliency (VERIFICATION-AND-BACKLOG.md B-22). The gateway exits when its
+# radio goes away and systemd starts it again; before each start ftx_radio.py
+# ensure finds the radio, or sets up a replacement plugged in its place, and
+# points /run/fml-ftx-gw/radio at it. A hung gateway stops its watchdog pings
+# and systemd restarts it. Quoted from systemd.service(5), systemd 257:
+#   "+": "If the executable path is prefixed with "+" then the process is
+#     executed with full privileges." (ensure writes node.yml and /run.)
+#   ExecStartPre=: "If any of those commands (not prefixed with "-") fail, the
+#     rest are not executed and the unit is considered failed." (No radio:
+#     ensure exits 1, and Restart=always tries again after RestartSec.)
+#   Type=notify: "it is expected that the service sends a "READY=1"
+#     notification message"; NotifyAccess= "If those options are used but
+#     NotifyAccess= is not configured, it will be implicitly set to main".
+#   WatchdogSec=: "If the time between two such calls is larger than the
+#     configured time, then the service is placed in a failed state" ... "it
+#     will be terminated with SIGABRT". "Defaults to 0, which disables this
+#     feature." The gateway pings every 30 s (WATCHDOG_PING_S).
+#   TimeoutStartSec=: "Configures the time to wait for start-up." Setting up a
+#     replacement radio waits out its reboot (ftx_radio.py READBACK_S, 90 s),
+#     longer than the 90 s default, so this allows five minutes.
 [Unit]
-Description=LoRa TAK gateway on ${lora_device} (FTX experimental)
+Description=LoRa TAK gateway (FTX experimental)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
+Type=notify
+WatchdogSec=180s
+TimeoutStartSec=5min
 User=ftx-gw
 Group=dialout
 WorkingDirectory=/opt/fml-ftx/repo
+ExecStartPre=+/opt/fml-ftx/gw-venv/bin/python os/ftx-2027-iec/ftx_radio.py ensure --conf /etc/fml-ftx --link /run/fml-ftx-gw/radio
 ExecStart=/opt/fml-ftx/gw-venv/bin/python test/bench/fml-lora-gw.py ${gw_args} --callsign GW-${node_name} --uid fml-ftx-gw-${node_name}
 Restart=always
 RestartSec=10s

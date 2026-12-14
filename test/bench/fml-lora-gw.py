@@ -179,6 +179,13 @@ PIN_WINDOW_S = 600.0
 # An unchanged pin is not sent again within this, nor sent back to LoRa when
 # the server relays one this gateway brought in from LoRa.
 PIN_REPEAT_S = 1800.0
+# Exit status when the radio goes away (EX_TEMPFAIL, sysexits.h): the library
+# reports the loss and keeps the process alive, which left the gateway silently
+# dead in the lab (2026-12-14), so the gateway exits and systemd restarts it.
+RADIO_LOST_EXIT = 75
+# How often the gateway tells systemd it is alive, when started with
+# Type=notify and WatchdogSec= (templates/units/ftx-lora-gw.service).
+WATCHDOG_PING_S = 30.0
 # Seconds between port 257 packets this gateway sends (the plugin waits 1.6 s
 # at LongFast, getInterPacketDelay).
 FORWARDER_GAP_S = 2.0
@@ -897,6 +904,32 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
     return None
 
 
+def radio_lost(interface: Any = None) -> None:  # noqa: ANN401
+    """Exit when the library reports the radio gone; systemd starts us again.
+
+    Runs on the library's reader thread, so the process ends here rather than
+    trying to unwind the event loop from another thread. The library sends the
+    same message when the gateway itself closes the radio; that is ignored.
+    """
+    if getattr(interface, "_wantExit", False):
+        return
+    log("radio lost", exit=RADIO_LOST_EXIT)
+    sys.stdout.flush()
+    os._exit(RADIO_LOST_EXIT)
+
+
+def sd_notify(message: str, env: dict[str, str] | None = None) -> bool:
+    """Send one systemd notify message; False when not started by systemd."""
+    path = (os.environ if env is None else env).get("NOTIFY_SOCKET", "")
+    if not path:
+        return False
+    if path.startswith("@"):
+        path = "\0" + path[1:]  # an abstract socket
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+        s.sendto(message.encode(), path)
+    return True
+
+
 def is_person(det: ET.Element) -> bool:
     """Whether a CoT detail is a TAK client's own position (takv or endpoint)."""
     contact = det.find("contact")
@@ -1204,6 +1237,8 @@ class Gateway:
         # closure is collected when radio_up returns and nothing is ever received.
         self.on_rx = on_rx
         pub.subscribe(self.on_rx, "meshtastic.receive")
+        self.on_lost = radio_lost
+        pub.subscribe(self.on_lost, "meshtastic.connection.lost")
         log(
             "radio",
             node=self.me,
@@ -1553,6 +1588,13 @@ class Gateway:
             json.dump(rows, f)
         os.replace(tmp, path)
 
+    async def watchdog(self) -> None:
+        """Tell systemd the event loop still runs; a hang stops the pings."""
+        sd_notify("READY=1")
+        while True:
+            sd_notify("WATCHDOG=1")
+            await asyncio.sleep(WATCHDOG_PING_S)
+
     async def report(self) -> None:
         """Log counters and refresh the heard list every 60 s."""
         while True:
@@ -1572,6 +1614,7 @@ class Gateway:
             self.keepalive(),
             self.report(),
             self.forwarder_send(),
+            self.watchdog(),
         ]
         if getattr(self.a, "standby_while_reachable", None):
             tasks.append(self.probe())

@@ -17,6 +17,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import shutil
 import socket
@@ -40,6 +41,17 @@ MIN_FREE_BYTES = 1_000_000_000
 #: has no real-time clock, so a node booted without a time source starts at its
 #: last saved time; TLS certificate checks depend on it.
 EARLIEST_PLAUSIBLE = datetime(2026, 12, 1, tzinfo=UTC)
+#: Where ftx_heal.py records the TAK processes it restarted (backlog B-22).
+HEAL_STATE = Path("/var/lib/fml-ftx/heal.json")
+#: How far back a restart still shows on the status page.
+RESTART_WINDOW_S = 3600
+#: The setup wizard's node list on the TAK host (ftx_setup.py NodeRegistry).
+REGISTRY = Path("/var/lib/fml-ftx/setup/nodes.json")
+#: When each node link was first seen down, kept between runs (backlog B-22).
+LINKS_STATE = Path("/var/lib/fml-ftx/links.json")
+#: Every node serves its portal on port 80 (templates/nginx-portal.conf), so a
+#: connection to it says the HaLow path to that node carries traffic.
+PORTAL_PORT = 80
 
 Check = Callable[[], str]
 
@@ -111,6 +123,74 @@ def disk_free(path: str) -> Check:
     return run
 
 
+def no_recent_restarts(
+    path: Path = HEAL_STATE, now: Callable[[], datetime] = lambda: datetime.now(UTC)
+) -> Check:
+    """Check that ftx_heal.py restarted no TAK process in the last hour."""
+
+    def run() -> str:
+        try:
+            restarts = json.loads(path.read_text("utf-8")).get("restarts", [])
+        except (OSError, ValueError):
+            return "unknown"
+        cutoff = now().timestamp() - RESTART_WINDOW_S
+        recent = [
+            r
+            for r in restarts
+            if datetime.fromisoformat(
+                r.get("at", "1970-01-01T00:00:00+00:00")
+            ).timestamp()
+            >= cutoff
+        ]
+        return "bad" if recent else "ok"
+
+    return run
+
+
+def peers(node: dict[str, Any], registry: Path = REGISTRY) -> list[tuple[str, str]]:
+    """Return the nodes this node watches its link to, as (name, address).
+
+    An access node watches the TAK host. The TAK host watches every node the
+    setup page approved; addresses follow from the index (ftx_setup.node_for).
+    """
+    if node.get("role") != "authority":
+        return [("TAK host", node["authority"])] if node.get("authority") else []
+    try:
+        nodes = json.loads(registry.read_text("utf-8")).get("nodes", {})
+        net = ipaddress.IPv4Network(node["network"])
+    except (OSError, ValueError, KeyError):
+        return []
+    indexes = sorted(int(n["index"]) for n in nodes.values() if n.get("index"))
+    return [(f"mule-{i}", str(net.network_address + i)) for i in indexes]
+
+
+def link_checks(
+    links: list[tuple[str, str]],
+    state_path: Path = LINKS_STATE,
+    probe: Callable[[str], Check] = lambda a: tcp_open(a, PORTAL_PORT),
+    now: Callable[[], float] = time.time,
+) -> list[dict[str, str]]:
+    """Check each node link, noting when a link that is down went down."""
+    try:
+        down: dict[str, float] = json.loads(state_path.read_text("utf-8"))
+    except (OSError, ValueError):
+        down = {}
+    out = []
+    seen = {}
+    for name, address in links:
+        result = evaluate([(f"Link to {name} ({address})", probe(address))])[0]
+        if result["state"] == "bad":
+            seen[address] = down.get(address, now())
+            since = time.strftime("%H:%M", time.localtime(seen[address]))
+            result["note"] = f"down since {since} node time"
+        out.append(result)
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = state_path.with_name(state_path.name + ".tmp")
+    tmp.write_text(json.dumps(seen) + "\n", "utf-8")
+    tmp.replace(state_path)
+    return out
+
+
 def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
     """Return the checks one node runs, from its manifest."""
     out: list[tuple[str, Check]] = [
@@ -126,6 +206,7 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
     ]
     if node.get("role") == "authority":
         out.insert(2, ("TAK server process", unit_active("opentakserver.service")))
+        out.append(("No TAK restarts in the last hour", no_recent_restarts()))
     if node.get("lora"):
         out.append(("Meshtastic gateway", unit_active("ftx-lora-gw.service")))
     return out
@@ -173,7 +254,8 @@ def main(argv: list[str]) -> int:
     a = p.parse_args(argv)
     node = json.loads(a.node.read_text("utf-8"))
     authority = a.authority or f"ots.{node.get('domain', 'invalid')}"
-    write(node, evaluate(checks_for(node, authority)), a.out)
+    results = evaluate(checks_for(node, authority)) + link_checks(peers(node))
+    write(node, results, a.out)
     return 0
 
 

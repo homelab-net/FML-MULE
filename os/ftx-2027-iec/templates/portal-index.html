@@ -68,7 +68,8 @@ async function load() {
     const r = await fetch("/status.json", { cache: "no-store" });
     const s = await r.json();
     const rows = s.checks.map(c =>
-      "<div class='" + c.state + "'>" + c.label + ": " + c.state + "</div>");
+      "<div class='" + c.state + "'>" + c.label + ": " + c.state +
+      (c.note ? ", " + c.note : "") + "</div>");
     rows.push("<small>Checked " + s.age_note + " by node " + s.node + "</small>");
     el.innerHTML = rows.join("");
   } catch (e) {

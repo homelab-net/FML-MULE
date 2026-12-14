@@ -86,6 +86,50 @@ def test_the_authority_gateway_relays_through_the_tak_server(tmp_path: Path) -> 
     assert "--heard /var/lib/fml-ftx/gw/heard.json" in unit
 
 
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_the_gateway_finds_its_radio_before_each_start_and_is_watched(
+    tmp_path: Path, name: str
+) -> None:
+    # Resiliency B-22: a radio swapped in the field is taken up by ensure, and
+    # a hung gateway stops pinging and is restarted.
+    unit = _gw_unit(tmp_path, name)
+    fr_src = (ROOT / "os" / "ftx-2027-iec" / "ftx_radio.py").read_text()
+    assert f'RADIO_LINK = Path("{r.RADIO_LINK}")' in fr_src
+    assert f"--dev {r.RADIO_LINK} " in unit
+    pre = next(x for x in unit.splitlines() if x.startswith("ExecStartPre="))
+    assert (
+        pre.startswith("ExecStartPre=+")
+        and f"ensure --conf /etc/fml-ftx --link {r.RADIO_LINK}" in pre
+    )
+    assert "\nType=notify\n" in unit and "\nWatchdogSec=" in unit
+    assert "\nRestart=always\n" in unit
+
+
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_every_node_turns_on_the_hardware_watchdog(tmp_path: Path, name: str) -> None:
+    out = tmp_path / name
+    r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+    conf = (out / "etc/systemd/system.conf.d/50-ftx-watchdog.conf").read_text()
+    lines = [x for x in conf.splitlines() if x and not x.startswith("#")]
+    # The Raspberry Pi watchdog's longest timeout (bcm2835_wdt.c): 15 s.
+    assert lines == ["[Manager]", "RuntimeWatchdogSec=15s"]
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert install.index("systemctl daemon-reexec") < install.index(
+        "systemctl daemon-reload\nunits="
+    )
+
+
+def test_only_the_tak_host_runs_the_tak_health_check(tmp_path: Path) -> None:
+    for name, wanted in (("mule-a", True), ("mule-b", False)):
+        out = tmp_path / name
+        r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+        timer = out / "etc/systemd/system/ftx-heal.timer"
+        assert timer.exists() == wanted
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert 'install -m 0755 "$HERE/ftx_heal.py"' in install
+    assert 'ftx-setup ftx-heal.timer"' in install
+
+
 def test_an_access_gateway_is_a_multicast_standby(tmp_path: Path) -> None:
     unit = _gw_unit(tmp_path, "mule-b")
     b = r.resolve_node(dep(), node("mule-b"))

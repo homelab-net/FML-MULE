@@ -61,6 +61,10 @@ SERVICE_NAMES = ("ots", "maps", "enroll", "status")
 #: A map id becomes a URL path segment and a Martin source id.
 MAP_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 
+#: Where the LoRa gateway opens its radio. ftx_radio.py ensure (RADIO_LINK
+#: there) points it at the plugged-in radio before each start (backlog B-22).
+RADIO_LINK = "/run/fml-ftx-gw/radio"
+
 #: hostapd ssid limit (IEEE 802.11: SSID is 0-32 octets).
 SSID_MAX_BYTES = 32
 
@@ -340,6 +344,8 @@ def plan(
         "etc/systemd/system/ftx-hostapd.service": "units/ftx-hostapd.service",
         "etc/systemd/system/ftx-status.service": "units/ftx-status.service",
         "etc/systemd/system/ftx-status.timer": "units/ftx-status.timer",
+        # A hung board reboots itself (backlog B-22).
+        "etc/systemd/system.conf.d/50-ftx-watchdog.conf": "system-watchdog.conf",
         "var/lib/fml-ftx/www/index.html": "portal-index.html",
         "etc/systemd/system/ftx-maps-apply.path": "units/ftx-maps-apply.path",
         "etc/systemd/system/ftx-maps-apply.service": "units/ftx-maps-apply.service",
@@ -356,6 +362,9 @@ def plan(
                 "units/ftx-ots-bootstrap.service"
             ),
             "etc/systemd/system/ftx-setup.service": "units/ftx-setup.service",
+            # Restarts a TAK process that runs but stopped answering (B-22).
+            "etc/systemd/system/ftx-heal.service": "units/ftx-heal.service",
+            "etc/systemd/system/ftx-heal.timer": "units/ftx-heal.timer",
         }
     else:
         # Access nodes copy the host's maps (ftx_setup.py sync).
@@ -410,7 +419,9 @@ def values_for(
     gw_args = ""
     if n.lora_device:
         common = (
-            f"--dev {n.lora_device} --channel {lora['channel_name']} "
+            # ftx_radio.py ensure points this at the radio before each start,
+            # so a replacement radio needs no new unit (B-22).
+            f"--dev {RADIO_LINK} --channel {lora['channel_name']} "
             f"--allow-primary --pli-interval {LORA_PLI_INTERVAL_S}"
             + (" --relay-node-positions" if lora.get("relay_node_positions") else "")
         )
@@ -517,6 +528,9 @@ def render(
                 "node": n.name,
                 "role": n.role,
                 "address": str(n.address),
+                # For the status page's node link checks (backlog B-22).
+                "authority": str(n.authority),
+                "network": str(n.network),
                 "domain": deployment["domain"],
                 "maps": [m["id"] for m in maps],
                 "lora": bool(n.lora_device),

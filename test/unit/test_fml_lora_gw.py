@@ -976,3 +976,48 @@ def test_the_gateway_reassembles_acknowledges_and_queues_pins(tmp_path: Path) ->
     assert ack_args[0][6] == af.ACK_COMPLETE
     g.lora_send(gw.LoraOut("cot", "^all", "Rally", uid="pin-1", cot=pin_xml()))
     assert g.forwarder_out.qsize() == 2  # one packet for each app
+
+
+def test_a_lost_radio_ends_the_gateway_so_systemd_restarts_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The library reports the radio gone and keeps the process alive; in the
+    # lab (2026-12-14) the gateway sat dead with no radio for good.
+    from types import SimpleNamespace as NS
+
+    exits: list[int] = []
+    monkeypatch.setattr(gw.os, "_exit", exits.append)
+    gw.radio_lost(NS(_wantExit=False))
+    assert exits == [gw.RADIO_LOST_EXIT]
+    gw.radio_lost(NS(_wantExit=True))  # the gateway closed it itself
+    assert exits == [gw.RADIO_LOST_EXIT]
+
+
+def test_systemd_notify_messages_reach_the_socket(tmp_path: Path) -> None:
+    import socket
+
+    path = str(tmp_path / "notify")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as srv:
+        srv.bind(path)
+        srv.settimeout(2)
+        assert gw.sd_notify("READY=1", {"NOTIFY_SOCKET": path})
+        assert srv.recv(64) == b"READY=1"
+    assert not gw.sd_notify("READY=1", {})  # not started by systemd
+
+
+def test_the_gateway_tells_systemd_it_is_ready_then_keeps_pinging(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[str] = []
+    monkeypatch.setattr(gw, "sd_notify", sent.append)
+    monkeypatch.setattr(gw, "WATCHDOG_PING_S", 0.01)
+    g = gw.Gateway.__new__(gw.Gateway)
+
+    async def go() -> None:
+        t = asyncio.create_task(g.watchdog())
+        await asyncio.sleep(0.05)
+        t.cancel()
+
+    asyncio.run(go())
+    assert sent[0] == "READY=1"
+    assert sent.count("WATCHDOG=1") >= 2

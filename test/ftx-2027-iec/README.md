@@ -10,6 +10,9 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   8089, chat between two clients, tile and offline-map delivery.
 - `pins-twin.py` passes map pins between two simulated Meshtastic radios
   through the LoRa gateway's code, both apps' forms both ways (backlog B-20).
+- `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway
+  stops, then plugs a second radio in its place and checks it is set up and the
+  gateway comes back on it (backlog B-22).
 
 Every result is `SIMULATED`. No radio, no phone, no Raspberry Pi. The recorded
 run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.

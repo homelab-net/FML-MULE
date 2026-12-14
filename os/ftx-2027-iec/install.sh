@@ -371,6 +371,7 @@ for d in mule os/ftx-2027-iec test/bench tools; do
   cp -a "$REPO/$d/." "$PREFIX/repo/$d/"
 done
 install -m 0755 "$HERE/ftx_status.py" "$PREFIX/ftx_status.py"
+install -m 0755 "$HERE/ftx_heal.py" "$PREFIX/ftx_heal.py"
 git -C "$REPO" rev-parse HEAD >"$PREFIX/repo/COMMIT" 2>/dev/null || echo unknown >"$PREFIX/repo/COMMIT"
 
 # --- render and apply ---------------------------------------------------------
@@ -425,10 +426,15 @@ EOF
 fi
 systemctl disable --now hostapd.service 2>/dev/null || true
 systemctl enable systemd-networkd
+# The hardware watchdog drop-in (system.conf.d/50-ftx-watchdog.conf) is read
+# by the manager itself, not by daemon-reload; it is certain from the next boot,
+# and daemon-reexec ("Reexecute the systemd manager", systemctl(1)) is asked to
+# pick it up now. Owner test O-21 reads the value back.
+systemctl daemon-reexec
 systemctl daemon-reload
 units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
-  units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup"
+  units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer"
 else
   units="$units ftx-map-sync.timer"
 fi
@@ -436,7 +442,7 @@ fi
 if [ "$ROLE" != authority ]; then
   # A node that ran as host before (setup mode, or a changed role) stops the
   # TAK server and the wizard: only the host runs them.
-  for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup; do
+  for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer; do
     systemctl disable "$u" 2>/dev/null || true
   done
 fi

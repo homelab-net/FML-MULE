@@ -11,3 +11,5 @@ page timer, the administrator-password bootstrap, the LoRa gateway, the setup
 wizard, the root map install it requests, and access nodes' map copy timer.
 `wan.network` gives the node internet over a USB tether or adapter, for the
 wizard's map pull only.
+`system-watchdog.conf` turns on the board's hardware watchdog, so a node that
+hangs reboots itself.

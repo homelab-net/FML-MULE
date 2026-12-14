@@ -11,6 +11,11 @@ Usage:
   ftx_radio.py detect --conf /etc/fml-ftx
       Find this node's own radio among the USB serial devices, set it up, and
       name it as lora_device in node.yml. Prints the device path, or nothing.
+  ftx_radio.py ensure --conf /etc/fml-ftx [--link PATH]
+      Before the LoRa gateway starts (its unit runs this as root): point the
+      link at node.yml's lora_device if it is plugged in; if not, set up the
+      first other radio that answers, name it in node.yml and point the link
+      there. Exits 1 when no radio is found, so the gateway waits and retries.
   ftx_radio.py url --conf /etc/fml-ftx
       Print the channel as a Meshtastic share link, for a phone app's QR scan.
 
@@ -56,6 +61,9 @@ READBACK_S = 90
 ADMIN_GAP_S = 0.5
 #: Where udev lists USB serial devices by a name that survives replugging.
 SERIAL_BY_ID = Path("/dev/serial/by-id")
+#: The path the LoRa gateway opens (templates/units/ftx-lora-gw.service), so a
+#: replacement radio needs no new unit file.
+RADIO_LINK = Path("/run/fml-ftx-gw/radio")
 
 
 @dataclass(frozen=True)
@@ -276,13 +284,42 @@ def detect(conf: Path, devices: list[str]) -> str | None:
     return None
 
 
+def point_link(link: Path, dev: str) -> None:
+    """Point link at dev, replacing any older link in one step."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    tmp = link.with_name(link.name + ".new")
+    tmp.unlink(missing_ok=True)
+    tmp.symlink_to(dev)
+    tmp.replace(link)
+
+
+def ensure(conf: Path, link: Path, devices: list[str]) -> str | None:
+    """Find the gateway's radio, or a replacement for it; return its path.
+
+    The radio named in node.yml is used as it is when plugged in. Otherwise any
+    other USB serial device that answers as a Meshtastic radio is set up to the
+    exercise's channel and becomes the node's radio, so swapping a dead radio
+    in the field needs only the swap (resiliency fix 2, backlog B-22).
+    """
+    node = yaml.safe_load((conf / "node.yml").read_text()) or {}
+    named = node.get("lora_device") or ""
+    if named and Path(named).exists():
+        found: str | None = named
+    else:
+        found = detect(conf, [d for d in devices if d != named])
+    if found:
+        point_link(link, found)
+    return found
+
+
 def main(argv: list[str]) -> int:
     """Command-line entry point."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("command", choices=["configure", "detect", "url"])
+    p.add_argument("command", choices=["configure", "detect", "ensure", "url"])
     p.add_argument("--conf", type=Path, default=Path("/etc/fml-ftx"))
     p.add_argument("--dev")
     p.add_argument("--tcp", help="a simulated radio's HOST[:PORT], for the lab")
+    p.add_argument("--link", type=Path, default=RADIO_LINK)
     a = p.parse_args(argv)
     # The library logs a traceback each time a radio drops the link to reboot,
     # which configure() expects; its own message says what went wrong.
@@ -293,6 +330,10 @@ def main(argv: list[str]) -> int:
         if not (a.dev or a.tcp):
             p.error("configure needs --dev or --tcp")
         configure(wanted(a.conf), a.dev, a.tcp)
+    elif a.command == "ensure":
+        dev = ensure(a.conf, a.link, serial_devices())
+        print(dev or "no Meshtastic radio plugged in")
+        return 0 if dev else 1
     else:
         dev = detect(a.conf, serial_devices())
         if dev:

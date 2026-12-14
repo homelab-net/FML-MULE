@@ -180,3 +180,39 @@ def test_detect_takes_the_first_radio_and_names_it_the_gateway(
     assert saved["lora_device"] == "/dev/serial/by-id/b"
     assert saved["role"] == "authority"
     assert fr.detect(conf, ["/dev/serial/by-id/a"]) is None
+
+
+def test_ensure_keeps_a_plugged_in_radio_and_takes_up_a_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import yaml
+
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    old, new = tmp_path / "old-radio", tmp_path / "new-radio"
+    node["lora_device"] = str(old)
+    su.write_conf(conf, dep, node, sec)
+    link = tmp_path / "run" / "radio"
+    old.touch()
+    tried: list[list[str]] = []
+
+    def fake_detect(_conf: Path, devs: list[str]) -> str | None:
+        tried.append(devs)
+        return str(new) if str(new) in devs else None
+
+    monkeypatch.setattr(fr, "detect", fake_detect)
+    # The named radio is plugged in: used as it is, nothing else is touched.
+    assert fr.ensure(conf, link, [str(old), str(new)]) == str(old)
+    assert link.readlink() == old and tried == []
+    # It is gone: another radio is set up and the link moves to it.
+    old.unlink()
+    assert fr.ensure(conf, link, [str(new)]) == str(new)
+    assert link.readlink() == new and tried == [[str(new)]]
+    # No radio at all: no link change, and the gateway does not start.
+    assert fr.ensure(conf, link, []) is None
+    assert link.readlink() == new
+    assert yaml.safe_load((conf / "node.yml").read_text())["lora_device"] == str(old)
+    with pytest.raises(SystemExit) as e:
+        monkeypatch.setattr(fr, "serial_devices", list)
+        sys.exit(fr.main(["ensure", "--conf", str(conf), "--link", str(link)]))
+    assert e.value.code == 1

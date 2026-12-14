@@ -442,6 +442,52 @@ time the wizard's page is opened, so block from the wizard.
 - A message typed in a phone's Meshtastic app on the deployment channel appears
   in TAK chat from the gateway, and a TAK chat reaches the Meshtastic app.
 
+### What recovers by itself (*simulated only*)
+
+Each node repairs the faults below without anyone touching it (backlog B-22).
+Only the radio swap has been exercised, against simulated radios; none of it has
+met hardware.
+
+- **A service crashes:** systemd starts it again after a few seconds.
+- **The Meshtastic radio is unplugged or dies:** the gateway stops and tries
+  again every 10 seconds. Plug in the same radio or any other one; a different
+  radio is set up to the exercise's channel by itself, in about 12 seconds in
+  the lab, and becomes the node's radio. Nothing to do on the setup page.
+- **The gateway hangs:** it stops telling systemd it is alive, and systemd
+  restarts it within 3 minutes.
+- **The TAK server hangs but keeps running:** the host checks its connection
+  and web ports every 30 seconds and restarts the stuck process after about 90
+  seconds of silence. The status page shows "No TAK restarts in the last hour"
+  as red for an hour afterwards.
+- **The whole node hangs:** the board's hardware watchdog reboots it after 15
+  seconds. Owner test O-21 checks the board has one.
+- **A HaLow link drops:** the status page shows "Link to mule-2" (or "Link to
+  TAK host" on a client) as red, with the time it went down. Nothing reconnects
+  it but the HaLow units; check their power and link light.
+
+### Power cuts and the SD card (*untested*)
+
+A node is a Raspberry Pi running from an SD card, and a power cut while it is
+writing is the most likely way to lose data or a card.
+
+- **Use a high-endurance or A2-rated card from a known brand**, and carry a
+  spare card already installed with the standard install. A card that fails is
+  replaced faster than it is repaired.
+- **Shut down with `sudo poweroff`, over SSH or with a keyboard, when you
+  can.** Pulling power is survivable but is the case most likely to damage a
+  card.
+- **What survives a cut:** the configuration (`/etc/fml-ftx`), the maps, the
+  accounts and enrolled certificates, and the TAK server's database. This
+  install leaves PostgreSQL's `fsync` and `synchronous_commit` at their
+  defaults, both on, so a write the server confirmed is on the card.
+- **What is lost:** whatever was in flight in the last seconds, and the clock
+  on a Pi with no RTC module (section 6).
+- **TAK history is not deleted on a timer.** OpenTAKServer's Delete Old Data
+  job is off until an administrator turns it on in its Scheduled Jobs page; if
+  turned on, it deletes markers, positions and messages older than one week by
+  default (`OTS_DELETE_OLD_DATA_WEEKS`, OpenTAKServer documentation).
+- Owner test O-11 pulls power from one node and checks it comes back.
+
 ## 11. Adding a node
 
 Write a new node file with the next `index` (up to 9) and its own `address`
@@ -462,3 +508,5 @@ run the LoRa gateway.
 | Markers about 3 km off | Channel position precision is not 32. |
 | Maps blank | The map's `id`, format and zooms must match `deployment.yml`; `ftx-mbtiles.py validate`. |
 | Nodes cannot reach each other | HaLow units' link light; cabling; both units in Virtual Wire mode. |
+| The LoRa gateway keeps restarting | `journalctl -u ftx-lora-gw`: "no Meshtastic radio plugged in" means no radio answered on USB. |
+| "No TAK restarts in the last hour" is red | `journalctl -u ftx-heal` names the process restarted; `/var/lib/fml-ftx/heal.json` keeps the last 20. |

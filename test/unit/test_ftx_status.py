@@ -71,3 +71,82 @@ def test_status_file_is_written_whole(tmp_path: Path) -> None:
     doc = json.loads(f.read_text())
     assert doc["node"] == "mule-a" and doc["checks"][0]["state"] == "ok"
     assert not (tmp_path / ".status.json.tmp").exists()
+
+
+def test_a_restart_in_the_last_hour_shows_on_the_status_page(tmp_path: Path) -> None:
+    state = tmp_path / "heal.json"
+    now = datetime(2027, 1, 20, 12, 0, tzinfo=UTC)
+    check = st.no_recent_restarts(state, lambda: now)
+    assert check() == "unknown"  # the health check has not run yet
+    state.write_text(json.dumps({"restarts": []}))
+    assert check() == "ok"
+    old = {"unit": "opentakserver.service", "at": "2027-01-20T10:30:00+00:00"}
+    state.write_text(json.dumps({"restarts": [old]}))
+    assert check() == "ok"
+    new = {"unit": "opentakserver.service", "at": "2027-01-20T11:30:00+00:00"}
+    state.write_text(json.dumps({"restarts": [old, new]}))
+    assert check() == "bad"
+
+
+def test_access_nodes_watch_the_host_and_the_host_watches_approved_nodes(
+    tmp_path: Path,
+) -> None:
+    access = {"role": "access", "authority": "10.77.0.1", "network": "10.77.0.0/24"}
+    assert st.peers(access) == [("TAK host", "10.77.0.1")]
+    reg = tmp_path / "nodes.json"
+    host = {"role": "authority", "authority": "10.77.0.1", "network": "10.77.0.0/24"}
+    assert st.peers(host, reg) == []  # nothing approved yet
+    reg.write_text(
+        json.dumps(
+            {
+                "nodes": {
+                    "t1": {"code": "1", "asked": 0, "index": 3},
+                    "t2": {"code": "2", "asked": 0, "index": None},  # waiting
+                    "t3": {"code": "3", "asked": 0, "index": 2},
+                }
+            }
+        )
+    )
+    assert st.peers(host, reg) == [("mule-2", "10.77.0.2"), ("mule-3", "10.77.0.3")]
+
+
+def test_a_link_that_goes_down_shows_since_when_until_it_comes_back(
+    tmp_path: Path,
+) -> None:
+    state = tmp_path / "links.json"
+    up = {"10.77.0.2": True}
+    clock = {"t": 1_800_000_000.0}
+
+    def run() -> list[dict[str, str]]:
+        return st.link_checks(
+            [("mule-2", "10.77.0.2")],
+            state,
+            lambda a: lambda: "ok" if up[a] else "bad",
+            lambda: clock["t"],
+        )
+
+    (r,) = run()
+    assert r["state"] == "ok" and "note" not in r
+    up["10.77.0.2"] = False
+    (r,) = run()
+    first = r["note"]
+    assert r["state"] == "bad" and first.startswith("down since ")
+    clock["t"] += 3600  # an hour later it still says when it went down
+    (r,) = run()
+    assert r["note"] == first
+    up["10.77.0.2"] = True
+    (r,) = run()
+    assert r["state"] == "ok" and json.loads(state.read_text()) == {}
+
+
+def test_a_link_check_against_a_real_port(tmp_path: Path) -> None:
+    with socket.socket() as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        (r,) = st.link_checks(
+            [("mule-2", "127.0.0.1")],
+            tmp_path / "l.json",
+            lambda a: st.tcp_open(a, port),
+        )
+    assert r["state"] == "ok"
