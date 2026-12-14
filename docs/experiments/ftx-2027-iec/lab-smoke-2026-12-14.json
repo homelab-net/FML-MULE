@@ -1,5 +1,5 @@
 {
-  "when": "2026-12-13T08:13:14Z",
+  "when": "2026-12-14T03:32:11Z",
   "tier": "SIMULATED",
   "results": [
     {
@@ -70,7 +70,7 @@
     {
       "check": "the message keeps its sender",
       "ok": true,
-      "detail": "ALPHA-660221"
+      "detail": "ALPHA-c83c2b"
     },
     {
       "check": "known OTS 1.8.4 defect: reused callsign on a new device is dropped",
@@ -93,6 +93,11 @@
       "detail": ""
     },
     {
+      "check": "map source usgs-imagery.xml is offered as a download",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "check": "tiles for usgs-topo served byte-identical in XYZ order",
       "ok": true,
       "detail": "5/5"
@@ -104,6 +109,11 @@
     },
     {
       "check": "map source usgs-topo.xml names the local tile URL",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "map source usgs-topo.xml is offered as a download",
       "ok": true,
       "detail": ""
     },

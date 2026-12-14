@@ -378,6 +378,12 @@ def main(argv: list[str]) -> int:
                 f"maps.{a.host.split('.', 1)[1]}/tiles/{m.stem}/"
                 in (src.findtext("url") or ""),
             )
+            # A phone browser shows text/xml inline unless told to save it,
+            # and ATAK can only import a file the phone saved.
+            res.add(
+                f"map source {m.stem}.xml is offered as a download",
+                (r.headers.get("Content-Disposition") or "").startswith("attachment"),
+            )
 
     with urllib.request.urlopen(f"http://{a.maps_host}/", timeout=10) as r:
         res.add("participant portal serves", r.status == 200)

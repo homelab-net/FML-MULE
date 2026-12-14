@@ -178,6 +178,24 @@ def test_map_source_points_at_the_local_tile_route() -> None:
     assert "http://maps.ftx.lan/tiles/usgs-imagery/{$z}/{$x}/{$y}" in xml
 
 
+def test_the_portal_offers_the_live_map_source_first(tmp_path: Path) -> None:
+    # The Program Owner chose the node's live map source as the main ATAK path
+    # (2026-12-14), with the offline file for leaving Wi-Fi.
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    page = (tmp_path / "var/lib/fml-ftx/www/index.html").read_text()
+    for m in r.resolve_maps(dep()):
+        live = page.index(f'href="/sources/{m["id"]}.xml"')
+        offline = page.index(f'href="/maps/{m["id"]}.mbtiles"')
+        assert live < offline
+
+
+def test_the_map_source_is_served_as_a_download(tmp_path: Path) -> None:
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    conf = (tmp_path / "etc/nginx/sites-available/ftx-portal").read_text()
+    block = conf[conf.index("location /sources/ {") :]
+    assert "add_header Content-Disposition attachment;" in block[: block.index("}")]
+
+
 def test_ots_config_turns_off_what_needs_the_internet(tmp_path: Path) -> None:
     p = tmp_path / "config.yml"
     p.write_text(yaml.safe_dump({"OTS_PROFILE_MAP_SOURCES": True, "KEEP": 1}))

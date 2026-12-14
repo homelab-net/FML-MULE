@@ -16,6 +16,6 @@ life-safety communications.
 | [DEPLOYMENT-GUIDE.md](DEPLOYMENT-GUIDE.md) | Administrator installation, radio settings, participant enrollment, offline maps and the supported Android and iOS workflows. |
 | [VERIFICATION-AND-BACKLOG.md](VERIFICATION-AND-BACKLOG.md) | What was tested and how, unresolved defects, hardware requirements, owner-executed tests, the backlog and the continuation prompt. |
 
-`lab-smoke-2026-12-13.json` is the recorded result of the final laboratory
+`lab-smoke-2026-12-14.json` is the recorded result of the final laboratory
 run. Every result in this directory is `SIMULATED` unless it says otherwise:
 nothing here has met a Raspberry Pi, a HaLow radio or a phone.

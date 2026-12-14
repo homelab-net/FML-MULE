@@ -386,8 +386,8 @@ def values_for(
     map_rows = (
         "\n".join(
             f"<li><b>{m['title']}</b> (zoom {m['min_zoom']}-{m['max_zoom']}): "
-            f'<a href="/maps/{m["id"]}.mbtiles">offline file for ATAK</a> | '
-            f'<a href="/sources/{m["id"]}.xml">map source for ATAK and iTAK</a>'
+            f'<a href="/sources/{m["id"]}.xml">live map for ATAK and iTAK</a> | '
+            f'<a href="/maps/{m["id"]}.mbtiles">offline copy for ATAK</a>'
             f"<br><small>{m['attribution']}</small></li>"
             for m in maps
         )

@@ -8,23 +8,24 @@ source-confirmed. No Raspberry Pi, HaLow unit, radio or phone has run it yet.
 
 | Test | Where | Result |
 | --- | --- | --- |
-| Renderer, map tool, status page unit tests (`test/unit/test_ftx_render.py`, `test_ftx_mbtiles.py`, `test_ftx_status.py`) | Repository `.venv` | Pass (renderer 26; five files with the HaLow HAT tests, 110 passed and 6 skipped where the radio libraries are absent) |
+| Renderer, map tool, status page unit tests (`test/unit/test_ftx_render.py`, `test_ftx_mbtiles.py`, `test_ftx_status.py`) | Repository `.venv` | Pass (renderer 28; five files with the HaLow HAT tests, 112 passed and 6 skipped where the radio libraries are absent) |
 | LoRa gateway unit tests with the radio libraries installed (`test/unit/test_fml_lora_gw.py`) | Separate venv with `tools/requirements-lora.txt` | 66 passed |
 | `install.sh --lab` on Ubuntu 24.04 x86_64 | Cloud machine | Exit 0; idempotent across seven runs |
-| End to end smoke, `test/ftx-2027-iec/lab_smoke.py` | Same machine, node isolated on its own bridge | 22 of 22; record in `lab-smoke-2026-12-13.json` |
+| End to end smoke, `test/ftx-2027-iec/lab_smoke.py` | Same machine, node isolated on its own bridge | 24 of 24 on 2026-12-14; record in `lab-smoke-2026-12-14.json` |
 | Gateway end to end against OpenTAKServer with two simulated `meshtasticd` 2.7.26 radios | Separate verification agent | Phone-style PLI to TAK: pass. TAK chat and PLI to LoRa: pass. Radio position report to TAK marker: pass |
 | Adversarial checks: unauthenticated CoT port, port access matrix, tile edge cases, path traversal | Separate verification agent | Found two defects (below, fixed); the rest sound |
 | HaLow HAT bundle, `os/ftx-2027-iec/halow-hat/build-bundle.sh` (2026-12-13) | x86_64 cross build | Builds: Morse 6.12.21 kernel (21 min on 4 cores), `morse.ko` and `dot11ah.ko` with version magic `6.12.21-v8-halow+` and the `morse,mm610x-spi` device-tree alias, firmware, overlay; 37 MB bundle. `morse_cli`, `wpa_supplicant_s1g` and `hostapd_s1g` compile with the installer's options (x86 check; the Pi builds them natively). Nothing run on a Pi |
 | LoRa fallback between the nodes (`INITIAL-CAPABILITY.md` section 5), software digital twin (2026-12-13) | Cloud machine: lab OpenTAKServer, two simulated `meshtasticd` 2.7.26 radios bridged by `socat`, node A's gateway in server mode with its installed certificate, node B's gateway in multicast mode on a separate bridge, a fake phone in its own network namespace, and a TCP listener standing in for the authority | `SIMULATED`, all pass. Standby: phone SA and chat and LoRa traffic dropped (`standby_dropped` 3), nothing reached the server. Authority removed: active 21 s later. Phone SA and GeoChat on the multicast groups reached a TAK server client over LoRa. A server position and All Chat reached the phone on 239.2.3.1 and 224.10.10.1, chat text intact. Authority back: standby 60 s later, and a phone chat sent then did not reach the server. A second cycle repeated it |
 | Full `tools/lint.sh` | Same machine | Every step passes after the gitleaks allowlist change approved on 2026-12-13 (section 3) |
 
-The 22 smoke checks: default admin password replaced and refused; admin login;
+The 24 smoke checks: default admin password replaced and refused; admin login;
 users created; wrong-password enrollment refused (401); two enrollments
 succeed; CoT without a client certificate refused; plain port 8088 closed; the
 installed gateway certificate accepted; position relayed between two enrolled
 clients; All Chat relayed with the sender's name; the duplicate-callsign defect
 reproduces; tiles byte-identical to the store for both maps; offline map files
-download; map source XML points at the node; portal served.
+download; map source XML points at the node and is offered as a download
+(added 2026-12-14, after the first run showed it opening as text); portal served.
 
 Memory with every service running (x86, an upper bound for arm64): about
 1.3 GB resident.
@@ -173,7 +174,7 @@ upgraded to `HARDWARE-VERIFIED`.
 | O-1 | Install the authority on a Pi (or the N150) from a fresh image; reboot | Status page all green after boot with no internet |
 | O-2 | Two HaLowLink 2 units in Virtual Wire mode between the nodes | Ping across; a phone on node B enrolls with the authority on node A |
 | O-3 | One radio on 2.7.26: TAK_TRACKER role, then CLIENT role, watched by a second radio and the gateway | Confirms or refutes the empty-packet finding |
-| O-4 | ATAK phone: enroll, position, All Chat, map file import | Works with no internet |
+| O-4 | ATAK phone: enroll, position, All Chat, live map source from the portal (opened with Import Manager), offline map file import | Works with no internet; the live map loads on a phone on each node, and still loads on node B with HaLow unplugged |
 | O-5 | iPhone with iTAK: enroll, position, All Chat, map source and offline download | Works with no internet |
 | O-6 | iTAK opens an `.mbtiles` file directly | Recorded either way |
 | O-7 | Android and iOS with mobile data on and off on the MULE Wi-Fi | Names resolve; the phone stays on the Wi-Fi |

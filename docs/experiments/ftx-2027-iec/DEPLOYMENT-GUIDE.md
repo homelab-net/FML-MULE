@@ -251,11 +251,15 @@ whose certificate was already issued keeps it until the CA is rotated (backlog).
 
 ## 9. Offline maps on phones (*untested on phones*)
 
-- **ATAK:** download `http://maps.<domain>/maps/<id>.mbtiles` from the portal
-  and move it to `atak/imagery/` on the phone (or open it with ATAK). It then
-  works anywhere, with no network. The portal also offers
-  `http://maps.<domain>/sources/<id>.xml`, a map source that streams from the
-  node while on Wi-Fi.
+- **ATAK, main path: the live map.** Tap "live map" on the portal
+  (`http://maps.<domain>/sources/<id>.xml`) and open the file with ATAK's
+  Import Manager, or copy it into `atak/mobac/mapsources/` (where ATAK's
+  imagery scanner looks for map source files), then pick it in the map list. Each node answers
+  `maps.<domain>` with its own address, so a phone loads tiles from the node it
+  is connected to and keeps its map when HaLow between the nodes drops.
+- **ATAK, for leaving Wi-Fi: the offline copy.** Anyone who may walk out of
+  range also downloads `http://maps.<domain>/maps/<id>.mbtiles` and moves it
+  to `atak/imagery/` (or opens it with ATAK). It then works with no network.
 - **iTAK:** iTAK does not document MBTiles import. Import the map source XML
   from the portal (it points at the node), then use iTAK's download-area tool
   while on the MULE's Wi-Fi to keep the area for offline use. If an iPhone does
