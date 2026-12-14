@@ -132,9 +132,29 @@ tags.
 | 5 V 2 A USB-C supply for each HaLowLink 2 | 2 | Often included; check |
 | Short Ethernet patch cables | 2 | |
 | Raspberry Pi 4 or 5 with official supply; 8 GB for the authority | 2 | Already owned, or the N150 for testing |
-| microSD or SSD, 32 GB or more | 2 | |
+| microSD or SSD, 64 GB | 2 | |
 | Meshtastic radio with USB for the gateway | 1 | If not already owned |
 | Meshtastic radios for participants or trackers, GPS-equipped as wanted | As many as fielded | Owned devices first |
+
+### Only if the 5 GHz backup link is built (backlog B-24)
+
+The two ALFA AWUS036ACM adapters already owned, inside the case, with their
+antennas outside. Specification only; nothing is ordered.
+
+| Item | Quantity | Specification |
+| --- | --- | --- |
+| Bulkhead extension pigtail | 4 (two per adapter) | RP-SMA male (plugs into the adapter, whose antenna connector is RP-SMA female per its datasheet) to RP-SMA female bulkhead (the stock antennas screw onto it), on LMR-100A coax, about 30 cm |
+| O-ring or gasket on each bulkhead, nut inside | 4 | Bought with the bulkhead; silicone sealant around the nut inside as well. Drill to the hole size the bulkhead's own datasheet gives |
+| Dust caps for the bulkheads | 4 | For a node fielded without its 5 GHz antennas |
+
+Loss: LMR-100A is rated 130.6 dB/100 m at 2.5 GHz and 210.3 dB/100 m at 5.8
+GHz (Times Microwave datasheet), so 30 cm costs about 0.4 dB and 0.6 dB, plus a
+little at each connector pair. RG316, the other common thin cable, is rated
+190 dB/100 m already at 3 GHz (Fairview datasheet), worse at 5 GHz. Keep the
+stock 5 dBi antennas: a higher-gain antenna on the bulkhead changes the radiated
+power the adapter was certified with (`REGULATORY.md`). Owner test with the
+link: the link's RSSI and throughput with and without the pigtails, recorded
+with the configuration `docs/evidence/README.md` asks for.
 
 ### Recommended
 
@@ -238,6 +258,8 @@ upgraded to `HARDWARE-VERIFIED`.
 | B-20 | Map pins over LoRa both ways for users off the Wi-Fi: built on the gateway (2026-12-14, `test/bench/atak_forwarder.py`), `SIMULATED`. Both apps send any CoT other than positions and chat on port 257 (ATAK_FORWARDER) as zlib-compressed CoT, fountain-coded when large, with one generator; read from their source (ATAK plugin 1.1.42, Meshtastic-Apple 2.7.30). They differ in two ways: the single-packet form (iOS adds a type byte) and the block size (plugin 214, iOS 220, and iOS drops other sizes), so each app reads only its own; the gateway reads both and sends both. An earlier note here took the ATAK plugin's README ("EXI compression") over its code and was wrong; the code is zlib. Left: owner test O-20 with both apps; the iOS app's other TAK settings may decide whether it acts on port 257 at all | P2 | Owner tests |
 | B-22 | Self-repair, chosen by the Program Owner on 2026-12-14 ("All six"): built, `SIMULATED` (section 1). The gateway exits when its radio goes and is restarted; before each start it finds its radio or sets up a replacement; it pings a systemd watchdog; the board's hardware watchdog reboots a hung node (15 s); the TAK host restarts an OpenTAKServer process that runs but stops answering; the status page shows each HaLow link with the time it went down; the guide covers power cuts and SD cards. A recorded deviation for `TBR-HA-01` (INITIAL-CAPABILITY.md section 3). Left: owner test O-21; a node set up with no radio has no gateway unit until it is set up again with one; the health check does not cover `cot_parser`, which has no port | P1 | Owner tests |
 | B-23 | One-line install: `os/ftx-2027-iec/bootstrap.sh` run by `curl ... \| sudo sh`, which installs git and Python, clones or pulls the branch into `/opt/fml-ftx/src`, runs the install and restarts; run again, it updates and keeps the node's settings. Built, lab-tested in a clean container (section 1). Left: owner test O-1 on a Pi | P0 | Owner test |
+| B-24 | A 5 GHz backup link between the nodes on the two ALFA AWUS036ACM adapters (802.11s, already run between two Pis on 2026-10-11, `docs/evidence/TBR-RF-01/`): its key handed out with the node join, a second path between the nodes, its own status page line, failover tests, antennas outside the case (section 5). Program Owner, 2026-12-14: on the backlog, to build if time allows after owner tests O-1 and O-3 pass. Speed between nodes, not range; proper use of two links needs the full MULE's mesh routing (`TBR-RF-01`) | P3 | 2 to 3 sessions plus bench |
+| B-25 | Optional hardening: a bridge firewall rule (nftables, bridge family) on the host that drops traffic from the participant access point port with a source address in the node join range. Today a phone that sets its own address in that range can still add a join request, though it cannot be approved without the six-digit code on the real node's screen. Breaks only joining over the participant Wi-Fi, which is not a supported path; HaLowLink 2, HAT, Ethernet bench and a laptop on the HaLow side keep working. Program Owner, 2026-12-14: leave it for now | P3 | Half a session |
 | B-21 | The host's HaLowLink 2 out of router mode without a laptop: the node itself sets its unit to Access Point mode through the unit's own interface, so the deployer only presses Mode buttons. Its interface for this is not documented in the user guide; learn it from a unit on the bench first. Until then one laptop step remains (DEPLOYMENT-GUIDE.md section 5) | P1 | 1 session once a unit is on the bench |
 
 Estimated remaining engineering effort before the exercise: about 6 to 9
