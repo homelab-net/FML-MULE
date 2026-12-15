@@ -1,0 +1,19 @@
+# FTX 2027 experimental node ${node_name}: the batman-adv mesh interface that
+# joins this node to the others (FML-ADR-024, FML-ADR-053, FML-ADR-056; the
+# Program Owner chose batman-adv for the exercise on 2026-12-15).
+# Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node. The
+# settings follow os/config/networkd.conf.template, which carries the reasons.
+[NetDev]
+Name=bat0
+Kind=batadv
+# Per node, for the reason br0.netdev gives (ftx_render.node_mac).
+MACAddress=${bat0_mac}
+
+[BatmanAdvanced]
+# FML-ADR-053 selects BATMAN-IV. systemd-networkd defaults this to batman-v,
+# and systemd.netdev(5): "The algorithm cannot be changed after interface
+# creation." (docs/evidence/TBR-LINUX-01/2026-08-30-batman-v-available-on-debian.md)
+RoutingAlgorithm=batman-iv
+# FML-ADR-056: disabled; the bridge holding bat0 holds only the access point.
+# systemd-networkd defaults this to true (os/config/networkd.conf.template).
+BridgeLoopAvoidance=false

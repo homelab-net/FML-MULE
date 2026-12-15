@@ -991,6 +991,9 @@ WIFI_PSK_LENGTH = 20
 #: The Meshtastic channel key: 32 random bytes is AES-256, the longest the
 #: firmware takes (channel.proto, psk).
 MESHTASTIC_PSK_BYTES = 32
+#: The mesh links' SAE passphrase. SAE resists offline guessing, so its
+#: strength is against online tries; 16 of 56 symbols is about 93 bits.
+MESH_SAE_LENGTH = 16
 #: Shortest administrator password the host page accepts.
 MIN_ADMIN_PASSWORD = 12
 #: How long a client's join request waits for the administrator's approval.
@@ -1013,11 +1016,58 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
     }
 
 
+#: The kernel module of the Heltec HAT's Morse Micro MM6108 driver
+#: (`modprobe morse`, os/ftx-2027-iec/halow-hat/README.md). Read from sysfs:
+#: /sys/class/net/<if>/device/driver/module links to the module that drives
+#: the interface. Not yet seen on a card (owner test O-15 reads it back).
+HALOW_MODULE = "morse"
+SYS_NET = Path("/sys/class/net")
+
+
+def detect_mesh_links(sys_net: Path = SYS_NET) -> list[dict[str, str]]:
+    """Return this node's radios that can carry the mesh: today, a HaLow HAT.
+
+    A Wi-Fi radio for the 5 GHz link (backlog B-24) is not offered yet, and
+    the general reading of a node's radios is backlog B-28.
+    """
+    found = []
+    if not sys_net.is_dir():
+        return found
+    for dev in sorted(sys_net.iterdir()):
+        module = dev / "device" / "driver" / "module"
+        if module.is_symlink() and Path(os.readlink(module)).name == HALOW_MODULE:
+            found.append({"interface": dev.name, "bearer": "halow"})
+    return found
+
+
+def with_mesh_links(
+    deployment: dict[str, Any],
+    node: dict[str, Any],
+    links: list[dict[str, str]],
+    render: ModuleType,
+) -> tuple[dict[str, Any], str]:
+    """Return the node with the links the renderer accepts, and why any were not.
+
+    A HaLow HAT on a node whose deployment has no HaLow channel, or whose
+    region profile does not permit HaLow, sets up without it rather than
+    failing the whole setup.
+    """
+    if not links:
+        return node, ""
+    candidate = {**node, "mesh_links": links}
+    try:
+        render.check(deployment, candidate)
+    except render.DeploymentError as e:
+        return node, f"HaLow left off: {e}"
+    return candidate, ""
+
+
 def host_config(
     exercise: str,
     ssid: str,
     admin_password: str,
     rand: Callable[[int], bytes] = os.urandom,
+    halow: tuple[str, str] = ("", ""),
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
     """Make a new deployment from the host page: deployment, node, secrets.
 
@@ -1049,11 +1099,21 @@ def host_config(
         "meshtastic": {"channel_name": channel, "relay_node_positions": True},
         "maps": [],
     }
+    channel, op_class = (x.strip() for x in halow)
+    if channel or op_class:
+        if not (channel.isdigit() and op_class.isdigit()):
+            raise SetupError(
+                "the HaLow channel and operating class are whole numbers, both "
+                "or neither"
+            )
+        deployment["halow"] = {"channel": int(channel), "op_class": int(op_class)}
     import base64
 
     secrets_env = {
         "WIFI_PSK": psk,
         "MESHTASTIC_PSK": base64.b64encode(rand(MESHTASTIC_PSK_BYTES)).decode(),
+        # The mesh links' SAE passphrase (backlog B-13), shared with every node.
+        "MESH_SAE": "".join(alphabet[b % len(alphabet)] for b in rand(MESH_SAE_LENGTH)),
         "OTS_ADMIN_PASSWORD": admin_password,
     }
     return deployment, node_for(1), secrets_env
@@ -1066,6 +1126,8 @@ SETUP_LAN = "10.78.0.0/16"
 SETUP_ADDRESS = "10.78.0.1"
 #: The port cabled to the HaLow unit, as node_for() names it.
 UPLINK_PORT = "eth0"
+#: The batman-adv interface a client in setup mode joins the host over.
+JOIN_MESH = "bat0"
 #: On the host: the shared secrets a joining client receives, readable by the
 #: wizard (install.sh writes it; secrets.env itself stays root-only).
 JOIN_SECRETS = "join-secrets.env"
@@ -1087,14 +1149,23 @@ def uplink_for_join(rand: Callable[[int], bytes] = os.urandom) -> list[list[str]
     """Return the commands that put a client in setup mode on the host's network.
 
     A temporary address in the deployment's subnet, outside the node indexes,
-    on the uplink port only; the node's own setup Wi-Fi stays as it is.
+    on a batman-adv interface over the uplink port; the node's own setup Wi-Fi
+    stays as it is. The host's uplink port is a batman-adv hard interface
+    (FML-ADR-056, templates/uplink.network), which passes no plain IP, so the
+    client speaks batman-adv on the cable too. The kernel module's default
+    routing algorithm is BATMAN_IV, the one FML-ADR-053 selects and the host's
+    bat0.netdev sets.
     """
     host = 2 + rand(1)[0] % 250
     addr = join_network().network_address + host
     net = ipaddress.IPv4Network(DEFAULT_PREFIX).prefixlen
+    ip = "/usr/sbin/ip"
     return [
-        ["/usr/sbin/ip", "link", "set", UPLINK_PORT, "up"],
-        ["/usr/sbin/ip", "addr", "replace", f"{addr}/{net}", "dev", UPLINK_PORT],
+        [ip, "link", "add", "name", JOIN_MESH, "type", "batadv"],
+        [ip, "link", "set", UPLINK_PORT, "up"],
+        [ip, "link", "set", UPLINK_PORT, "master", JOIN_MESH],
+        [ip, "link", "set", JOIN_MESH, "up"],
+        [ip, "addr", "replace", f"{addr}/{net}", "dev", JOIN_MESH],
     ]
 
 
@@ -1598,9 +1669,11 @@ class Wizard:
         radios: Callable[[], list[str]] = radio_devices,
         heard: Callable[[], list[dict[str, Any]]] = heard_radios,
         replica_dir: Path = Path("/var/lib/fml-ftx/replica"),
+        sys_net: Path = SYS_NET,
     ) -> None:
         """Hold everything a request needs."""
         self.conf, self.host, self.radios, self.heard = conf, host, radios, heard
+        self.sys_net = sys_net
         self.replica_dir = replica_dir
         self.registry = NodeRegistry(staging.parent / "nodes.json")
         self.joining: dict[str, Any] | None = None
@@ -1636,10 +1709,15 @@ class Wizard:
             f"<p>Administrator password, at least {MIN_ADMIN_PASSWORD} characters"
             "<br><input name=password type=password size=30 required><br>"
             "<input name=password2 type=password size=30 required> again</p>"
+            "<p>HaLow channel and operating class, only if this node has a HaLow "
+            "HAT and the bench test chose them (leave empty otherwise)<br>"
+            "<input name=halow_channel size=5> channel "
+            "<input name=halow_op_class size=5> operating class</p>"
             "<button>Make this the TAK host</button></form>"
-            "<h2>Client</h2><p>Any other node. Pair its HaLow unit with the "
-            "host's by their Mode buttons, cable it to this node, then press the "
-            "button: the host's setup page asks you to approve it.</p>"
+            "<h2>Client</h2><p>Any other node. Join it to the host with an "
+            "Ethernet cable between the two, then press the button: the host's "
+            "setup page asks you to approve it. The cable may stay in once HaLow "
+            "is up: it is a second path between the nodes, not a loop.</p>"
             "<form method=post action=client>"
             "<button>Join a TAK host</button></form>",
         )
@@ -1650,10 +1728,27 @@ class Wizard:
         if pw != form.get("password2", ""):
             raise SetupError("the two passwords do not match")
         deployment, node, env = host_config(
-            form.get("exercise", ""), form.get("ssid", ""), pw
+            form.get("exercise", ""),
+            form.get("ssid", ""),
+            pw,
+            halow=(form.get("halow_channel", ""), form.get("halow_op_class", "")),
+        )
+        node, note = with_mesh_links(
+            deployment, node, detect_mesh_links(self.sys_net), self.render()
         )
         self.request(
             {"configure": {"deployment": deployment, "node": node, "secrets": env}}
+        )
+        halow = (
+            f"<p class=bad>{html.escape(note)}</p>"
+            if note
+            else (
+                "<p>HaLow starts at boot on "
+                + ", ".join(html.escape(x["interface"]) for x in node["mesh_links"])
+                + ".</p>"
+                if node.get("mesh_links")
+                else ""
+            )
         )
         return page(
             "Setting up the TAK host",
@@ -1664,8 +1759,12 @@ class Wizard:
             "other nodes.</p>"
             f"<p>Wi-Fi <b>{html.escape(deployment['wifi']['ssid'])}</b>, passphrase "
             f"<b><code>{html.escape(env['WIFI_PSK'])}</code></b>. Note it now: "
-            "it is shown once here and later on the host's setup page.</p>",
+            "it is shown once here and later on the host's setup page.</p>" + halow,
         )
+
+    def render(self) -> ModuleType:
+        """Return the configuration renderer, which decides what a node may run."""
+        return _load("ftx_render", HERE / "ftx_render.py")
 
     def setup_client_start(self) -> bytes:
         """Reach the host over the uplink and ask to join."""
@@ -1685,12 +1784,18 @@ class Wizard:
         except (OSError, ValueError, KeyError, TypeError):
             return page(
                 "Looking for the TAK host",
-                "<p>No answer from the host yet. Check this node is cabled to its "
-                "HaLow unit and the host is set up. Trying again every 5 seconds."
+                "<p>No answer from the host yet. Check this node is cabled to the "
+                "host and the host is set up. Trying again every 5 seconds."
                 "</p>",
                 refresh=True,
             )
         if status == 200 and body:
+            body["node"], _ = with_mesh_links(
+                body["deployment"],
+                body["node"],
+                detect_mesh_links(self.sys_net),
+                self.render(),
+            )
             self.request({"configure": body})
             self.joining = None
             return page(

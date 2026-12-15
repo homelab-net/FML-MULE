@@ -13,3 +13,9 @@ wizard, the root map install it requests, and access nodes' map copy timer.
 wizard's map pull only.
 `system-watchdog.conf` turns on the board's hardware watchdog, so a node that
 hangs reboots itself.
+`bat0.netdev` and `bat0.network` make the batman-adv mesh interface and bridge
+it with the access point; `uplink.network` makes the Ethernet port a mesh link
+(`FML-ADR-056`). For each radio mesh link in the node file, `mesh-member.network`
+adds it to the mesh, `mesh-halow.conf` or `mesh-wifi.conf` is its 802.11s
+profile for the distribution's `wpa_supplicant@` unit, and `wpa-s1g.conf` points
+that unit at Morse Micro's `wpa_supplicant_s1g` for the HaLow HAT (backlog B-13).

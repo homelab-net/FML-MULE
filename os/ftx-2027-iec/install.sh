@@ -138,6 +138,12 @@ elif [ ! -f "$CONF/secrets.env" ]; then
     >"$CONF/secrets.env"
   umask 022
 fi
+# The 802.11s mesh links' SAE passphrase (backlog B-13), made once on the host
+# and shared with approved nodes through join-secrets.env.
+if [ "$ROLE" = authority ] && ! grep -q '^MESH_SAE=' "$CONF/secrets.env"; then
+  printf 'MESH_SAE=%s\n' "$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 16)" \
+    >>"$CONF/secrets.env"
+fi
 chmod 0600 "$CONF/secrets.env"
 if [ "$ROLE" = authority ]; then
   # A password in secrets.env is a new one: the setup wizard's host page put it
@@ -180,7 +186,7 @@ if [ "$ROLE" = authority ]; then
   # What an approved client node receives: the shared Wi-Fi passphrase and
   # radio channel key, never the administrator password (ftx_setup.py).
   install -m 0640 -g ftx-setup /dev/null "$CONF/join-secrets.env"
-  grep -E '^(WIFI_PSK|MESHTASTIC_PSK|REPLICA_TOKEN)=' "$CONF/secrets.env" >"$CONF/join-secrets.env" || true
+  grep -E '^(WIFI_PSK|MESHTASTIC_PSK|MESH_SAE|REPLICA_TOKEN)=' "$CONF/secrets.env" >"$CONF/join-secrets.env" || true
   # Accounts refused on the Marti API (templates/nginx-ots.conf includes it);
   # kept across reinstalls, rewritten by the wizard's root step.
   [ -e "$CONF/blocked-users.map" ] || install -m 0644 /dev/null "$CONF/blocked-users.map"
@@ -410,7 +416,7 @@ python3 "$HERE/ftx_render.py" render --deployment "$CONF/deployment.yml" --node 
 # unreadable to every non-root user in the first laboratory run (2026-12-13).
 (cd "$render" && find . -type f -print) | while IFS= read -r f; do
   mode=0644
-  case "$f" in ./etc/hostapd/ftx.conf) mode=0600 ;; esac
+  case "$f" in ./etc/hostapd/ftx.conf | ./etc/wpa_supplicant/*) mode=0600 ;; esac
   install -D -m "$mode" "$render/$f" "/${f#./}"
 done
 rm -rf "$render"
@@ -441,7 +447,8 @@ fi
 
 say "network and services"
 [ "$OFFLINE" -eq 1 ] ||
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony \
+    wpasupplicant batctl
 # Keep NetworkManager (Raspberry Pi OS default) off the interfaces networkd owns.
 if [ -d /etc/NetworkManager/conf.d ]; then
   cat >/etc/NetworkManager/conf.d/ftx-unmanaged.conf <<EOF
@@ -473,6 +480,12 @@ if [ "$ROLE" = authority ]; then
   systemctl disable ftx-replica-pull.timer 2>/dev/null || true
 fi
 [ -n "$LORA" ] && units="$units ftx-lora-gw"
+# Each radio mesh link's association, by the distribution's own template unit
+# (os/config/systemd-units.template); networkd adds the link to bat0 once it
+# has joined (B-13).
+for m in $(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1])).get("mesh_links", [])))' "$CONF/node.json"); do
+  units="$units wpa_supplicant@$m"
+done
 if [ "$ROLE" != authority ]; then
   # A node that ran as host before (setup mode, or a changed role) stops the
   # TAK server and the wizard: only the host runs them.

@@ -21,5 +21,11 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   heard on LoRa, a takeover after 3 minutes silent, the old host stepping down
   (backlog B-26).
 
+- `mesh-hwsim.sh`, on a Linux VM or machine with `mac80211_hwsim` (not CI):
+  two nodes from the renderer's own files, linked by batman-adv over an 802.11s
+  mesh and an Ethernet cable, each with its access point, and a phone on node
+  B reaching the host on node A (backlog B-13). A Wi-Fi mesh stands in for
+  HaLow.
+
 Every result is `SIMULATED`. No radio, no phone, no Raspberry Pi. The recorded
 run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.

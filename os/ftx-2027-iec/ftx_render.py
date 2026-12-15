@@ -28,6 +28,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import ipaddress
 import json
 import re
@@ -49,6 +50,11 @@ REPO = HERE.parents[1]
 #: LoRa gateway: the authority's relays all the time, an access node's only
 #: while the authority cannot be reached, so each message crosses LoRa once.
 ROLES = ("authority", "access")
+#: Radio links a node may join the mesh by (node file mesh_links): the HaLow
+#: HAT (FML-ADR-062) and a conventional Wi-Fi radio (backlog B-24).
+MESH_BEARERS = ("halow", "wifi")
+#: secrets.env key for every mesh link's SAE passphrase.
+MESH_SECRET = "MESH_SAE"  # noqa: S105 (a key name, not a secret)
 
 #: Keys that would put a secret into a file meant to be copied between nodes.
 #: The check is by key name, which is the mistake that actually happens.
@@ -110,6 +116,7 @@ class Node:
     ap_interface: str
     uplink_interface: str
     lora_device: str | None
+    mesh_links: tuple[dict[str, str], ...] = ()
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -206,7 +213,96 @@ def resolve_node(deployment: dict[str, Any], node: dict[str, Any]) -> Node:
         ap_interface=str(node.get("ap_interface", "wlan0")),
         uplink_interface=str(node.get("uplink_interface", "eth0")),
         lora_device=node.get("lora_device"),
+        mesh_links=tuple(_mesh_links(node)),
     )
+
+
+def _mesh_links(node: dict[str, Any]) -> list[dict[str, str]]:
+    """Validate the node's radio mesh links: interface name and bearer."""
+    out = []
+    for link in node.get("mesh_links") or []:
+        iface = str((link or {}).get("interface", ""))
+        bearer = (link or {}).get("bearer")
+        if not re.fullmatch(r"[a-z][a-z0-9]{0,14}", iface):
+            raise DeploymentError(f"mesh link interface {iface!r} is not a usable name")
+        if bearer not in MESH_BEARERS:
+            raise DeploymentError(
+                f"mesh link bearer must be one of {MESH_BEARERS}, not {bearer!r}"
+            )
+        if iface in (str(node.get("ap_interface", "wlan0")), "br0", "bat0"):
+            raise DeploymentError(f"{iface} cannot be both a mesh link and {iface}")
+        out.append({"interface": iface, "bearer": bearer})
+    if len({x["interface"] for x in out}) != len(out):
+        raise DeploymentError("a mesh link interface is listed twice")
+    return out
+
+
+def wifi_frequency_mhz(channel: int) -> int:
+    """Centre frequency of a 2.4 or 5 GHz Wi-Fi channel (IEEE 802.11 numbering)."""
+    if 1 <= channel <= 13:
+        return 2407 + 5 * channel
+    if 32 <= channel <= 177:
+        return 5000 + 5 * channel
+    raise DeploymentError(f"Wi-Fi channel {channel} is not a 2.4 or 5 GHz channel")
+
+
+def resolve_mesh(
+    deployment: dict[str, Any], region: dict[str, Any], n: Node
+) -> list[dict[str, Any]]:
+    """Return each mesh link's radio settings, from the region profile.
+
+    A link renders only where the region profile permits its bearer and the
+    channel has been decided; nothing here picks a channel itself.
+    """
+    country = (region.get("region") or {}).get("country_code")
+    out = []
+    for link in n.mesh_links:
+        if country in (None, "TBD"):
+            raise DeploymentError("region profile has no decided country")
+        if link["bearer"] == "halow":
+            halow = region.get("halow") or {}
+            if halow.get("permitted") is not True:
+                raise DeploymentError(
+                    "HaLow is not marked permitted in the region profile "
+                    "(halow.permitted; TBR-RF-02, and the HAT's FCC grant)"
+                )
+            dep = deployment.get("halow") or {}
+            channel, op_class = dep.get("channel"), dep.get("op_class")
+            if not isinstance(channel, int) or not isinstance(op_class, int):
+                raise DeploymentError(
+                    "a HaLow mesh link needs halow.channel and halow.op_class, "
+                    "from Morse's channel table, in the deployment (TBR-RF-02)"
+                )
+            out.append(
+                {**link, "country": country, "channel": channel, "op_class": op_class}
+            )
+        else:
+            channel = (region.get("wifi") or {}).get("mesh_channel")
+            if not isinstance(channel, int):
+                raise DeploymentError(
+                    "a Wi-Fi mesh link needs wifi.mesh_channel decided in the "
+                    "region profile (TBR-RF-01)"
+                )
+            out.append(
+                {**link, "country": country, "frequency": wifi_frequency_mhz(channel)}
+            )
+    return out
+
+
+def node_mac(deployment: dict[str, Any], index: int, device: int) -> str:
+    """Return a stable, locally administered MAC for one of a node's devices.
+
+    Unique per deployment, node index and device (1 br0, 2 bat0), so it does
+    not depend on /etc/machine-id, which a cloned SD card repeats.
+    """
+    d = hashlib.sha256(str(deployment.get("name", "")).encode()).digest()
+    return f"02:{d[0]:02x}:{d[1]:02x}:{d[2]:02x}:{index:02x}:{device:02x}"
+
+
+def mesh_id(deployment: dict[str, Any]) -> str:
+    """Return the 802.11s mesh ID: stable per deployment, no name on the air."""
+    digest = hashlib.sha256(str(deployment.get("name", "")).encode()).hexdigest()
+    return f"ftx-{digest[:12]}"
 
 
 def dhcp_slice(n: Node) -> tuple[ipaddress.IPv4Address, ipaddress.IPv4Address]:
@@ -298,7 +394,9 @@ def check(deployment: dict[str, Any], node: dict[str, Any], root: Path = REPO) -
         # .local is mDNS's (RFC 6762); a unicast name there resolves unreliably
         # on iOS and Android.
         raise DeploymentError(f"domain {domain!r} is not a usable local DNS suffix")
-    resolve_ap(deployment, load_region(str(deployment.get("region", "")), root))
+    region = load_region(str(deployment.get("region", "")), root)
+    resolve_ap(deployment, region)
+    resolve_mesh(deployment, region, n)
     resolve_maps(deployment)
     lora = deployment.get("meshtastic") or {}
     if n.lora_device and not lora.get("channel_name"):
@@ -343,6 +441,8 @@ def plan(
         "etc/systemd/network/10-ftx-br0.netdev": "br0.netdev",
         "etc/systemd/network/11-ftx-br0.network": "br0.network",
         "etc/systemd/network/12-ftx-uplink.network": "uplink.network",
+        "etc/systemd/network/13-ftx-bat0.netdev": "bat0.netdev",
+        "etc/systemd/network/14-ftx-bat0.network": "bat0.network",
         "etc/systemd/network/20-ftx-wan.network": "wan.network",
         "etc/hostapd/ftx.conf": "hostapd.conf",
         "etc/dnsmasq.d/ftx.conf": "dnsmasq.conf",
@@ -487,6 +587,8 @@ def values_for(
     return {
         "node_name": n.name,
         "role": n.role,
+        "br0_mac": node_mac(deployment, n.index, 1),
+        "bat0_mac": node_mac(deployment, n.index, 2),
         "address": str(n.address),
         "prefixlen": n.network.prefixlen,
         "netmask": str(n.network.netmask),
@@ -556,6 +658,35 @@ def render(
         if rel == "etc/hostapd/ftx.conf":
             p.chmod(0o600)  # carries the passphrase
         written.append(p)
+    region = load_region(deployment["region"], root)
+    links = resolve_mesh(deployment, region, n)
+    if links and not secrets.get(MESH_SECRET):
+        raise DeploymentError(f"a mesh link needs {MESH_SECRET} in secrets.env")
+    for link in links:
+        lv = {
+            "node_name": n.name,
+            "mesh_id": mesh_id(deployment),
+            "sae": secrets.get(MESH_SECRET, ""),
+            **link,
+        }
+        iface = link["interface"]
+        files = {
+            f"etc/systemd/network/15-ftx-mesh-{iface}.network": "mesh-member.network",
+            f"etc/wpa_supplicant/wpa_supplicant-{iface}.conf": (
+                "mesh-halow.conf" if link["bearer"] == "halow" else "mesh-wifi.conf"
+            ),
+        }
+        if link["bearer"] == "halow":
+            files[
+                f"etc/systemd/system/wpa_supplicant@{iface}.service.d/ftx-s1g.conf"
+            ] = "wpa-s1g.conf"
+        for rel, tpl in files.items():
+            p = out / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(_fill(tpl, lv), "utf-8")
+            if rel.startswith("etc/wpa_supplicant/"):
+                p.chmod(0o600)  # carries the mesh passphrase
+            written.append(p)
     for m in maps:
         p = out / "var/lib/fml-ftx/www/sources" / f"{m['id']}.xml"
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -575,6 +706,8 @@ def render(
                 "domain": deployment["domain"],
                 "maps": [m["id"] for m in maps],
                 "lora": bool(n.lora_device),
+                # The interfaces install.sh starts wpa_supplicant@ on (B-13).
+                "mesh_links": [x["interface"] for x in links],
             },
             indent=2,
         )

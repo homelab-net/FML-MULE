@@ -85,13 +85,17 @@ Each step is a go or no-go. Stop at the first no-go and send the output.
    ```
 
    Go if the peer appears and the ping loses nothing.
-6. **Bridge.** Unplug any Ethernet link between the nodes first.
-   On each node: `sudo ip addr flush dev wlan1; sudo ip link set wlan1 master br0`.
+6. **Mesh.** On each node: `sudo ip addr flush dev wlan1; sudo ip link set wlan1
+   master bat0`. A node installed by `install.sh` has `bat0` in `br0` already,
+   with the Ethernet port as a second path, so a cable between the nodes may
+   stay in.
    Go if a phone on node B's Wi-Fi gets an address, opens
    `http://status.<domain>/` on node A, and enrolls with OpenTAKServer.
 7. **Soak.** Leave positions and chat running for one hour. Go if nothing drops.
 8. **Back out** at any time: `sudo os/ftx-2027-iec/halow-hat/install-on-pi.sh --remove`
    and reboot.
 
-If steps 1 to 7 pass, the remaining work is to make steps 5 and 6 start at boot
-(a unit for `wpa_supplicant_s1g` and the bridge membership), about one session.
+If steps 1 to 7 pass, steps 5 and 6 start at boot by themselves once
+`halow.permitted` is true in the region profile and the host's setup page has
+the channel and operating class (backlog B-13; built and simulated, not run on
+a HAT).

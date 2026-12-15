@@ -12,8 +12,8 @@ ADR, trade or CONOPS text.
 | # | Owner requirement | How the prototype meets it | Evidence today |
 | --- | --- | --- | --- |
 | R1 | Two initial Raspberry Pi infrastructure nodes | One **authority** node (OpenTAKServer, maps, gateway) and one or more **access** nodes, installed by `os/ftx-2027-iec/install.sh` on Debian 13 or Raspberry Pi OS (trixie) | Lab install on x86 only |
-| R2 | Wi-Fi HaLow IP connectivity | The Heltec HT-HC01P HAT already owned on each Pi (Morse Micro MM6108), on Morse's patched kernel installed beside the stock one; the nodes link by 802.11s and each bridges the HaLow interface into `br0` (Program Owner, 2026-12-14: no HaLowLink 2) | Kernel and driver bundle builds in the lab; nothing run on a Pi or a card (owner test O-15). Started by hand today; at boot and from the setup page is backlog B-13 |
-| R3 | Conventional Wi-Fi for Android and iOS | `hostapd` on the Pi's onboard radio, bridged with the HaLow port into one LAN; channel and country from `regions/us-915/profile.yml` | Rendered and unit-tested; not run on a Pi |
+| R2 | Wi-Fi HaLow IP connectivity | The Heltec HT-HC01P HAT already owned on each Pi (Morse Micro MM6108), on Morse's patched kernel installed beside the stock one; the nodes link by 802.11s with batman-adv on top (`bat0`, bridged with the access point) (Program Owner, 2026-12-14: no HaLowLink 2; 2026-12-15: batman-adv) | Kernel and driver bundle builds in the lab; nothing run on a Pi or a card (owner test O-15). At boot from the setup page: built and `SIMULATED` with a Wi-Fi mesh standing in, once the region profile permits HaLow (B-13) |
+| R3 | Conventional Wi-Fi for Android and iOS | `hostapd` on the Pi's onboard radio, bridged with the batman-adv mesh interface into one LAN; channel and country from `regions/us-915/profile.yml` | Rendered and unit-tested; not run on a Pi |
 | R4 | Independent Meshtastic interoperability | (a) the bench LoRa gateway (`test/bench/fml-lora-gw.py`) as an OpenTAKServer client on the authority's USB radio, and on an access node's radio as a standby LoRa fallback (section 5); (b) phones may also use the Meshtastic apps' own built-in TAK servers with no MULE at all | Gateway: unit tests plus an independent end to end run on simulated `meshtasticd`; phone path: source-read only |
 | R5 | OpenTAKServer hosting and administration | OpenTAKServer 1.8.4 from PyPI, pinned, with its web UI, behind nginx; four upstream processes minus the unauthenticated one | Lab: 24 of 24 end to end checks |
 | R6 | ATAK and iTAK as primary interfaces | Enrollment over 8446 and mutual-TLS CoT on 8089, the flow ATAK and iTAK use | Lab, synthetic clients; real phones not yet |
@@ -33,7 +33,7 @@ ADR, trade or CONOPS text.
         | Wi-Fi                        | Wi-Fi                 (phones' own, trackers)
    +----+----------------+       +-----+--------------+              ^
    | Node A: authority   |       | Node B: access     |              | LoRa 915 MHz
-   |  hostapd  br0       |       |  hostapd  br0      |              |
+   |  hostapd  br0+bat0  |       |  hostapd  br0+bat0 |              |
    |  dnsmasq  chrony    |       |  dnsmasq  chrony   |       +------+------+
    |  OpenTAKServer      |       |  Martin + maps     |       | USB radio   |
    |  Martin + maps      |       |  status page       |       | on node A   |
@@ -41,14 +41,15 @@ ADR, trade or CONOPS text.
    |  status page        |       |                    |       +-------------+
    +----+----------------+       +-----+--------------+
         | wlan1                        | wlan1
-   [HaLow HAT]  ~~~~ 902-928 MHz 802.11s ~~~~  [HaLow HAT]
+   [HaLow HAT]  ~~ 902-928 MHz 802.11s, batman-adv ~~  [HaLow HAT]
 ```
 
 - **One layer 2 segment.** Each node's bridge `br0` holds its access point and
-  its HAT's 802.11s HaLow interface; the mesh joins the two bridges. Phones on
-  either node and every service share one IP prefix from the
-  deployment file. STP is on, with a 4 s forward delay, so a wrong second cable
-  blocks rather than loops.
+  `bat0`, the batman-adv mesh interface; `bat0`'s hard interfaces are the
+  HAT's 802.11s HaLow interface and the Ethernet port, so a cable between two
+  nodes is a second path batman-adv chooses between, not a loop (`FML-ADR-056`).
+  Phones on either node and every service share one IP prefix from the
+  deployment file.
 - **One authority.** OpenTAKServer runs only on node A. Every node runs its own
   DHCP from a disjoint range, its own name server, Martin with the same maps,
   the participant portal and a status page, so Wi-Fi, names and maps survive the
@@ -85,7 +86,7 @@ Each row is a recorded experimental deviation, made on the Program Owner's
 | `FML-ADR-035`, `FML-ADR-046`, `FML-ADR-049`: service controller, status aggregator, service authority registry | One predefined authority; systemd `Restart=on-failure`; a 30 s status page | Their trades are open. Cost: no failover of the TAK service. |
 | `TBR-HA-01` open: production units carry no `Restart=` | Units restart on failure. On the Program Owner's 2026-12-14 direction (backlog B-22): the LoRa gateway also restarts when its radio goes or its loop hangs (systemd watchdog), a timer on the host restarts an OpenTAKServer process that runs but stops answering on its port, and the board's hardware watchdog reboots a hung node | Native supervision is what the tasking asks for. Cost: a fault that recurs becomes a restart loop instead of a stop, and a restart drops every TAK connection for a few seconds. |
 | `TBR-HA-01` open; Program Owner's 2026-10-18 disposition: no node starts a TAK server of its own during a partition | Automatic failover of the TAK host, on the Program Owner's 2026-12-15 direction ("I want it to be auto", with LoRa heartbeats, then "Use the defaults"), backlog B-26. The standby (node 2) keeps a copy of the host every 5 minutes: the database and FML-ADR-071's out-of-SQL durable set (config.yml, the CA with its key, uploads) and the host's own files. It takes the host's address and serves with the same CA when the host has been silent for 3 minutes on both HaLow and its LoRa heartbeat, or at once on a handover heartbeat; never while the host is still heard on LoRa. After a split the newer host (higher takeover number) wins; the old one saves what it holds to a file and becomes the standby | The tasking and the Program Owner want no single host to end the exercise. Cost: up to about 5 minutes of accounts, chat and uploads lost in a takeover; the CA's private key on two nodes; a host and a standby with no working LoRa radio never take over automatically; a split's data is kept in a file, not merged; still one authority at a time, decided by FML-ADR-049's rule of one authoritative host, not by its registry. |
-| `FML-ADR-024`, `FML-ADR-053`: 802.11s plus batman-adv on the host | HaLow as a mac80211 802.11s interface on the HAT, as `FML-ADR-062` has it, bridged straight into `br0` with the access point; no batman-adv; a plain Linux bridge with STP. Before 2026-12-14 this row recorded an external HaLowLink 2 bridge, dropped by the Program Owner for the HATs already owned | Two nodes need no routing beyond 802.11s's own, and the HaLow driver on Morse's kernel is already the untried part; batman-adv on that kernel has not been tried. Cost: no batman-adv routing or link metrics beyond 802.11s's own; a second path between nodes (the Ethernet cable used to join a client, until B-13) must be removed before HaLow starts. |
+| `FML-ADR-024`, `FML-ADR-053`, `FML-ADR-056`: 802.11s plus batman-adv on the host, and only access points beside the mesh in the bridge | **No longer a departure** (Program Owner, 2026-12-15: batman-adv for the exercise): HaLow as a mac80211 802.11s interface on the HAT (`FML-ADR-062`) and the Ethernet port, both batman-adv hard interfaces of `bat0`, which `br0` bridges with the access point; BATMAN-IV and bridge loop avoidance off, set in networkd as `os/config/networkd.conf.template` has them. Before 2026-12-15 this row recorded HaLow bridged straight into `br0` with no batman-adv, and before 2026-12-14 an external HaLowLink 2 bridge | What remains different: addresses are the FTX's fixed plan, not `TBR-NET-01`'s; br0 and bat0 take per-node MAC addresses from the deployment and node index, not from an identity. `SIMULATED` on `mac80211_hwsim` (`mesh-hwsim-2026-12-15.json`); batman-adv on Morse's kernel has not run. |
 | `FML-ADR-047`, `FML-ADR-087`, `FML-ADR-084`, `FML-ADR-038`: Mission Trust Service, signed roster, isolated onboarding network, EAP-TLS | WPA2-PSK access point plus OpenTAKServer's own accounts and certificate enrollment | Application-native authentication, as the tasking allows. Cost: anyone with the Wi-Fi passphrase reaches the portal and the maps, and, through the open join page the Program Owner chose on 2026-12-14, can make a TAK account and enroll. |
 | `FML-ADR-042`: battery-backed RTC, credential validity fails closed | chrony from the authority; administrator sets the time; RTC module optional | A Pi 4 has no RTC. Cost: a wrong clock makes positions look stale (see the backlog). |
 | `FML-ADR-063`: per-deployment field prefix from the mission package | Per-deployment prefix from `deployment.yml` | Same intent, simpler input. |

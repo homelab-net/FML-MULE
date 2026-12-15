@@ -143,10 +143,10 @@ and a two-node join run end to end in unit tests. Not tested: the setup Wi-Fi,
 over real HaLow (backlog B-16).
 
 **Known gap:** a client in setup mode asks the host over its Ethernet port
-(`eth0`) only. Until backlog B-13 makes the join use the HAT's mesh, join each
-client over a short Ethernet cable between the two Pis, then remove the cable
-and start the HaLow link (section 5). Never leave the cable in with HaLow up: a
-second path makes a loop.
+(`eth0`) only, speaking batman-adv on it because the host's port is a mesh
+link. Join each client over a short Ethernet cable between the two Pis. The
+cable may stay in afterwards: batman-adv treats it as a second path, not a
+loop. Joining over HaLow with no cable is the rest of backlog B-13.
 
 A client in setup mode reaches the host at 10.77.0.1 over that port
 without checking the host's certificate, because it has none to check against
@@ -191,39 +191,54 @@ server every change otherwise failed after saving the new password (found in
 the lab on 2026-12-14, fixed). Do not join phones to the network until
 `systemctl status ftx-ots-bootstrap` shows it finished.
 
-## 5. Connect the HaLow link (*untested*)
+## 5. Connect the HaLow link (*untested on HaLow; the mesh is simulated*)
 
 Each node carries a Heltec HT-HC01P HAT with an HC01P V2 card (Morse Micro
 MM6108). The nodes link by 802.11s, a mesh that finds its peers by itself once
-they share a mesh name, channel and key, and each node bridges that link into
-`br0` with its access point. This is the production design's way (HaLow as a
-mac80211 mesh interface, `FML-ADR-062`), and it needs no box, supply or cable
-between the Pi and the radio.
+they share a mesh name, channel and key, and batman-adv on top of it chooses
+the path between nodes (`bat0`), which `br0` bridges with the access point.
+This is the production design's way (HaLow as a mac80211 mesh interface,
+`FML-ADR-062`; 802.11s plus batman-adv, `FML-ADR-024`; what may share the
+bridge, `FML-ADR-056`; the Program Owner chose batman-adv for the exercise on
+2026-12-15), and it needs no box, supply or cable between the Pi and the
+radio.
 
-Nothing here has run on a Pi or a HaLow card. Every step is in
+The HaLow kernel and driver have not run on a Pi or a card. Every step is in
 `os/ftx-2027-iec/halow-hat/README.md`; in short:
 
 1. **Build the kernel bundle once** on a Linux PC with internet (about an
    hour): Morse's patched Raspberry Pi 4 kernel and its HaLow driver. The
    stock kernel cannot load the driver, which is why this is a separate step.
+   The bundle's kernel carries the batman-adv module too
+   (`CONFIG_BATMAN_ADV=m` in its `bcm2711_defconfig`).
 2. **Install it on each Pi** with Heltec's board file `bcf_HC01P-V2.bin` (from
    Heltec's HT-HC01P V2 page), then reboot. The stock kernel stays installed
    beside it, and `--remove` goes back to it.
-3. **Start the link** on each node with the same mesh profile
-   (`halow-mesh.conf.example`: channel, operating class and passphrase), and
-   put the HaLow interface (`wlan1`) into `br0`. Today this is by hand and does
-   not survive a restart. Making it start at boot, and having the setup page
-   write the profile, is backlog B-13.
-4. **Choose the channel** away from the Meshtastic radios' frequency: both are
-   in 902-928 MHz (`os/ftx-2027-iec/halow-hat/README.md`, Before transmitting).
-   Mount the HaLow and LoRa antennas as far apart as the case allows.
-5. **Check the card's label for an FCC ID** before the first transmission.
-   Heltec's grant names model HT-HC01; coverage of the HC01P V2 card is not
-   confirmed.
+3. **Bench test it by hand** (owner test O-15), which also settles the channel
+   and operating class: away from the Meshtastic radios' frequency, both being
+   in 902-928 MHz. Mount the HaLow and LoRa antennas as far apart as the case
+   allows. Check the card's label for an FCC ID before the first
+   transmission: Heltec's grant names model HT-HC01, and coverage of the HC01P
+   V2 card is not confirmed.
+4. **Mark HaLow permitted** in the region profile (`halow.permitted: true` in
+   `regions/us-915/profile.yml`) once the FCC check is done. Until then no node
+   starts HaLow by itself: the renderer refuses a HaLow link the profile does
+   not permit.
+5. **At boot from then on** (*simulated only*, on `mac80211_hwsim` with a
+   Wi-Fi mesh standing in for HaLow): on the host's setup page, type the
+   channel and operating class from O-15 in the two HaLow boxes. Any node with
+   a HAT then starts its mesh at boot, with a key made on the host and handed
+   to each node it approves, and joins it to `bat0`. A HAT is recognised by its
+   driver module, `morse`; nothing to configure on the node. A node whose HAT
+   is not found, or whose deployment has no HaLow channel, sets up without
+   HaLow and says so on the page.
 6. Test: from the access node, `ping 10.77.0.1` (your authority address) and
-   open `http://status.<domain>/` from a phone on each node's Wi-Fi. The status
-   page shows each node link and when it went down; it checks the other node
-   over the network, so it works the same on the HAT.
+   open `http://status.<domain>/` from a phone on each node's Wi-Fi.
+   `batctl meshif bat0 neighbors` lists the other node on `wlan1`.
+
+The Ethernet cable used to join a node may stay in once HaLow is up: it is a
+second batman-adv path between the two nodes, not a loop, and carries the
+traffic if HaLow drops (`FML-ADR-056`; `mesh-hwsim-2026-12-15.json`).
 
 Owner test O-15 is the go or no-go for all of this. If it fails, the nodes
 still talk over the LoRa fallback (positions and chat only, section 7); the
@@ -232,8 +247,9 @@ range.
 
 ### Three or more nodes (*untested*)
 
-An 802.11s mesh relays through any node that hears both others, up to the
-driver's limits, so a third node with a HAT can sit between the first two. A
+batman-adv relays through any node that hears both others, over HaLow, a
+cable or both, so a third node with a HAT can sit between the first two
+(backlog B-10). A
 relay with no Pi is not possible on the HAT path. Try it at home before
 relying on it.
 
@@ -599,7 +615,7 @@ run the LoRa gateway.
 | No LoRa traffic in TAK | `journalctl -u ftx-lora-gw`; channel name and key; firmware 2.7.26; CLIENT role. |
 | Markers about 3 km off | Channel position precision is not 32. |
 | Maps blank | The map's `id`, format and zooms must match `deployment.yml`; `ftx-mbtiles.py validate`. |
-| Nodes cannot reach each other | `iw dev wlan1 station dump` on each node lists the other; same channel, operating class and passphrase in both mesh profiles; `wlan1` is in `br0` (`bridge link`); `dmesg \| grep -i morse` for driver errors. |
+| Nodes cannot reach each other | `iw dev wlan1 station dump` on each node lists the other; `batctl meshif bat0 interface` shows `wlan1: active`; `batctl meshif bat0 neighbors` lists the other node; `bridge link` shows `bat0` in `br0`; `journalctl -u wpa_supplicant@wlan1`; `dmesg \| grep -i morse` for driver errors. |
 | The LoRa gateway keeps restarting | `journalctl -u ftx-lora-gw`: "no Meshtastic radio plugged in" means no radio answered on USB. |
 | "No TAK restarts in the last hour" is red | `journalctl -u ftx-heal` names the process restarted; `/var/lib/fml-ftx/heal.json` keeps the last 20. |
 

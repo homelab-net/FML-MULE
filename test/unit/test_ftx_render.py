@@ -402,3 +402,161 @@ def test_blocked_accounts_are_refused_on_the_marti_api(tmp_path: Path) -> None:
     marti = conf[conf.index("listen 8443 ssl;") :]
     marti = marti[: marti.index("location /")]
     assert "if ($ftx_blocked) { return 403; }" in marti
+
+
+# --- the batman-adv mesh and its radio links (backlog B-13) ------------------
+
+
+def _region_root(tmp: Path, halow: bool = True, mesh_channel: object = "TBD") -> Path:
+    """Copy the example's region profile, with HaLow and mesh set for a test."""
+    region = dep()["region"]
+    prof = yaml.safe_load((ROOT / "regions" / region / "profile.yml").read_text())
+    prof["halow"]["permitted"] = halow
+    prof["wifi"]["mesh_channel"] = mesh_channel
+    d = tmp / "regions" / region
+    d.mkdir(parents=True)
+    (d / "profile.yml").write_text(yaml.safe_dump(prof))
+    return tmp
+
+
+def _mesh_secrets(tmp: Path) -> dict:
+    p = tmp / "s.env"
+    p.write_text("WIFI_PSK=example-only-passphrase\nMESH_SAE=example-mesh-pass\n")
+    p.chmod(0o600)
+    return r.read_secrets(p)
+
+
+def _halow_dep() -> dict:
+    d = dep()
+    d["halow"] = {"channel": 27, "op_class": 68}  # example values for the test only
+    return d
+
+
+def test_every_node_joins_the_mesh_by_batman_adv_not_by_bridging_its_port(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "root"
+    r.render(dep(), node("mule-b"), r.read_secrets(secrets_file(tmp_path)), out)
+    net = out / "etc/systemd/network"
+    netdev = (net / "13-ftx-bat0.netdev").read_text()
+    # Both default the wrong way in systemd-networkd (networkd.conf.template).
+    assert "RoutingAlgorithm=batman-iv" in netdev
+    assert "BridgeLoopAvoidance=false" in netdev
+    assert "Bridge=br0" in (net / "14-ftx-bat0.network").read_text()
+    uplink = (net / "12-ftx-uplink.network").read_text()
+    # FML-ADR-056: a wired field link is a hard interface, never a bridge port.
+    assert "BatmanAdvanced=bat0" in uplink
+    assert "Bridge=" not in uplink.split("[Network]")[1]
+
+
+def test_a_halow_link_renders_its_mesh_profile_and_the_s1g_supplicant(
+    tmp_path: Path,
+) -> None:
+    n = {**node("mule-b"), "mesh_links": [{"interface": "wlan1", "bearer": "halow"}]}
+    out = tmp_path / "root"
+    files = r.render(
+        _halow_dep(), n, _mesh_secrets(tmp_path), out, root=_region_root(tmp_path)
+    )
+    conf = out / "etc/wpa_supplicant/wpa_supplicant-wlan1.conf"
+    assert conf in files
+    assert conf.stat().st_mode & 0o077 == 0  # carries the mesh passphrase
+    text = conf.read_text()
+    assert "channel=27" in text and "op_class=68" in text and "mode=5" in text
+    assert 'sae_password="example-mesh-pass"' in text
+    assert r.mesh_id(_halow_dep()) in text
+    assert dep()["name"] not in text  # the exercise's name stays off the air
+    dropin = out / "etc/systemd/system/wpa_supplicant@wlan1.service.d/ftx-s1g.conf"
+    assert "wpa_supplicant_s1g" in dropin.read_text()
+    member = (out / "etc/systemd/network/15-ftx-mesh-wlan1.network").read_text()
+    assert "BatmanAdvanced=bat0" in member
+    assert "ConfigureWithoutCarrier" not in member.split("[Match]")[1]
+    manifest = (out / "etc/fml-ftx/node.json").read_text()
+    assert '"wlan1"' in manifest
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ({"permitted": False}, "not marked permitted"),
+        ({"no_channel": True}, "halow.channel"),
+        ({"no_secret": True}, "MESH_SAE"),
+    ],
+)
+def test_a_halow_link_is_refused_until_permitted_and_decided(
+    tmp_path: Path, change: dict, why: str
+) -> None:
+    n = {**node("mule-b"), "mesh_links": [{"interface": "wlan1", "bearer": "halow"}]}
+    d = dep() if change.get("no_channel") else _halow_dep()
+    root = _region_root(tmp_path, halow=change.get("permitted", True))
+    s = (
+        r.read_secrets(secrets_file(tmp_path))
+        if change.get("no_secret")
+        else (_mesh_secrets(tmp_path))
+    )
+    with pytest.raises(r.DeploymentError, match=why):
+        r.render(d, n, s, tmp_path / "out", root=root)
+
+
+def test_a_wifi_mesh_link_takes_its_frequency_from_the_region_profile(
+    tmp_path: Path,
+) -> None:
+    n = {**node("mule-b"), "mesh_links": [{"interface": "wlan2", "bearer": "wifi"}]}
+    with pytest.raises(r.DeploymentError, match="mesh_channel"):
+        r.render(
+            dep(),
+            n,
+            _mesh_secrets(tmp_path),
+            tmp_path / "a",
+            root=_region_root(tmp_path / "x"),
+        )
+    out = tmp_path / "b"
+    r.render(
+        dep(),
+        n,
+        _mesh_secrets(tmp_path),
+        out,
+        root=_region_root(tmp_path / "y", mesh_channel=36),
+    )
+    text = (out / "etc/wpa_supplicant/wpa_supplicant-wlan2.conf").read_text()
+    assert "frequency=5180" in text
+    assert not (out / "etc/systemd/system/wpa_supplicant@wlan2.service.d").exists()
+
+
+@pytest.mark.parametrize(
+    "links",
+    [
+        [{"interface": "wlan0", "bearer": "halow"}],  # the access point
+        [{"interface": "wlan1", "bearer": "lte"}],
+        [{"interface": "wlan1", "bearer": "halow"}] * 2,
+        [{"interface": "Wlan 1", "bearer": "halow"}],
+    ],
+)
+def test_bad_mesh_links_are_refused(links: list) -> None:
+    with pytest.raises(r.DeploymentError):
+        r.resolve_node(dep(), {**node("mule-b"), "mesh_links": links})
+
+
+def test_wifi_channel_frequencies() -> None:
+    assert r.wifi_frequency_mhz(1) == 2412
+    assert r.wifi_frequency_mhz(149) == 5745
+    with pytest.raises(r.DeploymentError):
+        r.wifi_frequency_mhz(14)
+
+
+def test_each_node_has_its_own_bridge_and_mesh_addresses(tmp_path: Path) -> None:
+    # Left to networkd they come from /etc/machine-id, which a cloned card
+    # repeats; both bridges then share one address (mesh-hwsim.sh, 2026-12-15).
+    s = r.read_secrets(secrets_file(tmp_path))
+    macs = []
+    for name in ("mule-a", "mule-b"):
+        out = tmp_path / name
+        r.render(dep(), node(name), s, out)
+        for f in ("10-ftx-br0.netdev", "13-ftx-bat0.netdev"):
+            text = (out / "etc/systemd/network" / f).read_text()
+            macs += [
+                ln.split("=", 1)[1]
+                for ln in text.splitlines()
+                if ln.startswith("MACAddress=")
+            ]
+    assert len(macs) == 4 and len(set(macs)) == 4
+    assert all(int(m.split(":")[0], 16) & 0x02 for m in macs)  # locally administered

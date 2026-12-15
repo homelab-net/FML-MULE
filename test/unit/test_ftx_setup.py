@@ -810,7 +810,10 @@ def test_setup_mode_is_a_lone_host_on_its_own_subnet(tmp_path: Path) -> None:
 
 def test_a_joining_client_takes_an_address_outside_every_node(tmp_path: Path) -> None:
     cmds = su.uplink_for_join(lambda n: bytes([7] * n))
-    assert cmds[1][-3:] == ["10.77.255.9/16", "dev", su.UPLINK_PORT]
+    # Over batman-adv: the host's uplink port is a hard interface (FML-ADR-056).
+    assert cmds[-1][-3:] == ["10.77.255.9/16", "dev", su.JOIN_MESH]
+    assert [*su.UPLINK_PORT.split(), "master", su.JOIN_MESH] == cmds[2][-3:]
+    assert cmds[0][-2:] == ["type", "batadv"]
     for k in range(1, 10):
         assert su.node_for(k)["address"] != "10.77.255.9"
 
@@ -1187,3 +1190,46 @@ def test_the_host_serves_its_standby_copy_only_with_the_token(tmp_path: Path) ->
     assert get("/setup/replica/snapshot.json", "wrong")[0] == 403
     assert get("/setup/replica/snapshot.json", None)[0] == 403
     assert get("/setup/replica/secrets.env", "example-token")[0] == 403
+
+
+# --- HaLow links found on the node (backlog B-13) ----------------------------
+
+
+def _sysfs(tmp: Path, modules: dict[str, str]) -> Path:
+    """Fake /sys/class/net: each interface's driver module link."""
+    net = tmp / "net"
+    for dev, module in modules.items():
+        drv = tmp / "drivers" / dev
+        (tmp / "module" / module).mkdir(parents=True, exist_ok=True)
+        drv.mkdir(parents=True)
+        (drv / "module").symlink_to(tmp / "module" / module)
+        (net / dev / "device").mkdir(parents=True)
+        (net / dev / "device" / "driver").symlink_to(drv)
+    return net
+
+
+def test_a_halow_hat_is_found_by_its_driver_module(tmp_path: Path) -> None:
+    net = _sysfs(tmp_path, {"eth0": "bcmgenet", "wlan0": "brcmfmac", "wlan1": "morse"})
+    (net / "lo").mkdir()  # no device link at all
+    assert su.detect_mesh_links(net) == [{"interface": "wlan1", "bearer": "halow"}]
+    assert su.detect_mesh_links(tmp_path / "absent") == []
+
+
+def test_halow_is_left_off_rather_than_failing_setup(tmp_path: Path) -> None:
+    render = su._load("ftx_render", su.HERE / "ftx_render.py")
+    links = [{"interface": "wlan1", "bearer": "halow"}]
+    deployment, node, _ = su.host_config("Example", "EXAMPLE", "x" * 12)
+    kept, note = su.with_mesh_links(deployment, node, links, render)
+    # The repository's region profile does not mark HaLow permitted yet.
+    assert "mesh_links" not in kept
+    assert "HaLow left off" in note
+    assert su.with_mesh_links(deployment, node, [], render) == (node, "")
+
+
+def test_the_host_page_takes_both_halow_numbers_or_neither() -> None:
+    d, _, env = su.host_config("Example", "EXAMPLE", "x" * 12, halow=("27", "68"))
+    assert d["halow"] == {"channel": 27, "op_class": 68}
+    assert len(env["MESH_SAE"]) == su.MESH_SAE_LENGTH
+    assert "halow" not in su.host_config("Example", "EXAMPLE", "x" * 12)[0]
+    with pytest.raises(su.SetupError, match="both"):
+        su.host_config("Example", "EXAMPLE", "x" * 12, halow=("27", ""))

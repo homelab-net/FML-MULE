@@ -1,20 +1,25 @@
 # FTX 2027 experimental node: the one layer 2 segment for EUD access.
 # Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
 #
-# systemd.netdev(5): "Kind=bridge" creates a bridge. The access point
-# (hostapd bridge=br0) and the uplink to the HaLow unit join it, so phones on
-# any node and every node's services share one LAN. Deviation from FML-ADR-024
-# and FML-ADR-056 (no batman-adv on the host): see INITIAL-CAPABILITY.md.
+# systemd.netdev(5): "Kind=bridge" creates a bridge. It holds the access point
+# (hostapd bridge=br0) and the batman-adv mesh interface bat0, and nothing
+# else (FML-ADR-056), so phones on any node and every node's services share one
+# LAN across the mesh.
 [NetDev]
 Name=br0
 Kind=bridge
+# Set per node rather than left to networkd, which otherwise derives it from
+# the interface name and /etc/machine-id: two nodes from one cloned SD card
+# share a machine-id, so both bridges took one address and a phone on node B
+# could not reach node A (mesh-hwsim.sh, 2026-12-15). Locally administered,
+# from the deployment and the node's index (ftx_render.node_mac).
+MACAddress=${br0_mac}
 
 [Bridge]
 # systemd.netdev(5): "STP= ... When unset, the kernel's default will be used."
-# The kernel default is off. On, so a second path between nodes (a venue LAN
-# plugged into an uplink port, say) is blocked rather than looping.
-STP=yes
-# systemd.netdev(5): "ForwardDelaySec= ... the time spent in the listening and
-# learning states". The kernel default, 15 s, costs 30 s of LAN loss each time a
-# HaLow unit re-associates; 4 s is the IEEE 802.1D minimum.
-ForwardDelaySec=4
+# The kernel default is off, and off is right here: the bridge has no second
+# path to block, because links between nodes are batman-adv hard interfaces,
+# which choose their own loop-free paths (FML-ADR-056), and STP's listening and
+# learning states would silence the mesh for twice ForwardDelaySec each time
+# bat0 joins.
+STP=no

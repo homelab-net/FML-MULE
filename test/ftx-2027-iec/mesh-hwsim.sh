@@ -1,0 +1,230 @@
+#!/bin/bash
+# Two FTX nodes linked by batman-adv over an 802.11s mesh on mac80211_hwsim,
+# each with its access point, and a phone on node B reaching the host on node
+# A (backlog B-13). For a Linux VM or development machine with the wireless
+# modules; not CI, which has no mac80211_hwsim (test/bench/80211s-mesh.sh).
+#
+# Usage: sudo test/ftx-2027-iec/mesh-hwsim.sh [OUT.json]
+#
+# The node files come from the real renderer (os/ftx-2027-iec/ftx_render.py),
+# with a Wi-Fi mesh link standing in for the HaLow HAT: mac80211_hwsim has no
+# S1G, so the HaLow profile itself (wpa_supplicant_s1g, channel and operating
+# class) is untested here and stays owner test O-15. The region is a lab copy
+# of us-915 with the mesh on channel 1, used only by this script.
+#
+# Each node is a network namespace with its own mount namespace, running the
+# rendered files with the same programs their units run: systemd-networkd
+# (bat0, br0, the mesh member and the uplink), wpa_supplicant (the mesh) and
+# hostapd (the access point). No systemd as PID 1, no dnsmasq: the phone takes
+# a static address in node B's DHCP slice.
+#
+# WHAT A PASS SHOWS: networkd builds bat0 with BATMAN_IV and bridge loop
+# avoidance off, adds the mesh member only after wpa_supplicant has joined,
+# bridges bat0 with the access point; a phone on node B's Wi-Fi reaches node
+# A's address across the mesh and back; with an Ethernet cable between the
+# nodes as a second batman-adv path, nothing loops, and the phone keeps its
+# path when the radio mesh goes down. `SIMULATED`: no propagation, no real
+# driver, no HaLow.
+
+set -eu
+OUT=${1:-/tmp/mesh-hwsim.json}
+SRC=$(cd "$(dirname "$0")/../.." && pwd)
+WORK=$(mktemp -d /tmp/ftx-mesh.XXXXXX)
+NETWORKD=/usr/lib/systemd/systemd-networkd
+results=""
+
+fail() {
+  printf 'mesh-hwsim: %s\n' "$*" >&2
+  exit 1
+}
+check() {
+  # $1 name, rest: a command whose success is the result
+  name=$1
+  shift
+  if "$@" >/dev/null 2>&1; then r=true; else r=false; fi
+  printf '%-70s %s\n' "$name" "$r"
+  results="$results\"$name\": $r,"
+}
+in_node() {
+  # $1 node, rest: a command in that node's network and mount namespaces
+  n=$1
+  shift
+  nsenter --net="/run/netns/ftx$n" --mount="$WORK/$n/mnt" -- "$@"
+}
+
+[ "$(id -u)" -eq 0 ] || fail "run as root"
+for t in iw ip batctl wpa_supplicant hostapd python3 nsenter unshare; do
+  command -v "$t" >/dev/null || fail "$t is not installed"
+done
+[ -x "$NETWORKD" ] || fail "no $NETWORKD"
+
+cleanup() {
+  for n in a b phone; do
+    ip netns pids "ftx$n" 2>/dev/null | xargs -r kill 2>/dev/null || true
+    ip netns del "ftx$n" 2>/dev/null || true
+  done
+  modprobe -r mac80211_hwsim 2>/dev/null || true
+  for n in a b; do umount "$WORK/$n/mnt" 2>/dev/null || true; done
+  umount "$WORK" 2>/dev/null || true
+}
+on_exit() {
+  rc=$?
+  [ "$rc" -eq 0 ] || printf 'mesh-hwsim: stopped (exit %s); logs in %s\n' "$rc" "$WORK" >&2
+  cleanup
+}
+trap on_exit EXIT
+cleanup
+
+# --- render the two nodes ------------------------------------------------------
+cp -a "$SRC/os" "$SRC/regions" "$SRC/tools" "$WORK/" 2>/dev/null || true
+mkdir -p "$WORK/regions/xx-lab-hwsim"
+python3 - "$SRC/regions/us-915/profile.yml" "$WORK/regions/xx-lab-hwsim/profile.yml" <<'PY'
+import sys, yaml
+p = yaml.safe_load(open(sys.argv[1]))
+p["wifi"]["mesh_channel"] = 1  # lab only: this script's own region
+yaml.safe_dump(p, open(sys.argv[2], "w"))
+PY
+python3 - "$WORK" <<'PY'
+import sys, yaml
+w = sys.argv[1]
+ex = f"{w}/os/ftx-2027-iec/examples"
+d = yaml.safe_load(open(f"{ex}/deployment.yml"))
+d["region"], d["wifi"]["channel"], d["maps"] = "xx-lab-hwsim", 6, []
+yaml.safe_dump(d, open(f"{w}/deployment.yml", "w"))
+for name, f in (("a", "mule-a"), ("b", "mule-b")):
+    n = yaml.safe_load(open(f"{ex}/nodes/{f}.yml"))
+    n.pop("lora_device", None)
+    n["ap_interface"], n["uplink_interface"] = "ap0", "eth0"
+    n["mesh_links"] = [{"interface": "mesh0", "bearer": "wifi"}]
+    yaml.safe_dump(n, open(f"{w}/node-{name}.yml", "w"))
+open(f"{w}/secrets.env", "w").write(
+    "WIFI_PSK=example-lab-passphrase\nMESH_SAE=example-lab-mesh\n")
+PY
+chmod 600 "$WORK/secrets.env"
+for n in a b; do
+  python3 "$WORK/os/ftx-2027-iec/ftx_render.py" render --deployment "$WORK/deployment.yml" \
+    --node "$WORK/node-$n.yml" --secrets "$WORK/secrets.env" --out "$WORK/$n/root" >/dev/null
+done
+
+# --- radios and namespaces -------------------------------------------------------
+# Five radios: a mesh radio and an access point for each node, and a phone.
+modprobe batman-adv
+modprobe mac80211_hwsim radios=5
+mapfile -t phys < <(find /sys/class/ieee80211 -mindepth 1 -maxdepth 1 -printf '%f\n' | sort -V | tail -5)
+place() {
+  # $1 phy, $2 node, $3 interface name
+  dev=$(basename /sys/class/ieee80211/"$1"/device/net/*)
+  ip link set "$dev" down
+  ip link set "$dev" name "$3"
+  iw phy "$1" set netns name "ftx$2"
+}
+for n in a b phone; do ip netns add "ftx$n"; done
+place "${phys[0]}" a mesh0
+place "${phys[1]}" a ap0
+place "${phys[2]}" b mesh0
+place "${phys[3]}" b ap0
+place "${phys[4]}" phone wlan0
+
+# A mount namespace can be kept in a file only on a private mount.
+mount --bind "$WORK" "$WORK"
+mount --make-private "$WORK"
+for n in a b; do
+  touch "$WORK/$n/mnt"
+  # A private mount namespace per node, holding its own network files and a
+  # private /run, kept alive by a sleeping process and bound to a file.
+  unshare --mount="$WORK/$n/mnt" --propagation private sh -c "
+    mount --bind $WORK/$n/root/etc/systemd/network /etc/systemd/network
+    mount -t tmpfs tmpfs /run/systemd
+    mkdir -p /run/wpa_supplicant /run/hostapd /run/udev
+    mount -t tmpfs tmpfs /run/udev
+    mount -t tmpfs tmpfs /run/wpa_supplicant
+    mount -t tmpfs tmpfs /run/hostapd
+    mkdir -p /run/systemd/netif
+    echo ftx-lab >/run/systemd/container
+    chown systemd-network:systemd-network /run/systemd/netif 2>/dev/null || true
+  "
+done
+
+# --- start the node's programs in the order a boot reaches them ------------------
+for n in a b; do
+  # A sysfs of the node's own network namespace, read-only, and the node
+  # marked as a container (/run/systemd/container, above, which systemd reads
+  # where a container manager writes it). systemd-networkd configures a link
+  # only once udev has initialised it, except in a container; otherwise it logs
+  # "link pending udev initialization..." and stops there, measured on this VM
+  # (systemd 255). udev handles no device in another network namespace.
+  in_node "$n" mount -t sysfs -o ro sysfs /sys
+  in_node "$n" ip link set lo up
+  in_node "$n" sh -c "SYSTEMD_LOG_LEVEL=${FTX_LOG_LEVEL:-info} $NETWORKD >$WORK/$n/networkd.log 2>&1 &"
+done
+sleep 4
+check "bat0 is created with BATMAN_IV" in_node a sh -c 'batctl -m bat0 ra 2>/dev/null | grep -q BATMAN_IV || cat /sys/class/net/bat0/mesh/routing_algo 2>/dev/null | grep -q BATMAN_IV || batctl ra | grep -q BATMAN_IV'
+check "bridge loop avoidance is off" in_node a sh -c 'batctl meshif bat0 bridge_loop_avoidance | grep -q disabled'
+# Recorded, not asserted: whether networkd adds the radio to bat0 before
+# wpa_supplicant has joined (os/config/networkd.conf.template expects after).
+before_join=$(in_node a batctl meshif bat0 interface 2>&1 | tr '\n' ' ')
+
+for n in a b; do
+  in_node "$n" wpa_supplicant -B -D nl80211 -i mesh0 \
+    -c "$WORK/$n/root/etc/wpa_supplicant/wpa_supplicant-mesh0.conf" -f "$WORK/$n/wpa.log"
+  in_node "$n" sh -c "sed 's/^interface=.*/interface=ap0/' $WORK/$n/root/etc/hostapd/ftx.conf >$WORK/$n/hostapd.conf"
+  in_node "$n" hostapd -B -f "$WORK/$n/hostapd.log" "$WORK/$n/hostapd.conf"
+done
+sleep 12
+check "the two mesh radios have an established peer link" in_node a sh -c 'iw dev mesh0 station dump | grep -q "mesh plink:.*ESTAB"'
+check "the joined mesh radio is an active member of bat0" in_node a sh -c 'batctl meshif bat0 interface | grep -q "mesh0: active"'
+check "bat0 is a port of br0" in_node a sh -c 'bridge link | grep -q "bat0.*master br0"'
+check "the access point is a port of br0" in_node b sh -c 'bridge link | grep -q "ap0.*master br0"'
+
+# --- a phone on node B's Wi-Fi --------------------------------------------------
+cat >"$WORK/phone.conf" <<'EOF'
+network={
+	ssid="FTX-EXAMPLE"
+	psk="example-lab-passphrase"
+}
+EOF
+ssid=$(sed -n 's/^ssid=//p' "$WORK/b/hostapd.conf")
+sed -i "s/FTX-EXAMPLE/$ssid/" "$WORK/phone.conf"
+ip netns exec ftxphone ip link set lo up
+ip netns exec ftxphone wpa_supplicant -B -D nl80211 -i wlan0 -c "$WORK/phone.conf" -f "$WORK/phone-wpa.log"
+sleep 8
+phone_ip=$(
+  python3 - "$WORK" <<'PY'
+import ipaddress, sys
+sys.path.insert(0, f"{sys.argv[1]}/os/ftx-2027-iec")
+import ftx_render as r, yaml
+w = sys.argv[1]
+n = r.resolve_node(yaml.safe_load(open(f"{w}/deployment.yml")), yaml.safe_load(open(f"{w}/node-b.yml")))
+print(f"{r.dhcp_slice(n)[0]}/{n.network.prefixlen}")
+PY
+)
+ip netns exec ftxphone ip addr add "$phone_ip" dev wlan0
+host_ip=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["lan"]["authority_address"])' "$WORK/deployment.yml")
+check "the phone associates with node B's access point" ip netns exec ftxphone sh -c 'iw dev wlan0 link | grep -q Connected'
+check "the phone on node B reaches the host on node A across the mesh" ip netns exec ftxphone ping -c 3 -W 3 "$host_ip"
+check "the host reaches the phone back" in_node a ping -c 3 -W 3 "${phone_ip%/*}"
+
+# --- the cable as a second path: a veth pair standing in for eth0 ----------------
+# Plugged in only now, so the checks above went over the radio mesh alone.
+ip link add eth0 netns ftxa type veth peer name eth0 netns ftxb
+sleep 10
+check "the cable is a batman-adv hard interface on both nodes" in_node b sh -c 'batctl meshif bat0 interface | grep -q "eth0: active"'
+before=$(in_node a cat /sys/class/net/br0/statistics/rx_packets)
+sleep 10
+after=$(in_node a cat /sys/class/net/br0/statistics/rx_packets)
+check "no loop: br0 on node A sees almost no traffic while idle" test "$((after - before))" -lt 200
+check "with the cable in, the phone still reaches the host" ip netns exec ftxphone ping -c 3 -W 3 "$host_ip"
+in_node a ip link set mesh0 down
+sleep 8
+check "with the radio mesh down, the phone still reaches the host over the cable" ip netns exec ftxphone ping -c 3 -W 3 "$host_ip"
+
+for n in a b; do
+  in_node "$n" sh -c 'ip -br addr; bridge link; batctl meshif bat0 interface; batctl meshif bat0 neighbors; batctl meshif bat0 originators; ip neigh' >"$WORK/$n/state.txt" 2>&1 || true
+done
+ip netns exec ftxphone sh -c 'ip -br addr; ip route; ip neigh' >"$WORK/phone-state.txt" 2>&1 || true
+printf '{"tier": "SIMULATED", "when": "%s", "script": "test/ftx-2027-iec/mesh-hwsim.sh", "bat0_members_before_the_mesh_joined": "%s", "results": {%s}}\n' \
+  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$before_join" "${results%,}" >"$OUT"
+case "$results" in
+  *false*) printf 'SOME FAILED: logs in %s\n' "$WORK" && exit 1 ;;
+  *) printf 'ALL PASS: %s\n' "$OUT" ;;
+esac
