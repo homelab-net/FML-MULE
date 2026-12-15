@@ -13,6 +13,8 @@
 #                 wizard picks TAK host or client (backlog B-16, in progress).
 #   --configure   apply the files the setup wizard wrote in /etc/fml-ftx. Needs
 #                 no internet: it downloads nothing, so --standard comes first.
+#                 With --standard as well: back into setup mode with no
+#                 internet, as ftx_teardown.py runs it after an exercise.
 #
 #   --deployment  the deployment file every node shares (examples/deployment.yml)
 #   --node        this node's file (examples/nodes/mule-a.yml)
@@ -206,7 +208,9 @@ chmod 0644 "$CONF/deployment.yml"
 # into the Meshtastic app; it then becomes this node's gateway radio. On the
 # host, the channel is also written as the apps' share link for the wizard's
 # QR code (ftx_radio.py).
-if [ "$OFFLINE" -eq 1 ] && [ -x "$PREFIX/gw-venv/bin/python" ]; then
+# Not in setup mode (--standard --configure, after ftx_teardown.py): a radio
+# plugged in then would be set to the placeholder deployment's channel.
+if [ "$OFFLINE" -eq 1 ] && [ "$STANDARD" -eq 0 ] && [ -x "$PREFIX/gw-venv/bin/python" ]; then
   if [ -z "$LORA" ] && [ "$LAB" -eq 0 ]; then
     LORA=$("$PREFIX/gw-venv/bin/python" "$HERE/ftx_radio.py" detect --conf "$CONF" || true)
     if [ -n "$LORA" ]; then say "radio $LORA set up for this exercise"; fi
@@ -479,15 +483,16 @@ fi
 # Word splitting is intended: systemctl takes a unit list.
 # shellcheck disable=SC2086
 systemctl enable $units
-if [ "$OFFLINE" -eq 1 ]; then
-  # The setup wizard started this: restart into the chosen role.
-  say "configured as $ROLE; restarting"
-  systemctl reboot
-  exit 0
-fi
 if [ "$STANDARD" -eq 1 ]; then
   say "installed in setup mode"
   printf 'After a reboot, join the Wi-Fi below and open https://ots.ftx.lan/setup/\n'
   sed -n 's/^SETUP_/  /p' "$CONF/setup-wifi.txt"
+fi
+if [ "$OFFLINE" -eq 1 ]; then
+  # The setup wizard started this, or ftx_teardown.py with --standard: restart
+  # into the chosen role or into setup mode.
+  say "configured as $ROLE; restarting"
+  systemctl reboot
+  exit 0
 fi
 say "installed; reboot to bring the access point up"

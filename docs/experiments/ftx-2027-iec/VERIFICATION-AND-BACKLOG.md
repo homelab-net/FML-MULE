@@ -30,6 +30,7 @@ source-confirmed. No Raspberry Pi, HaLow unit, radio or phone has run it yet.
 | Direct messages with HaLow down (2026-12-14) | Cloud machine: two simulated `meshtasticd` 2.7.26 radios linked by UDP; node B's gateway code in multicast mode; node A's side sent as its gateway would; the phone played by `test/ftx-2027-iec/dm-twin.py` (an SA naming its own direct port, a TCP listener, a GeoChat reply) | `SIMULATED`, all 10 checks pass (`dm-twin-2026-12-14.json`). Defect found first, by reading the code for the Program Owner's question: node B's gateway gave node A's people the server's endpoint, so a node B phone with no server had nowhere to send a direct reply, and a direct message for one phone went to every phone on the chat group. Now node A's people carry the gateway's direct endpoint; the reply crossed LoRa to node A's radio only, with the phone's own identity; node A's message reached the phone's own port and nothing went to the chat group. The twin fails on the previous gateway. Not tested: a real ATAK or iTAK phone |
 | TAK host standby copy and takeover, B-26 (2026-12-15) | Two `ubuntu:24.04` containers from the standard install, configured from files as host and client, services by `lab-up.sh` | `SIMULATED` (`replica-takeover-lab-2026-12-15.json`). The host's copy, written with the real `pg_dump`, was fetched by the client over HTTPS with the replica token and checked against the host's CA; the client restored it, became the host at the host's address and started: the host's administrator password, its user and its CA came across, a phone certificate the host issued connected on 8089, and the user enrolled again. Found and fixed: the fetch refused the host because OpenTAKServer's server certificate names `opentakserver`, not `ots.<domain>` (the CA is checked, the name is not, as the gateway does); the copy's folder was world-writable under a umask of 0. Not tested: systemd, a Pi, the reboot, step-down end to end |
 | TAK host takeover decided over LoRa, B-26 (2026-12-15) | Cloud machine: two simulated `meshtasticd` 2.7.26 radios linked by UDP; the gateway's heartbeat code; `ftx_failover.py` deciding on what each side heard, the clock moved forward for the 3-minute wait (`test/ftx-2027-iec/failover-twin.py`) | `SIMULATED`, all 10 checks pass (`failover-twin-2026-12-15.json`): no takeover while HaLow is up, or while the host is still heard on LoRa with HaLow down; none 30 s short of 3 minutes; a takeover after 3 minutes silent on both, takeover number 1; the old host hears the new host's heartbeat and steps down; the new host keeps serving; a handover heartbeat is taken at once. Unit tests cover the rest, each shown to fail without the change. Not tested: real radios, the heartbeat's airtime on air |
+| After-exercise teardown, `ftx_teardown.py` (2026-12-15) | A used host in an `ubuntu:24.04` container from the standard install, services by `lab-up.sh`; 6 unit tests in the repository `.venv` | `SIMULATED` (`teardown-lab-2026-12-15.json`), 16 of 16: back in setup mode with a new setup Wi-Fi; a new CA, Wi-Fi passphrase and radio channel key; no participant account or device record left; the old administrator password refused and the new one working; the exercise's phone certificate refused on 8089 (unknown CA); the standby copy, takeover number, DHCP leases and web log gone; the map file and the database login kept. Not tested: the systemd stop, the journal vacuum, the restart, an access node |
 | Audit fixes (2026-12-14) | Repository `.venv` and a venv with the radio library | Unit tests, each shown to fail without its fix: join requests refused from the Wi-Fi side and accepted from the join range, one per address, approval only by the typed code; setup mode refused off the setup Wi-Fi; the root step refusing to reconfigure a set-up node; a radio fix stamped with its own time, a fix far ahead of the clock ignored, an old one dropped; an access node with internet downloading the host's maps itself and not copying them again, one without copying them; the size and time estimate sampling the whole plan |
 | Full `tools/lint.sh` | Same machine | Every step passes after the gitleaks allowlist change approved on 2026-12-13 (section 3) |
 
@@ -214,6 +215,21 @@ test O-15 is the go or no-go; if it fails, the nodes fall back to LoRa
 between them (positions and chat, B-14) or the 5 GHz link (B-24). FCC coverage
 of the HC01P V2 card remains open (grant 2A2GJ-HT-HC01 names model HT-HC01).
 
+### If the HATs fail O-15: options for the Program Owner
+
+Not decided: the Program Owner picks after O-15 (audit gap, 2026-12-14). The
+LoRa fallback in option 1 runs under every other option too, whenever both
+nodes have a Meshtastic radio.
+
+| Option | What crosses between the nodes | Cost and work | Risk and limits |
+| --- | --- | --- | --- |
+| 1. LoRa only between the nodes (B-14, built) | Positions, at most one per person every 120 s; All Chat; direct chats. Not markers, files, maps or enrollment | Nothing to buy; owner tests O-16 and O-17 | Node 2's phones never reach the TAK server, only the gateway's mesh relay; with no standby copy there is no automatic takeover. ATAK and iTAK behaviour not known yet (O-16 to O-19) |
+| 2. 5 GHz link on the two ALFA adapters owned (B-24) | Everything: TAK, maps, enrollment, the standby copy | 2 to 3 sessions plus bench; four pigtails and bulkheads only if the antennas go outside the case (section 5) | Much shorter range than HaLow, needs near line of sight; run between two Pis on 2026-10-11 (`docs/evidence/TBR-RF-01/`) |
+| 3. One node only | Nothing: everyone uses the host's Wi-Fi; people beyond it use their own radios over LoRa through the host's gateway (positions, chat, pins B-20) | Nothing to buy, no new work | Coverage is one Wi-Fi plus LoRa; no standby node |
+| 4. The HATs as separate bridges | Everything, as with HaLow | Heltec's OpenWrt image on two more Pi 4s wired to the nodes' Ethernet (route table above); two more Pi 4s if not owned; 1 to 2 sessions | Medium: start-up SPI failures reported on Heltec's image. Helps only if O-15 failed on the Morse kernel route, not on the radios |
+| 5. Fix forward on the Morse kernel route | Everything, as planned | Unknown: depends on what O-15 shows | May not converge before the exercise |
+| 6. Two HaLowLink 2 units | Everything | About $260 for two at the 2026-12-13 price, plus supplies | Ruled out by the Program Owner on 2026-12-14 (no new hardware); listed only as the earlier plan |
+
 ## 6. Owner-executed verification
 
 Each produces a dated evidence note under `docs/evidence/` before any claim is
@@ -256,7 +272,7 @@ upgraded to `HARDWARE-VERIFIED`.
 | B-6 | Hold OpenTAKServer's web port closed until bootstrap finishes | P2 | Half a session |
 | B-7 | Map files delivered in an enrollment data package so ATAK installs them automatically | P2 | 1 session, needs O-4 |
 | B-8 | Martin public URL in TileJSON | P3 | Small |
-| B-9 | Blocking is built and lab-tested on 8089 and on the Marti API on 8443 (2026-12-14); left: rotating the CA between exercises | P3 | Half a session |
+| B-9 | ~~Rotating the CA between exercises~~ Done 2026-12-15 by the teardown (`ftx_teardown.py`, `DEPLOYMENT-GUIDE.md` section 13), lab-tested on one host; blocking was built and lab-tested on 8089 and 8443 on 2026-12-14. Left: owner test of the teardown on a Pi, host and access node | P3 | Owner test |
 | B-10 | Third node on 802.11s; owner tests O-11 and O-12 | P3 | 1 to 2 sessions |
 | B-11 | MeshCore evaluation | P4 | Not started |
 | B-12 | After the exercise: decide which parts graduate through ADRs (gateway promotion, HaLow approach, enrollment) | Program Owner | |
@@ -275,14 +291,18 @@ upgraded to `HARDWARE-VERIFIED`.
 | B-26 | Automatic TAK host failover with LoRa heartbeats (Program Owner, 2026-12-15: "I want it to be auto"; "Use the defaults": 3 minutes silent on both, the newer host wins). Built and `SIMULATED`: the standby copy (`ftx_replica.py`), the heartbeat in the gateway, the takeover and step-down (`ftx_failover.py`), address fencing on `br0`. Left: owner test O-22; a handover button on the setup page; low-battery handover once a battery that reports its charge is chosen (a gauge on the Pi's I2C pins conflicts with the HaLow HAT's GPIO3) | P1 | Owner test, then about 1 session |
 | B-27 | Any node can become the TAK host (Program Owner, 2026-12-15: "All nodes should be able to become a new host (per FML guidelines)"; CONOPS 25 and 27: movement "between eligible hosts", recovery "when another eligible host is available and safe authority can be established"; SAD 12: a "named recovery-capable standby"). B-26 makes node 2 the only standby. Program Owner, 2026-12-15: "Nodes are tiered based on waveforms available. All nodes with the most waveforms available are prioritized." Proposed negotiation: every eligible node sends its own LoRa heartbeat (index, the waveforms it has working, age of its copy, takeover number); when the host is silent 3 minutes on HaLow and LoRa, the eligible nodes in the highest tier, those with the most waveforms working (HaLow, LoRa, 5 GHz, Wi-Fi access point), take over first, and within a tier the lowest index that is still heard; the others wait a delay set by their tier and then their index; a takeover announces a higher takeover number at once, and on a tie the higher tier wins, then the lower index, and the other steps down. Problems to solve: (1) eligibility and tier: which waveforms count, whether a waveform counts when its hardware is present or only when it has a working link, and whether a tier is re-ranked when a link drops; a fresh copy, a working radio, power, and the operator able to exclude a node or pin the host; (2) heartbeat airtime for up to nine nodes, and the ranking and tie-break rules; (3) getting a copy to every eligible node over HaLow without starving it; (4) key material: the CA key on every eligible node, or each node its own server certificate from the host's CA (SAD 11.3: "does not require copying one service private key to every node"), which keeps phones working after a takeover but stops new enrollment until a CA holder serves; (5) splits with three or more nodes: a quorum of nodes, or LoRa as the witness, so a minority island does not start a second host, and what happens to each island's data when they meet; (6) the host's address and DHCP slice moving, and address fencing across islands; (7) nodes with only some radios (B-28 below); (8) the setup and status pages showing the current host, its takeover number and a promote and pin control; (9) how this hands over to FML-ADR-049's authority registry and FML-ADR-035's service controller in the full MULE | P2 | 4 to 6 sessions, then owner tests |
 | B-28 | Bring your own Pi: the setup page detects the radios a Pi has (HaLow interface, ALFA adapter, Meshtastic radio by USB) and offers the roles that fit; a client joins over whichever link it has, not only `eth0`; one LoRa fallback gateway per HaLow island, chosen by itself, so two standby gateways do not both relay; LoRa HATs through Meshtastic's Linux daemon; the HaLow HAT kernel for a Pi 5. HaLow between different chipsets is untested (Program Owner's question, 2026-12-15) | P3 | 4 to 6 sessions after B-13 |
+| B-29 | Release tag (Program Owner, 2026-12-15: "Tag after Pi tests"): once owner tests O-1, O-15 and O-3 to O-5 pass, tag the commit they ran on and point `bootstrap.sh`'s default at that tag, so the one-line install fetches the tested code and not the moving branch. Nothing is tagged before then | P1, after B-1 | Small |
 | B-21 | Not needed: it was the host's HaLowLink 2 out of router mode, and no HaLowLink 2 is used (Program Owner, 2026-12-14) | Closed | |
 
 Estimated remaining engineering effort before the exercise: about 6 to 9
 working sessions, plus about 1 for fixes from the LoRa fallback owner tests
 (B-14) and 2 to 3 for the rest of the setup wizard (B-16), most of it hardware
-testing and the fixes it produces. The exercise is about six weeks away, so the
-owner tests in B-1, O-15 first among the hardware ones, should start as soon as
-the Pis are free.
+testing and the fixes it produces. The exercise is about six weeks away. The
+Program Owner chose on 2026-12-15
+to clear the backlog items that need no hardware first, B-27, B-28 and B-24
+included, and then start the owner tests ("Backlog first"), knowing that O-15,
+the HaLow go or no-go targeted for about 2026-12-27, may slip past that date.
+O-15 stays first among the hardware tests when they start.
 
 ## 8. Continuation prompt
 
@@ -293,7 +313,9 @@ For the next session on this track:
 > `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md` first, then work
 > the backlog in order, starting with B-13 steps 3 to 5 (the HaLow HAT's mesh
 > at boot, its profile from the setup page and the join over it), simulated on
-> `mac80211_hwsim` until owner test O-15 has run. Keep every claim
+> `mac80211_hwsim` until owner test O-15 has run. The Program Owner chose on
+> 2026-12-15 to clear every backlog item that needs no hardware, B-27, B-28 and
+> B-24 included, before the owner tests start. Keep every claim
 > `SIMULATED` unless an owner evidence note exists. Re-run
 > `test/ftx-2027-iec/lab_smoke.py` and the unit tests after each change, and
 > record results here. Keep real names, locations, callsigns and keys out of the

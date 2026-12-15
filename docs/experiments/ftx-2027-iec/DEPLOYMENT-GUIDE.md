@@ -1,8 +1,9 @@
 # FTX 2027 deployment guide
 
-**Status:** experimental. Every step below was either run in the x86 lab
-(marked *lab-tested*) or comes from upstream documentation and has not yet been
-done on the real hardware (marked *untested*). Nothing here is
+**Status:** experimental. Exercise-day cards, the recording notice and the
+failure drills are in [EXERCISE-CARDS.md](EXERCISE-CARDS.md). Every step below
+was either run in the x86 lab (marked *lab-tested*) or comes from upstream
+documentation and has not yet been done on the real hardware (marked *untested*). Nothing here is
 `HARDWARE-VERIFIED`. The prototype supplements, and does not replace,
 established emergency or life-safety communications.
 
@@ -601,3 +602,52 @@ run the LoRa gateway.
 | Nodes cannot reach each other | `iw dev wlan1 station dump` on each node lists the other; same channel, operating class and passphrase in both mesh profiles; `wlan1` is in `br0` (`bridge link`); `dmesg \| grep -i morse` for driver errors. |
 | The LoRa gateway keeps restarting | `journalctl -u ftx-lora-gw`: "no Meshtastic radio plugged in" means no radio answered on USB. |
 | "No TAK restarts in the last hour" is red | `journalctl -u ftx-heal` names the process restarted; `/var/lib/fml-ftx/heal.json` keeps the last 20. |
+
+## 13. After the exercise (*lab-tested on one node*)
+
+Print the participant card, the recording notice and the administrator card
+from [EXERCISE-CARDS.md](EXERCISE-CARDS.md) before the exercise; the drills
+are there too.
+
+**Keep the exercise record, if you want one.** The teardown deletes it. On the
+host, before the teardown, as root:
+
+```sh
+runuser -u postgres -- pg_dump -Fc ots > /root/ftx-record.dump   # positions, chat, accounts
+tar -cf /root/ftx-uploads.tar -C /var/lib/ots uploads             # shared files
+```
+
+Copy both off the node to storage the exercise's record-keeping rules allow,
+and tell participants it was kept (the recording notice says so). The dump holds
+everyone's positions and chat: it is sensitive, and it never goes in this
+repository. Leave out the `ca/` folder: it holds the CA's private key.
+
+**Then clear every node** (host, standby and every other node):
+
+```sh
+sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_teardown.py plan      # what it deletes
+sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_teardown.py run --yes
+```
+
+It stops the services and deletes the TAK database (accounts, positions, chat,
+markers, device details), the CA and every certificate it issued, OpenTAKServer's
+settings, uploads and logs, RabbitMQ's queued messages, the node's deployment
+and secrets (Wi-Fi passphrase, radio channel key, administrator password), the
+standby copy and any split files, the web server's logs, the DHCP leases and the
+system journal. It keeps the installed software and the map files. The node
+then prints a **new setup Wi-Fi** and restarts in setup mode; note the new one,
+because the old label no longer applies. The next exercise's setup page makes
+a new CA, Wi-Fi passphrase, radio channel key and administrator password, so
+nothing from this exercise opens the next one.
+
+**What the teardown cannot reach:** participants' phones and radios keep what
+they hold (the server entry and certificate, chat history, the channel key)
+until each person deletes them; the participant card asks them to. A
+participant's radio still on the old channel cannot reach the next exercise,
+whose key is new.
+
+*Lab-tested* (`teardown-lab-2026-12-15.json`): on a used host in a container,
+16 of 16 checks, including a new CA, the exercise's phone certificate refused
+on 8089, no accounts or device records left, the old administrator password
+refused and the map file kept. Not tested: the systemd stop, the journal
+vacuum, the restart, an access node and a Pi.

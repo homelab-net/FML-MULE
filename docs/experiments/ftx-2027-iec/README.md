@@ -7,13 +7,14 @@ built from upstream components with as little original software as possible.
 It is not a production release and it does not replace any emergency or
 life-safety communications.
 
-## The four deliverables
+## The deliverables
 
 | Document | What it holds |
 | --- | --- |
 | [INITIAL-CAPABILITY.md](INITIAL-CAPABILITY.md) | Requirements, the experimental architecture, every departure from a production decision, and the upstream compatibility facts it rests on. |
 | `os/ftx-2027-iec/`, `tools/ftx-mbtiles.py`, `test/ftx-2027-iec/` | The working prototype software: installer, configuration renderer, status page, map tool, LoRa gateway extensions and tests. |
 | [DEPLOYMENT-GUIDE.md](DEPLOYMENT-GUIDE.md) | Administrator installation, radio settings, participant enrollment, offline maps and the supported Android and iOS workflows. |
+| [EXERCISE-CARDS.md](EXERCISE-CARDS.md) | Participant and administrator cards for exercise day, the notice of what the network records, and three failure drills. |
 | [VERIFICATION-AND-BACKLOG.md](VERIFICATION-AND-BACKLOG.md) | What was tested and how, unresolved defects, hardware requirements, owner-executed tests, the backlog and the continuation prompt. |
 
 `lab-smoke-2026-12-14.json` is the recorded result of the final laboratory
