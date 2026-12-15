@@ -145,6 +145,7 @@ tags.
 | Short Ethernet patch cable | 1 | To join a client to the host during setup, until B-13; removed before HaLow starts |
 | microSD or SSD, 64 GB | 2 | |
 | Meshtastic radio with USB for the gateway | 1 | If not already owned |
+| Second USB Meshtastic radio, for node B's gateway | 1 | Bought by the Program Owner on 2026-12-15: RAKwireless WisBlock Mini Meshtastic Starter Kit, US915 (RAK19003 base, RAK4631 core: nRF52840 with an SX1262 radio, USB-C, IPEX LoRa antenna and a dipole with an IPEX-to-SMA adapter; sold preflashed with Meshtastic, version not stated by the seller). Flash it to 2.7.26 like every other radio before use. It gives node B the radio that the LoRa fallback (B-14), the host takeover (B-26) and owner tests O-16, O-17 and O-22 need |
 | Meshtastic radios for participants or trackers, GPS-equipped as wanted | As many as fielded | Owned devices first |
 
 ### Only if the 5 GHz backup link is built (backlog B-24)
@@ -171,7 +172,6 @@ with the configuration `docs/evidence/README.md` asks for.
 
 | Item | Why |
 | --- | --- |
-| A second USB Meshtastic radio, for node B | Needed for the LoRa fallback between the nodes (B-14) |
 | One or more relay Meshtastic radios with batteries | To extend LoRa range between the nodes and the teams |
 | DS3231 RTC module for the authority | Keeps time across power cuts |
 | Insulated enclosures | Pis are rated to 0 °C at best |
@@ -239,7 +239,7 @@ upgraded to `HARDWARE-VERIFIED`.
 | --- | --- | --- |
 | O-1 | Run the one-line install (DEPLOYMENT-GUIDE.md Quick start) on a Pi from a fresh image; set it up as the host on the setup page; reboot with no internet | It restarts into setup mode with the setup Wi-Fi printed; after the setup page, the status page is all green with no internet |
 | O-2 | Not planned: two HaLowLink 2 units between the nodes. Replaced by O-15 (Program Owner, 2026-12-14) | |
-| O-3 | One radio on 2.7.26: TAK_TRACKER role, then CLIENT role, watched by a second radio and the gateway | Confirms or refutes the empty-packet finding |
+| O-3 | One radio on 2.7.26: TAK_TRACKER role, then CLIENT role, watched by a second radio and the gateway. The two gateway radios, node A's and the RAK4631 bought for node B, can serve as the pair. Also record each radio's serial name under `/dev/serial/by-id/` and that the node's gateway finds it with no file edited | Confirms or refutes the empty-packet finding; both radios found by the node |
 | O-4 | ATAK phone: enroll, position, All Chat, live map source from the portal (opened with Import Manager), offline map file import | Works with no internet; the live map loads on a phone on each node, and still loads on node B with HaLow unplugged |
 | O-5 | iPhone with iTAK: enroll, position, All Chat, map source and offline download | Works with no internet |
 | O-6 | iTAK opens an `.mbtiles` file directly | Recorded either way |
@@ -268,7 +268,7 @@ upgraded to `HARDWARE-VERIFIED`.
 | B-2 | ~~systemd boot test; fix any ordering faults~~ Done 2026-12-14 in an Ubuntu 24.04 container standing in for Debian 13 (section 1): two faults fixed, smoke 17 of 17 after a host setup and restart under systemd. Left: the gateway unit with a radio under systemd, and a real Debian 13 or Pi boot (O-1) | P0 | Owner test |
 | B-3 | Make the simulated-radio run (two `meshtasticd` containers, socat bridge) a lab smoke stage | P1 | 1 session |
 | B-4 | Owner tests O-6 to O-10, O-13 and O-14; update the guide from results | P1 | 2 sessions |
-| B-5 | Install-time check that the radio's firmware, role and precision match the guide | P1 | Half a session |
+| B-5 | Install-time check that the radio's firmware, role and precision match the guide. Matters more now that a second radio of another family is in use (the RAK4631 for node B, 2026-12-15), sold preflashed with an unstated version: the check refuses or warns on anything but 2.7.26 | P1 | Half a session |
 | B-6 | Hold OpenTAKServer's web port closed until bootstrap finishes | P2 | Half a session |
 | B-7 | Map files delivered in an enrollment data package so ATAK installs them automatically | P2 | 1 session, needs O-4 |
 | B-8 | Martin public URL in TileJSON | P3 | Small |
