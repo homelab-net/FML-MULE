@@ -606,6 +606,12 @@ run the LoRa gateway.
 
 ## 12. Troubleshooting
 
+To send a problem back, run on each node
+`sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_collect.py --since 2h`
+and send the file it prints. It holds the node's logs and network state with
+secrets and callsigns taken out; it still names the exercise and the nodes, so
+keep it out of public places and out of this repository.
+
 | Symptom | Look at |
 | --- | --- |
 | Phone gets no address | `journalctl -u dnsmasq -u ftx-hostapd` on that node; `ip link show br0`. |

@@ -26,6 +26,7 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_replica.py` | Keeps a standby copy of the TAK host on node 2 (accounts, the CA, settings, uploads) and restores it when node 2 takes over (backlog B-26). |
 | `ftx_failover.py` | Decides from the HaLow link and the host's LoRa heartbeat when node 2 takes over as TAK host, and when a returning old host steps down (backlog B-26). |
 | `ftx_teardown.py` | After the exercise: deletes what the node recorded and its keys, keeps the software and the maps, and puts the node back in setup mode (DEPLOYMENT-GUIDE.md section 13). |
+| `ftx_collect.py` | After an owner test: one command that gathers the node's version, settings, service states, logs and network and mesh state into one file to send back, with secrets and callsigns taken out. |
 | `halow-hat/` | Optional: Wi-Fi HaLow on the node itself with a Heltec HT-HC01P HAT, by a Morse-patched kernel bundle and a bench test. Not used by `install.sh`. |
 
 ## Three kinds of data, kept apart
@@ -44,6 +45,6 @@ change any production decision. Every place it departs from one is listed in
 
 `test/unit/test_ftx_render.py`, `test_ftx_status.py`, `test_ftx_heal.py`,
 `test_ftx_radio.py`, `test_ftx_mbtiles.py`, `test_ftx_replica.py`,
-`test_ftx_failover.py`, `test_ftx_teardown.py`, `test_ftx_halow_hat.py` and
+`test_ftx_failover.py`, `test_ftx_teardown.py`, `test_ftx_collect.py`, `test_ftx_halow_hat.py` and
 the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`. The end
 to end laboratory run is `test/ftx-2027-iec/`.

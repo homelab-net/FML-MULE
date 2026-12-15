@@ -53,7 +53,8 @@ or copy it from `/lib/firmware/morse/` on Heltec's OpenWrt image).
 
 ## Bench test (owner test O-15)
 
-Each step is a go or no-go. Stop at the first no-go and send the output.
+Each step is a go or no-go. Stop at the first no-go and send the output,
+with the file `sudo python3 os/ftx-2027-iec/ftx_collect.py` prints on each node.
 
 1. **Build** (any Linux PC with internet, about an hour):
    `os/ftx-2027-iec/halow-hat/build-bundle.sh ~/halow-build`
