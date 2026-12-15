@@ -1,0 +1,12 @@
+# FTX 2027 experimental node ${node_name}: a standby copy every 5 minutes, so a
+# takeover loses at most about 5 minutes of accounts, chat and uploads.
+[Unit]
+Description=Write the TAK host's standby copy every 5 minutes (FTX experimental)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

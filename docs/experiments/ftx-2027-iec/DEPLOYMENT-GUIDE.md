@@ -530,6 +530,31 @@ met hardware.
   link if its driver stops (`dmesg | grep -i morse`; restarting the node is the
   fix today).
 
+### When the TAK host is lost (*simulated only*; backlog B-26)
+
+The first client node (node 2) is the standby. Every 5 minutes it fetches a
+copy of the host over HaLow: accounts, the CA, settings and uploads. Both nodes
+need their Meshtastic radio for the takeover to be automatic, because the
+host's heartbeat on LoRa is how the standby tells a dead host from a broken
+HaLow link.
+
+- **The host is gone** (no answer on HaLow and no heartbeat on LoRa for 3
+  minutes): node 2 restores the copy, takes the host's address and restarts as
+  the host, about a minute more. Phones reconnect by themselves with the
+  certificates they have; phones that were on the old host's Wi-Fi do so once
+  they are in range of node 2's. Anything newer than the last copy is lost.
+- **HaLow is down but the host is heard on LoRa:** no takeover. The LoRa
+  fallback carries positions and chat until HaLow comes back.
+- **A planned shutdown of the host:** run `sudo python3
+  /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py handover` on it and wait a
+  minute before powering it off; node 2 takes over at once.
+- **The old host comes back:** it hears the new host's heartbeat with a higher
+  takeover number, saves what it holds to `/var/lib/fml-ftx/split-<time>` and
+  restarts as the standby. Its address is also refused to it while the new
+  host holds it (Duplicate Address Detection on `br0`).
+- **Check it:** `journalctl -u ftx-failover` on node 2 says each 15 s why it
+  waits or takes over; `cat /var/lib/fml-ftx/epoch` is the takeover number.
+
 ### Power cuts and the SD card (*untested*)
 
 A node is a Raspberry Pi running from an SD card, and a power cut while it is

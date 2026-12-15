@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Take over as the TAK host when it is gone; step down when another took over.
+
+EXPERIMENTAL TRACK (docs/experiments/ftx-2027-iec/), backlog B-26. The Program
+Owner chose on 2026-12-15 that failover is automatic, that LoRa heartbeats
+tell a dead host apart from a broken HaLow link, and the defaults: a takeover
+after 3 minutes of silence on both, and after a split the newer host wins,
+the old one steps down and keeps what it recorded meanwhile in a file. This
+changes his 2026-10-18 decision that no node starts a TAK server of its own
+during a partition (TBR-HA-01), for this exercise.
+
+Runs as root every 15 s (ftx-failover.timer) on the host and the standby.
+
+On the standby (ftx_render.STANDBY_INDEX):
+  - it promotes at once when the host's LoRa heartbeat says "handover";
+  - it promotes when the host has answered neither on HaLow (its TAK port) nor
+    on LoRa (its heartbeat) for SILENCE_S;
+  - it never promotes while the host is still heard on LoRa (the HaLow link is
+    down, not the host: the LoRa fallback carries positions and chat), before
+    it holds a copy of the host, or when it has never heard the host's
+    heartbeat at all (with no LoRa path a dead host and a broken link look the
+    same, and a takeover would make two hosts).
+
+On the host:
+  - it steps down when it hears another host's heartbeat with a higher
+    takeover number: it saves a copy of what it holds to a file, becomes the
+    standby at the standby's address and restarts. Its address is also
+    fenced by Duplicate Address Detection (templates/br0.network).
+
+  handover  on the host: send handover heartbeats, so the standby takes over
+            at once (for a planned shutdown).
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import socket
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+CONF = Path("/etc/fml-ftx")
+STATE = Path("/var/lib/fml-ftx")
+#: Written by the LoRa gateway when it hears another node's host heartbeat.
+HEARTBEAT_FILE = Path("/run/fml-ftx-gw/heartbeat.json")
+#: The gateway sends handover heartbeats while this exists.
+HANDOVER_FILE = Path("/run/fml-ftx-gw/handover")
+FAILOVER_STATE = STATE / "failover.json"
+#: The Program Owner's choice, 2026-12-15 ("Use the defaults"): 3 minutes of
+#: silence on both HaLow and LoRa before a takeover.
+SILENCE_S = 180.0
+#: The host's TAK port, which phones use: the standby's HaLow check.
+TAK_PORT = 8089
+PROBE_TIMEOUT_S = 5.0
+
+
+def _load(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"cannot load {name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def decide_standby(
+    now: float,
+    halow_down_since: float | None,
+    heartbeat: dict[str, Any] | None,
+    have_copy: bool,
+    own_epoch: int,
+) -> tuple[str, str]:
+    """Return ("promote" or "wait", why) for the standby.
+
+    ``halow_down_since`` is when the host's TAK port first stopped answering
+    over HaLow, None while it answers. ``heartbeat`` is the newest host
+    heartbeat heard on LoRa, with "heard_at", "epoch" and "state".
+    """
+    if not have_copy:
+        return "wait", "no copy of the host yet"
+    if heartbeat is not None and heartbeat.get("epoch", -1) >= own_epoch:
+        fresh = now - float(heartbeat.get("heard_at", 0)) < SILENCE_S
+        if fresh and heartbeat.get("state") == "handover":
+            return "promote", "the host handed over"
+    if halow_down_since is None:
+        return "wait", "the host answers over HaLow"
+    if heartbeat is None:
+        return "wait", (
+            "the host has never been heard on LoRa, so a dead host cannot be "
+            "told from a broken HaLow link"
+        )
+    silent_lora = now - float(heartbeat.get("heard_at", 0))
+    if silent_lora < SILENCE_S:
+        return "wait", "the host is alive on LoRa: the HaLow link is down"
+    silent_halow = now - halow_down_since
+    if silent_halow < SILENCE_S:
+        return "wait", f"the host has been silent for {int(silent_halow)} s"
+    return "promote", (
+        f"the host silent on HaLow for {int(silent_halow)} s and on LoRa for "
+        f"{int(silent_lora)} s"
+    )
+
+
+def decide_host(
+    now: float, heartbeat: dict[str, Any] | None, own_epoch: int
+) -> tuple[str, str]:
+    """Return ("step_down" or "serve", why) for a node that is the host."""
+    if heartbeat is None or now - float(heartbeat.get("heard_at", 0)) >= SILENCE_S:
+        return "serve", "no other host heard"
+    if heartbeat.get("state") == "up" and heartbeat.get("epoch", -1) > own_epoch:
+        return "step_down", (
+            f"another host is serving with takeover number {heartbeat['epoch']}, "
+            f"this one has {own_epoch}"
+        )
+    return "serve", "no newer host heard"
+
+
+def standby_node(
+    own: dict[str, Any], deployment: dict[str, Any], standby_index: int
+) -> dict[str, Any]:
+    """Return this node's file as the standby: the standby's index and address."""
+    import ipaddress
+
+    net = ipaddress.IPv4Network(deployment["lan"]["prefix"])
+    node = dict(own)
+    node.update(role="access", index=standby_index)
+    node["address"] = str(net.network_address + standby_index)
+    node["authority"] = deployment["lan"]["authority_address"]
+    return node
+
+
+def tak_port_answers(address: str) -> bool:
+    """Whether the host's TAK port accepts a connection over HaLow."""
+    try:
+        with socket.create_connection((address, TAK_PORT), PROBE_TIMEOUT_S):
+            return True
+    except OSError:
+        return False
+
+
+def read_json(path: Path) -> dict[str, Any] | None:
+    """Read a small JSON file; missing or broken is None."""
+    try:
+        return json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def step(
+    now: float,
+    node: dict[str, Any],
+    deployment: dict[str, Any],
+    probe: Callable[[str], bool],
+    rp: Any,  # noqa: ANN401 - ftx_replica, loaded by path
+    promote: Callable[[], int],
+    step_down: Callable[[dict[str, Any]], None],
+    state: Path = STATE,
+    heartbeat_file: Path = HEARTBEAT_FILE,
+) -> dict[str, Any]:
+    """Run one check and act on it; return what was decided."""
+    heartbeat = read_json(heartbeat_file)
+    own = rp.epoch(state)
+    record = read_json(state / FAILOVER_STATE.name) or {}
+    if node.get("role") == "authority":
+        action, why = decide_host(now, heartbeat, own)
+        if action == "step_down":
+            step_down(heartbeat or {})
+        return {"role": "host", "action": action, "why": why}
+    if node.get("index") != _load("ftx_render").STANDBY_INDEX:
+        return {"role": "access", "action": "none", "why": "not the standby"}
+    authority = deployment["lan"]["authority_address"]
+    if probe(authority):
+        record["halow_down_since"] = None
+    elif record.get("halow_down_since") is None:
+        record["halow_down_since"] = now
+    (state / FAILOVER_STATE.name).write_text(json.dumps(record) + "\n")
+    have_copy = (state / "replica" / rp.SNAPSHOT).exists()
+    action, why = decide_standby(
+        now, record.get("halow_down_since"), heartbeat, have_copy, own
+    )
+    if action == "promote":
+        why += f"; takeover number {promote()}"
+    return {"role": "standby", "action": action, "why": why}
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Command line: check (the timer), or handover (on the host)."""
+    import yaml
+
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("action", choices=["check", "handover"], nargs="?", default="check")
+    a = p.parse_args(argv)
+    rp = _load("ftx_replica")
+    if a.action == "handover":
+        HANDOVER_FILE.parent.mkdir(parents=True, exist_ok=True)
+        HANDOVER_FILE.write_text("")
+        print(json.dumps({"ev": "handover asked"}))
+        return 0
+    node = yaml.safe_load((CONF / "node.yml").read_text())
+    deployment = yaml.safe_load((CONF / "deployment.yml").read_text())
+
+    def step_down(heartbeat: dict[str, Any]) -> None:
+        # Keep what this host recorded while cut off, then become the standby.
+        split = STATE / f"split-{int(time.time())}"
+        rp.export(out=split)
+        render = _load("ftx_render")
+        (CONF / "node.yml").write_text(
+            yaml.safe_dump(
+                standby_node(node, deployment, render.STANDBY_INDEX), sort_keys=False
+            )
+        )
+        rp.write_epoch(int(heartbeat.get("epoch", 0)))
+        rp._run(["/opt/fml-ftx/repo/os/ftx-2027-iec/install.sh", "--configure"])
+
+    got = step(
+        time.time(), node, deployment, tak_port_answers, rp, rp.promote, step_down
+    )
+    print(json.dumps({"ev": "failover check", **got}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

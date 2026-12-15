@@ -1,0 +1,10 @@
+# FTX 2027 experimental node ${node_name}: take over as the TAK host when it is
+# gone, or step down when a newer host took over (ftx_failover.py; backlog
+# B-26). The Program Owner's 2026-12-15 choice, a recorded deviation for
+# TBR-HA-01 (INITIAL-CAPABILITY.md section 3).
+[Unit]
+Description=TAK host takeover and step-down check (FTX experimental)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py check

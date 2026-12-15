@@ -159,6 +159,10 @@ if [ "$ROLE" = authority ]; then
   fi
   sed -i '/^OTS_ADMIN_PASSWORD=/d' "$CONF/secrets.env"
   chmod 0600 "$CONF/ots-admin.env"
+  # The token the standby presents to fetch this host's copy (ftx_replica.py,
+  # backlog B-26). Shared with approved nodes through join-secrets.env.
+  grep -q '^REPLICA_TOKEN=' "$CONF/secrets.env" ||
+    printf 'REPLICA_TOKEN=%s\n' "$(openssl rand -hex 24)" >>"$CONF/secrets.env"
 fi
 
 # --- the setup wizard's user and state -----------------------------------------
@@ -174,7 +178,7 @@ if [ "$ROLE" = authority ]; then
   # What an approved client node receives: the shared Wi-Fi passphrase and
   # radio channel key, never the administrator password (ftx_setup.py).
   install -m 0640 -g ftx-setup /dev/null "$CONF/join-secrets.env"
-  grep -E '^(WIFI_PSK|MESHTASTIC_PSK)=' "$CONF/secrets.env" >"$CONF/join-secrets.env" || true
+  grep -E '^(WIFI_PSK|MESHTASTIC_PSK|REPLICA_TOKEN)=' "$CONF/secrets.env" >"$CONF/join-secrets.env" || true
   # Accounts refused on the Marti API (templates/nginx-ots.conf includes it);
   # kept across reinstalls, rewritten by the wizard's root step.
   [ -e "$CONF/blocked-users.map" ] || install -m 0644 /dev/null "$CONF/blocked-users.map"
@@ -308,6 +312,11 @@ if [ "$SOFT_ROLE" = authority ]; then
   python3 "$HERE/ots_config.py" "$OTS_HOME/config.yml"
   ots_flask db upgrade
   ots_flask ots create-ca
+  if [ "$ROLE" = authority ]; then
+    # The host's CA certificate (public), for approved nodes to check the host
+    # with when they fetch its standby copy (backlog B-26).
+    printf 'HOST_CA_PEM_B64=%s\n' "$(base64 -w0 "$OTS_HOME/ca/ca.pem")" >>"$CONF/join-secrets.env"
+  fi
 
   say "OpenTAKServer UI $OTS_UI_VERSION"
   if [ "$(cat /var/www/html/opentakserver/.fml-ui-version 2>/dev/null)" != "$OTS_UI_VERSION" ]; then
@@ -447,15 +456,23 @@ systemctl daemon-reexec
 systemctl daemon-reload
 units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
-  units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer"
+  units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-replica-export.timer ftx-failover.timer"
 else
   units="$units ftx-map-sync.timer"
+  # The standby node keeps a copy of the host (ftx_render.STANDBY_INDEX, B-26).
+  if [ -f /etc/systemd/system/ftx-replica-pull.timer ]; then
+    units="$units ftx-replica-pull.timer ftx-failover.timer"
+  fi
+fi
+if [ "$ROLE" = authority ]; then
+  # A standby that took over as host stops fetching a copy of itself.
+  systemctl disable ftx-replica-pull.timer 2>/dev/null || true
 fi
 [ -n "$LORA" ] && units="$units ftx-lora-gw"
 if [ "$ROLE" != authority ]; then
   # A node that ran as host before (setup mode, or a changed role) stops the
   # TAK server and the wizard: only the host runs them.
-  for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer; do
+  for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-replica-export.timer; do
     systemctl disable "$u" 2>/dev/null || true
   done
 fi

@@ -1189,3 +1189,72 @@ def test_the_gateway_tells_systemd_it_is_ready_then_keeps_pinging(
     asyncio.run(go())
     assert sent[0] == "READY=1"
     assert sent.count("WATCHDOG=1") >= 2
+
+
+# --- the TAK host's heartbeat (FTX backlog B-26) --------------------------------
+
+
+def _hb_packet(payload: bytes, channel: int = 0, frm: str = "!host0001") -> dict:
+    return {
+        "fromId": frm,
+        "channel": channel,
+        "decoded": {"portnum": "PRIVATE_APP", "payload": payload},
+    }
+
+
+def test_a_heartbeat_round_trips_and_fits_well_inside_a_packet() -> None:
+    raw = gw.heartbeat_payload(7, "up")
+    assert len(raw) < 40
+    got = gw.read_heartbeat(_hb_packet(raw), 0)
+    assert got == {"from": "!host0001", "epoch": 7, "state": "up"}
+
+
+def test_only_a_well_formed_heartbeat_on_our_channel_counts() -> None:
+    raw = gw.heartbeat_payload(1, "handover")
+    assert gw.read_heartbeat(_hb_packet(raw, channel=1), 0) is None
+    for bad in (
+        b"FTXHB1 not json",
+        b"FTXHB1 " + b'{"e":1,"s":"takeover"}',
+        b"FTXHB1 " + b'{"e":-1,"s":"up"}',
+        b"OTHER " + b'{"e":1,"s":"up"}',
+        b"FTXHB1 " + b"x" * 200,
+    ):
+        assert gw.read_heartbeat(_hb_packet(bad), 0) is None, bad
+    text = {"fromId": "!x", "channel": 0, "decoded": {"portnum": "TEXT_MESSAGE_APP"}}
+    assert gw.read_heartbeat(text, 0) is None
+
+
+def test_a_heard_heartbeat_is_recorded_for_the_failover_check(tmp_path: Path) -> None:
+    from types import SimpleNamespace as NS
+
+    g = gw.Gateway.__new__(gw.Gateway)
+    g.a = NS(heartbeat_file=str(tmp_path / "hb.json"))
+    g.heard_heartbeat({"from": "!host0001", "epoch": 3, "state": "up"})
+    got = json.loads((tmp_path / "hb.json").read_text())
+    assert (got["epoch"], got["state"]) == (3, "up")
+    assert abs(got["heard_at"] - time.time()) < 5
+
+
+def test_the_host_sends_its_takeover_number_and_hands_over(tmp_path: Path) -> None:
+    from types import SimpleNamespace as NS
+
+    (tmp_path / "epoch").write_text("4\n")
+    sent: list = []
+    g = gw.Gateway.__new__(gw.Gateway)
+    g.a = NS(epoch_file=str(tmp_path / "epoch"), handover_file=str(tmp_path / "ho"))
+    g.ch = 0
+    g.iface = NS(sendData=lambda payload, **kw: sent.append((payload, kw)))
+    g.send_heartbeat("up")
+    assert gw.read_heartbeat(_hb_packet(sent[0][0]), 0)["epoch"] == 4
+    assert sent[0][1]["portNum"] == gw.HEARTBEAT_PORT
+    assert sent[0][1]["destinationId"] == "^all"
+    sent.clear()
+    (tmp_path / "ho").write_text("")
+    old = gw.HANDOVER_REPEAT_S
+    gw.HANDOVER_REPEAT_S = 0
+    try:
+        asyncio.run(asyncio.wait_for(g.heartbeat(), 5))
+    finally:
+        gw.HANDOVER_REPEAT_S = old
+    states = [gw.read_heartbeat(_hb_packet(p), 0)["state"] for p, _ in sent]
+    assert states == ["handover"] * 3

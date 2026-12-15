@@ -1159,3 +1159,31 @@ def test_the_wizard_lists_heard_radios_and_refuses_one(
     assert asked[-1] == {"refuse_radios": ["!0000beef"]}
     with pytest.raises(su.SetupError):
         wiz.refuse({"node": "bad", "refused": "1"})
+
+
+def test_the_host_serves_its_standby_copy_only_with_the_token(tmp_path: Path) -> None:
+    """GET /setup/replica/<file> needs the deployment's replica token (B-26)."""
+    hconf = tmp_path / "hconf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(hconf, dep, node, sec)
+    (hconf / su.JOIN_SECRETS).write_text("REPLICA_TOKEN=example-token\n")
+    wiz = _wizard(tmp_path / "h", hconf, lambda _r: None)
+    wiz.replica_dir = tmp_path / "replica"
+    wiz.replica_dir.mkdir()
+    (wiz.replica_dir / "snapshot.json").write_text('{"sha256": "x"}')
+    port = _serve(wiz)
+
+    def get(path: str, token: str | None) -> tuple[int, bytes]:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        headers = {su.REPLICA_HEADER: token} if token is not None else {}
+        c.request("GET", path, headers=headers)
+        r = c.getresponse()
+        return r.status, r.read()
+
+    assert get("/setup/replica/snapshot.json", "example-token") == (
+        200,
+        b'{"sha256": "x"}',
+    )
+    assert get("/setup/replica/snapshot.json", "wrong")[0] == 403
+    assert get("/setup/replica/snapshot.json", None)[0] == 403
+    assert get("/setup/replica/secrets.env", "example-token")[0] == 403

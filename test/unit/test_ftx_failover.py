@@ -1,0 +1,189 @@
+"""Tests for the TAK host takeover and step-down (os/ftx-2027-iec/ftx_failover.py)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location(
+    "ftx_failover", ROOT / "os" / "ftx-2027-iec" / "ftx_failover.py"
+)
+assert spec is not None and spec.loader is not None
+fo = importlib.util.module_from_spec(spec)
+sys.modules["ftx_failover"] = fo
+spec.loader.exec_module(fo)
+rp = fo._load("ftx_replica")
+
+S = fo.SILENCE_S
+NOW = 10_000.0
+
+
+def hb(ago: float, epoch: int = 0, state: str = "up") -> dict:
+    return {"from": "!host", "epoch": epoch, "state": state, "heard_at": NOW - ago}
+
+
+def test_the_default_is_the_program_owners_three_minutes() -> None:
+    assert S == 180.0
+
+
+def test_no_takeover_while_the_host_answers_over_halow() -> None:
+    assert fo.decide_standby(NOW, None, hb(9999), True, 0)[0] == "wait"
+
+
+def test_no_takeover_while_the_host_is_heard_on_lora() -> None:
+    """HaLow down, host alive on LoRa: a broken link, not a dead host."""
+    action, why = fo.decide_standby(NOW, NOW - 10 * S, hb(30), True, 0)
+    assert action == "wait"
+    assert "alive on LoRa" in why
+
+
+def test_takeover_after_silence_on_both_for_the_set_time() -> None:
+    assert fo.decide_standby(NOW, NOW - S, hb(S), True, 0)[0] == "promote"
+    # One second short on either path is not enough.
+    assert fo.decide_standby(NOW, NOW - S + 1, hb(S), True, 0)[0] == "wait"
+    assert fo.decide_standby(NOW, NOW - S, hb(S - 1), True, 0)[0] == "wait"
+
+
+def test_no_takeover_without_ever_hearing_the_host_on_lora() -> None:
+    """With no LoRa path a dead host and a broken link look the same."""
+    action, why = fo.decide_standby(NOW, NOW - 10 * S, None, True, 0)
+    assert action == "wait"
+    assert "never been heard on LoRa" in why
+
+
+def test_no_takeover_without_a_copy_of_the_host() -> None:
+    assert fo.decide_standby(NOW, NOW - 10 * S, hb(10 * S), False, 0)[0] == "wait"
+
+
+def test_a_handover_is_taken_at_once() -> None:
+    action, why = fo.decide_standby(NOW, None, hb(5, state="handover"), True, 0)
+    assert (action, why) == ("promote", "the host handed over")
+    # An old handover, or one from an older host, is not.
+    assert fo.decide_standby(NOW, None, hb(S, state="handover"), True, 0)[0] == "wait"
+    assert (
+        fo.decide_standby(NOW, None, hb(5, epoch=1, state="handover"), True, 2)[0]
+        == "wait"
+    )
+
+
+def test_a_host_steps_down_for_a_newer_host_only() -> None:
+    assert fo.decide_host(NOW, hb(20, epoch=2), 1)[0] == "step_down"
+    assert fo.decide_host(NOW, hb(20, epoch=1), 1)[0] == "serve"  # itself, or older
+    assert fo.decide_host(NOW, hb(S, epoch=9), 1)[0] == "serve"  # not heard lately
+    assert fo.decide_host(NOW, None, 0)[0] == "serve"
+
+
+def test_a_host_that_steps_down_becomes_the_standby() -> None:
+    own = {"name": "mule-a", "role": "authority", "index": 1, "address": "10.77.0.1"}
+    dep = {"lan": {"prefix": "10.77.0.0/16", "authority_address": "10.77.0.1"}}
+    node = fo.standby_node(own, dep, 2)
+    assert (node["role"], node["index"], node["address"], node["authority"]) == (
+        "access",
+        2,
+        "10.77.0.2",
+        "10.77.0.1",
+    )
+    assert node["name"] == "mule-a"
+
+
+def _standby_files(tmp: Path, copy: bool = True) -> Path:
+    state = tmp / "state"
+    (state / "replica").mkdir(parents=True)
+    if copy:
+        (state / "replica" / rp.SNAPSHOT).write_bytes(b"x")
+    return state
+
+
+DEP = {"lan": {"prefix": "10.77.0.0/16", "authority_address": "10.77.0.1"}}
+STANDBY = {"role": "access", "index": 2}
+
+
+def test_the_standby_promotes_after_three_silent_minutes(tmp_path: Path) -> None:
+    state = _standby_files(tmp_path)
+    beat = tmp_path / "hb.json"
+    beat.write_text(json.dumps(hb(0)))
+    promoted: list[int] = []
+
+    def run(now: float) -> dict:
+        return fo.step(
+            now,
+            STANDBY,
+            DEP,
+            probe=lambda _addr: False,
+            rp=rp,
+            promote=lambda: promoted.append(1) or 1,
+            step_down=lambda _hb: None,
+            state=state,
+            heartbeat_file=beat,
+        )
+
+    assert run(NOW)["action"] == "wait"  # HaLow just went down, host heard on LoRa
+    assert run(NOW + S - 15)["action"] == "wait"
+    got = run(NOW + S + 1)
+    assert got["action"] == "promote"
+    assert promoted == [1]
+
+
+def test_halow_coming_back_resets_the_wait(tmp_path: Path) -> None:
+    state = _standby_files(tmp_path)
+    beat = tmp_path / "hb.json"
+    beat.write_text(json.dumps(hb(10 * S)))
+    answers = iter([False, True, False, False])
+
+    def run(now: float) -> str:
+        return fo.step(
+            now,
+            STANDBY,
+            DEP,
+            probe=lambda _a: next(answers),
+            rp=rp,
+            promote=lambda: 1,
+            step_down=lambda _hb: None,
+            state=state,
+            heartbeat_file=beat,
+        )["action"]
+
+    assert run(NOW) == "wait"
+    assert run(NOW + 100) == "wait"  # HaLow back: the count starts again
+    assert run(NOW + 150) == "wait"
+    assert run(NOW + 150 + S - 1) == "wait"
+
+
+def test_only_the_standby_takes_over(tmp_path: Path) -> None:
+    state = _standby_files(tmp_path)
+    got = fo.step(
+        NOW,
+        {"role": "access", "index": 3},
+        DEP,
+        probe=lambda _a: False,
+        rp=rp,
+        promote=lambda: 1 / 0,
+        step_down=lambda _hb: None,
+        state=state,
+        heartbeat_file=tmp_path / "none.json",
+    )
+    assert got["action"] == "none"
+
+
+def test_the_old_host_steps_down_when_it_hears_a_newer_one(tmp_path: Path) -> None:
+    state = _standby_files(tmp_path, copy=False)
+    rp.write_epoch(1, state)
+    beat = tmp_path / "hb.json"
+    beat.write_text(json.dumps(hb(20, epoch=2)))
+    stepped: list[dict] = []
+    got = fo.step(
+        NOW,
+        {"role": "authority", "index": 1},
+        DEP,
+        probe=lambda _a: True,
+        rp=rp,
+        promote=lambda: 1 / 0,
+        step_down=stepped.append,
+        state=state,
+        heartbeat_file=beat,
+    )
+    assert got["action"] == "step_down"
+    assert stepped and stepped[0]["epoch"] == 2

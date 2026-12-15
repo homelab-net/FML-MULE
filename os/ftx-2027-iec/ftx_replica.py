@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""Keep a warm standby copy of the TAK host, and promote it (FTX backlog B-26).
+
+EXPERIMENTAL TRACK (docs/experiments/ftx-2027-iec/). The Program Owner chose on
+2026-12-15 that another node takes over when the TAK host is gone, with the
+same certificates, so no phone re-enrolls (VERIFICATION-AND-BACKLOG.md B-26).
+This is the standby half: a copy of everything a replacement host must restore
+before it may serve, which FML-ADR-071 names as the SQL backend plus the
+out-of-SQL durable set (config.yml, the ca/ directory, uploads/), and the
+node's own files that make it the host. Deciding when to promote is separate.
+
+  export    on the host, as root (ftx-replica-export.timer): write
+            /var/lib/fml-ftx/replica/snapshot.tar and snapshot.json, readable
+            by the setup wizard, which serves them to the standby.
+  pull      on the standby, as root (ftx-replica-pull.timer): fetch the newest
+            snapshot from https://ots.<domain>/setup/replica/, checked against
+            the host's CA and the snapshot's own SHA-256.
+  promote   on the standby, as root: restore the newest snapshot over this
+            node's TAK server, make this node the host at the host's address,
+            and run install.sh --configure, which restarts it.
+
+The snapshot holds the CA's private key and the administrator's password: it
+is written 0640 root:ftx-setup on the host and 0600 root on the standby, and
+travels only over TLS to a node that presents the deployment's replica token.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import hmac
+import io
+import json
+import os
+import shutil
+import ssl
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+CONF = Path("/etc/fml-ftx")
+STATE = Path("/var/lib/fml-ftx")
+OTS_HOME = Path("/var/lib/ots")
+REPLICA = STATE / "replica"
+SNAPSHOT, MANIFEST = "snapshot.tar", "snapshot.json"
+#: The header the standby presents; its value is REPLICA_TOKEN from the
+#: deployment's secrets, which only the host and approved nodes hold.
+TOKEN_HEADER = "X-FTX-Replica"  # noqa: S105 (a header name, not a secret)
+#: FML-ADR-071's out-of-SQL durable set, under OpenTAKServer's data folder.
+OTS_PATHS = ("config.yml", "ca", "uploads")
+#: The host's own files a replacement host needs, under /etc/fml-ftx.
+CONF_FILES = (
+    "secrets.env",
+    "ots-admin.env",
+    "deployment.yml",
+    "blocked-users.map",
+    "meshtastic-url.txt",
+)
+#: The setup wizard's node list, under /var/lib/fml-ftx.
+STATE_FILES = ("setup/nodes.json",)
+#: Takeovers so far in this deployment, in /var/lib/fml-ftx; a promotion writes
+#: one more. The higher number wins when two hosts meet again (the Program
+#: Owner's choice, 2026-12-15; FML-ADR-049: one authority).
+EPOCH = "epoch"
+FETCH_TIMEOUT_S = 120
+POSTGIS = "CREATE EXTENSION IF NOT EXISTS postgis;"
+#: Fails unless the restore brought the accounts back: OpenTAKServer 1.8.4
+#: keeps them in the "user" table (Flask-Security's model).
+RESTORE_CHECK = 'SELECT 1/(SELECT count(*) FROM "user")::int;'
+
+
+def sha256(path: Path) -> str:
+    """Return a file's SHA-256 in hex."""
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def read_env(path: Path) -> dict[str, str]:
+    """Read KEY=value lines; a missing file is empty."""
+    env: dict[str, str] = {}
+    try:
+        lines = path.read_text("utf-8").splitlines()
+    except FileNotFoundError:
+        return env
+    for line in lines:
+        key, sep, value = line.partition("=")
+        if sep and key.strip() and not key.startswith("#"):
+            env[key.strip()] = value.strip()
+    return env
+
+
+def epoch(state: Path = STATE) -> int:
+    """Return this deployment's takeover count as this node knows it."""
+    try:
+        return int((state / EPOCH).read_text().strip())
+    except (FileNotFoundError, ValueError):
+        return 0
+
+
+def write_epoch(value: int, state: Path = STATE) -> None:
+    """Record the takeover number, readable by the LoRa gateway, which sends it."""
+    state.mkdir(parents=True, exist_ok=True)
+    tmp = state / (EPOCH + ".new")
+    tmp.write_text(f"{value}\n")
+    tmp.chmod(0o644)
+    os.replace(tmp, state / EPOCH)
+
+
+# --- on the host --------------------------------------------------------------
+
+
+def export(
+    out: Path = REPLICA,
+    ots_home: Path = OTS_HOME,
+    conf: Path = CONF,
+    state: Path = STATE,
+    dump: Callable[[], bytes] | None = None,
+    now: Callable[[], float] = time.time,
+) -> dict[str, Any]:
+    """Write a new snapshot and its manifest into ``out``; return the manifest.
+
+    ``dump`` returns the database in pg_dump's custom format; by default it
+    runs pg_dump as the postgres user. The tar is written beside the old one
+    and renamed over it, so a standby never fetches half a snapshot.
+    """
+    if dump is None:
+        dump = pg_dump
+    out.mkdir(parents=True, exist_ok=True)
+    out.chmod(0o750)  # the snapshot holds the CA key: root and the wizard only
+    _share_with_wizard(out, 0o750)
+    tmp = out / (SNAPSHOT + ".new")
+    with tarfile.open(tmp, "w") as tar:
+        data = dump()
+        info = tarfile.TarInfo("ots.dump")
+        info.size, info.mtime = len(data), int(now())
+        tar.addfile(info, io.BytesIO(data))
+        for name in OTS_PATHS:
+            if (ots_home / name).exists():
+                tar.add(ots_home / name, arcname=f"ots/{name}")
+        for name in CONF_FILES:
+            if (conf / name).exists():
+                tar.add(conf / name, arcname=f"conf/{name}")
+        for name in STATE_FILES:
+            if (state / name).exists():
+                tar.add(state / name, arcname=f"state/{name}")
+    manifest = {
+        "created": int(now()),
+        "sha256": sha256(tmp),
+        "size": tmp.stat().st_size,
+        "epoch": epoch(state),
+    }
+    os.replace(tmp, out / SNAPSHOT)
+    mtmp = out / (MANIFEST + ".new")
+    mtmp.write_text(json.dumps(manifest) + "\n")
+    os.replace(mtmp, out / MANIFEST)
+    for f in (out / SNAPSHOT, out / MANIFEST):
+        _share_with_wizard(f)
+    return manifest
+
+
+def pg_dump() -> bytes:
+    """Return the ots database in pg_dump's custom format."""
+    r = subprocess.run(
+        ["/usr/sbin/runuser", "-u", "postgres", "--", "pg_dump", "-Fc", "-d", "ots"],
+        capture_output=True,
+        check=True,
+        timeout=600,
+    )
+    return r.stdout
+
+
+def _share_with_wizard(path: Path, mode: int = 0o640) -> None:
+    """Make a snapshot file root:ftx-setup, where that group exists."""
+    path.chmod(mode)
+    try:
+        shutil.chown(path, "root", "ftx-setup")
+    except (LookupError, PermissionError):
+        pass  # a laboratory run as an ordinary user
+
+
+def serve(name: str, token: str, expected: str, replica: Path = REPLICA) -> Path | None:
+    """Return the file the standby asked for, or None if it may not have it.
+
+    The setup wizard calls this for /setup/replica/<name>; the comparison is
+    constant-time, and a deployment without a token serves nothing.
+    """
+    if name not in (SNAPSHOT, MANIFEST) or not expected:
+        return None
+    if not hmac.compare_digest(token.encode(), expected.encode()):
+        return None
+    path = replica / name
+    return path if path.is_file() else None
+
+
+# --- on the standby -----------------------------------------------------------
+
+
+def host_context(conf: Path = CONF) -> ssl.SSLContext:
+    """Return a TLS context that trusts only the host's own CA.
+
+    The CA certificate arrives with the deployment's secrets when the node is
+    approved (HOST_CA_PEM_B64), so the standby never trusts what it first sees.
+    """
+    pem = base64.b64decode(read_env(conf / "secrets.env").get("HOST_CA_PEM_B64", ""))
+    if not pem:
+        raise SystemExit("no HOST_CA_PEM_B64 in secrets.env: rejoin from the host")
+    ctx = ssl.create_default_context(cadata=pem.decode("ascii"))
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    # OpenTAKServer 1.8.4 issues its server certificate for the name
+    # "opentakserver" (blueprints/cli.py issue_server_certificate:
+    # ca.issue_certificate("opentakserver", True)), not ots.<domain>, so the
+    # name cannot match (lab, 2026-12-15: "Hostname mismatch"). The chain to
+    # the host's own CA is still required, as the LoRa gateway does it
+    # (--no-hostname-check), and only that CA's holder can present one.
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    return ctx
+
+
+def pull(
+    base_url: str,
+    token: str,
+    out: Path = REPLICA,
+    fetch: Callable[[str], bytes] | None = None,
+) -> str:
+    """Fetch the host's newest snapshot into ``out``; return what happened.
+
+    ``fetch`` takes a path below base_url and returns its body; by default it
+    uses HTTPS with the host's CA and the replica token. A snapshot whose
+    SHA-256 does not match its manifest is refused and the old one kept.
+    """
+    if fetch is None:
+        ctx = host_context()
+
+        def fetch(name: str) -> bytes:
+            req = urllib.request.Request(  # noqa: S310 (https, fixed base)
+                base_url + name, headers={TOKEN_HEADER: token}
+            )
+            with urllib.request.urlopen(  # noqa: S310
+                req, timeout=FETCH_TIMEOUT_S, context=ctx
+            ) as r:
+                return r.read()
+
+    manifest = json.loads(fetch(MANIFEST))
+    have = out / MANIFEST
+    if have.exists() and json.loads(have.read_text()).get("sha256") == manifest.get(
+        "sha256"
+    ):
+        return "unchanged"
+    data = fetch(SNAPSHOT)
+    if hashlib.sha256(data).hexdigest() != manifest.get("sha256"):
+        return "refused: the snapshot does not match its manifest"
+    out.mkdir(parents=True, exist_ok=True)
+    out.chmod(0o700)
+    tmp = out / (SNAPSHOT + ".new")
+    tmp.touch(mode=0o600)
+    tmp.write_bytes(data)
+    os.replace(tmp, out / SNAPSHOT)
+    mtmp = out / (MANIFEST + ".new")
+    mtmp.write_text(json.dumps(manifest) + "\n")
+    mtmp.chmod(0o600)
+    os.replace(mtmp, have)
+    return f"pulled {manifest.get('size', len(data))} bytes"
+
+
+def local_db_uri(conf: Path = CONF) -> str:
+    """Return this node's own database address, from its ots.env."""
+    uri = read_env(conf / "ots.env").get("SQLALCHEMY_DATABASE_URI", "")
+    if not uri:
+        raise SystemExit("no SQLALCHEMY_DATABASE_URI in ots.env")
+    return uri
+
+
+def restore(
+    replica: Path = REPLICA,
+    ots_home: Path = OTS_HOME,
+    conf: Path = CONF,
+    state: Path = STATE,
+    run: Callable[[list[str], bool], None] | None = None,
+) -> dict[str, Any]:
+    """Restore the newest snapshot over this node's TAK server; return its manifest.
+
+    The database goes back with pg_restore; the durable set replaces this
+    node's own. config.yml keeps the host's settings, its CA password among
+    them (the copied CA key is encrypted with it), except the database
+    address, which stays this node's own.
+    """
+    import yaml
+
+    if run is None:
+        run = _run
+    manifest = json.loads((replica / MANIFEST).read_text())
+    if sha256(replica / SNAPSHOT) != manifest.get("sha256"):
+        raise SystemExit("the snapshot does not match its manifest; not restoring")
+    db_uri = local_db_uri(conf)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        with tarfile.open(replica / SNAPSHOT) as tar:
+            tar.extractall(tmp, filter="data")
+        dump = tmp / "ots.dump"
+        dump.chmod(0o644)
+        Path(tmpdir).chmod(0o755)  # pg_restore runs as postgres
+        # A fresh database owned by ots, then the host's objects created as ots
+        # (--role), so OpenTAKServer owns what it writes. The standby's TAK
+        # server is not running, so nothing holds the old database open.
+        pg = ["/usr/sbin/runuser", "-u", "postgres", "--"]
+        run([*pg, "dropdb", "--if-exists", "ots"], True)
+        run([*pg, "createdb", "-O", "ots", "ots"], True)
+        run([*pg, "psql", "-q", "-d", "ots", "-c", POSTGIS], True)
+        # pg_restore exits 1 when it skips something it may not do as ots,
+        # such as the extension's comment; the check below is what counts.
+        run(
+            [*pg, "pg_restore", "--no-owner", "--role=ots", "-d", "ots", str(dump)],
+            False,
+        )
+        run([*pg, "psql", "-q", "-d", "ots", "-c", RESTORE_CHECK], True)
+        for name in OTS_PATHS:
+            src, dst = tmp / "ots" / name, ots_home / name
+            if not src.exists():
+                continue
+            if dst.is_dir():
+                shutil.rmtree(dst)
+            elif dst.exists():
+                dst.unlink()
+            shutil.move(str(src), str(dst))
+        cfg_path = ots_home / "config.yml"
+        if cfg_path.exists():
+            cfg = yaml.safe_load(cfg_path.read_text("utf-8")) or {}
+            cfg["SQLALCHEMY_DATABASE_URI"] = db_uri
+            cfg_path.write_text(yaml.safe_dump(cfg), "utf-8")
+        run(["/usr/bin/chown", "-R", "ots:ots", str(ots_home)], True)
+        for name in CONF_FILES:
+            src = tmp / "conf" / name
+            if src.exists():
+                shutil.copyfile(src, conf / name)
+        for name in STATE_FILES:
+            src = tmp / "state" / name
+            if src.exists():
+                (state / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, state / name)
+    for name in ("secrets.env", "ots-admin.env"):
+        if (conf / name).exists():
+            (conf / name).chmod(0o600)
+    return manifest
+
+
+def _run(cmd: list[str], check: bool = True) -> None:
+    subprocess.run(cmd, check=check, timeout=900)  # noqa: S603 (fixed argv)
+
+
+def host_node(own: dict[str, Any], deployment: dict[str, Any]) -> dict[str, Any]:
+    """Return this node's file as the host: the host's index and address.
+
+    Phones reach the host by name, and every node resolves the name to the
+    host's address (lan.authority_address), so taking that address is what
+    lets them reconnect with nothing changed. The node keeps its own name and
+    interfaces.
+    """
+    node = dict(own)
+    node.update(role="authority", index=1)
+    node["address"] = deployment["lan"]["authority_address"]
+    node.pop("authority", None)
+    return node
+
+
+def promote(
+    replica: Path = REPLICA,
+    conf: Path = CONF,
+    state: Path = STATE,
+    configure: Callable[[], None] | None = None,
+    restore_fn: Callable[[], dict[str, Any]] | None = None,
+) -> int:
+    """Make this standby the host; return the new epoch.
+
+    Restores the newest snapshot, writes this node's file as the host, records
+    an epoch one above the snapshot's, then runs install.sh --configure, which
+    re-renders the node as the host and restarts it.
+    """
+    import yaml
+
+    manifest = (restore_fn or restore)()
+    deployment = yaml.safe_load((conf / "deployment.yml").read_text())
+    own = yaml.safe_load((conf / "node.yml").read_text())
+    (conf / "node.yml").write_text(
+        yaml.safe_dump(host_node(own, deployment), sort_keys=False)
+    )
+    new = max(int(manifest.get("epoch", 0)), epoch(state)) + 1
+    write_epoch(new, state)
+    if configure is None:
+
+        def configure() -> None:
+            _run(["/opt/fml-ftx/repo/os/ftx-2027-iec/install.sh", "--configure"])
+
+    configure()
+    return new
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Command line: export, pull or promote."""
+    import yaml
+
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("action", choices=["export", "pull", "promote"])
+    p.add_argument(
+        "--lab",
+        action="store_true",
+        help="promote: configure with install.sh --lab (no network change, no restart)",
+    )
+    a = p.parse_args(argv)
+    if a.action == "export":
+        m = export()
+        print(json.dumps({"ev": "replica exported", **m}))
+    elif a.action == "pull":
+        node = yaml.safe_load((CONF / "node.yml").read_text())
+        if node.get("role") == "authority":
+            return 0  # this node is the host
+        domain = yaml.safe_load((CONF / "deployment.yml").read_text())["domain"]
+        token = read_env(CONF / "secrets.env").get("REPLICA_TOKEN", "")
+        if not token:
+            raise SystemExit("no REPLICA_TOKEN in secrets.env: rejoin from the host")
+        got = pull(f"https://ots.{domain}/setup/replica/", token)
+        print(json.dumps({"ev": "replica pull", "result": got}))
+    else:
+        cmd = ["/opt/fml-ftx/repo/os/ftx-2027-iec/install.sh", "--configure"]
+        new = promote(configure=lambda: _run([*cmd, "--lab"] if a.lab else cmd))
+        print(json.dumps({"ev": "promoted", "epoch": new}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

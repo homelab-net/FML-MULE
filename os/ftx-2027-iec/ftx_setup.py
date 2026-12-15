@@ -1069,6 +1069,8 @@ UPLINK_PORT = "eth0"
 #: On the host: the shared secrets a joining client receives, readable by the
 #: wizard (install.sh writes it; secrets.env itself stays root-only).
 JOIN_SECRETS = "join-secrets.env"
+#: The header a standby presents to fetch the host's copy (ftx_replica.py).
+REPLICA_HEADER = "X-FTX-Replica"
 
 
 def join_network(prefix: str = DEFAULT_PREFIX) -> ipaddress.IPv4Network:
@@ -1595,9 +1597,11 @@ class Wizard:
         host: Callable[..., Any] = host_call,
         radios: Callable[[], list[str]] = radio_devices,
         heard: Callable[[], list[dict[str, Any]]] = heard_radios,
+        replica_dir: Path = Path("/var/lib/fml-ftx/replica"),
     ) -> None:
         """Hold everything a request needs."""
         self.conf, self.host, self.radios, self.heard = conf, host, radios, heard
+        self.replica_dir = replica_dir
         self.registry = NodeRegistry(staging.parent / "nodes.json")
         self.joining: dict[str, Any] | None = None
         self.gate, self.mb, self.staging, self.maps_dir = gate, mb, staging, maps_dir
@@ -1726,6 +1730,18 @@ class Wizard:
                 env[k.strip()] = v.strip()
         bundle = self.registry.bundle(token, deployment, env)
         return (200, bundle) if bundle else (202, None)
+
+    def replica_file(self, name: str, token: str) -> Path | None:
+        """Return a file of the host's standby copy for the standby node (B-26)."""
+        if self.conf is None:
+            return None
+        expected = ""
+        for line in (self.conf / JOIN_SECRETS).read_text().splitlines():
+            k, _, v = line.partition("=")
+            if k.strip() == "REPLICA_TOKEN":
+                expected = v.strip()
+        replica = _load("ftx_replica", HERE / "ftx_replica.py")
+        return replica.serve(name, token, expected, self.replica_dir)
 
     def _nodes_html(self, csrf: str) -> str:
         waiting = self.registry.pending()
@@ -2218,6 +2234,12 @@ def make_handler(wiz: Wizard) -> type:
             if node:
                 status, body = wiz.node_status(node.group(1))
                 return self._json(status, body)
+            if self.path.startswith(SETUP_PREFIX + "replica/"):
+                name = self.path[len(SETUP_PREFIX + "replica/") :]
+                path = wiz.replica_file(name, self.headers.get(REPLICA_HEADER, ""))
+                if path is None:
+                    return self._send(b"", 403, ctype="text/plain")
+                return self._send(path.read_bytes(), ctype="application/octet-stream")
             csrf = wiz.gate.csrf(self._sid())
             if csrf is None:
                 return self._login_page()

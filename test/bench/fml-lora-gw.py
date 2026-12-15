@@ -233,6 +233,19 @@ MULTICAST_TTL = 1
 #: contact's SA endpoint is in its commo library, not read here (owner test
 #: O-17 checks it on a phone).
 DIRECT_PORT = 4242
+#: The TAK host's heartbeat between nodes (FTX backlog B-26). Only this
+#: program's own gateways read it: no EUD or stock gateway has a field for "this
+#: node is the TAK host, takeover number N" (FML-ADR-049 records authority over
+#: the field IP network, which is the link the heartbeat must tell apart from
+#: a dead host), so it rides Meshtastic's PRIVATE_APP port, which stock nodes
+#: relay and ignore. About 40 bytes, about 0.5 s on air at US LongFast, once a
+#: minute from the host only: under 1 % of the channel.
+HEARTBEAT_PORT = 256  # meshtastic.protobuf.portnums_pb2.PRIVATE_APP
+HEARTBEAT_MAGIC = b"FTXHB1 "
+HEARTBEAT_S = 60.0
+#: A host handing over sends three heartbeats this far apart, then stops.
+HANDOVER_REPEAT_S = 10.0
+HEARTBEAT_MAX = 120
 #: The endpoint a TAK server contact carries ("streaming", via the server).
 SERVER_ENDPOINT = "*:-1:stcp"
 #: Bounds on what a phone may send the direct port in one connection.
@@ -436,6 +449,39 @@ def build_pli(
     if remarks:
         ET.SubElement(det, "remarks").text = remarks
     return ET.tostring(ev)
+
+
+def heartbeat_payload(epoch: int, state: str) -> bytes:
+    """Return the host heartbeat: the takeover number and up or handover."""
+    return (
+        HEARTBEAT_MAGIC
+        + json.dumps({"e": int(epoch), "s": state}, separators=(",", ":")).encode()
+    )
+
+
+def read_heartbeat(packet: dict[str, Any], channel: int) -> dict[str, Any] | None:
+    """Return a host heartbeat heard on the channel, or None.
+
+    Only the deployment's channel counts: its key is what makes the heartbeat
+    the deployment's own. Malformed or oversized payloads are ignored.
+    """
+    d = packet.get("decoded") or {}
+    if packet.get("channel", 0) != channel or d.get("portnum") not in (
+        "PRIVATE_APP",
+        HEARTBEAT_PORT,
+    ):
+        return None
+    raw = d.get("payload") or b""
+    if len(raw) > HEARTBEAT_MAX or not raw.startswith(HEARTBEAT_MAGIC):
+        return None
+    try:
+        body = json.loads(raw[len(HEARTBEAT_MAGIC) :])
+        epoch, state = int(body["e"]), str(body["s"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    if state not in ("up", "handover") or not 0 <= epoch < 1 << 31:
+        return None
+    return {"from": packet.get("fromId") or "", "epoch": epoch, "state": state}
 
 
 def parse_endpoint(endpoint: str) -> tuple[str, int] | None:
@@ -1345,6 +1391,10 @@ class Gateway:
             if f is not None:
                 loop.call_soon_threadsafe(inbox.put_nowait, f)
                 return
+            hb = read_heartbeat(packet, self.ch)
+            if hb is not None and hb["from"] != self.me:
+                self.heard_heartbeat(hb)
+                return
             port = (packet.get("decoded") or {}).get("portnum")
             if port in ("ATAK_PLUGIN", "TEXT_MESSAGE_APP"):
                 # Metadata only, never content: shows where an EUD's traffic
@@ -1804,6 +1854,54 @@ class Gateway:
             except OSError as e:
                 log("heard list not written", err=str(e)[:120])
 
+    def heard_heartbeat(self, hb: dict[str, Any]) -> None:
+        """Record the newest host heartbeat for ftx_failover.py to read."""
+        path = getattr(self.a, "heartbeat_file", None)
+        if not path:
+            return
+        out = Path(path)
+        tmp = out.with_suffix(".new")
+        try:
+            tmp.write_text(json.dumps({**hb, "heard_at": time.time()}) + "\n")
+            os.replace(tmp, out)
+        except OSError as e:
+            log("heartbeat not recorded", err=str(e)[:120])
+        log("heartbeat heard", frm=hb["from"], epoch=hb["epoch"], state=hb["state"])
+
+    def own_epoch(self) -> int:
+        """Return this deployment's takeover number as this node knows it."""
+        try:
+            return int(Path(self.a.epoch_file).read_text().strip())
+        except (OSError, ValueError, TypeError, AttributeError):
+            return 0
+
+    def send_heartbeat(self, state: str) -> None:
+        """Put one host heartbeat on the channel."""
+        self.iface.sendData(
+            heartbeat_payload(self.own_epoch(), state),
+            destinationId="^all",
+            portNum=HEARTBEAT_PORT,
+            channelIndex=self.ch,
+            wantAck=False,
+        )
+
+    async def heartbeat(self) -> None:
+        """As the TAK host: say so on LoRa once a minute (backlog B-26).
+
+        While the handover file exists (ftx_failover.py handover), send three
+        handover heartbeats and stop, so the standby takes over at once.
+        """
+        handover = Path(getattr(self.a, "handover_file", None) or "/nonexistent")
+        while True:
+            if handover.exists():
+                for _ in range(3):
+                    self.send_heartbeat("handover")
+                    await asyncio.sleep(HANDOVER_REPEAT_S)
+                log("handover sent")
+                return
+            self.send_heartbeat("up")
+            await asyncio.sleep(HEARTBEAT_S)
+
     async def run(self) -> None:
         """Run until killed, reconnecting across authority swaps."""
         loop, inbox = asyncio.get_running_loop(), asyncio.Queue()
@@ -1817,6 +1915,8 @@ class Gateway:
         ]
         if getattr(self.a, "standby_while_reachable", None):
             tasks.append(self.probe())
+        if getattr(self.a, "heartbeat_send", False):
+            tasks.append(self.heartbeat())
         self.background = [asyncio.create_task(c) for c in tasks]
         if self.multicast:
             await self.multicast_session()
@@ -1887,6 +1987,14 @@ def main() -> None:
         help="file of radio node ids (!xxxxxxxx) whose traffic is dropped",
     )
     p.add_argument("--heard", help="where to write the TAK users heard on LoRa")
+    p.add_argument(
+        "--heartbeat-send",
+        action="store_true",
+        help="as the TAK host, send a heartbeat on LoRa once a minute (B-26)",
+    )
+    p.add_argument("--heartbeat-file", help="where to record host heartbeats heard")
+    p.add_argument("--epoch-file", help="the deployment's takeover number")
+    p.add_argument("--handover-file", help="if it exists, send handover heartbeats")
     a = p.parse_args()
     a.room = a.room or [ALL_CHAT]
     if a.tak == "server" and not (a.cert and a.key and a.ca):

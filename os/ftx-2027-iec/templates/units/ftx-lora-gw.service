@@ -43,6 +43,14 @@ ExecStartPre=+/opt/fml-ftx/gw-venv/bin/python os/ftx-2027-iec/ftx_radio.py ensur
 ExecStart=/opt/fml-ftx/gw-venv/bin/python test/bench/fml-lora-gw.py ${gw_args} --callsign GW-${node_name} --uid fml-ftx-gw-${node_name}
 Restart=always
 RestartSec=10s
+# The radio link and the TAK host's heartbeats (ftx_failover.py, B-26) live in
+# /run/fml-ftx-gw. systemd.exec(5): the created directories "will be owned by
+# the user and group specified in User= and Group=", and with
+# RuntimeDirectoryPreserve= "set to no (the default), the directories
+# specified in RuntimeDirectory= are always removed" when the service stops,
+# which would lose the last heartbeat heard on every gateway restart.
+RuntimeDirectory=fml-ftx-gw
+RuntimeDirectoryPreserve=yes
 
 [Install]
 WantedBy=multi-user.target

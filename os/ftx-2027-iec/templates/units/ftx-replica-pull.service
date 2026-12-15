@@ -1,0 +1,11 @@
+# FTX 2027 experimental node ${node_name}: fetch the TAK host's standby copy
+# over HaLow (ftx_replica.py pull; backlog B-26), checked against the host's
+# CA and its own SHA-256, so this node can take over as the host.
+[Unit]
+Description=Fetch the TAK host's standby copy (FTX experimental)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_replica.py pull

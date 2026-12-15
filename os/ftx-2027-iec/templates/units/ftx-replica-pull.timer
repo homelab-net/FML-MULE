@@ -1,0 +1,11 @@
+# FTX 2027 experimental node ${node_name}: fetch the host's copy every 5 minutes.
+[Unit]
+Description=Fetch the TAK host's standby copy every 5 minutes (FTX experimental)
+
+[Timer]
+OnBootSec=4min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

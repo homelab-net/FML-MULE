@@ -127,7 +127,23 @@ def test_only_the_tak_host_runs_the_tak_health_check(tmp_path: Path) -> None:
         assert timer.exists() == wanted
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
     assert 'install -m 0755 "$HERE/ftx_heal.py"' in install
-    assert 'ftx-setup ftx-heal.timer"' in install
+    host_units = "ftx-heal.timer ftx-replica-export.timer ftx-failover.timer"
+    assert f'ftx-setup {host_units}"' in install
+
+
+def test_only_the_standby_fetches_the_hosts_copy(tmp_path: Path) -> None:
+    """The host writes its copy; the first client (index 2) fetches it (B-26)."""
+    third = dict(node("mule-b"), index=3, address="10.77.0.3", name="mule-c")
+    for name, n, export, pull in (
+        ("a", node("mule-a"), True, False),
+        ("b", node("mule-b"), False, True),
+        ("c", third, False, False),
+    ):
+        out = tmp_path / name
+        r.render(dep(), n, r.read_secrets(secrets_file(tmp_path)), out)
+        units = out / "etc/systemd/system"
+        assert (units / "ftx-replica-export.timer").exists() == export, name
+        assert (units / "ftx-replica-pull.timer").exists() == pull, name
 
 
 def test_the_installed_copy_holds_what_the_setup_page_configure_reads() -> None:

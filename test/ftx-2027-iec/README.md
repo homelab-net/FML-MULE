@@ -16,6 +16,10 @@ The end to end check of an FTX node on an ordinary Linux machine, after
 - `dm-twin.py` sends direct messages both ways between a phone on node B and a
   person behind node A while HaLow is down, through node B's gateway and two
   simulated radios, and checks the other phones on node B do not get them.
+- `failover-twin.py` sends the TAK host's heartbeat between two simulated
+  radios and lets the takeover check decide: no takeover while the host is
+  heard on LoRa, a takeover after 3 minutes silent, the old host stepping down
+  (backlog B-26).
 
 Every result is `SIMULATED`. No radio, no phone, no Raspberry Pi. The recorded
 run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.

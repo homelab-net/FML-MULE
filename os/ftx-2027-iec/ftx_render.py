@@ -65,6 +65,17 @@ MAP_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 #: there) points it at the plugged-in radio before each start (backlog B-22).
 RADIO_LINK = "/run/fml-ftx-gw/radio"
 
+#: The access node that keeps a copy of the TAK host and takes over when it is
+#: gone (backlog B-26): the first node to join, the only one in a two-node
+#: deployment.
+STANDBY_INDEX = 2
+#: The TAK host's heartbeat files (ftx_failover.py, B-26): the takeover number
+#: the host sends, the flag that makes it hand over, and the newest heartbeat a
+#: gateway heard from another node.
+EPOCH_FILE = "/var/lib/fml-ftx/epoch"
+HANDOVER_FILE = "/run/fml-ftx-gw/handover"
+HEARTBEAT_FILE = "/run/fml-ftx-gw/heartbeat.json"
+
 #: hostapd ssid limit (IEEE 802.11: SSID is 0-32 octets).
 SSID_MAX_BYTES = 32
 
@@ -365,6 +376,16 @@ def plan(
             # Restarts a TAK process that runs but stopped answering (B-22).
             "etc/systemd/system/ftx-heal.service": "units/ftx-heal.service",
             "etc/systemd/system/ftx-heal.timer": "units/ftx-heal.timer",
+            # Steps down if a newer host took over (B-26).
+            "etc/systemd/system/ftx-failover.service": "units/ftx-failover.service",
+            "etc/systemd/system/ftx-failover.timer": "units/ftx-failover.timer",
+            # The standby's copy of this host (B-26).
+            "etc/systemd/system/ftx-replica-export.service": (
+                "units/ftx-replica-export.service"
+            ),
+            "etc/systemd/system/ftx-replica-export.timer": (
+                "units/ftx-replica-export.timer"
+            ),
         }
     else:
         # Access nodes copy the host's maps (ftx_setup.py sync).
@@ -372,6 +393,21 @@ def plan(
             "etc/systemd/system/ftx-map-sync.service": "units/ftx-map-sync.service",
             "etc/systemd/system/ftx-map-sync.timer": "units/ftx-map-sync.timer",
         }
+        if n.index == STANDBY_INDEX:
+            # The node that takes over as host keeps a copy of it (B-26).
+            files |= {
+                "etc/systemd/system/ftx-replica-pull.service": (
+                    "units/ftx-replica-pull.service"
+                ),
+                "etc/systemd/system/ftx-replica-pull.timer": (
+                    "units/ftx-replica-pull.timer"
+                ),
+                # Takes over when the host is gone (B-26).
+                "etc/systemd/system/ftx-failover.service": (
+                    "units/ftx-failover.service"
+                ),
+                "etc/systemd/system/ftx-failover.timer": "units/ftx-failover.timer",
+            }
     if n.lora_device:
         files["etc/systemd/system/ftx-lora-gw.service"] = "units/ftx-lora-gw.service"
     return files
@@ -433,7 +469,11 @@ def values_for(
                 f"--host ots.{domain} {common} --cert /etc/fml-ftx/gw/gw.pem "
                 "--key /etc/fml-ftx/gw/gw.key --ca /etc/fml-ftx/gw/ca.pem "
                 "--no-hostname-check --refused-radios /etc/fml-ftx/refused-radios.txt "
-                "--heard /var/lib/fml-ftx/gw/heard.json"
+                "--heard /var/lib/fml-ftx/gw/heard.json "
+                # Says on LoRa that this node is the TAK host, so the standby
+                # can tell it from a broken HaLow link (B-26).
+                f"--heartbeat-send --epoch-file {EPOCH_FILE} "
+                f"--handover-file {HANDOVER_FILE} --heartbeat-file {HEARTBEAT_FILE}"
             )
         else:
             # The LoRa fallback between nodes (INITIAL-CAPABILITY.md section 5):
@@ -441,7 +481,8 @@ def values_for(
             # network, relayed only while the authority cannot be reached.
             gw_args = (
                 f"--tak multicast --multicast-if {n.address} "
-                f"--standby-while-reachable ots.{domain}:{TAK_TLS_PORT} {common}"
+                f"--standby-while-reachable ots.{domain}:{TAK_TLS_PORT} {common} "
+                f"--heartbeat-file {HEARTBEAT_FILE}"
             )
     return {
         "node_name": n.name,
