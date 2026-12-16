@@ -113,9 +113,15 @@ def chat_text(payload: object) -> str:
     return value
 
 
-def group_chat_xml(uid: str, callsign: str, message: str, now: datetime) -> str:
-    """Encode a server-authored exercise-wide GeoChat without a location."""
-    room = "All Chat Rooms"
+def group_chat_xml(
+    uid: str,
+    callsign: str,
+    message: str,
+    now: datetime,
+    recipient: tuple[str, str] | None = None,
+) -> str:
+    """Encode a server-authored broadcast or direct GeoChat without location."""
+    room, room_label = recipient or ("All Chat Rooms", "All Chat Rooms")
     message_id = str(uuid4())
     timestamp = now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
     stale = (
@@ -143,7 +149,7 @@ def group_chat_xml(uid: str, callsign: str, message: str, now: datetime) -> str:
         parent="RootContactGroup",
         groupOwner="false",
         messageId=message_id,
-        chatroom=room,
+        chatroom=room_label,
         id=room,
         senderCallsign=callsign,
     )
@@ -153,6 +159,8 @@ def group_chat_xml(uid: str, callsign: str, message: str, now: datetime) -> str:
         detail, "remarks", source=f"BAO.F.ATAK.{uid}", to=room, time=timestamp
     )
     remarks.text = message
+    if recipient is not None:
+        SubElement(detail, "dest", uid=room)
     return tostring(event, encoding="unicode")
 
 
@@ -165,8 +173,30 @@ def group_keys(names: list[str]) -> set[str]:
     }
 
 
-def received_group_message(body: bytes) -> dict[str, str] | None:
-    """Project only native broadcast chat, rejecting private or malformed CoT."""
+def valid_route_key(value: str) -> bool:
+    """Reject ambiguous AMQP route keys and reserved room names."""
+    return bool(
+        value
+        and len(value.encode("utf-8")) <= 255
+        and value not in {"All Chat Rooms", "__ANON__"}
+        and all(ord(char) >= 32 and char not in "*#" for char in value)
+    )
+
+
+def chat_recipient(payload: object) -> tuple[str, str]:
+    """Accept only a selected device UID and text, not arbitrary routing data."""
+    if not isinstance(payload, dict) or set(payload) != {"recipient_uid", "text"}:
+        raise ValueError("invalid direct message fields")
+    uid = payload["recipient_uid"]
+    if not isinstance(uid, str) or not valid_route_key(uid) or len(uid) > 128:
+        raise ValueError("invalid recipient")
+    return uid, chat_text({"text": payload["text"]})
+
+
+def received_group_message(
+    body: bytes, recipient: tuple[str, str] | None = None
+) -> dict[str, str] | None:
+    """Project broadcast or explicitly addressed native chat, never raw CoT."""
     if len(body) > 32768:
         return None
     try:
@@ -185,7 +215,6 @@ def received_group_message(body: bytes) -> dict[str, str] | None:
             event.tag != "event"
             or event.get("type") != "b-t-f"
             or any("}" in node.tag or ":" in node.tag for node in event.iter())
-            or event.find(".//dest") is not None
         ):
             return None
         chat = event.find("./detail/__chat")
@@ -193,16 +222,35 @@ def received_group_message(body: bytes) -> dict[str, str] | None:
         remarks = event.find("./detail/remarks")
         if chat is None or group is None or remarks is None:
             return None
-        if (
-            chat.get("id") != "All Chat Rooms"
-            or chat.get("chatroom") != "All Chat Rooms"
-            or group.get("uid0") != sender
-            or group.get("uid1") != "All Chat Rooms"
-            or remarks.get("to") not in (None, "All Chat Rooms")
-            or not sender
-            or len(sender) > 255
-        ):
+        if group.get("uid0") != sender or not sender or len(sender) > 255:
             return None
+        destinations = event.findall(".//dest")
+        if recipient is None:
+            if (
+                destinations
+                or chat.get("id") != "All Chat Rooms"
+                or chat.get("chatroom") != "All Chat Rooms"
+                or group.get("uid1") != "All Chat Rooms"
+                or remarks.get("to") not in (None, "All Chat Rooms")
+            ):
+                return None
+        else:
+            recipient_uid, recipient_label = recipient
+            if len(destinations) != 1:
+                return None
+            dest = destinations[0]
+            if (
+                not dest.attrib
+                or not set(dest.attrib) <= {"uid", "callsign"}
+                or ("uid" in dest.attrib and dest.get("uid") != recipient_uid)
+                or (
+                    "callsign" in dest.attrib and dest.get("callsign") != recipient_label
+                )
+                or chat.get("id") not in {recipient_uid, recipient_label}
+                or group.get("uid1") not in {recipient_uid, recipient_label}
+                or remarks.get("to") not in (None, recipient_uid, recipient_label)
+            ):
+                return None
         uid = event.get("uid", "")
         if not uid or len(uid) > 255 or len(remarks):
             return None
