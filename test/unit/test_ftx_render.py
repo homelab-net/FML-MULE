@@ -609,9 +609,7 @@ def test_authority_ingress_requires_bootstrap(tmp_path: Path) -> None:
     assert not (tmp_path / "b" / dropin).exists()
 
 
-def test_bootstrap_refuses_configured_default(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_bootstrap_refuses_configured_default(monkeypatch: pytest.MonkeyPatch) -> None:
     boot = _load("ots_bootstrap", ROOT / "os" / "ftx-2027-iec" / "ots_bootstrap.py")
     monkeypatch.setattr(boot, "read_secret", lambda p, k: boot.DEFAULT_PASSWORD)
     assert boot.main(["--secrets", "unused"]) == 1
