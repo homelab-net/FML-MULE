@@ -37,3 +37,31 @@ The end to end check of an FTX node on an ordinary Linux machine, after
 
 Every result is `SIMULATED`. No radio, no phone, no Raspberry Pi. The recorded
 run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.
+
+## WAN-denied lab smoke (Epic 1.3)
+
+Use a disposable Linux VM, not a field node or a shared development host.
+Install the lab software and stage at least one map before the test. Stop
+any existing lab services (including PostgreSQL, RabbitMQ and nginx) in the
+VM before entering the isolated lab; the new PID namespace does not see
+processes in the parent namespace. The test uses the VM's installed files,
+database and configuration, so take a snapshot first.
+
+From the repository root on the disposable VM:
+
+```sh
+sudo unshare --net --pid --fork --mount-proc --kill-child \
+  /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/offline_smoke.py \
+  --secrets /etc/fml-ftx/ots-admin.env --out /tmp/ftx-offline.json
+```
+
+The runner checks that it is PID 1 and has only loopback before starting
+the lab. The bridge created by the lab is allowed, but no uplink or default
+route (IPv4 or IPv6) is allowed. The existing smoke scenario runs inside
+that same namespace with the server processes. The result records the
+isolation checks and returns the smoke exit code. Failure to create a
+namespace or satisfy its prerequisites is not a passing offline run.
+
+This demonstrates the single-node lab's WAN independence when executed.
+It does not qualify physical Wi-Fi, a second node, browser assets, handset
+GPS, real radios or physical reboot. Those remain separate scenarios.
