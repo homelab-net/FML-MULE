@@ -574,6 +574,10 @@ def test_browser_check_uses_existing_tls_listener(tmp_path: Path) -> None:
     assert "opentakserver.pem;" in browser_tls
     assert nginx.count("opentakserver.pem;") == 2
     assert "location = /join/portal { return 302 http://enroll.ftx.lan/; }" in nginx
+    assert "location = /ftx-map-manifest.json {" in nginx
+    assert "alias /var/lib/fml-ftx/maps/manifest.json;" in nginx
+    assert "proxy_pass http://127.0.0.1:3000/$1;" in nginx
+    assert "location /ftx-tiles/ { return 404; }" in nginx
     assert "location = /browser-check.html {" in nginx
     assert "root /var/lib/fml-ftx/www;" in nginx
     assert "window.isSecureContext" in page
@@ -595,7 +599,7 @@ def test_portal_lists_all_participant_paths(tmp_path: Path) -> None:
     assert "private channel key is not published here" in portal
     assert 'href="https://ots.ftx.lan/login"' in portal
     assert 'href="https://ots.ftx.lan/map"' in portal
-    assert "Local browser basemaps, browser position sharing" in portal
+    assert "local-map UI build" in portal
     assert "does not provide an" in portal
     assert "/join/?client=radio" not in portal
 
