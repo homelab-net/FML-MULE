@@ -177,7 +177,8 @@ function ParticipantTools() {
         const statusControl = new L.Control({position: 'topleft'});
         let status: HTMLDivElement;
         const update = () => {
-            status.textContent = socket.connected ? 'TAK socket connected' : 'TAK socket disconnected';
+            const socketText = socket.connected ? 'TAK socket connected' : 'TAK socket disconnected';
+            status.textContent = socketText + ' · ' + (map.getContainer().dataset.ftxMapState || 'Map: awaiting snapshot');
             status.dataset.connected = String(socket.connected);
         };
         statusControl.onAdd = () => {
@@ -189,6 +190,7 @@ function ParticipantTools() {
         statusControl.addTo(map);
         socket.on('connect', update);
         socket.on('disconnect', update);
+        map.on('ftxmapstate', update);
         const tools = new L.Control({position: 'topright'});
         let disposed = false;
         let localFix: L.Circle | undefined;
@@ -279,6 +281,7 @@ function ParticipantTools() {
             window.cancelAnimationFrame(frame);
             socket.off('connect', update);
             socket.off('disconnect', update);
+            map.off('ftxmapstate', update);
             removeFullscreenListener();
             if (ownsFullscreen && document.fullscreenElement)
                 void document.exitFullscreen().catch(() => {});
@@ -580,6 +583,284 @@ function BrowserGroupChat() {
 
 `;
 
+
+// Position age is a display heuristic, not a native CoT stale-time guarantee.
+export function positionStamp(value) {
+    if (typeof value !== "string" || !/(Z|[+-]\d\d:\d\d)$/.test(value)) return null;
+    const stamp = Date.parse(value);
+    return Number.isFinite(stamp) ? stamp : null;
+}
+
+export function positionAge(stamp, now, connected) {
+    if (stamp === null || stamp > now + 30000) return "Unknown age";
+    if (now - stamp >= 120000) return "Stale";
+    return connected ? "Recent position" : "Last known";
+}
+
+export function acceptPosition(previous, incoming) {
+    return previous === null || (incoming !== null && incoming >= previous);
+}
+
+export function patchRecovery(source) {
+    const replace = (old, next) => {
+        if (!source.includes(old)) throw new Error("Pinned OTS recovery anchor differs");
+        source = source.replace(old, () => next);
+    };
+    const section = (start, end, next) => {
+        const a = source.indexOf(start);
+        const b = source.indexOf(end, a);
+        if (a < 0 || b < 0) throw new Error("Pinned OTS recovery section differs");
+        source = source.slice(0, a) + next + source.slice(b);
+    };
+    const helpers = positionStamp.toString().replace("export ", "")
+        .replace("positionStamp(value)", "positionStamp(value: unknown): number | null")
+        + "\n" + positionAge.toString().replace("export ", "")
+        .replace("positionAge(stamp, now, connected)",
+            "positionAge(stamp: number | null, now: number, connected: boolean): string")
+        + "\n" + acceptPosition.toString().replace("export ", "")
+        .replace("acceptPosition(previous, incoming)",
+            "acceptPosition(previous: number | null, incoming: number | null): boolean");
+    replace("export default function Map() {", helpers + "\nexport default function Map() {");
+    replace("    const [haveMapState, setHaveMapState] = useState(false);", `
+    const [participantMarkers] = useState(() => new globalThis.Map<string, L.Marker>());
+    const [participantInfo] = useState(() => new globalThis.Map<string, any>());
+    const [participantTimes] = useState(() => new globalThis.Map<string, number | null>());
+    const [snapshotState] = useState(() => ({overlaysLoaded: false}));
+`);
+    for (const name of ["eudsLayer", "rbLinesLayer", "markersLayer", "fovsLayer"])
+        replace("    const " + name + " = new L.LayerGroup();",
+            "    const [" + name + "] = useState(() => new L.LayerGroup());");
+    section("    function addEud(eud:any) {", "    function MapContext() {", `
+    function renderParticipant(uid: string) {
+        const marker = participantMarkers.get(uid);
+        const eud = participantInfo.get(uid);
+        if (!marker || !eud) return;
+        const age = positionAge(participantTimes.get(uid) ?? null, Date.now(), socket.connected);
+        marker.setOpacity(age === 'Recent position' ? 1 : 0.45);
+        const tooltip = document.createElement('span');
+        tooltip.textContent = (eud.callsign || uid) + ' — ' + age;
+        marker.setTooltipContent(tooltip);
+        if (age !== 'Recent position' && Object.hasOwn(fovs, uid)) {
+            fovsLayer.removeLayer(fovs[uid]);
+            delete fovs[uid];
+        }
+    }
+
+    function addEud(eud:any) {
+        if (!eud || typeof eud.uid !== 'string' || !eud.uid) return;
+        const uid = eud.uid;
+        const previous = participantInfo.get(uid);
+        const fix = eud.last_point;
+        const valid = fix && typeof fix.latitude === 'number'
+            && typeof fix.longitude === 'number' && Number.isFinite(fix.latitude)
+            && Number.isFinite(fix.longitude) && Math.abs(fix.latitude) <= 90
+            && Math.abs(fix.longitude) <= 180;
+        const incoming = positionStamp(fix?.timestamp);
+        const useFix = valid && acceptPosition(participantTimes.get(uid) ?? null, incoming);
+        const data = {...previous, ...eud, last_point: useFix ? fix : previous?.last_point ?? null};
+        participantInfo.set(uid, data);
+        if (!data.last_point) return; // No synthetic coordinates for an identity without a fix.
+        const className = data.last_status === 'Connected' ? classes.connected : classes.disconnected;
+        let icon = L.divIcon({
+            html: renderToString(<Arrow fillColor={data.team_color} className={className} />),
+            iconSize: [40, 40], iconAnchor: [12, 24], popupAnchor: [7, -20],
+            tooltipAnchor: [-4, -20], className,
+        });
+        if (data.last_point.type === 'b-m-p-s-p-loc') {
+            icon = L.divIcon({html: renderToString(<Video />), iconSize: [40, 40],
+                iconAnchor: [12, 24], popupAnchor: [7, -20],
+                tooltipAnchor: [-4, -20], className});
+        }
+        let marker = participantMarkers.get(uid);
+        if (!marker) {
+            marker = L.marker([data.last_point.latitude, data.last_point.longitude],
+                {icon, rotationOrigin: 'center center'});
+            marker.bindTooltip(document.createElement('span'), {
+                opacity: 0.9, permanent: true, direction: 'bottom', offset: [12, 35],
+            });
+            marker.on('click', () => {
+                const current = participantInfo.get(uid);
+                if (!current) return;
+                setDrawerTitle(current.callsign || uid);
+                formatDrawer(current, null);
+                open();
+            });
+            eudsLayer.addLayer(marker);
+            participantMarkers.set(uid, marker);
+        } else {
+            marker.setIcon(icon);
+        }
+        if (useFix) {
+            participantTimes.set(uid, incoming);
+            marker.setLatLng([fix.latitude, fix.longitude]);
+            if (Number.isFinite(fix.azimuth)) marker.setRotationAngle(fix.azimuth - 90);
+            else if (Number.isFinite(fix.course)) marker.setRotationAngle(fix.course);
+            if (data.last_status === 'Connected' && fix.fov != null
+                && Number.isFinite(fix.azimuth) && Number.isFinite(fix.fov))
+                handleFov({...fix, device_uid: uid});
+        }
+        renderParticipant(uid);
+    }
+
+`);
+    section("            function onPointEvent(point: any) {", "            function onCaseEvac", `
+            let disposed = false;
+            let pending: AbortController | undefined;
+            let serial = 0;
+            const touched = new globalThis.Map<string, number>();
+            let lastSnapshot: number | null = null;
+            let denied = false;
+
+            function status(value: string) {
+                map.getContainer().dataset.ftxMapState = value;
+                map.fire('ftxmapstate');
+            }
+            function ageAll() {
+                participantMarkers.forEach((_marker, uid) => renderParticipant(uid));
+                if (!socket.connected) status('Map: disconnected; last known only');
+                else if (denied) status('Map: access denied');
+                else if (lastSnapshot === null) status('Map: awaiting snapshot');
+                else if (Date.now() - lastSnapshot >= 60000) status('Map: snapshot stale');
+            }
+
+            function onPointEvent(point: any) {
+                const uid = point?.device_uid;
+                if (typeof uid !== 'string') return;
+                const current = participantInfo.get(uid);
+                if (!current) return; // Next bounded snapshot supplies the identity.
+                touched.set(uid, ++serial);
+                addEud({...current, last_point: point});
+            }
+
+`);
+    section("            function onEud(value: any) {", "            socket.on('point', onPointEvent);", `
+            function onEud(value: any) {
+                if (!value || typeof value.uid !== 'string') return;
+                touched.set(value.uid, ++serial);
+                addEud(value);
+            }
+
+            async function refreshSnapshot() {
+                if (disposed || pending || !socket.connected || denied) return;
+                const request = new AbortController();
+                pending = request;
+                const started = serial;
+                status('Map: refreshing snapshot');
+                try {
+                    const response = await axios.get(apiRoutes.mapState, {
+                        signal: request.signal, timeout: 10000, withCredentials: true
+                    });
+                    if (disposed || request.signal.aborted || !socket.connected) return;
+                    const data = response.data;
+                    if (response.status !== 200 || !Array.isArray(data?.euds)
+                        || !Array.isArray(data.markers) || !Array.isArray(data.rb_lines)
+                        || !Array.isArray(data.casevacs))
+                        throw new Error('Invalid map snapshot');
+                    const present = new Set<string>();
+                    for (const eud of data.euds) {
+                        if (!eud || typeof eud.uid !== 'string') continue;
+                        present.add(eud.uid);
+                        if ((touched.get(eud.uid) ?? 0) <= started) addEud(eud);
+                    }
+                    for (const uid of participantInfo.keys()) {
+                        if (present.has(uid) || (touched.get(uid) ?? 0) > started) continue;
+                        const marker = participantMarkers.get(uid);
+                        if (marker) eudsLayer.removeLayer(marker);
+                        participantMarkers.delete(uid);
+                        participantInfo.delete(uid);
+                        participantTimes.delete(uid);
+                        touched.delete(uid);
+                        if (Object.hasOwn(fovs, uid)) {
+                            fovsLayer.removeLayer(fovs[uid]);
+                            delete fovs[uid];
+                        }
+                    }
+                    // Existing nonparticipant overlays retain their upstream live handlers.
+                    // Only the participant snapshot is reconciled on every refresh.
+                    if (!snapshotState.overlaysLoaded) {
+                        data.markers.forEach(onMarker);
+                        data.rb_lines.forEach(onRBLine);
+                        data.casevacs.forEach(onCaseEvac);
+                        snapshotState.overlaysLoaded = true;
+                    }
+                    lastSnapshot = Date.now();
+                    status('Map: participant snapshot current');
+                    ageAll();
+                } catch (error) {
+                    if (disposed || request.signal.aborted) return;
+                    if (axios.isAxiosError(error) && [401, 403].includes(error.response?.status ?? 0)) {
+                        denied = true;
+                        participantMarkers.clear();
+                        participantInfo.clear();
+                        participantTimes.clear();
+                        touched.clear();
+                        eudsLayer.clearLayers();
+                        rbLinesLayer.clearLayers();
+                        markersLayer.clearLayers();
+                        fovsLayer.clearLayers();
+                        for (const store of [markers, circles, rbLines, fovs]) {
+                            for (const key of Object.keys(store)) {
+                                store[key].remove();
+                                delete store[key];
+                            }
+                        }
+                        snapshotState.overlaysLoaded = false;
+                        status('Map: access denied');
+                    } else {
+                        status('Map: snapshot unavailable; last known only');
+                    }
+                } finally {
+                    if (pending === request) pending = undefined;
+                }
+            }
+
+            function connected() {
+                denied = false;
+                lastSnapshot = null;
+                void refreshSnapshot();
+                ageAll();
+            }
+            function disconnected() {
+                pending?.abort();
+                pending = undefined;
+                lastSnapshot = null;
+                ageAll();
+            }
+            function visible() {
+                if (document.visibilityState === 'visible') {
+                    ageAll();
+                    void refreshSnapshot();
+                }
+            }
+            socket.on('connect', connected);
+            socket.on('disconnect', disconnected);
+            document.addEventListener('visibilitychange', visible);
+            const refreshTimer = window.setInterval(refreshSnapshot, 30000);
+            const ageTimer = window.setInterval(ageAll, 5000);
+            if (socket.connected) connected();
+            else disconnected();
+
+`);
+    replace("                socket.off('point', onPointEvent);", `
+                disposed = true;
+                pending?.abort();
+                window.clearInterval(refreshTimer);
+                window.clearInterval(ageTimer);
+                socket.off('connect', connected);
+                socket.off('disconnect', disconnected);
+                document.removeEventListener('visibilitychange', visible);
+                for (const layer of [eudsLayer, rbLinesLayer, markersLayer, fovsLayer])
+                    map.removeLayer(layer);
+                socket.off('point', onPointEvent);
+`);
+    // Stop the live handlers after explicit authorization denial.
+    for (const [name, arg] of [["onPointEvent", "point"], ["onEud", "value"],
+        ["onCaseEvac", "value"], ["onRBLine", "value"], ["onMarker", "value"]])
+        replace("            function " + name + "(" + arg + ": any) {",
+            "            function " + name + "(" + arg + ": any) {\n                if (denied) return;");
+    return source;
+}
+
 export function patchMap(source) {
     const first = '                    <LayersControl>\n                        <LayersControl.BaseLayer name="OSM" checked>';
     const last = '                    <FullscreenControl />';
@@ -608,7 +889,7 @@ export function patchMap(source) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     if (process.argv.length !== 3) throw new Error("usage: node patch-ots-map.mjs UPSTREAM_CHECKOUT");
     const file = resolve(process.argv[2], "src/pages/Map/Map.tsx");
-    writeFileSync(file, patchMap(readFileSync(file, "utf8")));
+    writeFileSync(file, patchRecovery(patchMap(readFileSync(file, "utf8"))));
     const css = new URL("./ftx-participant.css", import.meta.url);
     writeFileSync(resolve(process.argv[2], "src/pages/Map/ftx-participant.css"),
         readFileSync(css, "utf8"));
