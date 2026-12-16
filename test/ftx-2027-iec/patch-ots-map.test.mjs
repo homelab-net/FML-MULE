@@ -55,3 +55,13 @@ test("browser check-in requires explicit consent and uses one fix", () => {
   assert.match(result, /\/api\/ftx\/browser\/position/);
   assert.match(result, /delivery not confirmed/);
 });
+
+
+test("experimental group chat submits text only and does not claim receipt", () => {
+  const result = patchMap(source);
+  assert.match(result, /<BrowserGroupChat \/>/);
+  assert.match(result, /\/api\/ftx\/browser\/group-chat/);
+  assert.match(result, /Send only; use native client to receive/);
+  assert.match(result, /Accepted; delivery not confirmed/);
+  assert.match(result, /new TextEncoder\(\).encode\(text\).length > 255/);
+});
