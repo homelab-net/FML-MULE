@@ -42,6 +42,10 @@ existing join page with client-specific instructions. Client selection is
 not an authorization input; radio onboarding retains the existing channel
 trust boundary. Renderer and synthetic HTTP regression cases are added;
 new-head CI and actual offline participant onboarding remain pending.
+Epic 2.4 protects reserved service names in participant registration and
+adds read-only native OTS role and authorization checks to the lab smoke
+scenario. New unit cases are written; live authorization, browser event
+subscriptions and device association remain unverified.
 
 | Test | Where | Result |
 | --- | --- | --- |
