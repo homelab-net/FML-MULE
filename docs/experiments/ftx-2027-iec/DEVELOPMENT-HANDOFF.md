@@ -90,6 +90,21 @@ pair selection, exercise Android and iOS trust installation/removal and
 GPS with WAN disabled. Record outcomes, not certificates or positions.
 Keep the remaining identity and enrollment work in Epic 2.3–2.6.
 
+## Epic 2.3 continuation
+
+The portal now exposes browser, ATAK, iTAK and personal Meshtastic paths.
+The existing join form takes an allowlisted guidance choice and uses the
+same OTS account API and throttle. Existing accounts skip registration;
+radio-only participants do not create a TAK account. No public radio key,
+new role, identity database or separate enrollment service is introduced.
+Browser participant functions remain pending Epic 3. The return link uses
+an exact nginx redirect to the local public portal, without credentials.
+The rapid CI gate now includes the existing renderer and setup tests.
+New synthetic HTTP and render assertions cover the client choices, reused
+account semantics and unknown selection. Full new-head CI and physical
+onboarding are pending; no completed offline enrollment campaign claimed.
+Next: exercise the actual flow and continue 2.4 authorization and identity.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
