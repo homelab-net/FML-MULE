@@ -306,6 +306,39 @@ The upstream map's broad visibility behavior is unchanged. Verify a
 disposable synthetic check-in end to end before proceeding beyond the
 lab. Continuous reporting and reconnect behavior remain unimplemented.
 
+## Epic 3.4 initial send slice and client priority
+
+Owner direction: native TAK (ATAK, iTAK, WinTAK and compatible clients)
+is the primary operational environment. The browser is a limited
+fallback, not a replacement or a competing primary application. Native
+interoperability and performance take precedence over browser feature
+parity. The local portal now presents native clients first. WinTAK
+qualification is outstanding; this is not an assertion of support.
+
+The preceding head ef98592 passed the UI build and all Topology jobs.
+Rapid lint rejected an unused S405 suppression; it was removed, with
+all gates preserved.
+
+The initial browser group-chat send slice accepts bounded plain text
+and constructs the existing All Chat Rooms GeoChat format, using the
+same account-owned EUD and OTS parser. It accepts no destination, UID
+or location from the browser. Group routing remains OTS-native; the
+room label does not imply delivery to all accounts. Messaging can create
+a browser identity without a position disclosure. The separate opt-in
+flag is disabled by default. Acceptance is a broker acknowledgement,
+not receipt or successful persistence. No browser chat database.
+
+This is send-only, not completed bidirectional chat. The pinned parser
+drops the zero-coordinate sentinel when parsing points, whereas GeoChat
+has a required point reference. Chat persistence and actual native
+receipt must be tested; do not fabricate coordinates to satisfy the
+schema. Browser reception must use an authorized native data path;
+do not expose an unfiltered message history. Server-side chat throttling,
+revocation races, group visibility, persistence and live receipt remain
+open. Do not enable field publication. New validation and source tests
+are committed; full current CI and real service execution are pending.
+Direct messages remain outside this initial slice.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
