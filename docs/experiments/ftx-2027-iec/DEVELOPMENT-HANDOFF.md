@@ -101,8 +101,14 @@ Browser participant functions remain pending Epic 3. The return link uses
 an exact nginx redirect to the local public portal, without credentials.
 The rapid CI gate now includes the existing renderer and setup tests.
 New synthetic HTTP and render assertions cover the client choices, reused
-account semantics and unknown selection. Full new-head CI and physical
+account semantics and unknown selection. Five local focused cases passed
+against a copied join_page excerpt with a stub page renderer (three client
+choices, unknown/error escaping and account label escaping); this was not
+execution of the committed HTTP test module. Full new-head CI and physical
 onboarding are pending; no completed offline enrollment campaign claimed.
+The Lint workflow still defines nine jobs and Topology three. Superseded
+runs may be cancelled before their dependent jobs are registered; no gate
+has been removed.
 Next: exercise the actual flow and continue 2.4 authorization and identity.
 
 ## Implementation state
