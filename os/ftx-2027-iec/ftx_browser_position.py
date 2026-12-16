@@ -345,7 +345,7 @@ def register_position_route(blueprint: object) -> None:
                     try:
                         connection.close()
                     except (pika.exceptions.AMQPError, OSError):
-                        pass
+                        current_app.logger.debug("Browser chat queue cleanup failed")
 
         return Response(
             stream_with_context(messages()),
