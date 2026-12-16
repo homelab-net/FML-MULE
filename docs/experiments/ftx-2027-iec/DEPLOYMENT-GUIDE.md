@@ -499,9 +499,9 @@ OTS map remains accessible. Select Fullscreen in the participant view
 to request complete browser screen fill where supported; select Exit
 fullscreen to return. Unsupported devices retain viewport fill.
 No OS kiosk lockdown or guaranteed iPhone fullscreen is provided.
-Its recenter control does not publish a
-TAK position, although viewing the area may request local map tiles. Reception and live interoperability are
-not qualified. Native apps must be installed before the exercise.
+Its recenter control does not publish a TAK position, although viewing
+the area may request local map tiles. Reception and live interoperability
+are not qualified. Native apps must be installed before the exercise.
 Personal radios retain administrator-mediated channel onboarding as in the
 radio section above; no public channel key or separate OTS account is
 needed for radio-only participation. The portal and map downloads remain
