@@ -686,7 +686,7 @@ export function patchRecovery(source) {
     const [participantMarkers] = useState(() => new globalThis.Map<string, L.Marker>());
     const [participantInfo] = useState(() => new globalThis.Map<string, any>());
     const [participantTimes] = useState(() => new globalThis.Map<string, number | null>());
-    const [snapshotState] = useState(() => ({overlaysLoaded: false}));
+    const [snapshotState] = useState(() => ({overlaysLoaded: false, denied: false}));
 `);
     for (const name of ["eudsLayer", "rbLinesLayer", "markersLayer", "fovsLayer"])
         replace("    const " + name + " = new L.LayerGroup();",
@@ -696,7 +696,8 @@ export function patchRecovery(source) {
         const marker = participantMarkers.get(uid);
         const eud = participantInfo.get(uid);
         if (!marker || !eud) return;
-        const age = positionAge(participantTimes.get(uid) ?? null, Date.now(), socket.connected);
+        const age = positionAge(participantTimes.get(uid) ?? null, Date.now(),
+            socket.connected && eud.last_status !== 'Disconnected');
         marker.setOpacity(age === 'Recent position' ? 1 : 0.45);
         const tooltip = document.createElement('span');
         tooltip.textContent = (eud.callsign || uid) + ' — ' + age;
@@ -716,7 +717,8 @@ export function patchRecovery(source) {
             && typeof fix.longitude === 'number' && Number.isFinite(fix.latitude)
             && Number.isFinite(fix.longitude) && Math.abs(fix.latitude) <= 90
             && Math.abs(fix.longitude) <= 180;
-        const incoming = positionStamp(fix?.timestamp);
+        const stamp = positionStamp(fix?.timestamp);
+        const incoming = stamp !== null && stamp <= Date.now() + 30000 ? stamp : null;
         const useFix = valid && acceptPosition(participantTimes.get(uid) ?? null, incoming);
         const data = {...previous, ...eud, last_point: useFix ? fix : previous?.last_point ?? null};
         participantInfo.set(uid, data);
@@ -770,7 +772,8 @@ export function patchRecovery(source) {
             let serial = 0;
             const touched = new globalThis.Map<string, number>();
             let lastSnapshot: number | null = null;
-            let denied = false;
+            let denied = snapshotState.denied;
+            let snapshotFailed = false;
 
             function status(value: string) {
                 map.getContainer().dataset.ftxMapState = value;
@@ -780,6 +783,8 @@ export function patchRecovery(source) {
                 participantMarkers.forEach((_marker, uid) => renderParticipant(uid));
                 if (!socket.connected) status('Map: disconnected; last known only');
                 else if (denied) status('Map: access denied');
+                else if (pending) status('Map: refreshing snapshot');
+                else if (snapshotFailed) status('Map: snapshot unavailable; last known only');
                 else if (lastSnapshot === null) status('Map: awaiting snapshot');
                 else if (Date.now() - lastSnapshot >= 60000) status('Map: snapshot stale');
             }
@@ -845,12 +850,14 @@ export function patchRecovery(source) {
                         snapshotState.overlaysLoaded = true;
                     }
                     lastSnapshot = Date.now();
+                    snapshotFailed = false;
                     status('Map: participant snapshot current');
-                    ageAll();
+                    participantMarkers.forEach((_marker, uid) => renderParticipant(uid));
                 } catch (error) {
                     if (disposed || request.signal.aborted) return;
                     if (axios.isAxiosError(error) && [401, 403].includes(error.response?.status ?? 0)) {
                         denied = true;
+                        snapshotState.denied = true;
                         participantMarkers.clear();
                         participantInfo.clear();
                         participantTimes.clear();
@@ -867,7 +874,11 @@ export function patchRecovery(source) {
                         }
                         snapshotState.overlaysLoaded = false;
                         status('Map: access denied');
+                        close();
+                        setDetailRows([]);
+                        setPositionRows([]);
                     } else {
+                        snapshotFailed = true;
                         status('Map: snapshot unavailable; last known only');
                     }
                 } finally {
@@ -877,6 +888,8 @@ export function patchRecovery(source) {
 
             function connected() {
                 denied = false;
+                snapshotState.denied = false;
+                snapshotFailed = false;
                 lastSnapshot = null;
                 void refreshSnapshot();
                 ageAll();
@@ -898,8 +911,10 @@ export function patchRecovery(source) {
             document.addEventListener('visibilitychange', visible);
             const refreshTimer = window.setInterval(refreshSnapshot, 30000);
             const ageTimer = window.setInterval(ageAll, 5000);
-            if (socket.connected) connected();
-            else disconnected();
+            if (socket.connected) {
+                void refreshSnapshot();
+                ageAll();
+            } else disconnected();
 
 `);
     replace("                socket.off('point', onPointEvent);", `
