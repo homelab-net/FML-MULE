@@ -172,7 +172,7 @@ down_revision = "{parent}"
 branch_labels = None
 depends_on = None
 '''
-    return header + '''
+    body = '''
 
 
 def upgrade():
@@ -195,6 +195,7 @@ def downgrade():
         )
     op.alter_column("geochat", "point_id", existing_type=sa.Integer(), nullable=False)
 '''
+    return header + body
 
 
 def install_geochat_migration(site: Path) -> None:

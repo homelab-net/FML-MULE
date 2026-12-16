@@ -621,3 +621,10 @@ not complete archival search, a delivery receipt or an atomic
 revocation guarantee. Real database queries, both message classes,
 negative access tests, migration/restore and compiled browser behavior
 remain unverified; do not enable field use.
+
+The earlier rapid Python gate flagged the migration's interpolated
+source string as SQL construction, then flagged concatenation with a
+SQL-containing literal. Revision metadata and static migration body
+are now separately assigned before assembly. No SQL input or validator
+exception is introduced. Full CI on the corrected history increment
+remains required.

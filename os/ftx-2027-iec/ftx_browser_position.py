@@ -299,6 +299,8 @@ def history_account_key(user: object) -> str | None:
         or not user.has_role("user")
         or user.has_role("administrator")
         or not user.fs_uniquifier
+        or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", user.username or "")
+        or user.username.lower().startswith("gw_")
     ):
         return None
     return hashlib.sha256(user.fs_uniquifier.encode()).hexdigest()

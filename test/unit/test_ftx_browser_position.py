@@ -338,7 +338,11 @@ def test_history_grant_rejects_malformed_metadata() -> None:
     allows = position.history_grant_allows
     for grant in (
         {"sender": "s", "kind": [], "audience": []},
-        {"sender": "s", "kind": "group", "audience": [{"account": "r", "groups": [{}]}]},
+        {
+            "sender": "s",
+            "kind": "group",
+            "audience": [{"account": "r", "groups": [{}]}],
+        },
         {"sender": "s", "kind": "group", "audience": "r"},
     ):
         assert not allows(grant, "r", "s", {"g"}, {"g"}, "b")
