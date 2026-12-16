@@ -47,11 +47,6 @@ import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.x509.oid import NameOID
-
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "os" / "ftx-2027-iec"))
 import ots_bootstrap  # noqa: E402 (path set just above)
@@ -79,7 +74,7 @@ class Results:
     @property
     def ok(self) -> bool:
         """Return whether every check passed."""
-        return all(r["ok"] for r in self.rows)
+        return bool(self.rows) and all(r["ok"] for r in self.rows)
 
 
 def server_context() -> ssl.SSLContext:
@@ -95,6 +90,11 @@ def server_context() -> ssl.SSLContext:
 
 def enroll(host: str, user: str, password: str, tmp: Path) -> tuple[Path, Path, int]:
     """Enroll one client the way ATAK/iTAK do; return (cert, key, HTTP status)."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     csr = (
         x509.CertificateSigningRequestBuilder()
@@ -235,6 +235,32 @@ def tile_check(host: str, map_id: str, results: Results) -> None:
     )
 
 
+def check_join(host: str, form: bytes, results: Results) -> bool:
+    """Record the join outcome even when the server returns an unexpected page."""
+    detail = ""
+    try:
+        direct = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=server_context()),
+        )
+        request = urllib.request.Request(f"https://{host}/join/", data=form)
+        with direct.open(request, timeout=20) as response:
+            joined = response.status == 200 and b"You have an account" in response.read()
+            detail = f"HTTP {response.status}"
+    except OSError as error:
+        joined = False
+        detail = type(error).__name__
+    results.add("open join page makes an account", joined, detail)
+    return joined
+
+
+def required_maps(directory: Path, results: Results) -> list[Path]:
+    """Fail rather than silently omit all map checks when no maps are staged."""
+    files = sorted(directory.glob("*.mbtiles"))
+    results.add("at least one offline map is staged", bool(files), str(len(files)))
+    return files
+
+
 def main(argv: list[str]) -> int:
     """Run every check; exit 0 only if all pass."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -295,21 +321,7 @@ def main(argv: list[str]) -> int:
     form = urllib.parse.urlencode(
         {"username": joiner, "password": join_pw, "password2": join_pw}
     ).encode()
-    try:
-        direct = urllib.request.build_opener(  # no proxy: the lab node is local
-            urllib.request.ProxyHandler({}),
-            urllib.request.HTTPSHandler(context=server_context()),
-        )
-        with direct.open(
-            urllib.request.Request(f"https://{a.host}/join/", data=form),
-            timeout=20,
-        ) as r:
-            joined = r.status == 200 and b"You have an account" in r.read()
-    except (urllib.error.URLError, OSError) as e:
-        joined = False
-        res.add("open join page makes an account", False, str(e))
-    if joined:
-        res.add("open join page makes an account", True)
+    if check_join(a.host, form, res):
         _, _, status = enroll(a.host, joiner, join_pw, tmp)
         res.add("a joined account enrolls over 8446", status == 200, f"HTTP {status}")
 
@@ -385,7 +397,7 @@ def main(argv: list[str]) -> int:
         dup.close()
         sb.close()
 
-    for m in sorted(MAPS.glob("*.mbtiles")):
+    for m in required_maps(MAPS, res):
         tile_check(a.maps_host, m.stem, res)
         with urllib.request.urlopen(
             f"http://{a.maps_host}/maps/{m.name}", timeout=10
