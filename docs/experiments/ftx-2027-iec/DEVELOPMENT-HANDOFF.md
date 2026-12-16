@@ -416,6 +416,38 @@ pending. Source regression cases include direct addressing by UID and
 callsign, negative recipients, wildcard/anonymous rejection, and the
 shared rate limiter. No new runtime services or dependencies.
 
+## Epic 3.7 participant recovery and stale-state handling
+
+Stacked on PR #256 to preserve its verification. The pinned map overlay
+now refreshes the participant snapshot on socket connection, visible-tab
+resume and a bounded 30-second interval. Requests have a ten-second
+timeout; disconnect and unmount abort them. Concurrent live participant
+updates take precedence over an in-flight snapshot. Participant markers
+use the native point device UID and the source point timestamp, not
+the arrival or fetch time. No fake coordinates for identities without
+a fix. Last-known, stale and unknown-age positions are visibly distinct.
+The initial lab age heuristic is 120 seconds with 30 seconds of tolerated
+future skew. It is not a native CoT stale-time or clock-policy decision.
+
+The map reports socket connectivity separately from snapshot state.
+Explicit HTTP 401/403 clears rendered map data and stops live handlers.
+Nonparticipant overlays retain their existing live behavior; their
+complete reconciliation on reconnect is not part of this increment.
+
+The existing opt-in chat session receives authenticated heartbeat and
+renewal events. Failed receive connections use five bounded backoff
+attempts (1, 2, 4, 8, 16 seconds); a 15-second silence watchdog detects
+stalled streams. Revocation or authorization denial stops recovery and
+clears the chat/contact display. Recovery never resends messages or
+publishes location. The normal 25-second subscription renewal still has
+a possible delivery gap; no history or replay is introduced.
+
+Regression tests cover source timestamp age/order, retry limits, source
+overlay anchors, and listener cleanup. Live network interruption, clock
+skew, tab suspension, authority change, authorization races, resource
+use and native-client interoperability remain unverified. Browser
+messaging remains disabled by default. No new runtime service or protocol.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
@@ -486,3 +518,25 @@ integrated exercise characterization. Preserve all 18 audit findings
 and V-01 through V-18 as open until supported by evidence. No mandatory
 WAN after provisioning; no new production trust or authority service,
 trade closure, release tag or promotion without the applicable gates.
+
+## Epic 3 closeout continuation
+
+PR #256 was merged to the FTX integration branch at `362c5df`.
+PR #257 passed its complete Lint and Topology workflows but was merged
+into its original stacked branch at `fbc4fdb`, not the FTX target.
+The integration merge tree matches the previous messaging head.
+The follow-on branch retains the recovery tree with both parents and
+targets the FTX integration branch explicitly.
+
+Add decorative, labelled participant tool icons, keyboard Escape
+dismissal with focus restoration, visible focus outlines, safe-area
+offsets and short-viewport bounds. Retain native details controls,
+visible warnings, standard view, fullscreen and existing service
+interfaces. Source-level regression cases cover the added markup;
+actual compiled browser rendering and interaction remain unverified.
+This is not completion of the full iTAK toolbar or mobile qualification.
+
+Location-free durable messaging and authorized history, complete
+overlay reconciliation, browser automation and disposable lab
+verification remain open. No publication defaults, production trade
+or native protocol changes.

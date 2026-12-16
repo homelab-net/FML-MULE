@@ -496,7 +496,12 @@ The browser offers experimental single-fix check-in and unified live
 GeoChat, disabled by default. Chat requires enabled native IN and OUT
 memberships. Connect live chat and refresh contacts; choose group or a
 specific eligible device before sending. Messages missed while disconnected
-are not replayed. The initial participant-layout slice
+are not replayed. When live reception is connected, bounded recovery
+attempts are automatic; connect manually if recovery is exhausted.
+The map reports snapshot state separately from the socket. Faded
+participant markers indicate last-known, stale or unknown-age positions.
+The initial 120-second age threshold is a lab display heuristic, not
+a native delivery guarantee. The initial participant-layout slice
 adds a portal link to `/map?participant=1` after login; the standard
 OTS map remains accessible. Select Fullscreen in the participant view
 to request complete browser screen fill where supported; select Exit

@@ -114,3 +114,59 @@
     }
     .ftx-participant-map .ftx-tool[open] summary { background: #32465c; }
 }
+
+/* Compact, labelled tools; retain native keyboard and touch semantics. */
+.ftx-participant-map .ftx-tool-icon {
+    width: 22px;
+    height: 22px;
+    flex: 0 0 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.ftx-participant-map .ftx-tool summary,
+.ftx-participant-map .ftx-map-tools button,
+.ftx-participant-map .ftx-map-tools a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 44px;
+}
+.ftx-participant-map .ftx-tool summary:focus-visible,
+.ftx-participant-map .ftx-map-tools :focus-visible,
+.ftx-participant-map .ftx-tool-panel :focus-visible {
+    outline: 3px solid #1677d2;
+    outline-offset: 2px;
+}
+.ftx-participant-map .ftx-tool-panel textarea,
+.ftx-participant-map .ftx-tool-panel select {
+    max-width: 100%;
+}
+.ftx-participant-map .ftx-map-tools {
+    max-width: min(155px, 40vw);
+    overflow-wrap: anywhere;
+}
+.ftx-participant-map .ftx-connection {
+    max-width: min(230px, 45vw);
+    overflow-wrap: anywhere;
+}
+.ftx-participant-map .leaflet-top.leaflet-right {
+    right: env(safe-area-inset-right, 0px);
+    top: env(safe-area-inset-top, 0px);
+}
+.ftx-participant-map .leaflet-top.leaflet-left {
+    left: env(safe-area-inset-left, 0px);
+    top: env(safe-area-inset-top, 0px);
+}
+@media (max-height: 480px) {
+    .ftx-participant-map .ftx-map-tools {
+        max-height: 56dvh;
+        overflow-y: auto;
+    }
+    .ftx-participant-map .ftx-tool[open] .ftx-tool-panel {
+        max-height: 40dvh;
+    }
+}
