@@ -15,9 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-def require_isolation(
-    links: list[dict], routes: list[dict], allowed: set[str]
-) -> None:
+def require_isolation(links: list[dict], routes: list[dict], allowed: set[str]) -> None:
     """Reject unexpected interfaces or any default route."""
     if {link["ifname"] for link in links} != allowed:
         raise RuntimeError("unexpected interface in offline lab")
