@@ -51,6 +51,12 @@ administrator bootstrap and tests fresh login and existing HTTP session
 refusal after synthetic account deactivation. The changes and regression
 cases are not yet executed against real services. B-6 remains open until
 cold-start exposure is tested; active stream and recovery limitations remain.
+Epic 2.6 adds replica regressions for the optional browser certificate and
+key, CA, administrator configuration and blocked-account map, including
+removal of a standby-only leaf. Tests exercise the existing archive and
+certificate-selection paths with substituted SQL commands. The laboratory
+README records the outstanding live credential-continuity and stale
+snapshot cases. No new recovery architecture or qualification claim.
 
 | Test | Where | Result |
 | --- | --- | --- |
