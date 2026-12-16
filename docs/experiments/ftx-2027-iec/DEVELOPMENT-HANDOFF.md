@@ -335,8 +335,10 @@ receipt must be tested; do not fabricate coordinates to satisfy the
 schema. Browser reception must use an authorized native data path;
 do not expose an unfiltered message history. Server-side chat throttling,
 revocation races, group visibility, persistence and live receipt remain
-open. Do not enable field publication. New validation and source tests
-are committed; full current CI and real service execution are pending.
+open. Do not enable field publication. The local copied pure helpers passed all 28 position/chat cases (including
+nine new cases); the test module matched its committed Git blob. This
+was not execution of the complete committed route module. Full current
+CI and real service execution are pending.
 Direct messages remain outside this initial slice.
 
 ## Implementation state
