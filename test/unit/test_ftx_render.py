@@ -601,6 +601,11 @@ def test_portal_lists_all_participant_paths(tmp_path: Path) -> None:
     assert "local-map UI build" in portal
     assert "does not provide an" in portal
     assert "/join/?client=radio" not in portal
+    assert 'id="wintak"' in portal
+    assert portal.index('id="atak"') < portal.index('id="browser"')
+    assert portal.index('id="itak"') < portal.index('id="browser"')
+    assert portal.index('id="wintak"') < portal.index('id="browser"')
+    assert "Browser fallback (experimental)" in portal
 
 
 def test_authority_ingress_requires_bootstrap(tmp_path: Path) -> None:
