@@ -204,6 +204,103 @@ function BrowserCheckIn() {
     return null;
 }
 
+// Live-only browser fallback. No browser-side chat persistence or history API.
+function attachGroupReception(panel: HTMLElement, signal: AbortSignal) {
+    const receive = document.createElement('button');
+    receive.type = 'button';
+    receive.textContent = 'Connect live chat';
+    receive.disabled = !window.isSecureContext || !window.EventSource;
+    const status = document.createElement('div');
+    status.setAttribute('role', 'status');
+    status.textContent = receive.disabled
+        ? 'Live reception unavailable on this browser.'
+        : 'Live messages only. Missed messages are not replayed.';
+    const list = document.createElement('div');
+    list.setAttribute('role', 'log');
+    list.setAttribute('aria-label', 'Received group messages');
+    list.style.maxHeight = '180px';
+    list.style.overflowY = 'auto';
+    list.style.overflowWrap = 'anywhere';
+    const seen = new Set<string>();
+    let stream: EventSource | undefined;
+    let ready = false;
+
+    function disconnect(clear: boolean) {
+        stream?.close();
+        stream = undefined;
+        ready = false;
+        receive.textContent = 'Connect live chat';
+        if (clear) {
+            seen.clear();
+            list.replaceChildren();
+        }
+    }
+
+    receive.onclick = () => {
+        if (signal.aborted || receive.disabled) return;
+        if (stream) {
+            disconnect(true);
+            status.textContent = 'Disconnected.';
+            return;
+        }
+        status.textContent = 'Connecting to authorized receive groups…';
+        const source = new EventSource('/api/ftx/browser/group-chat/stream');
+        stream = source;
+        receive.textContent = 'Disconnect chat';
+        source.addEventListener('ready', () => {
+            if (signal.aborted || stream !== source) return;
+            ready = true;
+            status.textContent = 'Live group reception connected; no replay.';
+        });
+        source.addEventListener('chat', (event: MessageEvent) => {
+            if (!ready || signal.aborted || stream !== source) return;
+            try {
+                const item = JSON.parse(event.data);
+                if (!item || typeof item.id !== 'string' || !item.id
+                    || item.id.length > 255 || seen.has(item.id)
+                    || typeof item.sender !== 'string' || item.sender.length > 255
+                    || typeof item.text !== 'string' || item.text.length > 255)
+                    return;
+                const row = document.createElement('p');
+                row.dataset.messageId = item.id;
+                row.textContent = item.sender + ': ' + item.text;
+                seen.add(item.id);
+                list.append(row);
+                while (list.childElementCount > 64) {
+                    const oldest = list.firstElementChild as HTMLElement;
+                    seen.delete(oldest.dataset.messageId || '');
+                    oldest.remove();
+                }
+                list.scrollTop = list.scrollHeight;
+            } catch {
+                // Ignore malformed stream data, never interpret it as HTML.
+            }
+        });
+        source.addEventListener('revoked', () => {
+            if (stream !== source) return;
+            disconnect(true);
+            status.textContent = 'Group access changed; reception stopped.';
+        });
+        source.addEventListener('unavailable', () => {
+            if (stream !== source) return;
+            disconnect(false);
+            status.textContent = 'Chat service unavailable. Reconnect manually.';
+        });
+        source.onerror = () => {
+            if (stream !== source || signal.aborted) return;
+            if (!ready || source.readyState === EventSource.CLOSED) {
+                disconnect(false);
+                status.textContent = 'Reception unavailable or not authorized.';
+            } else {
+                ready = false;
+                status.textContent = 'Reconnecting; messages may be missed.';
+            }
+        };
+    };
+    signal.addEventListener('abort', () => disconnect(true), {once: true});
+    panel.append(receive, status, list);
+}
+
 function BrowserGroupChat() {
     const map = useMap();
     useEffect(() => {
@@ -229,7 +326,8 @@ function BrowserGroupChat() {
             button.textContent = 'Send to group';
             const status = document.createElement('div');
             status.setAttribute('role', 'status');
-            status.textContent = 'Send only; use native client to receive.';
+            status.textContent = 'Sending requires an enabled native send group.';
+            attachGroupReception(panel, controller.signal);
             panel.append(label, button, status);
             button.disabled = !window.isSecureContext;
             button.onclick = async () => {
