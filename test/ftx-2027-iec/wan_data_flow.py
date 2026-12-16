@@ -106,9 +106,9 @@ def isolation() -> None:
 
 def stored_chat_ids() -> set[str]:
     """Read only persisted location-free message identifiers from local SQL."""
-    result = subprocess.run(  # noqa: S603
+    result = subprocess.run(
         [
-            "runuser",
+            "/usr/sbin/runuser",
             "-u",
             "postgres",
             "--",
@@ -123,7 +123,7 @@ def stored_chat_ids() -> set[str]:
         capture_output=True,
         text=True,
         timeout=15,
-    )  # noqa: S607
+    )
     return set(result.stdout.splitlines())
 
 
@@ -158,10 +158,66 @@ def check_delivery(
     return f"GeoChat.{uid}.All Chat Rooms.{mid}"
 
 
+def check_direct(
+    sender: ssl.SSLSocket,
+    receiver: EventReader,
+    source: tuple[str, str],
+    target: tuple[str, str],
+    results: Results,
+    direction: str,
+) -> str | None:
+    """Check one explicitly addressed message through native OTS."""
+    from datetime import UTC, datetime
+
+    from opentakserver.ftx_browser_position import group_chat_xml
+
+    message = "synthetic direct " + uuid.uuid4().hex
+    sender.sendall(
+        group_chat_xml(*source, message, datetime.now(UTC), target).encode()
+    )
+    seen = [
+        event
+        for event in receiver.read(8)
+        if event.get("type") == "b-t-f"
+        and event.findtext("detail/remarks") == message
+    ]
+    results.add(direction, len(seen) == 1)
+    return seen[0].get("uid") if len(seen) == 1 else None
+
+
+def run_browser(
+    interpreter: Path, user: str, password: str, results: Results
+) -> None:
+    """Run the compiled UI from the B-side client with trusted TLS."""
+    env = {
+        **os.environ,
+        "HOME": "/root",
+        "FTX_BROWSER_TEST_USERNAME": user,
+        "FTX_BROWSER_TEST_PASSWORD": password,
+    }
+    with netns("ftxeudb"):
+        proc = subprocess.run(  # noqa: S603
+            [
+                str(interpreter),
+                str(HERE / "browser_ui_smoke.py"),
+                "--origin",
+                "https://ots.ftx.lan",
+                "--network-role",
+                "eud",
+                "--disposable-lab",
+            ],
+            env=env,
+            check=False,
+            timeout=300,
+        )
+    results.add("compiled UI across B without WAN", proc.returncode == 0)
+
+
 def main() -> int:
     """Run a real service path after provisioning, with WAN physically absent."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--browser-python", type=Path)
     args = parser.parse_args()
     if os.getpid() != 1:
         raise RuntimeError("requires isolated PID and network namespaces")
@@ -169,9 +225,9 @@ def main() -> int:
     results = Results()
     check_isolation({"lo"})
     ip("link", "set", "lo", "up")
-    subprocess.run(  # noqa: S603
-        ["bash", str(HERE / "lab-up.sh")], check=True
-    )  # noqa: S607
+    subprocess.run(
+        ["/usr/bin/bash", str(HERE / "lab-up.sh")], check=True
+    )  # noqa: S603
     build_topology()
     isolation()
     results.add("WAN absent before data flow", True)
@@ -218,17 +274,26 @@ def main() -> int:
                 check_delivery(alpha, rb, ua, ca, results, "EUD A to B"),
                 check_delivery(bravo, ra, ub, cb, results, "EUD B to A"),
             }
+            direct = (
+                check_direct(alpha, rb, (ua, ca), (ub, cb), results, "direct A to B"),
+                check_direct(bravo, ra, (ub, cb), (ua, ca), results, "direct B to A"),
+            )
+            ids.update(mid for mid in direct if mid is not None)
             results.add("location-free messages persisted", ids <= stored_chat_ids())
             with netns("ftxeudb"):
                 for path in required_maps(MAPS, results):
                     tile_check("maps.ftx.lan", path.stem, results)
                     url = f"http://maps.ftx.lan/maps/{path.name}"
-                    with urllib.request.urlopen(url, timeout=10) as reply:  # noqa: S310
-                        results.add("MULE map to EUD B", reply.read() == path.read_bytes())
-                with urllib.request.urlopen(  # noqa: S310
+                    with urllib.request.urlopen(url, timeout=10) as reply:
+                        results.add(
+                            "MULE map to EUD B", reply.read() == path.read_bytes()
+                        )
+                with urllib.request.urlopen(
                     "http://status.ftx.lan/status.json", timeout=10
                 ) as reply:
-                    results.add("MULE status to EUD B", isinstance(json.load(reply), dict))
+                    results.add(
+                        "MULE status to EUD B", isinstance(json.load(reply), dict)
+                    )
 
             # B cannot reach the authority if its only inter-node link is cut.
             ip("link", "set", "ab", "down")
@@ -248,6 +313,9 @@ def main() -> int:
             bravo.sendall(sa(ub, cb, 1.0, 1.0))
             time.sleep(3)
             check_delivery(alpha, EventReader(bravo), ua, ca, results, "reconnected B")
+            if args.browser_python is not None:
+                # The final synthetic account was enrolled from B.
+                run_browser(args.browser_python, user, password, results)
         finally:
             alpha.close()
             bravo.close()

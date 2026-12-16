@@ -44,6 +44,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--origin", required=True)
     parser.add_argument("--maps-origin")
+    parser.add_argument(
+        "--network-role", choices=("authority", "eud"), default="authority"
+    )
     parser.add_argument("--disposable-lab", action="store_true", required=True)
     args = parser.parse_args()
     base = origin(args.origin)
@@ -54,7 +57,8 @@ def main() -> int:
     password = os.environ["FTX_BROWSER_TEST_PASSWORD"]
     # The browser process inherits this isolated namespace. Request routing
     # alone is not proof of WAN denial.
-    check_isolation({"lo", "br0"})
+    interfaces = {"lo", "eud"} if args.network_role == "eud" else {"lo", "br0"}
+    check_isolation(interfaces)
     rows = []
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -165,7 +169,7 @@ def main() -> int:
                     context.close()
         finally:
             browser.close()
-    check_isolation({"lo", "br0"})
+    check_isolation(interfaces)
     passed = all(row["passed"] for row in rows) and len(rows) == len(VIEWPORTS)
     print(json.dumps({"simulated": True, "passed": passed, "viewports": rows}))
     return 0 if passed else 1

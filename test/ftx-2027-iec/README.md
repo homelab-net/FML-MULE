@@ -323,8 +323,9 @@ UI artifact while WAN is available, stops provision-time services, then
 cold-starts the stack in a fresh PID, mount and network namespace with
 no host uplink. A separate access-node bridge and two EUD namespaces
 attach through three veth pairs; none has a default route. Native TLS
-enrollment and bidirectional position and group chat use the actual
-OTS process, and PostgreSQL must retain the location-free chat rows.
+enrollment and bidirectional position, group chat and direct chat use
+the actual OTS process, and PostgreSQL must retain the location-free
+chat rows.
 The remote EUD also reads actual map bytes, tiles and node status.
 Cutting the only inter-node link must prevent a new remote connection;
 restoring it must permit the existing certificate to reconnect and
@@ -334,7 +335,9 @@ The required check is **WAN-independent FTX data flow**. The access
 bridge is a wired surrogate, not a second installed MULE operating
 system or a radio simulation. This gate does not prove HaLow, LoRa,
 Wi-Fi association, native handset behavior, B-local map serving,
-distributed failover, browser rendering, or historical access.
+distributed failover or historical access. The same check now stages a
+test-only Chromium installation and the public exercise CA before
+isolation, then runs the compiled browser smoke from EUD B.
 The test uses the existing native enrollment trust behavior (CA
 verification without hostname verification). Physical and browser
 qualification remain separate. CI artifacts contain aggregate

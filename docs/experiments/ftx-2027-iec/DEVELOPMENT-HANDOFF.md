@@ -641,3 +641,9 @@ GeoChat persistence and no external interfaces or default routes
 before and after the data flow. The access-node bridge is a wired
 surrogate, not a second fully installed MULE. CI success is pending;
 do not claim actual bearer, handset or field qualification.
+
+The gate additionally exercises native direct messages in both
+directions and runs the compiled browser UI smoke from EUD B
+after restoration, with a verified local TLS leaf and public CA.
+Chromium and its dependencies are staged before isolation and
+are test-host-only. The historical-access scenario remains separate.
