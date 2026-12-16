@@ -109,11 +109,15 @@ def main() -> int:
                     location = page.locator(".ftx-location summary")
                     chat = page.locator(".ftx-chat summary")
                     location.click()
-                    expect(\n                        page.get_by_role("button", name="Share one location")\n                    ).to_be_visible()
+                    expect(
+                        page.get_by_role("button", name="Share one location")
+                    ).to_be_visible()
                     chat.click()
                     expect(page.locator(".ftx-location[open]")).to_have_count(0)
                     expect(page.get_by_label("Message recipient")).to_be_visible()
-                    expect(page.get_by_role("button", name="Refresh contacts")).to_be_visible()
+                    expect(
+                        page.get_by_role("button", name="Refresh contacts")
+                    ).to_be_visible()
                     chat.focus()
                     chat.press("Escape")
                     expect(page.locator(".ftx-chat[open]")).to_have_count(0)
