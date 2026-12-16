@@ -58,7 +58,7 @@ def migration_source(parent: str) -> str:
     """Generate the local extension to the pinned upstream migration graph."""
     if re.fullmatch(r"[0-9a-f]{12}", parent) is None:
         raise ValueError("unexpected upstream Alembic head")
-    return f'''"""Allow GeoChat without a point; never fabricate coordinates."""
+    header = f'''"""Allow GeoChat without a point; never fabricate coordinates."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -67,6 +67,8 @@ revision = "{GEOCHAT_REVISION}"
 down_revision = "{parent}"
 branch_labels = None
 depends_on = None
+'''
+    return header + '''
 
 
 def upgrade():
@@ -84,7 +86,9 @@ def downgrade():
     if conn.execute(sa.text(
         "SELECT EXISTS (SELECT 1 FROM geochat WHERE point_id IS NULL)"
     )).scalar_one():
-        raise RuntimeError("Export and resolve location-free GeoChat rows before downgrade")
+        raise RuntimeError(
+            "Export and resolve location-free GeoChat rows before downgrade"
+        )
     op.alter_column("geochat", "point_id", existing_type=sa.Integer(), nullable=False)
 '''
 
