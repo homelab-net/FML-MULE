@@ -652,7 +652,7 @@ def test_map_service_has_stable_tile_contract(tmp_path: Path, name: str) -> None
     assert "alias /var/lib/fml-ftx/maps/manifest.json;" in snippet
     assert "proxy_pass http://127.0.0.1:3000/$1;" in snippet
     assert '})$" {' in snippet
-    assert "$" not in snippet
+    assert snippet.count(chr(36)) == 2
     assert "location /tiles/ { return 404; }" in snippet
     config = json.loads(
         (tmp_path / "var/lib/fml-ftx/www/ftx-map-config.json").read_text()
