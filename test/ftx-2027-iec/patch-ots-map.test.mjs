@@ -44,3 +44,14 @@ test("map origin and catalog remain runtime-selectable", () => {
   assert.match(result, /setInterval\(refresh, 30000\)/);
   assert.match(result, /credentials: 'omit'/);
 });
+
+
+test("browser check-in requires explicit consent and uses one fix", () => {
+  const result = patchMap(source);
+  assert.match(result, /<BrowserCheckIn \/>/);
+  assert.match(result, /window\.confirm\(/);
+  assert.match(result, /getCurrentPosition\(/);
+  assert.doesNotMatch(result, /watchPosition\(/);
+  assert.match(result, /\/api\/ftx\/browser\/position/);
+  assert.match(result, /delivery not confirmed/);
+});
