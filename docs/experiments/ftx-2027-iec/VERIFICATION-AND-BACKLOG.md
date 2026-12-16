@@ -42,6 +42,21 @@ existing join page with client-specific instructions. Client selection is
 not an authorization input; radio onboarding retains the existing channel
 trust boundary. Renderer and synthetic HTTP regression cases are added;
 new-head CI and actual offline participant onboarding remain pending.
+Epic 2.4 protects reserved service names in participant registration and
+adds read-only native OTS role and authorization checks to the lab smoke
+scenario. New unit cases are written; live authorization, browser event
+subscriptions and device association remain unverified.
+Epic 2.5 adds an authority-only nginx startup dependency on verified
+administrator bootstrap and tests fresh login and existing HTTP session
+refusal after synthetic account deactivation. The changes and regression
+cases are not yet executed against real services. B-6 remains open until
+cold-start exposure is tested; active stream and recovery limitations remain.
+Epic 2.6 adds replica regressions for the optional browser certificate and
+key, CA, administrator configuration and blocked-account map, including
+removal of a standby-only leaf. Tests exercise the existing archive and
+certificate-selection paths with substituted SQL commands. The laboratory
+README records the outstanding live credential-continuity and stale
+snapshot cases. No new recovery architecture or qualification claim.
 
 | Test | Where | Result |
 | --- | --- | --- |

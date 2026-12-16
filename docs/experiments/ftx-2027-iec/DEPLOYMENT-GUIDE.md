@@ -463,7 +463,17 @@ participant is out of Wi-Fi range.
 **Making accounts without the administrator (*lab-tested*).** Anyone on the
 Wi-Fi can open `https://ots.<domain>/join/`, choose a user name and password,
 and then enroll with them as in step 3. The Wi-Fi passphrase is therefore the
-only gate: anyone who has it can make a TAK identity.
+only gate: anyone who has it can make a TAK identity, except the reserved
+administrator name and the `gw_` gateway-account prefix (case-insensitive).
+This is experimental admission, not the production identity service.
+
+Account name authenticates a participant. A certificate authenticates the
+native connection through its common name; the device CoT UID identifies
+an EUD, and its callsign is the unique human-readable label. Do not treat
+these identifiers as interchangeable. A personal radio's node identifier
+is separate again. The join form does not bind or assign device UIDs or
+radio identities. Browser participant authorization and device association
+need live verification before browser publication is enabled.
 
 **Participant paths (Epic 2.3; integration pending).** Start at the local
 portal and select browser, ATAK, iTAK or personal Meshtastic radio. Existing

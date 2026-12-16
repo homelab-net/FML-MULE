@@ -63,7 +63,8 @@ jobs:
             test/unit/test_ftx_client_workload.py \
             test/unit/test_ftx_collect.py \
             test/unit/test_ftx_render.py \
-            test/unit/test_ftx_setup.py
+            test/unit/test_ftx_setup.py \
+            test/unit/test_ftx_replica.py
 
   secrets:
     name: Secret scan

@@ -68,6 +68,10 @@ if [ -f /etc/systemd/system/ftx-setup.service ] &&
     --tools /opt/fml-ftx/repo/tools >>"$LOG/setup.log" 2>&1 &)
 fi
 
+if [ -f /etc/systemd/system/ftx-ots-bootstrap.service ]; then
+  python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ots_bootstrap.py \
+    --secrets /etc/fml-ftx/ots-admin.env --previous /etc/fml-ftx/ots-admin.previous
+fi
 nginx -t -q
 if pgrep -x nginx >/dev/null; then nginx -s reload; else nginx; fi
 

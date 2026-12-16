@@ -66,6 +66,53 @@ This demonstrates the single-node lab's WAN independence when executed.
 It does not qualify physical Wi-Fi, a second node, browser assets, handset
 GPS, real radios or physical reboot. Those remain separate scenarios.
 
+## Bootstrap and account revocation (Epic 2.5)
+
+The authority's nginx unit depends on the existing administrator bootstrap.
+The lab startup script runs bootstrap before starting nginx. Bootstrap
+rejects the upstream default password as a configured password and confirms
+it no longer works. Test failed bootstrap on a disposable fresh system;
+verify that its participant-facing HTTPS listener does not start. The
+systemd dependency also delays the authority's map portal on failure.
+The startup dependency does not independently qualify live reconfiguration.
+
+The native smoke scenario checks fresh login and an existing HTTP session
+against deactivation of its own synthetic account, then reactivates it.
+The existing session test fails if access persists. No real accounts are
+modified. This is not a WebSocket, native stream or distributed revocation
+test. Restore the lab snapshot after running.
+
+## Credential continuity after restore (Epic 2.6)
+
+Use the existing B-26 standby laboratory on disposable nodes. Before taking
+the snapshot, prepare the optional browser TLS leaf, enroll synthetic native
+clients, create a synthetic browser account and deactivate a separate test
+account. Record the expected account states, snapshot time and service name.
+Keep credentials and trust material outside the repository.
+
+After restoring and starting the replacement authority with WAN disconnected:
+
+- Verify the existing administrator password works and the default does not.
+- Reconnect previously enrolled synthetic native clients without re-enrollment.
+- With the original public CA installed, verify the HTTPS hostname and chain
+  and sign in with the pre-existing browser account; do not bypass warnings.
+- Verify the previously blocked account remains blocked, including the
+  existing client certificate on the Marti API.
+- Record whether browser sessions require a fresh login. Session-token
+  continuity is not assumed and the browser participant client is not yet
+  implemented.
+- Repeat with no optional browser leaf in the original snapshot, confirming
+  that a standby-only leaf is not retained.
+- Measure the snapshot age and record changes made after the snapshot as
+  potentially lost, including account creation and revocation. A stale
+  snapshot is not proof of current authorization.
+
+The replica unit suite exercises actual archive export and restore, the
+browser leaf selection helper with synthetic OpenSSL material, and the
+blocked-account map. Database commands are substituted; these tests do not
+establish a real SQL restore, service startup, handset trust, or distributed
+revocation. The above live test remains required.
+
 ## Native client workload (Epic 1.4)
 
 After the functional smoke scenario passes on a disposable, provisioned lab

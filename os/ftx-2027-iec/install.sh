@@ -451,6 +451,10 @@ rm -f /etc/nginx/sites-enabled/default
 ln -sf /etc/nginx/sites-available/ftx-portal /etc/nginx/sites-enabled/ftx-portal
 if [ "$ROLE" = authority ]; then
   ln -sf /etc/nginx/sites-available/ftx-ots /etc/nginx/sites-enabled/ftx-ots
+else
+  # Access nodes must not retain the authority listener or its bootstrap gate.
+  rm -f /etc/nginx/sites-enabled/ftx-ots
+  rm -f /etc/systemd/system/nginx.service.d/ftx-bootstrap.conf
 fi
 
 if [ "$LAB" -eq 1 ]; then

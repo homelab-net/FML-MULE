@@ -111,6 +111,88 @@ runs may be cancelled before their dependent jobs are registered; no gate
 has been removed.
 Next: exercise the actual flow and continue 2.4 authorization and identity.
 
+## Epic 2.4 continuation
+
+PR #252 was merged at `6d10d52`. Its final rapid job 153708132585
+failed only the formatter on the join-page string concatenation; the
+dependent Python and Shell jobs failed the prerequisite gate. Topology
+passed. The exact formatter correction is included in the follow-on.
+
+The participant join flow now rejects the existing administrator name
+and gateway prefix case-insensitively. It does not change the OTS role
+or the account database. The existing lab smoke test uses separate
+anonymous, participant and administrator API sessions to verify read
+access and the authenticated participant's ordinary role, using the
+pinned OTS `/api/me`, `/api/map_state` and `/api/users/all` routes.
+It records verdicts rather than response bodies or tokens. The reserved
+name tests and authorization-accounting tests are added; actual full
+CI and live OTS execution have not been observed yet.
+
+The account, certificate common name, device UID, callsign and radio ID
+remain separate concepts. No global identity protocol is introduced.
+The existing duplicate-callsign smoke characterization is retained.
+The web API checks are loopback-only lab checks, not browser ingress,
+live event-subscription authorization or full account-to-device
+binding verification. Those and simultaneous browser/native sessions
+remain open; do not enable browser write operations based on these
+checks alone. Next: verify current CI, exercise these checks in the
+provisioned lab, and address bootstrap and blocking in Epic 2.5.
+
+## Epic 2.5 continuation
+
+PR #253 first rapid job 153710234700 failed E501 on the reserved-name
+test decorator. The dependent jobs correctly rejected the prerequisite.
+The follow-on wraps the decorator; current full CI is pending.
+
+The authority renderer now emits an nginx dependency on the existing
+administrator bootstrap oneshot. Bootstrap refuses the published
+default as a configured password and independently checks that the
+default is rejected before reporting success. The lab startup script
+also runs bootstrap before starting nginx. Access-role configuration
+removes the authority-only nginx site and dependency. This is a cold
+startup mitigation, not proof that a running proxy is always protected
+during reconfiguration. The authority's local HTTP map service also
+waits for successful bootstrap; access-node maps do not.
+
+The lab smoke extends existing account checks by deactivating only its
+fresh synthetic join account, testing a new login and its existing
+HTTP session, and restoring the account in a finally block. The
+existing session result is deliberately falsifiable; no revocation
+behavior is assumed. Existing native CoT and Marti blocking mechanisms
+are unchanged. Browser WebSocket invalidation, active native stream
+termination, blocklist propagation and recovery remain separate tests.
+
+Regression cases cover bootstrap refusal, authority-only rendering and
+residual HTTP access. No full local checkout, pinned lint, live
+systemd cold boot or live OTS test was executed for this increment.
+Verify failure injection at cold boot, service ordering, role changes,
+and the actual scope of exposed endpoints before closing B-6. Run the
+new revocation scenario on a disposable lab, not a field system.
+No production trust or recovery decision is changed. Next: Epic 2.6,
+credential continuity through recovery, after reviewing CI.
+
+## Epic 2.6 continuation
+
+On the preceding PR #253 head daa9c61, rapid Python feedback passed.
+Comprehensive jobs remained in progress at inspection. The new tests
+extend the existing replica suite, not the production recovery mechanism.
+A synthetic CA and browser leaf are issued with OpenSSL, included in the
+existing snapshot, restored and checked using the existing TLS selection
+utility. The tests also check private-key permissions, copied admin
+configuration and blocked-account map, and removal of a standby-only
+leaf. SQL operations are substituted, so no live database claim is made.
+Replica tests are included in rapid feedback. Full current CI is pending.
+
+The live continuity procedure is in the laboratory README. Test original
+native credentials, browser CA/name validation, account state, bootstrap
+and blocked-client behavior after recovery without WAN. Record snapshot
+age and possible loss of post-snapshot enrollment or revocation; do not
+assume session tokens survive or that old state reflects current access.
+No new authority election, trust store, replication topology or trade
+decision. Initial Epic 2 implementation is delivered; integration and
+handset verification are open. Proceed to Epic 3 only with these limits
+visible and preserve the upstream OTS service boundary.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |

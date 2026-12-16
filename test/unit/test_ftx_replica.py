@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
@@ -223,7 +224,6 @@ def test_each_takeover_raises_the_epoch(tmp_path: Path) -> None:
 def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
     import base64
     import ssl
-    import subprocess
 
     key, cert = tmp_path / "ca.key", tmp_path / "ca.pem"
     subprocess.run(  # noqa: S603 (fixed argv, a test CA)
@@ -258,3 +258,75 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
     (conf / "secrets.env").write_text("WIFI_PSK=x\n")
     with pytest.raises(SystemExit):
         rp.host_context(conf)
+
+
+def test_restore_preserves_browser_leaf_and_account_blocklist(tmp_path: Path) -> None:
+    host_ots, host_conf, host_state = host_tree(tmp_path / "authority")
+    ca = host_ots / "ca"
+    helper = ROOT / "os" / "ftx-2027-iec" / "ftx-browser-tls.sh"
+    subprocess.run(  # noqa: S603 (disposable test CA)
+        [
+            "/usr/bin/openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-noenc",
+            "-days",
+            "100",
+            "-subj",
+            "/CN=synthetic-recovery-ca",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
+            "-addext",
+            "keyUsage=critical,keyCertSign,cRLSign",
+            "-keyout",
+            str(ca / "ca-do-not-share.key"),
+            "-out",
+            str(ca / "ca.pem"),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    host = "ots.ftx.lan"
+    subprocess.run(  # noqa: S603 (fixed helper and synthetic inputs)
+        ["/bin/sh", str(helper), "issue", str(ca), host],
+        check=True,
+        capture_output=True,
+    )
+    blocked = b"# synthetic blocked account map\n"
+    (host_conf / "blocked-users.map").write_bytes(blocked)
+    replica, ots, conf, state = _standby(tmp_path / "receiver")
+    rp.export(
+        replica,
+        host_ots,
+        host_conf,
+        host_state,
+        dump=lambda: b"PGDMP-synthetic",
+    )
+    (conf / "blocked-users.map").write_text("# stale local map")
+    rp.restore(replica, ots, conf, state, run=lambda *_: None)
+    restored = ots / "ca"
+    for name in ("ca.pem", "ftx-browser/server.pem", "ftx-browser/server.key"):
+        assert (restored / name).read_bytes() == (ca / name).read_bytes()
+    assert (restored / "ftx-browser/server.key").stat().st_mode & 0o077 == 0
+    assert (conf / "blocked-users.map").read_bytes() == blocked
+    expected_admin = (host_conf / "ots-admin.env").read_bytes()
+    assert (conf / "ots-admin.env").read_bytes() == expected_admin
+    # The existing selection utility must accept the restored pair offline.
+    result = subprocess.run(  # noqa: S603 (fixed helper and synthetic inputs)
+        ["/bin/sh", str(helper), "select", str(restored), host],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert str(restored / "ftx-browser/server.pem") in result.stdout
+
+
+def test_restore_does_not_retain_standby_only_browser_leaf(tmp_path: Path) -> None:
+    replica, ots, conf, state = _standby(tmp_path)
+    pair = ots / "ca" / "ftx-browser"
+    pair.mkdir()
+    (pair / "server.pem").write_text("not the authority certificate")
+    rp.restore(replica, ots, conf, state, run=lambda *_: None)
+    assert not pair.exists()

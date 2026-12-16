@@ -1268,3 +1268,15 @@ def test_join_client_choice_is_not_reflected_or_a_radio_admission(
     assert '<option value="" selected>' in body
     assert "not this account form" in body
     assert 'value="radio"' not in body
+
+
+@pytest.mark.parametrize(
+    "name", ["administrator", "Administrator", "gw_test", "GW_test"]
+)
+def test_open_join_reserves_existing_service_names(name: str) -> None:
+    api = FakeApi()
+    form = {"username": name, "password": "long-enough", "password2": "long-enough"}
+    with pytest.raises(su.SetupError, match="reserved"):
+        su.join(form, "right", api)
+    assert not api.users
+    assert not api.logged_in
