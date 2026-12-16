@@ -244,6 +244,33 @@ dependencies; the overlay alone does not prove whole-application WAN
 independence. Do not advance a new runtime or close any trade based on
 this result. Next: authenticated consensual browser position reporting.
 
+## Epic 3.2 map interface alignment and CI repair
+
+The owner directed alignment with the selected local-first map design:
+the EUD addresses its own MULE; local store, mesh and permitted WAN
+resolution belong behind the map service. The browser and native HTTP
+portal now share the same XYZ ingress snippet and manifest path. The
+browser obtains its origin at runtime. The optional local HTTPS setting
+requires separately provisioned TLS and manifest CORS on every node;
+the current default still routes browser tiles through the authority.
+Do not claim the S1-local browser path is qualified. The frontend
+refreshes the catalog, accepts future logical sources, and separates
+request zoom limits from installed zooms. No mesh fetch, WAN fetch,
+cache policy or provider decision is implemented. The existing native
+HTTP map source remains unchanged.
+
+PR #254 head 80ef533 passed the new upstream UI build and all Topology
+jobs. Markdown failed one long line; rapid feedback failed 26 tests
+because an nginx regex anchor was not escaped for Python Template.
+Both causes are corrected. Dependent comprehensive jobs rejected the
+failed gate, rather than independently failing their test suites.
+The new shared snippet was tested locally with exact blob hash
+66d5525e7d1308aab74f8e3861265a83b047bce3: Python substitution, nginx -t,
+one valid XYZ request forwarded unchanged to a synthetic HTTP backend
+and three non-tile paths rejected. This is not a real Martin or TLS test.
+New renderer and overlay regression assertions are committed; revised
+build and complete CI remain pending.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
