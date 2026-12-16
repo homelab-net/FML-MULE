@@ -11,19 +11,41 @@ const component = `
 type LocalMap = {
     id: string;
     title: string;
-    min_zoom: number;
-    max_zoom: number;
+    min_zoom?: number;
+    max_zoom?: number;
     attribution: string;
     pull?: { bounds?: number[] };
+    request_min_zoom?: number;
+    request_max_zoom?: number;
 };
 
 function localMapValid(value: unknown): value is LocalMap {
     if (!value || typeof value !== 'object') return false;
     const m = value as LocalMap;
     return typeof m.id === 'string' && /^[a-z0-9][a-z0-9-]{0,40}$/.test(m.id)
-        && typeof m.title === 'string' && typeof m.attribution === 'string'
-        && Number.isInteger(m.min_zoom) && Number.isInteger(m.max_zoom)
-        && m.min_zoom >= 0 && m.max_zoom <= 20 && m.min_zoom <= m.max_zoom;
+        && typeof m.title === 'string' && typeof m.attribution === 'string';
+}
+
+function requestZooms(m: LocalMap): [number, number] {
+    // Installed coverage is not the limit of a logical source. The service
+    // decides whether a requested tile is a local hit, peer hit, WAN hit or miss.
+    const min = m.request_min_zoom ?? 0;
+    const max = m.request_max_zoom ?? 20;
+    return Number.isInteger(min) && Number.isInteger(max) && min >= 0
+        && max <= 20 && min <= max ? [min, max] : [0, 20];
+}
+
+function mapOrigin(config: unknown): string {
+    if (!config || typeof config !== 'object') throw new Error('Invalid map configuration');
+    const c = config as { origin?: unknown; local_origin?: unknown };
+    if (c.origin === '') return '';
+    if (typeof c.origin !== 'string' || c.origin !== c.local_origin)
+        throw new Error('Invalid map origin');
+    const local = new URL(c.origin);
+    if (local.protocol !== 'https:' || !local.hostname.startsWith('maps.')
+        || local.origin !== c.origin || local.username || local.password)
+        throw new Error('Invalid local map origin');
+    return local.origin;
 }
 
 function escapeAttribution(value: string): string {
@@ -35,28 +57,52 @@ function LocalBasemaps() {
     const map = useMap();
     const [maps, setMaps] = useState<LocalMap[]>([]);
     const [status, setStatus] = useState('Loading local maps');
+    const [origin, setOrigin] = useState('');
+    const [selected, setSelected] = useState('');
     useEffect(() => {
         const controller = new AbortController();
-        fetch('/ftx-map-manifest.json', {cache: 'no-store', signal: controller.signal})
-            .then(r => {
-                if (!r.ok) throw new Error('Map manifest unavailable');
-                return r.json();
-            }).then(data => {
+        let fitted = false;
+        let loading = false;
+        async function refresh() {
+            if (loading || controller.signal.aborted) return;
+            loading = true;
+            try {
+                const options = {cache: 'no-store' as const, signal: controller.signal};
+                const config = await fetch('/ftx-map-config.json', options);
+                if (!config.ok) throw new Error('Map configuration unavailable');
+                const base = mapOrigin(await config.json());
+                const response = await fetch(base + '/map-manifest.json',
+                    {...options, credentials: 'omit'});
+                if (!response.ok) throw new Error('Map manifest unavailable');
+                const data = await response.json();
                 if (controller.signal.aborted) return;
-                const entries: LocalMap[] = Array.isArray(data.maps)
-                    ? data.maps.filter(localMapValid) : [];
-                setMaps(entries);
-                setStatus(entries.length ? '' : 'No local maps installed');
+                // A future logical source catalog may include sources with no
+                // installed tiles. Existing FTX manifests list installed maps.
+                const catalog = Array.isArray(data.sources) ? data.sources : data.maps;
+                const entries: LocalMap[] = Array.isArray(catalog)
+                    ? catalog.filter(localMapValid) : [];
+                setOrigin(base);
+                setMaps(previous => JSON.stringify(previous) === JSON.stringify(entries)
+                    ? previous : entries);
+                setSelected(previous => entries.some(m => m.id === previous)
+                    ? previous : (entries[0]?.id ?? ''));
+                setStatus(entries.length ? '' : 'No local map sources available');
                 const b = entries[0]?.pull?.bounds;
-                if (Array.isArray(b) && b.length === 4 && b.every(Number.isFinite)
+                if (!fitted && Array.isArray(b) && b.length === 4 && b.every(Number.isFinite)
                     && b[0] >= -180 && b[2] <= 180 && b[1] >= -85 && b[3] <= 85
                     && b[0] < b[2] && b[1] < b[3]) {
                     map.fitBounds([[b[1], b[0]], [b[3], b[2]]]);
                 }
-            }).catch(() => {
-                if (!controller.signal.aborted) setStatus('Local maps unavailable');
-            });
-        return () => controller.abort();
+                if (entries.length) fitted = true;
+            } catch {
+                if (!controller.signal.aborted) setStatus('Local map service unavailable');
+            } finally {
+                loading = false;
+            }
+        }
+        void refresh();
+        const timer = window.setInterval(refresh, 30000);
+        return () => { window.clearInterval(timer); controller.abort(); };
     }, [map]);
     useEffect(() => {
         if (!status) return;
@@ -72,17 +118,28 @@ function LocalBasemaps() {
         control.addTo(map);
         return () => { control.remove(); };
     }, [map, status]);
+    useEffect(() => {
+        function changed(event: L.LayersControlEvent) {
+            const source = maps.find(m => event.name === escapeAttribution(m.title + ' (' + m.id + ')'));
+            if (source) setSelected(source.id);
+        }
+        map.on('baselayerchange', changed);
+        return () => { map.off('baselayerchange', changed); };
+    }, [map, maps]);
     return (
         <LayersControl>
-            {maps.map((m, index) => (
-                <LayersControl.BaseLayer key={m.id} name={escapeAttribution(m.title)}
-                    checked={index === 0}>
-                    <TileLayer url={'/ftx-tiles/' + m.id + '/{z}/{x}/{y}'}
-                        attribution={escapeAttribution(m.attribution)}
-                        minZoom={0} maxZoom={20} minNativeZoom={m.min_zoom}
-                        maxNativeZoom={m.max_zoom} noWrap />
-                </LayersControl.BaseLayer>
-            ))}
+            {maps.map(m => {
+                const [minZoom, maxZoom] = requestZooms(m);
+                return (
+                    <LayersControl.BaseLayer key={m.id}
+                        name={escapeAttribution(m.title + ' (' + m.id + ')')}
+                        checked={selected === m.id}>
+                        <TileLayer url={origin + '/tiles/' + m.id + '/{z}/{x}/{y}'}
+                            attribution={escapeAttribution(m.attribution)}
+                            minZoom={minZoom} maxZoom={maxZoom} noWrap />
+                    </LayersControl.BaseLayer>
+                );
+            })}
         </LayersControl>
     );
 }
