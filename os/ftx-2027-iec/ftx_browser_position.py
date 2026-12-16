@@ -198,6 +198,7 @@ def received_group_message(body: bytes) -> dict[str, str] | None:
             or chat.get("chatroom") != "All Chat Rooms"
             or group.get("uid0") != sender
             or group.get("uid1") != "All Chat Rooms"
+            or remarks.get("to") not in (None, "All Chat Rooms")
             or not sender
             or len(sender) > 255
         ):
@@ -288,7 +289,7 @@ def register_position_route(blueprint: object) -> None:
             try:
                 connection, channel = get_blocking_rabbitmq_channel()
                 queue = channel.queue_declare(
-                    queue="",
+                    queue=f"ftx-browser-chat-{user_id}",
                     exclusive=True,
                     auto_delete=True,
                     arguments={"x-max-length": 64, "x-message-ttl": 30000},
@@ -325,7 +326,9 @@ def register_position_route(blueprint: object) -> None:
                             or not sender.user
                             or not sender.user.active
                             or method.routing_key
-                            not in group_keys(membership_names(sender.user_id, Group.IN))
+                            not in group_keys(
+                                membership_names(sender.user_id, Group.IN)
+                            )
                         ):
                             continue
                         # Resolve the displayed label from the existing EUD.
@@ -339,7 +342,10 @@ def register_position_route(blueprint: object) -> None:
             finally:
                 db.session.remove()
                 if connection is not None and connection.is_open:
-                    connection.close()
+                    try:
+                        connection.close()
+                    except (pika.exceptions.AMQPError, OSError):
+                        pass
 
         return Response(
             stream_with_context(messages()),
@@ -381,7 +387,7 @@ def register_position_route(blueprint: object) -> None:
         send_groups = membership_names(user.id, Group.IN)
         if not send_groups or len(group_keys(send_groups)) != len(set(send_groups)):
             db.session.rollback()
-            return jsonify({"success": False, "error": "Explicit send groups required"}), 403
+            return jsonify({"success": False, "error": "Send group required"}), 403
         matches = (
             db.session.execute(
                 select(EUD).where(EUD.user_id == user.id, EUD.platform == PLATFORM)
