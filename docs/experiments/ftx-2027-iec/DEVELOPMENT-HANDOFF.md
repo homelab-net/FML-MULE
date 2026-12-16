@@ -664,3 +664,12 @@ Physical acceptance and absent-hardware scenarios are enumerated in
 open: conventional Wi-Fi mesh is renderable but full setup detection,
 channel decision and hardware qualification are not yet demonstrated.
 No physical pass is claimed.
+
+The LoRa probe now uses an internal Docker segment, checks nominal
+text flow in both directions, then exercises the existing FTX gateway
+direct-message and failover twins against the pinned simulated daemons.
+The host test client is not itself a WAN-denied MULE; the internal
+radio segment is isolated. The separate mesh probe is moved to the
+Ubuntu 24.04 runner and loads the actual module if already available.
+A prior Ubuntu latest runner lacked a matching modules-extra package;
+the check still fails if the real module cannot be loaded.

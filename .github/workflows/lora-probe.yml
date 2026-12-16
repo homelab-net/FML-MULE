@@ -103,9 +103,13 @@ jobs:
           docker run --rm --entrypoint meshtasticd "$MESHTASTICD_IMAGE" --version ||
             echo "(--version not supported; not fatal, the daemon is exercised below)"
 
-      - name: Install the Meshtastic client
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install the pinned Meshtastic client
         run: |
-          python3 -m pip install --quiet --upgrade meshtastic
+          python3 -m pip install --quiet -r tools/requirements-lora.txt
           # importlib.metadata, not meshtastic.__version__. The package does not
           # define that attribute and run 1 died here, on a line that printed a
           # version rather than testing anything.
@@ -229,7 +233,8 @@ jobs:
           # A user-defined bridge rather than the default one: the default
           # bridge does not carry the broadcast traffic this depends on
           # reliably, and being explicit is cheaper than diagnosing it.
-          docker network create --driver bridge lora-seg
+          docker network create --driver bridge --internal lora-seg
+          test "$(docker network inspect lora-seg --format '{{.Internal}}')" = true
 
           # A node identity comes from its MAC. Two simulated nodes on one
           # segment with the same identity are one node, and the message would
@@ -352,6 +357,28 @@ jobs:
             fi
           } | tee /tmp/lora-result.txt
           exit "$rc"
+
+      - name: Nominal reverse LoRa data flow
+        run: |
+          python3 /tmp/mtctl.py listen 4403 "${MARKER}-reverse" 90 >/tmp/reverse.out 2>&1 &
+          listener=$!
+          sleep 8
+          meshtastic --host 127.0.0.1:4404 --sendtext "${MARKER}-reverse"
+          wait "$listener"
+          cat /tmp/reverse.out
+
+      - name: FTX gateway direct-message and failover twins
+        run: |
+          OUT=/tmp/ftx-dm-twin.json python3 test/ftx-2027-iec/dm-twin.py
+          OUT=/tmp/ftx-failover-twin.json python3 test/ftx-2027-iec/failover-twin.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ftx-lora-twin-evidence
+          path: |
+            /tmp/ftx-dm-twin.json
+            /tmp/ftx-failover-twin.json
+          if-no-files-found: warn
 
       - name: Diagnostics on failure
         if: failure()

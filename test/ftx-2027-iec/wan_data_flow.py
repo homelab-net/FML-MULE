@@ -194,22 +194,17 @@ def check_direct(
     from opentakserver.ftx_browser_position import group_chat_xml
 
     message = "synthetic direct " + uuid.uuid4().hex
-    sender.sendall(
-        group_chat_xml(*source, message, datetime.now(UTC), target).encode()
-    )
+    sender.sendall(group_chat_xml(*source, message, datetime.now(UTC), target).encode())
     seen = [
         event
         for event in receiver.read(8)
-        if event.get("type") == "b-t-f"
-        and event.findtext("detail/remarks") == message
+        if event.get("type") == "b-t-f" and event.findtext("detail/remarks") == message
     ]
     results.add(direction, len(seen) == 1)
     return seen[0].get("uid") if len(seen) == 1 else None
 
 
-def run_browser(
-    interpreter: Path, user: str, password: str, results: Results
-) -> None:
+def run_browser(interpreter: Path, user: str, password: str, results: Results) -> None:
     """Run the compiled UI from the B-side client with trusted TLS."""
     env = {
         **os.environ,

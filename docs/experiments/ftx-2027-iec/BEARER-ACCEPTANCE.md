@@ -9,7 +9,7 @@ response traffic, permitted RF configuration and disposable nodes.
 ## Acceptance layers
 
 | Layer | Execution | Evidence |
-|---|---|---|
+| --- | --- | --- |
 | Renderer | Hosted Python tests | HaLow and Wi-Fi together, either alone, neither |
 | IP mesh | Hosted WAN-independent data-flow CI | BATMAN_IV, two virtual links, real service traffic |
 | LoRa protocol | Hosted LoRa probe | Pinned simulated daemon and packet encoding |
@@ -40,7 +40,7 @@ O-10, O-15 through O-22 continue to apply.
 ## Phase 1 — nominal functional acceptance
 
 | Case | Required observation |
-|---|---|
+| --- | --- |
 | N1 All hardware present | Each configured interface detected and healthy |
 | N2 HaLow path | Actual 802.11s peer, bat0 membership and bidirectional local IP traffic |
 | N3 Alfa path | Actual conventional Wi-Fi mesh peer, bat0 membership and local IP traffic |
@@ -63,7 +63,7 @@ nominal state before disrupting any interface.
 Proceed only once Phase 1 is demonstrated for the available hardware.
 
 | Case | Condition | Required observation |
-|---|---|---|
+| --- | --- | --- |
 | D1 | HaLow interrupted | Alfa IP path remains; native TAK and maps continue |
 | D2 | Alfa interrupted | HaLow IP path remains; native TAK and maps continue |
 | D3 | Both IP links interrupted | LoRa fallback carries supported positions and chat; no assumed IP services |
