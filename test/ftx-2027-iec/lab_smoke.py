@@ -330,6 +330,58 @@ def enroll_clients(
     return creds
 
 
+def api_read(api: ots_bootstrap.Api, path: str) -> tuple[int, object]:
+    """Read an existing OTS endpoint; do not print its response or token."""
+    request = urllib.request.Request(  # noqa: S310 (lab loopback HTTP)
+        api.base + path, headers={"Accept": "application/json"}
+    )
+    try:
+        with api.opener.open(request, timeout=10) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return error.code, None
+
+
+def participant_role_ok(profile: object, username: str) -> bool:
+    """Check upstream /api/me identity and the ordinary user role."""
+    if not isinstance(profile, dict):
+        return False
+    roles = profile.get("roles")
+    if not isinstance(roles, list):
+        return False
+    return (
+        profile.get("username") == username
+        and profile.get("active") is True
+        and len(roles) == 1
+        and isinstance(roles[0], dict)
+        and roles[0].get("name") == "user"
+    )
+
+
+def check_web_access(
+    admin: ots_bootstrap.Api, username: str, password: str, results: Results
+) -> None:
+    """Verify native OTS account access using separate lab sessions."""
+    anonymous = ots_bootstrap.Api(admin.base)
+    for path in ("/api/me", "/api/map_state", "/api/users/all"):
+        status, _ = api_read(anonymous, path)
+        results.add("anonymous denied " + path, status in (401, 403))
+    participant = ots_bootstrap.Api(admin.base)
+    logged_in = participant.login(username, password)
+    results.add("participant web login", logged_in)
+    if not logged_in:
+        return
+    status, profile = api_read(participant, "/api/me")
+    results.add(
+        "participant profile has only ordinary user role",
+        status == 200 and participant_role_ok(profile, username),
+    )
+    status, _ = api_read(participant, "/api/users/all")
+    results.add("participant denied administrator roster", status in (401, 403))
+    status, _ = api_read(admin, "/api/users/all")
+    results.add("administrator can read roster", status == 200)
+
+
 def main(argv: list[str]) -> int:
     """Run every check; exit 0 only if all pass."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -370,6 +422,7 @@ def main(argv: list[str]) -> int:
         {"username": joiner, "password": join_pw, "password2": join_pw}
     ).encode()
     if check_join(a.host, form, res):
+        check_web_access(api, joiner, join_pw, res)
         _, _, status = enroll(a.host, joiner, join_pw, tmp)
         res.add("a joined account enrolls over 8446", status == 200, f"HTTP {status}")
 
