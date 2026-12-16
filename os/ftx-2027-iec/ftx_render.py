@@ -711,7 +711,8 @@ def render(
                 "origin": f"https://maps.{deployment['domain']}" if local_https else "",
                 "local_origin": f"https://maps.{deployment['domain']}",
             }
-        ) + "\n",
+        )
+        + "\n",
         "utf-8",
     )
     written.append(config)
