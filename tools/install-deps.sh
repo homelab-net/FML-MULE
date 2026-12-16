@@ -75,7 +75,7 @@ LORA_LOCK="$ROOT/tools/requirements-lora.txt"
 # whose version does not decide what passes. shellcheck and bats are pinned by
 # the distribution; shfmt, gitleaks and markdownlint-cli2 are pinned above
 # because their versions do decide what passes.
-APT_PACKAGES='shellcheck bats parallel python3-venv nodejs npm curl ca-certificates'
+APT_PACKAGES='shellcheck bats parallel python3-venv nodejs npm curl ca-certificates openssl'
 
 CHECK=0
 
@@ -176,7 +176,7 @@ report() {
   fi
 }
 
-want apt && for tool in shellcheck bats parallel; do report "$tool" ''; done
+want apt && for tool in shellcheck bats parallel openssl; do report "$tool" ''; done
 want shfmt && report shfmt ''
 want gitleaks && report gitleaks ''
 want node && report markdownlint-cli2 ''
