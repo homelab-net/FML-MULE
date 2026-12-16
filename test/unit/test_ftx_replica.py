@@ -224,6 +224,7 @@ def test_each_takeover_raises_the_epoch(tmp_path: Path) -> None:
 def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
     import base64
     import ssl
+
     key, cert = tmp_path / "ca.key", tmp_path / "ca.pem"
     subprocess.run(  # noqa: S603 (fixed argv, a test CA)
         [
@@ -310,9 +311,8 @@ def test_restore_preserves_browser_leaf_and_account_blocklist(tmp_path: Path) ->
         assert (restored / name).read_bytes() == (ca / name).read_bytes()
     assert (restored / "ftx-browser/server.key").stat().st_mode & 0o077 == 0
     assert (conf / "blocked-users.map").read_bytes() == blocked
-    assert (conf / "ots-admin.env").read_bytes() == (
-        host_conf / "ots-admin.env"
-    ).read_bytes()
+    expected_admin = (host_conf / "ots-admin.env").read_bytes()
+    assert (conf / "ots-admin.env").read_bytes() == expected_admin
     # The existing selection utility must accept the restored pair offline.
     result = subprocess.run(  # noqa: S603 (fixed helper and synthetic inputs)
         ["/bin/sh", str(helper), "select", str(restored), host],
