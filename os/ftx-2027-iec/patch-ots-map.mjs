@@ -5,7 +5,8 @@ import { pathToFileURL } from "node:url";
 
 export const upstreamCommit = "e2a9976b0494acadc777a2f94923c84348ff48a1";
 
-const localLayers = `                    <LocalBasemaps />\n                    <BrowserCheckIn />`;
+const localLayers = `                    <LocalBasemaps />\n                    <BrowserCheckIn />
+                    <BrowserGroupChat />`;
 
 const component = `
 type LocalMap = {
@@ -199,6 +200,68 @@ function BrowserCheckIn() {
         };
         control.addTo(map);
         return () => { disposed = true; controller.abort(); control.remove(); };
+    }, [map]);
+    return null;
+}
+
+function BrowserGroupChat() {
+    const map = useMap();
+    useEffect(() => {
+        const controller = new AbortController();
+        const control = new L.Control({position: 'bottomright'});
+        control.onAdd = () => {
+            const panel = L.DomUtil.create('div', 'leaflet-bar');
+            panel.style.background = 'white';
+            panel.style.color = 'black';
+            panel.style.padding = '0.5rem';
+            panel.style.maxWidth = 'min(70vw, 280px)';
+            L.DomEvent.disableClickPropagation(panel);
+            L.DomEvent.disableScrollPropagation(panel);
+            const label = document.createElement('label');
+            label.textContent = 'Exercise group message (lab)';
+            const input = document.createElement('textarea');
+            input.rows = 2;
+            input.maxLength = 255;
+            input.style.width = '100%';
+            label.append(input);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Send to group';
+            const status = document.createElement('div');
+            status.setAttribute('role', 'status');
+            status.textContent = 'Send only; use native client to receive.';
+            panel.append(label, button, status);
+            button.disabled = !window.isSecureContext;
+            button.onclick = async () => {
+                if (button.disabled || controller.signal.aborted) return;
+                const text = input.value.trim();
+                if (!text || new TextEncoder().encode(text).length > 255) {
+                    status.textContent = 'Enter 1–255 UTF-8 bytes.';
+                    return;
+                }
+                button.disabled = true;
+                try {
+                    const response = await axios.post('/api/ftx/browser/group-chat',
+                        {text}, {withCredentials: true, withXSRFToken: true,
+                            signal: controller.signal, timeout: 10000});
+                    if (controller.signal.aborted) return;
+                    if (response.status === 202) {
+                        input.value = '';
+                        status.textContent = 'Accepted; delivery not confirmed.';
+                    } else {
+                        status.textContent = 'Delivery unknown.';
+                    }
+                } catch {
+                    if (!controller.signal.aborted)
+                        status.textContent = 'Not confirmed; check before resending.';
+                } finally {
+                    if (!controller.signal.aborted) button.disabled = false;
+                }
+            };
+            return panel;
+        };
+        control.addTo(map);
+        return () => { controller.abort(); control.remove(); };
     }, [map]);
     return null;
 }
