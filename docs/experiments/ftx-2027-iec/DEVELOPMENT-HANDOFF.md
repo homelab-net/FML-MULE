@@ -36,6 +36,25 @@ workflow on a passing revision and independently exercise its failed-gate
 path; measure timings rather than assert a speed improvement.
 Do not advance implementation scope until the current CI is reconciled.
 
+## Epic 2.1 continuation
+
+PR #251 was owner-merged at `cd492f1`. Its final rapid feedback job
+passed at inspection; the comprehensive jobs were not all complete then.
+Epic 2.1 branches from that commit. It serves a static browser diagnostic
+through the existing OTS HTTPS listener, links it from the existing
+portal, and adds renderer and fake-browser tests. The Node 22 step reuses
+the existing Markdown job's toolchain. No certificate issuance, admission
+or identity logic changes. Related uncertainty: FML-AUD-005,
+TBR-ID-01 and TBR-TIME-01.
+
+Run the renderer tests and `node --test test/ftx-2027-iec/browser-check.test.mjs`.
+Execute the handset matrix in section 8 of the deployment guide; browser
+warning bypass, secure-context status and actual location fix must be
+recorded separately. Check the existing certificate's name and validity
+on the node. No real handset or certificate result is asserted. Proceed
+to Epic 2.2 using the observed trust results; do not make an untested
+certificate-warning bypass a supported GPS path.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
