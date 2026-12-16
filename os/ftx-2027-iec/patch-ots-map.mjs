@@ -157,6 +157,13 @@ function toolPanel(label: string, name: string) {
     summary.textContent = label;
     const panel = L.DomUtil.create('div', 'ftx-tool-panel', wrapper);
     wrapper.prepend(summary);
+    wrapper.open = !participantMode();
+    wrapper.addEventListener('toggle', () => {
+        if (!participantMode() || !wrapper.open) return;
+        document.querySelectorAll<HTMLDetailsElement>('.ftx-tool[open]').forEach(other => {
+            if (other !== wrapper) other.open = false;
+        });
+    });
     L.DomEvent.disableClickPropagation(wrapper);
     L.DomEvent.disableScrollPropagation(wrapper);
     return {wrapper, panel};
@@ -363,7 +370,9 @@ export function patchMap(source) {
         .replace(imported, "TileLayer, useMap")
         .replace(entry, component + entry)
         .replace("import 'leaflet/dist/leaflet.css';",
-            "import 'leaflet/dist/leaflet.css';\nimport './ftx-participant.css';");
+            "import 'leaflet/dist/leaflet.css';\nimport './ftx-participant.css';")
+        .replace('<Paper shadow="xl" radius="md" p="md" withBorder>',
+            '<Paper className="ftx-map-paper" shadow="xl" radius="md" p="md" withBorder>');
     if (/tile\.openstreetmap\.org|mt[01]\.google\.com|maptiles\.arcgis\.com|server\.arcgisonline\.com|mesonet\.agron\.iastate\.edu|www\.google\.com\/maps\/vt/.test(patched)) {
         throw new Error("External basemap survived patch");
     }
