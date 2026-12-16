@@ -332,9 +332,13 @@ def register_position_route(blueprint: object) -> None:
         )
 
     def browser_identity(user_id: int) -> tuple[str, str] | None:
-        matches = db.session.execute(
-            select(EUD).where(EUD.user_id == user_id, EUD.platform == PLATFORM)
-        ).scalars().all()
+        matches = (
+            db.session.execute(
+                select(EUD).where(EUD.user_id == user_id, EUD.platform == PLATFORM)
+            )
+            .scalars()
+            .all()
+        )
         if len(matches) != 1:
             return None
         eud = matches[0]
@@ -348,10 +352,9 @@ def register_position_route(blueprint: object) -> None:
 
     def receive_state(user_id: int) -> tuple[set[str], tuple[str, str] | None]:
         try:
-            if (
-                current_app.config.get("FTX_BROWSER_GROUP_CHAT_ENABLED") is not True
-                or not active_participant(user_id)
-            ):
+            if current_app.config.get(
+                "FTX_BROWSER_GROUP_CHAT_ENABLED"
+            ) is not True or not active_participant(user_id):
                 return set(), None
             return (
                 group_keys(membership_names(user_id, Group.OUT)),
@@ -415,9 +418,13 @@ def register_position_route(blueprint: object) -> None:
         if not group_keys(membership_names(user.id, Group.OUT)):
             db.session.rollback()
             return jsonify({"success": False, "error": "Receive group required"}), 403
-        matches = db.session.execute(
-            select(EUD).where(EUD.user_id == user.id, EUD.platform == PLATFORM)
-        ).scalars().all()
+        matches = (
+            db.session.execute(
+                select(EUD).where(EUD.user_id == user.id, EUD.platform == PLATFORM)
+            )
+            .scalars()
+            .all()
+        )
         if not matches:
             db.session.add(
                 EUD(
@@ -449,12 +456,16 @@ def register_position_route(blueprint: object) -> None:
         user_id = current_user.id
         if not active_participant(user_id):
             return jsonify({"success": False, "error": "Not permitted"}), 403
-        candidates = db.session.execute(
-            select(EUD.uid)
-            .where(EUD.user_id.is_not(None), EUD.user_id != user_id)
-            .order_by(EUD.callsign, EUD.uid)
-            .limit(256)
-        ).scalars().all()
+        candidates = (
+            db.session.execute(
+                select(EUD.uid)
+                .where(EUD.user_id.is_not(None), EUD.user_id != user_id)
+                .order_by(EUD.callsign, EUD.uid)
+                .limit(256)
+            )
+            .scalars()
+            .all()
+        )
         contacts = []
         for uid in candidates:
             target = resolve_contact(uid, user_id)
@@ -521,9 +532,7 @@ def register_position_route(blueprint: object) -> None:
                             continue
                     elif method.exchange != "groups" or method.routing_key not in keys:
                         continue
-                    message = received_group_message(
-                        body, identity if direct else None
-                    )
+                    message = received_group_message(body, identity if direct else None)
                     if message is None:
                         continue
                     try:

@@ -80,7 +80,8 @@ real service integration and capacity remain unverified.
 Epic 3.6 initial parallel UI slice adds an explicit map-first participant
 view with dismissible controls and real socket connection indication.
 The iTAK recording is the owner UX reference. Native TAK is primary;
-mobile/desktop qualification and complete icon toolbar remain outstanding. The original PR's verification gates are not waived.
+mobile/desktop qualification and complete icon toolbar remain outstanding. The original
+PR's verification gates are not waived.
 The 3.2 alignment revision shares the native XYZ ingress, permits future
 logical source catalogs and runtime node-local HTTPS selection, and
 separates requestable zoom from installed coverage. Node-local HTTPS
