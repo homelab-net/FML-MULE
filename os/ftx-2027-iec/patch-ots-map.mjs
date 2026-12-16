@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 
 export const upstreamCommit = "e2a9976b0494acadc777a2f94923c84348ff48a1";
 
-const localLayers = `                    <LocalBasemaps />`;
+const localLayers = `                    <LocalBasemaps />\n                    <BrowserCheckIn />`;
 
 const component = `
 type LocalMap = {
@@ -142,6 +142,65 @@ function LocalBasemaps() {
             })}
         </LayersControl>
     );
+}
+
+function BrowserCheckIn() {
+    const map = useMap();
+    useEffect(() => {
+        const controller = new AbortController();
+        let disposed = false;
+        const control = new L.Control({position: 'topleft'});
+        control.onAdd = () => {
+            const panel = L.DomUtil.create('div', 'leaflet-bar');
+            panel.style.background = 'white';
+            panel.style.color = 'black';
+            panel.style.padding = '0.5rem';
+            L.DomEvent.disableClickPropagation(panel);
+            L.DomEvent.disableScrollPropagation(panel);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Share one location';
+            const status = document.createElement('div');
+            status.setAttribute('role', 'status');
+            status.textContent = 'Shares one fix with the exercise network.';
+            panel.append(button, status);
+            button.disabled = !window.isSecureContext || !navigator.geolocation;
+            if (button.disabled) status.textContent = 'Verified HTTPS and location required.';
+            button.onclick = () => {
+                if (disposed || button.disabled) return;
+                if (!window.confirm('Share your current location once with the exercise network?')) return;
+                button.disabled = true;
+                status.textContent = 'Requesting location';
+                navigator.geolocation.getCurrentPosition(async position => {
+                    if (disposed) return;
+                    try {
+                        const {latitude, longitude, accuracy} = position.coords;
+                        const response = await axios.post('/api/ftx/browser/position',
+                            {latitude, longitude, accuracy}, {
+                                withCredentials: true, withXSRFToken: true,
+                                signal: controller.signal, timeout: 10000
+                            });
+                        if (!disposed) status.textContent = response.status === 202
+                            ? 'Check-in accepted by server; delivery not confirmed.'
+                            : 'Check-in not confirmed.';
+                    } catch {
+                        if (!disposed) status.textContent = 'Check-in failed or not enabled.';
+                    } finally {
+                        if (!disposed) button.disabled = false;
+                    }
+                }, () => {
+                    if (!disposed) {
+                        status.textContent = 'Location unavailable or permission denied.';
+                        button.disabled = false;
+                    }
+                }, {maximumAge: 0, timeout: 30000});
+            };
+            return panel;
+        };
+        control.addTo(map);
+        return () => { disposed = true; controller.abort(); control.remove(); };
+    }, [map]);
+    return null;
 }
 
 `;
