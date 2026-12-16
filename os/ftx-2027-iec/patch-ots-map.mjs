@@ -192,6 +192,8 @@ function ParticipantTools() {
         const tools = new L.Control({position: 'topright'});
         let disposed = false;
         let localFix: L.Circle | undefined;
+        let removeFullscreenListener = () => {};
+        let ownsFullscreen = false;
         tools.onAdd = () => {
             const panel = L.DomUtil.create('div', 'leaflet-bar ftx-map-tools');
             L.DomEvent.disableClickPropagation(panel);
@@ -224,7 +226,50 @@ function ParticipantTools() {
             const exit = document.createElement('a');
             exit.href = '/map';
             exit.textContent = 'Standard view';
-            panel.append(center, note, exit);
+            const fullscreen = document.createElement('button');
+            fullscreen.type = 'button';
+            fullscreen.className = 'ftx-kiosk-toggle';
+            const fullscreenStatus = document.createElement('div');
+            fullscreenStatus.setAttribute('role', 'status');
+            const canFullscreen = document.fullscreenEnabled
+                && typeof document.documentElement.requestFullscreen === 'function';
+            const updateFullscreen = () => {
+                const active = Boolean(document.fullscreenElement);
+                fullscreen.textContent = active ? 'Exit fullscreen' : 'Fullscreen';
+                fullscreen.setAttribute('aria-pressed', String(active));
+                fullscreen.disabled = !canFullscreen && !active;
+                if (!active) ownsFullscreen = false;
+                map.invalidateSize();
+            };
+            updateFullscreen();
+            if (!canFullscreen) {
+                fullscreenStatus.textContent = 'Browser fullscreen unavailable. Map still fills the viewport.';
+            }
+            document.addEventListener('fullscreenchange', updateFullscreen);
+            removeFullscreenListener = () =>
+                document.removeEventListener('fullscreenchange', updateFullscreen);
+            fullscreen.onclick = async () => {
+                if (disposed || fullscreen.disabled) return;
+                fullscreen.disabled = true;
+                try {
+                    if (document.fullscreenElement) {
+                        await document.exitFullscreen();
+                        ownsFullscreen = false;
+                    } else {
+                        // Use the document so tool sheets and dialogs remain visible.
+                        await document.documentElement.requestFullscreen();
+                        ownsFullscreen = true;
+                        if (disposed && document.fullscreenElement)
+                            await document.exitFullscreen();
+                    }
+                    fullscreenStatus.textContent = '';
+                } catch {
+                    if (!disposed) fullscreenStatus.textContent = 'Fullscreen unavailable or declined.';
+                } finally {
+                    if (!disposed) updateFullscreen();
+                }
+            };
+            panel.append(fullscreen, fullscreenStatus, center, note, exit);
             return panel;
         };
         tools.addTo(map);
@@ -234,6 +279,9 @@ function ParticipantTools() {
             window.cancelAnimationFrame(frame);
             socket.off('connect', update);
             socket.off('disconnect', update);
+            removeFullscreenListener();
+            if (ownsFullscreen && document.fullscreenElement)
+                void document.exitFullscreen().catch(() => {});
             statusControl.remove();
             tools.remove();
             localFix?.remove();
@@ -369,6 +417,7 @@ export function patchMap(source) {
     const patched = (source.slice(0, start) + localLayers + "\n" + source.slice(end))
         .replace(imported, "TileLayer, useMap")
         .replace(entry, component + entry)
+        .replace(last, '                    {!participantMode() && <FullscreenControl />}')
         .replace("import 'leaflet/dist/leaflet.css';",
             "import 'leaflet/dist/leaflet.css';\nimport './ftx-participant.css';")
         .replace('<Paper shadow="xl" radius="md" p="md" withBorder>',
