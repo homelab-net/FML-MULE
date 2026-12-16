@@ -75,3 +75,35 @@ def test_staged_maps_are_returned_for_content_checks(tmp_path: Path) -> None:
 
 def test_empty_result_cannot_pass() -> None:
     assert not smoke.Results().ok
+
+
+def test_reader_retains_fragment_and_multiple_events() -> None:
+    reader = smoke.EventReader(MagicMock())
+    first = b'<event uid="first"></event>'
+    second = b'<event uid="second"></event>'
+    third = b'<event uid="third"></event>'
+    assert reader.feed(first[:10]) == []
+    events = reader.feed(first[10:] + second + third[:12])
+    assert [event.get("uid") for event in events] == ["first", "second"]
+    assert [event.get("uid") for event in reader.feed(third[12:])] == ["third"]
+    assert reader.pending == b""
+
+
+def test_reader_records_closed_stream() -> None:
+    stream = MagicMock()
+    stream.recv.side_effect = [b'<event uid="one"></event>', b""]
+    reader = smoke.EventReader(stream)
+    assert [event.get("uid") for event in reader.read(1)] == ["one"]
+    assert reader.closed
+    assert reader.read(1) == []
+    assert stream.recv.call_count == 2
+
+
+def test_chat_matching_uses_identity_and_retains_duplicates() -> None:
+    reader = smoke.EventReader(MagicMock())
+    first = smoke.geochat("sender", "SENDER", "same text", "first")
+    second = smoke.geochat("sender", "SENDER", "same text", "second")
+    events = reader.feed(first + second + first)
+    assert smoke.matching_chat(events, "second") == [events[1]]
+    assert smoke.matching_chat(events, "first") == [events[0], events[2]]
+    assert smoke.matching_chat(events, "missing") == []
