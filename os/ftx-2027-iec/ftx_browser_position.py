@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
-from xml.etree.ElementTree import Element, SubElement, tostring
+from xml.etree.ElementTree import Element, ParseError, SubElement, fromstring, tostring
 
 PLATFORM = "FML Browser"
 MIN_INTERVAL = 30
@@ -154,17 +156,196 @@ def group_chat_xml(uid: str, callsign: str, message: str, now: datetime) -> str:
     return tostring(event, encoding="unicode")
 
 
+def group_keys(names: list[str]) -> set[str]:
+    """Use exact, explicit group names, never anonymous or wildcard bindings."""
+    return {
+        name + ".OUT"
+        for name in names
+        if name and name != "__ANON__" and "*" not in name and "#" not in name
+    }
+
+
+def received_group_message(body: bytes) -> dict[str, str] | None:
+    """Project only native broadcast chat, rejecting private or malformed CoT."""
+    if len(body) > 32768:
+        return None
+    try:
+        envelope = json.loads(body)
+        if not isinstance(envelope, dict):
+            return None
+        cot = envelope.get("cot")
+        sender = envelope.get("uid")
+        if not isinstance(cot, str) or not isinstance(sender, str):
+            return None
+        # Bound input and refuse DTDs, entities and other markup declarations.
+        if len(cot) > 16384 or "<!" in cot:
+            return None
+        event = fromstring(cot)  # noqa: S314 (bounded; declarations refused above)
+        if (
+            event.tag != "event"
+            or event.get("type") != "b-t-f"
+            or any("}" in node.tag or ":" in node.tag for node in event.iter())
+            or event.find(".//dest") is not None
+        ):
+            return None
+        chat = event.find("./detail/__chat")
+        group = event.find("./detail/__chat/chatgrp")
+        remarks = event.find("./detail/remarks")
+        if chat is None or group is None or remarks is None:
+            return None
+        if (
+            chat.get("id") != "All Chat Rooms"
+            or chat.get("chatroom") != "All Chat Rooms"
+            or group.get("uid0") != sender
+            or group.get("uid1") != "All Chat Rooms"
+            or not sender
+            or len(sender) > 255
+        ):
+            return None
+        uid = event.get("uid", "")
+        if not uid or len(uid) > 255 or len(remarks):
+            return None
+        return {
+            "id": uid,
+            "sender_uid": sender,
+            "text": chat_text({"text": remarks.text}),
+        }
+    except (ParseError, ValueError, UnicodeError, RecursionError):
+        return None
+
+
 def register_position_route(blueprint: object) -> None:
     """Register before upstream registers its API blueprint."""
     import pika
-    from flask import Response, current_app, jsonify, request
+    from flask import Response, current_app, jsonify, request, stream_with_context
     from flask_security import auth_required, current_user
     from opentakserver.blueprints.ots_api.api import get_blocking_rabbitmq_channel
     from opentakserver.extensions import db, socketio
     from opentakserver.models.EUD import EUD
+    from opentakserver.models.Group import Group
+    from opentakserver.models.GroupUser import GroupUser
     from opentakserver.models.user import User
     from sqlalchemy import select
     from sqlalchemy.exc import IntegrityError
+
+    def membership_names(user_id: int, direction: str) -> list[str]:
+        query = (
+            select(Group.name)
+            .join(GroupUser, GroupUser.group_id == Group.id)
+            .where(
+                GroupUser.user_id == user_id,
+                GroupUser.direction == direction,
+                GroupUser.enabled.is_(True),
+            )
+        )
+        return list(db.session.execute(query).scalars().all())
+
+    def active_participant(user_id: int) -> bool:
+        user = db.session.execute(
+            select(User)
+            .where(User.id == user_id)
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()
+        return bool(
+            user
+            and user.active
+            and user.has_role("user")
+            and not user.has_role("administrator")
+            and re.fullmatch(r"[A-Za-z0-9_]{1,64}", user.username or "")
+            and not user.username.lower().startswith("gw_")
+        )
+
+    def receive_keys(user_id: int) -> set[str]:
+        try:
+            if not active_participant(user_id):
+                return set()
+            return group_keys(membership_names(user_id, Group.OUT))
+        finally:
+            db.session.remove()
+
+    @blueprint.route("/api/ftx/browser/group-chat/stream", methods=["GET"])
+    @auth_required()
+    def browser_group_stream() -> Response | tuple[Response, int]:
+        """Deliver live broadcast chat on the existing native receive groups."""
+        if current_app.config.get("FTX_BROWSER_GROUP_CHAT_ENABLED") is not True:
+            return jsonify({"success": False, "error": "Not enabled"}), 503
+        origin = request.headers.get("Origin")
+        if origin is not None:
+            same_origin = same_https_origin(origin, request.host)
+        else:
+            same_origin = request.headers.get("Sec-Fetch-Site") == "same-origin"
+        if not same_origin:
+            return jsonify({"success": False, "error": "Invalid origin"}), 403
+        if request.accept_mimetypes["text/event-stream"] <= 0:
+            return jsonify({"success": False, "error": "Stream required"}), 400
+        user_id = current_user.id
+        keys = receive_keys(user_id)
+        if not keys:
+            return jsonify({"success": False, "error": "Receive group required"}), 403
+
+        def messages() -> Iterator[str]:
+            connection = None
+            try:
+                connection, channel = get_blocking_rabbitmq_channel()
+                queue = channel.queue_declare(
+                    queue="",
+                    exclusive=True,
+                    auto_delete=True,
+                    arguments={"x-max-length": 64, "x-message-ttl": 30000},
+                ).method.queue
+                for key in keys:
+                    channel.queue_bind(queue=queue, exchange="groups", routing_key=key)
+                yield "event: ready\ndata: {}\n\n"
+                deadline = monotonic() + 25
+                for method, _properties, body in channel.consume(
+                    queue, auto_ack=True, inactivity_timeout=1
+                ):
+                    # Re-read enabled membership and account status even on idle.
+                    # Do not hold a database transaction while waiting on AMQP.
+                    if receive_keys(user_id) != keys:
+                        yield "event: revoked\ndata: {}\n\n"
+                        return
+                    if monotonic() >= deadline:
+                        return
+                    if method is None:
+                        yield ": heartbeat\n\n"
+                        continue
+                    if method.routing_key not in keys:
+                        continue
+                    message = received_group_message(body)
+                    if message is None:
+                        continue
+                    try:
+                        sender = db.session.execute(
+                            select(EUD).where(EUD.uid == message["sender_uid"])
+                        ).scalar_one_or_none()
+                        if (
+                            sender is None
+                            or sender.user_id is None
+                            or not sender.user
+                            or not sender.user.active
+                            or method.routing_key
+                            not in group_keys(membership_names(sender.user_id, Group.IN))
+                        ):
+                            continue
+                        # Resolve the displayed label from the existing EUD.
+                        message["sender"] = sender.callsign or sender.uid
+                        del message["sender_uid"]
+                    finally:
+                        db.session.remove()
+                    yield "event: chat\ndata: " + json.dumps(message) + "\n\n"
+            except (pika.exceptions.AMQPError, OSError):
+                yield "event: unavailable\ndata: {}\n\n"
+            finally:
+                db.session.remove()
+                if connection is not None and connection.is_open:
+                    connection.close()
+
+        return Response(
+            stream_with_context(messages()),
+            mimetype="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
 
     @blueprint.route("/api/ftx/browser/group-chat", methods=["POST"])
     @auth_required()
@@ -197,6 +378,10 @@ def register_position_route(blueprint: object) -> None:
             or user.username.lower().startswith("gw_")
         ):
             return jsonify({"success": False, "error": "Not permitted"}), 403
+        send_groups = membership_names(user.id, Group.IN)
+        if not send_groups or len(group_keys(send_groups)) != len(set(send_groups)):
+            db.session.rollback()
+            return jsonify({"success": False, "error": "Explicit send groups required"}), 403
         matches = (
             db.session.execute(
                 select(EUD).where(EUD.user_id == user.id, EUD.platform == PLATFORM)
