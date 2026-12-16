@@ -17,9 +17,7 @@ _spec.loader.exec_module(offline)
 
 
 def test_isolated_lab_accepts_only_loopback_and_local_bridge() -> None:
-    offline.require_isolation(
-        [{"ifname": "lo"}, {"ifname": "br0"}], [], {"lo", "br0"}
-    )
+    offline.require_isolation([{"ifname": "lo"}, {"ifname": "br0"}], [], {"lo", "br0"})
 
 
 @pytest.mark.parametrize(
