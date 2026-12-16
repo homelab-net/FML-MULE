@@ -492,9 +492,12 @@ requests external basemaps. For Epic 3.2,
 stage the local-map UI artifact on **both** nodes before the exercise,
 using the procedure below. Until the artifact is built, staged and tested,
 use the upstream map only in an isolated laboratory.
-The browser offers experimental single-fix check-in and group message
-submission, disabled by default. Reception and live interoperability are
-not qualified. Native apps must be installed before the exercise.
+The browser offers experimental single-fix check-in and live group chat,
+disabled by default. Chat requires explicitly enabled native OTS IN and
+OUT memberships for sending and receiving respectively. Anonymous and
+wildcard groups are excluded from browser reception. Use Connect live
+chat after login; missed messages are not replayed. Live interoperability
+is not qualified. Native apps must be installed before the exercise.
 Personal radios retain administrator-mediated channel onboarding as in the
 radio section above; no public channel key or separate OTS account is
 needed for radio-only participation. The portal and map downloads remain
