@@ -71,6 +71,10 @@ Epic 3.3 adds a disabled-by-default, consented single-fix browser
 check-in adapter and UI control. Nineteen pure validation and registration
 unit tests passed locally. Actual OTS authorization, parser delivery,
 native display and stale browser identity handling remain unverified.
+Epic 3.4 initial send-only slice adds a disabled-by-default browser
+GeoChat submission adapter. Native TAK is primary; browser is fallback.
+Native receipt, chat persistence, authorized reception, throttling and
+revocation behavior remain outstanding. This is not completed group chat.
 The 3.2 alignment revision shares the native XYZ ingress, permits future
 logical source catalogs and runtime node-local HTTPS selection, and
 separates requestable zoom from installed coverage. Node-local HTTPS
