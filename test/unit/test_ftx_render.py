@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import itertools
+import json
 import sys
 from pathlib import Path
 
@@ -574,6 +575,8 @@ def test_browser_check_uses_existing_tls_listener(tmp_path: Path) -> None:
     assert "opentakserver.pem;" in browser_tls
     assert nginx.count("opentakserver.pem;") == 2
     assert "location = /join/portal { return 302 http://enroll.ftx.lan/; }" in nginx
+    assert "include /etc/nginx/snippets/ftx-map-service.conf;" in nginx
+    assert "location = /ftx-map-config.json {" in nginx
     assert "location = /browser-check.html {" in nginx
     assert "root /var/lib/fml-ftx/www;" in nginx
     assert "window.isSecureContext" in page
@@ -593,9 +596,16 @@ def test_portal_lists_all_participant_paths(tmp_path: Path) -> None:
         assert f'href="https://ots.ftx.lan/join/?client={client}"' in portal
     assert 'id="radio"' in portal
     assert "private channel key is not published here" in portal
-    assert "Browser TAK map," in portal
+    assert 'href="https://ots.ftx.lan/login"' in portal
+    assert 'href="https://ots.ftx.lan/map"' in portal
+    assert "local-map UI build" in portal
     assert "does not provide an" in portal
     assert "/join/?client=radio" not in portal
+    assert 'id="wintak"' in portal
+    assert portal.index('id="atak"') < portal.index('id="browser"')
+    assert portal.index('id="itak"') < portal.index('id="browser"')
+    assert portal.index('id="wintak"') < portal.index('id="browser"')
+    assert "Browser fallback (experimental)" in portal
 
 
 def test_authority_ingress_requires_bootstrap(tmp_path: Path) -> None:
@@ -634,3 +644,35 @@ def test_bootstrap_refuses_when_old_password_still_works(
     monkeypatch.setattr(boot, "wait_up", lambda api, seconds: None)
     monkeypatch.setattr(boot, "read_secret", lambda p, k: "configured-pw")
     assert boot.main(["--secrets", "unused"]) == 1
+
+
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_map_service_has_stable_tile_contract(tmp_path: Path, name: str) -> None:
+    r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    nginx = tmp_path / "etc/nginx"
+    snippet = (nginx / "snippets/ftx-map-service.conf").read_text()
+    portal = (nginx / "sites-available/ftx-portal").read_text()
+    assert "include /etc/nginx/snippets/ftx-map-service.conf;" in portal
+    assert "location = /map-manifest.json {" in snippet
+    assert "alias /var/lib/fml-ftx/maps/manifest.json;" in snippet
+    assert "proxy_pass http://127.0.0.1:3000/$1;" in snippet
+    assert '})$" {' in snippet
+    assert snippet.count(chr(36)) == 2
+    assert "location /tiles/ { return 404; }" in snippet
+    config = json.loads(
+        (tmp_path / "var/lib/fml-ftx/www/ftx-map-config.json").read_text()
+    )
+    assert config == {"origin": "", "local_origin": "https://maps.ftx.lan"}
+
+
+def test_map_origin_can_change_without_rebuilding_ui(tmp_path: Path) -> None:
+    d = dep()
+    d["browser_map_local_https"] = True
+    r.render(d, node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    config = json.loads(
+        (tmp_path / "var/lib/fml-ftx/www/ftx-map-config.json").read_text()
+    )
+    assert config["origin"] == "https://maps.ftx.lan"
+    d["browser_map_local_https"] = "true"
+    with pytest.raises(r.DeploymentError, match="must be a boolean"):
+        r.render(d, node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)

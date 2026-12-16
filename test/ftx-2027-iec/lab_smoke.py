@@ -358,6 +358,14 @@ def participant_role_ok(profile: object, username: str) -> bool:
     )
 
 
+def map_state_ok(payload: object) -> bool:
+    """Check the four collections returned by the pinned OTS map endpoint."""
+    return isinstance(payload, dict) and all(
+        isinstance(payload.get(key), list)
+        for key in ("euds", "markers", "rb_lines", "casevacs")
+    )
+
+
 def check_web_access(
     admin: ots_bootstrap.Api, username: str, password: str, results: Results
 ) -> None:
@@ -380,6 +388,10 @@ def check_web_access(
     results.add("participant denied administrator roster", status in (401, 403))
     status, _ = api_read(admin, "/api/users/all")
     results.add("administrator can read roster", status == 200)
+    status, payload = api_read(participant, "/api/map_state")
+    results.add(
+        "participant can read map state", status == 200 and map_state_ok(payload)
+    )
 
 
 def check_account_revocation(

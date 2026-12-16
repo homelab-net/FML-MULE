@@ -447,6 +447,7 @@ def plan(
         "etc/hostapd/ftx.conf": "hostapd.conf",
         "etc/dnsmasq.d/ftx.conf": "dnsmasq.conf",
         "etc/nginx/sites-available/ftx-portal": "nginx-portal.conf",
+        "etc/nginx/snippets/ftx-map-service.conf": "nginx-map-service.conf",
         "etc/fml-ftx/martin.yaml": "martin.yaml",
         "etc/systemd/system/ftx-martin.service": "units/ftx-martin.service",
         "etc/chrony/conf.d/ftx.conf": "chrony-authority.conf"
@@ -697,6 +698,24 @@ def render(
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(map_source_xml(m, deployment["domain"]), "utf-8")
         written.append(p)
+    # Browser map ingress is a runtime deployment setting, not compiled into
+    # the frontend. The optional local HTTPS service requires independently
+    # provisioned node TLS and CORS; do not turn it on by default.
+    local_https = deployment.get("browser_map_local_https", False)
+    if not isinstance(local_https, bool):
+        raise DeploymentError("browser_map_local_https must be a boolean")
+    config = out / "var/lib/fml-ftx/www/ftx-map-config.json"
+    config.write_text(
+        json.dumps(
+            {
+                "origin": f"https://maps.{deployment['domain']}" if local_https else "",
+                "local_origin": f"https://maps.{deployment['domain']}",
+            }
+        )
+        + "\n",
+        "utf-8",
+    )
+    written.append(config)
     manifest = out / "etc/fml-ftx/node.json"
     manifest.parent.mkdir(parents=True, exist_ok=True)
     manifest.write_text(

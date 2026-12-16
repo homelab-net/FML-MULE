@@ -193,6 +193,155 @@ decision. Initial Epic 2 implementation is delivered; integration and
 handset verification are open. Proceed to Epic 3 only with these limits
 visible and preserve the upstream OTS service boundary.
 
+## Epic 3.1 continuation
+
+PR #253 was owner-merged at `c82fb79`. Its final Topology checks passed;
+Lint was pending at inspection. No full green baseline is asserted.
+
+Pinned OpenTAKServer-UI v1.8.2 source: src/routes.tsx defines /map;
+src/DefaultLayout.tsx redirects unauthenticated UI navigation to /login;
+src/pages/Login/Login.tsx redirects successful login to /dashboard;
+src/pages/Map/Map.tsx loads map state and subscribes to the existing socket
+events. The pinned backend map endpoint is authenticated and returns euds,
+markers, rb_lines and casevacs; its query is not a per-user visibility filter.
+The frontend login flag is not server authorization.
+
+The participant portal and browser join completion now link the upstream
+login and map, without a second UI, role, account store or data API. The
+existing lab smoke checks that an ordinary participant receives the four
+map collections and retains the anonymous and administrator denial checks.
+New tests are written, not executed locally. The map still uses external
+basemaps and overlays; do not enable field use yet. Live browser login,
+HTTPS ingress, socket access/revocation, map rendering and visibility
+policy remain unverified. Epic 3.2 replaces external map sources with
+local imagery through existing ingress and Martin. No new production
+identity decision or trade closure.
+
+## Epic 3.2 continuation
+
+The preceding PR #254 rapid job passed; comprehensive checks were still
+running at inspection. The pinned upstream UI commit is
+`e2a9976b0494acadc777a2f94923c84348ff48a1` (v1.8.2). The overlay replaces
+only the external basemap/overlay controls in Map.tsx, preserving native
+UI authentication, map-state and Socket.IO behavior. It uses the existing
+manifest and local raster tiles via the authority's HTTPS origin.
+The browser reads the authority's map store, not a nearby access node's
+store. Map manifest/tiles are already public locally. No new map daemon.
+
+Two Node 22 overlay tests passed locally; tested source and test files
+match their committed blob hashes. They verify source transformation and
+drift refusal, not the React runtime. The new CI job builds the pinned
+upstream UI with its immutable Yarn lock and packages a reviewed static
+artifact. The installer accepts the local archive and explicit SHA-256;
+stage both nodes before deployment. The original upstream UI remains
+the default when no artifact is staged, and is not field-ready for offline
+browser mapping. Offline configure cannot fetch a missing UI.
+
+The current full build, staged install, live nginx/Martin, browser
+rendering, network capture, and recovery tests are pending. Verify the
+actual patch build and test all other upstream browser routes for network
+dependencies; the overlay alone does not prove whole-application WAN
+independence. Do not advance a new runtime or close any trade based on
+this result. Next: authenticated consensual browser position reporting.
+
+## Epic 3.2 map interface alignment and CI repair
+
+The owner directed alignment with the selected local-first map design:
+the EUD addresses its own MULE; local store, mesh and permitted WAN
+resolution belong behind the map service. The browser and native HTTP
+portal now share the same XYZ ingress snippet and manifest path. The
+browser obtains its origin at runtime. The optional local HTTPS setting
+requires separately provisioned TLS and manifest CORS on every node;
+the current default still routes browser tiles through the authority.
+Do not claim the S1-local browser path is qualified. The frontend
+refreshes the catalog, accepts future logical sources, and separates
+request zoom limits from installed zooms. No mesh fetch, WAN fetch,
+cache policy or provider decision is implemented. The existing native
+HTTP map source remains unchanged.
+
+PR #254 head 80ef533 passed the new upstream UI build and all Topology
+jobs. Markdown failed one long line; rapid feedback failed 26 tests
+because an nginx regex anchor was not escaped for Python Template.
+Both causes are corrected. Dependent comprehensive jobs rejected the
+failed gate, rather than independently failing their test suites.
+The new shared snippet was tested locally with exact blob hash
+66d5525e7d1308aab74f8e3861265a83b047bce3: Python substitution, nginx -t,
+one valid XYZ request forwarded unchanged to a synthetic HTTP backend
+and three non-tile paths rejected. This is not a real Martin or TLS test.
+New renderer and overlay regression assertions are committed; revised
+build and complete CI remain pending.
+
+## Epic 3.3 continuation
+
+PR #251 finished with all twelve checks green. PR #254 head 5527f80
+passed rapid feedback, Markdown, the revised UI build and other completed
+static checks (nine green, four pending at inspection). The last two
+rapid failures on the preceding head were test assertions rejecting
+the valid nginx dollar signs. Corrected those assertions. Also removed
+a duplicated installer tail and restored the archive checksum guard;
+the corrected full installer still needs its comprehensive CI run.
+
+The initial browser check-in adapter registers a narrow endpoint in
+the pinned OTS 1.8.4 API module. The patched UI asks for explicit consent
+and one position fix; no background watch or automatic publishing.
+The endpoint is disabled unless the existing OTS config explicitly
+enables it. It requires native OTS authentication, an active ordinary
+account, same HTTPS origin and bounded numeric fields. The server owns
+the EUD UID and callsign; one browser identity per account is a
+prototype choice, not a production identity decision. The existing EUD
+table, parser and group routing are reused. The 30-second rate interval
+and 120-second event stale time are experimental defaults.
+A broker acknowledgement is not confirmation of downstream delivery.
+
+Nineteen pure unit tests passed locally; the adapter, patch utility and
+test module matched their committed Git blob hashes. These cases cover
+payload validation, origin checking, event construction and source
+registration idempotence, not actual Flask authentication or OTS routing.
+The UI overlay has additional source assertions; revised UI build and
+full CI are pending. The new endpoint remains disabled by default.
+Live auth, existing-session revocation, visibility policy, parser and
+broker delivery, native display, account collision and stale-map
+behavior remain open. Do not enable field publication on this evidence.
+The upstream map's broad visibility behavior is unchanged. Verify a
+disposable synthetic check-in end to end before proceeding beyond the
+lab. Continuous reporting and reconnect behavior remain unimplemented.
+
+## Epic 3.4 initial send slice and client priority
+
+Owner direction: native TAK (ATAK, iTAK, WinTAK and compatible clients)
+is the primary operational environment. The browser is a limited
+fallback, not a replacement or a competing primary application. Native
+interoperability and performance take precedence over browser feature
+parity. The local portal now presents native clients first. WinTAK
+qualification is outstanding; this is not an assertion of support.
+
+The preceding head ef98592 passed the UI build and all Topology jobs.
+Rapid lint rejected an unused S405 suppression; it was removed, with
+all gates preserved.
+
+The initial browser group-chat send slice accepts bounded plain text
+and constructs the existing All Chat Rooms GeoChat format, using the
+same account-owned EUD and OTS parser. It accepts no destination, UID
+or location from the browser. Group routing remains OTS-native; the
+room label does not imply delivery to all accounts. Messaging can create
+a browser identity without a position disclosure. The separate opt-in
+flag is disabled by default. Acceptance is a broker acknowledgement,
+not receipt or successful persistence. No browser chat database.
+
+This is send-only, not completed bidirectional chat. The pinned parser
+drops the zero-coordinate sentinel when parsing points, whereas GeoChat
+has a required point reference. Chat persistence and actual native
+receipt must be tested; do not fabricate coordinates to satisfy the
+schema. Browser reception must use an authorized native data path;
+do not expose an unfiltered message history. Server-side chat throttling,
+revocation races, group visibility, persistence and live receipt remain
+open. Do not enable field publication. The local copied pure helpers
+passed all 28 position/chat cases (including nine new cases); the test
+module matched its committed Git blob. This
+was not execution of the complete committed route module. Full current
+CI and real service execution are pending.
+Direct messages remain outside this initial slice.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |

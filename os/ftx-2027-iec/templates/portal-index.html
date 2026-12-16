@@ -22,24 +22,19 @@ radio, 911, or any emergency communications plan.</p>
 <div class="box" id="status">Status not loaded yet. It refreshes every 30 seconds.</div>
 
 <h2>1. Choose how to participate</h2>
+<p>Use a compatible native TAK app whenever available. The browser is a
+limited fallback, not the primary participant application.</p>
 <p>Use an existing exercise account if you have one. Otherwise create one
 through the local HTTPS join page. Confirm the server and certificate with
 the administrator before entering a password. Each TAK device needs a unique
 callsign; a new device does not require a new participant account.</p>
 <ul>
-<li><a href="#browser">Phone browser (no installed TAK app)</a></li>
-<li><a href="#atak">ATAK (Android)</a></li>
-<li><a href="#itak">iTAK (iPhone)</a></li>
+<li><a href="#atak">ATAK (Android) — primary</a></li>
+<li><a href="#itak">iTAK (iPhone) — primary</a></li>
+<li><a href="#wintak">WinTAK and other native TAK clients — primary</a></li>
+<li><a href="#browser">Browser fallback (no compatible native client)</a></li>
 <li><a href="#radio">Personal Meshtastic radio</a></li>
 </ul>
-
-<h3 id="browser">Browser (experimental)</h3>
-<p><a href="https://ots.${domain}/browser-check.html">Check HTTPS and location
-availability</a> first. If needed, ask the administrator for the verified
-exercise CA. The diagnostic does not share coordinates. Browser TAK map,
-position sharing and chat are not available yet. You may
-<a href="https://ots.${domain}/join/?client=browser">create an exercise account</a>
-for later use; no administrator access is required.</p>
 
 <h3 id="atak">ATAK (Android)</h3>
 <p>Already installed? Use your exercise account or
@@ -58,6 +53,29 @@ Host <b>ots.${domain}</b>, port 8089, protocol SSL, then your user name and
 password when asked. Allow "Local Network" access if asked.</p>
 <p>Native apps must already be installed; this network does not provide an
 app store or an installer.</p>
+
+<h3 id="wintak">WinTAK and other native TAK clients</h3>
+<p>Use an existing exercise account and the administrator's native client
+configuration for the local OTS service at <b>ots.${domain}</b>.
+Native desktop client interoperability is not yet qualified in this
+exercise. Do not substitute the browser simply because it is available.</p>
+
+<h3 id="browser">Browser fallback (experimental)</h3>
+<p><a href="https://ots.${domain}/browser-check.html">Check HTTPS and location
+availability</a> first. If needed, ask the administrator for the verified
+exercise CA. The diagnostic does not share coordinates. Use your ordinary
+exercise account to <a href="https://ots.${domain}/login">sign in to OpenTAKServer</a>,
+then select Map in its menu or
+<a href="https://ots.${domain}/map">open the map</a> after signing in.
+If you need an account,
+<a href="https://ots.${domain}/join/?client=browser">create one here</a>.
+For offline browser maps, the administrator must have staged the FTX
+local-map UI build on the authority and standby. The unmodified upstream
+UI still requests internet basemaps; do not use it in the field. Confirm
+that local map layers load with WAN and cellular data disconnected.
+Browser check-in and group message submission are disabled-by-default
+lab features. Browser message reception is not implemented. Use native
+TAK for normal operations.</p>
 
 <h3 id="radio">Personal Meshtastic radio</h3>
 <p>Use the installed Meshtastic app to pair with your radio. Ask the
@@ -81,7 +99,7 @@ If you may walk out of range, also keep a copy now: ATAK users import the
 offline copy; iTAK users download the exercise area from the live map.
 Instructions are in the participant section of the deployment guide.</small></p>
 
-<h2>3. Check that it works</h2>
+<h2>3. Check native TAK connectivity</h2>
 <ol>
 <li>Your own position appears on the map.</li>
 <li>Send a message to <b>All Chat Rooms</b> and ask someone to answer.</li>

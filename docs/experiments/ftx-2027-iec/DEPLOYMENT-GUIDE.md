@@ -475,19 +475,95 @@ is separate again. The join form does not bind or assign device UIDs or
 radio identities. Browser participant authorization and device association
 need live verification before browser publication is enabled.
 
-**Participant paths (Epic 2.3; integration pending).** Start at the local
-portal and select browser, ATAK, iTAK or personal Meshtastic radio. Existing
+**Participant paths (Epic 2.3; integration pending).** Native TAK is the
+primary operational environment: ATAK, iTAK, WinTAK and compatible native
+clients. Use the local portal to select a native client first. The browser
+is a reduced-capability fallback for participants without a compatible
+native client; Meshtastic is complementary. Desktop TAK qualification
+remains outstanding. Existing
 account holders skip registration; a new TAK device uses the same account
 with its own callsign. The ATAK, iTAK and browser links preselect guidance in
 the existing join form, not a new account type or authorization role. The
 form returns participants to the local instructions after registration.
-Browser access is still limited to the trust diagnostic until Epic 3 adds
-participant functions. Native apps must be installed before the exercise.
+The portal links to the existing OTS login and map routes (Epic 3.1).
+Sign in with an ordinary exercise account and select Map; the pinned UI
+redirects a fresh login to its dashboard. The unmodified upstream map
+requests external basemaps. For Epic 3.2,
+stage the local-map UI artifact on **both** nodes before the exercise,
+using the procedure below. Until the artifact is built, staged and tested,
+use the upstream map only in an isolated laboratory.
+The browser offers experimental single-fix check-in and group message
+submission, disabled by default. Reception and live interoperability are
+not qualified. Native apps must be installed before the exercise.
 Personal radios retain administrator-mediated channel onboarding as in the
 radio section above; no public channel key or separate OTS account is
 needed for radio-only participation. The portal and map downloads remain
 local to the connected node. Verify all four paths with WAN and cellular
 data disabled; browser account creation requires verified HTTPS.
+
+**Offline browser basemaps (Epic 3.2; build and integration pending).**
+The Lint workflow's Offline OTS UI build checks out the pinned UI commit,
+applies the map-only source overlay, installs its immutable Yarn lockfile
+and runs the upstream build. Download the successful run's
+`ftx-browser-ui` artifact from the trusted repository and verify its
+archive against the accompanying SHA-256. Stage the same reviewed artifact
+on both prospective authority and standby during standard provisioning:
+
+```sh
+sha256sum -c ftx-browser-ui.zip.sha256
+sudo os/ftx-2027-iec/install.sh --standard \
+  --browser-ui "$PWD/ftx-browser-ui.zip" \
+  --browser-ui-sha256 "$(cut -d ' ' -f 1 ftx-browser-ui.zip.sha256)"
+```
+
+For an already provisioned authority on a disposable lab, the same
+artifact arguments can be supplied to `install.sh --configure --lab`.
+Do not run standard setup again on an active deployment. The artifact is
+static UI only; subsequent configure and promotion keep the staged build.
+No Node or Yarn runtime is needed on the field node. The source checkout
+and dependency installation are build-time operations, not field steps.
+Without the optional archive, the original pinned upstream UI remains;
+that fallback is not an offline-map client. An offline configure refuses
+to download a missing UI.
+
+The HTTP map portal and the authority HTTPS ingress share a single
+`/tiles/<source>/z/x/y` contract and `/map-manifest.json` endpoint.
+The shared nginx snippet currently forwards to local Martin. It does not
+expose the Martin catalog or administration. Map imagery is already
+public within the local access network.
+
+The browser reads its map origin at runtime from `/ftx-map-config.json`.
+The default is the authority's HTTPS origin, an experimental fallback.
+The deployment flag `browser_map_local_https: true` selects the local
+`https://maps.<domain>` name without recompiling the UI. Do not enable it
+until each node has an independently provisioned, hostname-valid HTTPS
+map listener and the manifest permits cross-origin reads from the OTS
+origin. The flag does not install that listener or its certificates.
+No cross-origin credentials are sent with the manifest request.
+
+The client refreshes the manifest every 30 seconds, preserves the selected
+source where possible, and fits the first map's bounds once. It accepts the
+existing installed `maps` list or a future logical `sources` catalog. Source
+request limits (`request_min_zoom`, `request_max_zoom`, default 0–20) are
+separate from installed coverage. Missing tiles remain legitimate requests;
+the UI does not upscale installed imagery instead of asking for a tile.
+No external fallback is introduced. A missing service shows a status notice.
+
+The node-local map service remains the production target (S1), independent
+of the shared TAK server (S2). Future peer lookup and guarded WAN enrichment
+belong behind the same endpoint, with separate expiring fetch storage and
+operating-mode and provider gates. These mechanisms, node-local HTTPS and
+the logical source catalog producer are not implemented here. Until then
+the browser's default imagery path depends on reaching the authority.
+
+On the staged build, use a fresh browser with verified HTTPS, disable WAN
+and cellular, sign in, select Map, and inspect the browser network log.
+Verify imagery and topo at staged zoom levels, native position display,
+layer switching, empty/missing manifest behavior and tile service errors.
+Confirm no external map requests and compare tile bytes to the original
+store. Repeat on a promoted standby. The first UI build passed before the map
+alignment changes. The revised build, live Martin integration, browser
+behavior and other UI network requests remain to be checked.
 
 **Browser trust characterization (Epic 2.1; handset results pending).**
 Before entering credentials, confirm the deployment's network and server

@@ -113,6 +113,47 @@ blocked-account map. Database commands are substituted; these tests do not
 establish a real SQL restore, service startup, handset trust, or distributed
 revocation. The above live test remains required.
 
+## Experimental browser check-in (Epic 3.3)
+
+The browser UI overlay adds a single-fix sharing control. It is not a
+background tracker. The pinned OTS adapter is installed locally and
+disabled by default. On a disposable isolated lab only, the administrator
+may set `FTX_BROWSER_POSITION_ENABLED: true` in the existing OTS config.yml
+and restart the OTS service after reviewing the new route. Reset the flag
+and restore the lab snapshot after testing. Do not enable field use until
+authorization and parser integration are verified.
+
+Test with synthetic coordinates and ordinary test accounts. Verify that
+disabled, anonymous, blocked, administrator, wrong-origin, oversized,
+invalid and identity-injection requests are rejected. Confirm the
+browser asks before acquiring a location, and does not publish without
+consent. Verify a second request is throttled, no arbitrary identity is
+accepted, the server reuses one EUD per account, and a collision fails.
+Observe a broker acceptance separately from actual parser persistence
+and native client receipt. Confirm the last point is shown as historical
+after it ages; the stale display policy is still outstanding. Inspect
+the existing map and event subscription visibility and revocation
+boundaries before allowing real participant data. Test with WAN denied.
+
+## Experimental browser group message (Epic 3.4 initial slice)
+
+Native TAK is the primary operational interface. The browser send control
+is fallback-only and does not yet receive chat. On a disposable isolated
+lab only, the administrator may enable `FTX_BROWSER_GROUP_CHAT_ENABLED`
+in the existing OTS config after reviewing the route. Reset the flag
+and restore the lab after testing. Do not enable field use.
+
+Test disabled, unauthenticated, blocked, wrong-origin and privileged
+account rejection; validate text bounds and rejection of identity or
+destination fields. Use synthetic accounts and messages. Check that a
+browser account can submit without sharing its location. Verify actual
+native receipt and parser persistence separately from broker acceptance.
+The pinned parser discards zero-coordinate points and the chat model
+requires a point reference; characterize this without inventing a
+participant location. Verify OTS group boundaries, rate limits and
+revocation before any field activation. Authorized browser reception
+is still outstanding. No unfiltered message history should be exposed.
+
 ## Native client workload (Epic 1.4)
 
 After the functional smoke scenario passes on a disposable, provisioned lab

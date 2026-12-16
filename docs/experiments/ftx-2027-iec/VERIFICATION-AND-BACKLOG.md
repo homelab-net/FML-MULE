@@ -57,6 +57,30 @@ removal of a standby-only leaf. Tests exercise the existing archive and
 certificate-selection paths with substituted SQL commands. The laboratory
 README records the outstanding live credential-continuity and stale
 snapshot cases. No new recovery architecture or qualification claim.
+Epic 3.1 exposes the upstream browser login and map entry through the
+participant portal and checks ordinary-user map-state response shape in
+lab smoke. External map sources remain until Epic 3.2; browser use is
+laboratory-only with WAN disconnected. Live login, map rendering and
+socket authorization remain unverified.
+Epic 3.2 adds a pinned upstream map source overlay, same-origin HTTPS
+manifest/raster ingress and optional prebuilt artifact provisioning on both
+nodes. Two source-overlay tests passed locally; the upstream build, real
+browser tile requests, WAN-denied behavior and recovery remain unverified.
+No alternate map service or runtime package is introduced.
+Epic 3.3 adds a disabled-by-default, consented single-fix browser
+check-in adapter and UI control. Nineteen pure validation and registration
+unit tests passed locally. Actual OTS authorization, parser delivery,
+native display and stale browser identity handling remain unverified.
+Epic 3.4 initial send-only slice adds a disabled-by-default browser
+GeoChat submission adapter. Native TAK is primary; browser is fallback.
+Native receipt, chat persistence, authorized reception, throttling and
+revocation behavior remain outstanding. This is not completed group chat.
+The 3.2 alignment revision shares the native XYZ ingress, permits future
+logical source catalogs and runtime node-local HTTPS selection, and
+separates requestable zoom from installed coverage. Node-local HTTPS
+provisioning, peer retrieval and WAN fetch/cache remain open. The shared
+snippet passed isolated template substitution, nginx syntax and synthetic
+upstream forwarding tests; the revised UI build and full CI are pending.
 
 | Test | Where | Result |
 | --- | --- | --- |

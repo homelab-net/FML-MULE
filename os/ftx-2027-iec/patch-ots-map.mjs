@@ -1,0 +1,295 @@
+// Apply the FTX map-only overlay to the pinned upstream OTS UI source.
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+export const upstreamCommit = "e2a9976b0494acadc777a2f94923c84348ff48a1";
+
+const localLayers = `                    <LocalBasemaps />\n                    <BrowserCheckIn />
+                    <BrowserGroupChat />`;
+
+const component = `
+type LocalMap = {
+    id: string;
+    title: string;
+    min_zoom?: number;
+    max_zoom?: number;
+    attribution: string;
+    pull?: { bounds?: number[] };
+    request_min_zoom?: number;
+    request_max_zoom?: number;
+};
+
+function localMapValid(value: unknown): value is LocalMap {
+    if (!value || typeof value !== 'object') return false;
+    const m = value as LocalMap;
+    return typeof m.id === 'string' && /^[a-z0-9][a-z0-9-]{0,40}$/.test(m.id)
+        && typeof m.title === 'string' && typeof m.attribution === 'string';
+}
+
+function requestZooms(m: LocalMap): [number, number] {
+    // Installed coverage is not the limit of a logical source. The service
+    // decides whether a requested tile is a local hit, peer hit, WAN hit or miss.
+    const min = m.request_min_zoom ?? 0;
+    const max = m.request_max_zoom ?? 20;
+    return Number.isInteger(min) && Number.isInteger(max) && min >= 0
+        && max <= 20 && min <= max ? [min, max] : [0, 20];
+}
+
+function mapOrigin(config: unknown): string {
+    if (!config || typeof config !== 'object') throw new Error('Invalid map configuration');
+    const c = config as { origin?: unknown; local_origin?: unknown };
+    if (c.origin === '') return '';
+    if (typeof c.origin !== 'string' || c.origin !== c.local_origin)
+        throw new Error('Invalid map origin');
+    const local = new URL(c.origin);
+    if (local.protocol !== 'https:' || !local.hostname.startsWith('maps.')
+        || local.origin !== c.origin || local.username || local.password)
+        throw new Error('Invalid local map origin');
+    return local.origin;
+}
+
+function escapeAttribution(value: string): string {
+    return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
+
+function LocalBasemaps() {
+    const map = useMap();
+    const [maps, setMaps] = useState<LocalMap[]>([]);
+    const [status, setStatus] = useState('Loading local maps');
+    const [origin, setOrigin] = useState('');
+    const [selected, setSelected] = useState('');
+    useEffect(() => {
+        const controller = new AbortController();
+        let fitted = false;
+        let loading = false;
+        async function refresh() {
+            if (loading || controller.signal.aborted) return;
+            loading = true;
+            try {
+                const options = {cache: 'no-store' as const, signal: controller.signal};
+                const config = await fetch('/ftx-map-config.json', options);
+                if (!config.ok) throw new Error('Map configuration unavailable');
+                const base = mapOrigin(await config.json());
+                const response = await fetch(base + '/map-manifest.json',
+                    {...options, credentials: 'omit'});
+                if (!response.ok) throw new Error('Map manifest unavailable');
+                const data = await response.json();
+                if (controller.signal.aborted) return;
+                // A future logical source catalog may include sources with no
+                // installed tiles. Existing FTX manifests list installed maps.
+                const catalog = Array.isArray(data.sources) ? data.sources : data.maps;
+                const entries: LocalMap[] = Array.isArray(catalog)
+                    ? catalog.filter(localMapValid) : [];
+                setOrigin(base);
+                setMaps(previous => JSON.stringify(previous) === JSON.stringify(entries)
+                    ? previous : entries);
+                setSelected(previous => entries.some(m => m.id === previous)
+                    ? previous : (entries[0]?.id ?? ''));
+                setStatus(entries.length ? '' : 'No local map sources available');
+                const b = entries[0]?.pull?.bounds;
+                if (!fitted && Array.isArray(b) && b.length === 4 && b.every(Number.isFinite)
+                    && b[0] >= -180 && b[2] <= 180 && b[1] >= -85 && b[3] <= 85
+                    && b[0] < b[2] && b[1] < b[3]) {
+                    map.fitBounds([[b[1], b[0]], [b[3], b[2]]]);
+                }
+                if (entries.length) fitted = true;
+            } catch {
+                if (!controller.signal.aborted) setStatus('Local map service unavailable');
+            } finally {
+                loading = false;
+            }
+        }
+        void refresh();
+        const timer = window.setInterval(refresh, 30000);
+        return () => { window.clearInterval(timer); controller.abort(); };
+    }, [map]);
+    useEffect(() => {
+        if (!status) return;
+        const control = new L.Control({position: 'bottomleft'});
+        control.onAdd = () => {
+            const el = L.DomUtil.create('div', 'leaflet-bar');
+            el.style.background = 'white';
+            el.style.color = 'black';
+            el.style.padding = '0.5rem';
+            el.textContent = status;
+            return el;
+        };
+        control.addTo(map);
+        return () => { control.remove(); };
+    }, [map, status]);
+    useEffect(() => {
+        function changed(event: L.LayersControlEvent) {
+            const source = maps.find(m => event.name === escapeAttribution(m.title + ' (' + m.id + ')'));
+            if (source) setSelected(source.id);
+        }
+        map.on('baselayerchange', changed);
+        return () => { map.off('baselayerchange', changed); };
+    }, [map, maps]);
+    return (
+        <LayersControl>
+            {maps.map(m => {
+                const [minZoom, maxZoom] = requestZooms(m);
+                return (
+                    <LayersControl.BaseLayer key={m.id}
+                        name={escapeAttribution(m.title + ' (' + m.id + ')')}
+                        checked={selected === m.id}>
+                        <TileLayer url={origin + '/tiles/' + m.id + '/{z}/{x}/{y}'}
+                            attribution={escapeAttribution(m.attribution)}
+                            minZoom={minZoom} maxZoom={maxZoom} noWrap />
+                    </LayersControl.BaseLayer>
+                );
+            })}
+        </LayersControl>
+    );
+}
+
+function BrowserCheckIn() {
+    const map = useMap();
+    useEffect(() => {
+        const controller = new AbortController();
+        let disposed = false;
+        const control = new L.Control({position: 'topleft'});
+        control.onAdd = () => {
+            const panel = L.DomUtil.create('div', 'leaflet-bar');
+            panel.style.background = 'white';
+            panel.style.color = 'black';
+            panel.style.padding = '0.5rem';
+            L.DomEvent.disableClickPropagation(panel);
+            L.DomEvent.disableScrollPropagation(panel);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Share one location';
+            const status = document.createElement('div');
+            status.setAttribute('role', 'status');
+            status.textContent = 'Shares one fix with the exercise network.';
+            panel.append(button, status);
+            button.disabled = !window.isSecureContext || !navigator.geolocation;
+            if (button.disabled) status.textContent = 'Verified HTTPS and location required.';
+            button.onclick = () => {
+                if (disposed || button.disabled) return;
+                if (!window.confirm('Share your current location once with the exercise network?')) return;
+                button.disabled = true;
+                status.textContent = 'Requesting location';
+                navigator.geolocation.getCurrentPosition(async position => {
+                    if (disposed) return;
+                    try {
+                        const {latitude, longitude, accuracy} = position.coords;
+                        const response = await axios.post('/api/ftx/browser/position',
+                            {latitude, longitude, accuracy}, {
+                                withCredentials: true, withXSRFToken: true,
+                                signal: controller.signal, timeout: 10000
+                            });
+                        if (!disposed) status.textContent = response.status === 202
+                            ? 'Check-in accepted by server; delivery not confirmed.'
+                            : 'Check-in not confirmed.';
+                    } catch {
+                        if (!disposed) status.textContent = 'Check-in failed or not enabled.';
+                    } finally {
+                        if (!disposed) button.disabled = false;
+                    }
+                }, () => {
+                    if (!disposed) {
+                        status.textContent = 'Location unavailable or permission denied.';
+                        button.disabled = false;
+                    }
+                }, {maximumAge: 0, timeout: 30000});
+            };
+            return panel;
+        };
+        control.addTo(map);
+        return () => { disposed = true; controller.abort(); control.remove(); };
+    }, [map]);
+    return null;
+}
+
+function BrowserGroupChat() {
+    const map = useMap();
+    useEffect(() => {
+        const controller = new AbortController();
+        const control = new L.Control({position: 'bottomright'});
+        control.onAdd = () => {
+            const panel = L.DomUtil.create('div', 'leaflet-bar');
+            panel.style.background = 'white';
+            panel.style.color = 'black';
+            panel.style.padding = '0.5rem';
+            panel.style.maxWidth = 'min(70vw, 280px)';
+            L.DomEvent.disableClickPropagation(panel);
+            L.DomEvent.disableScrollPropagation(panel);
+            const label = document.createElement('label');
+            label.textContent = 'Exercise group message (lab)';
+            const input = document.createElement('textarea');
+            input.rows = 2;
+            input.maxLength = 255;
+            input.style.width = '100%';
+            label.append(input);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Send to group';
+            const status = document.createElement('div');
+            status.setAttribute('role', 'status');
+            status.textContent = 'Send only; use native client to receive.';
+            panel.append(label, button, status);
+            button.disabled = !window.isSecureContext;
+            button.onclick = async () => {
+                if (button.disabled || controller.signal.aborted) return;
+                const text = input.value.trim();
+                if (!text || new TextEncoder().encode(text).length > 255) {
+                    status.textContent = 'Enter 1–255 UTF-8 bytes.';
+                    return;
+                }
+                button.disabled = true;
+                try {
+                    const response = await axios.post('/api/ftx/browser/group-chat',
+                        {text}, {withCredentials: true, withXSRFToken: true,
+                            signal: controller.signal, timeout: 10000});
+                    if (controller.signal.aborted) return;
+                    if (response.status === 202) {
+                        input.value = '';
+                        status.textContent = 'Accepted; delivery not confirmed.';
+                    } else {
+                        status.textContent = 'Delivery unknown.';
+                    }
+                } catch {
+                    if (!controller.signal.aborted)
+                        status.textContent = 'Not confirmed; check before resending.';
+                } finally {
+                    if (!controller.signal.aborted) button.disabled = false;
+                }
+            };
+            return panel;
+        };
+        control.addTo(map);
+        return () => { controller.abort(); control.remove(); };
+    }, [map]);
+    return null;
+}
+
+`;
+
+export function patchMap(source) {
+    const first = '                    <LayersControl>\n                        <LayersControl.BaseLayer name="OSM" checked>';
+    const last = '                    <FullscreenControl />';
+    const start = source.indexOf(first);
+    const end = source.indexOf(last, start);
+    const entry = "export default function Map() {";
+    const imported = "TileLayer, useMap, WMSTileLayer";
+    if (start < 0 || end < 0 || !source.includes(entry) || !source.includes(imported)
+        || !source.slice(start, end).includes("Google Terrain Overlay")) {
+        throw new Error("Pinned OTS map source differs; review overlay before upgrading");
+    }
+    const patched = (source.slice(0, start) + localLayers + "\n" + source.slice(end))
+        .replace(imported, "TileLayer, useMap")
+        .replace(entry, component + entry);
+    if (/tile\.openstreetmap\.org|mt[01]\.google\.com|maptiles\.arcgis\.com|server\.arcgisonline\.com|mesonet\.agron\.iastate\.edu|www\.google\.com\/maps\/vt/.test(patched)) {
+        throw new Error("External basemap survived patch");
+    }
+    return patched;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+    if (process.argv.length !== 3) throw new Error("usage: node patch-ots-map.mjs UPSTREAM_CHECKOUT");
+    const file = resolve(process.argv[2], "src/pages/Map/Map.tsx");
+    writeFileSync(file, patchMap(readFileSync(file, "utf8")));
+}

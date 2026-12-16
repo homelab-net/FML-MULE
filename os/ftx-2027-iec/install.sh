@@ -6,6 +6,7 @@
 #   sudo os/ftx-2027-iec/install.sh --configure [--lab]
 #   sudo os/ftx-2027-iec/install.sh --deployment FILE --node FILE
 #        [--secrets FILE] [--maps DIR] [--lab]
+#   Optional prebuilt offline UI: --browser-ui ZIP --browser-ui-sha256 HASH
 #
 #   --standard    the same install on every node, with no file to write: all
 #                 the software for either role, then setup mode, in which the
@@ -62,6 +63,7 @@ die() {
 say() { printf '\n== %s ==\n' "$*"; }
 
 DEPLOYMENT='' NODE='' SECRETS='' MAPS='' LAB=0 STANDARD=0 OFFLINE=0
+BROWSER_UI='' BROWSER_UI_SHA256=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --standard) STANDARD=1 && shift ;;
@@ -70,11 +72,18 @@ while [ $# -gt 0 ]; do
     --node) NODE=$2 && shift 2 ;;
     --secrets) SECRETS=$2 && shift 2 ;;
     --maps) MAPS=$2 && shift 2 ;;
+    --browser-ui) BROWSER_UI=$2 && shift 2 ;;
+    --browser-ui-sha256) BROWSER_UI_SHA256=$2 && shift 2 ;;
     --lab) LAB=1 && shift ;;
     *) die "unknown argument $1 (see the usage comment at the top)" ;;
   esac
 done
 [ "$(id -u)" -eq 0 ] || die "run as root"
+if [ -n "$BROWSER_UI" ] || [ -n "$BROWSER_UI_SHA256" ]; then
+  [ -f "$BROWSER_UI" ] || die "browser UI archive missing"
+  printf '%s\n' "$BROWSER_UI_SHA256" | grep -Eq '^[a-f0-9]{64}$' || die "browser UI SHA-256 required"
+  BROWSER_UI=$(realpath "$BROWSER_UI")
+fi
 if [ "$STANDARD" -eq 1 ]; then
   # Setup mode: a placeholder deployment the wizard replaces. Its node is a
   # host on its own, with the uplink port left out of the bridge so that two
@@ -311,6 +320,9 @@ if [ "$SOFT_ROLE" = authority ]; then
   # The installer's own steps, from site-packages/opentakserver as upstream's
   # debian_installer.sh runs them, as the ots user with the generated secrets.
   site=$("$PREFIX/ots-venv/bin/python" -c 'import opentakserver,os; print(os.path.dirname(opentakserver.__file__))')
+  # Narrow opt-in adapter; installed locally, no extra service or dependency.
+  install -m 0644 "$HERE/ftx_browser_position.py" "$site/ftx_browser_position.py"
+  "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-position.py" "$site"
   ots_flask() {
     # The secrets reach flask through the environment file the units use, read
     # by the ots user itself, so they never appear on a command line.
@@ -329,7 +341,20 @@ if [ "$SOFT_ROLE" = authority ]; then
   fi
 
   say "OpenTAKServer UI $OTS_UI_VERSION"
-  if [ "$(cat /var/www/html/opentakserver/.fml-ui-version 2>/dev/null)" != "$OTS_UI_VERSION" ]; then
+  if [ -n "$BROWSER_UI" ]; then
+    # A reviewed build artifact from the pinned UI source, supplied locally.
+    # Keep it in place on subsequent configure/recovery; never build on a node.
+    echo "$BROWSER_UI_SHA256  $BROWSER_UI" | sha256sum -c -
+    stage=$(mktemp -d /var/www/html/.ftx-ui.XXXXXX)
+    unzip -q "$BROWSER_UI" -d "$stage"
+    [ -f "$stage/index.html" ] && [ -f "$stage/.fml-local-maps" ] || die "not an FTX browser UI archive"
+    [ "$(cat "$stage/.fml-local-maps")" = "e2a9976b0494acadc777a2f94923c84348ff48a1" ] || die "browser UI source revision mismatch"
+    printf '%s\n' "$OTS_UI_VERSION" >"$stage/.fml-ui-version"
+    chmod 0755 "$stage"
+    rm -rf /var/www/html/opentakserver
+    mv "$stage" /var/www/html/opentakserver
+  elif [ "$(cat /var/www/html/opentakserver/.fml-ui-version 2>/dev/null)" != "$OTS_UI_VERSION" ]; then
+    [ "$OFFLINE" -eq 0 ] || die "UI not staged; provision before offline configure"
     curl -fsSL -o "$tmp/ui.zip" \
       "https://github.com/brian7704/OpenTAKServer-UI/releases/download/v$OTS_UI_VERSION/OpenTAKServer-UI-v$OTS_UI_VERSION.zip"
     echo "$OTS_UI_SHA256  $tmp/ui.zip" | sha256sum -c -

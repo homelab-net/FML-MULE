@@ -171,14 +171,16 @@ def test_web_access_records_unexpected_administrator_access(
             (200, profile),
             (200, []),
             (200, []),
+            (200, {"euds": [], "markers": [], "rb_lines": [], "casevacs": []}),
         ]
     )
     monkeypatch.setattr(smoke, "api_read", read)
     results = smoke.Results()
     smoke.check_web_access(admin, "example", "synthetic-password", results)
-    assert len(results.rows) == 7
+    assert len(results.rows) == 8
     assert not results.ok
     assert not results.rows[5]["ok"]
+    assert results.rows[7]["ok"]
 
 
 def test_revocation_records_live_session_access_and_restores_account(
@@ -204,3 +206,8 @@ def test_revocation_records_live_session_access_and_restores_account(
         "/api/user/deactivate",
         "/api/user/activate",
     ]
+
+
+@pytest.mark.parametrize("payload", [None, {}, {"euds": []}, {"euds": "invalid"}])
+def test_map_state_rejects_incomplete_response(payload: object) -> None:
+    assert not smoke.map_state_ok(payload)

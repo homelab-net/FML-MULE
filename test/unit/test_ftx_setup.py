@@ -1253,7 +1253,7 @@ def test_join_client_choice_is_guidance_only(
     assert status == 200 and "You have an account" in body
     assert api.users["participant"] == "long-enough"
     assert "long-enough" not in body
-    assert ("Browser map, chat and position sharing" in body) == (client == "browser")
+    assert ('href="/login"' in body) == (client == "browser")
     assert _req(port, "POST", "/join/", form)[0] == 400
 
 
