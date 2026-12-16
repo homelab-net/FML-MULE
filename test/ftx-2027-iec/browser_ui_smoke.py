@@ -68,17 +68,17 @@ def main() -> int:
                 violations = []
                 stage = "login"
 
-                def guard(route: Route) -> None:
+                def guard(route: Route, rejected: list[str] = violations) -> None:
                     request = route.request
                     url = urlsplit(request.url)
                     if (
                         url.scheme in ("http", "https")
                         and f"{url.scheme}://{url.netloc}" not in allowed
                     ):
-                        violations.append("external-request")
+                        rejected.append("external-request")
                         route.abort()
                     elif request.method != "GET" and url.path in WRITE_PATHS:
-                        violations.append("unsolicited-publication")
+                        rejected.append("unsolicited-publication")
                         route.abort()
                     else:
                         route.continue_()
