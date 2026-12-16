@@ -64,7 +64,8 @@ jobs:
             test/unit/test_ftx_collect.py \
             test/unit/test_ftx_render.py \
             test/unit/test_ftx_setup.py \
-            test/unit/test_ftx_replica.py
+            test/unit/test_ftx_replica.py \
+            test/unit/test_ftx_browser_position.py
 
   browser-ui:
     name: Offline OTS UI build
