@@ -1,0 +1,18 @@
+{
+ "tier": "SIMULATED",
+ "radios": "two meshtasticd 2.7.26 (pinned image), simulated, linked by UDP",
+ "clock": "moved forward for the 3-minute wait; heartbeats sent for real",
+ "when": "2026-12-15T00:54:01Z",
+ "results": {
+  "single step: the host's heartbeat reaches the standby": true,
+  "HaLow up: the standby waits": true,
+  "HaLow down, host still heard on LoRa: no takeover": true,
+  "silent for less than 3 minutes: no takeover yet": true,
+  "silent on HaLow and LoRa for 3 minutes: the standby takes over": true,
+  "its takeover number is 1": true,
+  "the new host's heartbeat reaches the old host": true,
+  "the old host steps down for the newer one": true,
+  "the new host keeps serving": true,
+  "a handover heartbeat: the standby takes over at once": true
+ }
+}

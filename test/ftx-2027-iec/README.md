@@ -1,0 +1,31 @@
+# FTX 2027 laboratory run
+
+The end to end check of an FTX node on an ordinary Linux machine, after
+`os/ftx-2027-iec/install.sh --lab`:
+
+- `lab-up.sh` starts the installed services by hand, for a machine without
+  systemd as PID 1, on a bridge holding the node address.
+- `lab_smoke.py` drives the node the way a phone does, with synthetic clients:
+  administrator password replacement, enrollment over 8446, mutual-TLS CoT on
+  8089, chat between two clients, tile and offline-map delivery.
+- `pins-twin.py` passes map pins between two simulated Meshtastic radios
+  through the LoRa gateway's code, both apps' forms both ways (backlog B-20).
+- `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway
+  stops, then plugs a second radio in its place and checks it is set up and the
+  gateway comes back on it (backlog B-22).
+- `dm-twin.py` sends direct messages both ways between a phone on node B and a
+  person behind node A while HaLow is down, through node B's gateway and two
+  simulated radios, and checks the other phones on node B do not get them.
+- `failover-twin.py` sends the TAK host's heartbeat between two simulated
+  radios and lets the takeover check decide: no takeover while the host is
+  heard on LoRa, a takeover after 3 minutes silent, the old host stepping down
+  (backlog B-26).
+
+- `mesh-hwsim.sh`, on a Linux VM or machine with `mac80211_hwsim` (not CI):
+  two nodes from the renderer's own files, linked by batman-adv over an 802.11s
+  mesh and an Ethernet cable, each with its access point, and a phone on node
+  B reaching the host on node A (backlog B-13). A Wi-Fi mesh stands in for
+  HaLow.
+
+Every result is `SIMULATED`. No radio, no phone, no Raspberry Pi. The recorded
+run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.

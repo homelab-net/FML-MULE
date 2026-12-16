@@ -1,0 +1,10 @@
+# FTX 2027 experimental node ${node_name}: validate staged map stores, install
+# them, re-render Martin and the portal, and restart Martin. Root, because it
+# writes /etc/fml-ftx and /var/lib/fml-ftx; it reads only what the wizard
+# staged and refuses a store ATAK could not read. Rendered by ftx_render.py.
+[Unit]
+Description=Install staged FTX maps
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_setup.py apply --tools /opt/fml-ftx/repo/tools

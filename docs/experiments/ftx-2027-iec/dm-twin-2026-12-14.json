@@ -1,0 +1,23 @@
+{
+ "tier": "SIMULATED",
+ "radios": "two meshtasticd 2.7.26 (pinned image), simulated, linked by UDP",
+ "phone": "played by the twin: SA, a direct TCP port, a GeoChat reply",
+ "when": "2026-12-14T23:48:10Z",
+ "stats": {
+  "direct_in": 1,
+  "direct_out": 1,
+  "direct_fallback": 0
+ },
+ "results": {
+  "single step: text crosses": true,
+  "node A's person reaches node B's phones as a contact": true,
+  "the contact names node B's gateway as its direct endpoint": true,
+  "node A's direct message reaches the phone's own direct port": true,
+  "it is a chat for the phone, with the text and sender intact": true,
+  "nothing went to the shared chat group": true,
+  "the phone's reply crosses LoRa to node A": true,
+  "it is addressed to node A's radio only": true,
+  "it names node A's person as recipient": true,
+  "it carries the phone's own identity": true
+ }
+}

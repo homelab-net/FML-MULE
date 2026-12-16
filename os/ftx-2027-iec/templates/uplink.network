@@ -1,0 +1,18 @@
+# FTX 2027 experimental node ${node_name}: the Ethernet port. A cable between
+# two nodes carries the mesh as a batman-adv hard interface, not as a bridge
+# port (FML-ADR-056: "A wired link that is intended to carry field traffic
+# shall join the mesh as a batman-adv hard interface"), so a cable left in
+# beside HaLow is a second path batman-adv chooses between, not a loop.
+# Wire only another node to this port.
+# Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
+[Match]
+Name=${uplink_interface}
+
+[Link]
+# batman-adv adds its own header; it asks for 1560 on a hard interface
+# (os/config/networkd.conf.template). A driver that refuses it still carries
+# the mesh, by batman-adv fragmentation.
+MTUBytes=1560
+
+[Network]
+BatmanAdvanced=bat0

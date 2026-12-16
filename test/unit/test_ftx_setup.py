@@ -1,0 +1,1235 @@
+"""Tests for the FTX 2027 setup wizard (os/ftx-2027-iec/ftx_setup.py).
+
+Every result is SIMULATED: fake map servers, a fake OpenTAKServer API and
+synthetic map stores. Nothing here has met a Pi, a phone or the USGS servers.
+"""
+
+from __future__ import annotations
+
+import http.client
+import importlib.util
+import io
+import json
+import math
+import sys
+import threading
+import types
+import urllib.parse
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+FTX = ROOT / "os" / "ftx-2027-iec"
+
+
+def _load(name: str, path: Path) -> types.ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+su = _load("ftx_setup", FTX / "ftx_setup.py")
+render = _load("ftx_render", FTX / "ftx_render.py")
+mb = su.tools_module(ROOT / "tools")
+
+#: A small box (about 2 km) so stores stay tiny; not an exercise location.
+BOX = (-98.01, 38.0, -97.99, 38.02)
+
+
+# --- position -----------------------------------------------------------------
+
+#: South-west corners from the independent `mgrs` package 1.5.0 (GeoTrans), read
+#: on 2026-12-14 with MGRS().toLatLon(); this module's own code produced none.
+MGRS_REFERENCE = [
+    ("18SUJ2348306479", 38.88946279084268, -77.03524202349628),
+    ("13SEC1234567890", 38.55936312626955, -104.85830910946932),
+    ("4QFJ1234567890", 21.40979667221744, -157.9160811742076),
+    ("33UXP0500044000", 48.24051735665232, 16.414193393176863),
+    ("11SMS8000012000", 32.64542573251731, -117.21324738715595),
+    ("19TCJ5000050000", 43.787856792629924, -70.8642838130829),
+    ("16TFK4532198765", 40.62694672666277, -85.28176779817257),
+    ("34HCH8000060000", -33.793363469944744, 19.703737980990425),
+    ("55HFA1234567890", -35.52624373909404, 148.23910965581365),
+    ("13SDD1234", 39.15075450732772, -106.01841673207261),
+    ("32VNM0000000000", 59.53834912845794, 9.0),
+]
+
+
+@pytest.mark.parametrize(("ref", "lat", "lon"), MGRS_REFERENCE)
+def test_mgrs_matches_an_independent_implementation(
+    ref: str, lat: float, lon: float
+) -> None:
+    got = su.mgrs_to_latlon(ref)
+    # 1e-5 degrees is about a metre: well inside a 50 mile square.
+    assert got == pytest.approx((lat, lon), abs=1e-5)
+
+
+def test_mgrs_accepts_spaces_and_lower_case() -> None:
+    assert su.parse_position("13s ec 12345 67890") == pytest.approx(
+        su.mgrs_to_latlon("13SEC1234567890")
+    )
+
+
+@pytest.mark.parametrize(
+    "bad", ["13SEC123", "61SEC1234567890", "13IEC12345", "13SEW1234567890", "nowhere"]
+)
+def test_bad_positions_are_refused(bad: str) -> None:
+    with pytest.raises(su.SetupError):
+        su.parse_position(bad)
+
+
+def test_decimal_degrees_and_their_limits() -> None:
+    assert su.parse_position(" 38.83, -104.82 ") == (38.83, -104.82)
+    assert su.parse_position("38.83 -104.82") == (38.83, -104.82)
+    with pytest.raises(su.SetupError):
+        su.parse_position("91, 0")
+
+
+def _metres(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * su.EARTH_RADIUS_M * math.asin(math.sqrt(h))
+
+
+def test_the_aor_is_a_square_of_the_chosen_side() -> None:
+    lat, lon = 38.5, -104.8
+    w, s, e, n = su.aor_bbox(lat, lon)
+    side = su.AOR_SIDE_MILES * su.METRES_PER_MILE
+    assert _metres(s, lon, n, lon) == pytest.approx(side, rel=1e-6)
+    assert _metres(lat, w, lat, e) == pytest.approx(side, rel=1e-3)
+
+
+# --- planning -------------------------------------------------------------------
+
+
+def test_a_plan_names_a_new_set_and_counts_every_tile() -> None:
+    maps = su.plan_maps(mb, BOX, 18, 16, stamp=0)
+    assert [m["id"] for m in maps] == [
+        "aor-700101-0000-imagery",
+        "aor-700101-0000-topo",
+    ]
+    for m in maps:
+        assert render.MAP_ID_PATTERN.fullmatch(m["id"])
+        assert m["tiles"] == mb.count(BOX, tuple(m["zooms"]))
+    assert maps[0]["zooms"] == [su.MIN_ZOOM, su.IMAGERY_MAX_ZOOM]
+
+
+@pytest.mark.parametrize(("img", "topo"), [(20, 16), (18, 9), (9, 16)])
+def test_zooms_out_of_range_are_refused(img: int, topo: int) -> None:
+    with pytest.raises(su.SetupError):
+        su.plan_maps(mb, BOX, img, topo)
+
+
+# --- users and the gate -------------------------------------------------------
+
+
+def test_user_names_follow_opentakserver_rules() -> None:
+    assert su.parse_usernames("alpha\n\n bravo_2 \ncharlie.3") == [
+        "alpha",
+        "bravo_2",
+        "charlie.3",
+    ]
+    with pytest.raises(su.SetupError, match="letters"):
+        su.parse_usernames("good\nbad-name")
+    with pytest.raises(su.SetupError, match="twice"):
+        su.parse_usernames("Alpha\nalpha")
+
+
+class FakeApi:
+    """OpenTAKServer's login and user-add, in memory."""
+
+    def __init__(self, admin: str = "right", users: tuple[str, ...] = ()) -> None:
+        """Hold the administrator password and existing users."""
+        self.admin, self.users, self.logged_in = admin, dict.fromkeys(users, ""), False
+
+    def post(self, path: str, body: dict[str, Any]) -> tuple[int, dict]:
+        """Answer as OpenTAKServer 1.8.4 does, for the two calls used."""
+        if path == "/api/login":
+            self.logged_in = body["password"] == self.admin
+            return (200 if self.logged_in else 401), {}
+        assert self.logged_in, "user add without an administrator session"
+        if body["username"] in self.users:
+            return 400, {"error": "User already exists"}
+        assert body["password"] == body["confirm_password"]
+        self.users[body["username"]] = body["password"]
+        return 200, {}
+
+
+def test_users_get_random_passwords_and_existing_ones_are_reported() -> None:
+    api = FakeApi(users=("bravo",))
+    rows = su.add_users(["alpha", "bravo"], "right", api)
+    assert rows[0][0] == "alpha" and rows[0][2] == "created"
+    assert api.users["alpha"] == rows[0][1] and len(rows[0][1]) >= 12
+    assert rows[1] == ("bravo", "", "already exists")
+    with pytest.raises(su.SetupError):
+        su.add_users(["x"], "wrong", FakeApi())
+
+
+class Clock:
+    """A clock the test moves by hand."""
+
+    def __init__(self) -> None:
+        """Start at an arbitrary time."""
+        self.t = 1000.0
+
+    def __call__(self) -> float:
+        """Return the current time."""
+        return self.t
+
+
+def test_the_gate_uses_the_admin_password_and_locks_out_guessing() -> None:
+    clock = Clock()
+    gate = su.Gate(lambda pw: pw == "right", clock)
+    for _ in range(su.MAX_FAILED_LOGINS):
+        assert gate.login("wrong") is None
+    assert gate.locked()
+    assert gate.login("right") is None  # even the right one, while locked
+    clock.t += su.LOCKOUT_S + 1
+    sid = gate.login("right")
+    assert sid and gate.csrf(sid)
+    assert gate.csrf("forged") is None
+    clock.t += su.SESSION_S + 1
+    assert gate.csrf(sid) is None
+
+
+def test_the_admin_verifier_asks_opentakserver() -> None:
+    verify = su.admin_verifier(lambda: FakeApi(admin="s3cret"))
+    assert verify("s3cret") and not verify("nope")
+
+
+def test_the_join_throttle_counts_per_address() -> None:
+    clock = Clock()
+    t = su.Throttle(2, 60, clock)
+    assert t.allow("a") and t.allow("a") and not t.allow("a")
+    assert t.allow("b")
+    clock.t += 61
+    assert t.allow("a")
+
+
+def test_joining_makes_the_account_the_newcomer_asked_for() -> None:
+    api = FakeApi()
+    form = {"username": "delta", "password": "long-enough", "password2": "long-enough"}
+    assert su.join(form, "right", api) == "delta"
+    assert api.users["delta"] == "long-enough"
+    with pytest.raises(su.SetupError, match="pick another"):
+        su.join(form, "right", api)
+    with pytest.raises(su.SetupError, match="match"):
+        su.join({**form, "username": "echo", "password2": "different"}, "right", api)
+    with pytest.raises(su.SetupError, match="match"):
+        su.join(
+            {"username": "echo", "password": "short", "password2": "short"},
+            "right",
+            api,
+        )
+
+
+# --- pulling --------------------------------------------------------------------
+
+
+def _pull(
+    tmp: Path, maps_dir: Path, free: int, request: Callable[[dict], None]
+) -> su.Pull:
+    tile = mb.png_solid((10, 20, 30))
+    maps = su.plan_maps(mb, BOX, 13, 12, stamp=0)
+    return su.Pull(
+        mb,
+        tmp / "staging",
+        maps_dir,
+        maps,
+        BOX,
+        request,
+        workers=2,
+        fetch=lambda _u: tile,
+        free_bytes=lambda: free,
+    )
+
+
+def test_a_pull_builds_every_map_then_asks_for_them_to_be_added(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mb, "BATCH_TILES", 5)
+    asked: list[dict] = []
+    pull = _pull(tmp_path, tmp_path / "maps", 10**12, asked.append)
+    pull.run()
+    assert pull.state["finished"] and not pull.state["error"]
+    assert asked == [
+        {"add": [{"id": m["id"], "title": m["title"]} for m in pull.maps], "remove": []}
+    ]
+    for m in pull.maps:
+        assert mb.validate(tmp_path / "staging" / f"{m['id']}.mbtiles") == []
+    assert pull.state["done"] == pull.state["total"]
+
+
+def _store(path: Path, mtime: float) -> Path:
+    mb.synthetic(path, BOX, (10, 11))
+    import os
+
+    os.utime(path, (mtime, mtime))
+    return path
+
+
+def test_old_maps_go_only_when_the_card_would_fill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(su, "PROJECTION_SAMPLE_TILES", 5)
+    monkeypatch.setattr(su, "DISK_RESERVE_BYTES", 0)
+    monkeypatch.setattr(mb, "BATCH_TILES", 5)
+    maps_dir = tmp_path / "maps"
+    maps_dir.mkdir()
+    old = _store(maps_dir / "aor-old-topo.mbtiles", 100)
+    _store(maps_dir / "aor-new-topo.mbtiles", 200)
+    asked: list[dict] = []
+    # Room for everything: nothing is removed.
+    _pull(tmp_path, maps_dir, 10**12, asked.append).run()
+    assert all(not r["remove"] for r in asked)
+    # Room short by less than the oldest store: only the oldest is removed.
+    asked.clear()
+    pull = _pull(tmp_path / "b", maps_dir, 0, asked.append)
+    total = pull.state["total"]
+    tile = len(mb.png_solid((10, 20, 30)))
+    pull.free_bytes = lambda: total * tile - old.stat().st_size + 1
+    pull.run()
+    removed = [r for r in asked if r["remove"]]
+    assert removed[0]["remove"] == ["aor-old-topo"]
+    assert pull.state["finished"]
+
+
+def test_a_pull_that_cannot_fit_stops_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(su, "PROJECTION_SAMPLE_TILES", 5)
+    monkeypatch.setattr(mb, "BATCH_TILES", 5)
+    asked: list[dict] = []
+    pull = _pull(tmp_path, tmp_path / "maps", 0, asked.append)
+    (tmp_path / "maps").mkdir()
+    pull.run()
+    assert "not enough space" in pull.state["error"]
+    assert not pull.state["finished"] and asked == []
+
+
+def test_failed_tiles_hold_the_maps_back(tmp_path: Path) -> None:
+    asked: list[dict] = []
+    pull = _pull(tmp_path, tmp_path / "maps", 10**12, asked.append)
+
+    def fail(_u: str) -> bytes:
+        raise OSError("unreachable")
+
+    pull.fetch = fail
+    pull.run()
+    assert "failed to download" in pull.state["error"] and asked == []
+
+
+# --- applying -------------------------------------------------------------------
+
+
+@pytest.fixture
+def node_conf(tmp_path: Path) -> Path:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    ex = FTX / "examples"
+    dep = yaml.safe_load((ex / "deployment.yml").read_text())
+    dep["maps"] = []
+    (conf / "deployment.yml").write_text(yaml.safe_dump(dep))
+    (conf / "node.yml").write_text((ex / "nodes" / "mule-a.yml").read_text())
+    (conf / "secrets.env").write_text("WIFI_PSK=example-only-passphrase\n")
+    (conf / "secrets.env").chmod(0o600)
+    return conf
+
+
+def _stage(staging: Path, mid: str) -> None:
+    staging.mkdir(parents=True, exist_ok=True)
+    mb.synthetic(staging / f"{mid}.mbtiles", BOX, (10, 11))
+
+
+def test_apply_adds_beside_what_is_there_and_renders_the_portal(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    staging, maps_dir, root = tmp_path / "st", tmp_path / "maps", tmp_path / "root"
+    restarted: list[int] = []
+    for i, mid in enumerate(["aor-a-topo", "aor-b-topo"]):
+        _stage(staging, mid)
+        su.request_apply(staging)(
+            {"add": [{"id": mid, "title": f"T{i}"}], "remove": []}
+        )
+        got = su.apply(
+            staging, maps_dir, node_conf, mb, render, root, lambda: restarted.append(1)
+        )
+    assert got == ["aor-a-topo", "aor-b-topo"]
+    assert sorted(p.stem for p in maps_dir.glob("*.mbtiles")) == got
+    assert len(restarted) == 2 and not (staging / "request.json").exists()
+    martin = (root / "etc/fml-ftx/martin.yaml").read_text()
+    assert "aor-a-topo" in martin and "aor-b-topo" in martin
+    portal = (root / "var/lib/fml-ftx/www/index.html").read_text()
+    assert 'href="/sources/aor-b-topo.xml"' in portal
+    manifest = json.loads((maps_dir / "manifest.json").read_text())
+    assert [m["id"] for m in manifest["maps"]] == got
+    assert manifest["maps"][0]["sha256"] == su.file_sha256(
+        maps_dir / "aor-a-topo.mbtiles"
+    )
+
+
+def test_apply_removes_and_replaces_on_request(tmp_path: Path, node_conf: Path) -> None:
+    staging, maps_dir, root = tmp_path / "st", tmp_path / "maps", tmp_path / "root"
+    ask = su.request_apply(staging)
+    for mid in ["aor-a-topo", "aor-b-topo"]:
+        _stage(staging, mid)
+        ask({"add": [{"id": mid, "title": mid}], "remove": []})
+        su.apply(staging, maps_dir, node_conf, mb, render, root)
+    ask({"add": [], "remove": ["aor-a-topo"]})
+    assert su.apply(staging, maps_dir, node_conf, mb, render, root) == ["aor-b-topo"]
+    assert not (root / "var/lib/fml-ftx/www/sources/aor-a-topo.xml").exists()
+    _stage(staging, "aor-c-topo")
+    ask({"add": [{"id": "aor-c-topo", "title": "c"}], "remove": [], "replace": True})
+    assert su.apply(staging, maps_dir, node_conf, mb, render, root) == ["aor-c-topo"]
+    assert [p.stem for p in maps_dir.glob("*.mbtiles")] == ["aor-c-topo"]
+
+
+def test_apply_refuses_a_bad_store_or_id_and_moves_nothing(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    staging, maps_dir = tmp_path / "st", tmp_path / "maps"
+    staging.mkdir()
+    (staging / "aor-x-topo.mbtiles").write_bytes(b"not sqlite")
+    ask = su.request_apply(staging)
+    ask({"add": [{"id": "aor-x-topo", "title": "x"}], "remove": []})
+    with pytest.raises(Exception):  # noqa: B017 - validate or sqlite, either refuses
+        su.apply(staging, maps_dir, node_conf, mb, render, tmp_path / "r")
+    assert not maps_dir.exists() or not list(maps_dir.glob("*.mbtiles"))
+    ask({"add": [{"id": "../etc", "title": "x"}], "remove": []})
+    with pytest.raises(su.SetupError, match="refused"):
+        su.apply(staging, maps_dir, node_conf, mb, render, tmp_path / "r")
+
+
+# --- an access node copying the host's maps -------------------------------------
+
+
+class Served:
+    """A fake host: files under a directory, with HTTP range support."""
+
+    def __init__(self, root: Path) -> None:
+        """Serve files under root; remember each request."""
+        self.root, self.calls = root, []
+
+    def __call__(self, url: str, start: int = 0) -> io.BytesIO:
+        """Open url from start, as a ranged GET would."""
+        rel = urllib.parse.urlparse(url).path.removeprefix("/maps/")
+        self.calls.append((rel, start))
+        data = (self.root / rel).read_bytes()[start:]
+        resp = io.BytesIO(data)
+        resp.status = 206 if start else 200  # type: ignore[attr-defined]
+        return resp
+
+
+def test_sync_copies_the_host_resumes_and_then_stays_quiet(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    host_maps, here = tmp_path / "host", tmp_path / "here"
+    host_staging = tmp_path / "hst"
+    _stage(host_staging, "aor-h-topo")
+    su.request_apply(host_staging)({"add": [{"id": "aor-h-topo", "title": "h"}]})
+    su.apply(host_staging, host_maps, node_conf, mb, render, tmp_path / "hr")
+    staging = tmp_path / "st"
+    staging.mkdir()
+    whole = (host_maps / "aor-h-topo.mbtiles").read_bytes()
+    (staging / "aor-h-topo.mbtiles").write_bytes(whole[:1000])  # interrupted earlier
+    served = Served(host_maps)
+    asked: list[dict] = []
+    assert su.sync("http://host", here, staging, asked.append, served)
+    assert ("aor-h-topo.mbtiles", 1000) in served.calls
+    assert (staging / "aor-h-topo.mbtiles").read_bytes() == whole
+    assert asked == [
+        {"add": [{"id": "aor-h-topo", "title": "h"}], "remove": [], "replace": True}
+    ]
+    su.request_apply(staging)(asked[0])
+    su.apply(staging, here, node_conf, mb, render, tmp_path / "r")
+    assert not su.sync("http://host", here, staging, asked.append, served)
+
+
+def test_a_node_with_internet_downloads_the_maps_itself(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    # The Program Owner's rule (2026-12-14): WAN when the node has it.
+    host_maps, here = tmp_path / "host", tmp_path / "here"
+    host_staging = tmp_path / "hst"
+    _stage(host_staging, "aor-h-topo")
+    su.request_apply(host_staging)({"add": [{"id": "aor-h-topo", "title": "h"}]})
+    su.apply(host_staging, host_maps, node_conf, mb, render, tmp_path / "hr")
+    manifest = json.loads((host_maps / "manifest.json").read_text())
+    recipe = manifest["maps"][0]["pull"]
+    assert recipe["source"] == "usgs-topo" and len(recipe["bounds"]) == 4
+    served = Served(host_maps)
+    pulled: list[str] = []
+
+    def from_source(m: dict, staging: Path) -> bool:
+        pulled.append(m["id"])
+        mb.synthetic(staging / m["file"], BOX, (10, 11))
+        return True
+
+    asked: list[dict] = []
+    staging = tmp_path / "st"
+    assert su.sync(
+        "http://host", here, staging, asked.append, served, lambda: True, from_source
+    )
+    assert pulled == ["aor-h-topo"]
+    assert [c for c in served.calls if c[0] != "manifest.json"] == []  # no copy
+    su.request_apply(staging)(asked[0])
+    su.apply(staging, here, node_conf, mb, render, tmp_path / "r")
+    # Its own store differs byte for byte from the host's; it is not copied again.
+    assert not su.sync(
+        "http://host", here, staging, asked.append, served, lambda: True, from_source
+    )
+    # Without internet the same map would come over HaLow instead.
+    assert su.sync(
+        "http://host", tmp_path / "other", tmp_path / "st2", asked.append, served
+    )
+    assert ("aor-h-topo.mbtiles", 0) in served.calls
+
+
+def test_the_estimate_samples_the_whole_plan(tmp_path: Path) -> None:
+    import random
+
+    bbox = su.aor_bbox(38.83, -104.82)
+    maps = su.plan_maps(mb, bbox, 14, 13)
+    every = set(mb.tiles_in(bbox, (10, 14)))
+    picked = su.sample_tiles(mb, bbox, (10, 14), 500, random.Random(1))  # noqa: S311 - a test sample
+    assert len(picked) == 500 and set(picked) <= every
+    # Uniform over tiles, so the deepest zoom, most of the plan, gets most picks.
+    deep = sum(1 for z, _x, _y in picked if z == 14) / len(picked)
+    assert 0.6 < deep < 0.85
+    ticks = iter(range(10**6))
+    e = su.estimate_pull(
+        mb,
+        maps,
+        bbox,
+        fetch=lambda _url: b"x" * 1000,
+        clock=lambda: next(ticks) * 0.05,
+        rng=random.Random(2),  # noqa: S311 - a test sample
+        n=10,
+        workers=4,
+    )
+    tiles = sum(m["tiles"] for m in maps)
+    assert e["bytes"] == pytest.approx(tiles * 1000)
+    assert e["seconds"] == pytest.approx(tiles * (0.05 + su.BUILD_DELAY_S) / 4)
+
+
+def test_sync_refuses_a_file_that_does_not_match_the_manifest(tmp_path: Path) -> None:
+    host = tmp_path / "host"
+    host.mkdir()
+    (host / "aor-z-topo.mbtiles").write_bytes(b"tampered")
+    (host / "manifest.json").write_text(
+        json.dumps(
+            {
+                "maps": [
+                    {
+                        "id": "aor-z-topo",
+                        "title": "z",
+                        "file": "aor-z-topo.mbtiles",
+                        "size": 8,
+                        "sha256": "0" * 64,
+                    }
+                ]
+            }
+        )
+    )
+    with pytest.raises(su.SetupError, match="checksum"):
+        su.sync(
+            "http://host", tmp_path / "here", tmp_path / "st", [].append, Served(host)
+        )
+    assert not (tmp_path / "st" / "aor-z-topo.mbtiles").exists()
+
+
+# --- the web pages --------------------------------------------------------------
+
+
+@pytest.fixture
+def server(tmp_path: Path) -> Iterator[tuple[int, FakeApi]]:
+    api = FakeUserApi(admin="right")
+    wiz = su.Wizard(
+        su.Gate(lambda pw: pw == "right"),
+        mb,
+        tmp_path / "st",
+        tmp_path / "maps",
+        admin_password=lambda: "right",
+        api=lambda: api,
+        online=lambda: False,
+        request=[].append,
+        join_throttle=su.Throttle(2, 600),
+    )
+    (tmp_path / "maps").mkdir()
+    srv = su.http.server.ThreadingHTTPServer(("127.0.0.1", 0), su.make_handler(wiz))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv.server_address[1], api
+    srv.shutdown()
+
+
+def _req(
+    port: int,
+    method: str,
+    path: str,
+    form: dict | None = None,
+    cookie: str = "",
+    real_ip: str = "",
+) -> tuple[int, dict, str]:
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    body = urllib.parse.urlencode(form or {})
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    if cookie:
+        headers["Cookie"] = cookie
+    if real_ip:  # what nginx passes on
+        headers["X-Real-IP"] = real_ip
+    c.request(method, path, body if method == "POST" else None, headers)
+    r = c.getresponse()
+    return r.status, dict(r.getheaders()), r.read().decode()
+
+
+def test_setup_needs_the_admin_password_and_a_form_token(
+    server: tuple[int, FakeApi],
+) -> None:
+    port, _api = server
+    status, _h, body = _req(port, "GET", "/setup/")
+    assert status == 200 and "administrator" in body and "Area" not in body
+    assert _req(port, "POST", "/setup/login", {"password": "wrong"})[0] == 401
+    status, headers, _ = _req(port, "POST", "/setup/login", {"password": "right"})
+    assert status == 303
+    cookie = headers["Set-Cookie"].split(";")[0]
+    assert (
+        "HttpOnly" in headers["Set-Cookie"]
+        and "SameSite=Strict" in headers["Set-Cookie"]
+    )
+    _req(
+        port,
+        "POST",
+        "/join/",
+        {"username": "kilo", "password": "long-enough", "password2": "long-enough"},
+    )
+    status, _h, body = _req(port, "GET", "/setup/", cookie=cookie)
+    assert "Area of operations" in body
+    assert "<td>kilo</td><td>active</td>" in body and "Block</button>" in body
+    refused = _req(port, "POST", "/setup/users", {"names": "x"}, cookie)
+    assert refused[0] == 403
+
+
+def test_the_join_page_is_open_and_throttled(server: tuple[int, FakeApi]) -> None:
+    port, api = server
+    assert "Make my account" in _req(port, "GET", "/join/")[2]
+    form = {
+        "username": "foxtrot",
+        "password": "long-enough",
+        "password2": "long-enough",
+    }
+    status, _h, body = _req(port, "POST", "/join/", form)
+    assert status == 200 and "foxtrot" in body and api.users["foxtrot"] == "long-enough"
+    assert _req(port, "POST", "/join/", {**form, "username": "golf"})[0] == 200
+    assert _req(port, "POST", "/join/", {**form, "username": "hotel"})[0] == 429
+    assert "hotel" not in api.users
+
+
+# --- blocking ---------------------------------------------------------------------
+
+
+class FakeUserApi(FakeApi):
+    """FakeApi with OpenTAKServer's list, deactivate and activate calls."""
+
+    def __init__(self, admin: str = "right", users: tuple[str, ...] = ()) -> None:
+        """Hold the users; all start active."""
+        super().__init__(admin, users)
+        self.active = dict.fromkeys(users, True)
+        self.opener = self
+        self.base = ""
+
+    def post(self, path: str, body: dict[str, Any]) -> tuple[int, dict]:
+        """Answer deactivate and activate as 1.8.4 does; else as FakeApi."""
+        if path == "/api/user/add":
+            self.active.setdefault(body["username"], True)
+        if path in ("/api/user/deactivate", "/api/user/activate"):
+            assert self.logged_in
+            self.active[body["username"]] = path.endswith("/activate")
+            return 200, {"success": True}
+        return super().post(path, body)
+
+    def open(self, url: str, timeout: float = 10) -> io.BytesIO:
+        """Serve /api/users/all."""
+        assert url == "/api/users/all" and self.logged_in
+        rows = [{"username": "administrator", "active": True}]
+        rows += [{"username": "gw_mule_a", "active": True}]
+        rows += [{"username": n, "active": a} for n, a in self.active.items()]
+        return io.BytesIO(json.dumps(rows).encode())
+
+
+def test_blocking_deactivates_and_unblocking_restores() -> None:
+    api = FakeUserApi(users=("alpha", "bravo"))
+    assert su.list_users("right", api) == [("alpha", True), ("bravo", True)]
+    su.set_blocked("alpha", True, "right", api)
+    assert su.list_users("right", api) == [("alpha", False), ("bravo", True)]
+    su.set_blocked("alpha", False, "right", api)
+    assert api.active["alpha"] is True
+    with pytest.raises(su.SetupError):
+        su.set_blocked("administrator", True, "right", api)
+    with pytest.raises(su.SetupError):
+        su.set_blocked("alpha", True, "wrong", api)
+
+
+def test_disconnect_everyone_asks_the_root_step(tmp_path: Path) -> None:
+    asked: list[dict] = []
+    wiz = su.Wizard(
+        su.Gate(lambda _pw: True),
+        mb,
+        tmp_path / "st",
+        tmp_path / "maps",
+        admin_password=lambda: "right",
+        api=FakeUserApi,
+        request=asked.append,
+    )
+    wiz.disconnect()
+    assert asked == [{"disconnect": True}]
+
+
+# --- one setup for every node ---------------------------------------------------
+
+
+def _render_ok(tmp: Path, deployment: dict, node: dict, secrets_env: dict) -> None:
+    sec = tmp / f"{node['name']}.env"
+    sec.write_text("".join(f"{k}={v}\n" for k, v in secrets_env.items()))
+    sec.chmod(0o600)
+    render.check(deployment, node)
+    files = render.render(
+        deployment, node, render.read_secrets(sec), tmp / node["name"]
+    )
+    assert files
+
+
+def test_the_host_page_makes_a_deployment_the_renderer_accepts(tmp_path: Path) -> None:
+    dep, node, sec = su.host_config("Winter FTX 27", "FTX-WIFI", "a-long-admin-pw")
+    assert node["role"] == "authority" and node["address"] == "10.77.0.1"
+    assert render.find_secret_keys(dep) == []  # no secret in the shared file
+    assert len(sec["WIFI_PSK"]) == su.WIFI_PSK_LENGTH
+    assert len(__import__("base64").b64decode(sec["MESHTASTIC_PSK"])) == 32
+    assert dep["meshtastic"]["channel_name"] == "WINTERFTX27"
+    _render_ok(tmp_path, dep, node, sec)
+    hostapd = (tmp_path / "mule-1/etc/hostapd/ftx.conf").read_text()
+    assert f"wpa_passphrase={sec['WIFI_PSK']}" in hostapd and "ssid=FTX-WIFI" in hostapd
+
+
+@pytest.mark.parametrize(
+    ("name", "ssid", "pw", "match"),
+    [
+        ("", "W", "a-long-admin-pw", "name"),
+        ("X", "", "a-long-admin-pw", "Wi-Fi"),
+        ("X", "W" * 33, "a-long-admin-pw", "Wi-Fi"),
+        ("X", "W", "short", "password"),
+    ],
+)
+def test_the_host_page_refuses_bad_input(
+    name: str, ssid: str, pw: str, match: str
+) -> None:
+    with pytest.raises(su.SetupError, match=match):
+        su.host_config(name, ssid, pw)
+
+
+def test_a_client_joins_only_after_approval_and_renders(tmp_path: Path) -> None:
+    clock = Clock()
+    reg = su.NodeRegistry(tmp_path / "nodes.json", clock)
+    dep, _node, sec = su.host_config("Ex", "W", "a-long-admin-pw")
+    token, code = reg.request("10.77.255.7")
+    assert len(code) == su.JOIN_CODE_DIGITS == 6
+    assert reg.pending() == [("10.77.255.7", clock.t)]  # the code is not listed
+    assert reg.bundle(token, dep, sec) is None
+    with pytest.raises(su.SetupError, match="shows that code"):
+        reg.approve(f"{(int(code) + 1) % 10**6:06d}")
+    assert reg.approve(code) == 2
+    b = reg.bundle(token, dep, sec)
+    assert b is not None and "OTS_ADMIN_PASSWORD" not in b["secrets"]
+    assert b["secrets"]["WIFI_PSK"] == sec["WIFI_PSK"]
+    assert b["node"]["role"] == "access" and b["node"]["address"] == "10.77.0.2"
+    _render_ok(tmp_path, b["deployment"], b["node"], b["secrets"])
+    # A second node gets the next index, and the registry survives a restart.
+    _t2, c2 = reg.request("10.77.255.8")
+    assert su.NodeRegistry(tmp_path / "nodes.json", clock).approve(c2) == 3
+
+
+def test_one_waiting_request_per_address(tmp_path: Path) -> None:
+    # Anyone who reaches the join API cannot fill the list from one address,
+    # and a node that asks again replaces its own request.
+    reg = su.NodeRegistry(tmp_path / "nodes.json", Clock())
+    _t, first = reg.request("10.77.255.9")
+    _t, second = reg.request("10.77.255.9")
+    assert len(reg.pending()) == 1
+    if first != second:
+        with pytest.raises(su.SetupError):
+            reg.approve(first)
+    assert reg.approve(second) == 2
+
+
+def test_join_requests_expire_and_a_deployment_stops_at_nine(tmp_path: Path) -> None:
+    clock = Clock()
+    reg = su.NodeRegistry(tmp_path / "nodes.json", clock)
+    _old, code = reg.request("10.77.255.2")
+    clock.t += su.JOIN_REQUEST_S
+    assert reg.pending() == []
+    with pytest.raises(su.SetupError, match="shows that code"):
+        reg.approve(code)
+    for i in range(8):
+        reg.approve(reg.request(f"10.77.255.{10 + i}")[1])
+    with pytest.raises(su.SetupError, match="nine"):
+        reg.approve(reg.request("10.77.255.30")[1])
+
+
+def test_setup_mode_is_a_lone_host_on_its_own_subnet(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    wifi = su.setup_mode(conf)
+    assert wifi["ssid"].startswith("FTX-SETUP-") and len(wifi["passphrase"]) == 20
+    assert (conf / su.SETUP_MARKER).exists()
+    assert oct((conf / "setup-wifi.txt").stat().st_mode & 0o777) == "0o600"
+    assert oct((conf / "secrets.env").stat().st_mode & 0o777) == "0o600"
+    dep = yaml.safe_load((conf / "deployment.yml").read_text())
+    node = yaml.safe_load((conf / "node.yml").read_text())
+    assert node["address"] == su.SETUP_ADDRESS == dep["lan"]["authority_address"]
+    # Installing again (the one-line install run twice) keeps the setup Wi-Fi.
+    secrets_before = (conf / "secrets.env").read_text()
+    assert su.setup_mode(conf) == wifi
+    assert (conf / "secrets.env").read_text() == secrets_before
+    out = tmp_path / "root"
+    render.render(dep, node, render.read_secrets(conf / "secrets.env"), out)
+    uplink = (out / "etc/systemd/network/12-ftx-uplink.network").read_text()
+    assert "Name=setupnone0" in uplink  # the HaLow port stays out of the bridge
+    su.configure(
+        conf, {"deployment": dep, "node": node, "secrets": {"WIFI_PSK": "x" * 20}}
+    )
+    assert not (conf / su.SETUP_MARKER).exists()
+    with pytest.raises(su.SetupError, match="already set up"):
+        su.setup_mode(conf)
+
+
+def test_a_joining_client_takes_an_address_outside_every_node(tmp_path: Path) -> None:
+    cmds = su.uplink_for_join(lambda n: bytes([7] * n))
+    # Over batman-adv: the host's uplink port is a hard interface (FML-ADR-056).
+    assert cmds[-1][-3:] == ["10.77.255.9/16", "dev", su.JOIN_MESH]
+    assert [*su.UPLINK_PORT.split(), "master", su.JOIN_MESH] == cmds[2][-3:]
+    assert cmds[0][-2:] == ["type", "batadv"]
+    for k in range(1, 10):
+        assert su.node_for(k)["address"] != "10.77.255.9"
+
+
+def _wizard(
+    tmp: Path,
+    conf: Path,
+    request: Callable[[dict], None],
+    host: Callable[..., tuple[int, object]] | None = None,
+) -> su.Wizard:
+    kw = {"host": host} if host else {}
+    (tmp / "maps").mkdir(parents=True, exist_ok=True)
+    return su.Wizard(
+        su.Gate(lambda pw: pw == "right"),
+        mb,
+        tmp / "st",
+        tmp / "maps",
+        admin_password=lambda: "right",
+        api=FakeUserApi,
+        online=lambda: False,
+        request=request,
+        conf=conf,
+        **kw,
+    )
+
+
+def _serve(wiz: su.Wizard) -> int:
+    srv = su.http.server.ThreadingHTTPServer(("127.0.0.1", 0), su.make_handler(wiz))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv.server_address[1]
+
+
+def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> None:
+    # The host, already set up, holding the shared secrets a client receives.
+    hconf = tmp_path / "hconf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(hconf, dep, node, sec)
+    (hconf / su.JOIN_SECRETS).write_text(
+        f"WIFI_PSK={sec['WIFI_PSK']}\nMESHTASTIC_PSK={sec['MESHTASTIC_PSK']}\n"
+    )
+    host_asked: list[dict] = []
+    host = _wizard(tmp_path / "h", hconf, host_asked.append)
+    hport = _serve(host)
+
+    def call(path: str, method: str = "GET") -> tuple[int, Any]:
+        c = http.client.HTTPConnection("127.0.0.1", hport, timeout=5)
+        # The client asks from its HaLow-side join address, as nginx reports.
+        c.request(method, path, headers={"X-Real-IP": "10.77.255.40"})
+        r = c.getresponse()
+        return r.status, json.loads(r.read() or b"null")
+
+    # A fresh node in setup mode: the page needs no sign-in yet.
+    cconf = tmp_path / "cconf"
+    su.setup_mode(cconf)
+    client_asked: list[dict] = []
+    client = _wizard(tmp_path / "c", cconf, client_asked.append, host=call)
+    cport = _serve(client)
+    body = _req(cport, "GET", "/setup/")[2]
+    assert "TAK host" in body and "Join a TAK host" in body
+    _s, _h, body = _req(cport, "POST", "/setup/client")
+    assert client_asked[0] == {"uplink": True}
+    code = body.split("font-size:2em>")[1][:6]
+    assert "Waiting for approval" in body
+    # Nothing is handed over before approval.
+    token = client.joining["token"]
+    assert call(f"/setup/node/{token}")[0] == 202
+    # The administrator signs in on the host and approves the matching code.
+    _s, headers, _ = _req(hport, "POST", "/setup/login", {"password": "right"})
+    cookie = headers["Set-Cookie"].split(";")[0]
+    page_ = _req(hport, "GET", "/setup/", cookie=cookie)[2]
+    assert code not in page_ and "from 10.77.255.40" in page_
+    csrf = page_.split("name=csrf value=")[1].split(">")[0]
+    _req(hport, "POST", "/setup/approve", {"csrf": csrf, "code": code}, cookie)
+    body = _req(cport, "GET", "/setup/")[2]
+    assert "Joined" in body
+    got = client_asked[-1]["configure"]
+    assert got["node"]["role"] == "access" and got["node"]["address"] == "10.77.0.2"
+    assert got["secrets"]["WIFI_PSK"] == sec["WIFI_PSK"]
+    assert "OTS_ADMIN_PASSWORD" not in got["secrets"]
+    _render_ok(tmp_path, got["deployment"], got["node"], got["secrets"])
+
+
+def test_join_requests_come_only_from_the_halow_side(tmp_path: Path) -> None:
+    hconf = tmp_path / "hconf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(hconf, dep, node, sec)
+    port = _serve(_wizard(tmp_path / "h", hconf, lambda _r: None))
+    # A phone on the host's Wi-Fi gets an address from a node's DHCP slice.
+    for ip in ("10.77.1.20", "10.77.0.5", "127.0.0.1"):
+        assert _req(port, "POST", "/setup/node/request", real_ip=ip)[0] == 403
+    status, _h, body = _req(port, "POST", "/setup/node/request", real_ip="10.77.255.3")
+    assert status == 200 and len(json.loads(body)["code"]) == 6
+
+
+def test_setup_mode_answers_only_on_its_setup_wifi(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+    asked: list[dict] = []
+    port = _serve(_wizard(tmp_path, conf, asked.append))
+    assert _req(port, "GET", "/setup/", real_ip="10.78.4.20")[0] == 200
+    # From the HaLow side, where a client waiting to join also has an address.
+    assert _req(port, "GET", "/setup/", real_ip="10.77.255.40")[0] == 403
+    assert _req(port, "POST", "/setup/client", real_ip="10.77.0.1")[0] == 403
+    assert asked == []
+
+
+def test_the_root_step_configures_only_a_node_in_setup_mode(tmp_path: Path) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)  # set up: no setup-mode marker
+    (state / "staging").mkdir(parents=True)
+    other = su.host_config("Other", "OTHER", "another-long-pw")
+    (state / "staging" / "request.json").write_text(
+        json.dumps(
+            {"configure": {"deployment": other[0], "node": other[1], "secrets": {}}}
+        )
+    )
+    assert su.main(["apply", "--conf", str(conf), "--state", str(state)]) == 1
+    assert yaml.safe_load((conf / "deployment.yml").read_text())["name"] == "Ex"
+
+
+def test_the_host_page_asks_for_the_configuration(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+    asked: list[dict] = []
+    port = _serve(_wizard(tmp_path, conf, asked.append))
+    form = {
+        "exercise": "Winter",
+        "ssid": "WINTER",
+        "password": "a-long-admin-pw",
+        "password2": "a-long-admin-pw",
+    }
+    assert _req(port, "POST", "/setup/host", {**form, "password2": "x"})[0] == 400
+    body = _req(port, "POST", "/setup/host", form)[2]
+    cfg = asked[0]["configure"]
+    assert cfg["node"]["role"] == "authority"
+    assert cfg["secrets"]["OTS_ADMIN_PASSWORD"] == "a-long-admin-pw"  # noqa: S105
+    assert cfg["secrets"]["WIFI_PSK"] in body and "WINTER" in body
+
+
+# --- Meshtastic radios (backlog B-16) ------------------------------------------
+
+
+def test_radios_are_listed_by_their_stable_name(tmp_path: Path) -> None:
+    by_id = tmp_path / "by-id"
+    assert su.radio_devices(by_id) == []
+    by_id.mkdir()
+    for n in ("usb-B_radio-if00", "usb-A_radio-if00"):
+        (by_id / n).touch()
+    assert su.radio_devices(by_id) == [
+        str(by_id / "usb-A_radio-if00"),
+        str(by_id / "usb-B_radio-if00"),
+    ]
+
+
+def test_setting_up_a_radio_runs_the_radio_tool_on_that_device_only(
+    tmp_path: Path,
+) -> None:
+    conf, staging = tmp_path / "conf", tmp_path / "st"
+    staging.mkdir()
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    node["lora_device"] = "/dev/serial/by-id/own"
+    su.write_conf(conf, dep, node, sec)
+    ran: list[list[str]] = []
+
+    def ok(cmd: list[str]) -> su.subprocess.CompletedProcess[str]:
+        ran.append(cmd)
+        return su.subprocess.CompletedProcess(cmd, 0, "set up and checked\n", "")
+
+    plugged = ["/dev/serial/by-id/own", "/dev/serial/by-id/theirs"]
+    assert "no longer plugged in" in su.set_up_radio(
+        conf, staging, "/dev/serial/by-id/gone", plugged, ok
+    )
+    assert "own gateway radio" in su.set_up_radio(
+        conf, staging, "/dev/serial/by-id/own", plugged, ok
+    )
+    assert ran == []
+    got = su.set_up_radio(conf, staging, "/dev/serial/by-id/theirs", plugged, ok)
+    assert got == "theirs: set up and checked. Unplug it."
+    assert ran[0][0] == su.GW_PYTHON
+    assert ran[0][1].endswith("ftx_radio.py")
+    assert ran[0][2:] == [
+        "configure",
+        "--dev",
+        "/dev/serial/by-id/theirs",
+        "--conf",
+        str(conf),
+    ]
+    assert (staging / su.RADIO_RESULT).read_text().strip() == got
+
+    def fails(cmd: list[str]) -> su.subprocess.CompletedProcess[str]:
+        return su.subprocess.CompletedProcess(cmd, 1, "", "no radio answered\n")
+
+    def hangs(cmd: list[str]) -> su.subprocess.CompletedProcess[str]:
+        raise su.subprocess.TimeoutExpired(cmd, 300)
+
+    assert "not set up: no radio answered" in su.set_up_radio(
+        conf, staging, "/dev/serial/by-id/theirs", plugged, fails
+    )
+    assert "not set up: no answer in time" in su.set_up_radio(
+        conf, staging, "/dev/serial/by-id/theirs", plugged, hangs
+    )
+
+
+def test_the_wizard_shows_the_channel_code_and_sets_up_plugged_radios(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    wiz.radios = lambda: ["/dev/serial/by-id/usb-radio-if00"]
+    monkeypatch.setattr(su, "list_users", lambda *_a: [])
+    body = wiz.home("tok").decode()
+    assert "No channel yet" in body
+    assert "usb-radio-if00" in body and "Set up this radio" in body
+
+    (conf / su.CHANNEL_URL_FILE).write_text("https://meshtastic.org/e/#CgUSAQE\n")
+    monkeypatch.setattr(su, "qr_svg", lambda text: f"<svg data-text='{text}'></svg>")
+    body = wiz.home("tok").decode()
+    assert "<svg style=width:100%;height:auto data-text='https://meshtastic" in body
+
+    with pytest.raises(su.SetupError):
+        wiz.radio({"dev": "/dev/ttyS0"})
+    assert asked == []
+    wiz.radio({"dev": "/dev/serial/by-id/usb-radio-if00"})
+    assert asked == [{"radio": "/dev/serial/by-id/usb-radio-if00"}]
+
+
+def test_the_qr_code_is_drawn_when_the_library_is_there() -> None:
+    qrcode = pytest.importorskip("qrcode")
+    assert qrcode is not None
+    svg = su.qr_svg("https://meshtastic.org/e/#CgUSAQE")
+    assert svg is not None and svg.startswith("<svg")
+
+
+# --- blocked accounts on the Marti API, 8443 (backlog B-9) ----------------------
+
+
+def test_the_blocklist_matches_whole_names_only_and_reads_back(tmp_path: Path) -> None:
+    import re
+
+    text = su.blocked_map(["b9.dot", "alpha", "alpha"])
+    keys = [ln.split('"')[1][1:] for ln in text.splitlines() if ln.startswith('"')]
+    assert len(keys) == 2
+
+    def refused(dn: str) -> bool:
+        return any(re.search(k, dn) for k in keys)
+
+    assert refused("CN=alpha") and refused("CN=b9.dot") and refused("O=x,CN=alpha")
+    assert not refused("CN=b9xdot") and not refused("CN=alphabet")
+    assert not refused("CN=xalpha")
+    (tmp_path / su.BLOCKED_MAP).write_text(text)
+    assert su.blocked_names(tmp_path) == {"alpha", "b9.dot"}
+    assert su.blocked_names(tmp_path / "none") == set()
+    with pytest.raises(su.SetupError):
+        su.blocked_map(['x" 0; default 1; "'])
+
+
+def test_the_root_step_writes_the_map_and_reloads_only_on_change(
+    tmp_path: Path,
+) -> None:
+    reloads: list[int] = []
+    assert su.write_blocked(tmp_path, ["alpha"], lambda: reloads.append(1))
+    assert not su.write_blocked(tmp_path, ["alpha"], lambda: reloads.append(1))
+    assert su.write_blocked(tmp_path, [], lambda: reloads.append(1))
+    assert reloads == [1, 1]
+    assert su.blocked_names(tmp_path) == set()
+    assert (tmp_path / su.BLOCKED_MAP).stat().st_mode & 0o777 == 0o644
+
+
+def test_the_wizard_keeps_nginx_in_step_with_blocked_accounts(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    asked: list[dict] = []
+
+    def ask(req: dict) -> None:
+        asked.append(req)
+        su.request_apply(tmp_path / "st")(req)
+
+    wiz = _wizard(tmp_path, conf, ask)
+    wiz.sync_blocked([("alpha", True)])
+    assert asked == []  # nothing blocked, nothing to write
+    wiz.sync_blocked([("alpha", False), ("bravo", True)])
+    assert asked[-1] == {"blocklist": ["alpha"]}
+    # A newer list replaces a blocklist still waiting.
+    wiz.sync_blocked([("alpha", False), ("bravo", False)])
+    assert asked[-1] == {"blocklist": ["alpha", "bravo"]}
+    n = len(asked)
+    wiz.sync_blocked([("alpha", False), ("bravo", False)])
+    assert len(asked) == n  # the same list is already waiting
+    # Any other waiting request is left alone.
+    su.request_apply(tmp_path / "st")({"add": []})
+    wiz.sync_blocked([("alpha", True), ("bravo", True)])
+    assert len(asked) == n
+    # Once applied, a matching list asks nothing.
+    (tmp_path / "st" / "request.json").unlink()
+    su.write_blocked(conf, ["alpha", "bravo"], lambda: None)
+    wiz.sync_blocked([("alpha", False), ("bravo", False)])
+    assert len(asked) == n
+
+
+# --- radios refused at the gateway (backlog B-18) -------------------------------
+
+
+def test_refused_radios_round_trip_and_bad_ids_are_refused(tmp_path: Path) -> None:
+    assert su.refused_radios(tmp_path) == set()
+    su.write_refused(tmp_path, ["!0000beef", "!22509c08", "!0000beef"])
+    assert su.refused_radios(tmp_path) == {"!0000beef", "!22509c08"}
+    with pytest.raises(su.SetupError):
+        su.write_refused(tmp_path, ["!22509c08\n!evil"])
+    assert su.refused_radios(tmp_path) == {"!0000beef", "!22509c08"}
+
+
+def test_the_heard_list_is_read_defensively(tmp_path: Path) -> None:
+    path = tmp_path / "heard.json"
+    assert su.heard_radios(path) == []
+    path.write_text("{}")
+    assert su.heard_radios(path) == []
+    path.write_text(
+        json.dumps([{"node": "!22509c08", "callsign": "A"}, {"node": "x"}, 3])
+    )
+    assert su.heard_radios(path) == [{"node": "!22509c08", "callsign": "A"}]
+
+
+def test_the_wizard_lists_heard_radios_and_refuses_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    wiz.radios = list
+    wiz.heard = lambda: [{"node": "!22509c08", "callsign": "ALPHA <b>"}]
+    monkeypatch.setattr(su, "list_users", lambda *_a: [])
+    body = wiz.home("tok").decode()
+    assert "ALPHA &lt;b&gt;" in body and "<code>!22509c08</code>" in body
+    assert "Refuse</button>" in body
+    wiz.refuse({"node": "!22509c08", "refused": "1"})
+    assert asked[-1] == {"refuse_radios": ["!22509c08"]}
+    su.write_refused(conf, ["!22509c08", "!0000beef"])
+    body = wiz.home("tok").decode()
+    assert "(not heard lately)" in body and "Allow</button>" in body
+    wiz.refuse({"node": "!22509c08", "refused": "0"})
+    assert asked[-1] == {"refuse_radios": ["!0000beef"]}
+    with pytest.raises(su.SetupError):
+        wiz.refuse({"node": "bad", "refused": "1"})
+
+
+def test_the_host_serves_its_standby_copy_only_with_the_token(tmp_path: Path) -> None:
+    """GET /setup/replica/<file> needs the deployment's replica token (B-26)."""
+    hconf = tmp_path / "hconf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(hconf, dep, node, sec)
+    (hconf / su.JOIN_SECRETS).write_text("REPLICA_TOKEN=example-token\n")
+    wiz = _wizard(tmp_path / "h", hconf, lambda _r: None)
+    wiz.replica_dir = tmp_path / "replica"
+    wiz.replica_dir.mkdir()
+    (wiz.replica_dir / "snapshot.json").write_text('{"sha256": "x"}')
+    port = _serve(wiz)
+
+    def get(path: str, token: str | None) -> tuple[int, bytes]:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        headers = {su.REPLICA_HEADER: token} if token is not None else {}
+        c.request("GET", path, headers=headers)
+        r = c.getresponse()
+        return r.status, r.read()
+
+    assert get("/setup/replica/snapshot.json", "example-token") == (
+        200,
+        b'{"sha256": "x"}',
+    )
+    assert get("/setup/replica/snapshot.json", "wrong")[0] == 403
+    assert get("/setup/replica/snapshot.json", None)[0] == 403
+    assert get("/setup/replica/secrets.env", "example-token")[0] == 403
+
+
+# --- HaLow links found on the node (backlog B-13) ----------------------------
+
+
+def _sysfs(tmp: Path, modules: dict[str, str]) -> Path:
+    """Fake /sys/class/net: each interface's driver module link."""
+    net = tmp / "net"
+    for dev, module in modules.items():
+        drv = tmp / "drivers" / dev
+        (tmp / "module" / module).mkdir(parents=True, exist_ok=True)
+        drv.mkdir(parents=True)
+        (drv / "module").symlink_to(tmp / "module" / module)
+        (net / dev / "device").mkdir(parents=True)
+        (net / dev / "device" / "driver").symlink_to(drv)
+    return net
+
+
+def test_a_halow_hat_is_found_by_its_driver_module(tmp_path: Path) -> None:
+    net = _sysfs(tmp_path, {"eth0": "bcmgenet", "wlan0": "brcmfmac", "wlan1": "morse"})
+    (net / "lo").mkdir()  # no device link at all
+    assert su.detect_mesh_links(net) == [{"interface": "wlan1", "bearer": "halow"}]
+    assert su.detect_mesh_links(tmp_path / "absent") == []
+
+
+def test_halow_is_left_off_rather_than_failing_setup(tmp_path: Path) -> None:
+    render = su._load("ftx_render", su.HERE / "ftx_render.py")
+    links = [{"interface": "wlan1", "bearer": "halow"}]
+    deployment, node, _ = su.host_config("Example", "EXAMPLE", "x" * 12)
+    kept, note = su.with_mesh_links(deployment, node, links, render)
+    # The repository's region profile does not mark HaLow permitted yet.
+    assert "mesh_links" not in kept
+    assert "HaLow left off" in note
+    assert su.with_mesh_links(deployment, node, [], render) == (node, "")
+
+
+def test_the_host_page_takes_both_halow_numbers_or_neither() -> None:
+    d, _, env = su.host_config("Example", "EXAMPLE", "x" * 12, halow=("27", "68"))
+    assert d["halow"] == {"channel": 27, "op_class": 68}
+    assert len(env["MESH_SAE"]) == su.MESH_SAE_LENGTH
+    assert "halow" not in su.host_config("Example", "EXAMPLE", "x" * 12)[0]
+    with pytest.raises(su.SetupError, match="both"):
+        su.host_config("Example", "EXAMPLE", "x" * 12, halow=("27", ""))

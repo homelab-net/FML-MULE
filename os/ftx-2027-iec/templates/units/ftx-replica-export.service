@@ -1,0 +1,11 @@
+# FTX 2027 experimental node ${node_name}: write the TAK host's standby copy
+# (ftx_replica.py export; backlog B-26): the database, config.yml, the CA,
+# uploads and the host's own files, which the setup wizard serves to the
+# standby node. A recorded deviation for TBR-HA-01 (INITIAL-CAPABILITY.md).
+[Unit]
+Description=Write the TAK host's standby copy (FTX experimental)
+After=postgresql.service opentakserver.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_replica.py export

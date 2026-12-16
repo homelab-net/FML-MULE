@@ -1,0 +1,562 @@
+"""Tests for the FTX 2027 experimental node renderer (os/ftx-2027-iec/).
+
+Each refusal is a mistake that would field a broken or non-compliant node, so
+each is pinned with the input that triggers it, and the example deployment is
+rendered whole so a template change that leaves a placeholder fails here.
+"""
+
+from __future__ import annotations
+
+import copy
+import importlib.util
+import itertools
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+EX = ROOT / "os" / "ftx-2027-iec" / "examples"
+
+
+def _load(name: str, path: Path) -> object:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod  # dataclasses look the module up while building
+    spec.loader.exec_module(mod)
+    return mod
+
+
+r = _load("ftx_render", ROOT / "os" / "ftx-2027-iec" / "ftx_render.py")
+cfg = _load("ots_config", ROOT / "os" / "ftx-2027-iec" / "ots_config.py")
+
+
+def dep() -> dict:
+    return yaml.safe_load((EX / "deployment.yml").read_text("utf-8"))
+
+
+def node(name: str = "mule-a") -> dict:
+    return yaml.safe_load((EX / "nodes" / f"{name}.yml").read_text("utf-8"))
+
+
+def secrets_file(tmp_path: Path, psk: str = "example-only-passphrase") -> Path:
+    p = tmp_path / "secrets.env"
+    p.write_text(f"WIFI_PSK={psk}\n")
+    p.chmod(0o600)
+    return p
+
+
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_example_nodes_render_with_no_placeholder_left(
+    tmp_path: Path, name: str
+) -> None:
+    out = tmp_path / "root"
+    files = r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+    assert files
+    for f in files:
+        assert "${" not in f.read_text("utf-8"), f
+    hostapd = out / "etc/hostapd/ftx.conf"
+    assert hostapd.stat().st_mode & 0o077 == 0  # carries the passphrase
+
+
+def test_only_the_authority_gets_the_tak_server(tmp_path: Path) -> None:
+    s = r.read_secrets(secrets_file(tmp_path))
+    a = r.render(dep(), node("mule-a"), s, tmp_path / "a")
+    b = r.render(dep(), node("mule-b"), s, tmp_path / "b")
+    assert any(f.name == "opentakserver.service" for f in a)
+    assert not any(f.name == "opentakserver.service" for f in b)
+
+
+def _gw_unit(tmp_path: Path, name: str) -> str:
+    out = tmp_path / name
+    r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+    return (out / "etc/systemd/system/ftx-lora-gw.service").read_text()
+
+
+def test_the_authority_gateway_relays_through_the_tak_server(tmp_path: Path) -> None:
+    unit = _gw_unit(tmp_path, "mule-a")
+    assert "--host ots.ftx.lan" in unit
+    assert "--cert /etc/fml-ftx/gw/gw.pem" in unit
+    assert "--tak multicast" not in unit
+    assert "--standby-while-reachable" not in unit
+    # The setup wizard's refused radios and heard list (backlog B-18).
+    assert "--refused-radios /etc/fml-ftx/refused-radios.txt" in unit
+    assert "--heard /var/lib/fml-ftx/gw/heard.json" in unit
+
+
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_the_gateway_finds_its_radio_before_each_start_and_is_watched(
+    tmp_path: Path, name: str
+) -> None:
+    # Resiliency B-22: a radio swapped in the field is taken up by ensure, and
+    # a hung gateway stops pinging and is restarted.
+    unit = _gw_unit(tmp_path, name)
+    fr_src = (ROOT / "os" / "ftx-2027-iec" / "ftx_radio.py").read_text()
+    assert f'RADIO_LINK = Path("{r.RADIO_LINK}")' in fr_src
+    assert f"--dev {r.RADIO_LINK} " in unit
+    pre = next(x for x in unit.splitlines() if x.startswith("ExecStartPre="))
+    assert (
+        pre.startswith("ExecStartPre=+")
+        and f"ensure --conf /etc/fml-ftx --link {r.RADIO_LINK}" in pre
+    )
+    assert "\nType=notify\n" in unit and "\nWatchdogSec=" in unit
+    assert "\nRestart=always\n" in unit
+
+
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_every_node_turns_on_the_hardware_watchdog(tmp_path: Path, name: str) -> None:
+    out = tmp_path / name
+    r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+    conf = (out / "etc/systemd/system.conf.d/50-ftx-watchdog.conf").read_text()
+    lines = [x for x in conf.splitlines() if x and not x.startswith("#")]
+    # The Raspberry Pi watchdog's longest timeout (bcm2835_wdt.c): 15 s.
+    assert lines == ["[Manager]", "RuntimeWatchdogSec=15s"]
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert install.index("systemctl daemon-reexec") < install.index(
+        "systemctl daemon-reload\nunits="
+    )
+
+
+def test_only_the_tak_host_runs_the_tak_health_check(tmp_path: Path) -> None:
+    for name, wanted in (("mule-a", True), ("mule-b", False)):
+        out = tmp_path / name
+        r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+        timer = out / "etc/systemd/system/ftx-heal.timer"
+        assert timer.exists() == wanted
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert 'install -m 0755 "$HERE/ftx_heal.py"' in install
+    host_units = "ftx-heal.timer ftx-replica-export.timer ftx-failover.timer"
+    assert f'ftx-setup {host_units}"' in install
+
+
+def test_only_the_standby_fetches_the_hosts_copy(tmp_path: Path) -> None:
+    """The host writes its copy; the first client (index 2) fetches it (B-26)."""
+    third = dict(node("mule-b"), index=3, address="10.77.0.3", name="mule-c")
+    for name, n, export, pull in (
+        ("a", node("mule-a"), True, False),
+        ("b", node("mule-b"), False, True),
+        ("c", third, False, False),
+    ):
+        out = tmp_path / name
+        r.render(dep(), n, r.read_secrets(secrets_file(tmp_path)), out)
+        units = out / "etc/systemd/system"
+        assert (units / "ftx-replica-export.timer").exists() == export, name
+        assert (units / "ftx-replica-pull.timer").exists() == pull, name
+
+
+def test_the_installed_copy_holds_what_the_setup_page_configure_reads() -> None:
+    # The setup page's root step runs install.sh --configure from the node's
+    # installed copy, and the renderer reads the region profile beside it.
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    copied = next(
+        x.strip() for x in install.splitlines() if x.strip().startswith("for d in mule")
+    )
+    assert "regions" in copied.split()
+    assert (ROOT / "regions" / "us-915" / "profile.yml").exists()
+    # ... and that run must not copy the installed copy onto itself.
+    assert '[ "$REPO" != "$(realpath "$PREFIX/repo"' in install
+
+
+def test_units_survive_a_boot_under_systemd(tmp_path: Path) -> None:
+    # Found in the systemd boot test (B-2, 2026-12-14): cot_parser exits 0 when
+    # it starts before OpenTAKServer declares its exchange, and Martin exits
+    # with no tile sources on a node that has no maps yet.
+    out = tmp_path / "mule-a"
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), out)
+    units = out / "etc/systemd/system"
+    parser = (units / "cot_parser.service").read_text().splitlines()
+    assert "Restart=always" in parser and "Restart=on-failure" not in parser
+    martin = (units / "ftx-martin.service").read_text().splitlines()
+    assert "ConditionPathExistsGlob=/var/lib/fml-ftx/maps/*.mbtiles" in martin
+    setup = (ROOT / "os" / "ftx-2027-iec" / "ftx_setup.py").read_text()
+    assert '"try-restart", "ftx-martin.service"' not in setup  # it starts it
+
+
+def test_an_access_gateway_is_a_multicast_standby(tmp_path: Path) -> None:
+    unit = _gw_unit(tmp_path, "mule-b")
+    b = r.resolve_node(dep(), node("mule-b"))
+    assert "--tak multicast" in unit
+    assert f"--multicast-if {b.address}" in unit
+    assert f"--standby-while-reachable ots.ftx.lan:{r.TAK_TLS_PORT}" in unit
+    assert "--cert" not in unit  # no TAK server session from this node
+
+
+def test_gateway_relays_positions_no_faster_than_the_airtime_budget(
+    tmp_path: Path,
+) -> None:
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    unit = (tmp_path / "etc/systemd/system/ftx-lora-gw.service").read_text()
+    assert f"--pli-interval {r.LORA_PLI_INTERVAL_S}" in unit
+    gw = _load("fml_lora_gw_args", ROOT / "test" / "bench" / "fml-lora-gw.py")
+    assert r.LORA_PLI_INTERVAL_S > gw.Translator.pli_interval_s  # slower than default
+
+
+def test_access_point_channel_and_country_come_from_the_region_profile() -> None:
+    d = dep()
+    region = r.load_region("us-915")
+    del d["wifi"]["channel"]
+    ap = r.resolve_ap(d, region)
+    assert (ap["country"], ap["channel"]) == (
+        region["region"]["country_code"],
+        region["wifi"]["ap_channel"],
+    )
+    d["wifi"]["channel"] = 6
+    assert r.resolve_ap(d, region)["hw_mode"] == "g"
+    d["wifi"]["channel"] = 13  # not a US channel, not in the profile
+    with pytest.raises(r.DeploymentError, match="not permitted"):
+        r.resolve_ap(d, region)
+
+
+def test_dhcp_slices_never_overlap_across_nine_nodes() -> None:
+    d, seen = dep(), []
+    for i in range(1, 10):
+        n = node("mule-b") | {"index": i, "address": f"10.77.0.{i + 1}"}
+        first, last = r.dhcp_slice(r.resolve_node(d, n))
+        seen.append((int(first), int(last)))
+    seen.sort()
+    for (_, a_last), (b_first, _) in itertools.pairwise(seen):
+        assert a_last < b_first
+
+
+@pytest.mark.parametrize(
+    ("mutate", "match"),
+    [
+        (lambda d, n: d["wifi"].__setitem__("psk", "x" * 12), "secret-bearing"),
+        (lambda d, n: n.__setitem__("address", "10.77.0.9"), "authority node"),
+        (lambda d, n: n.__setitem__("role", "gateway"), "role must be"),
+        (lambda d, n: d.__setitem__("domain", "ftx.local"), "local DNS suffix"),
+        (lambda d, n: d["lan"].__setitem__("prefix", "10.77.0.0/24"), "/22 or larger"),
+        (lambda d, n: d["maps"][0].pop("attribution"), "attribution is required"),
+        (lambda d, n: d["maps"].append(dict(d["maps"][0])), "unique"),
+        (lambda d, n: d["wifi"].__setitem__("ssid", "x" * 33), "1 to 32 bytes"),
+        (lambda d, n: d["meshtastic"].pop("channel_name"), "channel_name"),
+        (lambda d, n: n.__setitem__("index", 0), "index must be"),
+    ],
+)
+def test_refusals(mutate: object, match: str) -> None:
+    d, n = copy.deepcopy(dep()), copy.deepcopy(node())
+    mutate(d, n)
+    with pytest.raises(r.DeploymentError, match=match):
+        r.check(d, n)
+
+
+def test_secrets_file_must_be_private_and_hold_a_valid_passphrase(
+    tmp_path: Path,
+) -> None:
+    p = secrets_file(tmp_path)
+    p.chmod(0o640)
+    with pytest.raises(r.DeploymentError, match="readable by group"):
+        r.read_secrets(p)
+    with pytest.raises(r.DeploymentError, match="8 to 63"):
+        r.read_secrets(secrets_file(tmp_path, psk="short"))
+
+
+def test_names_resolve_ots_to_the_authority_and_the_rest_locally(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "b"
+    r.render(dep(), node("mule-b"), r.read_secrets(secrets_file(tmp_path)), out)
+    conf = (out / "etc/dnsmasq.d/ftx.conf").read_text()
+    assert "address=/ots.ftx.lan/10.77.0.1" in conf
+    for name in ("maps", "enroll", "status"):
+        assert f"address=/{name}.ftx.lan/10.77.0.2" in conf
+
+
+def test_map_source_points_at_the_local_tile_route() -> None:
+    xml = r.map_source_xml(r.resolve_maps(dep())[0], "ftx.lan")
+    assert "http://maps.ftx.lan/tiles/usgs-imagery/{$z}/{$x}/{$y}" in xml
+
+
+def test_the_portal_offers_the_live_map_source_first(tmp_path: Path) -> None:
+    # The Program Owner chose the node's live map source as the main ATAK path
+    # (2026-12-14), with the offline file for leaving Wi-Fi.
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    page = (tmp_path / "var/lib/fml-ftx/www/index.html").read_text()
+    for m in r.resolve_maps(dep()):
+        live = page.index(f'href="/sources/{m["id"]}.xml"')
+        offline = page.index(f'href="/maps/{m["id"]}.mbtiles"')
+        assert live < offline
+
+
+def test_the_map_source_is_served_as_a_download(tmp_path: Path) -> None:
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    conf = (tmp_path / "etc/nginx/sites-available/ftx-portal").read_text()
+    block = conf[conf.index("location /sources/ {") :]
+    assert "add_header Content-Disposition attachment;" in block[: block.index("}")]
+
+
+def test_ots_config_turns_off_what_needs_the_internet(tmp_path: Path) -> None:
+    p = tmp_path / "config.yml"
+    p.write_text(yaml.safe_dump({"OTS_PROFILE_MAP_SOURCES": True, "KEEP": 1}))
+    conf = cfg.apply(p)
+    assert conf["OTS_PROFILE_MAP_SOURCES"] is False
+    assert conf["OTS_ENABLE_PLUGINS"] is False
+    # Offline, the change-notice mail turns every password change into a 500.
+    assert conf["SECURITY_SEND_PASSWORD_CHANGE_EMAIL"] is False
+    assert conf["KEEP"] == 1
+
+
+def test_no_unauthenticated_cot_handler_is_rendered(tmp_path: Path) -> None:
+    files = r.render(
+        dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path / "a"
+    )
+    assert not any(f.name == "eud_handler.service" for f in files)
+    unit = (tmp_path / "a/etc/systemd/system/opentakserver.service").read_text()
+    assert "eud_handler.service " not in unit.split("Requires=")[1].splitlines()[0]
+    boot = (tmp_path / "a/etc/systemd/system/ftx-ots-bootstrap.service").read_text()
+    assert "--create-user gw_mule_a" in boot  # the gateway's certificate user
+
+
+def test_access_nodes_follow_the_authority_clock(tmp_path: Path) -> None:
+    s = r.read_secrets(secrets_file(tmp_path))
+    r.render(dep(), node("mule-a"), s, tmp_path / "a")
+    r.render(dep(), node("mule-b"), s, tmp_path / "b")
+    assert "local stratum" in (tmp_path / "a/etc/chrony/conf.d/ftx.conf").read_text()
+    assert "server 10.77.0.1" in (tmp_path / "b/etc/chrony/conf.d/ftx.conf").read_text()
+    dns = (tmp_path / "b/etc/dnsmasq.d/ftx.conf").read_text()
+    assert "dns-server,10.77.0.2,10.77.0.1" in dns
+
+
+def test_a_store_that_disagrees_with_the_deployment_is_refused(tmp_path: Path) -> None:
+    mb_spec = importlib.util.spec_from_file_location(
+        "ftx_mbtiles_r", ROOT / "tools" / "ftx-mbtiles.py"
+    )
+    assert mb_spec is not None and mb_spec.loader is not None
+    mb = importlib.util.module_from_spec(mb_spec)
+    sys.modules["ftx_mbtiles_r"] = mb
+    mb_spec.loader.exec_module(mb)
+    mb.synthetic(
+        tmp_path / "usgs-imagery.mbtiles", (-105.0, 38.8, -104.9, 38.9), (10, 12)
+    )
+    maps = r.resolve_maps(dep())[:1]  # jpg, 10-16 in the example
+    with pytest.raises(r.DeploymentError, match="disagree"):
+        r.check_map_stores(maps, tmp_path)
+    maps[0] |= {"format": "png", "max_zoom": 12}
+    r.check_map_stores(maps, tmp_path)
+
+
+def test_bootstrap_creates_missing_users_with_an_unkept_password(
+    monkeypatch: object,
+) -> None:
+    boot = _load("ots_bootstrap", ROOT / "os" / "ftx-2027-iec" / "ots_bootstrap.py")
+    calls = []
+
+    class FakeApi:
+        def __init__(self, base: str) -> None:
+            self.base = base
+
+        def login(self, user: str, password: str) -> bool:
+            return password != boot.DEFAULT_PASSWORD  # default already replaced
+
+        def post(self, path: str, body: dict) -> tuple[int, dict]:
+            calls.append((path, body))
+            return 200, {}
+
+    monkeypatch.setattr(boot, "Api", FakeApi)
+    monkeypatch.setattr(boot, "wait_up", lambda api, s: None)
+    monkeypatch.setattr(boot, "read_secret", lambda p, k: "configured-pw")
+    assert boot.main(["--secrets", "x", "--create-user", "gw_mule_a"]) == 0
+    ((path, body),) = calls
+    assert path == "/api/user/add" and body["username"] == "gw_mule_a"
+    assert body["password"] not in ("configured-pw", boot.DEFAULT_PASSWORD)
+
+
+def test_the_wizard_runs_on_the_host_and_maps_sync_to_access_nodes(
+    tmp_path: Path,
+) -> None:
+    s = r.read_secrets(secrets_file(tmp_path))
+    a = r.render(dep(), node("mule-a"), s, tmp_path / "a")
+    b = r.render(dep(), node("mule-b"), s, tmp_path / "b")
+    names_a = {p.name for p in a}
+    names_b = {p.name for p in b}
+    assert "ftx-setup.service" in names_a and "ftx-setup.service" not in names_b
+    assert "ftx-map-sync.timer" in names_b and "ftx-map-sync.timer" not in names_a
+    for names in (names_a, names_b):
+        assert {"ftx-maps-apply.path", "ftx-maps-apply.service"} <= names
+    sync = (tmp_path / "b/etc/systemd/system/ftx-map-sync.service").read_text()
+    assert f"--from http://{node('mule-a')['address']}" in sync
+    ots = (tmp_path / "a/etc/nginx/sites-available/ftx-ots").read_text()
+    for path in ("/setup/", "/join/"):
+        block = ots[ots.index(f"location {path} {{") :]
+        assert "proxy_pass http://127.0.0.1:8090;" in block[: block.index("}")]
+    portal = (tmp_path / "b/var/lib/fml-ftx/www/index.html").read_text()
+    assert 'href="https://ots.ftx.lan/join/"' in portal
+
+
+def test_usb_internet_is_matched_by_driver_and_never_bridged(tmp_path: Path) -> None:
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    text = (tmp_path / "etc/systemd/network/20-ftx-wan.network").read_text()
+    wan = "\n".join(ln for ln in text.splitlines() if not ln.startswith("#"))
+    match = wan[wan.index("[Match]") : wan.index("[Network]")]
+    assert "Driver=" in match and "Name=" not in match
+    assert "ipheth" in match and "rndis_host" in match
+    assert "DHCP=ipv4" in wan and "Bridge=" not in wan
+
+
+def test_blocked_accounts_are_refused_on_the_marti_api(tmp_path: Path) -> None:
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    conf = (tmp_path / "etc/nginx/sites-available/ftx-ots").read_text()
+    assert "include /etc/fml-ftx/blocked-users.map;" in conf
+    marti = conf[conf.index("listen 8443 ssl;") :]
+    marti = marti[: marti.index("location /")]
+    assert "if ($ftx_blocked) { return 403; }" in marti
+
+
+# --- the batman-adv mesh and its radio links (backlog B-13) ------------------
+
+
+def _region_root(tmp: Path, halow: bool = True, mesh_channel: object = "TBD") -> Path:
+    """Copy the example's region profile, with HaLow and mesh set for a test."""
+    region = dep()["region"]
+    prof = yaml.safe_load((ROOT / "regions" / region / "profile.yml").read_text())
+    prof["halow"]["permitted"] = halow
+    prof["wifi"]["mesh_channel"] = mesh_channel
+    d = tmp / "regions" / region
+    d.mkdir(parents=True)
+    (d / "profile.yml").write_text(yaml.safe_dump(prof))
+    return tmp
+
+
+def _mesh_secrets(tmp: Path) -> dict:
+    p = tmp / "s.env"
+    p.write_text("WIFI_PSK=example-only-passphrase\nMESH_SAE=example-mesh-pass\n")
+    p.chmod(0o600)
+    return r.read_secrets(p)
+
+
+def _halow_dep() -> dict:
+    d = dep()
+    d["halow"] = {"channel": 27, "op_class": 68}  # example values for the test only
+    return d
+
+
+def test_every_node_joins_the_mesh_by_batman_adv_not_by_bridging_its_port(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "root"
+    r.render(dep(), node("mule-b"), r.read_secrets(secrets_file(tmp_path)), out)
+    net = out / "etc/systemd/network"
+    netdev = (net / "13-ftx-bat0.netdev").read_text()
+    # Both default the wrong way in systemd-networkd (networkd.conf.template).
+    assert "RoutingAlgorithm=batman-iv" in netdev
+    assert "BridgeLoopAvoidance=false" in netdev
+    assert "Bridge=br0" in (net / "14-ftx-bat0.network").read_text()
+    uplink = (net / "12-ftx-uplink.network").read_text()
+    # FML-ADR-056: a wired field link is a hard interface, never a bridge port.
+    assert "BatmanAdvanced=bat0" in uplink
+    assert "Bridge=" not in uplink.split("[Network]")[1]
+
+
+def test_a_halow_link_renders_its_mesh_profile_and_the_s1g_supplicant(
+    tmp_path: Path,
+) -> None:
+    n = {**node("mule-b"), "mesh_links": [{"interface": "wlan1", "bearer": "halow"}]}
+    out = tmp_path / "root"
+    files = r.render(
+        _halow_dep(), n, _mesh_secrets(tmp_path), out, root=_region_root(tmp_path)
+    )
+    conf = out / "etc/wpa_supplicant/wpa_supplicant-wlan1.conf"
+    assert conf in files
+    assert conf.stat().st_mode & 0o077 == 0  # carries the mesh passphrase
+    text = conf.read_text()
+    assert "channel=27" in text and "op_class=68" in text and "mode=5" in text
+    assert 'sae_password="example-mesh-pass"' in text
+    assert r.mesh_id(_halow_dep()) in text
+    assert dep()["name"] not in text  # the exercise's name stays off the air
+    dropin = out / "etc/systemd/system/wpa_supplicant@wlan1.service.d/ftx-s1g.conf"
+    assert "wpa_supplicant_s1g" in dropin.read_text()
+    member = (out / "etc/systemd/network/15-ftx-mesh-wlan1.network").read_text()
+    assert "BatmanAdvanced=bat0" in member
+    assert "ConfigureWithoutCarrier" not in member.split("[Match]")[1]
+    manifest = (out / "etc/fml-ftx/node.json").read_text()
+    assert '"wlan1"' in manifest
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ({"permitted": False}, "not marked permitted"),
+        ({"no_channel": True}, "halow.channel"),
+        ({"no_secret": True}, "MESH_SAE"),
+    ],
+)
+def test_a_halow_link_is_refused_until_permitted_and_decided(
+    tmp_path: Path, change: dict, why: str
+) -> None:
+    n = {**node("mule-b"), "mesh_links": [{"interface": "wlan1", "bearer": "halow"}]}
+    d = dep() if change.get("no_channel") else _halow_dep()
+    root = _region_root(tmp_path, halow=change.get("permitted", True))
+    s = (
+        r.read_secrets(secrets_file(tmp_path))
+        if change.get("no_secret")
+        else (_mesh_secrets(tmp_path))
+    )
+    with pytest.raises(r.DeploymentError, match=why):
+        r.render(d, n, s, tmp_path / "out", root=root)
+
+
+def test_a_wifi_mesh_link_takes_its_frequency_from_the_region_profile(
+    tmp_path: Path,
+) -> None:
+    n = {**node("mule-b"), "mesh_links": [{"interface": "wlan2", "bearer": "wifi"}]}
+    with pytest.raises(r.DeploymentError, match="mesh_channel"):
+        r.render(
+            dep(),
+            n,
+            _mesh_secrets(tmp_path),
+            tmp_path / "a",
+            root=_region_root(tmp_path / "x"),
+        )
+    out = tmp_path / "b"
+    r.render(
+        dep(),
+        n,
+        _mesh_secrets(tmp_path),
+        out,
+        root=_region_root(tmp_path / "y", mesh_channel=36),
+    )
+    text = (out / "etc/wpa_supplicant/wpa_supplicant-wlan2.conf").read_text()
+    assert "frequency=5180" in text
+    assert not (out / "etc/systemd/system/wpa_supplicant@wlan2.service.d").exists()
+
+
+@pytest.mark.parametrize(
+    "links",
+    [
+        [{"interface": "wlan0", "bearer": "halow"}],  # the access point
+        [{"interface": "wlan1", "bearer": "lte"}],
+        [{"interface": "wlan1", "bearer": "halow"}] * 2,
+        [{"interface": "Wlan 1", "bearer": "halow"}],
+    ],
+)
+def test_bad_mesh_links_are_refused(links: list) -> None:
+    with pytest.raises(r.DeploymentError):
+        r.resolve_node(dep(), {**node("mule-b"), "mesh_links": links})
+
+
+def test_wifi_channel_frequencies() -> None:
+    assert r.wifi_frequency_mhz(1) == 2412
+    assert r.wifi_frequency_mhz(149) == 5745
+    with pytest.raises(r.DeploymentError):
+        r.wifi_frequency_mhz(14)
+
+
+def test_each_node_has_its_own_bridge_and_mesh_addresses(tmp_path: Path) -> None:
+    # Left to networkd they come from /etc/machine-id, which a cloned card
+    # repeats; both bridges then share one address (mesh-hwsim.sh, 2026-12-15).
+    s = r.read_secrets(secrets_file(tmp_path))
+    macs = []
+    for name in ("mule-a", "mule-b"):
+        out = tmp_path / name
+        r.render(dep(), node(name), s, out)
+        for f in ("10-ftx-br0.netdev", "13-ftx-bat0.netdev"):
+            text = (out / "etc/systemd/network" / f).read_text()
+            macs += [
+                ln.split("=", 1)[1]
+                for ln in text.splitlines()
+                if ln.startswith("MACAddress=")
+            ]
+    assert len(macs) == 4 and len(set(macs)) == 4
+    assert all(int(m.split(":")[0], 16) & 0x02 for m in macs)  # locally administered

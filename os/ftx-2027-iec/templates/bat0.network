@@ -1,0 +1,9 @@
+# FTX 2027 experimental node ${node_name}: the mesh interface joins br0 with
+# the access point and nothing else (FML-ADR-056). It carries no address of its
+# own; the node's address is on br0.
+# Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
+[Match]
+Name=bat0
+
+[Network]
+Bridge=br0

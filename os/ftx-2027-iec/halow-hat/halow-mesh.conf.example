@@ -1,0 +1,26 @@
+# 802.11s mesh profile for wpa_supplicant_s1g, bench test only.
+# Copy to /etc/fml-ftx/halow-mesh.conf on both nodes, replace every TBD, and
+# keep it mode 0600: it holds the passphrase. Do not commit the filled copy.
+#
+# Fields follow what Morse Micro's OpenWrt writes for a mesh interface
+# (morse-feed netifd-morse/lib/netifd/morse/morse_overrides.sh): mode=5, the
+# S1G channel and operating class, the country, dtim_period=1, SAE.
+# Channel and operating class: a row of Morse's US table (morse-regdb
+# repo_channels.csv: s1g_chan and s1g_op_class), chosen clear of the
+# Meshtastic radios' frequency. The deployment value is TBD (TBR-RF-02).
+ctrl_interface=/var/run/wpa_supplicant_s1g
+country=TBD
+sae_pwe=1
+
+network={
+	ssid="TBD"
+	mode=5
+	channel=TBD
+	op_class=TBD
+	country="TBD"
+	dtim_period=1
+	beacon_int=1000
+	key_mgmt=SAE
+	sae_password="TBD"
+	ieee80211w=2
+}

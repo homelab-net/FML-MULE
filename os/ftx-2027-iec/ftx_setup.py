@@ -1,0 +1,2599 @@
+#!/usr/bin/env python3
+"""The FTX 2027 setup wizard: area of operations, map pull and field onboarding.
+
+EXPERIMENTAL TRACK (docs/experiments/ftx-2027-iec/). A small web page on the
+authority node, reached at https://ots.<domain>/setup/ from the deployer's
+laptop or phone, so a headless node needs no keyboard or screen. It is not the
+production design: `FML-ADR-084` (isolated onboarding network), `FML-ADR-047`
+(Mission Trust Service) and `FML-ADR-036` (step-ca) are the decided route, and
+INITIAL-CAPABILITY.md section 3 records the departure.
+
+The Program Owner's choices (2026-12-14): maps are pulled online at setup time
+from an area of operations (AOR) the deployer picks, which sets a 50 by 50 mile
+map zone; satellite to zoom 18; users are dynamic, with new onboards in the
+field. Everything else here is a default he may override.
+
+Commands:
+
+  serve   the wizard itself, as user ftx-setup, on 127.0.0.1 behind nginx
+  apply   as root: install the maps a pull left in staging (ftx-maps-apply.path)
+  sync    an access node: copy node A's maps into staging, then apply
+  code    write a new setup code's hash and print the code once
+
+Privilege split. The wizard downloads into its own staging directory and asks
+for an apply by writing a request file; a root path unit validates and installs
+it. The web process never writes /etc or restarts a service itself.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import html
+import http.client
+import http.cookiejar
+import http.server
+import importlib.util
+import ipaddress
+import json
+import math
+import os
+import random
+import re
+import secrets
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+
+#: The map zone the Program Owner set on 2026-12-14: a square 50 miles a side,
+#: centred on the AOR the deployer picks.
+AOR_SIDE_MILES = 50.0
+#: International mile (exact, NIST SP 811 appendix B).
+METRES_PER_MILE = 1609.344
+#: Mean Earth radius, IUGG (6371.0088 km), for the square's corner offsets.
+EARTH_RADIUS_M = 6371008.8
+#: The Program Owner chose zoom 18 for satellite on 2026-12-14.
+IMAGERY_MAX_ZOOM = 18
+#: Default, not his choice: topographic raster stops at 16 because each zoom
+#: level quadruples its size and the contour detail stops changing; he may raise
+#: it in the form.
+TOPO_MAX_ZOOM = 16
+#: Lowest zoom pulled: about 150 m per pixel at the equator, a regional view.
+MIN_ZOOM = 10
+#: Default parallel requests to the public map server per map. Not measured:
+#: the USGS servers could not be reached from where this was written.
+PULL_WORKERS = 4
+#: ftx-mbtiles.py build's default pause between one worker's tiles (its delay
+#: argument), which Pull leaves as it is.
+BUILD_DELAY_S = 0.25
+#: Space left free on the card when a pull is projected to fill it.
+DISK_RESERVE_BYTES = 2 * 1024**3
+#: A pull's size is projected from this many fetched tiles before it is trusted.
+PROJECTION_SAMPLE_TILES = 200
+#: Tiles fetched per map, spread at random over the whole plan, to estimate a
+#: pull's size and time before it starts (audit, 2026-12-14). A sample, not a
+#: measurement: the page says so.
+ESTIMATE_SAMPLE_TILES = 24
+#: OpenTAKServer user names: letters, digits, underscores, periods
+#: (defaultconfig.py, 1.8.4), no hyphens.
+USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_.]{1,64}")
+#: Failed setup-code attempts allowed in LOCKOUT_S before the page refuses.
+MAX_FAILED_LOGINS = 10
+LOCKOUT_S = 15 * 60
+#: A wizard session lasts an exercise day.
+SESSION_S = 12 * 3600
+#: The open join page: account creations allowed per phone address per window.
+JOIN_LIMIT = 5
+JOIN_WINDOW_S = 10 * 60
+#: Shortest password the join page accepts. OpenTAKServer 1.8.4 sets no minimum
+#: of its own (defaultconfig.py); this is a floor, not a policy.
+MIN_JOIN_PASSWORD = 8
+#: Where nginx forwards the wizard and the join page (nginx-ots.conf).
+SETUP_PREFIX = "/setup/"
+JOIN_PREFIX = "/join/"
+#: Where the internet check connects: the map source itself.
+MAP_HOST = ("basemap.nationalmap.gov", 443)
+
+#: The two maps one AOR pull makes: kind, builder source, title.
+AOR_MAPS = (
+    ("imagery", "usgs-imagery", "Satellite"),
+    ("topo", "usgs-topo", "Topographic"),
+)
+
+
+class SetupError(ValueError):
+    """An input the wizard refuses, with a message for the deployer."""
+
+
+def _load(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def tools_module(tools_dir: Path) -> ModuleType:
+    """Load the map builder (tools/ftx-mbtiles.py) by path."""
+    return _load("ftx_mbtiles", tools_dir / "ftx-mbtiles.py")
+
+
+# --- position -----------------------------------------------------------------
+
+_MGRS = re.compile(r"(\d{1,2})([C-HJ-NP-X])([A-HJ-NP-Z])([A-HJ-NP-V])(\d*)")
+#: Minimum northing of each latitude band (NGA MGRS; as in the proj4js mgrs
+#: module's getMinNorthing).
+_BAND_MIN_NORTHING = dict(
+    zip(
+        "CDEFGHJKLMNPQRSTUVWX",
+        (
+            1100000,
+            2000000,
+            2800000,
+            3700000,
+            4600000,
+            5500000,
+            6400000,
+            7300000,
+            8200000,
+            9100000,
+            0,
+            800000,
+            1700000,
+            2600000,
+            3500000,
+            4400000,
+            5300000,
+            6200000,
+            7000000,
+            7900000,
+        ),
+        strict=True,
+    )
+)
+
+
+def _letter_steps(origin: str, target: str, last: str) -> int:
+    """How many 100 km squares from origin to target, skipping I and O."""
+    cur, steps, wrapped = ord(origin), 0, False
+    while chr(cur) != target:
+        cur += 1
+        if chr(cur) in "IO":
+            cur += 1
+        if cur > ord(last):
+            if wrapped:
+                raise SetupError(f"MGRS letter {target} is not valid here")
+            cur, wrapped = ord("A"), True
+        steps += 1
+    return steps
+
+
+def utm_to_latlon(zone: int, band: str, easting: float, northing: float) -> tuple:
+    """WGS 84 UTM to latitude and longitude (Snyder, USGS PP 1395, eq. 8-12)."""
+    k0, a, ecc = 0.9996, 6378137.0, 0.00669438
+    e1 = (1 - math.sqrt(1 - ecc)) / (1 + math.sqrt(1 - ecc))
+    ep = ecc / (1 - ecc)
+    x, y = easting - 500000.0, northing
+    if band < "N":
+        y -= 10000000.0
+    mu = (y / k0) / (a * (1 - ecc / 4 - 3 * ecc**2 / 64 - 5 * ecc**3 / 256))
+    p = (
+        mu
+        + (3 * e1 / 2 - 27 * e1**3 / 32) * math.sin(2 * mu)
+        + (21 * e1**2 / 16 - 55 * e1**4 / 32) * math.sin(4 * mu)
+        + (151 * e1**3 / 96) * math.sin(6 * mu)
+    )
+    n1 = a / math.sqrt(1 - ecc * math.sin(p) ** 2)
+    t1, c1 = math.tan(p) ** 2, ep * math.cos(p) ** 2
+    r1 = a * (1 - ecc) / (1 - ecc * math.sin(p) ** 2) ** 1.5
+    d = x / (n1 * k0)
+    lat = p - (n1 * math.tan(p) / r1) * (
+        d**2 / 2
+        - (5 + 3 * t1 + 10 * c1 - 4 * c1**2 - 9 * ep) * d**4 / 24
+        + (61 + 90 * t1 + 298 * c1 + 45 * t1**2 - 252 * ep - 3 * c1**2) * d**6 / 720
+    )
+    lon = (
+        d
+        - (1 + 2 * t1 + c1) * d**3 / 6
+        + (5 - 2 * c1 + 28 * t1 - 3 * c1**2 + 8 * ep + 24 * t1**2) * d**5 / 120
+    ) / math.cos(p)
+    return math.degrees(lat), (zone - 1) * 6 - 180 + 3 + math.degrees(lon)
+
+
+def mgrs_to_latlon(text: str) -> tuple[float, float]:
+    """Return the south-west corner of an MGRS square as latitude, longitude."""
+    s = re.sub(r"\s+", "", text).upper()
+    m = _MGRS.fullmatch(s)
+    if not m:
+        raise SetupError(f"{text!r} is not an MGRS reference")
+    zone, band, col, row, digits = m.groups()
+    z = int(zone)
+    if not 1 <= z <= 60 or len(digits) % 2 or len(digits) > 10:
+        raise SetupError(f"{text!r} is not an MGRS reference")
+    half = len(digits) // 2
+    scale = 10 ** (5 - half)
+    east = int(digits[:half] or 0) * scale
+    north = int(digits[half:] or 0) * scale
+    sset = z % 6 or 6
+    east += 100000 * (1 + _letter_steps("AJSAJS"[sset - 1], col, "Z"))
+    north100k = 100000 * _letter_steps("AFAFAF"[sset - 1], row, "V")
+    while north100k < _BAND_MIN_NORTHING[band]:
+        north100k += 2000000
+    return utm_to_latlon(z, band, east, north + north100k)
+
+
+def parse_position(text: str) -> tuple[float, float]:
+    """Latitude, longitude from "lat, lon" in decimal degrees or MGRS."""
+    t = text.strip()
+    nums = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)", t)
+    if nums:
+        lat, lon = float(nums.group(1)), float(nums.group(2))
+        if not (-80 <= lat <= 84 and -180 <= lon <= 180):
+            raise SetupError("latitude must be -80 to 84 and longitude -180 to 180")
+        return lat, lon
+    return mgrs_to_latlon(t)
+
+
+def aor_bbox(
+    lat: float, lon: float, side_miles: float = AOR_SIDE_MILES
+) -> tuple[float, float, float, float]:
+    """West, south, east, north of the square side_miles a side around lat, lon."""
+    half = side_miles * METRES_PER_MILE / 2
+    dlat = math.degrees(half / EARTH_RADIUS_M)
+    dlon = math.degrees(half / (EARTH_RADIUS_M * math.cos(math.radians(lat))))
+    return lon - dlon, lat - dlat, lon + dlon, lat + dlat
+
+
+# --- users --------------------------------------------------------------------
+
+
+def parse_usernames(text: str) -> list[str]:
+    """One user name a line; refuse what OpenTAKServer would refuse."""
+    names, bad = [], []
+    for line in text.splitlines():
+        name = line.strip()
+        if not name:
+            continue
+        (names if USERNAME_PATTERN.fullmatch(name) else bad).append(name)
+    if bad:
+        raise SetupError(
+            "user names may use letters, digits, underscores and periods only: "
+            + ", ".join(bad)
+        )
+    if len(set(n.lower() for n in names)) != len(names):
+        raise SetupError("the list names someone twice")
+    return names
+
+
+class OtsApi:
+    """A cookie-holding JSON client for OpenTAKServer's web API on loopback."""
+
+    def __init__(self, base: str) -> None:
+        """Remember the base URL; nothing connects yet."""
+        self.base = base.rstrip("/")
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
+        )
+
+    def post(self, path: str, body: dict[str, Any]) -> tuple[int, dict]:
+        """POST JSON; return the status and the decoded body ({} if none)."""
+        req = urllib.request.Request(  # noqa: S310 (loopback http)
+            self.base + path,
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with self.opener.open(req, timeout=10) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"{}")
+            except json.JSONDecodeError:
+                return e.code, {}
+
+
+def ots_get(api: OtsApi, path: str) -> list | dict | None:
+    """GET JSON from OpenTAKServer with the api's session."""
+    with api.opener.open(api.base + path, timeout=10) as r:
+        return json.loads(r.read() or b"null")
+
+
+def list_users(admin_password: str, api: OtsApi) -> list[tuple[str, bool]]:
+    """Every account as (name, active), the administrator and gateways left out."""
+    admin_login(admin_password, api)
+    rows = []
+    for u in ots_get(api, "/api/users/all") or []:
+        name = str(u.get("username", ""))
+        if name == "administrator" or name.startswith("gw_"):
+            continue
+        rows.append((name, bool(u.get("active"))))
+    return sorted(rows)
+
+
+def set_blocked(name: str, blocked: bool, admin_password: str, api: OtsApi) -> None:
+    """Block or unblock one account.
+
+    OpenTAKServer's CoT handler looks the account up by the certificate's
+    common name and closes the connection of one that is deactivated or gone
+    (EudHandler.py, 1.8.4), so blocking stops an already-issued certificate.
+    Measured in the lab on 2026-12-14: a blocked account's positions stop
+    reaching others when its phone next connects; an open connection carries
+    on until then, which disconnect_all() ends.
+    """
+    if not USERNAME_PATTERN.fullmatch(name) or name == "administrator":
+        raise SetupError("that account cannot be blocked here")
+    admin_login(admin_password, api)
+    path = "/api/user/deactivate" if blocked else "/api/user/activate"
+    status, body = api.post(path, {"username": name})
+    if status != 200 or not body.get("success", True):
+        if "already" not in json.dumps(body):
+            raise SetupError(f"OpenTAKServer refused: HTTP {status}")
+
+
+def admin_login(admin_password: str, api: OtsApi) -> None:
+    """Sign the api in as the administrator, or refuse."""
+    status, _ = api.post(
+        "/api/login", {"username": "administrator", "password": admin_password}
+    )
+    if status != 200:
+        raise SetupError("OpenTAKServer refused the administrator login")
+
+
+def add_users(
+    names: list[str],
+    admin_password: str,
+    api: OtsApi,
+    token: Callable[[], str] = lambda: secrets.token_urlsafe(9),
+) -> list[tuple[str, str, str]]:
+    """Create each user; return (name, password or "", outcome) rows."""
+    admin_login(admin_password, api)
+    rows = []
+    for name in names:
+        pw = token()
+        status, body = api.post(
+            "/api/user/add",
+            {
+                "username": name,
+                "password": pw,
+                "confirm_password": pw,
+                "roles": ["user"],
+            },
+        )
+        if status == 200:
+            rows.append((name, pw, "created"))
+        elif "exist" in json.dumps(body).lower():
+            rows.append((name, "", "already exists"))
+        else:
+            rows.append((name, "", f"refused (HTTP {status})"))
+    return rows
+
+
+# --- access -------------------------------------------------------------------
+
+
+class Gate:
+    """Sign-in with the TAK administrator's password, sessions, and a lockout.
+
+    The Program Owner chose on 2026-12-14 that the deployer uses the same login
+    as the TAK administrator, so there is no second credential to manage.
+    """
+
+    def __init__(
+        self, verify: Callable[[str], bool], clock: Callable[[], float] = time.time
+    ) -> None:
+        """verify(password) asks OpenTAKServer; sessions live in memory only."""
+        self.verify = verify
+        self.clock = clock
+        self.failures: list[float] = []
+        self.sessions: dict[str, tuple[float, str]] = {}
+        self.lock = threading.Lock()
+
+    def locked(self) -> bool:
+        """Whether too many wrong passwords were tried recently."""
+        now = self.clock()
+        self.failures = [t for t in self.failures if now - t < LOCKOUT_S]
+        return len(self.failures) >= MAX_FAILED_LOGINS
+
+    def login(self, password: str) -> str | None:
+        """Return a new session id for the right password, else None."""
+        with self.lock:
+            if self.locked():
+                return None
+        ok = bool(password) and self.verify(password)
+        with self.lock:
+            if not ok:
+                self.failures.append(self.clock())
+                return None
+            sid = secrets.token_urlsafe(32)
+            self.sessions[sid] = (self.clock() + SESSION_S, secrets.token_urlsafe(16))
+            return sid
+
+    def csrf(self, sid: str | None) -> str | None:
+        """Return the session's form token, or None if the session is not valid."""
+        with self.lock:
+            entry = self.sessions.get(sid or "")
+            if entry is None or entry[0] < self.clock():
+                self.sessions.pop(sid or "", None)
+                return None
+            return entry[1]
+
+
+def admin_verifier(api: Callable[[], OtsApi]) -> Callable[[str], bool]:
+    """Check a password against OpenTAKServer's administrator login."""
+
+    def verify(password: str) -> bool:
+        try:
+            status, _ = api().post(
+                "/api/login", {"username": "administrator", "password": password}
+            )
+        except OSError:
+            return False
+        return status == 200
+
+    return verify
+
+
+class Throttle:
+    """At most `limit` uses per key in `window` seconds (the open join page)."""
+
+    def __init__(
+        self, limit: int, window: float, clock: Callable[[], float] = time.time
+    ) -> None:
+        """Remember the limit; uses are kept in memory only."""
+        self.limit, self.window, self.clock = limit, window, clock
+        self.uses: dict[str, list[float]] = {}
+        self.lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        """Count one use for key; False once over the limit."""
+        with self.lock:
+            now = self.clock()
+            recent = [t for t in self.uses.get(key, []) if now - t < self.window]
+            if len(recent) >= self.limit:
+                self.uses[key] = recent
+                return False
+            self.uses[key] = [*recent, now]
+            return True
+
+
+# --- pulling and applying maps ------------------------------------------------
+
+
+def internet_ok(addr: tuple[str, int] = MAP_HOST, timeout: float = 3.0) -> bool:
+    """Whether the map server answers a TCP connection over whatever WAN exists."""
+    try:
+        with socket.create_connection(addr, timeout):
+            return True
+    except OSError:
+        return False
+
+
+def map_set_id(stamp: float) -> str:
+    """Name one AOR pull: kept beside earlier pulls, not over them."""
+    return time.strftime("aor-%y%m%d-%H%M", time.gmtime(stamp))
+
+
+def plan_maps(
+    mb: ModuleType,
+    bbox: tuple[float, float, float, float],
+    imagery_max: int = IMAGERY_MAX_ZOOM,
+    topo_max: int = TOPO_MAX_ZOOM,
+    stamp: float | None = None,
+) -> list[dict[str, Any]]:
+    """List the maps one pull makes, with exact tile counts."""
+    if not MIN_ZOOM <= topo_max <= 18 or not MIN_ZOOM <= imagery_max <= 19:
+        raise SetupError("zoom out of range")
+    prefix = map_set_id(time.time() if stamp is None else stamp)
+    w, s, e, n = bbox
+    where = f"{(s + n) / 2:.3f}, {(w + e) / 2:.3f}"
+    day = prefix[4:10]
+    out = []
+    for kind, source, title in AOR_MAPS:
+        zmax = imagery_max if kind == "imagery" else topo_max
+        template, attribution = mb.SOURCES[source]
+        out.append(
+            {
+                "id": f"{prefix}-{kind}",
+                "set": prefix,
+                "source": source,
+                "template": template,
+                "title": f"{title} {where} ({day})",
+                "attribution": attribution,
+                "zooms": [MIN_ZOOM, zmax],
+                "tiles": mb.count(bbox, (MIN_ZOOM, zmax)),
+            }
+        )
+    return out
+
+
+def sample_tiles(
+    mb: ModuleType,
+    bbox: tuple[float, float, float, float],
+    zooms: tuple[int, int],
+    n: int,
+    rng: random.Random,
+) -> list[tuple[int, int, int]]:
+    """Pick n tiles at random from the whole plan, each tile equally likely.
+
+    Most tiles of a plan are at its deepest zoom, so a uniform pick over the
+    tiles (not over the zooms) is what makes the average tile size fair.
+    """
+    w, s, e, n_ = bbox
+    ranges = []
+    for z in range(zooms[0], zooms[1] + 1):
+        x0, y0 = mb.tile_xy(w, n_, z)
+        x1, y1 = mb.tile_xy(e, s, z)
+        ranges.append((z, x0, y0, x1 - x0 + 1, y1 - y0 + 1))
+    total = sum(cols * rows for *_, cols, rows in ranges)
+    out = []
+    for _ in range(min(n, total)):
+        i = rng.randrange(total)
+        for z, x0, y0, cols, rows in ranges:
+            if i < cols * rows:
+                out.append((z, x0 + i % cols, y0 + i // cols))
+                break
+            i -= cols * rows
+    return out
+
+
+def estimate_pull(
+    mb: ModuleType,
+    maps: list[dict[str, Any]],
+    bbox: tuple[float, float, float, float],
+    fetch: Callable[[str], bytes],
+    clock: Callable[[], float] = time.monotonic,
+    rng: random.Random | None = None,
+    n: int = ESTIMATE_SAMPLE_TILES,
+    workers: int = PULL_WORKERS,
+) -> dict[str, float]:
+    """Estimate a pull's bytes and seconds from a random sample of its tiles.
+
+    Time counts each worker's fetches one after another, as ftx-mbtiles.py
+    build does, with its pause between tiles.
+    """
+    rng = rng or random.Random()  # noqa: S311 - sampling, not security
+    total_bytes = total_s = 0.0
+    sampled = 0
+    for m in maps:
+        tiles = sample_tiles(mb, bbox, tuple(m["zooms"]), n, rng)
+        got, spent = 0, 0.0
+        for z, x, y in tiles:
+            t0 = clock()
+            try:
+                got += len(fetch(m["template"].format(z=z, x=x, y=y)))
+            except (OSError, ValueError):
+                pass
+            spent += clock() - t0
+        if not tiles:
+            continue
+        sampled += len(tiles)
+        per_tile_s = spent / len(tiles) + BUILD_DELAY_S
+        total_bytes += m["tiles"] * got / len(tiles)
+        total_s += m["tiles"] * per_tile_s / workers
+    return {"bytes": total_bytes, "seconds": total_s, "sampled": sampled}
+
+
+def evictable(maps_dir: Path, keep: set[str]) -> list[Path]:
+    """List stores a pull may remove for room, oldest first, never one in keep."""
+    stores = [p for p in maps_dir.glob("*.mbtiles") if p.stem not in keep]
+    return sorted(stores, key=lambda p: p.stat().st_mtime)
+
+
+class Pull:
+    """One background map pull into staging, with progress for the page.
+
+    Maps already on the node stay: the Program Owner chose on 2026-12-14 that a
+    new AOR does not replace them, except where the card would otherwise fill.
+    Then the oldest stores go first, through the same root apply step.
+    """
+
+    def __init__(
+        self,
+        mb: ModuleType,
+        staging: Path,
+        maps_dir: Path,
+        maps: list[dict[str, Any]],
+        bbox: tuple[float, float, float, float],
+        request: Callable[[dict[str, Any]], None],
+        workers: int = PULL_WORKERS,
+        fetch: Callable[[str], bytes] | None = None,
+        free_bytes: Callable[[], int] | None = None,
+    ) -> None:
+        """Set up; start() runs it."""
+        self.mb, self.staging, self.maps_dir = mb, staging, maps_dir
+        self.maps, self.bbox, self.request, self.workers = maps, bbox, request, workers
+        self.fetch = fetch or mb.fetch_http
+        self.free_bytes = free_bytes or (lambda: shutil.disk_usage(staging).free)
+        self.state: dict[str, Any] = {
+            "running": False,
+            "map": "",
+            "done": 0,
+            "total": sum(m["tiles"] for m in maps),
+            "bytes": 0,
+            "failed": 0,
+            "removed": [],
+            "error": "",
+            "finished": False,
+        }
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self.thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        """Run in a background thread."""
+        self.state["running"] = True
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        """Ask the pull to stop after the current batch; it can be resumed."""
+        self._stop.set()
+
+    def _make_room(self) -> None:
+        done, have = self.state["done"], self.state["bytes"]
+        if done < PROJECTION_SAMPLE_TILES or not have:
+            return
+        need = (self.state["total"] - done) * have / done
+        short = need - (self.free_bytes() - DISK_RESERVE_BYTES)
+        if short <= 0:
+            return
+        keep = {m["id"] for m in self.maps}
+        remove = []
+        for store in evictable(self.maps_dir, keep):
+            if short <= 0:
+                break
+            remove.append(store.stem)
+            short -= store.stat().st_size
+        if short > 0:
+            self.state["error"] = (
+                f"not enough space: about {need / 1024**3:.1f} GB more is needed "
+                "even with the older maps removed. Lower the zooms, then start again."
+            )
+            self._stop.set()
+            return
+        self.request({"add": [], "remove": remove})
+        self.state["removed"] += remove
+
+    def run(self) -> None:
+        """Pull every map, then ask for them to be installed."""
+        self.staging.mkdir(parents=True, exist_ok=True)
+        base = 0
+        try:
+            for m in self.maps:
+                self.state["map"] = m["title"]
+
+                def progress(done: int, _total: int, base: int = base) -> None:
+                    self.state["done"] = base + done
+                    self._make_room()
+
+                stats = self.mb.build(
+                    self.staging / f"{m['id']}.mbtiles",
+                    m["template"],
+                    m["attribution"],
+                    m["title"],
+                    self.bbox,
+                    tuple(m["zooms"]),
+                    fetch=self._counting_fetch,
+                    workers=self.workers,
+                    progress=progress,
+                    stop=self._stop.is_set,
+                )
+                self.state["failed"] += stats["failed"]
+                base += m["tiles"]
+                if self._stop.is_set():
+                    break
+            if self._stop.is_set():
+                return
+            if self.state["failed"]:
+                self.state["error"] = (
+                    f"{self.state['failed']} tiles failed to download. Start the pull "
+                    "again to retry them; finished tiles are kept."
+                )
+                return
+            self.request(
+                {
+                    "add": [{"id": m["id"], "title": m["title"]} for m in self.maps],
+                    "remove": [],
+                }
+            )
+            self.state["finished"] = True
+        except Exception as e:
+            self.state["error"] = f"pull failed: {e}"
+        finally:
+            self.state["running"] = False
+
+    def _counting_fetch(self, url: str) -> bytes:
+        data = self.fetch(url)
+        with self._lock:
+            self.state["bytes"] += len(data)
+        return data
+
+
+def request_apply(staging: Path) -> Callable[[dict[str, Any]], None]:
+    """Return a function that asks the root apply unit to act.
+
+    The unit is ftx-maps-apply.path.
+
+    The request is written whole and renamed into place, so the path unit never
+    reads half a file.
+    """
+
+    def ask(req: dict[str, Any]) -> None:
+        staging.mkdir(parents=True, exist_ok=True)
+        tmp = staging / "request.json.new"
+        tmp.write_text(json.dumps(req))
+        os.replace(tmp, staging / "request.json")
+
+    return ask
+
+
+def file_sha256(path: Path) -> str:
+    """SHA-256 of a file, read in 1 MiB blocks."""
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while block := f.read(1 << 20):
+            h.update(block)
+    return h.hexdigest()
+
+
+def mb_metadata(path: Path) -> dict[str, str]:
+    """Read an MBTiles file's metadata table."""
+    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
+        return dict(db.execute("SELECT name, value FROM metadata"))
+
+
+def apply(
+    staging: Path,
+    maps_dir: Path,
+    conf: Path,
+    mb: ModuleType,
+    render: ModuleType,
+    out_root: Path = Path("/"),
+    restart: Callable[[], None] = lambda: None,
+) -> list[str]:
+    """Carry out staging/request.json as root; return the maps now installed.
+
+    A request adds stores from staging, removes named stores, or with
+    ``replace`` makes the node's maps exactly the added set (an access node
+    copying the host). Every added store is validated as ATAK reads it before
+    anything moves, and the map list is rebuilt from the stores' own metadata,
+    so the renderer's store check cannot disagree with them.
+    """
+    import yaml  # the node's python3-yaml, as the renderer uses
+
+    req_path = staging / "request.json"
+    req = json.loads(req_path.read_text())
+    dep_path, node_path = conf / "deployment.yml", conf / "node.yml"
+    dep = yaml.safe_load(dep_path.read_text())
+    remove = set(req.get("remove", []))
+    added = []
+    for a in req.get("add", []):
+        mid = str(a["id"])
+        if not render.MAP_ID_PATTERN.fullmatch(mid):
+            raise SetupError(f"map id {mid!r} refused")
+        problems = mb.validate(staging / f"{mid}.mbtiles")
+        if problems:
+            raise SetupError(f"{mid}: " + "; ".join(problems))
+        added.append((mid, str(a.get("title", mid))))
+    keep = [] if req.get("replace") else list(dep.get("maps") or [])
+    entries = [m for m in keep if m["id"] not in remove | {a for a, _ in added}]
+    maps_dir.mkdir(parents=True, exist_ok=True)
+    for mid, title in added:
+        dest = maps_dir / f"{mid}.mbtiles"
+        os.replace(staging / f"{mid}.mbtiles", dest)
+        meta = mb_metadata(dest)
+        entries.append(
+            {
+                "id": mid,
+                "title": title,
+                "format": meta["format"],
+                "min_zoom": int(meta["minzoom"]),
+                "max_zoom": int(meta["maxzoom"]),
+                "attribution": meta["attribution"],
+            }
+        )
+    current = {m["id"] for m in entries}
+    for old in maps_dir.glob("*.mbtiles"):
+        if old.stem not in current:
+            old.unlink()
+    dep["maps"] = entries
+    tmp = dep_path.with_suffix(".yml.new")
+    tmp.write_text(yaml.safe_dump(dep, sort_keys=False))
+    os.replace(tmp, dep_path)
+    render.check_map_stores(render.resolve_maps(dep), maps_dir)
+    node = yaml.safe_load(node_path.read_text())
+    rendered = staging / "render"
+    shutil.rmtree(rendered, ignore_errors=True)
+    render.render(dep, node, render.read_secrets(conf / "secrets.env"), rendered)
+    for f in rendered.rglob("*"):
+        rel = f.relative_to(rendered).as_posix()
+        if f.is_file() and rel.startswith(("etc/fml-ftx/martin.yaml", "var/lib/")):
+            dest = out_root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(f, dest)
+            dest.chmod(0o644)
+    for old in (out_root / "var/lib/fml-ftx/www/sources").glob("*.xml"):
+        if old.stem not in current:
+            old.unlink()
+    shutil.rmtree(rendered, ignore_errors=True)
+    publish_manifest(maps_dir, entries)
+    req_path.unlink()
+    restart()
+    return [m["id"] for m in entries]
+
+
+def pull_recipe(map_id: str, path: Path) -> dict[str, Any] | None:
+    """Return how to download a store again, from its id and metadata.
+
+    An AOR pull names its stores <set>-imagery and <set>-topo (plan_maps), and
+    ftx-mbtiles.py build records bounds and zooms in the store's metadata, so a
+    node with internet can make the same store itself instead of copying it.
+    """
+    kind = map_id.rsplit("-", 1)[-1]
+    source = {k: src for k, src, _ in AOR_MAPS}.get(kind)
+    if source is None:
+        return None
+    try:
+        meta = mb_metadata(path)
+        bounds = [float(v) for v in meta["bounds"].split(",")]
+        zooms = [int(meta["minzoom"]), int(meta["maxzoom"])]
+    except (KeyError, ValueError, sqlite3.Error):
+        return None
+    return {"source": source, "bounds": bounds, "zooms": zooms}
+
+
+def publish_manifest(maps_dir: Path, entries: list[dict[str, Any]]) -> None:
+    """maps/manifest.json, which access nodes copy from (served at /maps/)."""
+    files = []
+    for e in entries:
+        p = maps_dir / f"{e['id']}.mbtiles"
+        recipe = pull_recipe(str(e["id"]), p)
+        files.append(
+            {
+                **e,
+                "file": p.name,
+                "size": p.stat().st_size,
+                "sha256": file_sha256(p),
+                **({"pull": recipe} if recipe else {}),
+            }
+        )
+    tmp = maps_dir / "manifest.json.new"
+    tmp.write_text(json.dumps({"maps": files}, indent=1))
+    os.replace(tmp, maps_dir / "manifest.json")
+
+
+# --- an access node copying the host's maps -------------------------------------
+
+
+def http_get(url: str, start: int = 0, timeout: float = 30) -> http.client.HTTPResponse:
+    """Open url, asking for bytes from start onwards."""
+    headers = {"Range": f"bytes={start}-"} if start else {}
+    req = urllib.request.Request(url, headers=headers)  # noqa: S310 (the host, LAN)
+    return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310
+
+
+def pull_from_source(
+    mb: ModuleType, m: dict[str, Any], staging: Path, fetch: Callable[[str], bytes]
+) -> bool:
+    """Download one of the host's stores from its source over WAN; True if whole.
+
+    A partial store is kept in staging and finished on the next run, as on
+    the host (ftx-mbtiles.py build resumes).
+    """
+    recipe = m["pull"]
+    template, attribution = mb.SOURCES[recipe["source"]]
+    w, s, e, n = (float(v) for v in recipe["bounds"])
+    stats = mb.build(
+        staging / m["file"],
+        template,
+        attribution,
+        m["title"],
+        (w, s, e, n),
+        tuple(recipe["zooms"]),
+        fetch=fetch,
+        workers=PULL_WORKERS,
+    )
+    return not stats["failed"] and not mb.validate(staging / m["file"])
+
+
+def sync(
+    base: str,
+    maps_dir: Path,
+    staging: Path,
+    request: Callable[[dict[str, Any]], None],
+    opener: Callable[..., Any] = http_get,
+    online: Callable[[], bool] = lambda: False,
+    from_source: Callable[[dict[str, Any], Path], bool] | None = None,
+) -> bool:
+    """Bring this node's maps to the host's set; True if anything changed.
+
+    The Program Owner's rule (2026-12-14): a node with normal internet
+    downloads each map itself over WAN; without it, it copies the host's store
+    over HaLow. A copy resumes with an HTTP range request and is checked
+    against the host's SHA-256 before the apply; a download is checked as ATAK
+    reads it, since tiles fetched at another time need not match byte for byte.
+    The sets are compared by map id, so a store made here is not copied again.
+    """
+    with opener(f"{base}/maps/manifest.json") as r:
+        remote = json.loads(r.read())
+    local_path = maps_dir / "manifest.json"
+    local = json.loads(local_path.read_text()) if local_path.exists() else {"maps": []}
+    if [m["id"] for m in remote["maps"]] == [m["id"] for m in local["maps"]]:
+        return False
+    staging.mkdir(parents=True, exist_ok=True)
+    have_here = {m["id"] for m in local["maps"]}
+    use_wan = online()
+    add = []
+    for m in remote["maps"]:
+        if m["id"] in have_here:
+            shutil.copyfile(maps_dir / m["file"], staging / m["file"])
+            add.append({"id": m["id"], "title": m["title"]})
+            continue
+        if use_wan and from_source is not None and m.get("pull"):
+            if not from_source(m, staging):
+                raise SetupError(
+                    f"{m['file']}: some tiles did not download over the internet; "
+                    "the next run finishes it"
+                )
+            add.append({"id": m["id"], "title": m["title"]})
+            continue
+        dest = staging / m["file"]
+        if dest.exists() and dest.stat().st_size >= m["size"]:
+            if file_sha256(dest) == m["sha256"]:
+                add.append({"id": m["id"], "title": m["title"]})
+                continue
+            dest.unlink()
+        have = dest.stat().st_size if dest.exists() else 0
+        with opener(f"{base}/maps/{m['file']}", have) as r:
+            if have and getattr(r, "status", 206) != 206:
+                have = 0  # the server ignored the range: start over
+            with dest.open("ab" if have else "wb") as f:
+                shutil.copyfileobj(r, f, 1 << 20)
+        if file_sha256(dest) != m["sha256"]:
+            dest.unlink()
+            raise SetupError(f"{m['file']} did not match the host's checksum")
+        add.append({"id": m["id"], "title": m["title"]})
+    request({"add": add, "remove": [], "replace": True})
+    return True
+
+
+# --- one setup for every node: TAK host or client --------------------------------
+
+#: The address plan every deployment made by the wizard uses: one /16, the host
+#: at .1 and clients at .2 to .9 (ftx_render.py allows indexes 1 to 9). A
+#: deployment needing another plan still has the deployment file.
+DEFAULT_PREFIX = "10.77.0.0/16"
+DEFAULT_DOMAIN = "ftx.lan"
+#: Region profile; the only one this track has (regions/us-915).
+DEFAULT_REGION = "us-915"
+#: 2.4 GHz channel 6: one of the three that do not overlap (1, 6, 11).
+DEFAULT_WIFI_CHANNEL = 6
+#: WPA2 takes 8 to 63 characters; 20 random letters and digits is about 119
+#: bits, typed once from the wizard's last page.
+WIFI_PSK_LENGTH = 20
+#: The Meshtastic channel key: 32 random bytes is AES-256, the longest the
+#: firmware takes (channel.proto, psk).
+MESHTASTIC_PSK_BYTES = 32
+#: The mesh links' SAE passphrase. SAE resists offline guessing, so its
+#: strength is against online tries; 16 of 56 symbols is about 93 bits.
+MESH_SAE_LENGTH = 16
+#: Shortest administrator password the host page accepts.
+MIN_ADMIN_PASSWORD = 12
+#: How long a client's join request waits for the administrator's approval.
+JOIN_REQUEST_S = 30 * 60
+#: Digits in a node's join code. Six, typed by the administrator from the
+#: joining node's own screen (audit, 2026-12-14).
+JOIN_CODE_DIGITS = 6
+
+
+def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
+    """Return the node file for this index: .1 is the host."""
+    net = ipaddress.IPv4Network(prefix)
+    return {
+        "name": f"mule-{index}",
+        "role": "authority" if index == 1 else "access",
+        "index": index,
+        "address": str(net.network_address + index),
+        "ap_interface": "wlan0",
+        "uplink_interface": "eth0",
+    }
+
+
+#: The kernel module of the Heltec HAT's Morse Micro MM6108 driver
+#: (`modprobe morse`, os/ftx-2027-iec/halow-hat/README.md). Read from sysfs:
+#: /sys/class/net/<if>/device/driver/module links to the module that drives
+#: the interface. Not yet seen on a card (owner test O-15 reads it back).
+HALOW_MODULE = "morse"
+SYS_NET = Path("/sys/class/net")
+
+
+def detect_mesh_links(sys_net: Path = SYS_NET) -> list[dict[str, str]]:
+    """Return this node's radios that can carry the mesh: today, a HaLow HAT.
+
+    A Wi-Fi radio for the 5 GHz link (backlog B-24) is not offered yet, and
+    the general reading of a node's radios is backlog B-28.
+    """
+    found = []
+    if not sys_net.is_dir():
+        return found
+    for dev in sorted(sys_net.iterdir()):
+        module = dev / "device" / "driver" / "module"
+        if module.is_symlink() and Path(os.readlink(module)).name == HALOW_MODULE:
+            found.append({"interface": dev.name, "bearer": "halow"})
+    return found
+
+
+def with_mesh_links(
+    deployment: dict[str, Any],
+    node: dict[str, Any],
+    links: list[dict[str, str]],
+    render: ModuleType,
+) -> tuple[dict[str, Any], str]:
+    """Return the node with the links the renderer accepts, and why any were not.
+
+    A HaLow HAT on a node whose deployment has no HaLow channel, or whose
+    region profile does not permit HaLow, sets up without it rather than
+    failing the whole setup.
+    """
+    if not links:
+        return node, ""
+    candidate = {**node, "mesh_links": links}
+    try:
+        render.check(deployment, candidate)
+    except render.DeploymentError as e:
+        return node, f"HaLow left off: {e}"
+    return candidate, ""
+
+
+def host_config(
+    exercise: str,
+    ssid: str,
+    admin_password: str,
+    rand: Callable[[int], bytes] = os.urandom,
+    halow: tuple[str, str] = ("", ""),
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
+    """Make a new deployment from the host page: deployment, node, secrets.
+
+    Nobody types a passphrase or key: the Wi-Fi passphrase and the Meshtastic
+    channel key are generated here and shown once on the last page.
+    """
+    exercise, ssid = exercise.strip(), ssid.strip()
+    if not exercise or len(exercise) > 60:
+        raise SetupError("give the exercise a name of up to 60 characters")
+    if not 1 <= len(ssid.encode()) <= 32:
+        raise SetupError("the Wi-Fi name must be 1 to 32 characters")
+    if len(admin_password) < MIN_ADMIN_PASSWORD:
+        raise SetupError(
+            f"the administrator password must be at least {MIN_ADMIN_PASSWORD} "
+            "characters"
+        )
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
+    psk = "".join(alphabet[b % len(alphabet)] for b in rand(WIFI_PSK_LENGTH))
+    channel = re.sub(r"[^A-Za-z0-9]", "", exercise.upper())[:11] or "FTX"
+    deployment = {
+        "name": exercise,
+        "domain": DEFAULT_DOMAIN,
+        "region": DEFAULT_REGION,
+        "lan": {
+            "prefix": DEFAULT_PREFIX,
+            "authority_address": node_for(1)["address"],
+        },
+        "wifi": {"ssid": ssid, "channel": DEFAULT_WIFI_CHANNEL},
+        "meshtastic": {"channel_name": channel, "relay_node_positions": True},
+        "maps": [],
+    }
+    channel, op_class = (x.strip() for x in halow)
+    if channel or op_class:
+        if not (channel.isdigit() and op_class.isdigit()):
+            raise SetupError(
+                "the HaLow channel and operating class are whole numbers, both "
+                "or neither"
+            )
+        deployment["halow"] = {"channel": int(channel), "op_class": int(op_class)}
+    import base64
+
+    secrets_env = {
+        "WIFI_PSK": psk,
+        "MESHTASTIC_PSK": base64.b64encode(rand(MESHTASTIC_PSK_BYTES)).decode(),
+        # The mesh links' SAE passphrase (backlog B-13), shared with every node.
+        "MESH_SAE": "".join(alphabet[b % len(alphabet)] for b in rand(MESH_SAE_LENGTH)),
+        "OTS_ADMIN_PASSWORD": admin_password,
+    }
+    return deployment, node_for(1), secrets_env
+
+
+#: The marker that says this node has not been set up yet.
+SETUP_MARKER = "setup-mode"
+#: Setup mode's own network, apart from DEFAULT_PREFIX.
+SETUP_LAN = "10.78.0.0/16"
+SETUP_ADDRESS = "10.78.0.1"
+#: The port cabled to the HaLow unit, as node_for() names it.
+UPLINK_PORT = "eth0"
+#: The batman-adv interface a client in setup mode joins the host over.
+JOIN_MESH = "bat0"
+#: On the host: the shared secrets a joining client receives, readable by the
+#: wizard (install.sh writes it; secrets.env itself stays root-only).
+JOIN_SECRETS = "join-secrets.env"
+#: The header a standby presents to fetch the host's copy (ftx_replica.py).
+REPLICA_HEADER = "X-FTX-Replica"
+
+
+def join_network(prefix: str = DEFAULT_PREFIX) -> ipaddress.IPv4Network:
+    """Return the /24 joining clients take on the HaLow side (x.y.255.0/24).
+
+    No node index and no DHCP slice uses it, so the host accepts node join
+    requests only from it: a phone on the Wi-Fi gets its address elsewhere.
+    """
+    base = ipaddress.IPv4Network(prefix).network_address + (255 << 8)
+    return ipaddress.IPv4Network(f"{base}/24")
+
+
+def uplink_for_join(rand: Callable[[int], bytes] = os.urandom) -> list[list[str]]:
+    """Return the commands that put a client in setup mode on the host's network.
+
+    A temporary address in the deployment's subnet, outside the node indexes,
+    on a batman-adv interface over the uplink port; the node's own setup Wi-Fi
+    stays as it is. The host's uplink port is a batman-adv hard interface
+    (FML-ADR-056, templates/uplink.network), which passes no plain IP, so the
+    client speaks batman-adv on the cable too. The kernel module's default
+    routing algorithm is BATMAN_IV, the one FML-ADR-053 selects and the host's
+    bat0.netdev sets.
+    """
+    host = 2 + rand(1)[0] % 250
+    addr = join_network().network_address + host
+    net = ipaddress.IPv4Network(DEFAULT_PREFIX).prefixlen
+    ip = "/usr/sbin/ip"
+    return [
+        [ip, "link", "add", "name", JOIN_MESH, "type", "batadv"],
+        [ip, "link", "set", UPLINK_PORT, "up"],
+        [ip, "link", "set", UPLINK_PORT, "master", JOIN_MESH],
+        [ip, "link", "set", JOIN_MESH, "up"],
+        [ip, "addr", "replace", f"{addr}/{net}", "dev", JOIN_MESH],
+    ]
+
+
+def write_conf(
+    conf: Path, deployment: dict[str, Any], node: dict[str, Any], env: dict[str, str]
+) -> None:
+    """Write deployment.yml, node.yml and secrets.env (0600) into conf."""
+    import yaml
+
+    conf.mkdir(parents=True, exist_ok=True)
+    (conf / "deployment.yml").write_text(yaml.safe_dump(deployment, sort_keys=False))
+    (conf / "node.yml").write_text(yaml.safe_dump(node, sort_keys=False))
+    sec = conf / "secrets.env"
+    sec.touch(mode=0o600)
+    sec.chmod(0o600)
+    sec.write_text("".join(f"{k}={v}\n" for k, v in env.items()))
+
+
+def in_join_network(address: str) -> bool:
+    """Whether an address is one a joining node takes on the HaLow side."""
+    try:
+        return ipaddress.ip_address(address) in join_network()
+    except ValueError:
+        return False
+
+
+def on_setup_wifi(address: str) -> bool:
+    """Whether a request comes from this node's own setup Wi-Fi (or itself).
+
+    In setup mode the page answers nobody else: a client waiting to join also
+    has an address on the HaLow side, where its unprotected "Make this the TAK
+    host" button was reachable (audit, 2026-12-14).
+    """
+    try:
+        a = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return a.is_loopback or a in ipaddress.IPv4Network(SETUP_LAN)
+
+
+def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[str, str]:
+    """Put an unconfigured node into setup mode; return its setup Wi-Fi.
+
+    The node is a host on its own: its uplink port is left out of the bridge
+    (an interface name that matches nothing), so nodes in setup mode never meet
+    each other's DHCP. Its Wi-Fi is the setup Wi-Fi printed by the installer.
+    """
+    if (conf / "deployment.yml").exists() and not (conf / SETUP_MARKER).exists():
+        raise SetupError("this node is already set up; nothing was changed")
+    wifi = conf / "setup-wifi.txt"
+    if (conf / SETUP_MARKER).exists() and wifi.exists():
+        # Installing again (bootstrap.sh run twice) keeps the setup Wi-Fi the
+        # deployer already has on the label or the screen.
+        kept = dict(
+            line.split("=", 1) for line in wifi.read_text().splitlines() if "=" in line
+        )
+        return {"ssid": kept["SETUP_SSID"], "passphrase": kept["SETUP_PASSPHRASE"]}
+    suffix = rand(2).hex().upper()
+    ssid = f"FTX-SETUP-{suffix}"
+    deployment, node, env = host_config("FTX setup", ssid, rand(16).hex(), rand)
+    # A subnet apart from the deployment's, so a client in setup mode can reach
+    # the host at 10.77.0.1 over its uplink port without its own address in the way.
+    deployment["lan"] = {"prefix": SETUP_LAN, "authority_address": SETUP_ADDRESS}
+    node["address"] = SETUP_ADDRESS
+    node["uplink_interface"] = "setupnone0"
+    write_conf(conf, deployment, node, env)
+    (conf / SETUP_MARKER).write_text("")
+    wifi.touch(mode=0o600)
+    wifi.write_text(f"SETUP_SSID={ssid}\nSETUP_PASSPHRASE={env['WIFI_PSK']}\n")
+    return {"ssid": ssid, "passphrase": env["WIFI_PSK"]}
+
+
+def configure(conf: Path, req: dict[str, Any]) -> None:
+    """As root: write the wizard's chosen configuration and leave setup mode."""
+    write_conf(conf, req["deployment"], req["node"], req["secrets"])
+    (conf / SETUP_MARKER).unlink(missing_ok=True)
+
+
+#: Accounts nginx refuses on the Marti API (8443), one regex a line. A blocked
+#: account's certificate kept working there: OpenTAKServer 1.8.4's
+#: verify_client_cert (blueprints/marti_api/marti_api.py) checks only the CA
+#: signature, and /Marti/api/clientEndPoints checks nothing (lab, 2026-12-14).
+#: Written by the root step, read by templates/nginx-ots.conf.
+BLOCKED_MAP = "blocked-users.map"
+
+
+def blocked_map(names: list[str]) -> str:
+    """Return the nginx map lines that refuse these accounts' certificates.
+
+    nginx's $ssl_client_s_dn is the subject "according to RFC 2253" (nginx
+    ngx_http_ssl_module), and OpenTAKServer issues CN=<user name> only, so a
+    whole common name is matched wherever it sits in the subject.
+    """
+    lines = ["# Written by ftx_setup.py: accounts blocked in the setup wizard."]
+    for name in sorted(set(names)):
+        if not USERNAME_PATTERN.fullmatch(name):
+            raise SetupError(f"not a user name: {name!r}")
+        lines.append(f'"~(^|,)CN={re.escape(name)}(,|$)" 1;')
+    return "\n".join(lines) + "\n"
+
+
+def blocked_names(conf: Path) -> set[str]:
+    """Return the accounts the map file refuses now."""
+    path = conf / BLOCKED_MAP
+    if not path.exists():
+        return set()
+    found = re.findall(r"CN=((?:\\.|[^(,\\])+)\(,", path.read_text())
+    return {n.replace("\\", "") for n in found}
+
+
+def write_blocked(conf: Path, names: list[str], reload: Callable[[], object]) -> bool:
+    """As root: write the map and reload nginx if it changed; return whether."""
+    text = blocked_map(names)
+    path = conf / BLOCKED_MAP
+    if path.exists() and path.read_text() == text:
+        return False
+    tmp = path.with_suffix(".new")
+    tmp.write_text(text)
+    tmp.chmod(0o644)
+    os.replace(tmp, path)
+    reload()
+    return True
+
+
+#: Radio node ids the LoRa gateway drops (backlog B-18), one a line; written
+#: by the root step, read by the gateway's --refused-radios.
+REFUSED_RADIOS = "refused-radios.txt"
+#: The gateway's list of TAK users heard on LoRa in the last hour (--heard).
+HEARD_FILE = Path("/var/lib/fml-ftx/gw/heard.json")
+#: A Meshtastic node id, as the gateway writes it (test/bench/fml-lora-gw.py).
+NODE_ID = re.compile(r"![0-9a-f]{8}")
+
+
+def refused_radios(conf: Path) -> set[str]:
+    """Return the radio node ids the gateway refuses now."""
+    path = conf / REFUSED_RADIOS
+    if not path.exists():
+        return set()
+    words = (ln.split("#", 1)[0].strip() for ln in path.read_text().splitlines())
+    return {w for w in words if NODE_ID.fullmatch(w)}
+
+
+def write_refused(conf: Path, nodes: list[str]) -> None:
+    """As root: write the refused radios; the gateway re-reads the file."""
+    bad = [n for n in nodes if not NODE_ID.fullmatch(n)]
+    if bad:
+        raise SetupError(f"not a radio node id: {bad[0]!r}")
+    path = conf / REFUSED_RADIOS
+    tmp = path.with_suffix(".new")
+    tmp.write_text(
+        "# Written by ftx_setup.py: radios refused in the setup wizard.\n"
+        + "".join(f"{n}\n" for n in sorted(set(nodes)))
+    )
+    tmp.chmod(0o644)
+    os.replace(tmp, path)
+
+
+def heard_radios(path: Path = HEARD_FILE) -> list[dict[str, Any]]:
+    """Return the TAK users the gateway heard on LoRa, or none if unreadable."""
+    try:
+        rows = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    if not isinstance(rows, list):
+        return []
+    return [
+        r
+        for r in rows
+        if isinstance(r, dict) and NODE_ID.fullmatch(str(r.get("node", "")))
+    ]
+
+
+#: The LoRa gateway's environment, which has the meshtastic package (install.sh).
+GW_PYTHON = "/opt/fml-ftx/gw-venv/bin/python"
+#: Written by install.sh --configure from ftx_radio.py url: the channel as the
+#: Meshtastic apps' share link. Holds the channel key, so 0640 root:ftx-setup.
+CHANNEL_URL_FILE = "meshtastic-url.txt"
+#: The root step's answer to the last "set up this radio", for the page.
+RADIO_RESULT = "radio-result.txt"
+#: Where udev lists USB serial devices by a name that survives replugging.
+SERIAL_BY_ID = Path("/dev/serial/by-id")
+
+
+def radio_devices(by_id: Path = SERIAL_BY_ID) -> list[str]:
+    """USB serial devices plugged into this node, by their stable name."""
+    return sorted(str(p) for p in by_id.iterdir()) if by_id.is_dir() else []
+
+
+def qr_svg(text: str) -> str | None:
+    """Return the text as a QR code in SVG, or None without python3-qrcode."""
+    try:
+        import qrcode
+        import qrcode.image.svg
+    except ImportError:
+        return None
+    img = qrcode.make(text, image_factory=qrcode.image.svg.SvgPathImage)
+    return img.to_string(encoding="unicode")
+
+
+def set_up_radio(
+    conf: Path,
+    staging: Path,
+    dev: str,
+    devices: list[str],
+    run: Callable[[list[str]], subprocess.CompletedProcess[str]],
+) -> str:
+    """As root: set the plugged-in radio dev to the exercise's channel.
+
+    Only a device that is plugged in now, and never this node's own gateway
+    radio, which the gateway holds open.
+    """
+    import yaml
+
+    node = yaml.safe_load((conf / "node.yml").read_text()) or {}
+    if dev not in devices:
+        result = "That radio is no longer plugged in."
+    elif dev == node.get("lora_device"):
+        result = "That is this node's own gateway radio; it was set up with the node."
+    else:
+        cmd = [GW_PYTHON, str(HERE / "ftx_radio.py"), "configure", "--dev", dev]
+        try:
+            done = run([*cmd, "--conf", str(conf)])
+        except subprocess.TimeoutExpired:
+            done = subprocess.CompletedProcess(cmd, 1, "", "no answer in time")
+        text = (done.stdout + done.stderr).strip().splitlines()
+        last = text[-1] if text else ""
+        result = (
+            f"{Path(dev).name}: {last or 'set up'}. Unplug it."
+            if done.returncode == 0
+            else f"{Path(dev).name} was not set up: {last or 'no answer'}"
+        )
+    (staging / RADIO_RESULT).write_text(result + "\n")
+    return result
+
+
+class NodeRegistry:
+    """The host's list of nodes: join requests, approvals and indexes.
+
+    The Program Owner chose on 2026-12-14 that a node joins by approval in the
+    wizard. A client asks with a random token and gets a six-digit code that
+    only its own screen shows; the administrator approves by typing that code on
+    the host's setup page, so a request made by anyone else cannot be the one
+    approved (audit, 2026-12-14). Only then does the token fetch the deployment
+    and its secrets. Each address keeps one waiting request.
+    """
+
+    def __init__(self, path: Path, clock: Callable[[], float] = time.time) -> None:
+        """Load the registry kept at path, if any."""
+        self.path, self.clock = path, clock
+        self.lock = threading.Lock()
+        self.data: dict[str, Any] = (
+            json.loads(path.read_text()) if path.exists() else {"nodes": {}}
+        )
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".new")
+        tmp.write_text(json.dumps(self.data, indent=1))
+        os.replace(tmp, self.path)
+
+    def request(self, origin: str = "") -> tuple[str, str]:
+        """Record a join request from origin; return its token and its code.
+
+        A newer request from the same address replaces its waiting one, so one
+        address cannot fill the list and a node that asks again is not blocked.
+        """
+        with self.lock:
+            nodes = self.data["nodes"]
+            for t in [
+                t
+                for t, n in nodes.items()
+                if n["index"] is None and n.get("from") == origin
+            ]:
+                del nodes[t]
+            token = secrets.token_urlsafe(24)
+            code = f"{secrets.randbelow(10**JOIN_CODE_DIGITS):0{JOIN_CODE_DIGITS}d}"
+            nodes[token] = {
+                "code": code,
+                "from": origin,
+                "asked": self.clock(),
+                "index": None,
+            }
+            self._save()
+            return token, code
+
+    def pending(self) -> list[tuple[str, float]]:
+        """List the addresses waiting, newest first, as (address, asked)."""
+        now = self.clock()
+        rows = [
+            (n.get("from", ""), n["asked"])
+            for n in self.data["nodes"].values()
+            if n["index"] is None and now - n["asked"] < JOIN_REQUEST_S
+        ]
+        return sorted(rows, key=lambda r: -r[1])
+
+    def approve(self, code: str) -> int:
+        """Approve the waiting request whose code was typed; return its index."""
+        typed = "".join(ch for ch in code if ch.isdigit())
+        with self.lock:
+            now = self.clock()
+            match = [
+                n
+                for n in self.data["nodes"].values()
+                if n["index"] is None
+                and now - n["asked"] < JOIN_REQUEST_S
+                and len(typed) == JOIN_CODE_DIGITS
+                and hmac.compare_digest(n["code"], typed)
+            ]
+            if len(match) != 1:
+                raise SetupError(
+                    "no node waiting shows that code; check it on the node's "
+                    "screen, or ask again from the node"
+                )
+            node = match[0]
+            if node["index"] is None:
+                used = {n["index"] for n in self.data["nodes"].values() if n["index"]}
+                free = [i for i in range(2, 10) if i not in used]
+                if not free:
+                    raise SetupError("this deployment already has nine nodes")
+                node["index"] = free[0]
+                self._save()
+            return int(node["index"])
+
+    def bundle(
+        self, token: str, deployment: dict[str, Any], secrets_env: dict[str, str]
+    ) -> dict[str, Any] | None:
+        """Return what an approved client receives, or None until approved."""
+        node = self.data["nodes"].get(token)
+        if node is None or node["index"] is None:
+            return None
+        shared = {k: v for k, v in secrets_env.items() if k != "OTS_ADMIN_PASSWORD"}
+        return {
+            "deployment": deployment,
+            "node": node_for(int(node["index"]), deployment["lan"]["prefix"]),
+            "secrets": shared,
+        }
+
+
+# --- the open join page -------------------------------------------------------
+
+
+def join(
+    form: dict[str, str],
+    admin_password: str,
+    api: OtsApi,
+) -> str:
+    """Create the account a newcomer asked for; return what to tell them.
+
+    The Program Owner chose on 2026-12-14 that anyone who gets onto the network
+    can join: the Wi-Fi passphrase is the only gate, as recorded in
+    INITIAL-CAPABILITY.md section 3.
+    """
+    names = parse_usernames(form.get("username", ""))
+    if len(names) != 1:
+        raise SetupError("type one user name")
+    pw, again = form.get("password", ""), form.get("password2", "")
+    if len(pw) < MIN_JOIN_PASSWORD or pw != again:
+        raise SetupError(
+            f"the two passwords must match and be at least {MIN_JOIN_PASSWORD} "
+            "characters"
+        )
+    rows = add_users(names, admin_password, api, token=lambda: pw)
+    _name, _pw, outcome = rows[0]
+    if outcome != "created":
+        raise SetupError(f"that user name {outcome}; pick another")
+    return names[0]
+
+
+# --- the pages ----------------------------------------------------------------
+
+STYLE = (
+    "body{font-family:sans-serif;max-width:46em;margin:1em auto;padding:0 1em}"
+    "table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3em .6em}"
+    "input,textarea{font-size:1em}.bad{color:#b00}.ok{color:#070}"
+    "#map{position:relative;width:384px;height:384px;overflow:hidden;"
+    "border:1px solid #999;cursor:crosshair;background:#ddd}"
+    "#map img{position:absolute;width:128px;height:128px}"
+)
+
+#: A three-by-three tile map: arrows pan, plus and minus zoom, a click fills
+#: the centre field. No library: nothing to vendor or fetch from the internet.
+MAP_JS = """
+<div id=map></div>
+<p><button type=button onclick="mv(0,-1)">&uarr;</button>
+<button type=button onclick="mv(0,1)">&darr;</button>
+<button type=button onclick="mv(-1,0)">&larr;</button>
+<button type=button onclick="mv(1,0)">&rarr;</button>
+<button type=button onclick="zm(1)">+</button>
+<button type=button onclick="zm(-1)">&minus;</button></p>
+<script>
+var z=4,cx=3,cy=6;
+function draw(){var m=document.getElementById('map');m.innerHTML='';
+for(var i=0;i<3;i++)for(var j=0;j<3;j++){var n=1<<z,x=((cx-1+i)%n+n)%n,
+y=cy-1+j;if(y<0||y>=n)continue;var im=document.createElement('img');
+im.src='basemap/'+z+'/'+x+'/'+y;im.style.left=i*128+'px';im.style.top=j*128+'px';
+m.appendChild(im);}}
+function mv(dx,dy){cx+=dx;cy+=dy;draw();}
+function zm(d){if(z+d<1||z+d>15)return;cx=d>0?cx*2+1:cx>>1;cy=d>0?cy*2+1:cy>>1;
+z+=d;draw();}
+document.getElementById('map').onclick=function(e){var r=this.getBoundingClientRect(),
+n=1<<z,tx=cx-1+(e.clientX-r.left)/128,ty=cy-1+(e.clientY-r.top)/128,
+lon=tx/n*360-180,lat=Math.atan(Math.sinh(Math.PI*(1-2*ty/n)))*180/Math.PI;
+document.getElementsByName('position')[0].value=lat.toFixed(5)+', '+lon.toFixed(5);};
+draw();
+</script>
+"""
+
+
+def page(title: str, body: str, refresh: bool = False) -> bytes:
+    """Build a whole HTML page."""
+    meta = '<meta http-equiv="refresh" content="5">' if refresh else ""
+    return (
+        "<!doctype html><html><head><meta charset=utf-8>"
+        '<meta name=viewport content="width=device-width">'
+        f"{meta}<title>{html.escape(title)}</title><style>{STYLE}</style></head>"
+        f"<body><h1>{html.escape(title)}</h1>{body}</body></html>"
+    ).encode()
+
+
+def basemap_tile(
+    z: int,
+    x: int,
+    y: int,
+    online: Callable[[], bool],
+    mb: ModuleType,
+    local: Callable[[int, int, int], bytes | None],
+) -> bytes | None:
+    """Find a tile for the area picker: this node's maps, else the topo source."""
+    data = local(z, x, y)
+    if data is not None:
+        return data
+    if not online():
+        return None
+    template, _ = mb.SOURCES["usgs-topo"]
+    try:
+        return mb.fetch_http(template.format(z=z, x=x, y=y), timeout=10)
+    except (urllib.error.URLError, OSError):
+        return None
+
+
+def local_tile(maps_dir: Path) -> Callable[[int, int, int], bytes | None]:
+    """Read a tile from the newest topographic store on this node, if any."""
+
+    def read(z: int, x: int, y: int) -> bytes | None:
+        stores = sorted(
+            maps_dir.glob("*topo*.mbtiles"), key=lambda p: p.stat().st_mtime
+        )
+        for store in reversed(stores):
+            with sqlite3.connect(f"file:{store}?mode=ro", uri=True) as db:
+                row = db.execute(
+                    "SELECT tile_data FROM tiles WHERE zoom_level=? AND "
+                    "tile_column=? AND tile_row=?",
+                    (z, x, (2**z - 1) - y),
+                ).fetchone()
+            if row:
+                return bytes(row[0])
+        return None
+
+    return read
+
+
+def host_call(path: str, method: str = "GET", base: str = "https://10.77.0.1") -> Any:  # noqa: ANN401
+    """Call the host's node-join API from a client in setup mode.
+
+    The client has no trust anchor for the host's certificate yet, so it is not
+    verified. What stops a look-alike host is the code: the client shows the
+    code the host gave it, and the administrator types it on the real host's
+    own setup page, where only a real request carries it.
+    """
+    import ssl
+
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx)
+    )
+    req = urllib.request.Request(  # noqa: S310 - the host on the HaLow link
+        base + path, data=b"" if method == "POST" else None, method=method
+    )
+    with opener.open(req, timeout=10) as r:
+        return r.status, json.loads(r.read() or b"null")
+
+
+class Wizard:
+    """The wizard's state, shared by every request."""
+
+    def __init__(
+        self,
+        gate: Gate,
+        mb: ModuleType,
+        staging: Path,
+        maps_dir: Path,
+        admin_password: Callable[[], str],
+        api: Callable[[], OtsApi],
+        online: Callable[[], bool] = internet_ok,
+        request: Callable[[dict[str, Any]], None] | None = None,
+        join_throttle: Throttle | None = None,
+        conf: Path | None = None,
+        host: Callable[..., Any] = host_call,
+        radios: Callable[[], list[str]] = radio_devices,
+        heard: Callable[[], list[dict[str, Any]]] = heard_radios,
+        replica_dir: Path = Path("/var/lib/fml-ftx/replica"),
+        sys_net: Path = SYS_NET,
+    ) -> None:
+        """Hold everything a request needs."""
+        self.conf, self.host, self.radios, self.heard = conf, host, radios, heard
+        self.sys_net = sys_net
+        self.replica_dir = replica_dir
+        self.registry = NodeRegistry(staging.parent / "nodes.json")
+        self.joining: dict[str, Any] | None = None
+        self.gate, self.mb, self.staging, self.maps_dir = gate, mb, staging, maps_dir
+        self.admin_password, self.api, self.online = admin_password, api, online
+        self.request = request or request_apply(staging)
+        self.join_throttle = join_throttle or Throttle(JOIN_LIMIT, JOIN_WINDOW_S)
+        self.pull: Pull | None = None
+        self.plan: dict[str, Any] | None = None
+        self.added: list[str] = []
+
+    # --- setup mode: one page on every node --------------------------------
+
+    def in_setup_mode(self) -> bool:
+        """Whether this node has not been set up yet."""
+        return bool(self.conf and (self.conf / SETUP_MARKER).exists())
+
+    def setup_home(self, note: str = "") -> bytes:
+        """Choose TAK host or client, or show a client's join in progress."""
+        if self.joining:
+            return self.setup_client_poll()
+        msg = f"<p class=bad>{html.escape(note)}</p>" if note else ""
+        return page(
+            "Set up this node",
+            msg + "<p>Every node is the same. Pick what this one is.</p>"
+            "<h2>TAK host</h2><p>The first node of an exercise: it runs the TAK "
+            "server and the maps. You choose the names and the administrator "
+            "password; the Wi-Fi passphrase and radio key are made for you.</p>"
+            "<form method=post action=host>"
+            "<p>Exercise name<br><input name=exercise size=30 required></p>"
+            "<p>Wi-Fi name participants will see<br><input name=ssid size=30 "
+            "required></p>"
+            f"<p>Administrator password, at least {MIN_ADMIN_PASSWORD} characters"
+            "<br><input name=password type=password size=30 required><br>"
+            "<input name=password2 type=password size=30 required> again</p>"
+            "<p>HaLow channel and operating class, only if this node has a HaLow "
+            "HAT and the bench test chose them (leave empty otherwise)<br>"
+            "<input name=halow_channel size=5> channel "
+            "<input name=halow_op_class size=5> operating class</p>"
+            "<button>Make this the TAK host</button></form>"
+            "<h2>Client</h2><p>Any other node. Join it to the host with an "
+            "Ethernet cable between the two, then press the button: the host's "
+            "setup page asks you to approve it. The cable may stay in once HaLow "
+            "is up: it is a second path between the nodes, not a loop.</p>"
+            "<form method=post action=client>"
+            "<button>Join a TAK host</button></form>",
+        )
+
+    def setup_host(self, form: dict[str, str]) -> bytes:
+        """Make this node the host of a new deployment."""
+        pw = form.get("password", "")
+        if pw != form.get("password2", ""):
+            raise SetupError("the two passwords do not match")
+        deployment, node, env = host_config(
+            form.get("exercise", ""),
+            form.get("ssid", ""),
+            pw,
+            halow=(form.get("halow_channel", ""), form.get("halow_op_class", "")),
+        )
+        node, note = with_mesh_links(
+            deployment, node, detect_mesh_links(self.sys_net), self.render()
+        )
+        self.request(
+            {"configure": {"deployment": deployment, "node": node, "secrets": env}}
+        )
+        halow = (
+            f"<p class=bad>{html.escape(note)}</p>"
+            if note
+            else (
+                "<p>HaLow starts at boot on "
+                + ", ".join(html.escape(x["interface"]) for x in node["mesh_links"])
+                + ".</p>"
+                if node.get("mesh_links")
+                else ""
+            )
+        )
+        return page(
+            "Setting up the TAK host",
+            "<p>The node is configuring itself and will restart in a few minutes. "
+            "Then join this Wi-Fi and open "
+            f"<b>https://ots.{html.escape(deployment['domain'])}/setup/</b>, signed "
+            "in with your administrator password, to pick the area and approve "
+            "other nodes.</p>"
+            f"<p>Wi-Fi <b>{html.escape(deployment['wifi']['ssid'])}</b>, passphrase "
+            f"<b><code>{html.escape(env['WIFI_PSK'])}</code></b>. Note it now: "
+            "it is shown once here and later on the host's setup page.</p>" + halow,
+        )
+
+    def render(self) -> ModuleType:
+        """Return the configuration renderer, which decides what a node may run."""
+        return _load("ftx_render", HERE / "ftx_render.py")
+
+    def setup_client_start(self) -> bytes:
+        """Reach the host over the uplink and ask to join."""
+        self.request({"uplink": True})
+        self.joining = {"token": None, "code": None, "tries": 0}
+        return self.setup_client_poll()
+
+    def setup_client_poll(self) -> bytes:
+        """One step of a client's join: ask, then wait for approval."""
+        j = self.joining or {}
+        j["tries"] = j.get("tries", 0) + 1
+        try:
+            if not j.get("token"):
+                status, body = self.host("/setup/node/request", "POST")
+                j["token"], j["code"] = body["token"], body["code"]
+            status, body = self.host(f"/setup/node/{j['token']}")
+        except (OSError, ValueError, KeyError, TypeError):
+            return page(
+                "Looking for the TAK host",
+                "<p>No answer from the host yet. Check this node is cabled to the "
+                "host and the host is set up. Trying again every 5 seconds."
+                "</p>",
+                refresh=True,
+            )
+        if status == 200 and body:
+            body["node"], _ = with_mesh_links(
+                body["deployment"],
+                body["node"],
+                detect_mesh_links(self.sys_net),
+                self.render(),
+            )
+            self.request({"configure": body})
+            self.joining = None
+            return page(
+                "Joined",
+                "<p>Approved. This node is configuring itself and will restart "
+                "in a few minutes as part of "
+                f"<b>{html.escape(str(body['deployment']['name']))}</b>, "
+                f"Wi-Fi <b>{html.escape(str(body['deployment']['wifi']['ssid']))}"
+                "</b>.</p>",
+            )
+        return page(
+            "Waiting for approval",
+            f"<p>Code <b style=font-size:2em>{html.escape(str(j['code']))}</b></p>"
+            "<p>On the host's setup page, type this code to approve this node. "
+            "This page checks every 5 seconds.</p>",
+            refresh=True,
+        )
+
+    # --- on the host: nodes asking to join ----------------------------------
+
+    def node_request(self, origin: str) -> dict[str, str]:
+        """Record a client's request to join; return its token and code."""
+        token, code = self.registry.request(origin)
+        return {"token": token, "code": code}
+
+    def node_status(self, token: str) -> tuple[int, dict[str, Any] | None]:
+        """202 while waiting; 200 with the bundle once approved."""
+        import yaml
+
+        if self.conf is None:
+            return 404, None
+        deployment = yaml.safe_load((self.conf / "deployment.yml").read_text())
+        env = {}
+        for line in (self.conf / JOIN_SECRETS).read_text().splitlines():
+            k, _, v = line.partition("=")
+            if k:
+                env[k.strip()] = v.strip()
+        bundle = self.registry.bundle(token, deployment, env)
+        return (200, bundle) if bundle else (202, None)
+
+    def replica_file(self, name: str, token: str) -> Path | None:
+        """Return a file of the host's standby copy for the standby node (B-26)."""
+        if self.conf is None:
+            return None
+        expected = ""
+        for line in (self.conf / JOIN_SECRETS).read_text().splitlines():
+            k, _, v = line.partition("=")
+            if k.strip() == "REPLICA_TOKEN":
+                expected = v.strip()
+        replica = _load("ftx_replica", HERE / "ftx_replica.py")
+        return replica.serve(name, token, expected, self.replica_dir)
+
+    def _nodes_html(self, csrf: str) -> str:
+        waiting = self.registry.pending()
+        if not waiting:
+            return ""
+        now = self.registry.clock()
+        rows = "".join(
+            f"<li>from {html.escape(origin or 'unknown')}, "
+            f"{max(0, int((now - asked) // 60))} min ago</li>"
+            for origin, asked in waiting
+        )
+        # The codes are not listed: the administrator reads the code from the
+        # node being set up, so a request someone else made cannot be picked.
+        return (
+            f"<h2>Nodes asking to join</h2><ul>{rows}</ul>"
+            "<form method=post action=approve>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            "<p>Type the six-digit code shown on the node you are setting up"
+            "<br><input name=code inputmode=numeric autocomplete=off size=8 "
+            "required></p><button>Approve</button></form>"
+        )
+
+    def approve(self, form: dict[str, str]) -> str:
+        """Approve the node whose code the administrator typed."""
+        index = self.registry.approve(form.get("code", ""))
+        return f"Approved: it joins as mule-{index} and restarts."
+
+    def home(self, csrf: str, note: str = "") -> bytes:
+        """Status, the AOR form and the users form."""
+        online = self.online()
+        maps = sorted(p.stem for p in self.maps_dir.glob("*.mbtiles"))
+        parts = [f"<p>{note}</p>" if note else ""]
+        parts.append(
+            "<h2>Node</h2><ul>"
+            f"<li>Internet for a map pull: "
+            f"{'<b class=ok>yes</b>' if online else '<b class=bad>no</b>'}</li>"
+            f"<li>Maps on this node: {html.escape(', '.join(maps) or 'none')}</li>"
+            f"<li>Free space: {shutil.disk_usage(self.maps_dir).free / 1024**3:.1f} GB"
+            "</li></ul>"
+        )
+        parts.append(self._nodes_html(csrf))
+        parts.append(self._pull_html(csrf))
+        parts.append(
+            "<h2>1. Area of operations</h2>"
+            f"<p>A square {AOR_SIDE_MILES:g} miles a side around the centre. Click "
+            "the map, or type latitude and longitude (<code>38.83, -104.82</code>) "
+            "or MGRS (<code>13S EC 12345 67890</code>). A new area is added beside "
+            "the maps already here; older maps are removed only if the card would "
+            "fill.</p>"
+            f"{MAP_JS}"
+            "<form method=post action=plan>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            "<p><input name=position size=30 required> centre<br>"
+            f"Satellite to zoom <input name=imagery_max value={IMAGERY_MAX_ZOOM} "
+            "size=2>, topographic to zoom "
+            f"<input name=topo_max value={TOPO_MAX_ZOOM} size=2></p>"
+            "<button>Show the area and its size</button></form>"
+        )
+        parts.append(
+            "<h2>2. Users</h2>"
+            "<p>Anyone on the Wi-Fi can make their own account at "
+            "<code>https://ots.&lt;domain&gt;/join/</code>. To make accounts for "
+            "others, type one user name a line; each gets a random password, shown "
+            "once.</p>"
+            "<form method=post action=users>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            "<textarea name=names rows=5 cols=30></textarea><br>"
+            "<button>Create the users</button></form>"
+        )
+        parts.append(self._accounts_html(csrf))
+        parts.append(self._radios_html(csrf))
+        if self.added:
+            parts.append(
+                "<p>Added from this page since the node started: "
+                + html.escape(", ".join(self.added))
+                + "</p>"
+            )
+        running = bool(self.pull and self.pull.state["running"])
+        return page("FTX node setup", "".join(parts), refresh=running)
+
+    def _radios_html(self, csrf: str) -> str:
+        url_file = self.conf / CHANNEL_URL_FILE if self.conf else None
+        url = url_file.read_text().strip() if url_file and url_file.exists() else ""
+        out = ["<h2>3. Meshtastic radios</h2>"]
+        if url:
+            svg = qr_svg(url)
+            out.append(
+                "<p>For a phone with its own radio: in the Meshtastic app, scan "
+                "this code (Settings, Channels, or the QR button) and accept the "
+                "channel. Scan it in the app, not the phone's camera. It holds the "
+                "channel key: show it only to people who may join.</p>"
+                + (
+                    "<div style='background:#fff;width:280px;padding:8px'>"
+                    f"{svg.replace('<svg ', '<svg style=width:100%;height:auto ', 1)}"
+                    "</div>"
+                    if svg
+                    else "<p class=bad>The QR code could not be drawn.</p>"
+                )
+            )
+        else:
+            out.append(
+                "<p>No channel yet: this node was not set up from this page.</p>"
+            )
+        out.append(self._heard_html(csrf))
+        result = self.staging / RADIO_RESULT
+        if result.exists():
+            out.append(f"<p><b>{html.escape(result.read_text().strip())}</b></p>")
+        rows = "".join(
+            f"<tr><td>{html.escape(Path(dev).name)}</td><td>"
+            "<form method=post action=radio style=margin:0>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            f"<input type=hidden name=dev value={html.escape(dev)}>"
+            "<button>Set up this radio</button></form></td></tr>"
+            for dev in self.radios()
+        )
+        out.append(
+            "<p>Or plug a radio into this node by USB and press its button: it "
+            "gets the exercise's channel, region and settings. It overwrites the "
+            "radio's own channel, and the radio restarts; allow a minute.</p>"
+            + (f"<table>{rows}</table>" if rows else "<p>No radio plugged in.</p>")
+        )
+        return "".join(out)
+
+    def _heard_html(self, csrf: str) -> str:
+        refused = refused_radios(self.conf) if self.conf else set()
+        heard = {r["node"]: r for r in self.heard()}
+        rows = []
+        for node in sorted(set(heard) | refused):
+            name = str(heard.get(node, {}).get("callsign", "")) or "(not heard lately)"
+            off = node in refused
+            verb, value = ("Allow", "0") if off else ("Refuse", "1")
+            rows.append(
+                f"<tr><td>{html.escape(name)}</td><td><code>{html.escape(node)}"
+                f"</code></td><td>{'<b class=bad>refused</b>' if off else 'relayed'}"
+                "</td><td><form method=post action=refuse style=margin:0>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                f"<input type=hidden name=node value={html.escape(node)}>"
+                f"<input type=hidden name=refused value={value}>"
+                f"<button>{verb}</button></form></td></tr>"
+            )
+        if not rows:
+            return ""
+        return (
+            "<h3>Radios heard on LoRa</h3><p>People reaching the TAK server by "
+            "their own radio in the last hour. <b>Refuse</b> stops this node "
+            "relaying a radio, for one that is lost or whose user is blocked. A "
+            "radio's number can be copied, so it does not stop someone "
+            "determined: only a new channel key does.</p>"
+            f"<table>{''.join(rows)}</table>"
+        )
+
+    def refuse(self, form: dict[str, str]) -> str:
+        """Ask the root step to refuse or allow one radio at the gateway."""
+        node = form.get("node", "")
+        if not NODE_ID.fullmatch(node):
+            raise SetupError("not a radio node id")
+        nodes = refused_radios(self.conf) if self.conf else set()
+        if form.get("refused") == "1":
+            nodes.add(node)
+        else:
+            nodes.discard(node)
+        self.request({"refuse_radios": sorted(nodes)})
+        return f"Radio {node} will be {'refused' if node in nodes else 'relayed'}."
+
+    def radio(self, form: dict[str, str]) -> str:
+        """Ask the root step to set up a plugged-in radio."""
+        dev = form.get("dev", "")
+        if dev not in self.radios():
+            raise SetupError("that radio is not plugged in")
+        (self.staging / RADIO_RESULT).unlink(missing_ok=True)
+        self.request({"radio": dev})
+        return "Setting the radio up; reload this page in a minute."
+
+    def _accounts_html(self, csrf: str) -> str:
+        try:
+            accounts = list_users(self.admin_password(), self.api())
+        except (SetupError, OSError, ValueError):
+            return "<p class=bad>The account list could not be read.</p>"
+        self.sync_blocked(accounts)
+        if not accounts:
+            return ""
+        rows = []
+        for name, active in accounts:
+            verb, value = ("Block", "1") if active else ("Unblock", "0")
+            rows.append(
+                f"<tr><td>{html.escape(name)}</td>"
+                f"<td>{'active' if active else '<b class=bad>blocked</b>'}</td><td>"
+                "<form method=post action=block style=margin:0>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                f"<input type=hidden name=name value={html.escape(name)}>"
+                f"<input type=hidden name=blocked value={value}>"
+                f"<button>{verb}</button></form></td></tr>"
+            )
+        return (
+            "<h3>Accounts</h3><p>Block a lost phone or someone who should leave. "
+            "Their certificate stops working the next time their phone connects; "
+            "<b>Disconnect everyone now</b> makes that happen at once (every phone "
+            "reconnects by itself within about a minute).</p>"
+            f"<table><tr><th>User</th><th>State</th><th></th></tr>{''.join(rows)}"
+            "</table><form method=post action=disconnect>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            "<button>Disconnect everyone now</button></form>"
+        )
+
+    def block(self, form: dict[str, str]) -> str:
+        """Block or unblock the named account."""
+        name, blocked = form.get("name", ""), form.get("blocked") == "1"
+        set_blocked(name, blocked, self.admin_password(), self.api())
+        self.sync_blocked(list_users(self.admin_password(), self.api()))
+        return f"{name} is {'blocked' if blocked else 'unblocked'}."
+
+    def sync_blocked(self, accounts: list[tuple[str, bool]]) -> None:
+        """Ask the root step to refuse blocked accounts on 8443 too.
+
+        Run on every account list, so a block made in OpenTAKServer's own page
+        reaches nginx the next time this page is opened. The request carries
+        the whole list, so it may replace an older blocklist request still
+        waiting (a page view just before a Block did, in the lab); any other
+        waiting request is left alone and the next page view retries.
+        """
+        if not self.conf:
+            return
+        inactive = {name for name, active in accounts if not active}
+        waiting = self.staging / "request.json"
+        try:
+            pending = json.loads(waiting.read_text()) if waiting.exists() else None
+        except (OSError, ValueError):
+            pending = {}
+        if pending is None and inactive == blocked_names(self.conf):
+            return
+        if pending is not None and set(pending) != {"blocklist"}:
+            return
+        if pending is not None and set(pending["blocklist"]) == inactive:
+            return
+        self.request({"blocklist": sorted(inactive)})
+
+    def disconnect(self) -> str:
+        """Ask the root step to restart the CoT service, dropping every phone."""
+        self.request({"disconnect": True})
+        return "Disconnecting everyone; phones reconnect by themselves."
+
+    def _pull_html(self, csrf: str) -> str:
+        if not self.pull:
+            return ""
+        s = self.pull.state
+        pct = 100 * s["done"] / s["total"] if s["total"] else 0
+        out = (
+            "<h2>Map pull</h2>"
+            f"<p>{html.escape(s['map'])}: {s['done']:,} of {s['total']:,} tiles "
+            f"({pct:.1f} %), {s['bytes'] / 1024**3:.2f} GB fetched"
+        )
+        if s["done"] >= PROJECTION_SAMPLE_TILES and s["bytes"]:
+            est = s["total"] * s["bytes"] / max(s["done"], 1) / 1024**3
+            out += f", about {est:.1f} GB in all"
+        out += "</p>"
+        if s["removed"]:
+            out += (
+                "<p>Removed to make room: "
+                + html.escape(", ".join(s["removed"]))
+                + "</p>"
+            )
+        if s["error"]:
+            out += f"<p class=bad>{html.escape(s['error'])}</p>"
+        refused = self.staging / "apply-error.txt"
+        if refused.exists():
+            out += (
+                "<p class=bad>Installing the maps was refused: "
+                + html.escape(refused.read_text().strip())
+                + "</p>"
+            )
+        elif s["finished"]:
+            out += "<p class=ok>Done. The new maps are being installed.</p>"
+        if s["running"]:
+            out += (
+                "<form method=post action=stop>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                "<button>Stop (finished tiles are kept)</button></form>"
+            )
+        return out
+
+    def make_plan(self, form: dict[str, str], csrf: str) -> bytes:
+        """Show the area and tile counts, with a button to start."""
+        lat, lon = parse_position(form.get("position", ""))
+        bbox = aor_bbox(lat, lon)
+        maps = plan_maps(
+            self.mb,
+            bbox,
+            int(form.get("imagery_max", IMAGERY_MAX_ZOOM)),
+            int(form.get("topo_max", TOPO_MAX_ZOOM)),
+        )
+        self.plan = {"bbox": bbox, "maps": maps}
+        est = self._estimate_html(maps, bbox)
+        rows = "".join(
+            f"<tr><td>{html.escape(m['title'])}</td><td>{m['zooms'][0]} to "
+            f"{m['zooms'][1]}</td><td>{m['tiles']:,}</td></tr>"
+            for m in maps
+        )
+        w, s, e, n = bbox
+        body = (
+            f"<p>Centre {lat:.5f}, {lon:.5f}. Corners {s:.4f}, {w:.4f} to "
+            f"{n:.4f}, {e:.4f}.</p>"
+            f"<table><tr><th>Map</th><th>Zooms</th><th>Tiles</th></tr>{rows}</table>"
+            f"{est}"
+            "<p>The maps already here stay in use; the oldest are removed only if "
+            "the card would fill. Other nodes download the same area themselves "
+            "when they have internet, and otherwise copy it from this one over "
+            "HaLow.</p>"
+            "<form method=post action=start>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            "<button>Start the map pull</button></form><p><a href=./>Back</a></p>"
+        )
+        return page("Check the area", body)
+
+    def _estimate_html(
+        self, maps: list[dict[str, Any]], bbox: tuple[float, float, float, float]
+    ) -> str:
+        """Size and time from sampled tiles, or why there is none yet."""
+        if not self.online():
+            return (
+                "<p>No internet now, so no size estimate. It shows here once the "
+                "node has internet.</p>"
+            )
+        e = estimate_pull(self.mb, maps, bbox, self.mb.fetch_http)
+        if not e["bytes"]:
+            return "<p class=bad>The sample tiles did not download; no estimate.</p>"
+        gb, hours = e["bytes"] / 1024**3, e["seconds"] / 3600
+        free = shutil.disk_usage(self.maps_dir if self.maps_dir.exists() else "/").free
+        older = sum(p.stat().st_size for p in self.maps_dir.glob("*.mbtiles"))
+        room = (free + older - DISK_RESERVE_BYTES) / 1024**3
+        out = (
+            f"<p>Estimate from {int(e['sampled'])} sample tiles over this "
+            f"connection: about <b>{gb:.1f} GB</b> and about <b>{hours:.1f} "
+            "hours</b>. A sample can be off by half or more either way.</p>"
+        )
+        if gb > room:
+            out += (
+                f"<p class=bad>That is more than this card can hold, about "
+                f"{room:.1f} GB even with the older maps removed. Lower the zooms."
+                "</p>"
+            )
+        return out
+
+    def start(self) -> str:
+        """Start the planned pull, or say why not."""
+        if self.pull and self.pull.state["running"]:
+            return "A pull is already running."
+        if not self.plan:
+            return "Pick the area first."
+        if not self.online():
+            return "This node has no internet. Connect it, then start again."
+        self.pull = Pull(
+            self.mb,
+            self.staging,
+            self.maps_dir,
+            self.plan["maps"],
+            self.plan["bbox"],
+            self.request,
+        )
+        self.pull.start()
+        return "Map pull started."
+
+    def users(self, form: dict[str, str]) -> bytes:
+        """Create users and show their passwords once."""
+        names = parse_usernames(form.get("names", ""))
+        rows = add_users(names, self.admin_password(), self.api())
+        self.added += [n for n, _pw, outcome in rows if outcome == "created"]
+        trs = "".join(
+            f"<tr><td>{html.escape(n)}</td><td><code>{html.escape(pw)}</code></td>"
+            f"<td>{html.escape(o)}</td></tr>"
+            for n, pw, o in rows
+        )
+        body = (
+            "<p>Print or note these now: the passwords are not stored and are not "
+            "shown again.</p>"
+            f"<table><tr><th>User</th><th>Password</th><th></th></tr>{trs}</table>"
+            "<p><a href=./>Back</a></p>"
+        )
+        return page("New users", body)
+
+    def join_page(self, note: str = "", done: str = "") -> bytes:
+        """Show the open join form, or what to do next once joined."""
+        if done:
+            return page(
+                "You have an account",
+                f"<p>User name <b>{html.escape(done)}</b>, with the password you "
+                "chose. Now add the server in ATAK or iTAK, as the steps at "
+                "<code>http://enroll.&lt;domain&gt;/</code> show, using this user "
+                "name and password. Pick a callsign nobody else uses.</p>",
+            )
+        msg = f"<p class=bad>{html.escape(note)}</p>" if note else ""
+        return page(
+            "Join the exercise network",
+            msg + "<form method=post action=./>"
+            "<p>User name (letters, digits, underscores)<br>"
+            "<input name=username size=24 required></p>"
+            f"<p>Password, at least {MIN_JOIN_PASSWORD} characters<br>"
+            "<input name=password type=password size=24 required><br>"
+            "<input name=password2 type=password size=24 required> again</p>"
+            "<button>Make my account</button></form>",
+        )
+
+
+def make_handler(wiz: Wizard) -> type:
+    """Build the request handler class bound to one Wizard."""
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        server_version = "ftx-setup"
+
+        def log_message(self, fmt: str, *args: object) -> None:
+            sys.stderr.write("setup: " + fmt % args + "\n")
+
+        def _sid(self) -> str | None:
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                k, _, v = part.strip().partition("=")
+                if k == "ftxsetup":
+                    return v
+            return None
+
+        def _send(
+            self,
+            body: bytes,
+            status: int = 200,
+            cookie: str = "",
+            ctype: str = "text/html; charset=utf-8",
+        ) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            if cookie:
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _redirect(self, cookie: str = "") -> None:
+            self.send_response(303)
+            self.send_header("Location", SETUP_PREFIX)
+            if cookie:
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+
+        def _client(self) -> str:
+            # nginx passes the phone's address; the socket's is always loopback.
+            return self.headers.get("X-Real-IP") or self.client_address[0]
+
+        def _login_page(self, note: str = "") -> None:
+            msg = f"<p class=bad>{html.escape(note)}</p>" if note else ""
+            self._send(
+                page(
+                    "FTX node setup",
+                    msg + "<p>Sign in with the TAK administrator's password.</p>"
+                    "<form method=post action=login><input name=password "
+                    "type=password size=24 required> <button>Sign in</button></form>",
+                ),
+                401 if note else 200,
+            )
+
+        def _form(self) -> dict[str, str]:
+            length = min(int(self.headers.get("Content-Length") or 0), 65536)
+            return {
+                k: v[0]
+                for k, v in urllib.parse.parse_qs(
+                    self.rfile.read(length).decode("utf-8", "replace")
+                ).items()
+            }
+
+        def _json(self, status: int, body: object) -> None:
+            self._send(json.dumps(body).encode(), status, ctype="application/json")
+
+        def _not_setup_wifi(self) -> None:
+            self._send(
+                page(
+                    "Not here",
+                    "<p>This node's setup page answers only on its own setup "
+                    "Wi-Fi.</p>",
+                ),
+                403,
+            )
+
+        def do_GET(self) -> None:
+            if self.path.startswith(JOIN_PREFIX):
+                return self._send(wiz.join_page())
+            if wiz.in_setup_mode():
+                if not on_setup_wifi(self._client()):
+                    return self._not_setup_wifi()
+                return self._send(wiz.setup_home())
+            node = re.fullmatch(
+                re.escape(SETUP_PREFIX) + r"node/([A-Za-z0-9_-]{16,64})", self.path
+            )
+            if node:
+                status, body = wiz.node_status(node.group(1))
+                return self._json(status, body)
+            if self.path.startswith(SETUP_PREFIX + "replica/"):
+                name = self.path[len(SETUP_PREFIX + "replica/") :]
+                path = wiz.replica_file(name, self.headers.get(REPLICA_HEADER, ""))
+                if path is None:
+                    return self._send(b"", 403, ctype="text/plain")
+                return self._send(path.read_bytes(), ctype="application/octet-stream")
+            csrf = wiz.gate.csrf(self._sid())
+            if csrf is None:
+                return self._login_page()
+            tile = re.fullmatch(
+                re.escape(SETUP_PREFIX) + r"basemap/(\d+)/(\d+)/(\d+)", self.path
+            )
+            if tile:
+                z, x, y = (int(v) for v in tile.groups())
+                data = basemap_tile(
+                    z, x, y, wiz.online, wiz.mb, local_tile(wiz.maps_dir)
+                )
+                if data is None:
+                    return self._send(b"", 404, ctype="image/png")
+                return self._send(data, ctype="image/jpeg")
+            return self._send(wiz.home(csrf))
+
+        def do_POST(self) -> None:
+            form = self._form()
+            action = self.path.rstrip("/").rsplit("/", 1)[-1]
+            if wiz.in_setup_mode():
+                if not on_setup_wifi(self._client()):
+                    return self._not_setup_wifi()
+                try:
+                    if action == "host":
+                        return self._send(wiz.setup_host(form))
+                    if action == "client":
+                        return self._send(wiz.setup_client_start())
+                except SetupError as e:
+                    return self._send(wiz.setup_home(str(e)), 400)
+                return self._send(wiz.setup_home())
+            if self.path == SETUP_PREFIX + "node/request":
+                origin = self._client()
+                if not in_join_network(origin):
+                    # Joining nodes ask from the HaLow side (join_network()).
+                    return self._json(403, {"error": "not from a joining node"})
+                if not wiz.join_throttle.allow("node:" + origin):
+                    return self._json(429, {"error": "too many requests"})
+                return self._json(200, wiz.node_request(origin))
+            if self.path.startswith(JOIN_PREFIX):
+                if not wiz.join_throttle.allow(self._client()):
+                    return self._send(
+                        wiz.join_page("Too many tries. Wait ten minutes."), 429
+                    )
+                try:
+                    name = join(form, wiz.admin_password(), wiz.api())
+                except SetupError as e:
+                    return self._send(wiz.join_page(str(e)), 400)
+                return self._send(wiz.join_page(done=name))
+            action = self.path.rstrip("/").rsplit("/", 1)[-1]
+            if action == "login":
+                sid = wiz.gate.login(form.get("password", ""))
+                if sid is None:
+                    note = (
+                        "Too many wrong passwords. Wait 15 minutes."
+                        if wiz.gate.locked()
+                        else "That password is not right."
+                    )
+                    return self._login_page(note)
+                return self._redirect(
+                    f"ftxsetup={sid}; Path={SETUP_PREFIX}; HttpOnly; Secure; "
+                    "SameSite=Strict"
+                )
+            csrf = wiz.gate.csrf(self._sid())
+            if csrf is None:
+                return self._login_page()
+            if not hmac.compare_digest(form.get("csrf", ""), csrf):
+                return self._send(page("Refused", "<p>Form expired.</p>"), 403)
+            try:
+                if action == "plan":
+                    return self._send(wiz.make_plan(form, csrf))
+                if action == "start":
+                    return self._send(wiz.home(csrf, html.escape(wiz.start())))
+                if action == "stop" and wiz.pull:
+                    wiz.pull.stop()
+                    return self._redirect()
+                if action == "users":
+                    return self._send(wiz.users(form))
+                if action == "block":
+                    return self._send(wiz.home(csrf, html.escape(wiz.block(form))))
+                if action == "disconnect":
+                    return self._send(wiz.home(csrf, html.escape(wiz.disconnect())))
+                if action == "approve":
+                    return self._send(wiz.home(csrf, html.escape(wiz.approve(form))))
+                if action == "refuse":
+                    return self._send(wiz.home(csrf, html.escape(wiz.refuse(form))))
+                if action == "radio":
+                    return self._send(wiz.home(csrf, html.escape(wiz.radio(form))))
+            except (SetupError, ValueError) as e:
+                return self._send(
+                    wiz.home(csrf, f"<b class=bad>{html.escape(str(e))}</b>")
+                )
+            return self._redirect()
+
+    return Handler
+
+
+# --- command line -------------------------------------------------------------
+
+
+def read_env(path: Path, key: str) -> str:
+    """One KEY=VALUE from an env file."""
+    for line in path.read_text("utf-8").splitlines():
+        k, _, v = line.partition("=")
+        if k.strip() == key:
+            return v.strip()
+    raise SystemExit(f"{key} is not in {path}")
+
+
+def main(argv: list[str]) -> int:
+    """Command-line entry point."""
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument(
+        "command", choices=["serve", "apply", "sync", "manifest", "setup-mode"]
+    )
+    p.add_argument("--conf", type=Path, default=Path("/etc/fml-ftx"))
+    p.add_argument("--state", type=Path, default=Path("/var/lib/fml-ftx/setup"))
+    p.add_argument("--maps", type=Path, default=Path("/var/lib/fml-ftx/maps"))
+    p.add_argument("--tools", type=Path, default=HERE.parent.parent / "tools")
+    p.add_argument("--listen", default="127.0.0.1:8090")
+    p.add_argument("--api", default="http://127.0.0.1:8081")
+    p.add_argument("--from", dest="source", help="the host, http://<address> (sync)")
+    a = p.parse_args(argv)
+    staging = a.state / "staging"
+    mb = tools_module(a.tools)
+    if a.command == "setup-mode":
+        wifi = setup_mode(a.conf)
+        print(f"setup Wi-Fi {wifi['ssid']}")
+        return 0
+    if a.command == "manifest":
+        import yaml
+
+        dep = yaml.safe_load((a.conf / "deployment.yml").read_text())
+        publish_manifest(a.maps, list(dep.get("maps") or []))
+        return 0
+    if a.command == "apply":
+        req = staging / "request.json"
+        body = json.loads(req.read_text())
+        if body.get("uplink"):
+            req.unlink()
+            for cmd in uplink_for_join():
+                subprocess.run(cmd, check=False)  # noqa: S603 - fixed commands
+            return 0
+        if body.get("configure"):
+            req.unlink()
+            if not (a.conf / SETUP_MARKER).exists():
+                # Only a node in setup mode is configured from the page; a
+                # set-up node keeps its settings (audit, 2026-12-14).
+                print("refused: this node is already set up", file=sys.stderr)
+                return 1
+            configure(a.conf, body["configure"])
+            # install.sh --configure downloads nothing and ends by rebooting.
+            subprocess.run(  # noqa: S603 - the installed tree's own installer
+                ["/bin/bash", str(HERE / "install.sh"), "--configure"],
+                check=False,
+            )
+            return 0
+        if "refuse_radios" in body:
+            req.unlink()
+            write_refused(a.conf, [str(n) for n in body["refuse_radios"]])
+            print("refused radios written; the gateway reads them at its next packet")
+            return 0
+        if "blocklist" in body:
+            req.unlink()
+            changed = write_blocked(
+                a.conf,
+                [str(n) for n in body["blocklist"]],
+                lambda: subprocess.run(
+                    ["/usr/bin/systemctl", "reload", "nginx.service"], check=False
+                ),
+            )
+            print("8443 blocklist", "updated" if changed else "unchanged")
+            return 0
+        if body.get("radio"):
+            req.unlink()
+            print(
+                set_up_radio(
+                    a.conf,
+                    staging,
+                    str(body["radio"]),
+                    radio_devices(),
+                    lambda cmd: subprocess.run(  # noqa: S603 - fixed program
+                        cmd, capture_output=True, text=True, check=False, timeout=300
+                    ),
+                )
+            )
+            return 0
+        if body.get("disconnect"):
+            req.unlink()
+            subprocess.run(
+                ["/usr/bin/systemctl", "restart", "eud_handler_ssl.service"],
+                check=False,
+            )
+            print("CoT service restarted: every phone reconnects")
+            return 0
+        render = _load("ftx_render", HERE / "ftx_render.py")
+        try:
+            installed = apply(
+                staging,
+                a.maps,
+                a.conf,
+                mb,
+                render,
+                restart=lambda: subprocess.run(
+                    # restart, not try-restart: Martin is not running on a
+                    # node that had no maps (its unit's condition).
+                    ["/usr/bin/systemctl", "restart", "ftx-martin.service"],
+                    check=False,
+                ),
+            )
+        except Exception as e:
+            # Moved aside, or the path unit would run this again at once.
+            req = staging / "request.json"
+            if req.exists():
+                os.replace(req, staging / "request.failed")
+            (staging / "apply-error.txt").write_text(f"{e}\n")
+            print(f"apply refused: {e}", file=sys.stderr)
+            return 1
+        (staging / "apply-error.txt").unlink(missing_ok=True)
+        print("maps now:", ", ".join(installed))
+        return 0
+    if a.command == "sync":
+        if not a.source:
+            p.error("sync needs --from")
+        done = sync(
+            a.source.rstrip("/"),
+            a.maps,
+            staging,
+            request_apply(staging),
+            online=internet_ok,
+            from_source=lambda m, st: pull_from_source(mb, m, st, mb.fetch_http),
+        )
+        print("copied" if done else "current")
+        return 0
+    api = lambda: OtsApi(a.api)  # noqa: E731
+    wiz = Wizard(
+        Gate(admin_verifier(api)),
+        mb,
+        staging,
+        a.maps,
+        admin_password=lambda: read_env(a.conf / "ots-admin.env", "OTS_ADMIN_PASSWORD"),
+        api=api,
+        conf=a.conf,
+    )
+    host, _, port = a.listen.rpartition(":")
+    server = http.server.ThreadingHTTPServer((host, int(port)), make_handler(wiz))
+    print(f"setup wizard on {a.listen}", flush=True)
+    server.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

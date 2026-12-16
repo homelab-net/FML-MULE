@@ -1,0 +1,214 @@
+# FTX 2027 exercise cards and drills
+
+**Status:** experimental. The cards and drills below come from the deployment
+guide and the lab and simulated results it records; none has been run with
+phones or radios on real nodes (backlog B-1). Where a card says something is
+*simulated only* or *not known yet*, it has not met hardware. Nothing here is
+`HARDWARE-VERIFIED`. **The prototype supplements, and does not replace,
+established emergency or life-safety communications:** every participant
+keeps the exercise's normal emergency means with them.
+
+Print each card on one page. Fill in the blanks by hand on the printed copy,
+never in this repository: the Wi-Fi passphrase, the radio channel and every
+participant's name stay out of it. `ftx.lan` is the setup page's default
+domain; use the deployment's own if it was changed.
+
+This file closes the audit's quick-card and drill gap of 2026-12-14 (CONOPS
+section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
+
+## 1. Participant card
+
+### Before you start
+
+- Your callsign: ______ (yours alone: a second device with the same callsign
+  silently never appears)
+- Wi-Fi name: ______ Passphrase: from the exercise administrator, read out
+  once
+- Your TAK user name: ______ (letters, digits and underscores; no hyphens)
+- **Your normal radio or phone for emergencies stays on and with you.** This
+  network is an exercise tool.
+
+### Join
+
+1. Join the exercise Wi-Fi. Android: turn mobile data off, or accept "stay
+   connected" when it warns there is no internet. iPhone: allow ATAK or iTAK
+   "Local Network" access when asked.
+2. Open `http://enroll.ftx.lan/` for these steps and the map files. No account
+   yet? Make one at `https://ots.ftx.lan/join/` (accept the certificate
+   warning), or ask the administrator.
+3. Add the server:
+   - **ATAK:** Settings, Network Preferences, TAK Servers, Add. Address
+     `ots.ftx.lan`, port `8089`, SSL, tick "Use authentication" and "Enroll
+     for client certificate", then your user name and password.
+   - **iTAK:** Settings, Network, Servers, Add Server, Advanced. Host
+     `ots.ftx.lan`, port `8089`, protocol SSL, then your user name and
+     password when asked.
+4. Check: the server shows connected and you see another participant on the
+   map.
+
+### Maps
+
+- **ATAK:** tap "live map" on the enroll page and open it with Import
+  Manager. If you may leave Wi-Fi range, also download the offline map file
+  there and open it with ATAK.
+- **iTAK:** import the map source from the enroll page, then use iTAK's
+  download-area tool while on the Wi-Fi.
+
+### With your own Meshtastic radio (*simulated only*)
+
+- Firmware 2.7.26, role **CLIENT**. Not TAK or TAK_TRACKER.
+- Scan the channel QR code the administrator shows, inside the Meshtastic
+  app. Not with the camera app.
+- iPhone, Meshtastic app, Settings, TAK Server: Read-Only Mode **off**; do
+  **not** press "Fix Channel".
+- Out of Wi-Fi range, positions and chat still reach the team over the radio,
+  at most one position every two minutes.
+
+### When something goes wrong
+
+- **Server shows disconnected:** stay put a few minutes. The app reconnects
+  by itself, including after the backup node takes over as host.
+- **Map blank:** you are probably out of Wi-Fi range; use the offline map
+  file.
+- **Nothing works:** use the exercise's normal radio procedure and tell the
+  administrator.
+
+**After the exercise:** delete the server entry and its certificate from
+your TAK app, delete the exercise channel from your Meshtastic radio, and
+delete anything from the exercise you do not want to keep. The nodes are
+cleared; your phone and radio are not.
+
+## 2. What this exercise records
+
+Read this out, or hand it over, before anyone enrolls (CONOPS sections 55 to
+57). It describes what this build stores; the sources are listed after it.
+
+> **What the exercise network records about you.** The TAK host keeps your
+> user name and callsign; what your app reports about your device, such as
+> its ID, make, operating system, app version, battery level, network address
+> and phone number; every position you send, with its time; your chat messages, markers and
+> shared files; and your certificate. The backup node keeps a copy of all of it,
+> refreshed every five minutes. The nodes' logs also record your phone's
+> network and hardware addresses and the pages and maps it asked for, and the
+> radio gateway logs the callsigns and radio numbers of messages it relays,
+> not their text. Nothing is sent to the internet. The exercise administrators
+> can see all of it. It is deleted from the nodes after the exercise, unless
+> the administrators tell you they are keeping the exercise record and for how
+> long. Your own phone and radio keep their own copies until you delete them.
+> Do not use this network for anything private.
+
+Sources: OpenTAKServer 1.8.4's database models (`euds`, `eud_stats`,
+`points`, `geochat`, `markers`, `data_packages`, `certificates`, and the
+`user` table with Flask-Security's login tracking, `SECURITY_TRACKABLE =
+True` in its `defaultconfig.py`); `ftx_replica.py` (the copy, every 5
+minutes); nginx's access log, dnsmasq's leases and the system journal (hostapd
+and dnsmasq); the LoRa gateway's `log()` lines in `test/bench/fml-lora-gw.py`,
+which name sender, recipient and kind but never message text. If the
+administrators keep the record, they decide and say for how long; this build
+sets no retention period beyond the teardown.
+
+## 3. Administrator card: exercise day
+
+### Before participants arrive
+
+1. Power the TAK host first, then node 2 and any others. Plug each node's
+   Meshtastic radio in before power.
+2. Set the host's clock (`DEPLOYMENT-GUIDE.md` section 6) unless it has an RTC
+   module.
+3. Start the HaLow link on each node (section 5) until backlog B-13 makes it
+   start at boot.
+4. `http://status.ftx.lan/` on each node: every line green, clock plausible.
+5. Two test phones on different nodes see each other and exchange a chat.
+6. Set up participants' radios: plug each into the host, **Set up this radio**
+   on the setup page (`https://ots.ftx.lan/setup/`, section 3), unplug.
+
+### At enrollment
+
+- Read out the Wi-Fi passphrase; show the radio QR code only to people who
+  may join.
+- Read the recording notice (section 2) before the first person enrolls.
+- Callsigns: one per device, no repeats.
+
+### During
+
+- Watch the status page. A red HaLow line shows when the link went down.
+- **Remove someone:** setup page, **Block**, then **Disconnect everyone now**.
+  Their radio still reaches the mesh until the channel key changes
+  (`DEPLOYMENT-GUIDE.md` section 7).
+- **Planned host shutdown:** on the host run
+  `sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py handover`,
+  wait a minute, then power it off. Node 2 takes over.
+- **Never** leave an Ethernet cable between two nodes while HaLow is up.
+
+### After
+
+1. Decide whether to keep the exercise record. If yes, copy it off the host
+   first (`DEPLOYMENT-GUIDE.md` section 13).
+2. Run the teardown on every node (section 13).
+3. Remind participants to clear their phones and radios.
+
+## 4. Failure drills
+
+Each drill is run once before the exercise and again on the day if time
+allows. It checks that people know what to do, not only that the software
+recovers; the owner tests in `VERIFICATION-AND-BACKLOG.md` section 6 check the
+software. Record for each run the time of the inject, the time each step
+happened and anything that did not, in a dated note; a run on the real nodes is
+hardware evidence for `docs/evidence/` only with the configuration
+`docs/evidence/README.md` asks for.
+
+### D-1. The TAK host is lost (*simulated only*; owner test O-22)
+
+- **Needs:** a Meshtastic radio on the host and on node 2, HaLow up for at
+  least 10 minutes first so node 2 holds a fresh copy.
+- **Inject:** pull the host's power, without the handover command.
+- **Expected:** for about 3 minutes nothing changes and phones on the host's
+  Wi-Fi show disconnected. Then node 2 restores its copy and restarts as the
+  host, about a minute more. Phones on node 2's Wi-Fi reconnect by themselves
+  with their certificates; people who were on the host's Wi-Fi reconnect once
+  they are in range of node 2. Anything from the last 5 minutes before the cut
+  is lost.
+- **People:** participants carry on with the normal radio procedure while
+  disconnected; the administrator announces when node 2 is the host.
+- **Restore:** power the old host back on. It hears node 2's heartbeat, saves
+  what it held to `/var/lib/fml-ftx/split-<time>` and restarts as the
+  standby. `cat /var/lib/fml-ftx/epoch` on each shows the takeover number.
+- **Record:** time to takeover, time to the first phone reconnecting, any phone
+  that needed re-enrolling (none should).
+
+### D-2. HaLow between the nodes drops (*simulated only*; owner tests O-16 and O-17)
+
+- **Needs:** a Meshtastic radio on both nodes.
+- **Inject:** on node 2, `sudo ip link set wlan1 down` (or unscrew the HaLow
+  antenna) for 10 minutes.
+- **Expected:** the status page shows the link red within a minute. After
+  about 30 s node 2's gateway starts relaying over LoRa: ATAK phones on node 2
+  see the host's people at most once every two minutes, and All Chat and
+  direct chats cross both ways. Markers, files and maps do not. No takeover:
+  the host is still heard on LoRa. *Not known yet:* whether ATAK keeps this
+  up while it also tries its server, whether iTAK does it at all, and whether
+  a phone with its screen off receives it (O-16 to O-19).
+- **People:** expect slow positions; send short chats; do not resend.
+- **Restore:** `sudo ip link set wlan1 up`. About 60 s after the link is back
+  node 2's gateway stands by and phones reconnect to the server. A chat may
+  show twice around the switch.
+- **Record:** time to the red line, time to the first position over LoRa,
+  whether a direct chat crossed each way.
+
+### D-3. The TAK server stops
+
+- **Variant A, a hung server** (*simulated only*; owner test O-21): on the
+  host, `sudo kill -STOP "$(pgrep -f 'ots-venv/bin/eud_handler --ssl')"`.
+  **Expected:** phones stop updating; after about 90 seconds the host's
+  self-repair restarts the stuck process, the status page shows "No TAK
+  restarts in the last hour" red, and phones reconnect by themselves.
+- **Variant B, the server down for a while:** on the host,
+  `sudo systemctl stop eud_handler_ssl` for 15 minutes. Self-repair does not
+  restart a service someone stopped. **Expected:** phones show disconnected.
+  People with their own Meshtastic radio carry on over LoRa through the
+  Meshtastic app's TAK server (positions and chat, section 1). Everyone else
+  uses the normal radio procedure.
+- **Restore:** variant A recovers by itself; variant B,
+  `sudo systemctl start eud_handler_ssl`.
+- **Record:** who could still pass a position, and how; how long until every
+  phone was back.

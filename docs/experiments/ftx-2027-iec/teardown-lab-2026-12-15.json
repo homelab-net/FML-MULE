@@ -1,0 +1,30 @@
+{
+ "tier": "SIMULATED",
+ "nodes": "one ubuntu:24.04 container from the standard install (--standard --lab), configured from files as the host (mule-a), services started by test/ftx-2027-iec/lab-up.sh",
+ "steps": [
+  "used host: one participant account and its enrolled certificate, a position and a chat sent with that certificate, a web server log line, a DHCP lease file and a map file in place",
+  "the services stopped by hand (no systemd in the container)",
+  "ftx_teardown.py run --yes --lab: database dropped, RabbitMQ reset, files deleted, install.sh --standard --configure --lab",
+  "lab-up.sh, then ots_bootstrap.py as the ftx-ots-bootstrap unit runs it"
+ ],
+ "when": "2026-12-15T01:30:00Z",
+ "results": {
+  "node is back in setup mode": true,
+  "a new setup Wi-Fi": true,
+  "a new CA": true,
+  "new shared secrets (Wi-Fi passphrase, radio key)": true,
+  "radio channel key changed": true,
+  "the used host had a participant and a device": true,
+  "no participant account left": true,
+  "no device records left": true,
+  "the old administrator password is refused": true,
+  "the new administrator password works": true,
+  "standby copy and takeover number gone": true,
+  "DHCP leases gone": true,
+  "web server log emptied": true,
+  "map files kept": true,
+  "database login kept, so the server starts": true,
+  "the exercise's phone certificate is refused on 8089 (unknown CA)": true
+ },
+ "not_tested": "systemd stopping the units, the journal vacuum, the restart into setup mode and the setup Wi-Fi printed before it, an access node, a Pi"
+}

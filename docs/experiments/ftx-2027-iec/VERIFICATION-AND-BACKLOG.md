@@ -1,0 +1,329 @@
+# FTX 2027 verification and backlog
+
+**Status at 2026-12-13:** the software is built, installs, and passes every
+check that one cloud machine can run. Everything is `SIMULATED` or
+source-confirmed. No Raspberry Pi, HaLow unit, radio or phone has run it yet.
+
+## 1. Tests completed
+
+| Test | Where | Result |
+| --- | --- | --- |
+| Renderer, map tool, status page unit tests (`test/unit/test_ftx_render.py`, `test_ftx_mbtiles.py`, `test_ftx_status.py`) | Repository `.venv` | Pass (renderer 28; five files with the HaLow HAT tests, 112 passed and 6 skipped where the radio libraries are absent) |
+| LoRa gateway unit tests with the radio libraries installed (`test/unit/test_fml_lora_gw.py`) | Separate venv with `tools/requirements-lora.txt` | 66 passed |
+| `install.sh --lab` on Ubuntu 24.04 x86_64 | Cloud machine | Exit 0; idempotent across seven runs |
+| End to end smoke, `test/ftx-2027-iec/lab_smoke.py` | Same machine, node isolated on its own bridge | 26 of 26 on 2026-12-14, with the setup wizard installed; record in `lab-smoke-2026-12-14.json` |
+| Gateway end to end against OpenTAKServer with two simulated `meshtasticd` 2.7.26 radios | Separate verification agent | Phone-style PLI to TAK: pass. TAK chat and PLI to LoRa: pass. Radio position report to TAK marker: pass |
+| Adversarial checks: unauthenticated CoT port, port access matrix, tile edge cases, path traversal | Separate verification agent | Found two defects (below, fixed); the rest sound |
+| HaLow HAT bundle, `os/ftx-2027-iec/halow-hat/build-bundle.sh` (2026-12-13) | x86_64 cross build | Builds: Morse 6.12.21 kernel (21 min on 4 cores), `morse.ko` and `dot11ah.ko` with version magic `6.12.21-v8-halow+` and the `morse,mm610x-spi` device-tree alias, firmware, overlay; 37 MB bundle. `morse_cli`, `wpa_supplicant_s1g` and `hostapd_s1g` compile with the installer's options (x86 check; the Pi builds them natively). Nothing run on a Pi |
+| LoRa fallback between the nodes (`INITIAL-CAPABILITY.md` section 5), software digital twin (2026-12-13) | Cloud machine: lab OpenTAKServer, two simulated `meshtasticd` 2.7.26 radios bridged by `socat`, node A's gateway in server mode with its installed certificate, node B's gateway in multicast mode on a separate bridge, a fake phone in its own network namespace, and a TCP listener standing in for the authority | `SIMULATED`, all pass. Standby: phone SA and chat and LoRa traffic dropped (`standby_dropped` 3), nothing reached the server. Authority removed: active 21 s later. Phone SA and GeoChat on the multicast groups reached a TAK server client over LoRa. A server position and All Chat reached the phone on 239.2.3.1 and 224.10.10.1, chat text intact. Authority back: standby 60 s later, and a phone chat sent then did not reach the server. A second cycle repeated it |
+| Setup wizard (`os/ftx-2027-iec/ftx_setup.py`), unit tests (2026-12-14) | Repository `.venv` | 53 passed: MGRS against the independent `mgrs` package at 11 points, the 50 mile square, sign-in lockout, sessions and form tokens, the open join page and its throttle, map pulls with removal of the oldest maps only when the card would fill, the root install step, and a client node's resumable, checksum-checked map copy; setup mode, the host and client setup pages, and a two-node join approved by code on the host |
+| Setup wizard through nginx on the lab node (2026-12-14) | Cloud machine, after `install.sh --lab` | `SIMULATED`: the administrator's password signs in and a wrong one is refused (401); an MGRS centre plans 608,529 satellite tiles (zoom 10 to 18) and 38,660 topographic (10 to 16); with no internet the pull refuses to start; a user made from the wizard and one from the join page both reach OpenTAKServer. No real map pull: the USGS servers are not reachable from this machine |
+| Blocking an account (2026-12-14) | Lab node, real OpenTAKServer 1.8.4 | `SIMULATED`, synthetic clients: an enrolled client's position reaches another client; after **Block** in the wizard (and separately after deactivating and after deleting through the API) the same certificate connects but its positions no longer arrive; after unblocking they do again. A connection open at the moment of blocking kept delivering until it reconnected |
+| Host configured from the setup page's files with `install.sh --configure --lab` (2026-12-14) | Lab node, real OpenTAKServer 1.8.4 | `SIMULATED`: exit 0 with no network use; the Wi-Fi and Meshtastic secrets readable by the wizard only; the administrator password changed from the previous one to the chosen one, and the old one refused. Found a defect: OpenTAKServer's password-change email made every change answer HTTP 500 offline after saving it; turned off in `ots_config.py`, then the change succeeded. Smoke 26 of 26 afterwards (two runs; an earlier run straight after the restart reported a failure its record did not keep). Not tested: `--standard` from a fresh image, the setup Wi-Fi, the restart |
+| Radio setup, `os/ftx-2027-iec/ftx_radio.py` and the setup page's radios section (2026-12-14) | Lab node; simulated `meshtasticd` 2.7.26 radio (pinned image) behind `socat` as `/dev/serial/by-id/usb-FTX_simulated_radio-if00` | `SIMULATED`: a fresh radio pressed from the setup page took the region (US), LongFast, hop limit 3, role CLIENT, the exercise channel name, its 32-byte key and position precision 32, and read back matching after its restart (12 s). `detect` found the radio, set it up and named it as `lora_device`, which the renderer accepted. The share link built from the configuration decodes to the same channel and region as the radio's own (`Node.getURL`). Found and fixed: sent at once, the settings went out before the radio's admin session key and only the channel was applied. 5 unit tests with the radio library, 4 without. Not tested: a real radio over USB, the phone apps' QR import |
+| Blocked account on the Marti API, 8443 (2026-12-14) | Lab node, real OpenTAKServer 1.8.4 and nginx | `SIMULATED`, synthetic clients. Defect found: after **Block**, the account's certificate still got HTTP 200 from `/Marti/api/clientEndPoints` (every participant's callsign), `/Marti/api/missions`, `/Marti/sync/search` and `/Marti/api/version/config`; OpenTAKServer's `verify_client_cert` checks only the CA signature. Fixed: the wizard writes blocked accounts into an nginx map on the client certificate's subject, and 8443 answers 403 for them. After the fix: Block from the wizard gave 403, Unblock 200; a user named `b9.dot` was refused while `b9xdot` was not; smoke 26 of 26. A first try lost a Block to a waiting request from the page view before it; fixed by letting a newer list replace a waiting one |
+| Refusing a radio at the gateway, B-18 (2026-12-14) | Repository `.venv` and a venv with the radio library | `SIMULATED`, unit tests only: a refused node's chat, TAK position and radio position all stop at the gateway while another node's chat still goes through; the gateway re-reads the refused list when it changes, ignores malformed lines, and writes only users heard in the last hour; the setup page lists them and asks the root step to refuse or allow one. Not run against simulated or real radios |
+| Map pins on port 257, B-20 (2026-12-14) | Cloud machine: the ATAK plugin's own `FountainCodec.java` compiled with a harness; two simulated `meshtasticd` 2.7.26 radios (pinned image) linked by UDP; `test/ftx-2027-iec/pins-twin.py` | `SIMULATED`. The gateway's codec matches the plugin's byte for byte (generator outputs, every block of four transfers, the ack), and the plugin's own decoder reads a pin the gateway sends. Between the radios: a pin in both apps' single-packet forms and a plugin fountain transfer reached the gateway as CoT, the gateway's COMPLETE ack reached the sending radio, and a server pin reached the other radio in both forms; record in `pins-twin-2026-12-14.json`. Found: even with no packet lost, the apps' own block counts fail to decode about 6 to 17 % of the time (500 trials each for 2 to 6 source blocks), so the gateway picks transfer ids whose blocks decode. Not tested: either phone app, a TAK server in the loop, RF |
+| Self-repair, B-22 (2026-12-14) | Cloud machine: two simulated `meshtasticd` 2.7.26 radios behind `socat` as `/dev/serial/by-id/usb-FTX_swapA-if00` and `...swapB-if00`; `test/ftx-2027-iec/radio-swap-twin.py` playing systemd's part with a notify socket and the unit's command lines | `SIMULATED`, all 8 steps pass; record in `radio-swap-twin-2026-12-14.json`. Defect found first: with its radio unplugged the gateway kept running and relayed nothing, so systemd never restarted it (the radio library logs the loss and carries on). Now it exits with status 75 at once and logs `radio lost`. With no radio, `ftx_radio.py ensure` refuses the start; a second radio on the stock channel was set up to the exercise channel, named the node's radio and the gateway came back on it (12 s); the gateway sent `READY=1` and kept sending `WATCHDOG=1`. Unit tests: the health check's probes against a TLS server that wants a client certificate, a port that accepts and never answers, an HTTP 404 and a closed port; restart only after three silent runs past start-up; the status page's link checks and their down-since time; the hardware watchdog setting. Not tested: real systemd running the units, a USB radio, the Pi's watchdog, OpenTAKServer actually hanging |
+| One-line install from a clean system, B-23 (2026-12-14) | Clean `ubuntu:24.04` container (the lab's supported x86 system; Debian's mirror is not reachable from this machine), `bootstrap.sh` with `FML_FTX_LAB=1` cloning this branch from a local copy | `SIMULATED`: it installed git and Python, cloned, ran the standard install to setup mode with exit 0, and a second run updated and kept the setup Wi-Fi. Then, in the same installed container: the setup page answered on the setup network, **Make this the TAK host** asked the root step, the configure step ran from the installed copy with exit 0, and the smoke test passed 17 of 17 (record in `fresh-install-smoke-2026-12-14.json`). Found on the way, and fixed: `install.sh --standard` needs Python and its YAML reader before anything else, which a minimal image lacks (the bootstrap installs them); the installed copy had no region profiles, and the configure step copied the installed copy onto itself, so either would have stopped every node set up from the page. Container-only adjustments, recorded in the run script: the host name mapped to loopback for RabbitMQ, and the root step's restart replaced by a `--lab` run. Not tested: a Pi, Debian 13, the restart into setup mode, a client joining |
+| Boot under systemd, B-2 (2026-12-14) | `ubuntu:24.04` container: the real standard install (not `--lab`, os-release naming Debian 13 for the preflight, a stand-in `systemctl` while installing), then booted with systemd as PID 1 and no network; `/etc/hosts` mapping the host name to 127.0.1.1 as Debian does | `SIMULATED`. Setup mode booted with every TAK service up. Found and fixed: `cot_parser` exited 0 three seconds into boot (RabbitMQ had no `cot_parser` exchange yet; OpenTAKServer declares it as it starts), and `Restart=on-failure` left it dead after every boot; now `Restart=always`, and it restarted and stayed up. Martin looped every 5 s with no maps; it now starts only once a map is installed. Then **Make this the TAK host** on the setup page ran the root step, the configure step and the restart under real systemd; the node came back as the host, the administrator password was replaced, and the smoke test passed 17 of 17 (`systemd-boot-smoke-2026-12-14.json`). The health check timer ran and both probes answered; the hardware watchdog setting read 15 s (the container has no watchdog device). Seen, container only: boot waits 2 minutes for the network because the bridge has no Wi-Fi port to give it a link; on a node, hostapd's port should give it one (owner test O-1 times the boot). Not tested: the LoRa gateway's unit with a radio, hostapd, the HaLow cable, a Pi |
+| Direct messages with HaLow down (2026-12-14) | Cloud machine: two simulated `meshtasticd` 2.7.26 radios linked by UDP; node B's gateway code in multicast mode; node A's side sent as its gateway would; the phone played by `test/ftx-2027-iec/dm-twin.py` (an SA naming its own direct port, a TCP listener, a GeoChat reply) | `SIMULATED`, all 10 checks pass (`dm-twin-2026-12-14.json`). Defect found first, by reading the code for the Program Owner's question: node B's gateway gave node A's people the server's endpoint, so a node B phone with no server had nowhere to send a direct reply, and a direct message for one phone went to every phone on the chat group. Now node A's people carry the gateway's direct endpoint; the reply crossed LoRa to node A's radio only, with the phone's own identity; node A's message reached the phone's own port and nothing went to the chat group. The twin fails on the previous gateway. Not tested: a real ATAK or iTAK phone |
+| TAK host standby copy and takeover, B-26 (2026-12-15) | Two `ubuntu:24.04` containers from the standard install, configured from files as host and client, services by `lab-up.sh` | `SIMULATED` (`replica-takeover-lab-2026-12-15.json`). The host's copy, written with the real `pg_dump`, was fetched by the client over HTTPS with the replica token and checked against the host's CA; the client restored it, became the host at the host's address and started: the host's administrator password, its user and its CA came across, a phone certificate the host issued connected on 8089, and the user enrolled again. Found and fixed: the fetch refused the host because OpenTAKServer's server certificate names `opentakserver`, not `ots.<domain>` (the CA is checked, the name is not, as the gateway does); the copy's folder was world-writable under a umask of 0. Not tested: systemd, a Pi, the reboot, step-down end to end |
+| TAK host takeover decided over LoRa, B-26 (2026-12-15) | Cloud machine: two simulated `meshtasticd` 2.7.26 radios linked by UDP; the gateway's heartbeat code; `ftx_failover.py` deciding on what each side heard, the clock moved forward for the 3-minute wait (`test/ftx-2027-iec/failover-twin.py`) | `SIMULATED`, all 10 checks pass (`failover-twin-2026-12-15.json`): no takeover while HaLow is up, or while the host is still heard on LoRa with HaLow down; none 30 s short of 3 minutes; a takeover after 3 minutes silent on both, takeover number 1; the old host hears the new host's heartbeat and steps down; the new host keeps serving; a handover heartbeat is taken at once. Unit tests cover the rest, each shown to fail without the change. Not tested: real radios, the heartbeat's airtime on air |
+| After-exercise teardown, `ftx_teardown.py` (2026-12-15) | A used host in an `ubuntu:24.04` container from the standard install, services by `lab-up.sh`; 6 unit tests in the repository `.venv` | `SIMULATED` (`teardown-lab-2026-12-15.json`), 16 of 16: back in setup mode with a new setup Wi-Fi; a new CA, Wi-Fi passphrase and radio channel key; no participant account or device record left; the old administrator password refused and the new one working; the exercise's phone certificate refused on 8089 (unknown CA); the standby copy, takeover number, DHCP leases and web log gone; the map file and the database login kept. Not tested: the systemd stop, the journal vacuum, the restart, an access node |
+| HaLow mesh at boot on batman-adv, B-13 (2026-12-15) | Ubuntu 24.04 VM under QEMU (kernel 6.8, systemd 255): two nodes as network namespaces running the renderer's own files with systemd-networkd, wpa_supplicant and hostapd, five `mac80211_hwsim` radios, a veth pair as the cable; `test/ftx-2027-iec/mesh-hwsim.sh`. A Wi-Fi mesh stands in for HaLow | `SIMULATED` (`mesh-hwsim-2026-12-15.json`), 13 of 13: `bat0` with BATMAN-IV and loop avoidance off; the mesh peer link established and the radio active in `bat0`; `bat0` and the access point in `br0`; a phone on node B's access point reaches the host on node A over the radio mesh alone, and back; with the cable added, no loop and still reachable; with the radio mesh down, reachable over the cable. Defect found and fixed: both nodes' `br0` and `bat0` took one MAC address from the shared machine-id (as two Pis cloned from one card would); now set per node. Finding: networkd added the radio to `bat0` before the mesh joined (O-15 checks the Morse driver) |
+| Audit fixes (2026-12-14) | Repository `.venv` and a venv with the radio library | Unit tests, each shown to fail without its fix: join requests refused from the Wi-Fi side and accepted from the join range, one per address, approval only by the typed code; setup mode refused off the setup Wi-Fi; the root step refusing to reconfigure a set-up node; a radio fix stamped with its own time, a fix far ahead of the clock ignored, an old one dropped; an access node with internet downloading the host's maps itself and not copying them again, one without copying them; the size and time estimate sampling the whole plan |
+| Full `tools/lint.sh` | Same machine | Every step passes after the gitleaks allowlist change approved on 2026-12-13 (section 3) |
+
+The 26 smoke checks: default admin password replaced and refused; admin login;
+users created; wrong-password enrollment refused (401); two enrollments
+succeed; CoT without a client certificate refused; plain port 8088 closed; the
+installed gateway certificate accepted; position relayed between two enrolled
+clients; All Chat relayed with the sender's name; the duplicate-callsign defect
+reproduces; tiles byte-identical to the store for both maps; offline map files
+download; map source XML points at the node and is offered as a download
+(added 2026-12-14, after the first run showed it opening as text); portal served;
+a newcomer makes an account on the open join page and enrolls with it.
+
+Memory with every service running (x86, an upper bound for arm64): about
+1.3 GB resident.
+
+## 2. Upstream claims checked independently
+
+A second agent re-read each claim the design rests on, in source at the stated
+tags.
+
+| Claim | Verdict |
+| --- | --- |
+| Meshtastic ATAK plugin 1.1.42 cannot bind Android app 2.7.14 or later | Confirmed in source |
+| Android 2.8.5 and Apple 2.7.30 run a local mutual-TLS TAK server on 127.0.0.1:8089 | Confirmed in source; not run on a phone |
+| 2.7.x uses V1 on port 72 (PLI and GeoChat only); 2.8.x uses V2 on port 78; 2.7.26 is the latest stable | Confirmed |
+| A TAK_TRACKER radio on 2.7.26 sends a usable PLI | **Refuted (simulated):** encoding fails and an empty packet goes out; TAK-role compression fails the same way. CLIENT-role uncompressed packets work |
+| Default-channel position clamp; Apple TAK server needs a private primary channel | Confirmed, plus: default position precision 13 gives about 3 km error |
+| OpenTAKServer 1.8.4 duplicate callsign drop, default admin password, `issue-certificate` crash | Confirmed and reproduced |
+| Martin 2.1.0 configuration keys | Confirmed by running it |
+| HaLowLink 2 two-unit bridge, 802.11s beta, 0 to 40 °C (not used: the HATs are the HaLow path since 2026-12-14) | Documented by the vendor; **FCC coverage of the HaLow radio unsettled** |
+| USGS tiles public domain; Esri and OpenStreetMap tiles not usable offline | Confirmed from the published terms |
+
+## 3. Defects
+
+### Found by verification and fixed in this branch
+
+| Severity | Defect | Fix |
+| --- | --- | --- |
+| Critical | The standard install stopped with `gwname: unbound variable` on any node without a radio, so no fresh node reached setup mode (independent audit, 2026-12-14) | The gateway certificate is copied only when a radio exists; the one-line install now runs from a clean system in the lab (section 1) |
+| High | After every boot, OpenTAKServer's CoT parser exited cleanly before RabbitMQ had its exchange, and nothing restarted it (systemd boot test, 2026-12-14) | `Restart=always` on its unit; Martin, which looped with no maps, now starts only once a map is installed |
+| Critical | The setup page's configure step could not have finished on any node: the installed copy had no region profiles, and the step copied the installed copy onto itself (fresh-install lab run, 2026-12-14) | Region profiles installed; the copy is skipped when the script runs from it |
+| Medium | Anyone on the participant Wi-Fi could put fake "node asking to join" entries on the host's list; one approved by mistake would receive the radio key and a node slot (audit) | Join requests only from the HaLow join range, one waiting request per address, origin shown, and a six-digit code the administrator types from the new node's screen; the list shows no codes |
+| Medium | The gateway stamped a radio's GPS position with the time it relayed it, so a late or rebroadcast fix looked current (audit; CONOPS section 28) | The marker carries the radio's own fix time when it is sane and goes stale 15 minutes after it; a fix already older than that is dropped |
+| Low | The root step would reconfigure a node after setup was finished (audit) | It refuses unless the node is in setup mode |
+| Low | A client waiting to join showed its unprotected "Make this the TAK host" button on the HaLow side (audit) | In setup mode the page answers only on the node's own setup Wi-Fi |
+| Critical | The gateway's certificate name had hyphens and no matching OpenTAKServer user, so the gateway could not connect | Certificate and user `gw_<node>`; bootstrap creates the user; smoke check added |
+| High | Plain CoT port 8088 accepted unauthenticated positions from anyone on the Wi-Fi | That process is no longer installed; TCP streaming turned off; smoke check that 8088 is closed |
+| High | No time source on a Pi without a clock | chrony: authority as local source, access nodes follow it; administrator sets the time |
+| High | Radio settings that break the TAK path (TAK roles on 2.7.26, precision 13) | Guide prescribes CLIENT role and precision 32; gateway warns below 32; the TAK_TRACKER guess removed; position source labelled from the radio's own report |
+| Medium | Admin password shared to access nodes | Split: `secrets.env` (Wi-Fi only, shared) and `ots-admin.env` (authority only) |
+| Medium | RabbitMQ reachable from the Wi-Fi | Bound to loopback; confirmed 127.0.0.1 in the lab |
+| Medium | Each node advertised only itself as DNS | Every lease names the node and the authority |
+| Medium | Map source zoom and format could disagree with the store | Installer refuses a mismatch |
+| Medium | A gateway unit test failed with the radio libraries installed | Test fake updated |
+| Low | Martin's internal pages public | Denied at nginx |
+| Low | 30 s STP delay on every HaLow re-association | Forward delay 4 s |
+| Medium | The secret scan flagged a template placeholder (`hostapd.conf`) and the PEM armour text in the lab smoke test; neither holds a credential | Two narrow `.gitleaks.toml` allowlist entries, approved by the Program Owner on 2026-12-13. A literal passphrase or a certificate anywhere else still fails the scan (checked) |
+
+### Open
+
+| Severity | Defect or limit | Effect | Next step |
+| --- | --- | --- | --- |
+| Medium | Automatic takeover of the TAK host needs a working Meshtastic radio on both the host and node 2 | Without one, the standby never takes over by itself: with no LoRa path a dead host and a broken HaLow link look the same | `ftx_replica.py promote` by hand; B-26 |
+| Medium | A takeover loses what changed since the last copy (up to about 5 minutes), and a split's data is kept in a file on the old host, not merged | Chat history, accounts made and uploads in that window | Accepted with the defaults (Program Owner, 2026-12-15) |
+| High | HaLow starts at boot only once the region profile marks HaLow permitted and the host's setup page has the channel and operating class from O-15; until then it is started by hand. The boot path is `SIMULATED` with a Wi-Fi mesh standing in; `wpa_supplicant_s1g`, the Morse driver and batman-adv on Morse's kernel have not run | A node restarted in the field comes back without HaLow until both are set | O-15, then `halow.permitted` |
+| Medium | A client in setup mode asks to join over `eth0` only (`ftx_setup.py` `UPLINK_PORT`), over batman-adv | A client joins over an Ethernet cable between the Pis; the cable may stay in, as a second mesh path (`DEPLOYMENT-GUIDE.md` section 4) | B-13 step 5 |
+| Medium | Automatic startup run under systemd only in an Ubuntu container (B-2, section 1) | Boot on a Pi, with hostapd and a radio, unproven | Owner test O-1 |
+| High | 2.7.26 role behaviour known only from the simulated daemon | If wrong, the radio settings in the guide are wrong | Owner test O-3 on one real radio |
+| Medium | OpenTAKServer drops a second device reusing a callsign, silently | That person never appears | Unique callsigns, enforced by procedure; consider an upstream report |
+| Medium | Default `administrator`/`password` is live for the seconds between first start and bootstrap | A person on the Wi-Fi at first boot could sign in | Do not join phones until bootstrap finishes (guide); B-6 makes 443 wait for it |
+| Low | Blocking a user stops their certificate on the CoT port (8089) only when the phone next connects, and the Marti API on 8443 was not tested with a blocked user | An open connection carries on until a reconnect or **Disconnect everyone now**; a blocked phone may still fetch from 8443 | Test 8443 with a blocked user (B-9); rotate the CA between exercises |
+| Medium | Phones on a Wi-Fi with no internet may route names over cellular | `ots.<domain>` fails to resolve | Procedure (mobile data off); handset test O-7 |
+| Low | Martin's TileJSON advertises 127.0.0.1 | Only a client that reads TileJSON is affected; ATAK and iTAK use the z/x/y template | Set Martin's public URL (B-8) |
+| Low | `/oauth/token` on 8446 returns 500 | Cosmetic; enrollment uses `/Marti/api/tls` | None |
+
+## 4. Upstream compatibility limits
+
+- Positions and GeoChat only over LoRa (2.7.x `TAKPacket` V1). Markers, routes,
+  files and receipts do not cross LoRa.
+- Relay radios on 2.7.26 repeat TAK packets in the default rebroadcast mode,
+  but switching a radio to ROUTER sets "core port numbers only", which drops
+  them (`src/mesh/NodeDB.cpp` `installRoleDefaults`; `src/mesh/Router.cpp`
+  `shouldIgnoreNonstandardPorts`). REPEATER is deprecated and becomes CLIENT
+  (`src/modules/AdminModule.cpp`). Hop limit default 3, maximum 7
+  (`src/mesh/MeshTypes.h`).
+- LoRa airtime: about 0.7, 1.0 and 1.3 s for 60, 100 and 140 byte packets at
+  US LongFast (SF11, 250 kHz, CR 4/5, 16-symbol preamble, standard LoRa
+  time-on-air formula); about 0.3 s for 100 bytes at MediumFast. The firmware
+  holds back some sends above 40 % channel use (`src/airtime.h`).
+- One firmware line for every radio. 2.8.x (alpha) cannot exchange compressed
+  TAK traffic with 2.7.x.
+- TAK and TAK_TRACKER device roles unusable on 2.7.23 to 2.7.26.
+- iTAK: no radio support; MBTiles import undocumented.
+- The Meshtastic ATAK plugin binds only to Android apps older than 2.7.14; the
+  apps' built-in TAK servers replace it for positions and chat. Map pins from
+  Android depend on the plugin until owner test O-20 says otherwise.
+- OpenTAKServer: unique callsigns; user names without hyphens; serves no tiles.
+- Heltec HT-HC01P HAT: no Raspberry Pi OS driver from Heltec; Morse's
+  out-of-tree driver on Morse's patched Pi 4 kernel only, untried on trixie by
+  anyone published; SPI start-up failures ("CMD63") reported on a Pi 4. FCC
+  coverage of the HC01P V2 card to be checked on its label.
+
+## 5. Hardware procurement
+
+### Mandatory for the exercise
+
+| Item | Quantity | Approximate cost (2026-12-13) |
+| --- | --- | --- |
+| Heltec HT-HC01P HAT with HC01P V2 card and antenna | 2 | Already owned (HaLow between the nodes) |
+| Raspberry Pi 4 with official 5 V 3 A supply; 8 GB for the authority | 2 | Already owned, or the N150 for testing without HaLow. Pi 4, because the HAT kernel is built for it |
+| Short Ethernet patch cable | 1 | To join a client to the host during setup, until B-13; removed before HaLow starts |
+| microSD or SSD, 64 GB | 2 | |
+| Meshtastic radio with USB for the gateway | 1 | If not already owned |
+| Second USB Meshtastic radio, for node B's gateway | 1 | Bought by the Program Owner on 2026-12-15: RAKwireless WisBlock Mini Meshtastic Starter Kit, US915 (RAK19003 base, RAK4631 core: nRF52840 with an SX1262 radio, USB-C, IPEX LoRa antenna and a dipole with an IPEX-to-SMA adapter; sold preflashed with Meshtastic, version not stated by the seller). Flash it to 2.7.26 like every other radio before use. It gives node B the radio that the LoRa fallback (B-14), the host takeover (B-26) and owner tests O-16, O-17 and O-22 need |
+| Meshtastic radios for participants or trackers, GPS-equipped as wanted | As many as fielded | Owned devices first |
+
+### Only if the 5 GHz backup link is built (backlog B-24)
+
+The two ALFA AWUS036ACM adapters already owned, inside the case, with their
+antennas outside. Specification only; nothing is ordered.
+
+| Item | Quantity | Specification |
+| --- | --- | --- |
+| Bulkhead extension pigtail | 4 (two per adapter) | RP-SMA male (plugs into the adapter, whose antenna connector is RP-SMA female per its datasheet) to RP-SMA female bulkhead (the stock antennas screw onto it), on LMR-100A coax, about 30 cm |
+| O-ring or gasket on each bulkhead, nut inside | 4 | Bought with the bulkhead; silicone sealant around the nut inside as well. Drill to the hole size the bulkhead's own datasheet gives |
+| Dust caps for the bulkheads | 4 | For a node fielded without its 5 GHz antennas |
+
+Loss: LMR-100A is rated 130.6 dB/100 m at 2.5 GHz and 210.3 dB/100 m at 5.8
+GHz (Times Microwave datasheet), so 30 cm costs about 0.4 dB and 0.6 dB, plus a
+little at each connector pair. RG316, the other common thin cable, is rated
+190 dB/100 m already at 3 GHz (Fairview datasheet), worse at 5 GHz. Keep the
+stock 5 dBi antennas: a higher-gain antenna on the bulkhead changes the radiated
+power the adapter was certified with (`REGULATORY.md`). Owner test with the
+link: the link's RSSI and throughput with and without the pigtails, recorded
+with the configuration `docs/evidence/README.md` asks for.
+
+### Recommended
+
+| Item | Why |
+| --- | --- |
+| One or more relay Meshtastic radios with batteries | To extend LoRa range between the nodes and the teams |
+| DS3231 RTC module for the authority | Keeps time across power cuts |
+| Insulated enclosures | Pis are rated to 0 °C at best |
+| A powered USB hub or short USB cable for the gateway radio | Stable serial connection |
+
+### HaLow HATs already owned: the HaLow path for the exercise
+
+The Program Owner already holds two Heltec HT-HC01P Raspberry Pi HATs with
+HC01P V2 HaLow cards (902-928 MHz, 27 dBm) and U.FL-to-SMA whip antennas.
+Checked on 2026-12-13 from public sources by a research agent; nothing was run:
+
+| Question | Finding | Source |
+| --- | --- | --- |
+| Radio | Morse Micro MM6108 on the Pi's SPI bus; the mini PCIe edge connector carries SPI, not PCIe | Heltec wiki (HC01P); Heltec's Pi 4 image is named `rpi4-HT-HC01P-V2-SPI`; Morse staff on the Morse community forum |
+| Software Heltec ships | An OpenWrt 23.05 image (Morse 2.8.5) for Raspberry Pi 1 to 4. No Raspberry Pi OS image, no packaged driver, no Pi 5 build | Heltec download site and quick start |
+| Driver on Raspberry Pi OS | Out-of-tree `morse_driver`; Morse staff say kernel patching "was required as of our 1.15.3 release". The community build guide targets Bookworm; no published guide or success report for trixie was found, and one trixie build failed to compile | Morse community build thread, pages 1 and 2 (to 2026-08-14) |
+| Modes | Heltec's image offers AP, STA, mesh gate and mesh point. A layer 2 bridge (AP and STA in WDS mode) is how Morse's OpenWrt does it; Heltec does not document it | Heltec quick start; Morse forum |
+| FCC | Grant 2A2GJ-HT-HC01 ("WiFi HaLow Module", 903.5-926.5 MHz, single modular approval, antenna up to 2.5 dBi). Whether it covers the HC01P V2 card is **not confirmed**; the supplied whip's gain is not published | fccid.io record; model-difference letter not readable from here |
+| Temperature and power | Related Heltec datasheets give -40 to 85 °C; about 400 mA at 5 V for the amplifier at 27 dBm on the HC01 V2. The HAT draws from the Pi; its supply rail is not documented | Heltec HC01 V2 datasheet |
+| Reported problems | SPI start-up failures on a Pi 4 with this card ("CMD63"), driver crashes under load on OpenWrt | Morse community forum |
+
+Routes checked on 2026-12-13 (a second research pass, sources in the
+Morse Micro GitHub repositories and community forum):
+
+| Route | Finding | Effort | Risk |
+| --- | --- | --- | --- |
+| Docker on Raspberry Pi OS | A container runs on the host's kernel. The driver needs Morse's patches in the kernel itself, including `drivers/spi/spi.c` (Morse `rpi-linux` commit 74f17ce), so a container cannot supply it. It can serve as a build environment | None as a driver route | |
+| Spare Pi 4s as bridges | Heltec's OpenWrt image, or Morse's own `mm6108-ekh01-spi` image with Heltec's V2 board file, on two extra Pi 4s wired to the MULE nodes' Ethernet. Morse OpenWrt bridges an AP and a four-address client into one LAN. The MULE software is unchanged | 1 to 2 sessions | Medium: start-up SPI failures reported on Heltec's image |
+| **Morse kernel on trixie, on the MULE Pis** (chosen) | Morse's patched Raspberry Pi kernel (6.12.21) booted beside the stock one on trixie, with the matching driver, `wpa_supplicant_s1g`, `hostapd_s1g`, `morse_cli`, the SPI overlay (same pins as Morse's EKH01 kit) and Heltec's board file. Links by 802.11s, which a community user ran on Raspberry Pi OS; no published trixie success; Morse staff advise OpenWrt for an access point, which this route does not use | 3 to 5 sessions | Medium to high |
+| OpenWrt as host, MULE services in Docker | Docker is not in Morse's Pi 4 build and add-on kernel modules must match its exact kernel, so it means building Morse OpenWrt from source with Docker enabled, then containerising the whole stack | 4 to 6 sessions | High: leaves the program's Debian install path |
+| Older Raspberry Pi OS (bookworm) | Where the community guide works, but the installer supports trixie only | As the trixie route, plus installer work | Medium to high |
+
+The Program Owner ruled out extra hardware on 2026-12-13, so the HATs go on the
+MULE Pis by the Morse kernel route, kept optional and reversible in
+`os/ftx-2027-iec/halow-hat/`: Morse release 1.17.9 (the set reported working
+with Heltec's V2 board file), Morse's Raspberry Pi 6.12.21 kernel installed
+beside the stock kernel, and an 802.11s link as the production design has it
+(`FML-ADR-062`). On 2026-12-14 the Program Owner confirmed the HATs are the
+HaLow path for the exercise and HaLowLink 2 units will not be bought. Owner
+test O-15 is the go or no-go; if it fails, the nodes fall back to LoRa
+between them (positions and chat, B-14) or the 5 GHz link (B-24). FCC coverage
+of the HC01P V2 card remains open (grant 2A2GJ-HT-HC01 names model HT-HC01).
+
+### If the HATs fail O-15: options for the Program Owner
+
+Not decided: the Program Owner picks after O-15 (audit gap, 2026-12-14). The
+LoRa fallback in option 1 runs under every other option too, whenever both
+nodes have a Meshtastic radio.
+
+| Option | What crosses between the nodes | Cost and work | Risk and limits |
+| --- | --- | --- | --- |
+| 1. LoRa only between the nodes (B-14, built) | Positions, at most one per person every 120 s; All Chat; direct chats. Not markers, files, maps or enrollment | Nothing to buy; owner tests O-16 and O-17 | Node 2's phones never reach the TAK server, only the gateway's mesh relay; with no standby copy there is no automatic takeover. ATAK and iTAK behaviour not known yet (O-16 to O-19) |
+| 2. 5 GHz link on the two ALFA adapters owned (B-24) | Everything: TAK, maps, enrollment, the standby copy | 2 to 3 sessions plus bench; four pigtails and bulkheads only if the antennas go outside the case (section 5) | Much shorter range than HaLow, needs near line of sight; run between two Pis on 2026-10-11 (`docs/evidence/TBR-RF-01/`) |
+| 3. One node only | Nothing: everyone uses the host's Wi-Fi; people beyond it use their own radios over LoRa through the host's gateway (positions, chat, pins B-20) | Nothing to buy, no new work | Coverage is one Wi-Fi plus LoRa; no standby node |
+| 4. The HATs as separate bridges | Everything, as with HaLow | Heltec's OpenWrt image on two more Pi 4s wired to the nodes' Ethernet (route table above); two more Pi 4s if not owned; 1 to 2 sessions | Medium: start-up SPI failures reported on Heltec's image. Helps only if O-15 failed on the Morse kernel route, not on the radios |
+| 5. Fix forward on the Morse kernel route | Everything, as planned | Unknown: depends on what O-15 shows | May not converge before the exercise |
+| 6. Two HaLowLink 2 units | Everything | About $260 for two at the 2026-12-13 price, plus supplies | Ruled out by the Program Owner on 2026-12-14 (no new hardware); listed only as the earlier plan |
+
+## 6. Owner-executed verification
+
+Each produces a dated evidence note under `docs/evidence/` before any claim is
+upgraded to `HARDWARE-VERIFIED`. After each test, run
+`sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_collect.py --since 2h` on
+every node and send back the files it names: the node's version, settings,
+service states, logs and network and mesh state in one file each, with secrets
+and callsigns taken out (lab run in a container, 2026-12-15; unit tests in
+`test/unit/test_ftx_collect.py`). Also send the antenna, separation,
+orientation and power where the test asks for them, which no log holds.
+
+| ID | Test | Pass condition |
+| --- | --- | --- |
+| O-1 | Run the one-line install (DEPLOYMENT-GUIDE.md Quick start) on a Pi from a fresh image; set it up as the host on the setup page; reboot with no internet | It restarts into setup mode with the setup Wi-Fi printed; after the setup page, the status page is all green with no internet |
+| O-2 | Not planned: two HaLowLink 2 units between the nodes. Replaced by O-15 (Program Owner, 2026-12-14) | |
+| O-3 | One radio on 2.7.26: TAK_TRACKER role, then CLIENT role, watched by a second radio and the gateway. The two gateway radios, node A's and the RAK4631 bought for node B, can serve as the pair. Also record each radio's serial name under `/dev/serial/by-id/` and that the node's gateway finds it with no file edited | Confirms or refutes the empty-packet finding; both radios found by the node |
+| O-4 | ATAK phone: enroll, position, All Chat, live map source from the portal (opened with Import Manager), offline map file import | Works with no internet; the live map loads on a phone on each node, and still loads on node B with HaLow unplugged |
+| O-5 | iPhone with iTAK: enroll, position, All Chat, map source and offline download | Works with no internet |
+| O-6 | iTAK opens an `.mbtiles` file directly | Recorded either way |
+| O-7 | Android and iOS with mobile data on and off on the MULE Wi-Fi | Names resolve; the phone stays on the Wi-Fi |
+| O-8 | Meshtastic app message on the deployment channel to TAK chat, and back | Both directions, sender shown |
+| O-9 | GPS tracker on CLIENT or TRACKER role | `MESHTASTIC-<id>` marker within a few metres of truth |
+| O-10 | Phone's own Meshtastic TAK server with ATAK and iTAK, out of Wi-Fi range | Position and chat over LoRa only |
+| O-11 | Power-cut recovery of one node | Services return; clock still right (with RTC) |
+| O-12 | Cold soak of a node with its HaLow HAT at exercise temperature | Link and services stay up for the planned period |
+| O-13 | A relay radio between two radios out of each other's range: CLIENT role, then ROUTER with rebroadcast mode set back to All | TAK positions and chat cross in both cases; with ROUTER left at its default, they do not |
+| O-14 | Not planned: three HaLowLink 2 units. On the HAT path a relay is a third node with a HAT (DEPLOYMENT-GUIDE.md section 5) | |
+| O-15 | Heltec HATs on the two MULE Pi 4s with the optional HaLow kernel bundle: the bench test in `os/ftx-2027-iec/halow-hat/README.md` (driver loads, interface appears, the two nodes link by 802.11s, the link joins `bat0`, a phone on node B enrolls with node A, one-hour soak). Also record: `readlink /sys/class/net/wlan1/device/driver/module` (the setup page expects `morse`), whether the driver accepts MTU 1560 on `wlan1`, and whether the mesh still forms when networkd adds `wlan1` to `bat0` before `wpa_supplicant_s1g` has joined, as it did on `mac80211_hwsim`. Record antenna, separation, orientation and power first (`docs/evidence/README.md`) | Every step passes. It decides whether HaLow is in the exercise at all, so it comes first after O-1 |
+| O-16 | LoRa fallback with two radios on the bench: node A and node B each with a radio, HaLow up, then HaLow unplugged, then plugged back in. Watch `journalctl -u ftx-lora-gw` on node B | Node B logs `"failover"` with `"relaying": true` about 30 s after the unplug and `false` about 60 s after the replug; nothing is relayed twice while HaLow is up |
+| O-17 | O-16 with an ATAK phone on each node, mesh SA left at its default, then a relay radio in between with the two nodes out of each other's LoRa range. With a second phone on node B, send a direct chat each way between the node A phone and one node B phone | With HaLow down: the node A phone sees the node B phone move and All Chat crosses both ways; each direct chat arrives, and the reply from node B reaches node A; the second node B phone does not show the direct chat; the node B phone reconnects to the server on its own after failback |
+| O-18 | Capture ATAK's mesh traffic on node B's Wi-Fi (`tcpdump -i br0 -X udp port 6969 or udp port 17012`) | Record whether it is XML (`<event`) or TAK protocol version 1 (first byte `0xbf`); if the latter, the gateway counts it as `multicast_protobuf` and B-15 is needed |
+| O-19 | O-17 with iTAK on node B, and with each phone's screen off for five minutes | Record whether iTAK sends and receives mesh SA and chat, and whether a sleeping phone still receives |
+| O-22 | TAK host takeover on the two Pis, each with its radio, a phone enrolled on the host: wait 10 minutes for a copy, then (1) unplug HaLow only for 5 minutes, (2) power the host off, (3) power it back on, (4) `ftx_failover.py handover` on the new host. Watch `journalctl -u ftx-failover` on both | (1) no takeover, LoRa fallback carries chat; (2) node 2 is the host within about 4 minutes and the phone reconnects with no change; (3) the old host saves a split file and becomes the standby, one host answers at the address; (4) the takeover goes back at once |
+| O-21 | Self-repair on the node: `wdctl` and `systemctl show -p RuntimeWatchdogUSec` after a reboot; then unplug the gateway's radio for a minute and plug it back; then plug a second radio, factory channel, in its place; then `sudo kill -STOP` the gateway's process | `wdctl` names a hardware watchdog and the value reads 15 s; the gateway logs `radio lost` and comes back on the same radio, then on the second radio set to the exercise channel; the stopped gateway is restarted within 3 minutes |
+| O-20 | Map pins over LoRa with each app off the Wi-Fi: an iPhone (Meshtastic app 2.7.x and iTAK) and an Android phone (ATAK with the Meshtastic plugin 1.1.42 or later), each with its own radio on the deployment channel. Drop a spot-map pin on each and share it; share one from a phone on the Wi-Fi | Each pin reaches the server and the others; the gateway log shows `tak->lora` with `kind: cot` and `lora->tak` for the phones' pins; no sending app reports a failed transfer |
+
+## 7. Backlog, in priority order
+
+| ID | Item | Priority | Estimate |
+| --- | --- | --- | --- |
+| B-1 | Owner tests O-1, O-15 and O-3 to O-5 on real hardware, with fixes from what they find | P0 | 2 to 4 sessions |
+| B-2 | ~~systemd boot test; fix any ordering faults~~ Done 2026-12-14 in an Ubuntu 24.04 container standing in for Debian 13 (section 1): two faults fixed, smoke 17 of 17 after a host setup and restart under systemd. Left: the gateway unit with a radio under systemd, and a real Debian 13 or Pi boot (O-1) | P0 | Owner test |
+| B-3 | Make the simulated-radio run (two `meshtasticd` containers, socat bridge) a lab smoke stage | P1 | 1 session |
+| B-4 | Owner tests O-6 to O-10, O-13 and O-14; update the guide from results | P1 | 2 sessions |
+| B-5 | Install-time check that the radio's firmware, role and precision match the guide. Matters more now that a second radio of another family is in use (the RAK4631 for node B, 2026-12-15), sold preflashed with an unstated version: the check refuses or warns on anything but 2.7.26 | P1 | Half a session |
+| B-6 | Hold OpenTAKServer's web port closed until bootstrap finishes | P2 | Half a session |
+| B-7 | Map files delivered in an enrollment data package so ATAK installs them automatically | P2 | 1 session, needs O-4 |
+| B-8 | Martin public URL in TileJSON | P3 | Small |
+| B-9 | ~~Rotating the CA between exercises~~ Done 2026-12-15 by the teardown (`ftx_teardown.py`, `DEPLOYMENT-GUIDE.md` section 13), lab-tested on one host; blocking was built and lab-tested on 8089 and 8443 on 2026-12-14. Left: owner test of the teardown on a Pi, host and access node | P3 | Owner test |
+| B-10 | Third node on batman-adv (Program Owner, 2026-12-15: batman-adv rather than the plain bridge, as the full design has it). The two-node batman-adv link is built (B-13, `SIMULATED`); left: a three-node line on `mac80211_hwsim` with the middle node relaying, by extending `test/ftx-2027-iec/mesh-hwsim.sh`, then owner tests O-11 and O-12 | P3 | 1 session |
+| B-11 | MeshCore evaluation | P4 | Not started |
+| B-12 | After the exercise: decide which parts graduate through ADRs (gateway promotion, HaLow approach, enrollment) | Program Owner | |
+| B-13 | HaLow on the Heltec HT-HC01P HATs, the exercise's HaLow path (Program Owner, 2026-12-14). Built and `SIMULATED` 2026-12-15 (`mesh-hwsim-2026-12-15.json`, 13 of 13): every node joins the mesh by batman-adv (`bat0` in `br0`, the Ethernet port a hard interface); a radio mesh link renders its 802.11s profile and the distribution's `wpa_supplicant@` unit (with `wpa_supplicant_s1g` for HaLow), only where the region profile permits it and the host's setup page has the channel and operating class; the setup page finds a HAT by its driver module and hands the mesh key to every node it approves. Left, in order: (1) owner test O-15 on the bench; (2) the HAT kernel in the standard install, from a bundle built once on a PC and copied to the node, or a prebuilt bundle if publishing one is approved; (3) `halow.permitted` in the region profile after the FCC check; (4) the join over HaLow with no cable: candidate, the mesh key short enough to type as a HaLow join code shown on the host's page, the new node still approved by the six-digit code | P0 | 1 session after O-15 |
+| B-14 | LoRa fallback between the nodes (`INITIAL-CAPABILITY.md` section 5): built and `SIMULATED` on 2026-12-13; direct messages both ways added and `SIMULATED` on 2026-12-14 (Program Owner: "Fix the gateway now"). Left: owner tests O-16 to O-19 and fixes from what they find | P1 if wanted for January | 1 session after the owner tests |
+| B-15 | Only if O-18 shows ATAK sends TAK protocol version 1 on the mesh groups: decode and encode it in the gateway | P2 | 1 session |
+| B-16 | Setup wizard, remaining steps in order: ~~one first page on every node to choose TAK host or client~~ (built: `install.sh --standard` and the setup page; owner test from a fresh image still open); ~~internet over any WAN~~ (built, owner test B-17); ~~Meshtastic radios configured when plugged in, and the channel as a QR code for phone apps~~ (built, simulated; owner test with a real radio and both phone apps still open); HaLow nodes discovered and approved (built for the HaLowLink 2, which is not used; for the HATs this is B-13 steps 3 to 5); ~~a button to block a user~~ (built) | P0 for a dummy-proof setup | 2 to 3 sessions |
+| B-17 | Owner test of the wizard's map pull on a node with internet over an Android and an iPhone USB tether and a USB Ethernet adapter: the wizard shows internet, real tile sizes, how long a 50 mile square takes, and the space it fills | P0 | At the Pi |
+| B-18 | Refuse a blocked person's radio at the gateway by its node number: built on the host's gateway, with the setup page's list of radios heard in the last hour (2026-12-14, unit tests only). Stops them reaching the server over LoRa, not listening; node numbers can be forged, so changing the channel key stays the full cut-off. Left: copy the list to access nodes' gateways, and a run against simulated radios | P2 | Half a session |
+| B-19 | Read and send the Meshtastic 2.8 TAK format (port 78, compressed CoT) in the gateway, so radios on 2.8 firmware are not silently dropped. Until then every radio stays on 2.7.26 | P2, only if any radio moves to 2.8 | 1 to 2 sessions |
+| B-20 | Map pins over LoRa both ways for users off the Wi-Fi: built on the gateway (2026-12-14, `test/bench/atak_forwarder.py`), `SIMULATED`. Both apps send any CoT other than positions and chat on port 257 (ATAK_FORWARDER) as zlib-compressed CoT, fountain-coded when large, with one generator; read from their source (ATAK plugin 1.1.42, Meshtastic-Apple 2.7.30). They differ in two ways: the single-packet form (iOS adds a type byte) and the block size (plugin 214, iOS 220, and iOS drops other sizes), so each app reads only its own; the gateway reads both and sends both. An earlier note here took the ATAK plugin's README ("EXI compression") over its code and was wrong; the code is zlib. Left: owner test O-20 with both apps; the iOS app's other TAK settings may decide whether it acts on port 257 at all | P2 | Owner tests |
+| B-22 | Self-repair, chosen by the Program Owner on 2026-12-14 ("All six"): built, `SIMULATED` (section 1). The gateway exits when its radio goes and is restarted; before each start it finds its radio or sets up a replacement; it pings a systemd watchdog; the board's hardware watchdog reboots a hung node (15 s); the TAK host restarts an OpenTAKServer process that runs but stops answering; the status page shows each HaLow link with the time it went down; the guide covers power cuts and SD cards. A recorded deviation for `TBR-HA-01` (INITIAL-CAPABILITY.md section 3). Left: owner test O-21; a node set up with no radio has no gateway unit until it is set up again with one; the health check does not cover `cot_parser`, which has no port | P1 | Owner tests |
+| B-23 | One-line install: `os/ftx-2027-iec/bootstrap.sh` run by `curl ... \| sudo sh`, which installs git and Python, clones or pulls the branch into `/opt/fml-ftx/src`, runs the install and restarts; run again, it updates and keeps the node's settings. Built, lab-tested in a clean container (section 1). Left: owner test O-1 on a Pi | P0 | Owner test |
+| B-24 | A 5 GHz backup link between the nodes on the two ALFA AWUS036ACM adapters (802.11s, already run between two Pis on 2026-10-11, `docs/evidence/TBR-RF-01/`): its key handed out with the node join, a second path between the nodes, its own status page line, failover tests, antennas outside the case (section 5). Program Owner, 2026-12-14: on the backlog, to build if time allows after owner tests O-1 and O-3 pass. Speed between nodes, not range; proper use of two links needs the full MULE's mesh routing (`TBR-RF-01`) | P3 | 2 to 3 sessions plus bench |
+| B-25 | Optional hardening: a bridge firewall rule (nftables, bridge family) on the host that drops traffic from the participant access point port with a source address in the node join range. Today a phone that sets its own address in that range can still add a join request, though it cannot be approved without the six-digit code on the real node's screen. Breaks only joining over the participant Wi-Fi, which is not a supported path; HaLowLink 2, HAT, Ethernet bench and a laptop on the HaLow side keep working. Program Owner, 2026-12-14: leave it for now | P3 | Half a session |
+| B-26 | Automatic TAK host failover with LoRa heartbeats (Program Owner, 2026-12-15: "I want it to be auto"; "Use the defaults": 3 minutes silent on both, the newer host wins). Built and `SIMULATED`: the standby copy (`ftx_replica.py`), the heartbeat in the gateway, the takeover and step-down (`ftx_failover.py`), address fencing on `br0`. Left: owner test O-22; a handover button on the setup page; low-battery handover once a battery that reports its charge is chosen (a gauge on the Pi's I2C pins conflicts with the HaLow HAT's GPIO3) | P1 | Owner test, then about 1 session |
+| B-27 | Any node can become the TAK host. Shape (Program Owner, 2026-12-15, "All three"): the ranking and eligibility as a pure decision module in `mule/` under `FML-ADR-052`, with a thin FTX wrapper; the authority registry itself stays unbuilt. (Program Owner, 2026-12-15: "All nodes should be able to become a new host (per FML guidelines)"; CONOPS 25 and 27: movement "between eligible hosts", recovery "when another eligible host is available and safe authority can be established"; SAD 12: a "named recovery-capable standby"). B-26 makes node 2 the only standby. Program Owner, 2026-12-15: "Nodes are tiered based on waveforms available. All nodes with the most waveforms available are prioritized." Proposed negotiation: every eligible node sends its own LoRa heartbeat (index, the waveforms it has working, age of its copy, takeover number); when the host is silent 3 minutes on HaLow and LoRa, the eligible nodes in the highest tier, those with the most waveforms working (HaLow, LoRa, 5 GHz, Wi-Fi access point), take over first, and within a tier the lowest index that is still heard; the others wait a delay set by their tier and then their index; a takeover announces a higher takeover number at once, and on a tie the higher tier wins, then the lower index, and the other steps down. Problems to solve: (1) eligibility and tier: which waveforms count, whether a waveform counts when its hardware is present or only when it has a working link, and whether a tier is re-ranked when a link drops; a fresh copy, a working radio, power, and the operator able to exclude a node or pin the host; (2) heartbeat airtime for up to nine nodes, and the ranking and tie-break rules; (3) getting a copy to every eligible node over HaLow without starving it; (4) key material: the CA key on every eligible node, or each node its own server certificate from the host's CA (SAD 11.3: "does not require copying one service private key to every node"), which keeps phones working after a takeover but stops new enrollment until a CA holder serves; (5) splits with three or more nodes: a quorum of nodes, or LoRa as the witness, so a minority island does not start a second host, and what happens to each island's data when they meet; (6) the host's address and DHCP slice moving, and address fencing across islands; (7) nodes with only some radios (B-28 below); (8) the setup and status pages showing the current host, its takeover number and a promote and pin control; (9) how this hands over to FML-ADR-049's authority registry and FML-ADR-035's service controller in the full MULE | P2 | 4 to 6 sessions, then owner tests |
+| B-28 | Bring your own Pi. Shape (Program Owner, 2026-12-15, "All three"): the radio detection written as readings in `mule/` with fakes and rows in `docs/readings.md`, so the full MULE reuses them. The setup page detects the radios a Pi has (HaLow interface, ALFA adapter, Meshtastic radio by USB) and offers the roles that fit; a client joins over whichever link it has, not only `eth0`; one LoRa fallback gateway per HaLow island, chosen by itself, so two standby gateways do not both relay; LoRa HATs through Meshtastic's Linux daemon; the HaLow HAT kernel for a Pi 5. HaLow between different chipsets is untested (Program Owner's question, 2026-12-15) | P3 | 4 to 6 sessions after B-13 |
+| B-29 | Release tag (Program Owner, 2026-12-15: "Tag after Pi tests"): once owner tests O-1, O-15 and O-3 to O-5 pass, tag the commit they ran on and point `bootstrap.sh`'s default at that tag, so the one-line install fetches the tested code and not the moving branch. Nothing is tagged before then | P1, after B-1 | Small |
+| B-21 | Not needed: it was the host's HaLowLink 2 out of router mode, and no HaLowLink 2 is used (Program Owner, 2026-12-14) | Closed | |
+
+Estimated remaining engineering effort before the exercise: about 6 to 9
+working sessions, plus about 1 for fixes from the LoRa fallback owner tests
+(B-14) and 2 to 3 for the rest of the setup wizard (B-16), most of it hardware
+testing and the fixes it produces. The exercise is about six weeks away. The
+Program Owner chose on 2026-12-15
+to clear the backlog items that need no hardware first, B-27, B-28 and B-24
+included, and then start the owner tests ("Backlog first"), knowing that O-15,
+the HaLow go or no-go targeted for about 2026-12-27, may slip past that date.
+O-15 stays first among the hardware tests when they start.
+
+## 8. Continuation prompt
+
+For the next session on this track:
+
+> Continue the FML-MULE January 2027 experimental capability on branch
+> `ftx-2027-iec` (never `main`). Read
+> `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md` first, then work
+> the backlog in order, starting with B-13 steps 3 to 5 (the HaLow HAT's mesh
+> at boot, its profile from the setup page and the join over it), simulated on
+> `mac80211_hwsim` until owner test O-15 has run. The Program Owner chose on
+> 2026-12-15 to clear every backlog item that needs no hardware, B-27, B-28 and
+> B-24 included, before the owner tests start. Keep every claim
+> `SIMULATED` unless an owner evidence note exists. Re-run
+> `test/ftx-2027-iec/lab_smoke.py` and the unit tests after each change, and
+> record results here. Keep real names, locations, callsigns and keys out of the
+> repository.

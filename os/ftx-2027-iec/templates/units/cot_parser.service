@@ -1,0 +1,26 @@
+# FTX 2027 experimental authority node: OpenTAKServer CoT parser.
+# Rendered by os/ftx-2027-iec/ftx_render.py. Unit shape from
+# OpenTAKServer-Installer debian_installer.sh at commit 0381aac.
+[Unit]
+Description=OpenTAKServer CoT parser (FTX experimental)
+Wants=network-online.target rabbitmq-server.service
+After=network-online.target rabbitmq-server.service
+PartOf=opentakserver.service
+
+[Service]
+User=ots
+Group=ots
+EnvironmentFile=/etc/fml-ftx/ots.env
+WorkingDirectory=/var/lib/ots
+ExecStart=/opt/fml-ftx/ots-venv/bin/cot_parser
+# always, not on-failure: when RabbitMQ has no 'cot_parser' exchange yet
+# (OpenTAKServer declares it as it starts), the parser logs "no exchange
+# 'cot_parser'" and exits 0, so on-failure left it dead after every boot
+# (systemd boot test, 2026-12-14). systemd.service(5): "If set to always, the
+# service will be restarted regardless of whether it exited cleanly or not";
+# on-failure restarts "when the process exits with a non-zero exit code".
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

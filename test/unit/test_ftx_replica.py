@@ -1,0 +1,260 @@
+"""Tests for the TAK host's standby copy (os/ftx-2027-iec/ftx_replica.py, B-26)."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import sys
+import tarfile
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location(
+    "ftx_replica", ROOT / "os" / "ftx-2027-iec" / "ftx_replica.py"
+)
+assert spec is not None and spec.loader is not None
+rp = importlib.util.module_from_spec(spec)
+sys.modules["ftx_replica"] = rp
+spec.loader.exec_module(rp)
+
+HOST_URI = "postgresql+psycopg://ots:host-only@127.0.0.1/ots"
+STANDBY_URI = "postgresql+psycopg://ots:standby-only@127.0.0.1/ots"
+TOKEN = "example-replica-token"  # noqa: S105 (a fake for the test)
+
+
+def host_tree(tmp: Path) -> tuple[Path, Path, Path]:
+    """Make a host's OpenTAKServer folder, /etc/fml-ftx and /var/lib/fml-ftx."""
+    ots, conf, state = tmp / "ots", tmp / "conf", tmp / "state"
+    (ots / "ca" / "certs" / "opentakserver").mkdir(parents=True)
+    (ots / "ca" / "ca.pem").write_text("EXAMPLE CA CERT")
+    (ots / "ca" / "ca-do-not-share.key").write_text("EXAMPLE CA KEY")
+    (ots / "uploads").mkdir()
+    (ots / "uploads" / "pin.zip").write_bytes(b"example upload")
+    (ots / "logs").mkdir()
+    (ots / "logs" / "ots.log").write_text("not copied")
+    (ots / "config.yml").write_text(
+        yaml.safe_dump(
+            {
+                "SQLALCHEMY_DATABASE_URI": HOST_URI,
+                "OTS_CA_PASSWORD": "example-ca-password",
+                "SECURITY_PASSWORD_SALT": "example-salt",
+            }
+        )
+    )
+    conf.mkdir()
+    (conf / "secrets.env").write_text(f"WIFI_PSK=example\nREPLICA_TOKEN={TOKEN}\n")
+    (conf / "ots-admin.env").write_text("OTS_ADMIN_PASSWORD=example-admin\n")
+    (conf / "deployment.yml").write_text(
+        yaml.safe_dump({"domain": "ftx.lan", "lan": {"authority_address": "10.77.0.1"}})
+    )
+    (state / "setup").mkdir(parents=True)
+    (state / "setup" / "nodes.json").write_text('{"nodes": {}}')
+    return ots, conf, state
+
+
+def test_export_holds_the_durable_set_and_its_hash(tmp_path: Path) -> None:
+    ots, conf, state = host_tree(tmp_path / "host")
+    out = tmp_path / "replica"
+    m = rp.export(out, ots, conf, state, dump=lambda: b"PGDMP-example", now=lambda: 9)
+    assert m["sha256"] == hashlib.sha256((out / rp.SNAPSHOT).read_bytes()).hexdigest()
+    assert json.loads((out / rp.MANIFEST).read_text()) == m
+    with tarfile.open(out / rp.SNAPSHOT) as tar:
+        names = set(tar.getnames())
+    # FML-ADR-071: the SQL backend plus config.yml, ca/ and uploads/.
+    for want in (
+        "ots.dump",
+        "ots/config.yml",
+        "ots/ca/ca-do-not-share.key",
+        "ots/uploads/pin.zip",
+        "conf/ots-admin.env",
+        "conf/secrets.env",
+        "state/setup/nodes.json",
+    ):
+        assert want in names, want
+    assert not any(n.startswith("ots/logs") for n in names)
+    # It holds the CA's private key: nobody but root and the wizard reads it.
+    assert out.stat().st_mode & 0o007 == 0
+    assert (out / rp.SNAPSHOT).stat().st_mode & 0o007 == 0
+
+
+def test_only_the_token_gets_the_copy(tmp_path: Path) -> None:
+    (tmp_path / rp.SNAPSHOT).write_bytes(b"x")
+    (tmp_path / rp.MANIFEST).write_text("{}")
+    assert rp.serve(rp.SNAPSHOT, TOKEN, TOKEN, tmp_path) == tmp_path / rp.SNAPSHOT
+    assert rp.serve(rp.MANIFEST, TOKEN, TOKEN, tmp_path) == tmp_path / rp.MANIFEST
+    assert rp.serve(rp.SNAPSHOT, "wrong", TOKEN, tmp_path) is None
+    assert rp.serve(rp.SNAPSHOT, "", "", tmp_path) is None  # no token set: nothing
+    assert rp.serve("../secrets.env", TOKEN, TOKEN, tmp_path) is None
+
+
+def _served(tmp_path: Path, tamper: bool = False) -> dict[str, bytes]:
+    ots, conf, state = host_tree(tmp_path / "host")
+    out = tmp_path / "host-replica"
+    rp.export(out, ots, conf, state, dump=lambda: b"PGDMP-example")
+    files = {n: (out / n).read_bytes() for n in (rp.SNAPSHOT, rp.MANIFEST)}
+    if tamper:
+        files[rp.SNAPSHOT] += b"!"
+    return files
+
+
+def test_pull_fetches_a_new_copy_and_skips_an_unchanged_one(tmp_path: Path) -> None:
+    files = _served(tmp_path)
+    asked: list[str] = []
+
+    def fetch(name: str) -> bytes:
+        asked.append(name)
+        return files[name]
+
+    out = tmp_path / "standby"
+    assert rp.pull("https://ots.ftx.lan/setup/replica/", TOKEN, out, fetch).startswith(
+        "pulled"
+    )
+    assert (out / rp.SNAPSHOT).read_bytes() == files[rp.SNAPSHOT]
+    asked.clear()
+    assert rp.pull("u", TOKEN, out, fetch) == "unchanged"
+    assert asked == [rp.MANIFEST]
+
+
+def test_pull_refuses_a_copy_that_does_not_match_its_hash(tmp_path: Path) -> None:
+    files = _served(tmp_path, tamper=True)
+    out = tmp_path / "standby"
+    got = rp.pull("u", TOKEN, out, files.__getitem__)
+    assert got.startswith("refused")
+    assert not (out / rp.SNAPSHOT).exists()
+
+
+def _standby(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
+    files = _served(tmp_path)
+    replica = tmp_path / "standby-replica"
+    rp.pull("u", TOKEN, replica, files.__getitem__)
+    ots, conf, state = tmp_path / "s-ots", tmp_path / "s-conf", tmp_path / "s-state"
+    (ots / "ca").mkdir(parents=True)
+    (ots / "ca" / "ca.pem").write_text("THE STANDBY'S OWN CA")
+    (ots / "config.yml").write_text(yaml.safe_dump({"SQLALCHEMY_DATABASE_URI": "x"}))
+    conf.mkdir()
+    (conf / "ots.env").write_text(f"SQLALCHEMY_DATABASE_URI={STANDBY_URI}\n")
+    # The deployment file a client receives when it joins.
+    (conf / "deployment.yml").write_text(
+        yaml.safe_dump({"domain": "ftx.lan", "lan": {"authority_address": "10.77.0.1"}})
+    )
+    (conf / "node.yml").write_text(
+        yaml.safe_dump(
+            {
+                "name": "mule-b",
+                "role": "access",
+                "index": 2,
+                "address": "10.77.0.2",
+                "authority": "10.77.0.1",
+                "ap_interface": "wlan0",
+                "uplink_interface": "wlan1",
+            }
+        )
+    )
+    state.mkdir()
+    return replica, ots, conf, state
+
+
+def test_restore_brings_the_host_back_on_the_standbys_database(tmp_path: Path) -> None:
+    replica, ots, conf, state = _standby(tmp_path)
+    ran: list[list[str]] = []
+    rp.restore(replica, ots, conf, state, run=lambda cmd, _check: ran.append(cmd))
+    # The host's CA replaces the standby's own, so phones' certificates work.
+    assert (ots / "ca" / "ca.pem").read_text() == "EXAMPLE CA CERT"
+    assert (ots / "ca" / "ca-do-not-share.key").read_text() == "EXAMPLE CA KEY"
+    assert (ots / "uploads" / "pin.zip").read_bytes() == b"example upload"
+    cfg = yaml.safe_load((ots / "config.yml").read_text())
+    # The host's settings, but this node's own database.
+    host = yaml.safe_load((tmp_path / "host" / "ots" / "config.yml").read_text())
+    for key in ("OTS_CA_PASSWORD", "SECURITY_PASSWORD_SALT"):
+        assert cfg[key] == host[key]
+    assert cfg["SQLALCHEMY_DATABASE_URI"] == STANDBY_URI
+    assert "REPLICA_TOKEN" in (conf / "secrets.env").read_text()
+    assert (conf / "ots-admin.env").stat().st_mode & 0o077 == 0
+    assert (state / "setup" / "nodes.json").exists()
+    commands = [" ".join(c) for c in ran]
+    assert any("dropdb --if-exists ots" in c for c in commands)
+    assert any("pg_restore --no-owner --role=ots -d ots" in c for c in commands)
+    assert any(rp.RESTORE_CHECK in c for c in commands)
+
+
+def test_restore_refuses_a_copy_that_changed_on_disk(tmp_path: Path) -> None:
+    replica, ots, conf, state = _standby(tmp_path)
+    with (replica / rp.SNAPSHOT).open("ab") as f:
+        f.write(b"!")
+    with pytest.raises(SystemExit):
+        rp.restore(replica, ots, conf, state, run=lambda *_: None)
+    assert (ots / "ca" / "ca.pem").read_text() == "THE STANDBY'S OWN CA"
+
+
+def test_promote_makes_the_standby_the_host_at_the_hosts_address(
+    tmp_path: Path,
+) -> None:
+    replica, _ots, conf, state = _standby(tmp_path)
+    configured: list[bool] = []
+    new = rp.promote(
+        replica,
+        conf,
+        state,
+        configure=lambda: configured.append(True),
+        restore_fn=lambda: {"epoch": 0},
+    )
+    node = yaml.safe_load((conf / "node.yml").read_text())
+    assert (node["role"], node["index"], node["address"]) == (
+        "authority",
+        1,
+        "10.77.0.1",
+    )
+    assert (node["name"], node["uplink_interface"]) == ("mule-b", "wlan1")
+    assert "authority" not in node
+    assert new == 1 and rp.epoch(state) == 1
+    assert configured == [True]
+
+
+def test_each_takeover_raises_the_epoch(tmp_path: Path) -> None:
+    replica, _ots, conf, state = _standby(tmp_path)
+    rp.promote(replica, conf, state, lambda: None, lambda: {"epoch": 4})
+    assert rp.epoch(state) == 5
+
+
+def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
+    import base64
+    import ssl
+    import subprocess
+
+    key, cert = tmp_path / "ca.key", tmp_path / "ca.pem"
+    subprocess.run(  # noqa: S603 (fixed argv, a test CA)
+        [
+            "/usr/bin/openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=example-ca",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    b64 = base64.b64encode(cert.read_bytes()).decode()
+    (conf / "secrets.env").write_text(f"HOST_CA_PEM_B64={b64}\n")
+    ctx = rp.host_context(conf)
+    assert ctx.verify_mode == ssl.CERT_REQUIRED
+    assert [c["subject"] for c in ctx.get_ca_certs()] == [
+        ((("commonName", "example-ca"),),)
+    ]
+    (conf / "secrets.env").write_text("WIFI_PSK=x\n")
+    with pytest.raises(SystemExit):
+        rp.host_context(conf)

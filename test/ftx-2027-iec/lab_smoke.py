@@ -1,0 +1,428 @@
+#!/usr/bin/env python3
+"""End-to-end smoke test of an FTX 2027 lab node: enrollment, CoT, chat, maps.
+
+Run with the OpenTAKServer virtualenv's Python, which carries ``cryptography``,
+after ``install.sh --lab`` and ``lab-up.sh``:
+
+  sudo /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/lab_smoke.py \
+      --secrets /etc/fml-ftx/ots-admin.env --out results.json
+
+It drives the node the way a participant's phone does, with synthetic clients
+in place of ATAK and iTAK:
+
+1. replaces the default administrator password (os/ftx-2027-iec/ots_bootstrap.py);
+2. creates two users through the administrator API;
+3. enrolls each over 8446 with username and password, the request ATAK and
+   iTAK make (``/Marti/api/tls/signClient/v2``), and refuses a wrong password;
+4. connects both to the 8089 mutual-TLS CoT stream, announces each, and checks
+   that a GeoChat to All Chat Rooms from one reaches the other with its sender;
+5. refuses a CoT connection that presents no client certificate, and keeps
+   the unauthenticated plain-TCP CoT port 8088 closed;
+5a. connects with the installed LoRa gateway certificate, as the gateway does;
+6. fetches tiles through nginx and Martin and compares them byte for byte with
+   the MBTiles store, which proves the TMS row order end to end;
+7. downloads the offline map file and the map source.
+
+Every result is SIMULATED: synthetic clients on one machine, no radio, no phone.
+It says nothing about RF, a real EUD, or Raspberry Pi performance.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import secrets
+import socket
+import sqlite3
+import ssl
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "os" / "ftx-2027-iec"))
+import ots_bootstrap  # noqa: E402 (path set just above)
+
+# A lab machine may carry an outbound proxy in its environment; the node is
+# local, and a proxied request would test the proxy instead.
+os.environ["no_proxy"] = os.environ["NO_PROXY"] = "*"
+
+CA = Path("/var/lib/ots/ca/ca.pem")
+MAPS = Path("/var/lib/fml-ftx/maps")
+
+
+class Results:
+    """Collect one line per check, and whether it passed."""
+
+    def __init__(self) -> None:
+        """Start empty."""
+        self.rows: list[dict[str, object]] = []
+
+    def add(self, name: str, ok: bool, detail: str = "") -> None:
+        """Record and print one check."""
+        self.rows.append({"check": name, "ok": ok, "detail": detail})
+        print(f"{'PASS' if ok else 'FAIL'}  {name}  {detail}")
+
+    @property
+    def ok(self) -> bool:
+        """Return whether every check passed."""
+        return all(r["ok"] for r in self.rows)
+
+
+def server_context() -> ssl.SSLContext:
+    """Trust only the node's own CA.
+
+    Its server certificate names 'opentakserver', not the service name, so
+    the name is not checked; the chain still is.
+    """
+    ctx = ssl.create_default_context(cafile=str(CA))
+    ctx.check_hostname = False
+    return ctx
+
+
+def enroll(host: str, user: str, password: str, tmp: Path) -> tuple[Path, Path, int]:
+    """Enroll one client the way ATAK/iTAK do; return (cert, key, HTTP status)."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, user)]))
+        .sign(key, hashes.SHA256())
+    )
+    # ATAK and iTAK send the CSR's base64 body without the PEM armour, and
+    # OpenTAKServer 1.8.4 adds the BEGIN and END lines itself
+    # (certificate_enrollment_api.py sign_csr_v2), so armour sent here would
+    # be doubled and refused.
+    pem = csr.public_bytes(serialization.Encoding.PEM).decode()
+    body = "\n".join(ln for ln in pem.splitlines() if "-----" not in ln).encode()
+    auth = base64.b64encode(f"{user}:{password}".encode()).decode()
+    req = urllib.request.Request(
+        f"https://{host}:8446/Marti/api/tls/signClient/v2?clientUid={uuid.uuid4()}",
+        data=body,
+        headers={
+            "Authorization": f"Basic {auth}",
+            "Accept": "application/json",
+            # Without a content type urllib sends a form encoding, and Flask
+            # then hands the endpoint an empty request.data.
+            "Content-Type": "text/plain",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, context=server_context(), timeout=30) as r:  # noqa: S310
+            doc = json.loads(r.read())
+            status = r.status
+    except urllib.error.HTTPError as e:
+        return Path(), Path(), e.code
+    cert_pem = (
+        "-----BEGIN CERTIFICATE-----\n"
+        + doc["signedCert"].strip()
+        + "\n-----END CERTIFICATE-----\n"
+    )
+    cert, keyf = tmp / f"{user}.pem", tmp / f"{user}.key"
+    cert.write_text(cert_pem)
+    keyf.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption(),
+        )
+    )
+    keyf.chmod(0o600)
+    return cert, keyf, status
+
+
+def cot_connect(host: str, cert: Path | None, key: Path | None) -> ssl.SSLSocket:
+    """Open the 8089 mutual-TLS CoT stream."""
+    ctx = server_context()
+    if cert and key:
+        ctx.load_cert_chain(str(cert), str(key))
+    raw = socket.create_connection((host, 8089), timeout=10)
+    s = ctx.wrap_socket(raw)
+    s.settimeout(2)
+    return s
+
+
+def now(offset: float = 0) -> str:
+    """CoT timestamp."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + offset))
+
+
+def sa(uid: str, callsign: str, lat: float, lon: float) -> bytes:
+    """Build an ATAK-style SA, with takv and a contact endpoint.
+
+    iTAK needs both before it will reply to a contact
+    (docs/evidence/TBR-NET-02/2026-10-18-itak-reply-rule-and-two-way-dm-across-lora.md).
+    """
+    return (
+        f'<event version="2.0" uid="{uid}" type="a-f-G-U-C" how="m-g" '
+        f'time="{now()}" start="{now()}" stale="{now(300)}">'
+        f'<point lat="{lat}" lon="{lon}" hae="1800" ce="10" le="10"/>'
+        f'<detail><contact callsign="{callsign}" endpoint="*:-1:stcp"/>'
+        f'<takv device="lab" platform="FTX-SMOKE" os="linux" version="0"/>'
+        f'<__group name="Cyan" role="Team Member"/></detail></event>'
+    ).encode()
+
+
+def geochat(uid: str, callsign: str, text: str, msg_id: str) -> bytes:
+    """Build a GeoChat to All Chat Rooms in ATAK's wire shape."""
+    return (
+        f'<event version="2.0" uid="GeoChat.{uid}.All Chat Rooms.{msg_id}" '
+        f'type="b-t-f" how="h-g-i-g-o" time="{now()}" start="{now()}" '
+        f'stale="{now(86400)}"><point lat="0" lon="0" hae="0" ce="9999999" '
+        f'le="9999999"/><detail><__chat parent="RootContactGroup" '
+        f'groupOwner="false" messageId="{msg_id}" chatroom="All Chat Rooms" '
+        f'id="All Chat Rooms" senderCallsign="{callsign}"><chatgrp uid0="{uid}" '
+        f'uid1="All Chat Rooms" id="All Chat Rooms"/></__chat>'
+        f'<link uid="{uid}" type="a-f-G-U-C" relation="p-p"/>'
+        f'<remarks source="BAO.F.ATAK.{uid}" to="All Chat Rooms" '
+        f'time="{now()}">{text}</remarks></detail></event>'
+    ).encode()
+
+
+def read_events(s: ssl.SSLSocket, seconds: float) -> list[ET.Element]:
+    """Read whatever CoT arrives within seconds."""
+    buf, end = b"", time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+        except (TimeoutError, ssl.SSLWantReadError):
+            continue
+    out = []
+    for part in buf.split(b"</event>"):
+        start = part.find(b"<event")
+        if start >= 0:
+            try:
+                out.append(ET.fromstring(part[start:] + b"</event>"))  # noqa: S314
+            except ET.ParseError:
+                continue
+    return out
+
+
+def tile_check(host: str, map_id: str, results: Results) -> None:
+    """Compare tiles served through nginx/Martin with the store's own bytes."""
+    db = sqlite3.connect(f"file:{MAPS / (map_id + '.mbtiles')}?mode=ro", uri=True)
+    rows = db.execute(
+        "SELECT zoom_level, tile_column, tile_row, tile_data FROM tiles "
+        "ORDER BY zoom_level DESC LIMIT 5"
+    ).fetchall()
+    db.close()
+    matched = 0
+    for z, x, row, data in rows:
+        y = (2**z - 1) - row  # TMS -> XYZ
+        url = f"http://{host}/tiles/{map_id}/{z}/{x}/{y}"
+        with urllib.request.urlopen(url, timeout=10) as r:
+            matched += r.read() == bytes(data)
+    results.add(
+        f"tiles for {map_id} served byte-identical in XYZ order",
+        matched == len(rows) and matched > 0,
+        f"{matched}/{len(rows)}",
+    )
+
+
+def main(argv: list[str]) -> int:
+    """Run every check; exit 0 only if all pass."""
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--secrets", required=True, type=Path)
+    p.add_argument("--host", default="ots.ftx.lan")
+    p.add_argument("--maps-host", default="maps.ftx.lan")
+    p.add_argument("--out", type=Path)
+    a = p.parse_args(argv)
+    res = Results()
+    tmp = Path(tempfile.mkdtemp(prefix="ftx-smoke-"))
+
+    gw_user = json.loads(Path("/etc/fml-ftx/node.json").read_text())["node"]
+    gw_user = "gw_" + gw_user.replace("-", "_")
+    rc = ots_bootstrap.main(
+        ["--secrets", str(a.secrets), "--wait", "120", "--create-user", gw_user]
+    )
+    res.add("default admin password replaced and new one verified", rc == 0)
+    api = ots_bootstrap.Api("http://127.0.0.1:8081")
+    admin_pw = ots_bootstrap.read_secret(a.secrets, "OTS_ADMIN_PASSWORD")
+    res.add(
+        "published default password refused afterwards",
+        not ots_bootstrap.Api("http://127.0.0.1:8081").login(
+            "administrator", "password"
+        ),
+    )
+    res.add("admin login", api.login("administrator", admin_pw))
+
+    # Fresh names each run, so a rerun never meets last run's passwords.
+    run = secrets.token_hex(3)
+    users = {}
+    for role in ("alpha", "bravo"):
+        name, pw = f"{role}{run}", secrets.token_urlsafe(12)
+        status, _body = api.post(
+            "/api/user/add",
+            {
+                "username": name,
+                "password": pw,
+                "confirm_password": pw,
+                "roles": ["user"],
+            },
+        )
+        res.add(f"create user {role}", status == 200, f"HTTP {status}")
+        if status == 200:
+            users[role] = (name, pw)
+
+    _, _, bad = enroll(a.host, f"alpha{run}", "wrong-password", tmp)
+    res.add("enrollment with a wrong password refused", bad == 401, f"HTTP {bad}")
+    creds = {}
+    for role, (name, pw) in users.items():
+        cert, key, status = enroll(a.host, name, pw, tmp)
+        res.add(f"enroll {role} over 8446", status == 200, f"HTTP {status}")
+        if status == 200:
+            creds[role] = (cert, key)
+
+    # The open join page (ftx_setup.py): a newcomer makes their own account,
+    # then enrolls with it exactly as an administrator-made account does.
+    joiner, join_pw = f"join{run}", secrets.token_urlsafe(12)
+    form = urllib.parse.urlencode(
+        {"username": joiner, "password": join_pw, "password2": join_pw}
+    ).encode()
+    try:
+        direct = urllib.request.build_opener(  # no proxy: the lab node is local
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=server_context()),
+        )
+        with direct.open(
+            urllib.request.Request(f"https://{a.host}/join/", data=form),
+            timeout=20,
+        ) as r:
+            joined = r.status == 200 and b"You have an account" in r.read()
+    except (urllib.error.URLError, OSError) as e:
+        joined = False
+        res.add("open join page makes an account", False, str(e))
+    if joined:
+        res.add("open join page makes an account", True)
+        _, _, status = enroll(a.host, joiner, join_pw, tmp)
+        res.add("a joined account enrolls over 8446", status == 200, f"HTTP {status}")
+
+    try:
+        cot_connect(a.host, None, None).recv(1)
+        res.add("CoT stream refuses a client with no certificate", False)
+    except (ssl.SSLError, OSError) as e:
+        res.add(
+            "CoT stream refuses a client with no certificate", True, type(e).__name__
+        )
+
+    try:
+        socket.create_connection((a.host, 8088), timeout=3).close()
+        res.add("plain-TCP CoT port 8088 is closed", False, "connection accepted")
+    except OSError:
+        res.add("plain-TCP CoT port 8088 is closed", True)
+
+    gw_dir = Path("/etc/fml-ftx/gw")
+    if (gw_dir / "gw.pem").exists() and len(creds) == 2:
+        listener = cot_connect(a.host, *creds["bravo"])
+        listener.sendall(sa(f"lst-{run}", f"LISTEN-{run}", 38.8, -104.9))
+        g = cot_connect(a.host, gw_dir / "gw.pem", gw_dir / "gw.key")
+        guid = f"fml-ftx-gw-{run}"
+        g.sendall(sa(guid, f"GW-{run}", 0.0, 0.0))
+        seen = read_events(listener, 8)
+        res.add(
+            "the installed gateway certificate is accepted (its user exists)",
+            any(e.get("uid") == guid for e in seen),
+        )
+        g.close()
+        listener.close()
+
+    if len(creds) == 2:
+        ua, ub = f"ANDROID-{uuid.uuid4().hex[:12]}", f"{uuid.uuid4()}"
+        sa_ = cot_connect(a.host, *creds["alpha"])
+        sb = cot_connect(a.host, *creds["bravo"])
+        # Callsigns unique per run: OpenTAKServer 1.8.4 holds euds.callsign
+        # UNIQUE, so a second device reusing a callsign is silently dropped
+        # (checked separately below).
+        ca, cb = f"ALPHA-{run}", f"BRAVO-{run}"
+        sa_.sendall(sa(ua, ca, 38.85, -104.95))
+        sb.sendall(sa(ub, cb, 38.86, -104.94))
+        time.sleep(3)
+        text, mid = f"smoke {secrets.token_hex(4)}", str(uuid.uuid4())
+        sa_.sendall(geochat(ua, ca, text, mid))
+        seen = read_events(sb, 10)
+        got_sa = any(e.get("uid") == ua for e in seen)
+        got_chat = [
+            e
+            for e in seen
+            if e.get("type") == "b-t-f" and text in ET.tostring(e).decode()
+        ]
+        res.add("bravo receives alpha's position over 8089", got_sa)
+        res.add("bravo receives alpha's All Chat Rooms message", bool(got_chat))
+        if got_chat:
+            chat = got_chat[0].find("detail/__chat")
+            sender = chat.get("senderCallsign") if chat is not None else None
+            res.add("the message keeps its sender", sender == ca, str(sender))
+        sa_.close()
+
+        # Defect characterization, not a requirement: a new device (new uid)
+        # announcing a callsign another EUD already holds. Passes when the
+        # defect reproduces, so a fixed upstream shows up as a failure here.
+        dup = cot_connect(a.host, *creds["alpha"])
+        uc = f"ANDROID-{uuid.uuid4().hex[:12]}"
+        dup.sendall(sa(uc, cb, 38.87, -104.93))
+        time.sleep(3)
+        seen = read_events(sb, 6)
+        res.add(
+            "known OTS 1.8.4 defect: reused callsign on a new device is dropped",
+            not any(e.get("uid") == uc for e in seen),
+        )
+        dup.close()
+        sb.close()
+
+    for m in sorted(MAPS.glob("*.mbtiles")):
+        tile_check(a.maps_host, m.stem, res)
+        with urllib.request.urlopen(
+            f"http://{a.maps_host}/maps/{m.name}", timeout=10
+        ) as r:
+            res.add(
+                f"offline file {m.name} downloads whole",
+                r.read() == m.read_bytes(),
+            )
+        with urllib.request.urlopen(
+            f"http://{a.maps_host}/sources/{m.stem}.xml", timeout=10
+        ) as r:
+            src = ET.fromstring(r.read())  # noqa: S314
+            res.add(
+                f"map source {m.stem}.xml names the local tile URL",
+                f"maps.{a.host.split('.', 1)[1]}/tiles/{m.stem}/"
+                in (src.findtext("url") or ""),
+            )
+            # A phone browser shows text/xml inline unless told to save it,
+            # and ATAK can only import a file the phone saved.
+            res.add(
+                f"map source {m.stem}.xml is offered as a download",
+                (r.headers.get("Content-Disposition") or "").startswith("attachment"),
+            )
+
+    with urllib.request.urlopen(f"http://{a.maps_host}/", timeout=10) as r:
+        res.add("participant portal serves", r.status == 200)
+
+    if a.out:
+        a.out.write_text(
+            json.dumps(
+                {"when": now(), "tier": "SIMULATED", "results": res.rows}, indent=2
+            )
+            + "\n"
+        )
+    print("ALL PASS" if res.ok else "SOME CHECKS FAILED")
+    return 0 if res.ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

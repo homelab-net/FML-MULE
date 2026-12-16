@@ -1,0 +1,7 @@
+# FTX 2027 experimental node ${node_name}: write the status page once.
+[Unit]
+Description=Write the FTX node status page
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/fml-ftx/ftx_status.py --node /etc/fml-ftx/node.json --out /var/lib/fml-ftx/www

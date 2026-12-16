@@ -1,0 +1,27 @@
+# FTX 2027 experimental authority node: OpenTAKServer web API process.
+# Rendered by os/ftx-2027-iec/ftx_render.py. Unit shape from
+# OpenTAKServer-Installer debian_installer.sh at commit 0381aac, run as a
+# dedicated system user instead of the installing login user.
+#
+# Restart=on-failure is native OS supervision, the experimental stand-in for the
+# production service controller (tasking section 3). Production units carry no
+# Restart= while TBR-HA-01 is open; this is a recorded deviation.
+[Unit]
+Description=OpenTAKServer API (FTX experimental)
+Wants=network-online.target rabbitmq-server.service postgresql.service
+After=network-online.target rabbitmq-server.service postgresql.service
+# The plain-TCP eud_handler (8088) is not installed: it accepted CoT from any
+# client on the Wi-Fi with no certificate (FTX verification, 2026-12-13).
+Requires=eud_handler_ssl.service cot_parser.service
+
+[Service]
+User=ots
+Group=ots
+EnvironmentFile=/etc/fml-ftx/ots.env
+WorkingDirectory=/var/lib/ots
+ExecStart=/opt/fml-ftx/ots-venv/bin/opentakserver
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,675 @@
+# FTX 2027 deployment guide
+
+**Status:** experimental. Exercise-day cards, the recording notice and the
+failure drills are in [EXERCISE-CARDS.md](EXERCISE-CARDS.md). Every step below
+was either run in the x86 lab (marked *lab-tested*) or comes from upstream
+documentation and has not yet been done on the real hardware (marked *untested*). Nothing here is
+`HARDWARE-VERIFIED`. The prototype supplements, and does not replace,
+established emergency or life-safety communications.
+
+Keep the deployment's real name, location, Wi-Fi passphrase, participant names,
+callsigns and radio keys out of this repository. Copy the example files to a
+folder outside the checkout and edit the copies there.
+
+## Quick start
+
+On each node, a fresh Raspberry Pi OS Lite (64-bit, trixie) or Debian 13
+image with internet, run this one line:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/homelab-net/FML-MULE/ftx-2027-iec/os/ftx-2027-iec/bootstrap.sh | sudo sh
+```
+
+It installs git, downloads this branch to `/opt/fml-ftx/src`, installs
+everything either role needs, and restarts the node in setup mode. Everything
+after that happens on the setup page (section 4). Running the same line again
+on a node updates it: on a node already set up, its settings are kept. The
+install from files and the laptop steps in sections 2 and 3 are the older path,
+kept as an alternative.
+
+HaLow between the nodes is the Heltec HT-HC01P HAT on each Pi, the hardware
+already owned (Program Owner, 2026-12-14: no HaLowLink 2). The one line does
+not set the HAT up yet: its kernel is installed once by hand and the link is
+started by hand, both per section 5, until backlog B-13 puts it on the setup
+page.
+
+*Lab-tested:* the line ran twice in a clean Ubuntu 24.04 container (`--lab`,
+no restart), and the second run kept the setup Wi-Fi. Not tested on a Pi or
+on Debian 13 (owner test O-1).
+
+## 1. What you need
+
+| Item | Each node | Notes |
+| --- | --- | --- |
+| Raspberry Pi 4 or 5, 4 GB minimum | 1 | The authority needs 8 GB to be comfortable: the lab used about 1.3 GB of memory with everything running. |
+| microSD or SSD, 64 GB | 1 | The setup page pulls a 50 mile square: satellite to zoom 18 (about 600,000 tiles) and topographic to zoom 16. The page estimates the size from sample tiles before it starts; no real pull has been measured yet (owner test B-17). |
+| Official 5 V 3 A supply (Pi 4) | 1 | Commercial power for this exercise. The HaLow HAT draws from the Pi, so use the official supply, not a phone charger. |
+| Heltec HT-HC01P HAT with its HC01P V2 HaLow card and antenna | 1 | Already owned. A Pi 4: the HAT kernel is built for the Pi 4 only (section 5). Owner test O-15 is the go or no-go. |
+| Meshtastic radio with USB | 1 | For the gateway. Same firmware as every other radio. The access node's radio is only for the LoRa fallback between the nodes (section 7); without it, set no `lora_device` in its node file. |
+| A Linux PC with internet | 1 for the team | For flashing the cards and building the HAT kernel bundle once (about an hour, section 5). Maps are pulled by the setup page, not the PC. |
+
+An Intel N150-class mini PC running Debian 13 can stand in for either node for
+pre-exercise testing, without pulling the rack Pis; the installer supports
+Debian 13 on x86_64 for that reason.
+
+## 2. Prepare the deployment files (on the laptop)
+
+Only for the alternative install from files. The standard install (Quick
+start) writes these files from the setup page.
+
+1. Copy `os/ftx-2027-iec/examples/deployment.yml` and the two files in
+   `examples/nodes/` to a private folder.
+2. In `deployment.yml` set the `domain` (not `.local`), the `lan.prefix` (a /22
+   or larger that no participant's home network uses), the `wifi.ssid`, the
+   Meshtastic `channel_name` you will give the radios, and the maps. Keep
+   `region: us-915` in the United States.
+3. In each node file set `name`, `role` (one `authority`, the rest `access`),
+   `index` (1 for the authority, then 2, 3 and so on), `address` (the authority
+   uses `lan.authority_address`), the Wi-Fi interface (`wlan0`), the uplink
+   interface (`wlan1`, the HAT's HaLow interface; `eth0` only for an Ethernet
+   bench link) and, where the node has a radio, `lora_device`.
+4. Check the files before going further (*lab-tested*):
+
+   ```sh
+   python3 os/ftx-2027-iec/ftx_render.py check --deployment PRIVATE/deployment.yml \
+     --node PRIVATE/mule-a.yml --maps-dir PRIVATE/maps
+   ```
+
+## 3. Build the offline maps (on the laptop, with internet)
+
+Only for the alternative install from files. On the standard path the host's
+setup page pulls the maps for the area you pick (section 4).
+
+`tools/ftx-mbtiles.py` downloads from USGS The National Map, which is public
+domain. It refuses Esri and OpenStreetMap tile servers by not offering them, and
+refuses any other source unless you state the permission you hold.
+
+```sh
+# Size first. Bounding box is west,south,east,north in decimal degrees.
+# A negative longitude must be written with "=", as shown.
+python3 tools/ftx-mbtiles.py estimate --bbox=-105.30,39.90,-105.10,40.05 --zooms 10-16
+
+python3 tools/ftx-mbtiles.py build maps/usgs-imagery.mbtiles --source usgs-imagery \
+  --bbox=-105.30,39.90,-105.10,40.05 --zooms 10-16 --name "Exercise imagery"
+python3 tools/ftx-mbtiles.py build maps/usgs-topo.mbtiles --source usgs-topo \
+  --bbox=-105.30,39.90,-105.10,40.05 --zooms 10-16 --name "Exercise topo"
+python3 tools/ftx-mbtiles.py validate maps/usgs-imagery.mbtiles
+```
+
+The box above is an arbitrary public example, not an exercise area. A build can
+be stopped and resumed; it waits between requests to be polite to USGS. The file
+name before `.mbtiles` must equal the map's `id` in `deployment.yml`, and the
+installer refuses a file whose format or zoom range disagrees with the
+deployment file.
+
+## 4. Install each node (with internet, before the exercise)
+
+Start from a fresh Raspberry Pi OS Lite (64-bit, trixie) or Debian 13 image with
+SSH enabled.
+
+### The standard install and the one setup page (*partly lab-tested; in progress*)
+
+Every node gets the same install, with no file to write: the one line in the
+Quick start, which runs `os/ftx-2027-iec/install.sh --standard` from its copy
+of the branch. It installs the software for either role and puts the node in
+setup mode. The
+last lines it prints are the node's setup Wi-Fi, `FTX-SETUP-` and four letters,
+with its passphrase (also kept in `/etc/fml-ftx/setup-wifi.txt`, mode 0600).
+Join that Wi-Fi from a phone or laptop and open `https://ots.ftx.lan/setup/`.
+In setup mode the page answers only on that setup Wi-Fi, never on the HaLow
+side. It offers two buttons:
+
+1. **Make this the TAK host**, on the first node: type the exercise name, the
+   Wi-Fi name participants will see, and the administrator password twice.
+   The Wi-Fi passphrase is made for you and shown on the next page; a
+   Meshtastic channel key is made too, and radios are set to it (section 7).
+   The node configures itself with no internet
+   and restarts. The administrator password is also the TAK administrator's
+   (step 8).
+   Plug the node's Meshtastic radio into a USB port first: it is found and
+   set to the exercise's channel during this step (*simulated only*).
+2. **Join a TAK host**, on every other node, once it can reach the host
+   (section 5): the page shows a six-digit code. On the host's setup page
+   (`https://ots.<domain>/setup/`, signed in), the waiting nodes are listed by
+   address with no code; type the code from the new node's screen and press
+   **Approve**. The new node then fetches the deployment and its secrets from
+   the host, configures itself and restarts on the same Wi-Fi. The host takes
+   join requests only from the HaLow side, one waiting request per address.
+
+What is tested: the host's configure step ran offline on the lab node and the
+administrator password changed to the chosen one; the host and client pages
+and a two-node join run end to end in unit tests. Not tested: the setup Wi-Fi,
+`--standard` from a fresh image, the restart, and a client reaching the host
+over real HaLow (backlog B-16).
+
+**Known gap:** a client in setup mode asks the host over its Ethernet port
+(`eth0`) only, speaking batman-adv on it because the host's port is a mesh
+link. Join each client over a short Ethernet cable between the two Pis. The
+cable may stay in afterwards: batman-adv treats it as a second path, not a
+loop. Joining over HaLow with no cable is the rest of backlog B-13.
+
+A client in setup mode reaches the host at 10.77.0.1 over that port
+without checking the host's certificate, because it has none to check against
+yet. The code typed on the host is what stops a stranger's node joining: a
+request someone else made carries a code only their screen shows. Anyone who
+could put a fake host on that cable during setup could hand a client a wrong
+configuration, so set nodes up on a cable you control.
+
+### Alternative: install from files
+
+The earlier path, kept for a laptop-prepared deployment. On each node, as root:
+
+```sh
+# Authority first. It generates the Wi-Fi passphrase in /etc/fml-ftx/secrets.env.
+sudo os/ftx-2027-iec/install.sh --deployment PRIVATE/deployment.yml \
+  --node PRIVATE/mule-a.yml --maps PRIVATE/maps
+
+# Copy /etc/fml-ftx/secrets.env from the authority to the access node over SSH,
+# keep it mode 0600, then:
+sudo os/ftx-2027-iec/install.sh --deployment PRIVATE/deployment.yml \
+  --node PRIVATE/mule-b.yml --secrets PRIVATE/secrets.env --maps PRIVATE/maps
+```
+
+The installer downloads pinned versions (OpenTAKServer 1.8.4, its UI 1.8.2,
+Martin 2.1.0), checks their SHA-256 sums, writes the configuration, and enables
+every service at boot. Running it again is safe. After the reboot the node needs
+no internet. Installing with `--lab` on a laptop or cloud machine sets up the
+services without touching the network (*lab-tested*, seven runs).
+
+What runs at boot (*untested under systemd boot*): `systemd-networkd` (bridge
+`br0`), `ftx-hostapd`, `dnsmasq`, `nginx`, `chrony`, `ftx-martin`,
+`ftx-status.timer`; on the authority also `opentakserver`, `cot_parser`,
+`eud_handler_ssl` and the one-shot `ftx-ots-bootstrap`; on either node
+`ftx-lora-gw` when its node file names a `lora_device`.
+
+**The OpenTAKServer administrator password.** The first start creates
+`administrator` / `password`; `ftx-ots-bootstrap` replaces it within seconds of
+the first boot with the one in `/etc/fml-ftx/ots-admin.env` (authority only):
+random on the file path, the one typed on the setup page on the standard path.
+OpenTAKServer's password-change email is turned off, because with no mail
+server every change otherwise failed after saving the new password (found in
+the lab on 2026-12-14, fixed). Do not join phones to the network until
+`systemctl status ftx-ots-bootstrap` shows it finished.
+
+## 5. Connect the HaLow link (*untested on HaLow; the mesh is simulated*)
+
+Each node carries a Heltec HT-HC01P HAT with an HC01P V2 card (Morse Micro
+MM6108). The nodes link by 802.11s, a mesh that finds its peers by itself once
+they share a mesh name, channel and key, and batman-adv on top of it chooses
+the path between nodes (`bat0`), which `br0` bridges with the access point.
+This is the production design's way (HaLow as a mac80211 mesh interface,
+`FML-ADR-062`; 802.11s plus batman-adv, `FML-ADR-024`; what may share the
+bridge, `FML-ADR-056`; the Program Owner chose batman-adv for the exercise on
+2026-12-15), and it needs no box, supply or cable between the Pi and the
+radio.
+
+The HaLow kernel and driver have not run on a Pi or a card. Every step is in
+`os/ftx-2027-iec/halow-hat/README.md`; in short:
+
+1. **Build the kernel bundle once** on a Linux PC with internet (about an
+   hour): Morse's patched Raspberry Pi 4 kernel and its HaLow driver. The
+   stock kernel cannot load the driver, which is why this is a separate step.
+   The bundle's kernel carries the batman-adv module too
+   (`CONFIG_BATMAN_ADV=m` in its `bcm2711_defconfig`).
+2. **Install it on each Pi** with Heltec's board file `bcf_HC01P-V2.bin` (from
+   Heltec's HT-HC01P V2 page), then reboot. The stock kernel stays installed
+   beside it, and `--remove` goes back to it.
+3. **Bench test it by hand** (owner test O-15), which also settles the channel
+   and operating class: away from the Meshtastic radios' frequency, both being
+   in 902-928 MHz. Mount the HaLow and LoRa antennas as far apart as the case
+   allows. Check the card's label for an FCC ID before the first
+   transmission: Heltec's grant names model HT-HC01, and coverage of the HC01P
+   V2 card is not confirmed.
+4. **Mark HaLow permitted** in the region profile (`halow.permitted: true` in
+   `regions/us-915/profile.yml`) once the FCC check is done. Until then no node
+   starts HaLow by itself: the renderer refuses a HaLow link the profile does
+   not permit.
+5. **At boot from then on** (*simulated only*, on `mac80211_hwsim` with a
+   Wi-Fi mesh standing in for HaLow): on the host's setup page, type the
+   channel and operating class from O-15 in the two HaLow boxes. Any node with
+   a HAT then starts its mesh at boot, with a key made on the host and handed
+   to each node it approves, and joins it to `bat0`. A HAT is recognised by its
+   driver module, `morse`; nothing to configure on the node. A node whose HAT
+   is not found, or whose deployment has no HaLow channel, sets up without
+   HaLow and says so on the page.
+6. Test: from the access node, `ping 10.77.0.1` (your authority address) and
+   open `http://status.<domain>/` from a phone on each node's Wi-Fi.
+   `batctl meshif bat0 neighbors` lists the other node on `wlan1`.
+
+The Ethernet cable used to join a node may stay in once HaLow is up: it is a
+second batman-adv path between the two nodes, not a loop, and carries the
+traffic if HaLow drops (`FML-ADR-056`; `mesh-hwsim-2026-12-15.json`).
+
+Owner test O-15 is the go or no-go for all of this. If it fails, the nodes
+still talk over the LoRa fallback (positions and chat only, section 7); the
+5 GHz link on the ALFA adapters (backlog B-24) is the other option, at shorter
+range.
+
+### Three or more nodes (*untested*)
+
+batman-adv relays through any node that hears both others, over HaLow, a
+cable or both, so a third node with a HAT can sit between the first two
+(backlog B-10). A
+relay with no Pi is not possible on the HAT path. Try it at home before
+relying on it.
+
+### HaLowLink 2 (not planned for this exercise)
+
+Kept for reference; the Program Owner chose on 2026-12-14 to use the HATs
+already owned. GL.iNet's HaLowLink 2 user guide (section 12.2, read
+2026-12-14) says an Access Point unit's LAN port gives a computer "a
+192.168.12.x IP", so a host's unit would be cabled by its **WAN** port, after
+a laptop puts it from router mode into plain Access Point mode (section 6.1;
+backlog B-21). Extenders pair to it by pressing the Mode button on each unit
+(section 3.1).
+
+## 6. Set the clock (each exercise day)
+
+A Pi has no clock of its own. The authority is the deployment's time source;
+access nodes follow it. Before phones join, set the authority from a watch or
+phone and check:
+
+```sh
+sudo chronyc manual on
+sudo chronyc settime "2027-01-23 07:00:00"   # local time, now
+chronyc tracking
+```
+
+The status page shows a clock warning while the time is before December 2026.
+An optional DS3231 RTC module keeps time across power cuts.
+
+## 7. Meshtastic radios
+
+These settings follow from upstream facts in `INITIAL-CAPABILITY.md` section 4.
+On the standard path the nodes set them (*simulated only*, against a
+simulated 2.7.26 radio exposed as a USB serial port; no real radio yet):
+
+- **Each node's own radio:** plugged in by USB before the setup button is
+  pressed, it is found, set up and used as that node's gateway radio.
+- **Participants' radios:** plug one into the host by USB; it appears under
+  **3. Meshtastic radios** on the setup page. Press **Set up this radio**,
+  wait about a minute for the result line, unplug it, plug in the next. It
+  overwrites the radio's own primary channel.
+- **Phones with their own radio:** the same section shows the channel as a QR
+  code. Scan it inside the Meshtastic app and accept the channel. A phone's
+  camera app would open the link on the Meshtastic website instead; the key
+  sits after the `#`, which browsers do not send to the website. The code
+  holds the channel key, so show it only to people who may join.
+
+What the nodes set, and what to set by hand on the file path:
+
+- **Firmware 2.7.26 on every radio**, phone radios, trackers and the gateway
+  radio alike. Do not mix in 2.8.x.
+- **Primary channel:** a private name (the `channel_name` in
+  `deployment.yml`) and a new random 32-byte key, shared by QR from the app.
+  The gateway refuses to start on a default channel.
+- **Channel position precision 32** (full). The default 13 puts markers about
+  3 km off.
+- **Device role CLIENT** on phone radios. Do **not** use TAK or TAK_TRACKER on
+  2.7.26: they send empty TAK packets. Confirm this on one real radio first
+  (owner test O-3).
+- **Standalone GPS units:** CLIENT or TRACKER role, GPS on, position broadcast
+  every few minutes. They appear on TAK as `MESHTASTIC-<id>` markers labelled
+  as radio fixes, stale after 15 minutes.
+- **Gateway radios** (USB on each node): CLIENT role, same channel, no GPS
+  needed.
+
+### Relay radios to extend LoRa range
+
+Any plain Meshtastic radio on the same settings relays the deployment's
+traffic; it needs no MULE and no phone. From the 2.7.26 firmware source:
+
+- **What it relays:** every packet on the channel, including the TAK positions
+  and GeoChat that the gateway and the phones' Meshtastic apps send (TAKPacket),
+  Meshtastic text messages and radio positions. Nothing IP crosses LoRa: no maps,
+  files, markers, enrollment or full TAK data.
+- **Settings:** firmware 2.7.26, US region, the same modem preset, the same
+  private channel and key, GPS optional. Role **CLIENT**, or **ROUTER** for a
+  well-placed relay because a router always repeats.
+- **A ROUTER drops TAK traffic unless you change one setting.** When a radio
+  is switched to ROUTER, 2.7.26 sets its rebroadcast mode to "core port numbers
+  only", which drops TAK packets (`NodeDB::installRoleDefaults`,
+  `Router.cpp`). After choosing ROUTER, set Device, Rebroadcast mode back to
+  **All**. Owner test O-13 confirms it.
+- **Avoid** CLIENT_MUTE (never relays) and REPEATER (deprecated; the firmware
+  turns it into CLIENT).
+- **Hops:** the default hop limit of 3 allows two relays between any two
+  radios; the maximum is 7. Every hop transmits the packet again.
+- **Airtime:** a TAK position takes about 1 s on air at the default LongFast
+  preset, and the firmware holds back some sends above 40 % channel use. The
+  gateway therefore relays each TAK identity's position at most every 120 s.
+  MediumFast is about three times faster on air with less range.
+
+### LoRa fallback between the nodes (*simulated only*)
+
+With a radio on each node, the two nodes keep exchanging positions and All
+Chat over LoRa when HaLow between them drops (`INITIAL-CAPABILITY.md`
+section 5). Nothing extra to set up beyond the radio and `lora_device` in the
+access node's file; the installer configures both gateways.
+
+- **HaLow up:** node B's gateway stands by and relays nothing. Phones on both
+  nodes use OpenTAKServer as usual.
+- **HaLow down:** after about 30 s node B's gateway starts relaying between
+  LoRa and ATAK's mesh multicast on node B's Wi-Fi. ATAK phones on node B see
+  node A's people and All Chat, at most one position per person every 120 s.
+  Direct chats cross both ways: node B's gateway gives node A's people its
+  own address on port 4242 as their direct address, so a node B phone's
+  direct chat goes to the gateway and over LoRa, and a direct chat for one
+  node B phone goes to that phone only. Markers, files and maps do not cross
+  this way.
+- **HaLow back:** about 60 s later node B's gateway stands by again and phones
+  reconnect to the server on their own. A message may show twice around a
+  switch.
+- **Check it:** `journalctl -u ftx-lora-gw` on node B shows `"failover"` lines
+  when it switches, and a `"stats"` line every minute.
+- **Not known yet:** whether ATAK keeps mesh SA on while connected to a server,
+  whether iTAK does mesh SA at all, whether a phone with its screen off
+  still receives it, and whether ATAK sends a direct chat to the address the
+  gateway gives (it does in ATAK's own source; not seen on a phone). Owner
+  tests O-16 to O-19 settle these before anyone relies on it.
+
+**An iPhone with its own radio, through the Meshtastic app's TAK server**
+(*read from the app's source, version 2.7.30; untested on a phone*). In
+Settings, TAK Server:
+
+- **Read-Only Mode off.** On, the phone's position and chat never reach the
+  mesh. The app turns it on by itself while the radio is on a default channel.
+- **Do not press "Fix Channel".** It replaces the primary channel with a new
+  random one named TAK and the Short Fast preset, which leaves the deployment.
+  Scan the deployment's channel QR code instead.
+- **TAK Channel Index:** the deployment's channel, normally the primary (0).
+  The gateway listens only there.
+- **Mesh to CoT Converter:** on to see plain trackers in iTAK; a TAK user's own
+  radio may then also show as a second marker.
+- **Team and Role** apply only in the TAK device roles, which 2.7.26 must not
+  use; **mTLS on port 8089** is only the link between the app and iTAK on the
+  same phone, not the MULE's server.
+- **Firmware 2.7.26.** From 2.8.0 the app sends TAK traffic on the newer port
+  78 format, which the gateway does not read (B-19).
+- **Maps:** the Meshtastic app can import the portal's offline `.mbtiles` file
+  (Map settings, Import MBTiles) and shows radio positions on it; TAK users
+  relayed from the server show in iTAK, not in the Meshtastic app.
+
+**Map pins over LoRa, both ways** (*simulated only*: two simulated radios
+and the gateway's code; no phone app yet, owner test O-20). A pin, marker,
+route point or drawing that someone off the Wi-Fi drops in iTAK (through the
+Meshtastic app) or in ATAK with the Meshtastic plugin reaches the TAK server
+through the host's gateway, and one shared on the server reaches their phones.
+
+- **What goes:** markers, map points, routes and drawings. Positions and chat
+  go the way they always did; pings and deletes do not go at all.
+- **Airtime:** a pin with a sentence of remarks takes five radio packets for
+  each app, about 16 seconds of LongFast airtime in all, and a bare pin two
+  packets. The gateway sends at most 30 packets of pins in any ten minutes,
+  sends an unchanged pin once, and refuses one too large for three blocks.
+  Pins that miss the budget are dropped, not queued: share fewer pins, or
+  share them again later.
+- **Which phones:** an iPhone with the Meshtastic app 2.7.x and iTAK. On
+  Android, pins need ATAK with the Meshtastic plugin 1.1.42, and that plugin
+  binds only to a Meshtastic app older than 2.7.14 (section 4 of
+  `INITIAL-CAPABILITY.md`). Whether that older app works with 2.7.26 radios,
+  and whether newer Android apps' built-in TAK server carries pins at all, is
+  owner test O-20. Until then, count pins from Android phones off the Wi-Fi as
+  not available; positions and chat from them still work.
+- **Two apps, two forms:** the iPhone app and the ATAK plugin put pins on the
+  air in forms the other app does not read, so the gateway sends each pin in
+  both. A pin from an iPhone off the Wi-Fi reaches ATAK users off the Wi-Fi
+  only through the server, so the host has to be in radio range.
+- **A lost packet** can lose the pin: the gateway does not resend, to save
+  airtime.
+
+**A blocked account still on LoRa.** Blocking (section 8) stops a person's
+TAK server connection only. With the channel key, their radio still reaches
+the server through a gateway and still hears the mesh. Changing the channel
+key stops that, at the cost of every other radio and phone rescanning the new
+QR code. Short of that, the setup page lists the people heard on LoRa in the
+last hour, by callsign and radio number, under **3. Meshtastic radios**:
+**Refuse** stops the host's gateway relaying that radio to the server, and
+**Allow** undoes it (*simulated only*, in unit tests; not run against radios).
+It does not stop the radio listening, and a radio's number can be copied.
+Access nodes' gateways do not get the list yet; they relay only while the host
+is unreachable.
+
+Phones can also use LoRa without the MULE: Meshtastic for Android 2.8.5 and for
+iOS 2.7.30 each have a built-in TAK server (Settings, TAK Server) that exports a
+data package for ATAK or iTAK on the same phone. That is the fallback when a
+participant is out of Wi-Fi range.
+
+## 8. Enroll participants (*lab-tested with synthetic clients*)
+
+1. On the laptop, join the deployment Wi-Fi and open
+   `https://ots.<domain>/` (accept the self-signed certificate). Sign in as
+   `administrator` with the password from `/etc/fml-ftx/ots-admin.env`.
+2. Add one user per participant. User names may use letters, digits and
+   underscores, not hyphens. Give each a password to read out once.
+3. Each participant joins the Wi-Fi (the passphrase from `secrets.env`), opens
+   `http://enroll.<domain>/` for the instructions and the map files, then in
+   their TAK app adds a server:
+   - **ATAK:** Settings, Network Preferences, TAK Servers, Add. Address
+     `ots.<domain>`, port 8089, SSL, "Use authentication" and "Enroll for client
+     certificate" ticked, the user name and password.
+   - **iTAK:** Settings, Network, Servers, Add Server, Advanced. Host
+     `ots.<domain>`, port 8089, protocol SSL, then the user name and password
+     when asked.
+   The app fetches its certificate from port 8446. If the OpenTAKServer web page
+   offers a QR code for the user, it carries the same details; the lab tested
+   the manual path only.
+4. **Every device needs its own callsign.** OpenTAKServer silently drops a
+   second device that reuses a callsign (reproduced in the lab).
+5. **Phones on a network with no internet:** on Android, turn mobile data off,
+   or accept "stay connected" when Android warns the Wi-Fi has no internet; on
+   iOS, allow ATAK or iTAK "Local Network" access when asked.
+
+**Making accounts without the administrator (*lab-tested*).** Anyone on the
+Wi-Fi can open `https://ots.<domain>/join/`, choose a user name and password,
+and then enroll with them as in step 3. The Wi-Fi passphrase is therefore the
+only gate: anyone who has it can make a TAK identity.
+
+**The setup wizard (*lab-tested; in progress*).** `https://ots.<domain>/setup/`,
+signed in with the administrator's password, picks the area of operations (map
+click, latitude and longitude, or MGRS), pulls its maps when the node has
+internet, and makes accounts for others. Before a pull it estimates the size
+and the time from a sample of tiles over the node's connection, and warns when
+the card cannot hold it. Access nodes get the host's maps by themselves: a node
+with internet downloads the same area itself, and one without copies it from
+the host over HaLow (the Program Owner's rule, 2026-12-14). What it does not do
+yet is in backlog item B-16.
+
+**Internet for a map pull (*untested on a Pi*).** Plug a phone into the node
+by USB with USB tethering on, or a USB Ethernet adapter cabled to a router.
+The node takes an address by DHCP on that link for itself only; nothing is
+forwarded to the exercise Wi-Fi. Do not plug a router into the node's own
+Ethernet port (`eth0`): it is part of the exercise network. On Raspberry Pi OS,
+NetworkManager may also try to manage the tethered link; owner test B-17
+checks the wizard shows "Internet for a map pull: yes".
+
+**Blocking a participant (*lab-tested*).** In the wizard's account list, press
+**Block** (or disable or delete the user in OpenTAKServer's web page). The
+phone's certificate stops working the next time it connects to port 8089:
+OpenTAKServer looks the account up by the certificate's name and closes the
+connection of a blocked one. A connection already open carries on until then;
+**Disconnect everyone now** ends every open connection, and the other phones
+reconnect by themselves. **Unblock** restores the account.
+
+The same certificate is also refused on port 8443, where phones fetch data
+packages, missions and the list of who is on the network. OpenTAKServer itself
+checks only that a certificate on 8443 is signed by its CA, so the wizard
+keeps a list of blocked accounts that the node's web server refuses
+(*lab-tested*). A block made in OpenTAKServer's own page reaches 8443 the next
+time the wizard's page is opened, so block from the wizard.
+
+## 9. Offline maps on phones (*untested on phones*)
+
+- **ATAK, main path: the live map.** Tap "live map" on the portal
+  (`http://maps.<domain>/sources/<id>.xml`) and open the file with ATAK's
+  Import Manager, or copy it into `atak/mobac/mapsources/` (where ATAK's
+  imagery scanner looks for map source files), then pick it in the map list. Each node answers
+  `maps.<domain>` with its own address, so a phone loads tiles from the node it
+  is connected to and keeps its map when HaLow between the nodes drops.
+- **ATAK, for leaving Wi-Fi: the offline copy.** Anyone who may walk out of
+  range also downloads `http://maps.<domain>/maps/<id>.mbtiles` and moves it
+  to `atak/imagery/` (or opens it with ATAK). It then works with no network.
+- **iTAK:** iTAK does not document MBTiles import. Import the map source XML
+  from the portal (it points at the node), then use iTAK's download-area tool
+  while on the MULE's Wi-Fi to keep the area for offline use. If an iPhone does
+  import the `.mbtiles` file directly, record it (owner test O-6).
+
+## 10. Day-of checks
+
+- `http://status.<domain>/` on each node: every line green, clock plausible.
+- Two phones on different nodes see each other's positions and exchange a chat
+  in All Chat Rooms.
+- A message typed in a phone's Meshtastic app on the deployment channel appears
+  in TAK chat from the gateway, and a TAK chat reaches the Meshtastic app.
+
+### What recovers by itself (*simulated only*)
+
+Each node repairs the faults below without anyone touching it (backlog B-22).
+Only the radio swap has been exercised, against simulated radios; none of it has
+met hardware.
+
+- **A service crashes:** systemd starts it again after a few seconds.
+- **The Meshtastic radio is unplugged or dies:** the gateway stops and tries
+  again every 10 seconds. Plug in the same radio or any other one; a different
+  radio is set up to the exercise's channel by itself, in about 12 seconds in
+  the lab, and becomes the node's radio. Nothing to do on the setup page.
+- **The gateway hangs:** it stops telling systemd it is alive, and systemd
+  restarts it within 3 minutes.
+- **The TAK server hangs but keeps running:** the host checks its connection
+  and web ports every 30 seconds and restarts the stuck process after about 90
+  seconds of silence. The status page shows "No TAK restarts in the last hour"
+  as red for an hour afterwards.
+- **The whole node hangs:** the board's hardware watchdog reboots it after 15
+  seconds. Owner test O-21 checks the board has one.
+- **A HaLow link drops:** the status page shows "Link to mule-2" (or "Link to
+  TAK host" on a client) as red, with the time it went down. The 802.11s mesh
+  should rejoin by itself when the peer is heard again (untested); nothing restarts the HaLow
+  link if its driver stops (`dmesg | grep -i morse`; restarting the node is the
+  fix today).
+
+### When the TAK host is lost (*simulated only*; backlog B-26)
+
+The first client node (node 2) is the standby. Every 5 minutes it fetches a
+copy of the host over HaLow: accounts, the CA, settings and uploads. Both nodes
+need their Meshtastic radio for the takeover to be automatic, because the
+host's heartbeat on LoRa is how the standby tells a dead host from a broken
+HaLow link.
+
+- **The host is gone** (no answer on HaLow and no heartbeat on LoRa for 3
+  minutes): node 2 restores the copy, takes the host's address and restarts as
+  the host, about a minute more. Phones reconnect by themselves with the
+  certificates they have; phones that were on the old host's Wi-Fi do so once
+  they are in range of node 2's. Anything newer than the last copy is lost.
+- **HaLow is down but the host is heard on LoRa:** no takeover. The LoRa
+  fallback carries positions and chat until HaLow comes back.
+- **A planned shutdown of the host:** run `sudo python3
+  /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py handover` on it and wait a
+  minute before powering it off; node 2 takes over at once.
+- **The old host comes back:** it hears the new host's heartbeat with a higher
+  takeover number, saves what it holds to `/var/lib/fml-ftx/split-<time>` and
+  restarts as the standby. Its address is also refused to it while the new
+  host holds it (Duplicate Address Detection on `br0`).
+- **Check it:** `journalctl -u ftx-failover` on node 2 says each 15 s why it
+  waits or takes over; `cat /var/lib/fml-ftx/epoch` is the takeover number.
+
+### Power cuts and the SD card (*untested*)
+
+A node is a Raspberry Pi running from an SD card, and a power cut while it is
+writing is the most likely way to lose data or a card.
+
+- **Use a high-endurance or A2-rated card from a known brand**, and carry a
+  spare card already installed with the standard install. A card that fails is
+  replaced faster than it is repaired.
+- **Shut down with `sudo poweroff`, over SSH or with a keyboard, when you
+  can.** Pulling power is survivable but is the case most likely to damage a
+  card.
+- **What survives a cut:** the configuration (`/etc/fml-ftx`), the maps, the
+  accounts and enrolled certificates, and the TAK server's database. This
+  install leaves PostgreSQL's `fsync` and `synchronous_commit` at their
+  defaults, both on, so a write the server confirmed is on the card.
+- **What is lost:** whatever was in flight in the last seconds, and the clock
+  on a Pi with no RTC module (section 6).
+- **TAK history is not deleted on a timer.** OpenTAKServer's Delete Old Data
+  job is off until an administrator turns it on in its Scheduled Jobs page; if
+  turned on, it deletes markers, positions and messages older than one week by
+  default (`OTS_DELETE_OLD_DATA_WEEKS`, OpenTAKServer documentation).
+- Owner test O-11 pulls power from one node and checks it comes back.
+
+## 11. Adding a node
+
+Write a new node file with the next `index` (up to 9) and its own `address`
+inside the prefix, install it with the shared `secrets.env` and `--maps`, and
+fit and start its HaLow HAT with the same mesh profile (section 5). Each node
+hands out DHCP from its own /24, so
+nodes never collide. Only one node may have `role: authority` and only one may
+run the LoRa gateway.
+
+## 12. Troubleshooting
+
+To send a problem back, run on each node
+`sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_collect.py --since 2h`
+and send the file it prints. It holds the node's logs and network state with
+secrets and callsigns taken out; it still names the exercise and the nodes, so
+keep it out of public places and out of this repository.
+
+| Symptom | Look at |
+| --- | --- |
+| Phone gets no address | `journalctl -u dnsmasq -u ftx-hostapd` on that node; `ip link show br0`. |
+| Phone joins but `ots.<domain>` does not resolve | The phone is using cellular DNS: turn mobile data off. |
+| Enrollment fails with 401 | User name or password; hyphens are not allowed in user names. |
+| A device never appears | Duplicate callsign; the clock (positions dated before the server's time look stale). |
+| No LoRa traffic in TAK | `journalctl -u ftx-lora-gw`; channel name and key; firmware 2.7.26; CLIENT role. |
+| Markers about 3 km off | Channel position precision is not 32. |
+| Maps blank | The map's `id`, format and zooms must match `deployment.yml`; `ftx-mbtiles.py validate`. |
+| Nodes cannot reach each other | `iw dev wlan1 station dump` on each node lists the other; `batctl meshif bat0 interface` shows `wlan1: active`; `batctl meshif bat0 neighbors` lists the other node; `bridge link` shows `bat0` in `br0`; `journalctl -u wpa_supplicant@wlan1`; `dmesg \| grep -i morse` for driver errors. |
+| The LoRa gateway keeps restarting | `journalctl -u ftx-lora-gw`: "no Meshtastic radio plugged in" means no radio answered on USB. |
+| "No TAK restarts in the last hour" is red | `journalctl -u ftx-heal` names the process restarted; `/var/lib/fml-ftx/heal.json` keeps the last 20. |
+
+## 13. After the exercise (*lab-tested on one node*)
+
+Print the participant card, the recording notice and the administrator card
+from [EXERCISE-CARDS.md](EXERCISE-CARDS.md) before the exercise; the drills
+are there too.
+
+**Keep the exercise record, if you want one.** The teardown deletes it. On the
+host, before the teardown, as root:
+
+```sh
+runuser -u postgres -- pg_dump -Fc ots > /root/ftx-record.dump   # positions, chat, accounts
+tar -cf /root/ftx-uploads.tar -C /var/lib/ots uploads             # shared files
+```
+
+Copy both off the node to storage the exercise's record-keeping rules allow,
+and tell participants it was kept (the recording notice says so). The dump holds
+everyone's positions and chat: it is sensitive, and it never goes in this
+repository. Leave out the `ca/` folder: it holds the CA's private key.
+
+**Then clear every node** (host, standby and every other node):
+
+```sh
+sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_teardown.py plan      # what it deletes
+sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_teardown.py run --yes
+```
+
+It stops the services and deletes the TAK database (accounts, positions, chat,
+markers, device details), the CA and every certificate it issued, OpenTAKServer's
+settings, uploads and logs, RabbitMQ's queued messages, the node's deployment
+and secrets (Wi-Fi passphrase, radio channel key, administrator password), the
+standby copy and any split files, the web server's logs, the DHCP leases and the
+system journal. It keeps the installed software and the map files. The node
+then prints a **new setup Wi-Fi** and restarts in setup mode; note the new one,
+because the old label no longer applies. The next exercise's setup page makes
+a new CA, Wi-Fi passphrase, radio channel key and administrator password, so
+nothing from this exercise opens the next one.
+
+**What the teardown cannot reach:** participants' phones and radios keep what
+they hold (the server entry and certificate, chat history, the channel key)
+until each person deletes them; the participant card asks them to. A
+participant's radio still on the old channel cannot reach the next exercise,
+whose key is new.
+
+*Lab-tested* (`teardown-lab-2026-12-15.json`): on a used host in a container,
+16 of 16 checks, including a new CA, the exercise's phone certificate refused
+on 8089, no accounts or device records left, the old administrator password
+refused and the map file kept. Not tested: the systemd stop, the journal
+vacuum, the restart, an access node and a Pi.

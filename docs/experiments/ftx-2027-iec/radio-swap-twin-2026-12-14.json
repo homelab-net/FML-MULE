@@ -1,0 +1,60 @@
+{
+  "twin": "radio-swap",
+  "backlog": "B-22",
+  "status": "SIMULATED",
+  "date": "2026-12-14",
+  "radios": "two simulated meshtasticd 2.7.26, through socat",
+  "result": "ALL PASS",
+  "steps": [
+    {
+      "step": "setup page sets up radio A",
+      "pass": true,
+      "out": "already set up for this exercise"
+    },
+    {
+      "step": "ensure uses the named radio when plugged in",
+      "pass": true,
+      "out": "/dev/serial/by-id/usb-FTX_swapA-if00"
+    },
+    {
+      "step": "gateway reports ready on radio A",
+      "pass": true,
+      "notices": [
+        "READY=1"
+      ]
+    },
+    {
+      "step": "pulling radio A ends the gateway with the radio-lost status",
+      "pass": true,
+      "exit": 75,
+      "seconds": 0.0
+    },
+    {
+      "step": "with no radio plugged in, ensure fails so the gateway does not start",
+      "pass": true,
+      "out": "no Meshtastic radio plugged in"
+    },
+    {
+      "step": "ensure sets up radio B and names it the node's radio",
+      "pass": true,
+      "out": "/dev/serial/by-id/usb-FTX_swapB-if00",
+      "seconds": 11.7
+    },
+    {
+      "step": "gateway reports ready on radio B",
+      "pass": true,
+      "notices": [
+        "WATCHDOG=1",
+        "READY=1"
+      ]
+    },
+    {
+      "step": "gateway keeps pinging the watchdog",
+      "pass": true,
+      "notices": [
+        "WATCHDOG=1",
+        "WATCHDOG=1"
+      ]
+    }
+  ]
+}

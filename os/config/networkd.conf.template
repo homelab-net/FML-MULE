@@ -50,6 +50,14 @@
 # joining and 1 after. What remains unverified is whether a real driver does
 # the same, which is a narrower question and cheap to check on a board. See
 # docs/evidence/TBR-LINUX-01/2026-08-30-80211s-mesh-in-software.md.
+#
+# OBSERVED 2026-12-15, AGAINST THE PARAGRAPHS ABOVE: systemd-networkd 255 on
+# mac80211_hwsim added the radio to bat0 BEFORE wpa_supplicant had joined the
+# mesh; batctl listed it "active" in managed mode, and it carried traffic once
+# joined. So the carrier wait above held for the address, not for mesh
+# membership. Nothing failed on hwsim; whether a real driver tolerates the same
+# order is open (docs/experiments/ftx-2027-iec/mesh-hwsim-2026-12-15.json,
+# FTX owner test O-15). SIMULATED.
 
 # --- 10-bat0.netdev ---------------------------------------------------------
 # The mesh interface itself. Created by networkd, not by batctl: FML-ADR-059.

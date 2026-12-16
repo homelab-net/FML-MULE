@@ -17,6 +17,18 @@ authoritative and reconnects across a swap. Transport is PyTAK
 (`pytak.protocol_factory`, FML-ADR-033); this file adds the reconnect loop PyTAK's
 workers lack, and the translation.
 
+MULTICAST MODE. With ``--tak multicast`` the TAK side is not a server but ATAK's
+default mesh groups on one interface (SA and GeoChat, CoT XML only, time-to-live
+1, no loopback), for a node with no TAK server of its own. It is meant to run
+with ``--standby-while-reachable`` as the FTX access node's LoRa fallback
+(``docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md`` section 5). This is close
+to what option 2 above does; it lives here because option 2 has no standby, so
+with the IP link up it would put every message on the air a second time.
+Direct messages use ATAK's direct TCP port (DIRECT_PORT): the people behind the
+other node are given this gateway's own port as their endpoint, so a phone's
+direct message to one of them comes here; a direct message for one phone goes
+to the endpoint that phone gave in its SA, not to the chat group.
+
 WHAT IT CARRIES. GeoChat and PLI only (Meshtastic bandwidth), in FML-ADR-070's
 encoding: upstream's TAKPacket on the ATAK plugin port, sender in
 `Contact.callsign`, recipient in `GeoChat.to`. With ``--lora-format text`` it
@@ -55,8 +67,10 @@ THE RULES IT HOLDS, and where they come from:
   own, or a remote EUD's uid it relays for, is an echo and is dropped; a
   chat reaching several of its sessions is acted on once (by messageId). This
   does NOT dedupe across two gateways attached to one server: with the IP mesh
-  up, two gateways would each relay the same traffic. Relaying only while a node
-  is partitioned from the authority is the intended fix (plan S3), not built yet.
+  up, two gateways would each relay the same traffic. ``--standby-while-reachable``
+  is the fix (plan S3): such a gateway relays nothing, either way, while it can
+  open a TCP connection to the authority, and only after FAILOVER_AFTER failed
+  probes in a row; it stands by again after FAILBACK_AFTER successes.
 - A uid this gateway itself put on LoRa that comes back from LoRa is an echo
   and is refused, so a node that re-sends LoRa traffic cannot loop it.
 - Bare Meshtastic text is attributed to a TAK identity only when its node sent
@@ -84,12 +98,18 @@ import asyncio
 import configparser
 import glob
 import hashlib
+import ipaddress
 import json
+import os
+import random
 import re
+import socket
+import struct
 import sys
 import time
 import uuid
 import xml.etree.ElementTree as ET
+import zlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -97,6 +117,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import atak_forwarder
 from unishox2_decode import Unishox2Error
 from unishox2_decode import decode as unishox2_decode
 
@@ -111,6 +132,29 @@ CHANNEL = "MULE-TEST"
 #: Not "MESH-": iTAK appears to treat MESH-* contacts as reachable only through
 #: its own Meshtastic radio and silently drops replies to them (bench, 2026-10-18).
 MESH_PREFIX = "FMLR-"
+#: The uid prefix for a plain Meshtastic radio's own position. It matches the
+#: phone apps' "Mesh to CoT" uid, MESHTASTIC-%08X (Meshtastic-Android 2.8.5
+#: MeshNodeCoTConversion.kt, aligned with Meshtastic-Apple TAKMeshtasticBridge),
+#: so one radio is one marker whichever bridge drew it.
+NODE_PREFIX = "MESHTASTIC-"
+#: How long a radio's own position stays fresh on the TAK map. 15 minutes is
+#: the phone apps' own Mesh-to-CoT stale time (Meshtastic-Android 2.8.5
+#: TAKDefaults.kt); a TAK_TRACKER reports every 180 s on a private channel
+#: (firmware 2.7.26 NodeDB.cpp installRoleDefaults), so a live tracker never
+#: goes stale and a silent one is shown stale within 15 minutes.
+NODE_STALE_S = 900.0
+#: A radio's fix stamped more than this far ahead of the gateway's clock is not
+#: believed; the relay time is used instead. Clock steps of a few seconds
+#: between a GPS radio and a chrony-fed node are expected.
+FIX_AHEAD_S = 60.0
+#: A fix stamped before this is a radio with no real clock, not an old fix:
+#: Meshtastic radios without a valid time send 0 (PositionModule.cpp).
+EARLIEST_FIX = datetime(2026, 12, 1, tzinfo=UTC).timestamp()
+#: Channel position_precision that keeps a radio's full fix (32 bits).
+FULL_POSITION_PRECISION = 32
+#: CoT type for a radio that is not a TAK user: equipment, sensor. The same type
+#: the Meshtastic ATAK plugin 1.1.42 drew Meshtastic nodes with.
+NODE_COT_TYPE = "a-f-G-E-S"
 #: FML-ADR-070: the usable Meshtastic payload is 231 bytes.
 USABLE_BYTES = 231
 #: Measured 2026-10-18 on the bench's meshtastic 2.7.11 protobufs: a chat
@@ -122,6 +166,41 @@ TAK_FRAMING_BYTES = 12
 UID_FRAMING_BYTES = 2
 #: What a carried uid may look like: ATAK/iTAK UUIDs, ANDROID-* ids, Windows SIDs.
 UID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}")
+# A Meshtastic node id as the python library names it: "!" and the 32-bit node
+# number in eight hex digits (meshtastic mesh_interface: f"!{num:08x}").
+NODE_ID = re.compile(r"![0-9a-f]{8}")
+# How long a TAK user heard on LoRa stays on --heard's list (an hour).
+HEARD_WINDOW_S = 3600.0
+# Map pins and other markers (FTX backlog B-20), on port 257 (atak_forwarder).
+# CoT types relayed, by prefix: markers ("a-" without a TAK client's takv or
+# contact endpoint, which is a person's position), map points, routes and
+# drawings. Chat, pings and deletes are not.
+PIN_TYPE_PREFIXES = ("a-", "b-m-p-", "b-m-r", "u-d-")
+# Server details a pin does not need on the air.
+PIN_STRIP = ("_flow-tags_", "__serverdestination", "__meshtastic")
+# The largest compressed pin sent: three source blocks for either app, so at
+# most five packets an app, ten for both. A spot-map pin with a sentence of
+# remarks compressed to 449 bytes (lab, 2026-12-14): five packets an app.
+PIN_MAX_ZLIB = 3 * atak_forwarder.PLUGIN_BLOCK - 1
+# At most this many port 257 packets in PIN_WINDOW_S. At LongFast a full
+# packet is about 1.6 s on air (FountainChunkManager's estimate), so 30 is
+# about 48 s in ten minutes, 8 % of the channel; the firmware holds sends back
+# above 40 % channel use.
+PIN_PACKET_BUDGET = 30
+PIN_WINDOW_S = 600.0
+# An unchanged pin is not sent again within this, nor sent back to LoRa when
+# the server relays one this gateway brought in from LoRa.
+PIN_REPEAT_S = 1800.0
+# Exit status when the radio goes away (EX_TEMPFAIL, sysexits.h): the library
+# reports the loss and keeps the process alive, which left the gateway silently
+# dead in the lab (2026-12-14), so the gateway exits and systemd restarts it.
+RADIO_LOST_EXIT = 75
+# How often the gateway tells systemd it is alive, when started with
+# Type=notify and WatchdogSec= (templates/units/ftx-lora-gw.service).
+WATCHDOG_PING_S = 30.0
+# Seconds between port 257 packets this gateway sends (the plugin waits 1.6 s
+# at LongFast, getInterPacketDelay).
+FORWARDER_GAP_S = 2.0
 #: Plain Meshtastic text is sent as "CALLSIGN: body".
 TEXT_FRAMING_BYTES = 2
 QUEUE_MAX = 50
@@ -131,6 +210,60 @@ QUEUE_AGE_S = 120.0
 PROXY_PER_NODE = 8
 PROXY_TOTAL = 32
 PROXY_IDLE_S = 900.0
+#: ATAK's default multicast groups, for a gateway with no TAK server behind it
+#: (FTX LoRa fallback, docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md
+#: section 5). ATAK-CIV source at 889eee2 (2024-10-18): CotService
+#: _addDefaultInputs adds "SA Multicast" 239.2.3.1:6969 as input and output;
+#: ChatManagerMapComponent sends All Chat Rooms to 224.10.10.1:17012
+#: (chat_preferences.xml defaults).
+SA_GROUP = ("239.2.3.1", 6969)
+CHAT_GROUP = ("224.10.10.1", 17012)
+#: The first byte of a TAK protocol version 1 mesh datagram (0xbf, then the
+#: version, then 0xbf); version 0 is the CoT XML this gateway decodes.
+TAK_PROTO_MAGIC = b"\xbf"
+#: Link-local only: the access network is one bridge and nothing routes it.
+MULTICAST_TTL = 1
+#: ATAK's direct CoT port, for direct messages in multicast mode. ATAK-CIV
+#: source at 889eee2 (2024-10-18): CotService _addDefaultInputs adds
+#: "0.0.0.0:4242:tcp" ("Default TCP"); GeoChatService gives a peer's chat
+#: endpoint as NetworkUtils.getIP() + ":4242:tcp"; and CommsMapComponent
+#: sendCoTToEndpoint sends to a "host:port:tcp" endpoint with
+#: commo.sendCoTTcpDirect, refusing any other protocol. So a contact whose SA
+#: names "<node>:4242:tcp" gets its direct messages there. How ATAK reads a
+#: contact's SA endpoint is in its commo library, not read here (owner test
+#: O-17 checks it on a phone).
+DIRECT_PORT = 4242
+#: The TAK host's heartbeat between nodes (FTX backlog B-26). Only this
+#: program's own gateways read it: no EUD or stock gateway has a field for "this
+#: node is the TAK host, takeover number N" (FML-ADR-049 records authority over
+#: the field IP network, which is the link the heartbeat must tell apart from
+#: a dead host), so it rides Meshtastic's PRIVATE_APP port, which stock nodes
+#: relay and ignore. About 40 bytes, about 0.5 s on air at US LongFast, once a
+#: minute from the host only: under 1 % of the channel.
+HEARTBEAT_PORT = 256  # meshtastic.protobuf.portnums_pb2.PRIVATE_APP
+HEARTBEAT_MAGIC = b"FTXHB1 "
+HEARTBEAT_S = 60.0
+#: A host handing over sends three heartbeats this far apart, then stops.
+HANDOVER_REPEAT_S = 10.0
+HEARTBEAT_MAX = 120
+#: The endpoint a TAK server contact carries ("streaming", via the server).
+SERVER_ENDPOINT = "*:-1:stcp"
+#: Bounds on what a phone may send the direct port in one connection.
+DIRECT_READ_MAX = 65536
+DIRECT_TIMEOUT_S = 10.0
+DIRECT_CONNECTIONS_MAX = 16
+#: One CoT event in a direct TCP stream (XML, TAK protocol version 0).
+EVENT_RE = re.compile(rb"<event\b[^>]*/>|<event\b.*?</event>", re.DOTALL)
+#: A standby gateway relays only while the authority's TAK server cannot be
+#: reached, so each message crosses LoRa once while HaLow is up (FML-ADR-026:
+#: LoRa is the degraded plane). One TCP connect probe every PROBE_INTERVAL_S;
+#: FAILOVER_AFTER failures in a row make it relay (about 30 s), and
+#: FAILBACK_AFTER successes in a row make it stand by again (about 60 s), so a
+#: link that flaps does not switch on every probe.
+PROBE_INTERVAL_S = 10.0
+PROBE_TIMEOUT_S = 5.0
+FAILOVER_AFTER = 3
+FAILBACK_AFTER = 6
 PROXY_SA_REFRESH_S = 60.0
 SEEN_MESSAGE_TTL_S = 600.0
 #: Upstream's own string limits (meshtastic protobufs, atak.options max_size),
@@ -152,17 +285,40 @@ def log(ev: str, **kw: Any) -> None:  # noqa: ANN401 (free-form JSON fields)
     print(json.dumps({"ev": ev, "t": round(time.time(), 3), **kw}), flush=True)
 
 
-def cot_time(offset: float = 0) -> str:
-    """Return a CoT timestamp offset seconds from now."""
-    t = datetime.now(UTC) + timedelta(seconds=offset)
+def cot_time(offset: float = 0, at: float | None = None) -> str:
+    """Return a CoT timestamp offset seconds from now (or from the epoch time at)."""
+    base = datetime.now(UTC) if at is None else datetime.fromtimestamp(at, UTC)
+    t = base + timedelta(seconds=offset)
     return t.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def fix_time(position: dict[str, Any], now: float) -> float | None:
+    """Return when a radio took its fix, if it says and the time is sane.
+
+    Firmware 2.7.26 puts the GPS solution's time in ``timestamp`` when the
+    radio's position flags ask for it, and the time it built the report in
+    ``time`` when it has a valid clock, else 0 (PositionModule.cpp
+    allocPositionPacket). mesh.proto: timestamp is the "actual timestamp of GPS
+    solution". The first sane one wins; None means the radio gave no usable
+    time and the gateway's own receive time stands (CONOPS section 28).
+    """
+    for key in ("timestamp", "time"):
+        t = position.get(key)
+        if isinstance(t, int | float) and EARLIEST_FIX <= t <= now + FIX_AHEAD_S:
+            return float(min(t, now))
+    return None
 
 
 # ---------------------------------------------------------------- CoT builders
 
 
 def _event(
-    typ: str, uid: str, point: tuple[float, float, float], stale: float, how: str
+    typ: str,
+    uid: str,
+    point: tuple[float, float, float],
+    stale: float,
+    how: str,
+    at: float | None = None,
 ) -> tuple[ET.Element, ET.Element]:
     ev = ET.Element(
         "event",
@@ -171,9 +327,9 @@ def _event(
             "type": typ,
             "uid": uid,
             "how": how,
-            "time": cot_time(),
-            "start": cot_time(),
-            "stale": cot_time(stale),
+            "time": cot_time(at=at),
+            "start": cot_time(at=at),
+            "stale": cot_time(stale, at=at),
         },
     )
     lat, lon, hae = point
@@ -189,6 +345,33 @@ def _event(
         },
     )
     return ev, ET.SubElement(ev, "detail")
+
+
+def build_node_position(
+    name: str,
+    uid: str,
+    point: tuple[float, float, float],
+    source: str,
+    at: float | None = None,
+) -> bytes:
+    """Build a marker for a Meshtastic radio's own GPS position.
+
+    It is deliberately not a contact: no endpoint and no takv, so no TAK client
+    offers to message it, and its remarks say it is a radio fix rather than a
+    phone, which is how a participant tells the two apart (tasking section 5).
+    at is when the radio took the fix (fix_time()); the marker goes stale
+    NODE_STALE_S after it, so a late or rebroadcast fix does not look current.
+    """
+    fixed = source == "fixed"
+    ev, det = _event(
+        NODE_COT_TYPE, uid, point, NODE_STALE_S, "h-e" if fixed else "m-g", at
+    )
+    ET.SubElement(det, "contact", {"callsign": name})
+    src = "USER" if fixed else "GPS"
+    ET.SubElement(det, "precisionlocation", {"geopointsrc": src, "altsrc": src})
+    what = "fixed position typed into the radio" if fixed else "radio GPS position"
+    ET.SubElement(det, "remarks").text = f"Meshtastic radio, {what}, via LoRa"
+    return ET.tostring(ev)
 
 
 def build_geochat(
@@ -235,15 +418,23 @@ def build_geochat(
 
 
 def build_pli(
-    callsign: str, uid: str, point: tuple[float, float, float], remarks: str = ""
+    callsign: str,
+    uid: str,
+    point: tuple[float, float, float],
+    remarks: str = "",
+    endpoint: str = SERVER_ENDPOINT,
 ) -> bytes:
-    """Build a position (SA) event."""
+    """Build a position (SA) event.
+
+    `endpoint` is where a phone sends this contact's direct messages: via the
+    server by default; in multicast mode the gateway's own direct port.
+    """
     ev, det = _event("a-f-G-U-C", uid, point, 180, "m-g")
     # endpoint and takv are what make a TAK server register the sender as a
     # connected, routable contact (direct messages are routed to it by callsign);
     # without them OpenTAKServer and TAK Server 5.8 both relay its SA but list
     # no client endpoint for it.
-    ET.SubElement(det, "contact", {"callsign": callsign, "endpoint": "*:-1:stcp"})
+    ET.SubElement(det, "contact", {"callsign": callsign, "endpoint": endpoint})
     ET.SubElement(
         det,
         "takv",
@@ -260,6 +451,58 @@ def build_pli(
     return ET.tostring(ev)
 
 
+def heartbeat_payload(epoch: int, state: str) -> bytes:
+    """Return the host heartbeat: the takeover number and up or handover."""
+    return (
+        HEARTBEAT_MAGIC
+        + json.dumps({"e": int(epoch), "s": state}, separators=(",", ":")).encode()
+    )
+
+
+def read_heartbeat(packet: dict[str, Any], channel: int) -> dict[str, Any] | None:
+    """Return a host heartbeat heard on the channel, or None.
+
+    Only the deployment's channel counts: its key is what makes the heartbeat
+    the deployment's own. Malformed or oversized payloads are ignored.
+    """
+    d = packet.get("decoded") or {}
+    if packet.get("channel", 0) != channel or d.get("portnum") not in (
+        "PRIVATE_APP",
+        HEARTBEAT_PORT,
+    ):
+        return None
+    raw = d.get("payload") or b""
+    if len(raw) > HEARTBEAT_MAX or not raw.startswith(HEARTBEAT_MAGIC):
+        return None
+    try:
+        body = json.loads(raw[len(HEARTBEAT_MAGIC) :])
+        epoch, state = int(body["e"]), str(body["s"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    if state not in ("up", "handover") or not 0 <= epoch < 1 << 31:
+        return None
+    return {"from": packet.get("fromId") or "", "epoch": epoch, "state": state}
+
+
+def parse_endpoint(endpoint: str) -> tuple[str, int] | None:
+    """Return (IPv4 address, port) for a phone's "host:port:tcp" SA endpoint.
+
+    Anything else (a server contact's "*:-1:stcp", UDP, a name) is None: the
+    gateway sends direct messages only to an address it can open by itself.
+    """
+    parts = endpoint.split(":")
+    if len(parts) != 3 or parts[2].lower() != "tcp":
+        return None
+    try:
+        addr = ipaddress.IPv4Address(parts[0])
+        port = int(parts[1])
+    except ValueError:
+        return None
+    if addr.is_unspecified or addr.is_multicast or not 0 < port < 65536:
+        return None
+    return str(addr), port
+
+
 # ---------------------------------------------------------------- translation
 
 
@@ -274,6 +517,24 @@ class LoraIn:
     text: str = ""
     point: tuple[float, float, float] | None = None
     uid: str = ""  # Contact.device_callsign: the sender's own uid, if carried
+    # Where a position came from: "tak" (a TAK client, usually the phone's GPS),
+    # "node" (a plain radio's own POSITION_APP report, from its GPS) or "fixed"
+    # (a radio reporting a position its owner typed in). Only "tak" positions
+    # belong to a person's TAK identity. There is deliberately no TAK_TRACKER
+    # guess: on firmware 2.7.26 that role's TAKPacket fails to encode
+    # (PB_VALIDATE_UTF8), see the FTX verification record.
+    source: str = "tak"
+    cot: bytes = b""  # kind "cot": a CoT event from port 257 (atak_forwarder)
+    fix_at: float | None = None  # when a radio took its own fix (fix_time())
+
+
+@dataclass(frozen=True)
+class ForwarderIn:
+    """One port 257 packet, before reassembly (the gateway holds the state)."""
+
+    node: str
+    callsign: str
+    payload: bytes
 
 
 @dataclass(frozen=True)
@@ -288,19 +549,21 @@ class TakOut:
     via: str = ""
     callsign: str = ""
     point: tuple[float, float, float] | None = None
+    to_uid: str = ""  # a direct message's recipient, for delivery to one phone
 
 
 @dataclass(frozen=True)
 class LoraOut:
     """Something to put on the air."""
 
-    kind: str  # "chat" | "pli" | "text"
+    kind: str  # "chat" | "pli" | "text" | "cot"
     dest: str  # "^all" or a node id
     callsign: str
     to: str = ""
     text: str = ""
     point: tuple[float, float, float] | None = None
     uid: str = ""  # the IP-side sender's uid, carried in Contact.device_callsign
+    cot: bytes = b""  # kind "cot": the CoT event for port 257
 
 
 @dataclass(frozen=True)
@@ -328,7 +591,12 @@ class Translator:
     rooms: frozenset[str]
     lora_format: str = "tak"
     pli_interval_s: float = 60.0
+    # Multicast mode: the endpoint remote contacts carry, so a phone sends their
+    # direct messages to this gateway ("" means via the server).
+    own_endpoint: str = ""
     roster: dict[str, str] = field(default_factory=dict)  # uid -> uid (IP side)
+    # uid -> (address, port) a phone named in its SA for its direct messages
+    endpoints: dict[str, tuple[str, int]] = field(default_factory=dict)
     callsign_key: dict[str, str] = field(default_factory=dict)  # callsign -> uid
     # MESH uid -> (node, callsign): one entry per EUD behind a remote MULE
     mesh_eud: dict[str, tuple[str, str]] = field(default_factory=dict)
@@ -337,6 +605,15 @@ class Translator:
     # node -> (callsign, uid, last seen, ambiguous), from TAKPackets heard on LoRa
     node_seen: dict[str, tuple[str, str, float, bool]] = field(default_factory=dict)
     sent_uid: dict[str, float] = field(default_factory=dict)  # uid put on LoRa -> t
+    # Radios the administrator refused (FTX backlog B-18), by node id. Node ids
+    # can be forged, so this stops a lost or blocked radio, not an attacker;
+    # a new channel key is the full cut-off.
+    refused_nodes: frozenset[str] = frozenset()
+    # Pins (B-20): uid -> when it came in from LoRa; uid -> (content, when sent
+    # to LoRa); when each pin was sent and its packets, for PIN_PACKET_BUDGET.
+    pin_from_lora: dict[str, float] = field(default_factory=dict)
+    pin_sent: dict[str, tuple[str, float]] = field(default_factory=dict)
+    pin_times: list[tuple[float, int]] = field(default_factory=list)
 
     def mesh_uid(self, node: str, callsign: str) -> str:
         """Return the uid this gateway mints for one EUD behind a remote MULE.
@@ -363,6 +640,7 @@ class Translator:
         return (
             sender_uid == self.own_uid
             or sender_uid.startswith(MESH_PREFIX)
+            or sender_uid.startswith(NODE_PREFIX)
             or sender_uid in self.mesh_eud
         )
 
@@ -423,6 +701,22 @@ class Translator:
     def from_lora(self, m: LoraIn, now: float | None = None) -> list[Action]:
         """Decide what one accepted LoRa message becomes on the TAK side."""
         now = time.time() if now is None else now
+        if m.node in self.refused_nodes:
+            return [Refused("radio refused by the administrator")]
+        if m.kind == "cot":
+            return self._lora_pin(m, now)
+        if m.kind == "pli" and m.source != "tak":
+            # A radio's own fix: a marker on the gateway's own session, never a
+            # proxied TAK identity, and never learned as one (it would mark a
+            # phone user's TAK-role radio ambiguous for text attribution).
+            if m.point is None:
+                return [Refused("radio position without a fix")]
+            uid = node_uid(m.node)
+            if m.fix_at is not None and now - m.fix_at >= NODE_STALE_S:
+                # Already stale when it arrived: a late or rebroadcast fix.
+                return [Refused("radio fix older than the stale time")]
+            xml = build_node_position(m.callsign, uid, m.point, m.source, m.fix_at)
+            return [TakOut(xml, "", m.callsign, m.point)]
         if m.kind == "text":
             m = self._attribute(m, now)
         else:
@@ -436,7 +730,13 @@ class Translator:
         if m.kind == "pli":
             if m.point is None:
                 return [Refused("LoRa PLI without a position")]
-            xml = build_pli(m.callsign, uid, m.point, "via LoRa gateway")
+            xml = build_pli(
+                m.callsign,
+                uid,
+                m.point,
+                "via LoRa gateway",
+                self.own_endpoint or SERVER_ENDPOINT,
+            )
             return [TakOut(xml, uid, m.callsign, m.point)]
         if m.kind == "text" or m.to in self.rooms:  # text: stock app, room only
             room = self.text_room if m.kind == "text" else m.to
@@ -453,7 +753,7 @@ class Translator:
             decision.target,
         )
         xml = build_geochat(m.callsign, uid, to_callsign, decision.target, m.text)
-        return [TakOut(xml, uid, m.callsign)]
+        return [TakOut(xml, uid, m.callsign, to_uid=decision.target)]
 
     # TAK -> LoRa -------------------------------------------------------------
 
@@ -471,9 +771,61 @@ class Translator:
             return []
         if typ == "b-t-f":
             return self._chat(det)
-        if typ.startswith("a-f-"):
+        if typ.startswith("a-f-") and is_person(det):
             return self._pli(ev, det, uid, now)
+        if is_pin_type(typ) and not is_person(det):
+            return self._pin(ev, uid, now)
         return []
+
+    # Pins, both ways (FTX backlog B-20) --------------------------------------
+
+    def _lora_pin(self, m: LoraIn, now: float) -> list[Action]:
+        try:
+            ev = ET.fromstring(m.cot)  # noqa: S314 - expat, no external entities
+        except ET.ParseError:
+            return [Refused("port 257 CoT does not parse")]
+        typ, uid = ev.get("type", ""), ev.get("uid", "")
+        det = ev.find("detail")
+        if ev.tag != "event" or not UID_PATTERN.fullmatch(uid):
+            return [Refused("port 257 CoT without a usable uid")]
+        if not is_pin_type(typ) or (det is not None and is_person(det)):
+            return [Refused(f"port 257 CoT type {typ!r} is not relayed")]
+        if ev.find("point") is None:
+            return [Refused("port 257 CoT without a point")]
+        sent = self.pin_sent.get(uid)
+        if sent and now - sent[1] < PIN_REPEAT_S:
+            return [Refused("echo of a pin this gateway put on LoRa")]
+        self.pin_from_lora[uid] = now
+        return [TakOut(ET.tostring(ev), "", m.callsign)]
+
+    def _pin(self, ev: ET.Element, uid: str, now: float) -> list[Action]:
+        if self.lora_format == "text" or not UID_PATTERN.fullmatch(uid):
+            return []
+        came = self.pin_from_lora.get(uid)
+        if came is not None and now - came < PIN_REPEAT_S:
+            return []  # the server relaying a pin that came from LoRa
+        det = ev.find("detail")
+        if det is not None:
+            for name in PIN_STRIP:
+                for child in det.findall(name):
+                    det.remove(child)
+        body = ET.tostring(ev)
+        content = content_key(ev)
+        sent = self.pin_sent.get(uid)
+        if sent and sent[0] == content and now - sent[1] < PIN_REPEAT_S:
+            return []
+        size = len(zlib.compress(body))
+        if size > PIN_MAX_ZLIB:
+            return [Refused(f"pin {uid} is too large for LoRa")]
+        packets = atak_forwarder.packet_count(size)
+        self.pin_times = [(t, n) for t, n in self.pin_times if now - t < PIN_WINDOW_S]
+        if sum(n for _t, n in self.pin_times) + packets > PIN_PACKET_BUDGET:
+            return [Refused("pin airtime budget used up")]
+        self.pin_times.append((now, packets))
+        self.pin_sent[uid] = (content, now)
+        contact = det.find("contact") if det is not None else None
+        callsign = contact.get("callsign", uid) if contact is not None else uid
+        return [LoraOut("cot", "^all", callsign, uid=uid, cot=body)]
 
     def _chat(self, det: ET.Element) -> list[Action]:
         chat, rem = det.find("__chat"), det.find("remarks")
@@ -534,6 +886,11 @@ class Translator:
         callsign = contact.get("callsign", uid) if contact is not None else uid
         self.roster[uid] = uid
         self.callsign_key[callsign] = uid
+        direct = (
+            parse_endpoint(contact.get("endpoint", "")) if contact is not None else None
+        )
+        if direct is not None:
+            self.endpoints[uid] = direct
         if self.lora_format == "text":
             return []  # the stock app cannot show a TAK position
         last = self.last_pli.get(uid)
@@ -702,8 +1059,90 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
     return None
 
 
-def decode(packet: dict[str, Any], channel: int, me: str) -> LoraIn | None:
-    """Turn a received Meshtastic packet into a LoraIn, or None if not accepted."""
+def radio_lost(interface: Any = None) -> None:  # noqa: ANN401
+    """Exit when the library reports the radio gone; systemd starts us again.
+
+    Runs on the library's reader thread, so the process ends here rather than
+    trying to unwind the event loop from another thread. The library sends the
+    same message when the gateway itself closes the radio; that is ignored.
+    """
+    if getattr(interface, "_wantExit", False):
+        return
+    log("radio lost", exit=RADIO_LOST_EXIT)
+    sys.stdout.flush()
+    os._exit(RADIO_LOST_EXIT)
+
+
+def sd_notify(message: str, env: dict[str, str] | None = None) -> bool:
+    """Send one systemd notify message; False when not started by systemd."""
+    path = (os.environ if env is None else env).get("NOTIFY_SOCKET", "")
+    if not path:
+        return False
+    if path.startswith("@"):
+        path = "\0" + path[1:]  # an abstract socket
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+        s.sendto(message.encode(), path)
+    return True
+
+
+def is_person(det: ET.Element) -> bool:
+    """Whether a CoT detail is a TAK client's own position (takv or endpoint)."""
+    contact = det.find("contact")
+    return det.find("takv") is not None or (
+        contact is not None and bool(contact.get("endpoint"))
+    )
+
+
+def is_pin_type(typ: str) -> bool:
+    """Whether a CoT type is one the gateway relays as a pin (B-20)."""
+    return typ.startswith(PIN_TYPE_PREFIXES)
+
+
+def content_key(ev: ET.Element) -> str:
+    """Return what makes a pin different, leaving out its times."""
+    keep = ET.Element("k", {"type": ev.get("type", "")})
+    for child in ev:
+        keep.append(child)
+    return ET.tostring(keep).decode()
+
+
+def node_uid(node: str) -> str:
+    """MESHTASTIC-%08X for a node id such as "!22509c08"."""
+    try:
+        return f"{NODE_PREFIX}{int(node.lstrip('!'), 16):08X}"
+    except ValueError:
+        return f"{NODE_PREFIX}{re.sub(r'[^A-Za-z0-9]', '', node)[:16]}"
+
+
+def read_position(position: dict[str, Any]) -> tuple[float, float, float] | None:
+    """Return (lat, lon, alt) from a decoded Position, or None without a fix.
+
+    The library adds float latitude/longitude beside the integer latitudeI and
+    longitudeI fields (1e-7 degrees). A position of exactly 0,0, or one with no
+    coordinates, is the firmware saying it has no fix.
+    """
+    lat_i, lon_i = position.get("latitudeI"), position.get("longitudeI")
+    if isinstance(lat_i, int) and isinstance(lon_i, int):
+        lat, lon = lat_i / 1e7, lon_i / 1e7
+    else:
+        lat, lon = position.get("latitude"), position.get("longitude")
+        if not isinstance(lat, int | float) or not isinstance(lon, int | float):
+            return None
+    if (lat, lon) == (0, 0) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    alt = position.get("altitude", 0)
+    return float(lat), float(lon), float(alt if isinstance(alt, int | float) else 0)
+
+
+def decode(
+    packet: dict[str, Any], channel: int, me: str, node_positions: bool = False
+) -> LoraIn | None:
+    """Turn a received Meshtastic packet into a LoraIn, or None if not accepted.
+
+    ``node_positions`` also accepts plain POSITION_APP reports on the channel,
+    so a standalone GPS radio shows on the TAK map (off by default, as the phone
+    apps' Mesh-to-CoT is).
+    """
     d = packet.get("decoded") or {}
     on_channel = packet.get("channel", 0) == channel
     direct_to_me = bool(packet.get("pkiEncrypted")) and packet.get("toId") == me
@@ -713,6 +1152,23 @@ def decode(packet: dict[str, Any], channel: int, me: str) -> LoraIn | None:
     if d.get("portnum") == "TEXT_MESSAGE_APP" and on_channel:
         name = ((packet.get("_user") or {}).get("longName")) or node
         return LoraIn("text", node, name, text=d.get("text", ""))
+    if d.get("portnum") == "POSITION_APP" and on_channel and node_positions:
+        if node == me:
+            return None
+        point = read_position(d.get("position") or {})
+        if point is None:
+            return None
+        name = ((packet.get("_user") or {}).get("longName")) or node
+        pos = d.get("position") or {}
+        manual = pos.get("locationSource") == "LOC_MANUAL"
+        return LoraIn(
+            "pli",
+            node,
+            name,
+            point=point,
+            source="fixed" if manual else "node",
+            fix_at=None if manual else fix_time(pos, time.time()),
+        )
     if d.get("portnum") != "ATAK_PLUGIN":
         return None
     payload = d.get("payload")
@@ -725,7 +1181,61 @@ def decode(packet: dict[str, Any], channel: int, me: str) -> LoraIn | None:
         return None
     if m is None:
         return None
-    return LoraIn(m.kind, node, m.callsign or node, m.to, m.text, m.point, m.uid)
+    return LoraIn(
+        m.kind, node, m.callsign or node, m.to, m.text, m.point, m.uid, m.source
+    )
+
+
+def forwarder_in(packet: dict[str, Any], channel: int, me: str) -> ForwarderIn | None:
+    """Return a port 257 packet on the relayed channel, or to this radio."""
+    d = packet.get("decoded") or {}
+    if d.get("portnum") != "ATAK_FORWARDER":
+        return None
+    on_channel = packet.get("channel", 0) == channel
+    to_me = packet.get("toId") == me
+    node = packet.get("fromId") or ""
+    payload = d.get("payload")
+    if not (on_channel or to_me) or node == me:
+        return None
+    if not isinstance(payload, bytes | bytearray) or not payload:
+        return None
+    name = ((packet.get("_user") or {}).get("longName")) or node
+    return ForwarderIn(node, name, bytes(payload))
+
+
+#: A channel key the operator generated: 16 or 32 bytes (AES-128 or AES-256).
+#: A one-byte psk is a shorthand for the published default key, and an empty
+#: one is no encryption (Meshtastic channel.proto, ChannelSettings.psk).
+PRIVATE_PSK_LENGTHS = (16, 32)
+
+
+def select_channel(
+    channels: list[tuple[int, int, str, bytes]], name: str, allow_primary: bool
+) -> int:
+    """Pick the channel index the gateway relays, or refuse.
+
+    ``channels`` is (index, role, name, psk) per slot; role 0 is DISABLED.
+    The bench rule was "never index 0", because there index 0 was the public
+    mesh. The FTX deployment instead makes its private channel the primary,
+    because the phone apps' built-in TAK servers only relay on a primary channel
+    with a non-default name and key (Meshtastic-Apple 2.7.30). So index 0 is
+    accepted only when asked for and only when its key is an operator's key.
+    """
+    found = [c for c in channels if c[1] and c[2] == name]
+    if len(found) != 1:
+        raise SystemExit(f"FAIL: channel {name!r} not found exactly once")
+    index, _role, _name, psk = found[0]
+    if index == 0:
+        if not allow_primary:
+            raise SystemExit(
+                f"FAIL: {name!r} is the primary channel; pass --allow-primary"
+            )
+        if len(psk) not in PRIVATE_PSK_LENGTHS:
+            raise SystemExit(
+                f"FAIL: primary channel {name!r} has a default or empty key; "
+                "set a private key before relaying on it"
+            )
+    return index
 
 
 @dataclass
@@ -751,6 +1261,56 @@ class Proxy:
     task: asyncio.Task | None = None
 
 
+@dataclass
+class Failover:
+    """Whether a standby gateway relays, from probes of the authority.
+
+    Pure: fed one probe result at a time, it says whether to relay. A gateway
+    with no standby target is built active and never fed.
+    """
+
+    active: bool = False
+    fails: int = 0
+    oks: int = 0
+
+    def observe(self, reachable: bool) -> bool:
+        """Record one probe; return whether this gateway relays now."""
+        if reachable:
+            self.oks, self.fails = self.oks + 1, 0
+            if self.active and self.oks >= FAILBACK_AFTER:
+                self.active = False
+        else:
+            self.fails, self.oks = self.fails + 1, 0
+            if not self.active and self.fails >= FAILOVER_AFTER:
+                self.active = True
+        return self.active
+
+
+def multicast_socket(group: tuple[str, int], iface: str) -> socket.socket:
+    """Open a non-blocking UDP socket joined to `group` on the interface `iface`.
+
+    Loopback is off, so the gateway never reads back what it sent; other hosts
+    on the access network, the phones, receive it as usual.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("", group[1]))
+    membership = struct.pack(
+        "4s4s", socket.inet_aton(group[0]), socket.inet_aton(iface)
+    )
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(iface))
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, MULTICAST_TTL)
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 0)
+    sock.setblocking(False)
+    return sock
+
+
+def multicast_group_for(xml: bytes) -> tuple[str, int]:
+    """Return the ATAK multicast group a CoT event belongs on."""
+    return CHAT_GROUP if b'type="b-t-f"' in xml else SA_GROUP
+
+
 class Gateway:
     """Radio + PyTAK connections around a Translator."""
 
@@ -758,13 +1318,37 @@ class Gateway:
         """Hold arguments and state; nothing connects until run()."""
         self.a = a
         self.tr = Translator(a.uid, frozenset(a.room), a.lora_format, a.pli_interval)
+        self.multicast = getattr(a, "tak", "server") == "multicast"
+        if self.multicast:
+            # Phones send remote contacts' direct messages here (DIRECT_PORT).
+            self.tr.own_endpoint = f"{a.multicast_if}:{DIRECT_PORT}:tcp"
+        self.direct_open = 0
         self.writer: asyncio.StreamWriter | None = None
         self.pending: list[tuple[float, bytes]] = []
         self.proxies: dict[str, Proxy] = {}
         self.stats = dict.fromkeys(
             ("to_tak", "to_lora", "refused", "flushed", "overflow", "connects"), 0
         )
-        self.stats.update(proxies=0, proxy_fallback=0)
+        self.stats.update(
+            proxies=0,
+            proxy_fallback=0,
+            standby_dropped=0,
+            multicast_protobuf=0,
+            direct_in=0,
+            direct_out=0,
+            direct_fallback=0,
+        )
+        standby = getattr(a, "standby_while_reachable", None)
+        self.failover = Failover(active=standby is None)
+        self.mc: dict[tuple[str, int], socket.socket] = {}
+        self.refused_mtime: float | None = None
+        # Pins on port 257 (B-20): reassembly, and packets waiting to go out.
+        self.forwarder = atak_forwarder.Receiver()
+        self.forwarder_out: asyncio.Queue[bytes] = asyncio.Queue()
+
+    def relaying(self) -> bool:
+        """Whether this gateway relays now (always, unless it is a standby)."""
+        return self.failover.active
 
     def radio_up(self, loop: asyncio.AbstractEventLoop, inbox: asyncio.Queue) -> None:
         """Open the radio and route accepted packets into the event loop."""
@@ -772,20 +1356,44 @@ class Gateway:
         from pubsub import pub
 
         self.iface = SerialInterface(self.a.dev or glob.glob("/dev/ttyACM*")[0])
-        idx = [
-            c.index
-            for c in self.iface.localNode.channels
-            if c.role and c.settings.name == CHANNEL
-        ]
-        if len(idx) != 1 or idx[0] == 0:
-            raise SystemExit("FAIL: MULE-TEST not found exactly once off index 0")
-        self.ch, self.me = idx[0], self.iface.getMyNodeInfo()["user"]["id"]
+        self.ch = select_channel(
+            [
+                (c.index, c.role, c.settings.name, bytes(c.settings.psk))
+                for c in self.iface.localNode.channels
+            ],
+            self.a.channel,
+            self.a.allow_primary,
+        )
+        self.me = self.iface.getMyNodeInfo()["user"]["id"]
+        if self.a.relay_node_positions:
+            precision = self.iface.localNode.channels[
+                self.ch
+            ].settings.module_settings.position_precision
+            if precision < FULL_POSITION_PRECISION:
+                # Meshtastic truncates positions on a channel to this many bits;
+                # the default 13 put a simulated radio about 3 km off (FTX
+                # verification record). Warn, do not refuse: the operator may
+                # have chosen it.
+                log("warning", channel_position_precision=precision, wants=32)
 
         def on_rx(packet: dict[str, Any], interface: Any) -> None:  # noqa: ANN401
             user = (interface.nodes or {}).get(packet.get("fromId"), {}).get("user")
-            m = decode({**packet, "_user": user}, self.ch, self.me)
+            m = decode(
+                {**packet, "_user": user},
+                self.ch,
+                self.me,
+                self.a.relay_node_positions,
+            )
             if m is not None:
                 loop.call_soon_threadsafe(inbox.put_nowait, m)
+                return
+            f = forwarder_in({**packet, "_user": user}, self.ch, self.me)
+            if f is not None:
+                loop.call_soon_threadsafe(inbox.put_nowait, f)
+                return
+            hb = read_heartbeat(packet, self.ch)
+            if hb is not None and hb["from"] != self.me:
+                self.heard_heartbeat(hb)
                 return
             port = (packet.get("decoded") or {}).get("portnum")
             if port in ("ATAK_PLUGIN", "TEXT_MESSAGE_APP"):
@@ -804,6 +1412,8 @@ class Gateway:
         # closure is collected when radio_up returns and nothing is ever received.
         self.on_rx = on_rx
         pub.subscribe(self.on_rx, "meshtastic.receive")
+        self.on_lost = radio_lost
+        pub.subscribe(self.on_lost, "meshtastic.connection.lost")
         log(
             "radio",
             node=self.me,
@@ -813,8 +1423,47 @@ class Gateway:
             rooms=sorted(self.a.room),
         )
 
+    def forwarder_in(self, f: ForwarderIn) -> LoraIn | None:
+        """Reassemble one port 257 packet; acknowledge a finished transfer."""
+        got = self.forwarder.add(f.payload, f.node, time.time())
+        if got.reply is not None:
+            # The sender retries up to three times without this
+            # (FountainChunkManager.sendTransfer, GenericCoTHandler).
+            self.iface.sendData(
+                got.reply,
+                destinationId=f.node,
+                portNum=atak_forwarder.PORT,
+                channelIndex=self.ch,
+                wantAck=False,
+            )
+        if got.xml is None:
+            if got.reason not in ("waiting for more blocks", "an ack"):
+                log("lora refused", frm=f.node, reason=got.reason)
+            return None
+        return LoraIn("cot", f.node, f.callsign, cot=got.xml)
+
+    async def forwarder_send(self) -> None:
+        """Send queued port 257 packets, spaced for airtime."""
+        while True:
+            packet = await self.forwarder_out.get()
+            self.iface.sendData(
+                packet,
+                destinationId="^all",
+                portNum=atak_forwarder.PORT,
+                channelIndex=self.ch,
+                wantAck=False,
+            )
+            await asyncio.sleep(FORWARDER_GAP_S)
+
     def lora_send(self, out: LoraOut) -> None:
         """Put one LoraOut on the air, if its encoded payload fits."""
+        if out.kind == "cot":
+            packets = atak_forwarder.outbound(out.cot, lambda: random.getrandbits(24))
+            for packet in packets:
+                self.forwarder_out.put_nowait(packet)
+            self.stats["to_lora"] += 1
+            log("tak->lora", kind="cot", uid=out.uid, packets=len(packets))
+            return
         payload, port = encode(out, self.a.uid)
         if len(payload) > USABLE_BYTES:
             # The framing constants are a pre-check on chat only; this is the
@@ -874,13 +1523,27 @@ class Gateway:
     async def pump_lora(self, inbox: asyncio.Queue) -> None:
         """Forward accepted LoRa messages to the server."""
         while True:
-            m: LoraIn = await inbox.get()
+            m: LoraIn | ForwarderIn = await inbox.get()
+            self.load_refused()
+            if m.node in self.tr.refused_nodes:
+                self.stats["refused"] += 1
+                continue  # not reassembled, not acknowledged
+            if not self.relaying():
+                self.stats["standby_dropped"] += 1
+                continue
+            if isinstance(m, ForwarderIn):
+                got = self.forwarder_in(m)
+                if got is None:
+                    continue
+                m = got
             for out in self.apply(self.tr.from_lora(m), "lora"):
                 # The sender as the server sees it, after any attribution.
                 sender = out.callsign or m.callsign
                 log("lora->tak", kind=m.kind, sender=sender, to=m.to)
                 self.stats["to_tak"] += 1
-                if not (out.via and await self.proxy_send(out)):
+                if self.multicast:
+                    await self.to_phones(out)
+                elif not (out.via and await self.proxy_send(out)):
                     await self.tak_send(out.xml)
 
     # ---- per-remote-EUD sessions -------------------------------------------
@@ -996,27 +1659,268 @@ class Gateway:
             except asyncio.IncompleteReadError:
                 raise ConnectionError("server closed") from None
             start = frame.find(b"<event")
-            if start >= 0:
+            if start >= 0 and self.relaying():
                 self.apply(self.tr.from_tak(frame[start:], time.time()), "tak")
 
     async def keepalive(self) -> None:
-        """Re-send this gateway's SA every 30 s."""
-        while True:
+        """Re-send this gateway's SA every 30 s (server mode only)."""
+        while not self.multicast:
             await asyncio.sleep(30)
             await self.tak_send(self.announce(), hold=False)
 
+    # ---- multicast mode: no TAK server behind this gateway -----------------
+
+    def multicast_send(self, xml: bytes) -> None:
+        """Send one CoT event to the ATAK multicast group it belongs on."""
+        group = multicast_group_for(xml)
+        try:
+            self.mc[group].sendto(xml, group)
+        except (OSError, KeyError) as e:
+            log("multicast send error", group=group[0], err=str(e)[:80])
+
+    async def multicast_session(self) -> None:
+        """Read ATAK's SA and chat multicast and relay it, while relaying."""
+        loop = asyncio.get_running_loop()
+        for group in (SA_GROUP, CHAT_GROUP):
+            self.mc[group] = multicast_socket(group, self.a.multicast_if)
+        log("multicast joined", iface=self.a.multicast_if)
+        server = await asyncio.start_server(
+            self.on_direct, self.a.multicast_if, DIRECT_PORT
+        )
+        log("direct port open", port=DIRECT_PORT)
+
+        async def read(group: tuple[str, int]) -> None:
+            sock = self.mc[group]
+            while True:
+                self.on_multicast(await loop.sock_recv(sock, 65535))
+
+        async with server:
+            await asyncio.gather(read(SA_GROUP), read(CHAT_GROUP))
+
+    async def to_phones(self, out: TakOut) -> None:
+        """Give one item to this node's phones.
+
+        A direct message goes to its recipient's own direct endpoint, so the
+        other phones on the Wi-Fi never receive it; only if the recipient named
+        none, or it does not answer, does it go to the chat group.
+        """
+        direct = self.tr.endpoints.get(out.to_uid) if out.to_uid else None
+        if direct is not None:
+            if await self.direct_send(direct, out.xml):
+                self.stats["direct_out"] += 1
+                return
+            log("direct send failed", to=out.to_uid)
+        if out.to_uid:
+            self.stats["direct_fallback"] += 1
+        self.multicast_send(out.xml)
+
+    async def direct_send(self, direct: tuple[str, int], xml: bytes) -> bool:
+        """Send one CoT event to a phone's direct port; False if it fails."""
+        try:
+            _, writer = await asyncio.wait_for(
+                asyncio.open_connection(*direct), PROBE_TIMEOUT_S
+            )
+        except (OSError, TimeoutError):
+            return False
+        try:
+            writer.write(xml)
+            await asyncio.wait_for(writer.drain(), PROBE_TIMEOUT_S)
+            return True
+        except (OSError, TimeoutError):
+            return False
+        finally:
+            writer.close()
+
+    async def on_direct(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        """Read the CoT a phone sends this gateway's direct port and relay it.
+
+        This is where a phone on this node sends a direct message to a contact
+        behind the other node, because the gateway gave that contact this
+        endpoint (Translator.own_endpoint).
+        """
+        if self.direct_open >= DIRECT_CONNECTIONS_MAX:
+            writer.close()
+            return
+        self.direct_open += 1
+        data = b""
+        try:
+            while len(data) < DIRECT_READ_MAX:
+                chunk = await asyncio.wait_for(
+                    reader.read(DIRECT_READ_MAX - len(data)), DIRECT_TIMEOUT_S
+                )
+                if not chunk:
+                    break
+                data += chunk
+        except (OSError, TimeoutError):
+            pass
+        finally:
+            self.direct_open -= 1
+            writer.close()
+        for event in EVENT_RE.findall(data):
+            self.stats["direct_in"] += 1
+            self.from_phone(event, "direct")
+
+    def on_multicast(self, data: bytes) -> None:
+        """Relay one multicast datagram from a phone to LoRa, while relaying."""
+        self.from_phone(data, "multicast")
+
+    def from_phone(self, data: bytes, source: str) -> None:
+        """Relay one CoT event from a phone on this node to LoRa, while relaying."""
+        if data[:1] == TAK_PROTO_MAGIC:
+            # TAK protocol version 1 (protobuf) on the mesh. Only XML (version
+            # 0) is decoded here; counted so an owner test can see whether the
+            # phones send it.
+            self.stats["multicast_protobuf"] += 1
+            return
+        start = data.find(b"<event")
+        if start < 0:
+            return
+        if not self.relaying():
+            self.stats["standby_dropped"] += 1
+            return
+        self.apply(self.tr.from_tak(data[start:], time.time()), source)
+
+    async def probe(self) -> None:
+        """Probe the authority and switch between standby and relaying."""
+        host, port = self.a.standby_while_reachable.rsplit(":", 1)
+        while True:
+            try:
+                _, writer = await asyncio.wait_for(
+                    asyncio.open_connection(host, int(port)), PROBE_TIMEOUT_S
+                )
+                writer.close()
+                reachable = True
+            except (OSError, TimeoutError):
+                reachable = False
+            was = self.failover.active
+            if self.failover.observe(reachable) != was:
+                log("failover", relaying=self.failover.active, authority=host)
+            await asyncio.sleep(PROBE_INTERVAL_S)
+
+    def load_refused(self) -> None:
+        """Re-read --refused-radios when the file changes: one node id a line."""
+        path = getattr(self.a, "refused_radios", None)
+        if not path:
+            return
+        try:
+            mtime = os.stat(path).st_mtime
+        except OSError:
+            mtime = None
+        if mtime == self.refused_mtime:
+            return
+        self.refused_mtime = mtime
+        nodes = set()
+        if mtime is not None:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    word = line.split("#", 1)[0].strip()
+                    if NODE_ID.fullmatch(word):
+                        nodes.add(word)
+        self.tr.refused_nodes = frozenset(nodes)
+        log("refused radios", count=len(nodes))
+
+    def write_heard(self, now: float | None = None) -> None:
+        """Write the TAK users heard on LoRa recently, for the setup wizard."""
+        path = getattr(self.a, "heard", None)
+        if not path:
+            return
+        now = time.time() if now is None else now
+        rows = [
+            {"node": node, "callsign": cs, "uid": uid, "last_heard": int(t)}
+            for node, (cs, uid, t, _amb) in sorted(self.tr.node_seen.items())
+            if now - t < HEARD_WINDOW_S
+        ]
+        tmp = f"{path}.new"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(rows, f)
+        os.replace(tmp, path)
+
+    async def watchdog(self) -> None:
+        """Tell systemd the event loop still runs; a hang stops the pings."""
+        sd_notify("READY=1")
+        while True:
+            sd_notify("WATCHDOG=1")
+            await asyncio.sleep(WATCHDOG_PING_S)
+
     async def report(self) -> None:
-        """Log counters every 60 s."""
+        """Log counters and refresh the heard list every 60 s."""
         while True:
             await asyncio.sleep(60)
             log("stats", **self.stats)
+            try:
+                self.write_heard()
+            except OSError as e:
+                log("heard list not written", err=str(e)[:120])
+
+    def heard_heartbeat(self, hb: dict[str, Any]) -> None:
+        """Record the newest host heartbeat for ftx_failover.py to read."""
+        path = getattr(self.a, "heartbeat_file", None)
+        if not path:
+            return
+        out = Path(path)
+        tmp = out.with_suffix(".new")
+        try:
+            tmp.write_text(json.dumps({**hb, "heard_at": time.time()}) + "\n")
+            os.replace(tmp, out)
+        except OSError as e:
+            log("heartbeat not recorded", err=str(e)[:120])
+        log("heartbeat heard", frm=hb["from"], epoch=hb["epoch"], state=hb["state"])
+
+    def own_epoch(self) -> int:
+        """Return this deployment's takeover number as this node knows it."""
+        try:
+            return int(Path(self.a.epoch_file).read_text().strip())
+        except (OSError, ValueError, TypeError, AttributeError):
+            return 0
+
+    def send_heartbeat(self, state: str) -> None:
+        """Put one host heartbeat on the channel."""
+        self.iface.sendData(
+            heartbeat_payload(self.own_epoch(), state),
+            destinationId="^all",
+            portNum=HEARTBEAT_PORT,
+            channelIndex=self.ch,
+            wantAck=False,
+        )
+
+    async def heartbeat(self) -> None:
+        """As the TAK host: say so on LoRa once a minute (backlog B-26).
+
+        While the handover file exists (ftx_failover.py handover), send three
+        handover heartbeats and stop, so the standby takes over at once.
+        """
+        handover = Path(getattr(self.a, "handover_file", None) or "/nonexistent")
+        while True:
+            if handover.exists():
+                for _ in range(3):
+                    self.send_heartbeat("handover")
+                    await asyncio.sleep(HANDOVER_REPEAT_S)
+                log("handover sent")
+                return
+            self.send_heartbeat("up")
+            await asyncio.sleep(HEARTBEAT_S)
 
     async def run(self) -> None:
         """Run until killed, reconnecting across authority swaps."""
         loop, inbox = asyncio.get_running_loop(), asyncio.Queue()
         self.radio_up(loop, inbox)
-        tasks = [self.pump_lora(inbox), self.keepalive(), self.report()]
+        tasks = [
+            self.pump_lora(inbox),
+            self.keepalive(),
+            self.report(),
+            self.forwarder_send(),
+            self.watchdog(),
+        ]
+        if getattr(self.a, "standby_while_reachable", None):
+            tasks.append(self.probe())
+        if getattr(self.a, "heartbeat_send", False):
+            tasks.append(self.heartbeat())
         self.background = [asyncio.create_task(c) for c in tasks]
+        if self.multicast:
+            await self.multicast_session()
+            return
         while True:
             try:
                 await self.session()
@@ -1033,9 +1937,25 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--host", default="tak.field")
     p.add_argument("--port", type=int, default=8089)
-    p.add_argument("--cert", required=True)
-    p.add_argument("--key", required=True)
-    p.add_argument("--ca", required=True)
+    p.add_argument("--cert", help="client certificate (server mode)")
+    p.add_argument("--key", help="client key (server mode)")
+    p.add_argument("--ca", help="CA certificate (server mode)")
+    p.add_argument(
+        "--tak",
+        choices=["server", "multicast"],
+        default="server",
+        help="where TAK traffic comes from: a TAK server (default), or ATAK's "
+        "standard multicast on the local network, for a node with no server",
+    )
+    p.add_argument(
+        "--multicast-if",
+        help="the IPv4 address of the interface to join multicast on",
+    )
+    p.add_argument(
+        "--standby-while-reachable",
+        metavar="HOST:PORT",
+        help="relay only while this TAK server cannot be reached",
+    )
     p.add_argument(
         "--no-hostname-check",
         action="store_true",
@@ -1050,9 +1970,37 @@ def main() -> None:
         help='relayed room, repeatable (default: "All Chat Rooms")',
     )
     p.add_argument("--lora-format", choices=["tak", "text"], default="tak")
+    p.add_argument("--channel", default=CHANNEL, help="relayed channel name")
+    p.add_argument(
+        "--allow-primary",
+        action="store_true",
+        help="allow the relayed channel to be the primary, if its key is private",
+    )
+    p.add_argument(
+        "--relay-node-positions",
+        action="store_true",
+        help="show plain Meshtastic radios' own GPS positions on the TAK map",
+    )
     p.add_argument("--pli-interval", type=float, default=60.0)
+    p.add_argument(
+        "--refused-radios",
+        help="file of radio node ids (!xxxxxxxx) whose traffic is dropped",
+    )
+    p.add_argument("--heard", help="where to write the TAK users heard on LoRa")
+    p.add_argument(
+        "--heartbeat-send",
+        action="store_true",
+        help="as the TAK host, send a heartbeat on LoRa once a minute (B-26)",
+    )
+    p.add_argument("--heartbeat-file", help="where to record host heartbeats heard")
+    p.add_argument("--epoch-file", help="the deployment's takeover number")
+    p.add_argument("--handover-file", help="if it exists, send handover heartbeats")
     a = p.parse_args()
     a.room = a.room or [ALL_CHAT]
+    if a.tak == "server" and not (a.cert and a.key and a.ca):
+        p.error("server mode needs --cert, --key and --ca")
+    if a.tak == "multicast" and not a.multicast_if:
+        p.error("multicast mode needs --multicast-if")
     asyncio.run(Gateway(a).run())
 
 

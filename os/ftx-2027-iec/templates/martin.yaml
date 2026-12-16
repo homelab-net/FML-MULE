@@ -1,0 +1,14 @@
+---
+# FTX 2027 experimental node ${node_name}: Martin tile server configuration.
+# Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
+#
+# Martin 2.1.0 generated_config.md: "listen_addresses: 0.0.0.0:3000" is the
+# default. Loopback here, so phones reach tiles only through nginx.
+listen_addresses: 127.0.0.1:3000
+# Martin 2.x changelog: the web UI defaults to enabled for loopback clients.
+# The program's Martin profile disables it (docs/prior-art/martin.md).
+web_ui: disable
+worker_processes: 2
+mbtiles:
+  sources:
+    ${martin_sources}

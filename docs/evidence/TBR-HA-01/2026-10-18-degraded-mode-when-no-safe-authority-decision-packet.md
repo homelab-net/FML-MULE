@@ -164,3 +164,12 @@ time stays `TBD`.
 **Relay packet accepted, 2026-10-25:** the [relay packet](2026-10-25-relay-for-partitioned-itak-users-decision-packet.md)
 is accepted behind its gates. Parameter 7 is amended only if those gates pass
 (that packet's section 9).
+
+**Changed for the FTX 2027 experiment, 2026-12-15, Cameron Zobrist (Program
+Owner):** "I want it to be auto", with heartbeats over LoRa between the nodes,
+then "Use the defaults". For the experimental track only
+(`docs/experiments/ftx-2027-iec/`, backlog B-26), the standby node starts the
+TAK server when the host has been silent on both HaLow and LoRa for 3 minutes,
+which parameter 7 forbade; it does not do so while the host is still heard on
+LoRa. After a split the newer host wins and the old one steps down. `TBR-HA-01`
+stays `OPEN`: this is a recorded deviation, not its answer.

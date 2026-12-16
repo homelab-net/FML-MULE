@@ -9,6 +9,7 @@ it is absent (CI); the bench host runs it.
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import random
@@ -16,6 +17,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -236,7 +238,13 @@ def test_radio_listener_survives_garbage_collection(
 
     from pubsub import pub
 
-    channel = NS(index=3, role=2, settings=NS(name="MULE-TEST"))
+    channel = NS(
+        index=3,
+        role=2,
+        settings=NS(
+            name="MULE-TEST", psk=bytes(32), module_settings=NS(position_precision=32)
+        ),
+    )
     node = NS(channels=[channel], localConfig=NS(lora=NS(hop_limit=0)))
 
     class FakeIface:
@@ -257,7 +265,16 @@ def test_radio_listener_survives_garbage_collection(
     got: list = []
     inbox = NS(put_nowait=got.append)
     loop = NS(call_soon_threadsafe=lambda fn, item: fn(item))
-    args = NS(uid=GW_UID, room=[ROOM], lora_format="text", pli_interval=60.0, dev="x")
+    args = NS(
+        uid=GW_UID,
+        room=[ROOM],
+        lora_format="text",
+        pli_interval=60.0,
+        dev="x",
+        channel="MULE-TEST",
+        allow_primary=False,
+        relay_node_positions=False,
+    )
     g = gw.Gateway(args)
     g.radio_up(loop, inbox)
     gc.collect()
@@ -578,3 +595,666 @@ def test_an_oversize_position_is_refused_before_transmission() -> None:
     assert g.stats["refused"] == 1
     g.lora_send(gw.LoraOut("pli", "^all", "IP1", point=(1, 2, 3), uid=IP_UID))
     assert len(sent) == 1
+
+
+# ------------------------------------------- FTX 2027: channels and radio fixes
+# The FTX deployment relays its private primary channel and shows standalone GPS
+# radios as markers (docs/experiments/ftx-2027-iec/). These pin both.
+
+PRIVATE_KEY = bytes(range(32))
+
+
+def test_bench_rule_still_refuses_the_primary_channel_by_default() -> None:
+    chans = [(0, 1, "FTX", PRIVATE_KEY)]
+    with pytest.raises(SystemExit, match="allow-primary"):
+        gw.select_channel(chans, "FTX", allow_primary=False)
+
+
+def test_primary_channel_accepted_only_with_an_operator_key() -> None:
+    assert gw.select_channel([(0, 1, "FTX", PRIVATE_KEY)], "FTX", True) == 0
+    for psk in (b"", b"\x01", bytes(8)):  # none, default shorthand, too short
+        with pytest.raises(SystemExit, match="default or empty key"):
+            gw.select_channel([(0, 1, "FTX", psk)], "FTX", True)
+
+
+def test_secondary_channel_needs_no_flag_and_must_be_unique() -> None:
+    chans = [(0, 1, "LongFast", b"\x01"), (2, 2, "FTX", PRIVATE_KEY)]
+    assert gw.select_channel(chans, "FTX", False) == 2
+    with pytest.raises(SystemExit, match="exactly once"):
+        gw.select_channel([*chans, (3, 2, "FTX", PRIVATE_KEY)], "FTX", False)
+    with pytest.raises(SystemExit, match="exactly once"):
+        gw.select_channel([(2, 0, "FTX", PRIVATE_KEY)], "FTX", False)  # disabled
+
+
+def position_packet(lat_i: int, lon_i: int, frm: str = NODE) -> dict:
+    return {
+        "fromId": frm,
+        "channel": 0,
+        "decoded": {
+            "portnum": "POSITION_APP",
+            "position": {"latitudeI": lat_i, "longitudeI": lon_i, "altitude": 1830},
+        },
+        "_user": {"longName": "Tracker 7"},
+    }
+
+
+def test_node_positions_are_ignored_unless_enabled() -> None:
+    p = position_packet(388500000, -1049500000)
+    assert gw.decode(p, 0, "!00000001") is None
+    m = gw.decode(p, 0, "!00000001", node_positions=True)
+    assert m is not None and (m.kind, m.source, m.callsign) == (
+        "pli",
+        "node",
+        "Tracker 7",
+    )
+    assert m.point == pytest.approx((38.85, -104.95, 1830.0))
+
+
+def test_a_position_without_a_fix_or_from_itself_is_dropped() -> None:
+    assert gw.decode(position_packet(0, 0), 0, "!00000001", True) is None
+    assert gw.decode(position_packet(388500000, -1049500000), 0, NODE, True) is None
+
+
+def test_a_radio_fix_becomes_a_marker_not_a_contact() -> None:
+    m = gw.decode(position_packet(388500000, -1049500000), 0, "!00000001", True)
+    out = only(tr().from_lora(m, now=0))
+    assert isinstance(out, gw.TakOut) and out.via == ""  # gateway's own session
+    ev = ET.fromstring(out.xml)  # noqa: S314 (built by the module under test)
+    assert ev.get("uid") == "MESHTASTIC-22509C08"
+    assert ev.get("type") == gw.NODE_COT_TYPE
+    contact = ev.find("detail/contact")
+    assert contact is not None and contact.get("endpoint") is None
+    assert ev.find("detail/takv") is None
+    assert "radio GPS" in (ev.findtext("detail/remarks") or "")
+
+
+def test_a_radio_fix_carries_the_time_the_radio_took_it() -> None:
+    # CONOPS section 28: a late or rebroadcast fix must not look current.
+    from datetime import UTC, datetime
+
+    now = datetime(2027, 1, 20, 12, 0, tzinfo=UTC).timestamp()
+    took = now - 120
+    assert gw.fix_time({"timestamp": int(took), "time": int(now)}, now) == took
+    assert gw.fix_time({"time": int(took)}, now) == took  # no GPS timestamp sent
+    assert gw.fix_time({"time": 0}, now) is None  # a radio with no clock
+    assert gw.fix_time({"time": int(now + 3600)}, now) is None  # clock far ahead
+    assert gw.fix_time({"time": int(now + 30)}, now) == now  # a small step
+    pkt = position_packet(388500000, -1049500000)
+    pkt["decoded"]["position"]["time"] = int(time.time()) - 60
+    decoded = gw.decode(pkt, 0, "!00000001", True)
+    assert decoded is not None and decoded.fix_at == pkt["decoded"]["position"]["time"]
+    m = gw.LoraIn(
+        "pli", NODE, "RADIO", point=(38.8, -104.8, 0.0), source="node", fix_at=took
+    )
+    out = only(tr().from_lora(m, now=now))
+    ev = ET.fromstring(out.xml)  # noqa: S314 (built by the module under test)
+    assert ev.get("time") == gw.cot_time(at=took)
+    assert ev.get("stale") == gw.cot_time(gw.NODE_STALE_S, at=took)
+    late = gw.LoraIn(
+        "pli",
+        NODE,
+        "RADIO",
+        point=(38.8, -104.8, 0.0),
+        source="node",
+        fix_at=now - gw.NODE_STALE_S,
+    )
+    assert isinstance(only(tr().from_lora(late, now=now)), gw.Refused)
+
+
+def test_radio_markers_coming_back_from_the_server_are_echoes() -> None:
+    assert tr().is_echo("MESHTASTIC-22509C08")
+    assert not tr().is_echo("ANDROID-0123456789ab")
+
+
+def test_node_uid_matches_the_phone_apps_mesh_to_cot_form() -> None:
+    assert gw.node_uid("!0000beef") == "MESHTASTIC-0000BEEF"
+
+
+def _pli(lat: float, lon: float) -> bytes:
+    """TAKPacket.pli (field 5): sfixed32 latitude_i and longitude_i."""
+    import struct
+
+    body = (
+        bytes([1 << 3 | 5])
+        + struct.pack("<i", int(lat * 1e7))
+        + bytes([2 << 3 | 5])
+        + struct.pack("<i", int(lon * 1e7))
+    )
+    return _f(5, body)
+
+
+def test_a_pli_whose_callsign_equals_its_uid_is_still_a_tak_client() -> None:
+    # No tracker guess: on firmware 2.7.26 a TAK_TRACKER's TAKPacket fails to
+    # encode (PB_VALIDATE_UTF8, FTX verification record), and the heuristic
+    # misfired on TAK clients whose callsign equals their uid.
+    m = _rx(_contact(b"Tracker7", b"Tracker7") + _pli(38.85, -104.95))
+    assert m is not None and (m.kind, m.source) == ("pli", "tak")
+
+
+def test_a_tak_client_pli_keeps_its_own_identity() -> None:
+    m = _rx(_contact(b"ALPHA", b"ANDROID-0123456789ab") + _pli(38.85, -104.95))
+    assert m is not None and (m.kind, m.source) == ("pli", "tak")
+    out = only(tr().from_lora(m, now=0))
+    assert ET.fromstring(out.xml).get("uid") == "ANDROID-0123456789ab"  # noqa: S314
+
+
+def test_a_manual_position_is_not_labelled_gps() -> None:
+    p = position_packet(388500000, -1049500000)
+    p["decoded"]["position"]["locationSource"] = "LOC_MANUAL"
+    m = gw.decode(p, 0, "!00000001", node_positions=True)
+    out = only(tr().from_lora(m, now=0))
+    ev = ET.fromstring(out.xml)  # noqa: S314 (built by the module under test)
+    assert ev.find("detail/precisionlocation").get("geopointsrc") == "USER"
+    assert "fixed" in (ev.findtext("detail/remarks") or "")
+
+
+# ----------------------------------------- FTX 2027: LoRa fallback between nodes
+# A node with no TAK server relays ATAK multicast to LoRa, and only while the
+# authority's server cannot be reached (INITIAL-CAPABILITY.md section 5).
+
+
+def test_standby_switches_only_after_consecutive_probes() -> None:
+    f = gw.Failover()
+    for _ in range(gw.FAILOVER_AFTER - 1):
+        assert f.observe(reachable=False) is False
+    assert f.observe(reachable=True) is False  # one success resets the count
+    for _ in range(gw.FAILOVER_AFTER - 1):
+        assert f.observe(reachable=False) is False
+    assert f.observe(reachable=False) is True  # HaLow down: relay
+    for _ in range(gw.FAILBACK_AFTER - 1):
+        assert f.observe(reachable=True) is True
+    assert f.observe(reachable=False) is True  # a flap does not fail back
+    for _ in range(gw.FAILBACK_AFTER - 1):
+        assert f.observe(reachable=True) is True
+    assert f.observe(reachable=True) is False  # authority back: stand by
+
+
+def test_chat_goes_to_the_chat_group_and_everything_else_to_sa() -> None:
+    chat = gw.build_geochat("IP1", IP_UID, gw.ALL_CHAT, gw.ALL_CHAT, "hi")
+    pli = gw.build_pli("IP1", IP_UID, (1.0, 2.0, 3.0))
+    assert gw.multicast_group_for(chat) == gw.CHAT_GROUP
+    assert gw.multicast_group_for(pli) == gw.SA_GROUP
+
+
+def _multicast_gateway(standby: str | None) -> tuple[Any, list, list]:
+    from types import SimpleNamespace as NS
+
+    args = NS(
+        uid=GW_UID,
+        room=[ROOM],
+        lora_format="tak",
+        pli_interval=60.0,
+        dev="x",
+        tak="multicast",
+        multicast_if="10.77.0.2",
+        standby_while_reachable=standby,
+    )
+    g = gw.Gateway(args)
+    on_air: list = []
+    to_phones: list = []
+    g.lora_send = on_air.append
+    g.multicast_send = to_phones.append
+    return g, on_air, to_phones
+
+
+def test_a_standby_gateway_relays_nothing_either_way() -> None:
+    g, on_air, to_phones = _multicast_gateway("ots.ftx.lan:8089")
+    g.on_multicast(gw.build_pli("IP1", IP_UID, (1.0, 2.0, 3.0)))
+    inbox: asyncio.Queue = asyncio.Queue()
+    inbox.put_nowait(gw.LoraIn("pli", NODE, "R1", point=(1.0, 2.0, 3.0)))
+
+    async def one() -> None:
+        task = asyncio.create_task(g.pump_lora(inbox))
+        await asyncio.sleep(0.05)
+        task.cancel()
+
+    asyncio.run(one())
+    assert on_air == []
+    assert to_phones == []
+    assert g.stats["standby_dropped"] == 2
+
+
+def test_an_active_multicast_gateway_relays_both_ways() -> None:
+    g, on_air, to_phones = _multicast_gateway("ots.ftx.lan:8089")
+    for _ in range(gw.FAILOVER_AFTER):
+        g.failover.observe(reachable=False)
+    g.on_multicast(gw.build_pli("IP1", IP_UID, (1.0, 2.0, 3.0)))
+    assert [o.kind for o in on_air] == ["pli"]
+    inbox: asyncio.Queue = asyncio.Queue()
+    inbox.put_nowait(gw.LoraIn("pli", NODE, "R1", point=(1.0, 2.0, 3.0)))
+
+    async def one() -> None:
+        task = asyncio.create_task(g.pump_lora(inbox))
+        await asyncio.sleep(0.05)
+        task.cancel()
+
+    asyncio.run(one())
+    assert len(to_phones) == 1
+    assert b'callsign="R1"' in to_phones[0]
+
+
+def _active(g: object) -> None:
+    for _ in range(gw.FAILOVER_AFTER):
+        g.failover.observe(reachable=False)
+
+
+def _pump(g: object, *items: object) -> None:
+    inbox: asyncio.Queue = asyncio.Queue()
+    for m in items:
+        inbox.put_nowait(m)
+
+    async def run() -> None:
+        task = asyncio.create_task(g.pump_lora(inbox))
+        await asyncio.sleep(0.05)
+        task.cancel()
+
+    asyncio.run(run())
+
+
+HOST_UID = "ANDROID-host-person"
+PHONE_UID = "ANDROID-node-b-phone"
+
+
+def test_remote_contacts_name_the_gateway_as_their_direct_endpoint() -> None:
+    """In multicast mode a phone must send a remote contact's DM to the gateway.
+
+    With the server endpoint ("*:-1:stcp") a phone on a node with no server has
+    nowhere to send a reply while HaLow is down.
+    """
+    g, _, to_phones = _multicast_gateway("ots.ftx.lan:8089")
+    _active(g)
+    _pump(g, gw.LoraIn("pli", NODE, "HOST1", point=(1.0, 2.0, 3.0), uid=HOST_UID))
+    assert len(to_phones) == 1
+    assert b'endpoint="10.77.0.2:4242:tcp"' in to_phones[0]
+    assert b"stcp" not in to_phones[0]
+
+
+def test_a_server_mode_gateway_keeps_the_server_endpoint() -> None:
+    t = tr()
+    out = only(
+        t.from_lora(
+            gw.LoraIn("pli", NODE, "HOST1", point=(1.0, 2.0, 3.0), uid=HOST_UID)
+        )
+    )
+    assert b'endpoint="*:-1:stcp"' in out.xml
+
+
+def _phone_sa(endpoint: str) -> bytes:
+    xml = gw.build_pli("PHONE1", PHONE_UID, (1.0, 2.0, 3.0), endpoint=endpoint)
+    return xml
+
+
+def test_a_direct_message_from_lora_goes_to_the_one_phone() -> None:
+    """A DM for one phone on this node is not put on the shared chat group."""
+    g, _, to_phones = _multicast_gateway("ots.ftx.lan:8089")
+    _active(g)
+    g.on_multicast(_phone_sa("10.77.0.50:4242:tcp"))
+    sent: list = []
+
+    async def direct_send(direct: tuple[str, int], xml: bytes) -> bool:
+        sent.append((direct, xml))
+        return True
+
+    g.direct_send = direct_send
+    _pump(
+        g, gw.LoraIn("chat", NODE, "HOST1", to="PHONE1", text="just you", uid=HOST_UID)
+    )
+    assert to_phones == []
+    assert len(sent) == 1
+    assert sent[0][0] == ("10.77.0.50", 4242)
+    assert b"just you" in sent[0][1]
+    assert g.stats["direct_out"] == 1
+
+
+def test_a_direct_message_with_no_phone_endpoint_still_reaches_the_chat_group() -> None:
+    g, _, to_phones = _multicast_gateway("ots.ftx.lan:8089")
+    _active(g)
+    g.on_multicast(_phone_sa(gw.SERVER_ENDPOINT))
+    _pump(g, gw.LoraIn("chat", NODE, "HOST1", to="PHONE1", text="hi", uid=HOST_UID))
+    assert len(to_phones) == 1
+    assert g.stats["direct_fallback"] == 1
+
+
+def test_a_phone_reply_on_the_direct_port_goes_to_the_remote_node() -> None:
+    """The reply path: a phone's DM to a remote contact crosses LoRa to its node."""
+    g, on_air, _ = _multicast_gateway("ots.ftx.lan:8089")
+    _active(g)
+    g.on_multicast(_phone_sa("10.77.0.50:4242:tcp"))
+    _pump(g, gw.LoraIn("pli", NODE, "HOST1", point=(1.0, 2.0, 3.0), uid=HOST_UID))
+    on_air.clear()
+    reply = gw.build_geochat("PHONE1", PHONE_UID, "HOST1", HOST_UID, "back to you")
+
+    async def run() -> None:
+        server = await asyncio.start_server(g.on_direct, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        _, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"<?xml version='1.0'?>" + reply)
+        await writer.drain()
+        writer.close()
+        for _ in range(50):
+            if on_air:
+                break
+            await asyncio.sleep(0.01)
+        server.close()
+
+    asyncio.run(run())
+    out = only(on_air)
+    assert (out.kind, out.dest, out.to) == ("chat", NODE, "HOST1")
+    assert out.text == "back to you"
+    assert g.stats["direct_in"] == 1
+
+
+def test_a_standby_gateway_relays_nothing_from_the_direct_port() -> None:
+    g, on_air, _ = _multicast_gateway("ots.ftx.lan:8089")
+    reply = gw.build_geochat("PHONE1", PHONE_UID, "HOST1", HOST_UID, "hi")
+    g.from_phone(reply, "direct")
+    assert on_air == []
+    assert g.stats["standby_dropped"] == 1
+
+
+def test_only_a_phone_tcp_endpoint_is_a_direct_address() -> None:
+    assert gw.parse_endpoint("10.77.0.50:4242:tcp") == ("10.77.0.50", 4242)
+    for bad in (
+        "*:-1:stcp",
+        "10.77.0.50:4242:udp",
+        "phone.lan:4242:tcp",
+        "0.0.0.0:4242:tcp",
+        "239.2.3.1:6969:tcp",
+        "10.77.0.50:0:tcp",
+        "10.77.0.50:70000:tcp",
+        "10.77.0.50:4242",
+        "",
+    ):
+        assert gw.parse_endpoint(bad) is None, bad
+
+
+def test_protobuf_mesh_datagrams_are_counted_not_guessed_at() -> None:
+    g, on_air, _ = _multicast_gateway(None)
+    g.on_multicast(b"\xbf\x01\xbf\x12\x00")
+    assert on_air == []
+    assert g.stats["multicast_protobuf"] == 1
+
+
+def test_a_gateway_with_no_standby_target_always_relays() -> None:
+    g, _, _ = _multicast_gateway(None)
+    assert g.relaying() is True
+
+
+# --- radios refused by the administrator (FTX backlog B-18) ---------------------
+
+
+def test_a_refused_radio_reaches_nothing_and_others_still_do() -> None:
+    t = tr()
+    t.refused_nodes = frozenset({NODE})
+    for m in (
+        gw.LoraIn("chat", NODE, "LORA1", to=ROOM, text="hi"),
+        gw.LoraIn("pli", NODE, "LORA1", point=(38.8, -104.8, 0.0)),
+        gw.LoraIn("pli", NODE, "RADIO", point=(38.8, -104.8, 0.0), source="node"),
+    ):
+        got = only(t.from_lora(m))
+        assert isinstance(got, gw.Refused)
+        assert got.reason == "radio refused by the administrator"
+    other = only(t.from_lora(gw.LoraIn("chat", "!0000beef", "L2", to=ROOM, text="x")))
+    assert isinstance(other, gw.TakOut)
+
+
+def test_the_gateway_rereads_the_refused_file_and_writes_who_it_heard(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace as NS
+
+    refused, heard = tmp_path / "refused.txt", tmp_path / "heard.json"
+    args = NS(
+        uid=GW_UID,
+        room=[ROOM],
+        lora_format="tak",
+        pli_interval=60.0,
+        refused_radios=str(refused),
+        heard=str(heard),
+    )
+    g = gw.Gateway(args)
+    g.load_refused()
+    assert g.tr.refused_nodes == frozenset()  # no file yet: refuse nothing
+    refused.write_text(f"# header\n{NODE}\n!NOTANID\n!0000beef  # lost\n")
+    g.load_refused()
+    assert g.tr.refused_nodes == frozenset({NODE, "!0000beef"})
+    refused.write_text("")
+    import os
+
+    os.utime(refused, (time.time() + 5, time.time() + 5))
+    g.load_refused()
+    assert g.tr.refused_nodes == frozenset()
+
+    now = 10_000.0
+    g.tr.node_seen = {
+        NODE: ("ALPHA", "uid-a", now - 60, False),
+        "!0000beef": ("OLD", "uid-o", now - 2 * gw.HEARD_WINDOW_S, False),
+    }
+    g.write_heard(now)
+    assert json.loads(heard.read_text()) == [
+        {"node": NODE, "callsign": "ALPHA", "uid": "uid-a", "last_heard": 9940}
+    ]
+
+
+# --- map pins on port 257 (FTX backlog B-20) -------------------------------------
+
+af = sys.modules["atak_forwarder"]
+
+
+def pin_xml(uid: str = "pin-1", typ: str = "b-m-p-s-m", lat: str = "38.83") -> bytes:
+    return (
+        f'<event version="2.0" uid="{uid}" type="{typ}" how="h-g-i-g-o" '
+        'time="2026-12-14T19:00:00Z" start="2026-12-14T19:00:00Z" '
+        f'stale="2027-12-14T19:00:00Z"><point lat="{lat}" lon="-104.82" '
+        'hae="0" ce="9" le="9"/><detail><contact callsign="Rally"/>'
+        '<_flow-tags_ TAK-Server-abc="2026-12-14T19:00:00Z"/>'
+        "</detail></event>"
+    ).encode()
+
+
+def test_a_pin_from_lora_reaches_the_server_and_people_do_not() -> None:
+    t = tr()
+    out = only(t.from_lora(gw.LoraIn("cot", NODE, "LORA1", cot=pin_xml())))
+    assert isinstance(out, gw.TakOut) and b'uid="pin-1"' in out.xml
+    person = gw.build_pli("ALPHA", "uid-a", (1.0, 2.0, 3.0))
+    chat = gw.build_geochat("A", "uid-a", ROOM, ROOM, "hi")
+    for bad in (person, chat, b"<event", pin_xml(uid="bad uid")):
+        assert isinstance(
+            only(t.from_lora(gw.LoraIn("cot", NODE, "L", cot=bad))), gw.Refused
+        )
+
+
+def test_a_server_pin_goes_to_lora_once_stripped_and_not_back() -> None:
+    t = tr()
+    out = only(t.from_tak(pin_xml(), 0))
+    assert isinstance(out, gw.LoraOut) and out.kind == "cot" and out.uid == "pin-1"
+    assert b"_flow-tags_" not in out.cot and b'callsign="Rally"' in out.cot
+    assert t.from_tak(pin_xml(), 10) == []  # unchanged: not sent again
+    moved = only(t.from_tak(pin_xml(lat="38.90"), 20))
+    assert isinstance(moved, gw.LoraOut)
+    # A pin that came in from LoRa is not sent back when the server relays it.
+    t.from_lora(gw.LoraIn("cot", NODE, "L", cot=pin_xml(uid="from-radio")), 30)
+    assert t.from_tak(pin_xml(uid="from-radio"), 31) == []
+    # And a pin this gateway sent, heard again on LoRa, is an echo.
+    echo = only(t.from_lora(gw.LoraIn("cot", NODE, "L", cot=pin_xml()), 40))
+    assert isinstance(echo, gw.Refused)
+
+
+def test_friendly_markers_are_pins_and_tak_clients_stay_positions() -> None:
+    t = tr()
+    marker = only(t.from_tak(pin_xml(uid="m1", typ="a-f-G-U-C"), 0))
+    assert isinstance(marker, gw.LoraOut) and marker.kind == "cot"
+    person = only(t.from_tak(gw.build_pli("ALPHA", "uid-a", (1.0, 2.0, 3.0)), 0))
+    assert isinstance(person, gw.LoraOut) and person.kind == "pli"
+    assert t.from_tak(pin_xml(uid="x", typ="t-x-c-t"), 0) == []
+
+
+def test_pins_stop_at_the_airtime_budget_and_size_limit() -> None:
+    t = tr()
+    sent, refused, now = 0, 0, 0.0
+    for i in range(40):
+        got = t.from_tak(pin_xml(uid=f"p{i}"), now)
+        sent += isinstance(got[0], gw.LoraOut)
+        refused += isinstance(got[0], gw.Refused)
+    small = af.packet_count(len(gw.zlib.compress(pin_xml())))
+    assert sent == gw.PIN_PACKET_BUDGET // small and refused == 40 - sent
+    later = only(t.from_tak(pin_xml(uid="later"), gw.PIN_WINDOW_S + 1))
+    assert isinstance(later, gw.LoraOut)
+    import hashlib
+
+    noise = "".join(hashlib.sha256(bytes([i])).hexdigest() for i in range(40))
+    huge = pin_xml(uid="huge").replace(
+        b"</detail>", f"<remarks>{noise}</remarks></detail>".encode()
+    )
+    assert isinstance(only(tr().from_tak(huge, 0)), gw.Refused)
+
+
+def test_port_257_packets_are_taken_from_the_channel_only() -> None:
+    pkt = {
+        "decoded": {"portnum": "ATAK_FORWARDER", "payload": b"\x78\x9c"},
+        "channel": 1,
+        "fromId": NODE,
+        "toId": "^all",
+        "_user": {"longName": "ALPHA"},
+    }
+    got = gw.forwarder_in(pkt, 1, "!00000001")
+    assert got == gw.ForwarderIn(NODE, "ALPHA", b"\x78\x9c")
+    assert gw.forwarder_in({**pkt, "channel": 0}, 1, "!00000001") is None
+    assert gw.forwarder_in({**pkt, "fromId": "!00000001"}, 1, "!00000001") is None
+
+
+def test_the_gateway_reassembles_acknowledges_and_queues_pins(tmp_path: Path) -> None:
+    from types import SimpleNamespace as NS
+
+    args = NS(uid=GW_UID, room=[ROOM], lora_format="tak", pli_interval=60.0)
+    g = gw.Gateway(args)
+    g.ch = 0
+    sent: list = []
+    g.iface = NS(sendData=lambda *a, **k: sent.append((a, k)))
+    big = pin_xml().replace(
+        b"</detail>", b"<remarks>" + bytes(range(65, 91)) * 20 + b"</remarks></detail>"
+    )
+    payload = bytes([af.TYPE_COT]) + gw.zlib.compress(big, 0)
+    packets = af.fountain(payload, af.PLUGIN_BLOCK, iter(range(1, 99)).__next__)
+    results = [g.forwarder_in(gw.ForwarderIn(NODE, "ALPHA", p)) for p in packets]
+    done = [r for r in results if r is not None]
+    assert len(done) == 1 and done[0].kind == "cot" and done[0].cot == big
+    ((ack_args, ack_kw),) = sent
+    assert ack_kw["destinationId"] == NODE and ack_kw["portNum"] == af.PORT
+    assert ack_args[0][6] == af.ACK_COMPLETE
+    g.lora_send(gw.LoraOut("cot", "^all", "Rally", uid="pin-1", cot=pin_xml()))
+    assert g.forwarder_out.qsize() == 2  # one packet for each app
+
+
+def test_a_lost_radio_ends_the_gateway_so_systemd_restarts_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The library reports the radio gone and keeps the process alive; in the
+    # lab (2026-12-14) the gateway sat dead with no radio for good.
+    from types import SimpleNamespace as NS
+
+    exits: list[int] = []
+    monkeypatch.setattr(gw.os, "_exit", exits.append)
+    gw.radio_lost(NS(_wantExit=False))
+    assert exits == [gw.RADIO_LOST_EXIT]
+    gw.radio_lost(NS(_wantExit=True))  # the gateway closed it itself
+    assert exits == [gw.RADIO_LOST_EXIT]
+
+
+def test_systemd_notify_messages_reach_the_socket(tmp_path: Path) -> None:
+    import socket
+
+    path = str(tmp_path / "notify")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as srv:
+        srv.bind(path)
+        srv.settimeout(2)
+        assert gw.sd_notify("READY=1", {"NOTIFY_SOCKET": path})
+        assert srv.recv(64) == b"READY=1"
+    assert not gw.sd_notify("READY=1", {})  # not started by systemd
+
+
+def test_the_gateway_tells_systemd_it_is_ready_then_keeps_pinging(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[str] = []
+    monkeypatch.setattr(gw, "sd_notify", sent.append)
+    monkeypatch.setattr(gw, "WATCHDOG_PING_S", 0.01)
+    g = gw.Gateway.__new__(gw.Gateway)
+
+    async def go() -> None:
+        t = asyncio.create_task(g.watchdog())
+        await asyncio.sleep(0.05)
+        t.cancel()
+
+    asyncio.run(go())
+    assert sent[0] == "READY=1"
+    assert sent.count("WATCHDOG=1") >= 2
+
+
+# --- the TAK host's heartbeat (FTX backlog B-26) --------------------------------
+
+
+def _hb_packet(payload: bytes, channel: int = 0, frm: str = "!host0001") -> dict:
+    return {
+        "fromId": frm,
+        "channel": channel,
+        "decoded": {"portnum": "PRIVATE_APP", "payload": payload},
+    }
+
+
+def test_a_heartbeat_round_trips_and_fits_well_inside_a_packet() -> None:
+    raw = gw.heartbeat_payload(7, "up")
+    assert len(raw) < 40
+    got = gw.read_heartbeat(_hb_packet(raw), 0)
+    assert got == {"from": "!host0001", "epoch": 7, "state": "up"}
+
+
+def test_only_a_well_formed_heartbeat_on_our_channel_counts() -> None:
+    raw = gw.heartbeat_payload(1, "handover")
+    assert gw.read_heartbeat(_hb_packet(raw, channel=1), 0) is None
+    for bad in (
+        b"FTXHB1 not json",
+        b"FTXHB1 " + b'{"e":1,"s":"takeover"}',
+        b"FTXHB1 " + b'{"e":-1,"s":"up"}',
+        b"OTHER " + b'{"e":1,"s":"up"}',
+        b"FTXHB1 " + b"x" * 200,
+    ):
+        assert gw.read_heartbeat(_hb_packet(bad), 0) is None, bad
+    text = {"fromId": "!x", "channel": 0, "decoded": {"portnum": "TEXT_MESSAGE_APP"}}
+    assert gw.read_heartbeat(text, 0) is None
+
+
+def test_a_heard_heartbeat_is_recorded_for_the_failover_check(tmp_path: Path) -> None:
+    from types import SimpleNamespace as NS
+
+    g = gw.Gateway.__new__(gw.Gateway)
+    g.a = NS(heartbeat_file=str(tmp_path / "hb.json"))
+    g.heard_heartbeat({"from": "!host0001", "epoch": 3, "state": "up"})
+    got = json.loads((tmp_path / "hb.json").read_text())
+    assert (got["epoch"], got["state"]) == (3, "up")
+    assert abs(got["heard_at"] - time.time()) < 5
+
+
+def test_the_host_sends_its_takeover_number_and_hands_over(tmp_path: Path) -> None:
+    from types import SimpleNamespace as NS
+
+    (tmp_path / "epoch").write_text("4\n")
+    sent: list = []
+    g = gw.Gateway.__new__(gw.Gateway)
+    g.a = NS(epoch_file=str(tmp_path / "epoch"), handover_file=str(tmp_path / "ho"))
+    g.ch = 0
+    g.iface = NS(sendData=lambda payload, **kw: sent.append((payload, kw)))
+    g.send_heartbeat("up")
+    assert gw.read_heartbeat(_hb_packet(sent[0][0]), 0)["epoch"] == 4
+    assert sent[0][1]["portNum"] == gw.HEARTBEAT_PORT
+    assert sent[0][1]["destinationId"] == "^all"
+    sent.clear()
+    (tmp_path / "ho").write_text("")
+    old = gw.HANDOVER_REPEAT_S
+    gw.HANDOVER_REPEAT_S = 0
+    try:
+        asyncio.run(asyncio.wait_for(g.heartbeat(), 5))
+    finally:
+        gw.HANDOVER_REPEAT_S = old
+    states = [gw.read_heartbeat(_hb_packet(p), 0)["state"] for p, _ in sent]
+    assert states == ["handover"] * 3

@@ -19,6 +19,8 @@ driven by the shell procedure beside it, and `capture-telemetry.py`,
 `tak-blackhole-relay.py`, `tak-partition-analyze.py`,
 `tak-partition-sweep-analyze.py` and `wintak-export.js`, which are run directly.
 `unishox2_decode.py` is not run; it is the module `fml-lora-gw.py` imports to read compressed strings.
+`atak_forwarder.py` is not run either: `fml-lora-gw.py` imports it to carry map pins on Meshtastic's
+ATAK_FORWARDER port in the forms the ATAK plugin and the iOS app use (FTX backlog B-20).
 Two of the procedures emit
 `SIMULATED` transport numbers (below), which by rule say nothing physical, one
 serves the operator status view from the node's real readings, one induces a
@@ -95,6 +97,12 @@ a remote node, because a server routes a direct message only to the connection
 bound to the recipient. It carries each sender's own uid in
 `Contact.device_callsign`, so a user is one identity whether reached over IP or
 LoRa, and it refuses a carried uid that already belongs to a local client.
+
+With `--standby-while-reachable HOST:PORT` it relays nothing while it can reach
+that server and takes over after about 30 s without it; with `--tak multicast`
+its TAK side is ATAK's default mesh multicast on one interface instead of a
+server. Together they are the FTX access node's LoRa fallback
+(`docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md` section 5).
 
 It reads upstream's compressed `TAKPacket` strings as well as plain ones,
 honouring `is_compressed`, through a bounded pure-Python Unishox2 decoder

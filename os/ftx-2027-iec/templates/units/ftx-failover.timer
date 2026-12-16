@@ -1,0 +1,12 @@
+# FTX 2027 experimental node ${node_name}: check every 15 s, well inside the
+# 3 minutes of silence a takeover waits for.
+[Unit]
+Description=TAK host takeover and step-down check every 15 s (FTX experimental)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

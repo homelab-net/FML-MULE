@@ -68,6 +68,10 @@ paths = [
   # would make the repository unable to test its own controls.
   '''^mission/examples/invalid-real-flag\.json$''',
   '''^test/unit/.*$''',
+  # The FTX laboratory smoke test wraps the certificate the lab server has just
+  # issued in PEM armour, so it spells the armour line; it holds no certificate.
+  # Program Owner approved on 2026-12-13 (PR 248).
+  '''^test/ftx-2027-iec/lab_smoke\.py$''',
 ]
 
 regexes = [
@@ -76,4 +80,10 @@ regexes = [
   '''=\s*TBD\s*$''',
   ''':\s*TBD\s*$''',
   '''TBD''',
+  # The FTX 2027 experimental templates (os/ftx-2027-iec/templates/) fill
+  # values at install time with string.Template, e.g. wpa_passphrase=${wifi_psk}.
+  # Only a bare ${lower_case_name} is allowed, optionally closing a Markdown
+  # code span where a document quotes the template; any literal value still
+  # fires. Program Owner approved on 2026-12-13 (PR 248).
+  '''=\s*\$\{[a-z_]+\}`?\s*$''',
 ]

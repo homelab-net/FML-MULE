@@ -1,0 +1,11 @@
+# FTX 2027 experimental node ${node_name}: refresh the status page every 30 s.
+[Unit]
+Description=Refresh the FTX node status page
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

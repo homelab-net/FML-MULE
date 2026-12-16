@@ -1,0 +1,9 @@
+# FTX 2027 experimental node ${node_name}: restart a TAK process that runs but
+# no longer answers on its port (ftx_heal.py; backlog B-22). A recorded
+# deviation for TBR-HA-01 (INITIAL-CAPABILITY.md section 3).
+[Unit]
+Description=Restart a TAK server process that stopped answering (FTX experimental)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/fml-ftx/ftx_heal.py --state /var/lib/fml-ftx/heal.json

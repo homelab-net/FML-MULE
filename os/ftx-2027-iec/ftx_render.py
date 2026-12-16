@@ -1,0 +1,750 @@
+#!/usr/bin/env python3
+"""Render one FTX 2027 experimental node's configuration from deployment data.
+
+EXPERIMENTAL TRACK. This file belongs to the January 2027 initial experimental
+capability (``docs/experiments/ftx-2027-iec/``). It is not the production
+renderer: that is ``mule.configuration`` (FML-ADR-083), which refuses on every
+value an open trade still owns. This one renders a deliberately simplified
+two-or-more-node deployment the Program Owner directed on 2026-12-13, and every
+place it departs from a production decision is listed in
+``docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md``.
+
+Inputs, kept apart on purpose (tasking section 7):
+
+- ``deployment.yml``: what every node of one deployment shares. Safe to copy
+  between nodes; carries no secret and no real identity.
+- ``node.yml``: this node's name, role, address and interfaces.
+- ``secrets.env``: generated on the node by ``install.sh``, mode 0600, never
+  committed. Only ``render`` reads it, and only to fill the few files that need
+  a secret (the access point passphrase).
+- ``regions/<id>/profile.yml``: the repository's region profile. The access
+  point channel and country come from it, never from a literal here.
+
+Usage:
+  ftx_render.py check  --deployment D --node N
+  ftx_render.py render --deployment D --node N --secrets S --out DIR
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import ipaddress
+import json
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from string import Template
+from typing import Any
+
+import yaml
+
+HERE = Path(__file__).resolve().parent
+TEMPLATES = HERE / "templates"
+REPO = HERE.parents[1]
+
+#: The roles a node may take. "authority" runs the one predefined OpenTAKServer
+#: (tasking section 3: "One predefined authoritative OTS instance"); "access"
+#: extends the access network and the maps over HaLow. Any node may carry a
+#: LoRa gateway: the authority's relays all the time, an access node's only
+#: while the authority cannot be reached, so each message crosses LoRa once.
+ROLES = ("authority", "access")
+#: Radio links a node may join the mesh by (node file mesh_links): the HaLow
+#: HAT (FML-ADR-062) and a conventional Wi-Fi radio (backlog B-24).
+MESH_BEARERS = ("halow", "wifi")
+#: secrets.env key for every mesh link's SAE passphrase.
+MESH_SECRET = "MESH_SAE"  # noqa: S105 (a key name, not a secret)
+
+#: Keys that would put a secret into a file meant to be copied between nodes.
+#: The check is by key name, which is the mistake that actually happens.
+SECRET_KEY_PATTERN = re.compile(r"(psk|passphrase|password|secret|token|key)$", re.I)
+
+#: Hostnames the deployment publishes on its local DNS. Fixed names, because the
+#: participant guide tells people what to type; the domain is deployment data.
+SERVICE_NAMES = ("ots", "maps", "enroll", "status")
+
+#: A map id becomes a URL path segment and a Martin source id.
+MAP_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+
+#: Where the LoRa gateway opens its radio. ftx_radio.py ensure (RADIO_LINK
+#: there) points it at the plugged-in radio before each start (backlog B-22).
+RADIO_LINK = "/run/fml-ftx-gw/radio"
+
+#: The access node that keeps a copy of the TAK host and takes over when it is
+#: gone (backlog B-26): the first node to join, the only one in a two-node
+#: deployment.
+STANDBY_INDEX = 2
+#: The TAK host's heartbeat files (ftx_failover.py, B-26): the takeover number
+#: the host sends, the flag that makes it hand over, and the newest heartbeat a
+#: gateway heard from another node.
+EPOCH_FILE = "/var/lib/fml-ftx/epoch"
+HANDOVER_FILE = "/run/fml-ftx-gw/handover"
+HEARTBEAT_FILE = "/run/fml-ftx-gw/heartbeat.json"
+
+#: hostapd ssid limit (IEEE 802.11: SSID is 0-32 octets).
+SSID_MAX_BYTES = 32
+
+#: Seconds between relayed positions per TAK identity. A TAKPacket of about
+#: 100 bytes takes about 1 s on air at US LongFast (SF11, 250 kHz, CR 4/5,
+#: 16-symbol preamble; the LoRa time-on-air formula, worked in
+#: VERIFICATION-AND-BACKLOG.md section 4), and every relay hop sends it again.
+#: Firmware 2.7.26 stops some sends above 40 % channel use (airtime.h
+#: max_channel_util_percent). Ten phones every 60 s through two relays would
+#: need about 50 %; every 120 s, about 25 %. The gateway's own default is 60 s.
+LORA_PLI_INTERVAL_S = 120
+
+#: OpenTAKServer's mutual-TLS CoT port, the one phones and the gateway use
+#: (templates/nginx-ots.conf and the eud_handler_ssl unit).
+TAK_TLS_PORT = 8089
+
+
+class DeploymentError(ValueError):
+    """The deployment data cannot produce a working, compliant node."""
+
+
+@dataclass(frozen=True)
+class Node:
+    """The resolved values one node is rendered from."""
+
+    name: str
+    role: str
+    index: int
+    address: ipaddress.IPv4Address
+    network: ipaddress.IPv4Network
+    authority: ipaddress.IPv4Address
+    ap_interface: str
+    uplink_interface: str
+    lora_device: str | None
+    mesh_links: tuple[dict[str, str], ...] = ()
+
+
+def _load_yaml(path: Path) -> dict[str, Any]:
+    data = yaml.safe_load(path.read_text("utf-8"))
+    if not isinstance(data, dict):
+        raise DeploymentError(f"{path}: expected a mapping at the top level")
+    return data
+
+
+def find_secret_keys(data: Any, where: str = "") -> list[str]:  # noqa: ANN401
+    """Return the dotted paths of keys whose names say they hold a secret."""
+    found: list[str] = []
+    if isinstance(data, dict):
+        for k, v in data.items():
+            path = f"{where}.{k}" if where else str(k)
+            if SECRET_KEY_PATTERN.search(str(k)):
+                found.append(path)
+            found.extend(find_secret_keys(v, path))
+    elif isinstance(data, list):
+        for i, v in enumerate(data):
+            found.extend(find_secret_keys(v, f"{where}[{i}]"))
+    return found
+
+
+def load_region(region_id: str, root: Path = REPO) -> dict[str, Any]:
+    """Read the access point parameters from the repository's region profile."""
+    path = root / "regions" / region_id / "profile.yml"
+    if not path.is_file():
+        raise DeploymentError(f"region profile {path} does not exist")
+    return _load_yaml(path)
+
+
+def resolve_ap(deployment: dict[str, Any], region: dict[str, Any]) -> dict[str, Any]:
+    """Pick the access point channel and country from the region profile.
+
+    A deployment may name a different channel only if the profile permits it:
+    the profile's ap_channel, or a 2.4 GHz non-DFS channel when the profile
+    permits 2.4 GHz (its own comment names 1, 6 and 11 as the fallback).
+    """
+    country = (region.get("region") or {}).get("country_code")
+    wifi = region.get("wifi") or {}
+    default = wifi.get("ap_channel")
+    bands = wifi.get("permitted_bands") or []
+    if country in (None, "TBD") or default in (None, "TBD"):
+        raise DeploymentError("region profile has no decided AP country or channel")
+    wanted = (deployment.get("wifi") or {}).get("channel", default)
+    permitted = {default}
+    if "2.4GHz" in bands:
+        permitted |= {1, 6, 11}
+    if wanted not in permitted:
+        raise DeploymentError(
+            f"AP channel {wanted} is not permitted by the region profile "
+            f"(permitted here: {sorted(permitted)})"
+        )
+    if wanted in (1, 6, 11):
+        return {"country": country, "channel": wanted, "hw_mode": "g", "ieee80211ac": 0}
+    return {"country": country, "channel": wanted, "hw_mode": "a", "ieee80211ac": 1}
+
+
+def resolve_node(deployment: dict[str, Any], node: dict[str, Any]) -> Node:
+    """Validate one node against its deployment and return its resolved values."""
+    lan = deployment.get("lan") or {}
+    try:
+        network = ipaddress.IPv4Network(lan["prefix"], strict=True)
+        authority = ipaddress.IPv4Address(lan["authority_address"])
+        address = ipaddress.IPv4Address(node["address"])
+    except (KeyError, ValueError) as e:
+        raise DeploymentError(f"bad LAN addressing: {e}") from e
+    if network.prefixlen > 22:
+        raise DeploymentError("the LAN prefix must be /22 or larger")
+    for what, a in (("authority_address", authority), ("node address", address)):
+        if a not in network:
+            raise DeploymentError(f"{what} {a} is outside {network}")
+    role = node.get("role")
+    if role not in ROLES:
+        raise DeploymentError(f"node role must be one of {ROLES}, not {role!r}")
+    if (role == "authority") != (address == authority):
+        raise DeploymentError(
+            "the authority node, and only it, shall hold lan.authority_address"
+        )
+    index = node.get("index")
+    if not isinstance(index, int) or not 1 <= index <= 9:
+        raise DeploymentError("node index must be an integer from 1 to 9")
+    name = str(node.get("name", ""))
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", name):
+        raise DeploymentError(f"node name {name!r} is not a valid hostname label")
+    return Node(
+        name=name,
+        role=role,
+        index=index,
+        address=address,
+        network=network,
+        authority=authority,
+        ap_interface=str(node.get("ap_interface", "wlan0")),
+        uplink_interface=str(node.get("uplink_interface", "eth0")),
+        lora_device=node.get("lora_device"),
+        mesh_links=tuple(_mesh_links(node)),
+    )
+
+
+def _mesh_links(node: dict[str, Any]) -> list[dict[str, str]]:
+    """Validate the node's radio mesh links: interface name and bearer."""
+    out = []
+    for link in node.get("mesh_links") or []:
+        iface = str((link or {}).get("interface", ""))
+        bearer = (link or {}).get("bearer")
+        if not re.fullmatch(r"[a-z][a-z0-9]{0,14}", iface):
+            raise DeploymentError(f"mesh link interface {iface!r} is not a usable name")
+        if bearer not in MESH_BEARERS:
+            raise DeploymentError(
+                f"mesh link bearer must be one of {MESH_BEARERS}, not {bearer!r}"
+            )
+        if iface in (str(node.get("ap_interface", "wlan0")), "br0", "bat0"):
+            raise DeploymentError(f"{iface} cannot be both a mesh link and {iface}")
+        out.append({"interface": iface, "bearer": bearer})
+    if len({x["interface"] for x in out}) != len(out):
+        raise DeploymentError("a mesh link interface is listed twice")
+    return out
+
+
+def wifi_frequency_mhz(channel: int) -> int:
+    """Centre frequency of a 2.4 or 5 GHz Wi-Fi channel (IEEE 802.11 numbering)."""
+    if 1 <= channel <= 13:
+        return 2407 + 5 * channel
+    if 32 <= channel <= 177:
+        return 5000 + 5 * channel
+    raise DeploymentError(f"Wi-Fi channel {channel} is not a 2.4 or 5 GHz channel")
+
+
+def resolve_mesh(
+    deployment: dict[str, Any], region: dict[str, Any], n: Node
+) -> list[dict[str, Any]]:
+    """Return each mesh link's radio settings, from the region profile.
+
+    A link renders only where the region profile permits its bearer and the
+    channel has been decided; nothing here picks a channel itself.
+    """
+    country = (region.get("region") or {}).get("country_code")
+    out = []
+    for link in n.mesh_links:
+        if country in (None, "TBD"):
+            raise DeploymentError("region profile has no decided country")
+        if link["bearer"] == "halow":
+            halow = region.get("halow") or {}
+            if halow.get("permitted") is not True:
+                raise DeploymentError(
+                    "HaLow is not marked permitted in the region profile "
+                    "(halow.permitted; TBR-RF-02, and the HAT's FCC grant)"
+                )
+            dep = deployment.get("halow") or {}
+            channel, op_class = dep.get("channel"), dep.get("op_class")
+            if not isinstance(channel, int) or not isinstance(op_class, int):
+                raise DeploymentError(
+                    "a HaLow mesh link needs halow.channel and halow.op_class, "
+                    "from Morse's channel table, in the deployment (TBR-RF-02)"
+                )
+            out.append(
+                {**link, "country": country, "channel": channel, "op_class": op_class}
+            )
+        else:
+            channel = (region.get("wifi") or {}).get("mesh_channel")
+            if not isinstance(channel, int):
+                raise DeploymentError(
+                    "a Wi-Fi mesh link needs wifi.mesh_channel decided in the "
+                    "region profile (TBR-RF-01)"
+                )
+            out.append(
+                {**link, "country": country, "frequency": wifi_frequency_mhz(channel)}
+            )
+    return out
+
+
+def node_mac(deployment: dict[str, Any], index: int, device: int) -> str:
+    """Return a stable, locally administered MAC for one of a node's devices.
+
+    Unique per deployment, node index and device (1 br0, 2 bat0), so it does
+    not depend on /etc/machine-id, which a cloned SD card repeats.
+    """
+    d = hashlib.sha256(str(deployment.get("name", "")).encode()).digest()
+    return f"02:{d[0]:02x}:{d[1]:02x}:{d[2]:02x}:{index:02x}:{device:02x}"
+
+
+def mesh_id(deployment: dict[str, Any]) -> str:
+    """Return the 802.11s mesh ID: stable per deployment, no name on the air."""
+    digest = hashlib.sha256(str(deployment.get("name", "")).encode()).hexdigest()
+    return f"ftx-{digest[:12]}"
+
+
+def dhcp_slice(n: Node) -> tuple[ipaddress.IPv4Address, ipaddress.IPv4Address]:
+    """Give each node a disjoint DHCP range inside the deployment prefix.
+
+    Every node runs its own DHCP server on the shared layer 2 segment, so phones
+    still get an address when the authority is down. Ranges never overlap, so
+    two servers can never hand out the same address. Node i owns the /24 at
+    offset i inside the prefix, hosts .10 to .250.
+    """
+    base = int(n.network.network_address) + 256 * n.index
+    first, last = ipaddress.IPv4Address(base + 10), ipaddress.IPv4Address(base + 250)
+    if last not in n.network:
+        raise DeploymentError(f"node index {n.index} has no DHCP slice in {n.network}")
+    return first, last
+
+
+def resolve_maps(deployment: dict[str, Any]) -> list[dict[str, Any]]:
+    """Validate the map list: ids, files, zoom ranges, attribution."""
+    out = []
+    for m in deployment.get("maps") or []:
+        mid = str(m.get("id", ""))
+        if not MAP_ID_PATTERN.fullmatch(mid):
+            raise DeploymentError(f"map id {mid!r} must match {MAP_ID_PATTERN.pattern}")
+        fmt = m.get("format", "jpg")
+        if fmt not in ("jpg", "png"):
+            raise DeploymentError(f"map {mid}: raster format must be jpg or png")
+        zmin, zmax = int(m.get("min_zoom", 0)), int(m.get("max_zoom", 0))
+        if not 0 <= zmin <= zmax <= 20:
+            raise DeploymentError(f"map {mid}: zoom range {zmin}-{zmax} is invalid")
+        if not m.get("attribution"):
+            raise DeploymentError(f"map {mid}: attribution is required (licensing)")
+        out.append(
+            {
+                "id": mid,
+                "title": str(m.get("title", mid)),
+                "format": fmt,
+                "min_zoom": zmin,
+                "max_zoom": zmax,
+                "attribution": str(m["attribution"]),
+            }
+        )
+    if len({m["id"] for m in out}) != len(out):
+        raise DeploymentError("map ids must be unique")
+    return out
+
+
+def check_map_stores(maps: list[dict[str, Any]], maps_dir: Path) -> None:
+    """Refuse a map whose MBTiles disagrees with what the deployment says.
+
+    The map source tells the phone which zooms and which format to ask for; a
+    source claiming z16 jpg against a z14 png store shows blank map past z14.
+    A store not yet present is skipped: the check runs again on the node.
+    """
+    import sqlite3
+
+    for m in maps:
+        path = maps_dir / f"{m['id']}.mbtiles"
+        if not path.is_file():
+            continue
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        meta = dict(db.execute("SELECT name, value FROM metadata"))
+        db.close()
+        want = {"format": m["format"], "minzoom": str(m["min_zoom"])}
+        want["maxzoom"] = str(m["max_zoom"])
+        wrong = {k: (v, meta.get(k)) for k, v in want.items() if meta.get(k) != v}
+        if wrong:
+            raise DeploymentError(
+                f"map {m['id']}: deployment and store disagree "
+                + ", ".join(f"{k} {a} vs {b}" for k, (a, b) in wrong.items())
+            )
+
+
+def check(deployment: dict[str, Any], node: dict[str, Any], root: Path = REPO) -> Node:
+    """Every refusal the renderer makes, without writing anything."""
+    leaked = find_secret_keys(deployment) + find_secret_keys(node)
+    if leaked:
+        raise DeploymentError(
+            "secret-bearing keys belong in secrets.env, not here: " + ", ".join(leaked)
+        )
+    n = resolve_node(deployment, node)
+    ssid = str((deployment.get("wifi") or {}).get("ssid", ""))
+    if not ssid or len(ssid.encode("utf-8")) > SSID_MAX_BYTES:
+        raise DeploymentError("wifi.ssid must be 1 to 32 bytes")
+    domain = str(deployment.get("domain", ""))
+    if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*", domain) or domain.endswith(
+        ".local"
+    ):
+        # .local is mDNS's (RFC 6762); a unicast name there resolves unreliably
+        # on iOS and Android.
+        raise DeploymentError(f"domain {domain!r} is not a usable local DNS suffix")
+    region = load_region(str(deployment.get("region", "")), root)
+    resolve_ap(deployment, region)
+    resolve_mesh(deployment, region, n)
+    resolve_maps(deployment)
+    lora = deployment.get("meshtastic") or {}
+    if n.lora_device and not lora.get("channel_name"):
+        raise DeploymentError("a node with a lora_device needs meshtastic.channel_name")
+    return n
+
+
+def read_secrets(path: Path) -> dict[str, str]:
+    """Parse KEY=VALUE lines; refuse a file other users can read."""
+    mode = path.stat().st_mode & 0o077
+    if mode:
+        raise DeploymentError(f"{path} is readable by group or others; chmod 600 it")
+    out = {}
+    for line in path.read_text("utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        k, _, v = line.partition("=")
+        out[k.strip()] = v.strip()
+    psk = out.get("WIFI_PSK", "")
+    if not 8 <= len(psk) <= 63:
+        raise DeploymentError("WIFI_PSK must be 8 to 63 characters")
+    return out
+
+
+def _fill(name: str, values: dict[str, Any]) -> str:
+    try:
+        text = Template((TEMPLATES / name).read_text("utf-8")).substitute(values)
+    except (KeyError, ValueError) as e:
+        raise DeploymentError(f"template {name}: {e}") from e
+    # nginx variables ($host) are legitimate output; an unfilled ${name} is not.
+    if "${" in text:
+        raise DeploymentError(f"template {name} left a placeholder unfilled")
+    return text
+
+
+def plan(
+    deployment: dict[str, Any], n: Node, maps: list[dict[str, Any]], ap: dict[str, Any]
+) -> dict[str, str]:
+    """Map each output path (relative to the render root) to its template."""
+    files = {
+        "etc/systemd/network/10-ftx-br0.netdev": "br0.netdev",
+        "etc/systemd/network/11-ftx-br0.network": "br0.network",
+        "etc/systemd/network/12-ftx-uplink.network": "uplink.network",
+        "etc/systemd/network/13-ftx-bat0.netdev": "bat0.netdev",
+        "etc/systemd/network/14-ftx-bat0.network": "bat0.network",
+        "etc/systemd/network/20-ftx-wan.network": "wan.network",
+        "etc/hostapd/ftx.conf": "hostapd.conf",
+        "etc/dnsmasq.d/ftx.conf": "dnsmasq.conf",
+        "etc/nginx/sites-available/ftx-portal": "nginx-portal.conf",
+        "etc/fml-ftx/martin.yaml": "martin.yaml",
+        "etc/systemd/system/ftx-martin.service": "units/ftx-martin.service",
+        "etc/chrony/conf.d/ftx.conf": "chrony-authority.conf"
+        if n.role == "authority"
+        else "chrony-access.conf",
+        "etc/systemd/system/ftx-hostapd.service": "units/ftx-hostapd.service",
+        "etc/systemd/system/ftx-status.service": "units/ftx-status.service",
+        "etc/systemd/system/ftx-status.timer": "units/ftx-status.timer",
+        # A hung board reboots itself (backlog B-22).
+        "etc/systemd/system.conf.d/50-ftx-watchdog.conf": "system-watchdog.conf",
+        "var/lib/fml-ftx/www/index.html": "portal-index.html",
+        "etc/systemd/system/ftx-maps-apply.path": "units/ftx-maps-apply.path",
+        "etc/systemd/system/ftx-maps-apply.service": "units/ftx-maps-apply.service",
+    }
+    if n.role == "authority":
+        files |= {
+            "etc/nginx/sites-available/ftx-ots": "nginx-ots.conf",
+            "etc/systemd/system/opentakserver.service": "units/opentakserver.service",
+            "etc/systemd/system/cot_parser.service": "units/cot_parser.service",
+            "etc/systemd/system/eud_handler_ssl.service": (
+                "units/eud_handler_ssl.service"
+            ),
+            "etc/systemd/system/ftx-ots-bootstrap.service": (
+                "units/ftx-ots-bootstrap.service"
+            ),
+            "etc/systemd/system/ftx-setup.service": "units/ftx-setup.service",
+            # Restarts a TAK process that runs but stopped answering (B-22).
+            "etc/systemd/system/ftx-heal.service": "units/ftx-heal.service",
+            "etc/systemd/system/ftx-heal.timer": "units/ftx-heal.timer",
+            # Steps down if a newer host took over (B-26).
+            "etc/systemd/system/ftx-failover.service": "units/ftx-failover.service",
+            "etc/systemd/system/ftx-failover.timer": "units/ftx-failover.timer",
+            # The standby's copy of this host (B-26).
+            "etc/systemd/system/ftx-replica-export.service": (
+                "units/ftx-replica-export.service"
+            ),
+            "etc/systemd/system/ftx-replica-export.timer": (
+                "units/ftx-replica-export.timer"
+            ),
+        }
+    else:
+        # Access nodes copy the host's maps (ftx_setup.py sync).
+        files |= {
+            "etc/systemd/system/ftx-map-sync.service": "units/ftx-map-sync.service",
+            "etc/systemd/system/ftx-map-sync.timer": "units/ftx-map-sync.timer",
+        }
+        if n.index == STANDBY_INDEX:
+            # The node that takes over as host keeps a copy of it (B-26).
+            files |= {
+                "etc/systemd/system/ftx-replica-pull.service": (
+                    "units/ftx-replica-pull.service"
+                ),
+                "etc/systemd/system/ftx-replica-pull.timer": (
+                    "units/ftx-replica-pull.timer"
+                ),
+                # Takes over when the host is gone (B-26).
+                "etc/systemd/system/ftx-failover.service": (
+                    "units/ftx-failover.service"
+                ),
+                "etc/systemd/system/ftx-failover.timer": "units/ftx-failover.timer",
+            }
+    if n.lora_device:
+        files["etc/systemd/system/ftx-lora-gw.service"] = "units/ftx-lora-gw.service"
+    return files
+
+
+def values_for(
+    deployment: dict[str, Any],
+    n: Node,
+    maps: list[dict[str, Any]],
+    ap: dict[str, Any],
+    secrets: dict[str, str],
+) -> dict[str, Any]:
+    """Every substitution value, in one place so a reviewer can read them all."""
+    first, last = dhcp_slice(n)
+    domain = deployment["domain"]
+    lora = deployment.get("meshtastic") or {}
+    # ots is the one authority (tasking section 3). The portal, maps and status
+    # resolve to the node answering the query: every node serves the same
+    # portal and map files and its own status, so they survive the authority.
+    names = f"address=/ots.{domain}/{n.authority}\n" + "\n".join(
+        f"address=/{s}.{domain}/{n.address}" for s in SERVICE_NAMES if s != "ots"
+    )
+    # This node first, then the authority: a phone keeps a name server when
+    # one of the two is down.
+    dns = str(n.address) if n.address == n.authority else f"{n.address},{n.authority}"
+    # The template indents the first entry, so the template itself stays
+    # valid YAML for yamllint.
+    martin_sources = "\n    ".join(
+        f"{m['id']}: /var/lib/fml-ftx/maps/{m['id']}.mbtiles" for m in maps
+    )
+    map_rows = (
+        "\n".join(
+            f"<li><b>{m['title']}</b> (zoom {m['min_zoom']}-{m['max_zoom']}): "
+            f'<a href="/sources/{m["id"]}.xml">live map for ATAK and iTAK</a> | '
+            f'<a href="/maps/{m["id"]}.mbtiles">offline copy for ATAK</a>'
+            f"<br><small>{m['attribution']}</small></li>"
+            for m in maps
+        )
+        or "<li>No maps are loaded on this node yet.</li>"
+    )
+    # OpenTAKServer binds a certificate to the user its common name names, and
+    # refuses hyphens in user names (defaultconfig.py, 1.8.4), so the gateway's
+    # identity uses underscores.
+    gw_user = "gw_" + n.name.replace("-", "_")
+    gw_args = ""
+    if n.lora_device:
+        common = (
+            # ftx_radio.py ensure points this at the radio before each start,
+            # so a replacement radio needs no new unit (B-22).
+            f"--dev {RADIO_LINK} --channel {lora['channel_name']} "
+            f"--allow-primary --pli-interval {LORA_PLI_INTERVAL_S}"
+            + (" --relay-node-positions" if lora.get("relay_node_positions") else "")
+        )
+        if n.role == "authority":
+            # Relays between OpenTAKServer and LoRa all the time.
+            # Radios refused from the setup wizard, and the TAK users it heard
+            # on LoRa for the wizard's list (backlog B-18; ftx_setup.py).
+            gw_args = (
+                f"--host ots.{domain} {common} --cert /etc/fml-ftx/gw/gw.pem "
+                "--key /etc/fml-ftx/gw/gw.key --ca /etc/fml-ftx/gw/ca.pem "
+                "--no-hostname-check --refused-radios /etc/fml-ftx/refused-radios.txt "
+                "--heard /var/lib/fml-ftx/gw/heard.json "
+                # Says on LoRa that this node is the TAK host, so the standby
+                # can tell it from a broken HaLow link (B-26).
+                f"--heartbeat-send --epoch-file {EPOCH_FILE} "
+                f"--handover-file {HANDOVER_FILE} --heartbeat-file {HEARTBEAT_FILE}"
+            )
+        else:
+            # The LoRa fallback between nodes (INITIAL-CAPABILITY.md section 5):
+            # no TAK server here, so ATAK's own multicast on this node's access
+            # network, relayed only while the authority cannot be reached.
+            gw_args = (
+                f"--tak multicast --multicast-if {n.address} "
+                f"--standby-while-reachable ots.{domain}:{TAK_TLS_PORT} {common} "
+                f"--heartbeat-file {HEARTBEAT_FILE}"
+            )
+    return {
+        "node_name": n.name,
+        "role": n.role,
+        "br0_mac": node_mac(deployment, n.index, 1),
+        "bat0_mac": node_mac(deployment, n.index, 2),
+        "address": str(n.address),
+        "prefixlen": n.network.prefixlen,
+        "netmask": str(n.network.netmask),
+        "authority": str(n.authority),
+        "ap_interface": n.ap_interface,
+        "uplink_interface": n.uplink_interface,
+        "ssid": deployment["wifi"]["ssid"],
+        "wifi_psk": secrets.get("WIFI_PSK", ""),
+        "country": ap["country"],
+        "channel": ap["channel"],
+        "hw_mode": ap["hw_mode"],
+        "ieee80211ac": ap["ieee80211ac"],
+        "dhcp_first": str(first),
+        "dhcp_last": str(last),
+        "domain": domain,
+        "dns_names": names,
+        "dns_servers": dns,
+        "martin_sources": martin_sources or "{}",
+        "map_rows": map_rows,
+        "deployment_name": deployment.get("name", "exercise"),
+        "gw_args": gw_args,
+        "lora_device": n.lora_device or "",
+        "gw_user": gw_user,
+        "bootstrap_args": f"--create-user {gw_user}" if n.lora_device else "",
+        "prefix": str(n.network),
+    }
+
+
+def map_source_xml(m: dict[str, Any], domain: str) -> str:
+    """Return an ATAK/iTAK custom map source for one map on the local node.
+
+    Same shape as docs/evidence/TBR-MAP-01/2026-09-04-mule-local-tiles.xml, the
+    file a real iTAK EUD rendered from on 2026-09-04. The host is a name, so the
+    phone reaches whichever node answers maps.<domain> (FML-ADR-031).
+    """
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        "<customMapSource>\n"
+        f"  <name>{m['title']}</name>\n"
+        f"  <minZoom>{m['min_zoom']}</minZoom>\n"
+        f"  <maxZoom>{m['max_zoom']}</maxZoom>\n"
+        f"  <tileType>{m['format']}</tileType>\n"
+        "  <tileUpdate>None</tileUpdate>\n"
+        f"  <url>http://maps.{domain}/tiles/{m['id']}/{{$z}}/{{$x}}/{{$y}}</url>\n"
+        "  <backgroundColor>#000000</backgroundColor>\n"
+        "</customMapSource>\n"
+    )
+
+
+def render(
+    deployment: dict[str, Any],
+    node: dict[str, Any],
+    secrets: dict[str, str],
+    out: Path,
+    root: Path = REPO,
+) -> list[Path]:
+    """Write every file for one node under out/, and return what was written."""
+    n = check(deployment, node, root)
+    ap = resolve_ap(deployment, load_region(deployment["region"], root))
+    maps = resolve_maps(deployment)
+    vals = values_for(deployment, n, maps, ap, secrets)
+    written = []
+    for rel, tpl in plan(deployment, n, maps, ap).items():
+        p = out / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(_fill(tpl, vals), "utf-8")
+        if rel == "etc/hostapd/ftx.conf":
+            p.chmod(0o600)  # carries the passphrase
+        written.append(p)
+    region = load_region(deployment["region"], root)
+    links = resolve_mesh(deployment, region, n)
+    if links and not secrets.get(MESH_SECRET):
+        raise DeploymentError(f"a mesh link needs {MESH_SECRET} in secrets.env")
+    for link in links:
+        lv = {
+            "node_name": n.name,
+            "mesh_id": mesh_id(deployment),
+            "sae": secrets.get(MESH_SECRET, ""),
+            **link,
+        }
+        iface = link["interface"]
+        files = {
+            f"etc/systemd/network/15-ftx-mesh-{iface}.network": "mesh-member.network",
+            f"etc/wpa_supplicant/wpa_supplicant-{iface}.conf": (
+                "mesh-halow.conf" if link["bearer"] == "halow" else "mesh-wifi.conf"
+            ),
+        }
+        if link["bearer"] == "halow":
+            files[
+                f"etc/systemd/system/wpa_supplicant@{iface}.service.d/ftx-s1g.conf"
+            ] = "wpa-s1g.conf"
+        for rel, tpl in files.items():
+            p = out / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(_fill(tpl, lv), "utf-8")
+            if rel.startswith("etc/wpa_supplicant/"):
+                p.chmod(0o600)  # carries the mesh passphrase
+            written.append(p)
+    for m in maps:
+        p = out / "var/lib/fml-ftx/www/sources" / f"{m['id']}.xml"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(map_source_xml(m, deployment["domain"]), "utf-8")
+        written.append(p)
+    manifest = out / "etc/fml-ftx/node.json"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(
+        json.dumps(
+            {
+                "node": n.name,
+                "role": n.role,
+                "address": str(n.address),
+                # For the status page's node link checks (backlog B-22).
+                "authority": str(n.authority),
+                "network": str(n.network),
+                "domain": deployment["domain"],
+                "maps": [m["id"] for m in maps],
+                "lora": bool(n.lora_device),
+                # The interfaces install.sh starts wpa_supplicant@ on (B-13).
+                "mesh_links": [x["interface"] for x in links],
+            },
+            indent=2,
+        )
+        + "\n",
+        "utf-8",
+    )
+    written.append(manifest)
+    return written
+
+
+def main(argv: list[str]) -> int:
+    """Command-line entry point."""
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("command", choices=["check", "render"])
+    p.add_argument("--deployment", required=True, type=Path)
+    p.add_argument("--node", required=True, type=Path)
+    p.add_argument("--secrets", type=Path)
+    p.add_argument("--out", type=Path)
+    p.add_argument("--maps-dir", type=Path, help="check the MBTiles stores here")
+    a = p.parse_args(argv)
+    try:
+        dep, node = _load_yaml(a.deployment), _load_yaml(a.node)
+        if a.maps_dir:
+            check_map_stores(resolve_maps(dep), a.maps_dir)
+        if a.command == "check":
+            n = check(dep, node)
+            print(f"ok: {n.name} ({n.role}) at {n.address}")
+            return 0
+        if a.secrets is None or a.out is None:
+            p.error("render needs --secrets and --out")
+        for f in render(dep, node, read_secrets(a.secrets), a.out):
+            print(f)
+    except DeploymentError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -1,0 +1,23 @@
+{
+ "tier": "SIMULATED",
+ "nodes": "two ubuntu:24.04 containers from the standard install (--standard --lab), configured from files as mule-a (host) and mule-b (client), services started by test/ftx-2027-iec/lab-up.sh",
+ "steps": [
+  "host: one user added and enrolled over 8446; its certificate kept",
+  "host: ftx_replica.py export with the real pg_dump",
+  "standby: ftx_replica.py pull over HTTPS from the host's setup wizard with the replica token, checked against the host's CA",
+  "standby: ftx_replica.py promote --lab (restore, node file as host, install.sh --configure --lab), then lab-up.sh at the host's address"
+ ],
+ "found_and_fixed": [
+  "pull refused the host: OpenTAKServer's server certificate names 'opentakserver', not ots.<domain>; the chain to the host's CA is checked, the name is not, as the gateway does",
+  "the copy's folder was created world-writable under a umask of 0; now 0750 root:ftx-setup on the host and 0700 on the standby"
+ ],
+ "when": "2026-12-15T00:55:00Z",
+ "results": {
+  "host's administrator password works": true,
+  "the host's user is there": true,
+  "same CA as the host": true,
+  "phone certificate from the host connects to the new host on 8089": true,
+  "the host's user enrolls again on the new host": true
+ },
+ "not_tested": "systemd, a Pi, the takeover's reboot, step-down end to end, a real HaLow or LoRa link"
+}

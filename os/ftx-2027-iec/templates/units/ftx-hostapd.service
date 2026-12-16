@@ -1,0 +1,16 @@
+# FTX 2027 experimental node ${node_name}: the EUD access point.
+# Rendered by os/ftx-2027-iec/ftx_render.py. A dedicated unit with its own
+# config file, so the distribution's hostapd.service stays untouched.
+[Unit]
+Description=EUD access point on ${ap_interface} (FTX experimental)
+After=systemd-networkd.service sys-subsystem-net-devices-${ap_interface}.device
+BindsTo=sys-subsystem-net-devices-${ap_interface}.device
+
+[Service]
+ExecStartPre=/usr/sbin/rfkill unblock wlan
+ExecStart=/usr/sbin/hostapd /etc/hostapd/ftx.conf
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

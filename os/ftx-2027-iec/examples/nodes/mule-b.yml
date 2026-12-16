@@ -1,0 +1,20 @@
+---
+# Example access node: extends Wi-Fi and maps over HaLow to the authority.
+name: mule-b
+role: access
+index: 2
+address: 10.77.0.2
+ap_interface: wlan0
+# The Ethernet port: a batman-adv mesh link to another node over a cable,
+# never to a venue LAN (FML-ADR-056).
+uplink_interface: eth0
+# The Heltec HaLow HAT as a mesh link (backlog B-13). The setup page adds this
+# by itself when it finds the HAT; it renders only where the region profile
+# permits HaLow and the deployment has halow.channel and halow.op_class.
+# mesh_links:
+#   - interface: wlan1
+#     bearer: halow
+# Optional: a USB Meshtastic radio for the LoRa fallback between nodes. Its
+# gateway stands by while the authority is reachable over HaLow and relays
+# ATAK multicast to LoRa when it is not. Omit the line on a node without one.
+lora_device: /dev/ttyACM0
