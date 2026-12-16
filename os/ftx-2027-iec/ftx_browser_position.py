@@ -133,9 +133,7 @@ def group_chat_xml(uid: str, callsign: str, message: str, now: datetime) -> str:
             "stale": stale,
         },
     )
-    SubElement(
-        event, "point", lat="0", lon="0", hae="0", ce="9999999", le="9999999"
-    )
+    SubElement(event, "point", lat="0", lon="0", hae="0", ce="9999999", le="9999999")
     detail = SubElement(event, "detail")
     chat = SubElement(
         detail,
@@ -206,9 +204,7 @@ def register_position_route(blueprint: object) -> None:
             .scalars()
             .all()
         )
-        if len(matches) > 1 or (
-            matches and not matches[0].uid.startswith("fml-web-")
-        ):
+        if len(matches) > 1 or (matches and not matches[0].uid.startswith("fml-web-")):
             db.session.rollback()
             return jsonify({"success": False, "error": "Identity conflict"}), 409
         if matches:
