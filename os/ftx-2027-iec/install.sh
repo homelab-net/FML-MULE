@@ -320,6 +320,9 @@ if [ "$SOFT_ROLE" = authority ]; then
   # The installer's own steps, from site-packages/opentakserver as upstream's
   # debian_installer.sh runs them, as the ots user with the generated secrets.
   site=$("$PREFIX/ots-venv/bin/python" -c 'import opentakserver,os; print(os.path.dirname(opentakserver.__file__))')
+  # Narrow opt-in adapter; installed locally, no extra service or dependency.
+  install -m 0644 "$HERE/ftx_browser_position.py" "$site/ftx_browser_position.py"
+  "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-position.py" "$site"
   ots_flask() {
     # The secrets reach flask through the environment file the units use, read
     # by the ots user itself, so they never appear on a command line.
