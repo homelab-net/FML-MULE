@@ -171,6 +171,28 @@ new revocation scenario on a disposable lab, not a field system.
 No production trust or recovery decision is changed. Next: Epic 2.6,
 credential continuity through recovery, after reviewing CI.
 
+## Epic 2.6 continuation
+
+On the preceding PR #253 head daa9c61, rapid Python feedback passed.
+Comprehensive jobs remained in progress at inspection. The new tests
+extend the existing replica suite, not the production recovery mechanism.
+A synthetic CA and browser leaf are issued with OpenSSL, included in the
+existing snapshot, restored and checked using the existing TLS selection
+utility. The tests also check private-key permissions, copied admin
+configuration and blocked-account map, and removal of a standby-only
+leaf. SQL operations are substituted, so no live database claim is made.
+Replica tests are included in rapid feedback. Full current CI is pending.
+
+The live continuity procedure is in the laboratory README. Test original
+native credentials, browser CA/name validation, account state, bootstrap
+and blocked-client behavior after recovery without WAN. Record snapshot
+age and possible loss of post-snapshot enrollment or revocation; do not
+assume session tokens survive or that old state reflects current access.
+No new authority election, trust store, replication topology or trade
+decision. Initial Epic 2 implementation is delivered; integration and
+handset verification are open. Proceed to Epic 3 only with these limits
+visible and preserve the upstream OTS service boundary.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
