@@ -465,6 +465,20 @@ Wi-Fi can open `https://ots.<domain>/join/`, choose a user name and password,
 and then enroll with them as in step 3. The Wi-Fi passphrase is therefore the
 only gate: anyone who has it can make a TAK identity.
 
+**Participant paths (Epic 2.3; integration pending).** Start at the local
+portal and select browser, ATAK, iTAK or personal Meshtastic radio. Existing
+account holders skip registration; a new TAK device uses the same account
+with its own callsign. The ATAK, iTAK and browser links preselect guidance in
+the existing join form, not a new account type or authorization role. The
+form returns participants to the local instructions after registration.
+Browser access is still limited to the trust diagnostic until Epic 3 adds
+participant functions. Native apps must be installed before the exercise.
+Personal radios retain administrator-mediated channel onboarding as in the
+radio section above; no public channel key or separate OTS account is
+needed for radio-only participation. The portal and map downloads remain
+local to the connected node. Verify all four paths with WAN and cellular
+data disabled; browser account creation requires verified HTTPS.
+
 **Browser trust characterization (Epic 2.1; handset results pending).**
 Before entering credentials, confirm the deployment's network and server
 with the administrator. On a previously unconfigured Android Chrome and
