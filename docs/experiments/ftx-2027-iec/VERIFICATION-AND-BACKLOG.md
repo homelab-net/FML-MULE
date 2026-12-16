@@ -25,6 +25,12 @@ creation and an allowlisted synthetic smoke/workload summary. Raw diagnostic
 bundles are not repository evidence. New collector unit cases are written;
 full pinned CI and live evidence export remain pending. See
 [development handoff](DEVELOPMENT-HANDOFF.md) for continuation and open tests.
+Epic 2.1 adds a diagnostic on the existing HTTPS listener to characterize
+browser secure context, permission and a consensual single position fix.
+No coordinates are read, stored or sent by the page. Renderer and fake
+browser tests exercise its wiring and outcomes; actual Android/iOS TLS
+trust and location behavior remain UNVERIFIED (FML-AUD-005). Follow the
+deployment guide, section 8, before selecting a trust fallback.
 
 | Test | Where | Result |
 | --- | --- | --- |
