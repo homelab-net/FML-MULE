@@ -255,3 +255,30 @@ def test_send_rate_limit_is_bounded() -> None:
     assert not position.allow_chat_send(attempts, 2000, 1)
     assert position.allow_chat_send(attempts, 2000, 2)
     assert attempts == {2000: 2}
+
+
+def test_geochat_optional_point_model() -> None:
+    source = (
+        'point_id: Mapped[int] = mapped_column(Integer, ForeignKey("points.id"))\n'
+        '"point": self.point.to_json() or None,\n'
+    )
+    result = patch.patch_geochat(source)
+    assert "Mapped[int | None]" in result
+    assert "nullable=True" in result
+    assert "if self.point is not None else None" in result
+    assert patch.patch_geochat(result) == result
+    with pytest.raises(ValueError):
+        patch.patch_geochat("unexpected model")
+
+
+def test_geochat_migration_has_guarded_downgrade() -> None:
+    source = patch.migration_source("123456789abc")
+    compile(source, "migration.py", "exec")
+    assert 'down_revision = "123456789abc"' in source
+    assert "nullable=True" in source
+    assert "nullable=False" in source
+    assert "LOCK TABLE geochat IN ACCESS EXCLUSIVE MODE" in source
+    assert "WHERE point_id IS NULL" in source
+    assert source.index("WHERE point_id IS NULL") < source.index("nullable=False")
+    with pytest.raises(ValueError):
+        patch.migration_source("unexpected")

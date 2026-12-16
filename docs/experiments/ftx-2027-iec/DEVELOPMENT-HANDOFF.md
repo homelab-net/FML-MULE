@@ -552,3 +552,21 @@ circles within the existing marker layer group. Source-level tests cover
 the reconciliation plan and pinned source anchors. Compiled browser
 interaction, malformed upstream object handling and live OTS evidence
 remain necessary before claiming qualification.
+
+## Epic 3 location-free GeoChat persistence
+
+The pinned GeoChat model requires a point while the parser returns no
+point for the zero sentinel. The installer now extends the existing
+pinned Alembic graph with a local PostgreSQL migration and patches the
+existing ORM model and serializer to accept an absent point. No new
+message store or fabricated location. The migration refuses downgrade
+with location-free records rather than deleting or rewriting them.
+Re-provision both nodes at the same revision before restoring a replica;
+verify schema version and data after restoration. Exercise fresh install,
+upgrade, repeated install, safe downgrade and replica restoration on
+disposable data. Source assertions alone do not demonstrate these.
+
+Historical authorization remains separate: the upstream record does
+not preserve a sufficient routing-time audience, and current group
+membership alone cannot authorize old messages. No history endpoint
+is enabled until that gap is resolved and tested.
