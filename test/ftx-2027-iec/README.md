@@ -264,3 +264,33 @@ inconsistent workload verdicts cause rejection. Export success means the
 summary is valid, not that the underlying test passed. Review the summary
 and its supporting provenance before any repository publication; this is
 not a general-purpose anonymizer or a substitute for evidence requirements.
+
+## Compiled participant UI smoke (Epic 3 closeout)
+
+On a disposable provisioned lab, stage the exact reviewed compiled UI
+artifact and install the verified local CA into the browser's trust store.
+Preinstall Playwright and its Chromium browser on the test host before
+isolating it; neither is installed on a MULE. Use a synthetic ordinary
+account and the existing isolated namespace with only lo and br0, no
+IPv4 or IPv6 default route. Set the two browser test environment variables
+privately, then run:
+
+```sh
+python test/ftx-2027-iec/browser_ui_smoke.py \
+  --origin https://ots.ftx.lan --disposable-lab
+```
+
+If the staged map configuration uses a distinct verified local map HTTPS
+origin, supply it using the optional maps-origin argument. The browser
+uses real login, socket and snapshot responses, not an injected login
+flag or fake map API. It exercises portrait, landscape and desktop
+layouts, native details tools, focus restoration and fullscreen
+or its unsupported fallback. It blocks unexpected external HTTP
+requests and unsolicited position/chat publication and fails the
+scenario if any are attempted. Namespace checks bracket the run.
+A failing case records only the viewport, stage and exception type;
+do not publish browser traces or credentials.
+
+This is a browser smoke, not a handset, chat delivery, overlay race,
+session revocation or distributed recovery qualification. The runner
+has not yet been executed against a staged compiled application.

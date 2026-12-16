@@ -570,3 +570,14 @@ Historical authorization remains separate: the upstream record does
 not preserve a sufficient routing-time audience, and current group
 membership alone cannot authorize old messages. No history endpoint
 is enabled until that gap is resolved and tested.
+
+## Epic 3 compiled browser acceptance runner
+
+Added an optional Playwright Chromium smoke against the staged compiled
+application in the existing isolated disposable lab. It uses real
+synthetic-account login, socket and snapshot responses at three viewport
+sizes; checks native details tools, focus, touch bounds, fullscreen
+and standard-view restoration; and rejects external requests or
+unsolicited publication. Test-host dependencies only. The runner has
+not been executed against a live staged application; no browser
+acceptance or integrated lab pass is claimed.

@@ -1,0 +1,171 @@
+"""Exercise the compiled participant UI in a disposable WAN-denied lab.
+
+Playwright and Chromium are test-host tools, not MULE runtime dependencies.
+Credentials and raw browser traces are deliberately not included in evidence.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from urllib.parse import urlsplit
+
+from offline_smoke import check_isolation
+
+VIEWPORTS = ((390, 844), (844, 390), (1440, 900))
+WRITE_PATHS = {
+    "/api/ftx/browser/position",
+    "/api/ftx/browser/group-chat",
+    "/api/ftx/browser/direct-chat",
+}
+
+
+def origin(url: str) -> str:
+    """Accept only a verified HTTPS origin, without credentials or a path."""
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("expected an HTTPS origin")
+    return f"https://{parsed.netloc}"
+
+
+def main() -> int:
+    """Test layout, tool interactions, fullscreen and no unsolicited writes."""
+    from playwright.sync_api import Route, expect, sync_playwright
+
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--origin", required=True)
+    parser.add_argument("--maps-origin")
+    parser.add_argument("--disposable-lab", action="store_true", required=True)
+    args = parser.parse_args()
+    base = origin(args.origin)
+    allowed = {base}
+    if args.maps_origin:
+        allowed.add(origin(args.maps_origin))
+    username = os.environ["FTX_BROWSER_TEST_USERNAME"]
+    password = os.environ["FTX_BROWSER_TEST_PASSWORD"]
+    # The browser process inherits this isolated namespace. Request routing
+    # alone is not proof of WAN denial.
+    check_isolation({"lo", "br0"})
+    rows = []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            for width, height in VIEWPORTS:
+                context = browser.new_context(
+                    viewport={"width": width, "height": height},
+                    service_workers="block",
+                    locale="en-US",
+                )
+                violations = []
+                stage = "login"
+
+                def guard(route: Route) -> None:
+                    request = route.request
+                    url = urlsplit(request.url)
+                    if (
+                        url.scheme in ("http", "https")
+                        and f"{url.scheme}://{url.netloc}" not in allowed
+                    ):
+                        violations.append("external-request")
+                        route.abort()
+                    elif request.method != "GET" and url.path in WRITE_PATHS:
+                        violations.append("unsolicited-publication")
+                        route.abort()
+                    else:
+                        route.continue_()
+
+                context.route("**/*", guard)
+                page = context.new_page()
+                try:
+                    page.goto(base + "/login")
+                    page.get_by_placeholder("Username", exact=True).fill(username)
+                    page.get_by_placeholder("Your password", exact=True).fill(password)
+                    page.get_by_role("button", name="Login", exact=True).click()
+                    page.wait_for_url("**/dashboard", timeout=30000)
+                    stage = "participant-map"
+                    page.goto(base + "/map?participant=1")
+                    map_view = page.locator(".ftx-map-paper .leaflet-container")
+                    expect(map_view).to_be_visible(timeout=30000)
+                    expect(page.locator(".ftx-connection")).to_be_visible()
+                    # A real socket and successful API snapshot, not a fake login.
+                    expect(page.locator(".ftx-connection")).to_contain_text(
+                        "Map: snapshot current", timeout=30000
+                    )
+                    box = map_view.bounding_box()
+                    assert box is not None
+                    assert box["width"] >= width - 4
+                    assert box["height"] >= height - 4
+
+                    stage = "tools"
+                    location = page.locator(".ftx-location summary")
+                    chat = page.locator(".ftx-chat summary")
+                    location.click()
+                    expect(\n                        page.get_by_role("button", name="Share one location")\n                    ).to_be_visible()
+                    chat.click()
+                    expect(page.locator(".ftx-location[open]")).to_have_count(0)
+                    expect(page.get_by_label("Message recipient")).to_be_visible()
+                    expect(page.get_by_role("button", name="Refresh contacts")).to_be_visible()
+                    chat.focus()
+                    chat.press("Escape")
+                    expect(page.locator(".ftx-chat[open]")).to_have_count(0)
+                    expect(chat).to_be_focused()
+                    controls = (location, chat, page.locator(".ftx-kiosk-toggle"))
+                    for control in controls:
+                        rect = control.bounding_box()
+                        assert rect is not None
+                        assert rect["height"] >= 44
+                        assert rect["width"] >= 44
+                        assert rect["x"] >= -1 and rect["y"] >= -1
+                        assert rect["x"] + rect["width"] <= width + 1
+                        assert rect["y"] + rect["height"] <= height + 1
+
+                    stage = "fullscreen"
+                    fullscreen = page.locator(".ftx-kiosk-toggle")
+                    if fullscreen.is_enabled():
+                        fullscreen.click()
+                        expect(fullscreen).to_have_attribute("aria-pressed", "true")
+                        fullscreen.click()
+                        expect(fullscreen).to_have_attribute("aria-pressed", "false")
+                    else:
+                        expect(page.locator(".ftx-map-tools")).to_contain_text(
+                            "Browser fullscreen unavailable"
+                        )
+                    stage = "standard-view"
+                    page.get_by_role("link", name="Standard view").click()
+                    expect(page.locator("body.ftx-participant-map")).to_have_count(0)
+                    expect(page.locator(".ftx-kiosk-toggle")).to_have_count(0)
+                    stage = "request-audit"
+                    assert not violations
+                    rows.append({"width": width, "height": height, "passed": True})
+                except Exception as error:
+                    # Raw exception messages can contain input values or URLs.
+                    rows.append(
+                        {
+                            "width": width,
+                            "height": height,
+                            "passed": False,
+                            "stage": stage,
+                            "error_type": type(error).__name__,
+                        }
+                    )
+                finally:
+                    context.close()
+        finally:
+            browser.close()
+    check_isolation({"lo", "br0"})
+    passed = all(row["passed"] for row in rows) and len(rows) == len(VIEWPORTS)
+    print(json.dumps({"simulated": True, "passed": passed, "viewports": rows}))
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
