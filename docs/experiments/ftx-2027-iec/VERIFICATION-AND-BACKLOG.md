@@ -75,6 +75,11 @@ Epic 3.4 initial send-only slice adds a disabled-by-default browser
 GeoChat submission adapter. Native TAK is primary; browser is fallback.
 Native receipt, chat persistence, authorized reception, throttling and
 revocation behavior remain outstanding. This is not completed group chat.
+Epic 3.6 initial parallel UI slice adds an explicit map-first participant
+view with dismissible controls and real socket connection indication.
+The iTAK recording is the owner UX reference. Native TAK is primary;
+contacts, reception, direct chat and mobile/desktop qualification remain
+outstanding. The original PR's verification gates are not waived.
 The 3.2 alignment revision shares the native XYZ ingress, permits future
 logical source catalogs and runtime node-local HTTPS selection, and
 separates requestable zoom from installed coverage. Node-local HTTPS

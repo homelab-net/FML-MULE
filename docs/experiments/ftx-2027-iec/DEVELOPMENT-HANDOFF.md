@@ -342,6 +342,42 @@ was not execution of the complete committed route module. Full current
 CI and real service execution are pending.
 Direct messages remain outside this initial slice.
 
+## Epic 3.6 initial parallel UI slice
+
+The owner supplied an iTAK recording as the UX reference. Native TAK
+remains primary; the browser should approximate the map-first interface
+without duplicating the native ecosystem. This branch is stacked on
+PR #254 so its ongoing CI is not cancelled. It does not complete the
+earlier group or direct messaging increments.
+
+The existing OTS map gains an explicit participant view at
+`/map?participant=1` after ordinary login. The portal links to that
+view and retains the standard map link. Scoped CSS hides the shell
+navigation, expands the map to the viewport, and places location and
+experimental chat in dismissible tool panels. Existing layers and
+marker details are retained. A real socket-connect/disconnect
+indicator is not a claim of fresh map data or verified delivery.
+The explicit Fullscreen toggle requests browser document fullscreen
+on a user gesture, retains tool sheets, handles exit and resizes the
+map. Unsupported browsers retain viewport mode with an honest notice.
+This is not OS-level kiosk lockdown; iOS browser behavior requires
+physical verification. The standard map retains its original control.
+The recenter control uses one device fix without publishing it as
+a TAK event; subsequent tile requests can reveal viewed map coverage.
+Publication remains a separate explicit consent action. No change
+to existing backend permissions, disabled-by-default lab routes or
+native client protocols. No new runtime dependency.
+
+This is an initial layout slice, not iTAK parity or mobile qualification.
+Tool controls are text-labelled rather than a completed icon strip.
+Contacts, incoming chat, direct chat, stale-data handling and actual
+phone/desktop rendering are outstanding. Test portrait and landscape,
+safe areas, map controls, focus, keyboard, dark mode and standard
+view restoration against the built frontend. Verify the actual
+manifest and socket behavior under WAN denial. No recording or
+participant data is committed. Keep the separate branch until
+the preceding PR is reconciled; do not merge out of order.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |

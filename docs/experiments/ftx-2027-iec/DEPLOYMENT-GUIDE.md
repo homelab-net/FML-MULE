@@ -493,8 +493,15 @@ stage the local-map UI artifact on **both** nodes before the exercise,
 using the procedure below. Until the artifact is built, staged and tested,
 use the upstream map only in an isolated laboratory.
 The browser offers experimental single-fix check-in and group message
-submission, disabled by default. Reception and live interoperability are
-not qualified. Native apps must be installed before the exercise.
+submission, disabled by default. The initial participant-layout slice
+adds a portal link to `/map?participant=1` after login; the standard
+OTS map remains accessible. Select Fullscreen in the participant view
+to request complete browser screen fill where supported; select Exit
+fullscreen to return. Unsupported devices retain viewport fill.
+No OS kiosk lockdown or guaranteed iPhone fullscreen is provided.
+Its recenter control does not publish a TAK position, although viewing
+the area may request local map tiles. Reception and live interoperability
+are not qualified. Native apps must be installed before the exercise.
 Personal radios retain administrator-mediated channel onboarding as in the
 radio section above; no public channel key or separate OTS account is
 needed for radio-only participation. The portal and map downloads remain
