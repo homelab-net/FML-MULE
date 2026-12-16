@@ -411,6 +411,20 @@ say "render configuration"
 render=$(mktemp -d)
 python3 "$HERE/ftx_render.py" render --deployment "$CONF/deployment.yml" --node "$CONF/node.yml" \
   --secrets "$CONF/secrets.env" --out "$render" --maps-dir "$STATE/maps" >/dev/null
+# Select the optional browser leaf only after validating its chain, hostname
+# and matching key. The default snippet still preserves native behavior.
+# The leaf is inside the existing replicated OTS CA directory, so promotion
+# can select it without issuing another certificate or reaching the internet.
+if [ "$ROLE" = authority ] && [ -d "$OTS_HOME/ca/ftx-browser" ]; then
+  browser_host=$(python3 -c 'import sys,yaml; print("ots."+yaml.safe_load(open(sys.argv[1]))["domain"])' "$CONF/deployment.yml")
+  browser_snippet="$render/etc/nginx/snippets/ftx-browser-tls.conf"
+  if sh "$HERE/ftx-browser-tls.sh" select "$OTS_HOME/ca" "$browser_host" >"$browser_snippet.new"; then
+    mv "$browser_snippet.new" "$browser_snippet"
+  else
+    rm -f "$browser_snippet.new"
+    say "browser TLS leaf invalid; retaining existing OTS certificate (not browser-trusted)"
+  fi
+fi
 # File by file, with explicit modes. Never copy the render root itself: it is a
 # mktemp directory (mode 0700), and copying it onto / with its metadata made /
 # unreadable to every non-root user in the first laboratory run (2026-12-13).
