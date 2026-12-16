@@ -252,10 +252,10 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal) {
             ready = true;
             status.textContent = 'Live group reception connected; no replay.';
         });
-        source.addEventListener('chat', (event: MessageEvent) => {
+        source.addEventListener('chat', event => {
             if (!ready || signal.aborted || stream !== source) return;
             try {
-                const item = JSON.parse(event.data);
+                const item = JSON.parse((event as MessageEvent).data);
                 if (!item || typeof item.id !== 'string' || !item.id
                     || item.id.length > 255 || seen.has(item.id)
                     || typeof item.sender !== 'string' || item.sender.length > 255
