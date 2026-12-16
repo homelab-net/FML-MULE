@@ -6,7 +6,8 @@ import { pathToFileURL } from "node:url";
 export const upstreamCommit = "e2a9976b0494acadc777a2f94923c84348ff48a1";
 
 const localLayers = `                    <LocalBasemaps />\n                    <BrowserCheckIn />
-                    <BrowserGroupChat />`;
+                    <BrowserGroupChat />
+                    <ParticipantTools />`;
 
 const component = `
 type LocalMap = {
@@ -145,25 +146,165 @@ function LocalBasemaps() {
     );
 }
 
+// Keep the upstream administrative map available; participant mode is explicit.
+function participantMode(): boolean {
+    return new URLSearchParams(window.location.search).get('participant') === '1';
+}
+
+function toolPanel(label: string, name: string) {
+    const wrapper = L.DomUtil.create('details', 'leaflet-bar ftx-tool ftx-' + name) as HTMLDetailsElement;
+    const summary = document.createElement('summary');
+    summary.textContent = label;
+    const panel = L.DomUtil.create('div', 'ftx-tool-panel', wrapper);
+    wrapper.prepend(summary);
+    wrapper.open = !participantMode();
+    wrapper.addEventListener('toggle', () => {
+        if (!participantMode() || !wrapper.open) return;
+        document.querySelectorAll<HTMLDetailsElement>('.ftx-tool[open]').forEach(other => {
+            if (other !== wrapper) other.open = false;
+        });
+    });
+    L.DomEvent.disableClickPropagation(wrapper);
+    L.DomEvent.disableScrollPropagation(wrapper);
+    return {wrapper, panel};
+}
+
+function ParticipantTools() {
+    const map = useMap();
+    useEffect(() => {
+        if (!participantMode()) return;
+        document.body.classList.add('ftx-participant-map');
+        const statusControl = new L.Control({position: 'topleft'});
+        let status: HTMLDivElement;
+        const update = () => {
+            status.textContent = socket.connected ? 'TAK socket connected' : 'TAK socket disconnected';
+            status.dataset.connected = String(socket.connected);
+        };
+        statusControl.onAdd = () => {
+            status = L.DomUtil.create('div', 'leaflet-bar ftx-connection') as HTMLDivElement;
+            status.setAttribute('role', 'status');
+            update();
+            return status;
+        };
+        statusControl.addTo(map);
+        socket.on('connect', update);
+        socket.on('disconnect', update);
+        const tools = new L.Control({position: 'topright'});
+        let disposed = false;
+        let localFix: L.Circle | undefined;
+        let removeFullscreenListener = () => {};
+        let ownsFullscreen = false;
+        tools.onAdd = () => {
+            const panel = L.DomUtil.create('div', 'leaflet-bar ftx-map-tools');
+            L.DomEvent.disableClickPropagation(panel);
+            const center = document.createElement('button');
+            center.type = 'button';
+            center.textContent = 'My location';
+            center.disabled = !window.isSecureContext || !navigator.geolocation;
+            const note = document.createElement('div');
+            note.setAttribute('role', 'status');
+            note.textContent = 'No TAK publication; map tiles may be requested.';
+            center.onclick = () => {
+                if (disposed || center.disabled) return;
+                center.disabled = true;
+                navigator.geolocation.getCurrentPosition(position => {
+                    if (disposed) return;
+                    const {latitude, longitude, accuracy} = position.coords;
+                    const point: L.LatLngExpression = [latitude, longitude];
+                    localFix?.remove();
+                    localFix = L.circle(point, {radius: accuracy, color: '#1677d2',
+                        fillOpacity: 0.15}).addTo(map);
+                    map.setView(point, Math.max(map.getZoom(), 14));
+                    note.textContent = 'Fix not published to TAK';
+                    center.disabled = false;
+                }, () => {
+                    if (disposed) return;
+                    note.textContent = 'Location unavailable';
+                    center.disabled = false;
+                }, {maximumAge: 0, timeout: 30000});
+            };
+            const exit = document.createElement('a');
+            exit.href = '/map';
+            exit.textContent = 'Standard view';
+            const fullscreen = document.createElement('button');
+            fullscreen.type = 'button';
+            fullscreen.className = 'ftx-kiosk-toggle';
+            const fullscreenStatus = document.createElement('div');
+            fullscreenStatus.setAttribute('role', 'status');
+            const canFullscreen = document.fullscreenEnabled
+                && typeof document.documentElement.requestFullscreen === 'function';
+            const updateFullscreen = () => {
+                const active = Boolean(document.fullscreenElement);
+                fullscreen.textContent = active ? 'Exit fullscreen' : 'Fullscreen';
+                fullscreen.setAttribute('aria-pressed', String(active));
+                fullscreen.disabled = !canFullscreen && !active;
+                if (!active) ownsFullscreen = false;
+                map.invalidateSize();
+            };
+            updateFullscreen();
+            if (!canFullscreen) {
+                fullscreenStatus.textContent = 'Browser fullscreen unavailable. Map still fills the viewport.';
+            }
+            document.addEventListener('fullscreenchange', updateFullscreen);
+            removeFullscreenListener = () =>
+                document.removeEventListener('fullscreenchange', updateFullscreen);
+            fullscreen.onclick = async () => {
+                if (disposed || fullscreen.disabled) return;
+                fullscreen.disabled = true;
+                try {
+                    if (document.fullscreenElement) {
+                        await document.exitFullscreen();
+                        ownsFullscreen = false;
+                    } else {
+                        // Use the document so tool sheets and dialogs remain visible.
+                        await document.documentElement.requestFullscreen();
+                        ownsFullscreen = true;
+                        if (disposed && document.fullscreenElement)
+                            await document.exitFullscreen();
+                    }
+                    fullscreenStatus.textContent = '';
+                } catch {
+                    if (!disposed) fullscreenStatus.textContent = 'Fullscreen unavailable or declined.';
+                } finally {
+                    if (!disposed) updateFullscreen();
+                }
+            };
+            panel.append(fullscreen, fullscreenStatus, center, note, exit);
+            return panel;
+        };
+        tools.addTo(map);
+        const frame = window.requestAnimationFrame(() => map.invalidateSize());
+        return () => {
+            disposed = true;
+            window.cancelAnimationFrame(frame);
+            socket.off('connect', update);
+            socket.off('disconnect', update);
+            removeFullscreenListener();
+            if (ownsFullscreen && document.fullscreenElement)
+                void document.exitFullscreen().catch(() => {});
+            statusControl.remove();
+            tools.remove();
+            localFix?.remove();
+            document.body.classList.remove('ftx-participant-map');
+        };
+    }, [map]);
+    return null;
+}
+
 function BrowserCheckIn() {
     const map = useMap();
     useEffect(() => {
         const controller = new AbortController();
         let disposed = false;
-        const control = new L.Control({position: 'topleft'});
+        const control = new L.Control({position: 'bottomleft'});
         control.onAdd = () => {
-            const panel = L.DomUtil.create('div', 'leaflet-bar');
-            panel.style.background = 'white';
-            panel.style.color = 'black';
-            panel.style.padding = '0.5rem';
-            L.DomEvent.disableClickPropagation(panel);
-            L.DomEvent.disableScrollPropagation(panel);
+            const {wrapper, panel} = toolPanel('Location', 'location');
             const button = document.createElement('button');
             button.type = 'button';
             button.textContent = 'Share one location';
             const status = document.createElement('div');
             status.setAttribute('role', 'status');
-            status.textContent = 'Shares one fix with the exercise network.';
+            status.textContent = 'Lab feature, disabled by default. Shares one fix if enabled.';
             panel.append(button, status);
             button.disabled = !window.isSecureContext || !navigator.geolocation;
             if (button.disabled) status.textContent = 'Verified HTTPS and location required.';
@@ -196,7 +337,7 @@ function BrowserCheckIn() {
                     }
                 }, {maximumAge: 0, timeout: 30000});
             };
-            return panel;
+            return wrapper;
         };
         control.addTo(map);
         return () => { disposed = true; controller.abort(); control.remove(); };
@@ -319,15 +460,9 @@ function BrowserGroupChat() {
     const map = useMap();
     useEffect(() => {
         const controller = new AbortController();
-        const control = new L.Control({position: 'bottomright'});
+        const control = new L.Control({position: 'bottomleft'});
         control.onAdd = () => {
-            const panel = L.DomUtil.create('div', 'leaflet-bar');
-            panel.style.background = 'white';
-            panel.style.color = 'black';
-            panel.style.padding = '0.5rem';
-            panel.style.maxWidth = 'min(70vw, 280px)';
-            L.DomEvent.disableClickPropagation(panel);
-            L.DomEvent.disableScrollPropagation(panel);
+            const {wrapper, panel} = toolPanel('Chat (lab)', 'chat');
             const label = document.createElement('label');
             label.textContent = 'Exercise chat (lab)';
             const recipient = document.createElement('select');
@@ -408,7 +543,7 @@ function BrowserGroupChat() {
                     if (!controller.signal.aborted) button.disabled = false;
                 }
             };
-            return panel;
+            return wrapper;
         };
         control.addTo(map);
         return () => { controller.abort(); control.remove(); };
@@ -431,7 +566,12 @@ export function patchMap(source) {
     }
     const patched = (source.slice(0, start) + localLayers + "\n" + source.slice(end))
         .replace(imported, "TileLayer, useMap")
-        .replace(entry, component + entry);
+        .replace(entry, component + entry)
+        .replace(last, '                    {!participantMode() && <FullscreenControl />}')
+        .replace("import 'leaflet/dist/leaflet.css';",
+            "import 'leaflet/dist/leaflet.css';\nimport './ftx-participant.css';")
+        .replace('<Paper shadow="xl" radius="md" p="md" withBorder>',
+            '<Paper className="ftx-map-paper" shadow="xl" radius="md" p="md" withBorder>');
     if (/tile\.openstreetmap\.org|mt[01]\.google\.com|maptiles\.arcgis\.com|server\.arcgisonline\.com|mesonet\.agron\.iastate\.edu|www\.google\.com\/maps\/vt/.test(patched)) {
         throw new Error("External basemap survived patch");
     }
@@ -442,4 +582,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     if (process.argv.length !== 3) throw new Error("usage: node patch-ots-map.mjs UPSTREAM_CHECKOUT");
     const file = resolve(process.argv[2], "src/pages/Map/Map.tsx");
     writeFileSync(file, patchMap(readFileSync(file, "utf8")));
+    const css = new URL("./ftx-participant.css", import.meta.url);
+    writeFileSync(resolve(process.argv[2], "src/pages/Map/ftx-participant.css"),
+        readFileSync(css, "utf8"));
 }
