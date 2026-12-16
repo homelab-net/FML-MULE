@@ -245,7 +245,9 @@ def check_join(host: str, form: bytes, results: Results) -> bool:
         )
         request = urllib.request.Request(f"https://{host}/join/", data=form)
         with direct.open(request, timeout=20) as response:
-            joined = response.status == 200 and b"You have an account" in response.read()
+            joined = (
+                response.status == 200 and b"You have an account" in response.read()
+            )
             detail = f"HTTP {response.status}"
     except OSError as error:
         joined = False
