@@ -27,6 +27,8 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import math
+import os
 import re
 import socket
 import subprocess
@@ -145,14 +147,106 @@ def write(files: dict[str, str], out_dir: Path, node: str, stamp: str) -> Path:
     """Write the report as a gzipped tar readable by root only."""
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"ftx-report-{node}-{stamp}.tar.gz"
-    with tarfile.open(path, "w:gz") as tar:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with (
+        os.fdopen(fd, "wb") as stream,
+        tarfile.open(fileobj=stream, mode="w:gz") as tar,
+    ):
         for name, text in sorted(files.items()):
             data = text.encode()
             info = tarfile.TarInfo(f"ftx-report-{node}-{stamp}/{name}")
             info.size, info.mode, info.mtime = len(data), 0o600, int(time.time())
             tar.addfile(info, io.BytesIO(data))
-    path.chmod(0o600)
     return path
+
+
+def nonnegative_int(value: object) -> int:
+    """Accept only nonnegative integer metrics, not strings or booleans."""
+    if type(value) is not int or value < 0:
+        raise ValueError("invalid integer metric")
+    return value
+
+
+def finite_seconds(value: object) -> float:
+    """Accept only finite, nonnegative numeric durations."""
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        raise ValueError("invalid duration")
+    return float(value)
+
+
+def evidence_summary(raw: dict, kind: str, source_commit: str) -> dict:
+    """Project synthetic results onto a fixed allowlist; never copy free text."""
+    if raw.get("tier") != "SIMULATED":
+        raise ValueError("expected synthetic lab results")
+    if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+        raise ValueError("expected full source commit SHA")
+    rows = raw["results"]
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("missing result rows")
+    report = {
+        "schema": 1,
+        "tier": "SIMULATED",
+        "source_commit": source_commit,
+        "scenario": kind,
+    }
+    if kind == "smoke":
+        if any(type(row["ok"]) is not bool for row in rows):
+            raise ValueError("invalid smoke verdict")
+        passed = sum(row["ok"] for row in rows)
+        report.update(
+            checks=len(rows),
+            passed=passed,
+            failed=len(rows) - passed,
+            ok=passed == len(rows),
+        )
+        # This records the runner's assertion, not independent isolation proof.
+        report["wan_denial_recorded"] = raw.get("wan_denial") == {
+            "method": "isolated network namespace",
+            "interfaces": ["lo", "br0"],
+            "ipv4_default_route": False,
+            "ipv6_default_route": False,
+            "checked_before_and_after_smoke": True,
+        }
+    elif kind == "native-workload":
+        if raw.get("scenario") != "native chat fan-out with position background traffic":
+            raise ValueError("unexpected workload scenario")
+        clients = nonnegative_int(raw["clients"])
+        rounds = nonnegative_int(raw["rounds"])
+        window = finite_seconds(raw["window_seconds"])
+        if clients < 2 or rounds != len(rows) or window <= 0:
+            raise ValueError("invalid workload parameters")
+        metrics = []
+        for row in rows:
+            counts = {
+                key: nonnegative_int(row[key])
+                for key in (
+                    "expected", "delivered", "missing", "duplicates", "closed_streams"
+                )
+            }
+            if (
+                counts["expected"] != clients * (clients - 1)
+                or counts["delivered"] + counts["missing"] != counts["expected"]
+                or counts["closed_streams"] > clients
+            ):
+                raise ValueError("inconsistent workload counts")
+            counts["elapsed_seconds"] = finite_seconds(row["elapsed_seconds"])
+            metrics.append(counts)
+        ok = not any(
+            row["missing"] or row["duplicates"] or row["closed_streams"]
+            for row in metrics
+        )
+        if raw.get("ok") is not ok:
+            raise ValueError("inconsistent workload verdict")
+        report.update(
+            clients=clients,
+            rounds=rounds,
+            window_seconds=window,
+            results=metrics,
+            ok=ok,
+        )
+    else:
+        raise ValueError("unsupported evidence kind")
+    return report
 
 
 def node_name(conf: Path = CONF) -> str:
@@ -168,7 +262,22 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--since", default="2h", help="logs from this long ago, e.g. 30m")
     ap.add_argument("--out", type=Path, default=OUT_DIR)
+    ap.add_argument("--evidence", type=Path, help="summarize a synthetic result JSON")
+    ap.add_argument("--evidence-kind", choices=("smoke", "native-workload"))
+    ap.add_argument("--source-commit", help="full SHA of source used for the run")
     a = ap.parse_args(argv)
+    if a.evidence or a.evidence_kind or a.source_commit:
+        if not (a.evidence and a.evidence_kind and a.source_commit):
+            ap.error("evidence, evidence-kind and source-commit are required together")
+        try:
+            summary = evidence_summary(
+                json.loads(a.evidence.read_text()), a.evidence_kind, a.source_commit
+            )
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            print("ftx_collect: invalid synthetic evidence input", file=sys.stderr)
+            return 2
+        print(json.dumps(summary, indent=2))
+        return 0
     if not re.fullmatch(r"\d+[smhd]", a.since):
         print("ftx_collect: --since is a number and s, m, h or d", file=sys.stderr)
         return 2
