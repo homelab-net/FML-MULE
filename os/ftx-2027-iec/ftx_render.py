@@ -458,6 +458,7 @@ def plan(
         # A hung board reboots itself (backlog B-22).
         "etc/systemd/system.conf.d/50-ftx-watchdog.conf": "system-watchdog.conf",
         "var/lib/fml-ftx/www/index.html": "portal-index.html",
+        "var/lib/fml-ftx/www/browser-check.html": "browser-check.html",
         "etc/systemd/system/ftx-maps-apply.path": "units/ftx-maps-apply.path",
         "etc/systemd/system/ftx-maps-apply.service": "units/ftx-maps-apply.service",
     }
