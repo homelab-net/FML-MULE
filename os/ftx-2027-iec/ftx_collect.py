@@ -227,7 +227,11 @@ def evidence_summary(raw: dict, kind: str, source_commit: str) -> dict:
             counts = {
                 key: nonnegative_int(row[key])
                 for key in (
-                    "expected", "delivered", "missing", "duplicates", "closed_streams"
+                    "expected",
+                    "delivered",
+                    "missing",
+                    "duplicates",
+                    "closed_streams",
                 )
             }
             if (
