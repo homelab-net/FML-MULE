@@ -569,6 +569,10 @@ def test_browser_check_uses_existing_tls_listener(tmp_path: Path) -> None:
     page = (www / "browser-check.html").read_text()
     nginx = (tmp_path / "etc/nginx/sites-available/ftx-ots").read_text()
     assert 'href="https://ots.ftx.lan/browser-check.html"' in portal
+    browser_tls = (tmp_path / "etc/nginx/snippets/ftx-browser-tls.conf").read_text()
+    assert "include /etc/nginx/snippets/ftx-browser-tls.conf;" in nginx
+    assert "opentakserver.pem;" in browser_tls
+    assert nginx.count("opentakserver.pem;") == 2
     assert "location = /browser-check.html {" in nginx
     assert "root /var/lib/fml-ftx/www;" in nginx
     assert "window.isSecureContext" in page
