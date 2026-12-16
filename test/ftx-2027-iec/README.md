@@ -98,3 +98,33 @@ than credentials, callsigns, locations or message payloads.
 This initial scenario is native-only, one authority endpoint and one lab.
 Distributed endpoints, browser workloads, concurrent map requests, resource
 sampling and live WAN-denied workload execution remain follow-on scenarios.
+
+## Evidence export (Epic 1.5)
+
+The existing node collector writes private diagnostic archives, not
+repository evidence. Files are created with owner-only permissions and
+an existing archive is never overwritten. Raw logs, configuration and
+node names remain local even after the collector's best-effort redaction.
+
+For synthetic smoke or workload results, the same collector can generate
+an allowlisted aggregate summary without collecting any node logs:
+
+```sh
+umask 077
+python3 os/ftx-2027-iec/ftx_collect.py \
+  --evidence /tmp/ftx-load.json --evidence-kind native-workload \
+  --source-commit "$(git rev-parse HEAD)" > /tmp/ftx-summary.json
+```
+
+Use `--evidence-kind smoke` for the ordinary or WAN-denied smoke output.
+Supply the actual full source SHA used for the run, not the current
+checkout's SHA if the two differ. The exporter checks the SHA's shape;
+it does not establish provenance independently.
+
+The summary retains fixed schema fields, aggregate counts, verdicts,
+synthetic workload parameters and durations. Arbitrary strings, map names,
+identities, message contents and logs are not copied. Malformed metrics or
+inconsistent workload verdicts cause rejection. Export success means the
+summary is valid, not that the underlying test passed. Review the summary
+and its supporting provenance before any repository publication; this is
+not a general-purpose anonymizer or a substitute for evidence requirements.
