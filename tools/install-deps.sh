@@ -75,7 +75,7 @@ LORA_LOCK="$ROOT/tools/requirements-lora.txt"
 # whose version does not decide what passes. shellcheck and bats are pinned by
 # the distribution; shfmt, gitleaks and markdownlint-cli2 are pinned above
 # because their versions do decide what passes.
-APT_PACKAGES='shellcheck bats python3-venv nodejs npm curl ca-certificates'
+APT_PACKAGES='shellcheck bats parallel python3-venv nodejs npm curl ca-certificates'
 
 CHECK=0
 
@@ -176,7 +176,7 @@ report() {
   fi
 }
 
-want apt && for tool in shellcheck bats; do report "$tool" ''; done
+want apt && for tool in shellcheck bats parallel; do report "$tool" ''; done
 want shfmt && report shfmt ''
 want gitleaks && report gitleaks ''
 want node && report markdownlint-cli2 ''
@@ -286,7 +286,7 @@ if want shfmt; then
 
     url="https://github.com/mvdan/sh/releases/download/v$SHFMT_VERSION/shfmt_v${SHFMT_VERSION}_linux_$shfmt_arch"
     tmp=$(mktemp)
-    curl -fsSL -o "$tmp" "$url"
+    curl -fsSL --retry 3 --retry-max-time 60 --connect-timeout 15 -o "$tmp" "$url"
     actual=$(sha256sum "$tmp" | cut -d' ' -f1)
     if [ "$actual" != "$shfmt_sha" ]; then
       rm -f "$tmp"
@@ -327,7 +327,7 @@ if want gitleaks; then
 
     gl_url="https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_linux_$gl_arch.tar.gz"
     gl_tmp=$(mktemp -d)
-    curl -fsSL -o "$gl_tmp/gitleaks.tar.gz" "$gl_url"
+    curl -fsSL --retry 3 --retry-max-time 60 --connect-timeout 15 -o "$gl_tmp/gitleaks.tar.gz" "$gl_url"
     gl_actual=$(sha256sum "$gl_tmp/gitleaks.tar.gz" | cut -d' ' -f1)
     if [ "$gl_actual" != "$gl_sha" ]; then
       rm -rf "$gl_tmp"

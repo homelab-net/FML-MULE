@@ -27,6 +27,10 @@ name: Lint
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: lint-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -138,8 +142,9 @@ jobs:
       - name: Shell unit tests
         # These plant violations in a throwaway copy of the tree and assert
         # each check catches them. A checker that has never been shown to fail
-        # has not been tested.
-        run: bats test/unit
+        # has not been tested. In parallel, as tools/lint.sh runs them; GNU
+        # parallel comes from tools/install-deps.sh's apt group above.
+        run: bats --jobs "$(nproc)" test/unit
 
   python:
     name: Python
@@ -163,6 +168,12 @@ jobs:
           tools/install-deps.sh --only python
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
+      - name: ruff lint
+        run: ruff check .
+
+      - name: ruff format
+        run: ruff format --check .
+
       - name: Build and invoke the MULE runtime distribution
         run: |
           python -m pip wheel --no-deps --wheel-dir /tmp/mule-wheel .
@@ -183,12 +194,6 @@ jobs:
             --out /tmp/mule-runtime
           test -s /tmp/mule-runtime/parameters.json
           test -s /tmp/mule-runtime/hostapd.partial.conf
-
-      - name: ruff lint
-        run: ruff check .
-
-      - name: ruff format
-        run: ruff format --check .
 
       - name: Validate mission packages
         run: python tools/validate-mission.py

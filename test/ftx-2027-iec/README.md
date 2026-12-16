@@ -7,7 +7,15 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   systemd as PID 1, on a bridge holding the node address.
 - `lab_smoke.py` drives the node the way a phone does, with synthetic clients:
   administrator password replacement, enrollment over 8446, mutual-TLS CoT on
-  8089, chat between two clients, tile and offline-map delivery.
+  8089, chat between two clients, tile and offline-map delivery. Stage at
+  least one MBTiles file before running; an empty map store is a failed
+  prerequisite, not a passing smoke test. An unexpected self-enrollment
+  page also records a failure even if it returns HTTP 200. The unit tests
+  in `test/unit/test_ftx_lab_smoke.py` exercise these reporting paths.
+  Future scenarios reuse `enroll_clients`, `sa`, `geochat`, `cot_connect`
+  and `EventReader`; keep one reader per stream across observation windows.
+  `matching_chat` matches message IDs and retains duplicate deliveries.
+  These helpers are for synthetic lab participants, not a live exercise.
 - `pins-twin.py` passes map pins between two simulated Meshtastic radios
   through the LoRa gateway's code, both apps' forms both ways (backlog B-20).
 - `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway
@@ -29,3 +37,31 @@ The end to end check of an FTX node on an ordinary Linux machine, after
 
 Every result is `SIMULATED`. No radio, no phone, no Raspberry Pi. The recorded
 run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.
+
+## WAN-denied lab smoke (Epic 1.3)
+
+Use a disposable Linux VM, not a field node or a shared development host.
+Install the lab software and stage at least one map before the test. Stop
+any existing lab services (including PostgreSQL, RabbitMQ and nginx) in the
+VM before entering the isolated lab; the new PID namespace does not see
+processes in the parent namespace. The test uses the VM's installed files,
+database and configuration, so take a snapshot first.
+
+From the repository root on the disposable VM:
+
+```sh
+sudo unshare --net --pid --fork --mount-proc --kill-child \
+  /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/offline_smoke.py \
+  --secrets /etc/fml-ftx/ots-admin.env --out /tmp/ftx-offline.json
+```
+
+The runner checks that it is PID 1 and has only loopback before starting
+the lab. The bridge created by the lab is allowed, but no uplink or default
+route (IPv4 or IPv6) is allowed. The existing smoke scenario runs inside
+that same namespace with the server processes. The result records the
+isolation checks and returns the smoke exit code. Failure to create a
+namespace or satisfy its prerequisites is not a passing offline run.
+
+This demonstrates the single-node lab's WAN independence when executed.
+It does not qualify physical Wi-Fi, a second node, browser assets, handset
+GPS, real radios or physical reboot. Those remain separate scenarios.

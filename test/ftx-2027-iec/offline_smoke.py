@@ -1,0 +1,96 @@
+"""Run the FTX smoke scenario with the entire lab denied WAN access.
+
+Use only a disposable, preprovisioned lab VM. See the directory README.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def require_isolation(
+    links: list[dict], routes: list[dict], allowed: set[str]
+) -> None:
+    """Reject unexpected interfaces or any default route."""
+    if {link["ifname"] for link in links} != allowed:
+        raise RuntimeError("unexpected interface in offline lab")
+    if routes:
+        raise RuntimeError("default route exists in offline lab")
+
+
+def ip_json(*args: str) -> list[dict]:
+    """Read the current network namespace's links or routes."""
+    result = subprocess.run(  # noqa: S603, S607
+        ["ip", "-j", *args], check=True, capture_output=True, text=True
+    )
+    return json.loads(result.stdout)
+
+
+def check_isolation(allowed: set[str]) -> None:
+    """Check IPv4 and IPv6 routing and all interfaces."""
+    require_isolation(
+        ip_json("link", "show"),
+        ip_json("-4", "route", "show", "default")
+        + ip_json("-6", "route", "show", "default"),
+        allowed,
+    )
+
+
+def main(argv: list[str]) -> int:
+    """Start the installed lab and run its smoke test without WAN."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--secrets", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--address", default="10.77.0.1/16")
+    parser.add_argument("--domain", default="ftx.lan")
+    args = parser.parse_args(argv)
+    if os.getpid() != 1:
+        raise RuntimeError("run inside the dedicated PID and network namespaces")
+    args.out.unlink(missing_ok=True)
+    # No physical or virtual uplink is allowed, even before services start.
+    check_isolation({"lo"})
+    subprocess.run(["ip", "link", "set", "lo", "up"], check=True)  # noqa: S603, S607
+    subprocess.run(  # noqa: S603, S607
+        ["bash", str(HERE / "lab-up.sh"), args.address, args.domain],
+        check=True,
+    )
+    check_isolation({"lo", "br0"})
+    result = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            str(HERE / "lab_smoke.py"),
+            "--secrets",
+            str(args.secrets),
+            "--host",
+            f"ots.{args.domain}",
+            "--maps-host",
+            f"maps.{args.domain}",
+            "--out",
+            str(args.out),
+        ],
+        check=False,
+    )
+    check_isolation({"lo", "br0"})
+    if not args.out.is_file():
+        raise RuntimeError("offline smoke produced no result")
+    evidence = json.loads(args.out.read_text())
+    evidence["wan_denial"] = {
+        "method": "isolated network namespace",
+        "interfaces": ["lo", "br0"],
+        "ipv4_default_route": False,
+        "ipv6_default_route": False,
+        "checked_before_and_after_smoke": True,
+    }
+    args.out.write_text(json.dumps(evidence, indent=2) + "\n")
+    return result.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

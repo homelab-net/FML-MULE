@@ -6,6 +6,18 @@ source-confirmed. No Raspberry Pi, HaLow unit, radio or phone has run it yet.
 
 ## 1. Tests completed
 
+Historical smoke counts below describe the checks present at the time of each
+run. The Epic 1 regression increment adds a mandatory staged-map check and
+records unsuccessful join responses even when they return HTTP 200. Its unit
+checks exercise reporting only; a new live lab run is needed to establish
+results for the expanded smoke suite. Epic 1.2 extends those primitives with
+reusable cohort enrollment, a stream reader retaining partial CoT frames,
+and exact chat message matching without discarding duplicates. These are
+verification tools, not a capacity or delivery-rate result. Epic 1.3 adds
+an isolated single-node offline smoke runner and tests for the isolation
+gates. The scenario is pending execution on a provisioned disposable lab;
+it does not establish complete FTX disconnected-operation qualification.
+
 | Test | Where | Result |
 | --- | --- | --- |
 | Renderer, map tool, status page unit tests (`test/unit/test_ftx_render.py`, `test_ftx_mbtiles.py`, `test_ftx_status.py`) | Repository `.venv` | Pass (renderer 28; five files with the HaLow HAT tests, 112 passed and 6 skipped where the radio libraries are absent) |

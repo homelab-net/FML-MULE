@@ -28,6 +28,11 @@ report is printed in specification order whatever order the runs finish in. A
 mutation is still applied, tested and restored inside one copy; parallelism
 changes only how many copies there are.
 
+Within one run, the test files that name the mutated file run first, then every
+other test file, so a mutation those tests catch stops the run in seconds
+(``-x``) instead of after the whole suite. The set of tests is the same as a
+bare ``pytest``; only the order changes, so a verdict cannot change with it.
+
 Exit codes: 0 every mutation was caught, 1 at least one survived, 2 a mutation
 no longer applies and the list needs updating.
 """
@@ -41,6 +46,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -127,8 +133,63 @@ PYTEST_ALL_PASSED = 0
 PYTEST_TESTS_FAILED = 1
 
 
-def run_suite(root: Path) -> int:
+def test_files(root: Path) -> list[Path]:
+    """Every test file a bare `pytest` in `root` collects, relative to `root`.
+
+    Read from the same settings pytest reads (`testpaths` and `python_files`
+    in pyproject.toml), so that listing the files explicitly, in an order of
+    our choosing, collects exactly the suite a bare run would.
+    """
+    with (root / "pyproject.toml").open("rb") as handle:
+        options = tomllib.load(handle)["tool"]["pytest"]["ini_options"]
+    found: set[Path] = set()
+    for testpath in options["testpaths"]:
+        for pattern in options["python_files"]:
+            found.update(
+                path.relative_to(root) for path in (root / testpath).rglob(pattern)
+            )
+    return sorted(found)
+
+
+def _names(path: Path) -> set[str]:
+    """Strings a Python or test file would use to refer to `path`."""
+    stem = path.stem.split(".")[0]
+    dotted = ".".join(path.with_suffix("").parts)
+    return {path.name, dotted, f"import {stem}", f"{stem} import", f"{stem}."}
+
+
+def ordered_tests(root: Path, mutation: Mutation) -> list[str]:
+    """Every test file, those that refer to the mutated file first.
+
+    A file refers to the mutated one when its text names it, directly or
+    through one helper module in the test tree that names it (the digital twin
+    reaches most of mule/ that way). This only reorders: every test file is
+    still in the list exactly once.
+    """
+    tests = test_files(root)
+    names = _names(mutation.path)
+    helpers = [
+        path
+        for path in (root / "test").rglob("*.py")
+        if not path.name.startswith("test_")
+        and any(n in path.read_text(encoding="utf-8") for n in names)
+    ]
+    for helper in helpers:
+        names |= _names(helper.relative_to(root))
+    first = [
+        t
+        for t in tests
+        if any(n in (root / t).read_text(encoding="utf-8") for n in names)
+    ]
+    rest = [t for t in tests if t not in first]
+    return [str(t) for t in first + rest]
+
+
+def run_suite(root: Path, order: list[str] | None = None) -> int:
     """Run the test suite quietly in `root` and return pytest's exit code.
+
+    `order`, when given, is every test file in the order to run them
+    (`ordered_tests`); left out, pytest collects its configured `testpaths`.
 
     pytest's default temporary directory is shared by every run as the same
     user, and each run prunes the older numbered entries in it, so concurrent
@@ -149,6 +210,7 @@ def run_suite(root: Path) -> int:
             "--no-header",
             "-x",
             f"--basetemp={basetemp}",
+            *(order or []),
         ],
         cwd=root,
         capture_output=True,
@@ -173,7 +235,7 @@ def apply_and_test(mutation: Mutation, root: Path) -> str:
         target.write_text(
             original.replace(mutation.find, mutation.replace, 1), encoding="utf-8"
         )
-        code = run_suite(root)
+        code = run_suite(root, ordered_tests(root, mutation))
     finally:
         target.write_text(original, encoding="utf-8")
 

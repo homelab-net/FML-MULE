@@ -47,11 +47,6 @@ import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.x509.oid import NameOID
-
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "os" / "ftx-2027-iec"))
 import ots_bootstrap  # noqa: E402 (path set just above)
@@ -79,7 +74,7 @@ class Results:
     @property
     def ok(self) -> bool:
         """Return whether every check passed."""
-        return all(r["ok"] for r in self.rows)
+        return bool(self.rows) and all(r["ok"] for r in self.rows)
 
 
 def server_context() -> ssl.SSLContext:
@@ -95,6 +90,11 @@ def server_context() -> ssl.SSLContext:
 
 def enroll(host: str, user: str, password: str, tmp: Path) -> tuple[Path, Path, int]:
     """Enroll one client the way ATAK/iTAK do; return (cert, key, HTTP status)."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     csr = (
         x509.CertificateSigningRequestBuilder()
@@ -192,26 +192,62 @@ def geochat(uid: str, callsign: str, text: str, msg_id: str) -> bytes:
     ).encode()
 
 
-def read_events(s: ssl.SSLSocket, seconds: float) -> list[ET.Element]:
-    """Read whatever CoT arrives within seconds."""
-    buf, end = b"", time.monotonic() + seconds
-    while time.monotonic() < end:
-        try:
-            chunk = s.recv(65536)
-            if not chunk:
-                break
-            buf += chunk
-        except (TimeoutError, ssl.SSLWantReadError):
-            continue
-    out = []
-    for part in buf.split(b"</event>"):
-        start = part.find(b"<event")
-        if start >= 0:
+class EventReader:
+    """Read CoT events across successive observation windows on one stream."""
+
+    def __init__(self, stream: ssl.SSLSocket) -> None:
+        """Retain incomplete frames until the next read."""
+        self.stream = stream
+        self.pending = b""
+        self.closed = False
+
+    def feed(self, chunk: bytes) -> list[ET.Element]:
+        """Decode complete XML events without discarding the trailing fragment."""
+        parts = (self.pending + chunk).split(b"</event>")
+        self.pending = parts.pop()
+        events = []
+        for part in parts:
+            start = part.find(b"<event")
+            if start >= 0:
+                try:
+                    event = ET.fromstring(part[start:] + b"</event>")  # noqa: S314
+                except ET.ParseError:
+                    continue
+                events.append(event)
+        return events
+
+    def read(self, seconds: float) -> list[ET.Element]:
+        """Collect events until the deadline or a closed stream."""
+        events = []
+        end = time.monotonic() + seconds
+        while not self.closed and time.monotonic() < end:
             try:
-                out.append(ET.fromstring(part[start:] + b"</event>"))  # noqa: S314
-            except ET.ParseError:
+                chunk = self.stream.recv(65536)
+            except (TimeoutError, ssl.SSLWantReadError):
                 continue
-    return out
+            if not chunk:
+                self.closed = True
+                break
+            events.extend(self.feed(chunk))
+        return events
+
+
+def read_events(s: ssl.SSLSocket, seconds: float) -> list[ET.Element]:
+    """Collect events for a single observation window."""
+    return EventReader(s).read(seconds)
+
+
+def matching_chat(events: list[ET.Element], message_id: str) -> list[ET.Element]:
+    """Select chat by its actual message identity, retaining duplicate deliveries."""
+    return [
+        event
+        for event in events
+        if event.get("type") == "b-t-f"
+        and any(
+            chat.get("messageId") == message_id
+            for chat in event.findall("detail/__chat")
+        )
+    ]
 
 
 def tile_check(host: str, map_id: str, results: Results) -> None:
@@ -233,6 +269,65 @@ def tile_check(host: str, map_id: str, results: Results) -> None:
         matched == len(rows) and matched > 0,
         f"{matched}/{len(rows)}",
     )
+
+
+def check_join(host: str, form: bytes, results: Results) -> bool:
+    """Record the join outcome even when the server returns an unexpected page."""
+    detail = ""
+    try:
+        direct = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=server_context()),
+        )
+        request = urllib.request.Request(f"https://{host}/join/", data=form)
+        with direct.open(request, timeout=20) as response:
+            joined = (
+                response.status == 200 and b"You have an account" in response.read()
+            )
+            detail = f"HTTP {response.status}"
+    except OSError as error:
+        joined = False
+        detail = type(error).__name__
+    results.add("open join page makes an account", joined, detail)
+    return joined
+
+
+def required_maps(directory: Path, results: Results) -> list[Path]:
+    """Fail rather than silently omit all map checks when no maps are staged."""
+    files = sorted(directory.glob("*.mbtiles"))
+    results.add("at least one offline map is staged", bool(files), str(len(files)))
+    return files
+
+
+def enroll_clients(
+    api: ots_bootstrap.Api,
+    host: str,
+    roles: tuple[str, ...],
+    run: str,
+    directory: Path,
+    results: Results,
+) -> dict[str, tuple[Path, Path]]:
+    """Create and enroll synthetic clients through the existing native APIs."""
+    creds = {}
+    for role in roles:
+        name, pw = f"{role}{run}", secrets.token_urlsafe(12)
+        status, _body = api.post(
+            "/api/user/add",
+            {
+                "username": name,
+                "password": pw,
+                "confirm_password": pw,
+                "roles": ["user"],
+            },
+        )
+        results.add(f"create user {role}", status == 200, f"HTTP {status}")
+        if status != 200:
+            continue
+        cert, key, status = enroll(host, name, pw, directory)
+        results.add(f"enroll {role} over 8446", status == 200, f"HTTP {status}")
+        if status == 200:
+            creds[role] = (cert, key)
+    return creds
 
 
 def main(argv: list[str]) -> int:
@@ -264,30 +359,9 @@ def main(argv: list[str]) -> int:
 
     # Fresh names each run, so a rerun never meets last run's passwords.
     run = secrets.token_hex(3)
-    users = {}
-    for role in ("alpha", "bravo"):
-        name, pw = f"{role}{run}", secrets.token_urlsafe(12)
-        status, _body = api.post(
-            "/api/user/add",
-            {
-                "username": name,
-                "password": pw,
-                "confirm_password": pw,
-                "roles": ["user"],
-            },
-        )
-        res.add(f"create user {role}", status == 200, f"HTTP {status}")
-        if status == 200:
-            users[role] = (name, pw)
-
+    creds = enroll_clients(api, a.host, ("alpha", "bravo"), run, tmp, res)
     _, _, bad = enroll(a.host, f"alpha{run}", "wrong-password", tmp)
     res.add("enrollment with a wrong password refused", bad == 401, f"HTTP {bad}")
-    creds = {}
-    for role, (name, pw) in users.items():
-        cert, key, status = enroll(a.host, name, pw, tmp)
-        res.add(f"enroll {role} over 8446", status == 200, f"HTTP {status}")
-        if status == 200:
-            creds[role] = (cert, key)
 
     # The open join page (ftx_setup.py): a newcomer makes their own account,
     # then enrolls with it exactly as an administrator-made account does.
@@ -295,21 +369,7 @@ def main(argv: list[str]) -> int:
     form = urllib.parse.urlencode(
         {"username": joiner, "password": join_pw, "password2": join_pw}
     ).encode()
-    try:
-        direct = urllib.request.build_opener(  # no proxy: the lab node is local
-            urllib.request.ProxyHandler({}),
-            urllib.request.HTTPSHandler(context=server_context()),
-        )
-        with direct.open(
-            urllib.request.Request(f"https://{a.host}/join/", data=form),
-            timeout=20,
-        ) as r:
-            joined = r.status == 200 and b"You have an account" in r.read()
-    except (urllib.error.URLError, OSError) as e:
-        joined = False
-        res.add("open join page makes an account", False, str(e))
-    if joined:
-        res.add("open join page makes an account", True)
+    if check_join(a.host, form, res):
         _, _, status = enroll(a.host, joiner, join_pw, tmp)
         res.add("a joined account enrolls over 8446", status == 200, f"HTTP {status}")
 
@@ -355,15 +415,16 @@ def main(argv: list[str]) -> int:
         time.sleep(3)
         text, mid = f"smoke {secrets.token_hex(4)}", str(uuid.uuid4())
         sa_.sendall(geochat(ua, ca, text, mid))
-        seen = read_events(sb, 10)
+        reader = EventReader(sb)
+        seen = reader.read(10)
         got_sa = any(e.get("uid") == ua for e in seen)
-        got_chat = [
-            e
-            for e in seen
-            if e.get("type") == "b-t-f" and text in ET.tostring(e).decode()
-        ]
+        got_chat = matching_chat(seen, mid)
         res.add("bravo receives alpha's position over 8089", got_sa)
         res.add("bravo receives alpha's All Chat Rooms message", bool(got_chat))
+        res.add(
+            "chat text intact",
+            any(e.findtext("detail/remarks") == text for e in got_chat),
+        )
         if got_chat:
             chat = got_chat[0].find("detail/__chat")
             sender = chat.get("senderCallsign") if chat is not None else None
@@ -377,7 +438,8 @@ def main(argv: list[str]) -> int:
         uc = f"ANDROID-{uuid.uuid4().hex[:12]}"
         dup.sendall(sa(uc, cb, 38.87, -104.93))
         time.sleep(3)
-        seen = read_events(sb, 6)
+        seen = reader.read(6)
+        res.add("bravo stream stays connected", not reader.closed)
         res.add(
             "known OTS 1.8.4 defect: reused callsign on a new device is dropped",
             not any(e.get("uid") == uc for e in seen),
@@ -385,7 +447,7 @@ def main(argv: list[str]) -> int:
         dup.close()
         sb.close()
 
-    for m in sorted(MAPS.glob("*.mbtiles")):
+    for m in required_maps(MAPS, res):
         tile_check(a.maps_host, m.stem, res)
         with urllib.request.urlopen(
             f"http://{a.maps_host}/maps/{m.name}", timeout=10

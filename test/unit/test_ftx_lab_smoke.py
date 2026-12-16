@@ -1,0 +1,128 @@
+"""Regression checks for the FTX smoke test's own failure reporting."""
+
+from __future__ import annotations
+
+import importlib.util
+import ssl
+import urllib.error
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location(
+    "lab_smoke", ROOT / "test" / "ftx-2027-iec" / "lab_smoke.py"
+)
+assert _spec is not None and _spec.loader is not None
+smoke = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(smoke)
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected"),
+    [
+        (200, b"You have an account", True),
+        (200, b"Try again", False),
+        (403, b"You have an account", False),
+    ],
+)
+def test_join_always_records_result(
+    monkeypatch: pytest.MonkeyPatch, status: int, body: bytes, expected: bool
+) -> None:
+    response = MagicMock()
+    response.status = status
+    response.read.return_value = body
+    opener = MagicMock()
+    opener.open.return_value.__enter__.return_value = response
+    monkeypatch.setattr(smoke, "server_context", ssl.create_default_context)
+    monkeypatch.setattr(smoke.urllib.request, "build_opener", lambda *_: opener)
+
+    results = smoke.Results()
+    assert smoke.check_join("example.invalid", b"", results) is expected
+    assert len(results.rows) == 1
+    assert results.rows[0]["ok"] is expected
+    assert results.ok is expected
+
+
+def test_join_connection_error_records_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    opener = MagicMock()
+    opener.open.side_effect = urllib.error.URLError("offline")
+    monkeypatch.setattr(smoke, "server_context", ssl.create_default_context)
+    monkeypatch.setattr(smoke.urllib.request, "build_opener", lambda *_: opener)
+
+    results = smoke.Results()
+    assert not smoke.check_join("example.invalid", b"", results)
+    assert len(results.rows) == 1
+    assert not results.ok
+
+
+def test_missing_maps_fail_instead_of_skipping(tmp_path: Path) -> None:
+    (tmp_path / "not-a-map.txt").touch()
+    results = smoke.Results()
+    assert smoke.required_maps(tmp_path, results) == []
+    assert not results.ok
+
+
+def test_staged_maps_are_returned_for_content_checks(tmp_path: Path) -> None:
+    maps = [tmp_path / "a.mbtiles", tmp_path / "b.mbtiles"]
+    for path in reversed(maps):
+        path.touch()
+    results = smoke.Results()
+    assert smoke.required_maps(tmp_path, results) == maps
+    assert results.ok
+
+
+def test_empty_result_cannot_pass() -> None:
+    assert not smoke.Results().ok
+
+
+def test_reader_retains_fragment_and_multiple_events() -> None:
+    reader = smoke.EventReader(MagicMock())
+    first = b'<event uid="first"></event>'
+    second = b'<event uid="second"></event>'
+    third = b'<event uid="third"></event>'
+    assert reader.feed(first[:10]) == []
+    events = reader.feed(first[10:] + second + third[:12])
+    assert [event.get("uid") for event in events] == ["first", "second"]
+    assert [event.get("uid") for event in reader.feed(third[12:])] == ["third"]
+    assert reader.pending == b""
+
+
+def test_reader_records_closed_stream() -> None:
+    stream = MagicMock()
+    stream.recv.side_effect = [b'<event uid="one"></event>', b""]
+    reader = smoke.EventReader(stream)
+    assert [event.get("uid") for event in reader.read(1)] == ["one"]
+    assert reader.closed
+    assert reader.read(1) == []
+    assert stream.recv.call_count == 2
+
+
+def test_chat_matching_uses_identity_and_retains_duplicates() -> None:
+    reader = smoke.EventReader(MagicMock())
+    first = smoke.geochat("sender", "SENDER", "same text", "first")
+    second = smoke.geochat("sender", "SENDER", "same text", "second")
+    events = reader.feed(first + second + first)
+    assert smoke.matching_chat(events, "second") == [events[1]]
+    assert smoke.matching_chat(events, "first") == [events[0], events[2]]
+    assert smoke.matching_chat(events, "missing") == []
+
+
+def test_enroll_clients_records_all_attempts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    api = MagicMock()
+    api.post.side_effect = [(200, {}), (409, {}), (200, {})]
+    cert, key = tmp_path / "client.pem", tmp_path / "client.key"
+    enroll = MagicMock(side_effect=[(cert, key, 200), (Path(), Path(), 401)])
+    monkeypatch.setattr(smoke, "enroll", enroll)
+    results = smoke.Results()
+    creds = smoke.enroll_clients(
+        api, "example.invalid", ("one", "two", "three"), "run", tmp_path, results
+    )
+    assert creds == {"one": (cert, key)}
+    assert [row["ok"] for row in results.rows] == [True, True, False, True, False]
+    assert not results.ok
+    assert [call.args[1] for call in enroll.call_args_list] == ["onerun", "threerun"]
+    assert all(call.args[1]["roles"] == ["user"] for call in api.post.call_args_list)
