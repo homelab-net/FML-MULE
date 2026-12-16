@@ -103,6 +103,72 @@ jobs:
             ftx-browser-ui.zip.sha256
           if-no-files-found: error
 
+  wan-data-flow:
+    name: WAN-independent FTX data flow
+    needs: [rapid, browser-ui]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Require prerequisites
+        if: ${{ needs.rapid.result != 'success' || needs.browser-ui.result != 'success' }}
+        run: exit 1
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ftx-browser-ui
+          path: /tmp/ftx-ui
+      - name: Provision the pinned stack and synthetic map
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-yaml iproute2
+          mkdir -p /tmp/ftx-maps
+          python3 tools/ftx-mbtiles.py synthetic --bbox=-1,-1,1,1 --zooms=2-3 /tmp/ftx-maps/ci-map.mbtiles
+          python3 - <<'PY'
+          import yaml
+          from pathlib import Path
+          root = Path("os/ftx-2027-iec/examples")
+          dep = yaml.safe_load((root / "deployment.yml").read_text())
+          dep["maps"] = [{"id": "ci-map", "title": "Synthetic CI map",
+                          "format": "png", "min_zoom": 2, "max_zoom": 3,
+                          "attribution": "Synthetic test fixture"}]
+          node = yaml.safe_load((root / "nodes/mule-a.yml").read_text())
+          node.pop("lora_device", None)
+          Path("/tmp/ftx-deployment.yml").write_text(yaml.safe_dump(dep))
+          Path("/tmp/ftx-node.yml").write_text(yaml.safe_dump(node))
+          PY
+          cd /tmp/ftx-ui
+          sha256sum -c ftx-browser-ui.zip.sha256
+          cd "$GITHUB_WORKSPACE"
+          sudo bash os/ftx-2027-iec/install.sh --lab \
+            --deployment /tmp/ftx-deployment.yml --node /tmp/ftx-node.yml \
+            --maps /tmp/ftx-maps --browser-ui /tmp/ftx-ui/ftx-browser-ui.zip \
+            --browser-ui-sha256 "$(cut -d ' ' -f1 /tmp/ftx-ui/ftx-browser-ui.zip.sha256)"
+      - name: Stop provision-time services
+        run: |
+          sudo systemctl stop nginx rabbitmq-server postgresql
+          if sudo pg_lsclusters -h | grep -q online; then
+            echo "PostgreSQL still running outside isolation" >&2
+            exit 1
+          fi
+          if pgrep -x beam.smp || pgrep -x nginx; then
+            echo "Provision-time services still running" >&2
+            exit 1
+          fi
+      - name: Cold start and exercise data flow without WAN
+        run: |
+          sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
+            /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/wan_data_flow.py \
+            --out /tmp/ftx-wan-data-flow.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ftx-wan-data-flow
+          path: /tmp/ftx-wan-data-flow.json
+          if-no-files-found: warn
+
   secrets:
     name: Secret scan
     runs-on: ubuntu-latest

@@ -315,3 +315,27 @@ local schema migrations; check duplicate row handling and standby
 restoration. Reset flags and restore the lab snapshot afterwards.
 The history window is bounded across recent captured rows, not a
 guarantee that every missed message can be retrieved.
+
+## WAN-independent data-flow CI
+
+The Lint workflow now provisions the pinned FTX stack and the compiled
+UI artifact while WAN is available, stops provision-time services, then
+cold-starts the stack in a fresh PID, mount and network namespace with
+no host uplink. A separate access-node bridge and two EUD namespaces
+attach through three veth pairs; none has a default route. Native TLS
+enrollment and bidirectional position and group chat use the actual
+OTS process, and PostgreSQL must retain the location-free chat rows.
+The remote EUD also reads actual map bytes, tiles and node status.
+Cutting the only inter-node link must prevent a new remote connection;
+restoring it must permit the existing certificate to reconnect and
+receive a new position and message.
+
+The required check is **WAN-independent FTX data flow**. The access
+bridge is a wired surrogate, not a second installed MULE operating
+system or a radio simulation. This gate does not prove HaLow, LoRa,
+Wi-Fi association, native handset behavior, B-local map serving,
+distributed failover, browser rendering, or historical access.
+The test uses the existing native enrollment trust behavior (CA
+verification without hostname verification). Physical and browser
+qualification remain separate. CI artifacts contain aggregate
+synthetic results only; no raw service logs or credentials.

@@ -62,9 +62,9 @@ def patch_audience_model(source: str) -> str:
         (
             '    cot_id: Mapped[int] = mapped_column(Integer, ForeignKey("cot.id"))',
             '    cot_id: Mapped[int] = mapped_column(Integer, ForeignKey("cot.id"))\n'
-            '    ftx_audience: Mapped[list | None] = mapped_column(\n'
-            '        JSON(none_as_null=True), nullable=True\n'
-            '    )',
+            "    ftx_audience: Mapped[list | None] = mapped_column(\n"
+            "        JSON(none_as_null=True), nullable=True\n"
+            "    )",
         ),
     )
     for old, new in changes:
@@ -135,13 +135,12 @@ def patch_parser(source: str) -> str:
     )
 
 
-
 def patch_geochat(source: str) -> str:
     """Permit a genuinely absent position in the existing GeoChat model."""
     changes = (
         (
             'point_id: Mapped[int] = mapped_column(Integer, ForeignKey("points.id"))',
-            'point_id: Mapped[int | None] = mapped_column('
+            "point_id: Mapped[int | None] = mapped_column("
             'Integer, ForeignKey("points.id"), nullable=True)',
         ),
         (
@@ -172,7 +171,7 @@ down_revision = "{parent}"
 branch_labels = None
 depends_on = None
 '''
-    body = '''
+    body = """
 
 
 def upgrade():
@@ -194,7 +193,7 @@ def downgrade():
             "Export and resolve location-free GeoChat rows before downgrade"
         )
     op.alter_column("geochat", "point_id", existing_type=sa.Integer(), nullable=False)
-'''
+"""
     return header + body
 
 

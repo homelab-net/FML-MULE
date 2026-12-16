@@ -1,0 +1,267 @@
+"""Cold-start the provisioned FTX stack in an isolated wired topology.
+
+One actual OTS authority, one access-bridge surrogate, two synthetic native
+EUDs. Linux veth links substitute for APs and the inter-node bearer.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import socket
+import ssl
+import subprocess
+import tempfile
+import time
+import urllib.request
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from lab_smoke import (
+    MAPS,
+    EventReader,
+    Results,
+    cot_connect,
+    enroll,
+    geochat,
+    matching_chat,
+    ots_bootstrap,
+    required_maps,
+    sa,
+    tile_check,
+)
+from offline_smoke import check_isolation
+
+HERE = Path(__file__).resolve().parent
+HOST = "ots.ftx.lan"
+NAMESPACES = ("ftxb", "ftxeuda", "ftxeudb")
+
+
+def ip(*args: str) -> None:
+    """Apply a fixed synthetic network topology."""
+    subprocess.run(["ip", *args], check=True)  # noqa: S603, S607
+
+
+@contextmanager
+def netns(name: str) -> Iterator[None]:
+    """Open client sockets in a separate network namespace."""
+    original = os.open("/proc/self/ns/net", os.O_RDONLY)
+    try:
+        with open(f"/run/netns/{name}", "rb") as target:
+            os.setns(target.fileno(), os.CLONE_NEWNET)
+        try:
+            yield
+        finally:
+            os.setns(original, os.CLONE_NEWNET)
+    finally:
+        os.close(original)
+
+
+def build_topology() -> None:
+    """Connect A and B and their EUDs only through three veth pairs."""
+    for name in NAMESPACES:
+        ip("netns", "add", name)
+        ip("-n", name, "link", "set", "lo", "up")
+    ip("-n", "ftxb", "link", "add", "br0", "type", "bridge")
+    ip("-n", "ftxb", "addr", "add", "10.77.0.2/16", "dev", "br0")
+    ip("-n", "ftxb", "link", "set", "br0", "up")
+
+    ip("link", "add", "ab", "type", "veth", "peer", "name", "ba")
+    ip("link", "set", "ba", "netns", "ftxb")
+    ip("link", "set", "ab", "master", "br0")
+    ip("link", "set", "ab", "up")
+    ip("-n", "ftxb", "link", "set", "ba", "master", "br0")
+    ip("-n", "ftxb", "link", "set", "ba", "up")
+
+    for name, port, address in (
+        ("ftxeuda", "ap-a", "10.77.1.10/16"),
+        ("ftxeudb", "ap-b", "10.77.2.10/16"),
+    ):
+        ip("link", "add", port, "type", "veth", "peer", "name", "eud")
+        ip("link", "set", "eud", "netns", name)
+        if name == "ftxeudb":
+            ip("link", "set", port, "netns", "ftxb")
+            ip("-n", "ftxb", "link", "set", port, "master", "br0")
+            ip("-n", "ftxb", "link", "set", port, "up")
+        else:
+            ip("link", "set", port, "master", "br0")
+            ip("link", "set", port, "up")
+        ip("-n", name, "addr", "add", address, "dev", "eud")
+        ip("-n", name, "link", "set", "eud", "up")
+
+
+def isolation() -> None:
+    """Fail if any participant or node has an uplink or default route."""
+    check_isolation({"lo", "br0", "ab", "ap-a"})
+    with netns("ftxb"):
+        check_isolation({"lo", "br0", "ba", "ap-b"})
+    for name in ("ftxeuda", "ftxeudb"):
+        with netns(name):
+            check_isolation({"lo", "eud"})
+
+
+def stored_chat_ids() -> set[str]:
+    """Read only persisted location-free message identifiers from local SQL."""
+    result = subprocess.run(  # noqa: S603
+        [
+            "runuser",
+            "-u",
+            "postgres",
+            "--",
+            "psql",
+            "-XAt",
+            "-d",
+            "ots",
+            "-c",
+            "SELECT uid FROM geochat WHERE point_id IS NULL",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )  # noqa: S607
+    return set(result.stdout.splitlines())
+
+
+def check_delivery(
+    sender: ssl.SSLSocket,
+    receiver: EventReader,
+    uid: str,
+    label: str,
+    results: Results,
+    direction: str,
+) -> str:
+    """Verify a fresh position and exact message cross the local path."""
+    mid = str(uuid.uuid4())
+    message = "synthetic offline " + mid
+    sender.sendall(sa(uid, label, 1.1, 1.2))
+    sender.sendall(geochat(uid, label, message, mid))
+    seen = receiver.read(8)
+    chats = matching_chat(seen, mid)
+    results.add(
+        direction + " position",
+        any(
+            event.get("uid") == uid
+            and event.find("point") is not None
+            and event.find("point").get("lat") == "1.1"
+            for event in seen
+        ),
+    )
+    results.add(
+        direction + " group chat",
+        len(chats) == 1 and chats[0].findtext("detail/remarks") == message,
+    )
+    return f"GeoChat.{uid}.All Chat Rooms.{mid}"
+
+
+def main() -> int:
+    """Run a real service path after provisioning, with WAN physically absent."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--out", required=True, type=Path)
+    args = parser.parse_args()
+    if os.getpid() != 1:
+        raise RuntimeError("requires isolated PID and network namespaces")
+    args.out.unlink(missing_ok=True)
+    results = Results()
+    check_isolation({"lo"})
+    ip("link", "set", "lo", "up")
+    subprocess.run(  # noqa: S603
+        ["bash", str(HERE / "lab-up.sh")], check=True
+    )  # noqa: S607
+    build_topology()
+    isolation()
+    results.add("WAN absent before data flow", True)
+    api = ots_bootstrap.Api("http://127.0.0.1:8081")
+    pw = ots_bootstrap.read_secret(
+        Path("/etc/fml-ftx/ots-admin.env"), "OTS_ADMIN_PASSWORD"
+    )
+    if not api.login("administrator", pw):
+        raise RuntimeError("local authority login failed")
+    run = secrets.token_hex(4)
+    with tempfile.TemporaryDirectory(prefix="ftx-wan-") as directory:
+        credentials = []
+        for name, role in (("ftxeuda", "alpha"), ("ftxeudb", "bravo")):
+            user, password = role + run, secrets.token_urlsafe(18)
+            status, _ = api.post(
+                "/api/user/add",
+                {
+                    "username": user,
+                    "password": password,
+                    "confirm_password": password,
+                    "roles": ["user"],
+                },
+            )
+            if status != 200:
+                raise RuntimeError("synthetic account creation failed")
+            with netns(name):
+                cert, key, status = enroll(HOST, user, password, Path(directory))
+            results.add(role + " offline enrollment", status == 200)
+            if status != 200:
+                raise RuntimeError("offline enrollment failed")
+            credentials.append((cert, key))
+        with netns("ftxeuda"):
+            alpha = cot_connect(HOST, *credentials[0])
+        with netns("ftxeudb"):
+            bravo = cot_connect(HOST, *credentials[1])
+        ua, ub = "ci-" + uuid.uuid4().hex, "ci-" + uuid.uuid4().hex
+        ca, cb = "ALPHA-" + run, "BRAVO-" + run
+        try:
+            alpha.sendall(sa(ua, ca, 1.0, 1.0))
+            bravo.sendall(sa(ub, cb, 1.0, 1.0))
+            time.sleep(4)
+            ra, rb = EventReader(alpha), EventReader(bravo)
+            ids = {
+                check_delivery(alpha, rb, ua, ca, results, "EUD A to B"),
+                check_delivery(bravo, ra, ub, cb, results, "EUD B to A"),
+            }
+            results.add("location-free messages persisted", ids <= stored_chat_ids())
+            with netns("ftxeudb"):
+                for path in required_maps(MAPS, results):
+                    tile_check("maps.ftx.lan", path.stem, results)
+                    url = f"http://maps.ftx.lan/maps/{path.name}"
+                    with urllib.request.urlopen(url, timeout=10) as reply:  # noqa: S310
+                        results.add("MULE map to EUD B", reply.read() == path.read_bytes())
+                with urllib.request.urlopen(  # noqa: S310
+                    "http://status.ftx.lan/status.json", timeout=10
+                ) as reply:
+                    results.add("MULE status to EUD B", isinstance(json.load(reply), dict))
+
+            # B cannot reach the authority if its only inter-node link is cut.
+            ip("link", "set", "ab", "down")
+            try:
+                with netns("ftxeudb"):
+                    try:
+                        socket.create_connection((HOST, 8089), timeout=3).close()
+                    except OSError:
+                        results.add("partition blocks B-to-A path", True)
+                    else:
+                        results.add("partition blocks B-to-A path", False)
+            finally:
+                ip("link", "set", "ab", "up")
+            bravo.close()
+            with netns("ftxeudb"):
+                bravo = cot_connect(HOST, *credentials[1])
+            bravo.sendall(sa(ub, cb, 1.0, 1.0))
+            time.sleep(3)
+            check_delivery(alpha, EventReader(bravo), ua, ca, results, "reconnected B")
+        finally:
+            alpha.close()
+            bravo.close()
+    isolation()
+    results.add("WAN absent after data flow", True)
+    evidence = {
+        "tier": "SIMULATED",
+        "topology": "real OTS authority, access bridge surrogate, two native EUDs",
+        "wan_denied": True,
+        "results": results.rows,
+    }
+    args.out.write_text(json.dumps(evidence, indent=2) + "\n")
+    return 0 if results.ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

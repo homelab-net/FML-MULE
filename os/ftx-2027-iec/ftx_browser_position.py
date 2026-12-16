@@ -386,9 +386,7 @@ def capture_history_route(
         for account, group in rows:
             key = history_account_key(account)
             if key and history_group_key(group) == group_key:
-                audience.append(
-                    {"account": key, "groups": [group_key], "target": None}
-                )
+                audience.append({"account": key, "groups": [group_key], "target": None})
     else:
         if not valid_route_key(routing_key):
             return None

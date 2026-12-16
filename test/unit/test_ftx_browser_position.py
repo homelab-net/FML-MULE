@@ -321,7 +321,8 @@ def test_parser_history_capture_is_scoped_and_drift_checked() -> None:
     source = (
         "class CoTController:\n"
         "    def route_cot(self, event, uid: str, user_id: int):\n"
-        + "        self.rabbit_channel.basic_publish(exchange='groups')\n" * 5
+        + "        self.rabbit_channel.basic_publish(exchange='groups')\n"
+        * 5
         + "    def on_message(self):\n"
         '                self.route_cot(event, uid, body.get("user_id"))\n'
     )

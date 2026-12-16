@@ -628,3 +628,16 @@ SQL-containing literal. Revision metadata and static migration body
 are now separately assigned before assembly. No SQL input or validator
 exception is introduced. Full CI on the corrected history increment
 remains required.
+
+## WAN-independent regression gate
+
+Add a dedicated hosted CI job after the rapid Python and compiled UI
+build checks. Provision the real pinned authority and synthetic map,
+stop provision-time services, then start the real stack in an isolated
+namespace. Verify both EUDs can enroll, exchange position and chat
+through separate node-side network segments, fetch local data, and
+recover after the inter-node link is cut. Check actual location-free
+GeoChat persistence and no external interfaces or default routes
+before and after the data flow. The access-node bridge is a wired
+surrogate, not a second fully installed MULE. CI success is pending;
+do not claim actual bearer, handset or field qualification.
