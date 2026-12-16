@@ -1270,7 +1270,9 @@ def test_join_client_choice_is_not_reflected_or_a_radio_admission(
     assert 'value="radio"' not in body
 
 
-@pytest.mark.parametrize("name", ["administrator", "Administrator", "gw_test", "GW_test"])
+@pytest.mark.parametrize(
+    "name", ["administrator", "Administrator", "gw_test", "GW_test"]
+)
 def test_open_join_reserves_existing_service_names(name: str) -> None:
     api = FakeApi()
     form = {"username": name, "password": "long-enough", "password2": "long-enough"}
