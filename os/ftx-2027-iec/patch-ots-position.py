@@ -14,12 +14,13 @@ register_position_route(api_blueprint)
 
 
 def patch_source(source: str) -> str:
+    """Apply the registration once, refusing unexpected upstream source."""
     if MARKER in source:
         return source
     for expected in (
         'api_blueprint = Blueprint("api_blueprint", __name__)',
         "def get_blocking_rabbitmq_channel():",
-        'def get_settings():',
+        "def get_settings():",
     ):
         if expected not in source:
             raise ValueError("pinned OTS API source differs")
@@ -27,6 +28,7 @@ def patch_source(source: str) -> str:
 
 
 def main() -> None:
+    """Patch the installed, version-checked API module."""
     if len(sys.argv) != 2 or version("opentakserver") != "1.8.4":
         raise SystemExit("requires the pinned OTS 1.8.4 installation")
     api = Path(sys.argv[1]) / "blueprints/ots_api/api.py"
