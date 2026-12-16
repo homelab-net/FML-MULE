@@ -81,7 +81,9 @@ done
 [ "$(id -u)" -eq 0 ] || die "run as root"
 if [ -n "$BROWSER_UI" ] || [ -n "$BROWSER_UI_SHA256" ]; then
   [ -f "$BROWSER_UI" ] || die "browser UI archive missing"
-  printf '%s\n' "$BROWSER_UI_SHA256" | grep -Eq '^[a-f0-9]{64}
+  printf '%s\n' "$BROWSER_UI_SHA256" | grep -Eq '^[a-f0-9]{64}$' || die "browser UI SHA-256 required"
+  BROWSER_UI=$(realpath "$BROWSER_UI")
+fi
 if [ "$STANDARD" -eq 1 ]; then
   # Setup mode: a placeholder deployment the wizard replaces. Its node is a
   # host on its own, with the uplink port left out of the bridge so that two
