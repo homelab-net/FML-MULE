@@ -152,7 +152,7 @@ function participantMode(): boolean {
 }
 
 function toolPanel(label: string, name: string) {
-    const wrapper = L.DomUtil.create('details', 'leaflet-bar ftx-tool ftx-' + name);
+    const wrapper = L.DomUtil.create('details', 'leaflet-bar ftx-tool ftx-' + name) as HTMLDetailsElement;
     const summary = document.createElement('summary');
     summary.textContent = label;
     const panel = L.DomUtil.create('div', 'ftx-tool-panel', wrapper);
@@ -181,7 +181,7 @@ function ParticipantTools() {
             status.dataset.connected = String(socket.connected);
         };
         statusControl.onAdd = () => {
-            status = L.DomUtil.create('div', 'leaflet-bar ftx-connection');
+            status = L.DomUtil.create('div', 'leaflet-bar ftx-connection') as HTMLDivElement;
             status.setAttribute('role', 'status');
             update();
             return status;
@@ -201,7 +201,7 @@ function ParticipantTools() {
             center.disabled = !window.isSecureContext || !navigator.geolocation;
             const note = document.createElement('div');
             note.setAttribute('role', 'status');
-            note.textContent = 'Local only';
+            note.textContent = 'No TAK publication; map tiles may be requested.';
             center.onclick = () => {
                 if (disposed || center.disabled) return;
                 center.disabled = true;
@@ -213,7 +213,7 @@ function ParticipantTools() {
                     localFix = L.circle(point, {radius: accuracy, color: '#1677d2',
                         fillOpacity: 0.15}).addTo(map);
                     map.setView(point, Math.max(map.getZoom(), 14));
-                    note.textContent = 'Local fix only';
+                    note.textContent = 'Fix not published to TAK';
                     center.disabled = false;
                 }, () => {
                     if (disposed) return;
@@ -256,7 +256,7 @@ function BrowserCheckIn() {
             button.textContent = 'Share one location';
             const status = document.createElement('div');
             status.setAttribute('role', 'status');
-            status.textContent = 'Shares one fix with the exercise network.';
+            status.textContent = 'Lab feature, disabled by default. Shares one fix if enabled.';
             panel.append(button, status);
             button.disabled = !window.isSecureContext || !navigator.geolocation;
             if (button.disabled) status.textContent = 'Verified HTTPS and location required.';
