@@ -84,3 +84,36 @@ def test_patch_refuses_drift_and_is_idempotent() -> None:
     assert patch.patch_source(result) == result
     with pytest.raises(ValueError):
         patch.patch_source("unrecognized API")
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"text": ""},
+        {"text": " "},
+        {"text": "a" * 256},
+        {"text": "é" * 128},
+        {"text": "x\u0000"},
+        {"text": "hello", "recipient": "other"},
+        {"text": 1},
+    ],
+)
+def test_group_chat_rejects_invalid_payload(payload: object) -> None:
+    with pytest.raises(ValueError):
+        position.chat_text(payload)
+
+
+def test_group_chat_message_escapes_text_and_uses_fixed_room() -> None:
+    message = position.chat_text({"text": "  a < b & c  "})
+    assert message == "a < b & c"
+    event = position.group_chat_xml(
+        "server-uid", "browser-example", message, datetime(2026, 1, 1, tzinfo=UTC)
+    )
+    assert 'type="b-t-f"' in event
+    assert 'chatroom="All Chat Rooms"' in event
+    assert 'senderCallsign="browser-example"' in event
+    assert 'uid0="server-uid"' in event
+    assert "a &lt; b &amp; c" in event
+    assert 'lat="0" lon="0"' in event
+    assert "<dest" not in event
