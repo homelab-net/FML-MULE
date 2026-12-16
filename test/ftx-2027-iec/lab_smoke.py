@@ -382,6 +382,36 @@ def check_web_access(
     results.add("administrator can read roster", status == 200)
 
 
+def check_account_revocation(
+    admin: ots_bootstrap.Api, username: str, password: str, results: Results
+) -> None:
+    """Exercise blocking of the synthetic join account, then restore it."""
+    participant = ots_bootstrap.Api(admin.base)
+    logged_in = participant.login(username, password)
+    results.add("synthetic account login before block", logged_in)
+    if not logged_in:
+        return
+    status, body = admin.post("/api/user/deactivate", {"username": username})
+    blocked = status == 200 and body.get("success") is True
+    results.add("synthetic account deactivated", blocked)
+    if not blocked:
+        return
+    try:
+        fresh = ots_bootstrap.Api(admin.base)
+        results.add(
+            "blocked account refused fresh login", not fresh.login(username, password)
+        )
+        status, _ = api_read(participant, "/api/me")
+        results.add("blocked account existing session denied", status in (401, 403))
+    finally:
+        status, body = admin.post("/api/user/activate", {"username": username})
+        results.add(
+            "synthetic account restored", status == 200 and body.get("success") is True
+        )
+    fresh = ots_bootstrap.Api(admin.base)
+    results.add("restored account accepts login", fresh.login(username, password))
+
+
 def main(argv: list[str]) -> int:
     """Run every check; exit 0 only if all pass."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -425,6 +455,7 @@ def main(argv: list[str]) -> int:
         check_web_access(api, joiner, join_pw, res)
         _, _, status = enroll(a.host, joiner, join_pw, tmp)
         res.add("a joined account enrolls over 8446", status == 200, f"HTTP {status}")
+        check_account_revocation(api, joiner, join_pw, res)
 
     try:
         cot_connect(a.host, None, None).recv(1)
