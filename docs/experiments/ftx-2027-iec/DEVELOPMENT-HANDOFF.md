@@ -647,3 +647,20 @@ directions and runs the compiled browser UI smoke from EUD B
 after restoration, with a verified local TLS leaf and public CA.
 Chromium and its dependencies are staged before isolation and
 are test-host-only. The historical-access scenario remains separate.
+
+## All bearer acceptance
+
+The Program Owner directs nominal operation across all available
+bearers before deliberate degradation. The WAN-independent CI now
+uses actual BATMAN_IV over two independent virtual hard interfaces
+standing in for HaLow and Alfa Wi-Fi. It verifies each independently
+after nominal data flow passes, then disconnects both and restores.
+Existing mesh and LoRa probes run for relevant PRs. Renderer
+regressions cover both radio profiles, either profile alone and
+neither. No regional RF decision is made by these synthetic tests.
+
+Physical acceptance and absent-hardware scenarios are enumerated in
+[BEARER-ACCEPTANCE.md](BEARER-ACCEPTANCE.md). B-24 and B-28 remain
+open: conventional Wi-Fi mesh is renderable but full setup detection,
+channel decision and hardware qualification are not yet demonstrated.
+No physical pass is claimed.

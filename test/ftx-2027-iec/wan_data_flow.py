@@ -1,7 +1,8 @@
 """Cold-start the provisioned FTX stack in an isolated wired topology.
 
 One actual OTS authority, one access-bridge surrogate, two synthetic native
-EUDs. Linux veth links substitute for APs and the inter-node bearer.
+EUDs. Linux veth links substitute for APs and both IP radio bearers.
+The actual batman-adv kernel routes over the two inter-node hard links.
 """
 
 from __future__ import annotations
@@ -61,8 +62,25 @@ def netns(name: str) -> Iterator[None]:
         os.close(original)
 
 
+def batctl(*args: str) -> None:
+    """Configure the actual kernel mesh, not a stand-in routing algorithm."""
+    subprocess.run(["batctl", *args], check=True)  # noqa: S603, S607
+
+
+def attach_mesh(interfaces: tuple[str, str], mac: str) -> None:
+    """Use the FTX BATMAN_IV configuration on both radio stand-ins."""
+    batctl("routing_algo", "BATMAN_IV")
+    for interface in interfaces:
+        batctl("meshif", "bat0", "interface", "add", interface)
+    for setting in ("distributed_arp_table", "multicast_mode", "bridge_loop_avoidance"):
+        batctl("meshif", "bat0", setting, "0")
+    ip("link", "set", "bat0", "address", mac)
+    ip("link", "set", "bat0", "master", "br0")
+    ip("link", "set", "bat0", "up")
+
+
 def build_topology() -> None:
-    """Connect A and B and their EUDs only through three veth pairs."""
+    """Connect A and B over two independent batman-adv hard links."""
     for name in NAMESPACES:
         ip("netns", "add", name)
         ip("-n", name, "link", "set", "lo", "up")
@@ -70,12 +88,16 @@ def build_topology() -> None:
     ip("-n", "ftxb", "addr", "add", "10.77.0.2/16", "dev", "br0")
     ip("-n", "ftxb", "link", "set", "br0", "up")
 
-    ip("link", "add", "ab", "type", "veth", "peer", "name", "ba")
-    ip("link", "set", "ba", "netns", "ftxb")
-    ip("link", "set", "ab", "master", "br0")
-    ip("link", "set", "ab", "up")
-    ip("-n", "ftxb", "link", "set", "ba", "master", "br0")
-    ip("-n", "ftxb", "link", "set", "ba", "up")
+    for a, b in (("halow-a", "halow-b"), ("wifi-a", "wifi-b")):
+        ip("link", "add", a, "type", "veth", "peer", "name", b)
+        ip("link", "set", b, "netns", "ftxb")
+        ip("link", "set", a, "mtu", "1560", "up")
+        ip("-n", "ftxb", "link", "set", b, "mtu", "1560", "up")
+    attach_mesh(("halow-a", "wifi-a"), "02:77:00:00:01:02")
+    ip("link", "set", "br0", "address", "02:77:00:00:01:01")
+    with netns("ftxb"):
+        attach_mesh(("halow-b", "wifi-b"), "02:77:00:00:02:02")
+        ip("link", "set", "br0", "address", "02:77:00:00:02:01")
 
     for name, port, address in (
         ("ftxeuda", "ap-a", "10.77.1.10/16"),
@@ -96,9 +118,9 @@ def build_topology() -> None:
 
 def isolation() -> None:
     """Fail if any participant or node has an uplink or default route."""
-    check_isolation({"lo", "br0", "ab", "ap-a"})
+    check_isolation({"lo", "br0", "bat0", "halow-a", "wifi-a", "ap-a"})
     with netns("ftxb"):
-        check_isolation({"lo", "br0", "ba", "ap-b"})
+        check_isolation({"lo", "br0", "bat0", "halow-b", "wifi-b", "ap-b"})
     for name in ("ftxeuda", "ftxeudb"):
         with netns(name):
             check_isolation({"lo", "eud"})
@@ -225,12 +247,18 @@ def main() -> int:
     results = Results()
     check_isolation({"lo"})
     ip("link", "set", "lo", "up")
-    subprocess.run(
+    subprocess.run(  # noqa: S603
         ["/usr/bin/bash", str(HERE / "lab-up.sh")], check=True
-    )  # noqa: S603
+    )
     build_topology()
     isolation()
     results.add("WAN absent before data flow", True)
+    # Wait for the real mesh to learn both translation tables.
+    with netns("ftxeudb"):
+        subprocess.run(
+            ["/usr/bin/ping", "-c", "1", "-w", "30", "10.77.0.1"],
+            check=True,
+        )
     api = ots_bootstrap.Api("http://127.0.0.1:8081")
     pw = ots_bootstrap.read_secret(
         Path("/etc/fml-ftx/ots-admin.env"), "OTS_ADMIN_PASSWORD"
@@ -295,18 +323,45 @@ def main() -> int:
                         "MULE status to EUD B", isinstance(json.load(reply), dict)
                     )
 
-            # B cannot reach the authority if its only inter-node link is cut.
-            ip("link", "set", "ab", "down")
+            # Nominal data flow must pass before introducing any fault.
+            if not results.ok:
+                raise RuntimeError("nominal offline data flow failed")
+            for absent, surviving in (
+                ("halow-a", "Wi-Fi"),
+                ("wifi-a", "HaLow"),
+            ):
+                ip("link", "set", absent, "down")
+                try:
+                    with netns("ftxeudb"):
+                        subprocess.run(
+                            ["/usr/bin/ping", "-c", "1", "-w", "30", "10.77.0.1"],
+                            check=True,
+                        )
+                    check_delivery(
+                        alpha, rb, ua, ca, results, surviving + " surrogate alone"
+                    )
+                finally:
+                    ip("link", "set", absent, "up")
+                time.sleep(5)
+            # Only now disconnect both IP bearers; LoRa is a separate plane.
+            for interface in ("halow-a", "wifi-a"):
+                ip("link", "set", interface, "down")
             try:
                 with netns("ftxeudb"):
                     try:
                         socket.create_connection((HOST, 8089), timeout=3).close()
                     except OSError:
-                        results.add("partition blocks B-to-A path", True)
+                        results.add("both IP bearers down: partition observed", True)
                     else:
-                        results.add("partition blocks B-to-A path", False)
+                        results.add("both IP bearers down: partition observed", False)
             finally:
-                ip("link", "set", "ab", "up")
+                for interface in ("halow-a", "wifi-a"):
+                    ip("link", "set", interface, "up")
+            with netns("ftxeudb"):
+                subprocess.run(
+                    ["/usr/bin/ping", "-c", "1", "-w", "30", "10.77.0.1"],
+                    check=True,
+                )
             bravo.close()
             with netns("ftxeudb"):
                 bravo = cot_connect(HOST, *credentials[1])
@@ -323,7 +378,7 @@ def main() -> int:
     results.add("WAN absent after data flow", True)
     evidence = {
         "tier": "SIMULATED",
-        "topology": "real OTS authority, access bridge surrogate, two native EUDs",
+        "topology": "real OTS, BATMAN_IV, two IP radio surrogates, two native EUDs",
         "wan_denied": True,
         "results": results.rows,
     }

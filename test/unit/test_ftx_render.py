@@ -537,6 +537,23 @@ def test_bad_mesh_links_are_refused(links: list) -> None:
         r.resolve_node(dep(), {**node("mule-b"), "mesh_links": links})
 
 
+def test_dual_radio_mesh_and_absent_bearers_render(tmp_path: Path) -> None:
+    links = [
+        {"interface": "wlan1", "bearer": "halow"},
+        {"interface": "wlan2", "bearer": "wifi"},
+    ]
+    root = _region_root(tmp_path, halow=True, mesh_channel=36)
+    for i, configured in enumerate((links, links[:1], links[1:], [])):
+        n = {**node("mule-b"), "mesh_links": configured}
+        out = tmp_path / f"variant-{i}"
+        r.render(_halow_dep(), n, _mesh_secrets(tmp_path), out, root=root)
+        for link in links:
+            interface = link["interface"]
+            profile = out / "etc/wpa_supplicant" / f"wpa_supplicant-{interface}.conf"
+            assert profile.exists() == (link in configured)
+        assert (out / "etc/systemd/network/13-ftx-bat0.netdev").is_file()
+
+
 def test_wifi_channel_frequencies() -> None:
     assert r.wifi_frequency_mhz(1) == 2412
     assert r.wifi_frequency_mhz(149) == 5745

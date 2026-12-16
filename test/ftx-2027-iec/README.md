@@ -322,14 +322,15 @@ The Lint workflow now provisions the pinned FTX stack and the compiled
 UI artifact while WAN is available, stops provision-time services, then
 cold-starts the stack in a fresh PID, mount and network namespace with
 no host uplink. A separate access-node bridge and two EUD namespaces
-attach through three veth pairs; none has a default route. Native TLS
+attach through two independent batman-adv hard links and two access
+links; none has a default route. Native TLS
 enrollment and bidirectional position, group chat and direct chat use
 the actual OTS process, and PostgreSQL must retain the location-free
 chat rows.
 The remote EUD also reads actual map bytes, tiles and node status.
-Cutting the only inter-node link must prevent a new remote connection;
-restoring it must permit the existing certificate to reconnect and
-receive a new position and message.
+Nominal traffic must pass with both IP links present before testing each
+surrogate in isolation, then both down. Restoring the IP links must permit
+the existing certificate to reconnect and receive new data.
 
 The required check is **WAN-independent FTX data flow**. The access
 bridge is a wired surrogate, not a second installed MULE operating
@@ -342,3 +343,14 @@ The test uses the existing native enrollment trust behavior (CA
 verification without hostname verification). Physical and browser
 qualification remain separate. CI artifacts contain aggregate
 synthetic results only; no raw service logs or credentials.
+
+## Bearer qualification and degraded operation
+
+Follow [the bearer acceptance matrix][bearer-acceptance] for the
+physical Pi 4, Heltec HaLow, RAK Meshtastic and Alfa Wi-Fi hardware.
+The hosted gate exercises two actual batman-adv hard interfaces
+with veth stand-ins, and the existing mesh and LoRa probes also
+run on relevant PRs. They are not interchangeable with RF evidence.
+Do not inject faults before the nominal functional checks pass.
+
+[bearer-acceptance]: ../../docs/experiments/ftx-2027-iec/BEARER-ACCEPTANCE.md

@@ -46,6 +46,15 @@
 name: LoRa probe
 
 on:
+  pull_request:
+    paths:
+      - ".github/workflows/lora-probe.yml"
+      - "os/ftx-2027-iec/**"
+      - "test/ftx-2027-iec/**"
+      - "test/bench/fml-lora-gw.py"
+      - "tools/requirements-lora.txt"
+      - "tools/toolchain-versions.sh"
+  workflow_dispatch:
   push:
     paths:
       - .github/workflows/lora-probe.yml
