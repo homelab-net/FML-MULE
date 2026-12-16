@@ -5,8 +5,10 @@ import { patchMap } from "../../os/ftx-2027-iec/patch-ots-map.mjs";
 
 const source = [
   "import { TileLayer, useMap, WMSTileLayer } from 'react-leaflet';",
+  "import 'leaflet/dist/leaflet.css';",
   "export default function Map() {",
   "    return (",
+  '            <Paper shadow="xl" radius="md" p="md" withBorder>',
   "                    <LayersControl>",
   '                        <LayersControl.BaseLayer name="OSM" checked>',
   '                            <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />',
@@ -14,6 +16,7 @@ const source = [
   "                    </LayersControl>",
   '                    <LayersControl.Overlay name="Google Terrain Overlay" />',
   "                    <FullscreenControl />",
+  "            </Paper>",
   "    );",
   "}"
 ].join("\n");
@@ -67,15 +70,51 @@ test("experimental group chat submits text only and does not claim receipt", () 
 });
 
 
-test("live reception is opt-in, bounded, nonpersistent and closes on revocation", () => {
+test("participant mode is explicit and preserves a standard map exit", () => {
   const result = patchMap(source);
-  assert.match(result, /function attachGroupReception/);
+  assert.match(result, /<ParticipantTools \/>/);
+  assert.match(result, /get\('participant'\) === '1'/);
+  assert.match(result, /ftx-participant\.css/);
+  assert.match(result, /className="ftx-map-paper"/);
+  assert.match(result, /exit.href = '\/map'/);
+  assert.match(result, /socket.connected \? 'TAK socket connected'/);
+  assert.match(result, /classList.remove\('ftx-participant-map'\)/);
+  assert.match(result, /wrapper.open = !participantMode\(\)/);
+  const local = result.slice(result.indexOf("function ParticipantTools()"),
+    result.indexOf("function BrowserCheckIn()"));
+  assert.match(local, /getCurrentPosition\(/);
+  assert.match(local, /Fix not published to TAK/);
+  assert.doesNotMatch(local, /axios\.post|socket\.emit|watchPosition\(/);
+});
+
+
+test("participant kiosk uses explicit document fullscreen with graceful fallback", () => {
+  const result = patchMap(source);
+  assert.match(result, /document\.documentElement\.requestFullscreen\(\)/);
+  assert.match(result, /document\.exitFullscreen\(\)/);
+  assert.match(result, /document\.fullscreenEnabled/);
+  assert.match(result, /addEventListener\('fullscreenchange'/);
+  assert.match(result, /removeEventListener\('fullscreenchange'/);
+  assert.match(result, /Browser fullscreen unavailable/);
+  assert.match(result, /!participantMode\(\) && <FullscreenControl \/>/);
+  assert.match(result, /aria-pressed/);
+});
+
+
+test("unified chat uses native group and direct endpoints with explicit recipient", () => {
+  const result = patchMap(source);
+  assert.match(result, /\/api\/ftx\/browser\/chat\/connect/);
+  assert.match(result, /\/api\/ftx\/browser\/chat\/contacts/);
+  assert.match(result, /\/api\/ftx\/browser\/direct-chat/);
+  assert.match(result, /recipient_uid: uid/);
+  assert.match(result, /Choose a recipient before sending/);
+  assert.match(result, /recipient.value = '__choose__'/);
   assert.match(result, /new EventSource\('\/api\/ftx\/browser\/group-chat\/stream'\)/);
   assert.match(result, /source.addEventListener\('revoked'/);
-  assert.match(result, /stream\?\.close\(\)/);
   assert.match(result, /list.childElementCount > 64/);
-  assert.match(result, /row.textContent = item.sender/);
+  assert.match(result, /row.textContent = \(item.kind/);
   assert.match(result, /seen.has\(item.id\)/);
   assert.match(result, /Missed messages are not replayed/);
   assert.match(result, /signal.addEventListener\('abort'/);
+  assert.match(result, /toolPanel\('Chat \(lab\)', 'chat'\)/);
 });

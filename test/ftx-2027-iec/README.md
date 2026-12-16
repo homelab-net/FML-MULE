@@ -170,6 +170,21 @@ chat model requires a point reference; characterize this without inventing
 a participant location. Live reception does not repair that persistence
 issue. Historical replay and server-side send throttling remain open.
 
+### Direct chat (Epic 3.5)
+
+Use the same disposable lab and explicit IN/OUT memberships. Connect two
+browser accounts without sharing their location. Refresh contacts and
+select an eligible native or browser device. Verify direct send and
+receive for native-to-browser, browser-to-native and browser-to-browser.
+Check UID and callsign addressing separately on ATAK, iTAK and WinTAK.
+An unrelated account and a group-only receive stream must never receive
+the directed message. Try an ineligible UID, cross-group sender, ambiguous
+alias and revoked recipient; reject unauthorized attempts. Verify an
+unavailable contact refresh does not turn a draft into a group message.
+Exercise the shared process-local limiter and ensure rejection is not
+reported as delivery. Check actual native receipt and persistence
+separately from broker acceptance; no historical replay is implemented.
+
 ## Native client workload (Epic 1.4)
 
 After the functional smoke scenario passes on a disposable, provisioned lab

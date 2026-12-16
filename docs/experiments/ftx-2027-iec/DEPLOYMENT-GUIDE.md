@@ -492,12 +492,19 @@ requests external basemaps. For Epic 3.2,
 stage the local-map UI artifact on **both** nodes before the exercise,
 using the procedure below. Until the artifact is built, staged and tested,
 use the upstream map only in an isolated laboratory.
-The browser offers experimental single-fix check-in and live group chat,
-disabled by default. Chat requires explicitly enabled native OTS IN and
-OUT memberships for sending and receiving respectively. Anonymous and
-wildcard groups are excluded from browser reception. Use Connect live
-chat after login; missed messages are not replayed. Live interoperability
-is not qualified. Native apps must be installed before the exercise.
+The browser offers experimental single-fix check-in and unified live
+GeoChat, disabled by default. Chat requires enabled native IN and OUT
+memberships. Connect live chat and refresh contacts; choose group or a
+specific eligible device before sending. Messages missed while disconnected
+are not replayed. The initial participant-layout slice
+adds a portal link to `/map?participant=1` after login; the standard
+OTS map remains accessible. Select Fullscreen in the participant view
+to request complete browser screen fill where supported; select Exit
+fullscreen to return. Unsupported devices retain viewport fill.
+No OS kiosk lockdown or guaranteed iPhone fullscreen is provided.
+Its recenter control does not publish a TAK position, although viewing
+the area may request local map tiles. Reception and live interoperability
+are not qualified. Native apps must be installed before the exercise.
 Personal radios retain administrator-mediated channel onboarding as in the
 radio section above; no public channel key or separate OTS account is
 needed for radio-only participation. The portal and map downloads remain

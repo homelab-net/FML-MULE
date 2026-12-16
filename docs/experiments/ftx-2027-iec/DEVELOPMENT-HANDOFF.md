@@ -342,43 +342,79 @@ was not execution of the complete committed route module. Full current
 CI and real service execution are pending.
 Direct messages remain outside this initial slice.
 
-## Epic 3.4 live reception continuation
+## Epic 3.6 initial parallel UI slice
 
-PR #254 was merged at `8a07b57` with all 13 checks green. This
-independent branch preserves PR #255's ongoing verification; reconcile
-the shared map overlay when both increments are integrated.
+The owner supplied an iTAK recording as the UX reference. Native TAK
+remains primary; the browser should approximate the map-first interface
+without duplicating the native ecosystem. This branch is stacked on
+PR #254 so its ongoing CI is not cancelled. It does not complete the
+earlier group or direct messaging increments.
 
-The existing account-owned OTS adapter now subscribes to the native
-groups exchange through a bounded, exclusive, per-account temporary
-queue. It binds only explicitly enabled OUT memberships, excludes
-anonymous and wildcard groups, and rechecks receiver and sender
-authorization. It projects only plain broadcast GeoChat messages,
-not coordinates, raw CoT, direct messages or historical records.
-Browser submission requires explicit enabled IN membership. Upstream
-routing-time membership changes still require race characterization.
+The existing OTS map gains an explicit participant view at
+`/map?participant=1` after ordinary login. The portal links to that
+view and retains the standard map link. Scoped CSS hides the shell
+navigation, expands the map to the viewport, and places location and
+experimental chat in dismissible tool panels. Existing layers and
+marker details are retained. A real socket-connect/disconnect
+indicator is not a claim of fresh map data or verified delivery.
+The explicit Fullscreen toggle requests browser document fullscreen
+on a user gesture, retains tool sheets, handles exit and resizes the
+map. Unsupported browsers retain viewport mode with an honest notice.
+This is not OS-level kiosk lockdown; iOS browser behavior requires
+physical verification. The standard map retains its original control.
+The recenter control uses one device fix without publishing it as
+a TAK event; subsequent tile requests can reveal viewed map coverage.
+Publication remains a separate explicit consent action. No change
+to existing backend permissions, disabled-by-default lab routes or
+native client protocols. No new runtime dependency.
 
-The existing map chat panel gains explicit connect and disconnect,
-a bounded in-memory list, duplicate suppression and revocation
-cleanup. Live reception is not guaranteed delivery. Missed messages
-are not replayed, and no independent message store is introduced.
-Both chat routes remain disabled by default.
+This is an initial layout slice, not iTAK parity or mobile qualification.
+Tool controls are text-labelled rather than a completed icon strip.
+Contacts, incoming chat, direct chat, stale-data handling and actual
+phone/desktop rendering are outstanding. Test portrait and landscape,
+safe areas, map controls, focus, keyboard, dark mode and standard
+view restoration against the built frontend. Verify the actual
+manifest and socket behavior under WAN denial. No recording or
+participant data is committed. Keep the separate branch until
+the preceding PR is reconciled; do not merge out of order.
 
-The exact committed Python test module (blob b8b3652d) passed all
-46 cases locally against copied pure helpers, including 18 new cases.
-The complete committed route module was not executed locally.
-Six source-overlay tests passed in an isolated JavaScript evaluation
-with assertion adapters, and the patch applied to the pinned UI
-source. These are not full frontend compilation or service tests.
-Full current CI remains pending.
+## Epics 3.4 and 3.5 unified live messaging
 
-The disposable lab procedure covers native/browser directions,
-cross-group isolation, revocation and cleanup. Verify actual
-broker/Flask/nginx streaming, native client message variants,
-authorization changes, logout, reconnect gaps and resource usage.
-The upstream location-free GeoChat persistence issue, historical
-replay, server-side send throttling and actual native interoperability
-remain open. Do not enable field use on this evidence. Direct messages
-remain a separate increment.
+The owner directed that all browser messaging be consolidated in PR #256.
+Reconciled the merged #255 map shell, fullscreen and portal links with
+the unified chat tool. Native ATAK, iTAK and WinTAK remain primary.
+
+The experimental route uses the pinned OTS account/EUD, parser and
+existing groups and dms exchanges. A single bounded exclusive temporary
+queue per browser account receives explicitly enabled OUT groups and
+only its own validated UID/callsign addresses. Sender membership and
+receiver account, identity and group state are rechecked. Unknown,
+ambiguous, anonymous, wildcard and directed-to-other identities are
+rejected. The contact list is bounded and returns only eligible device
+UIDs and callsigns; it does not assert online presence. Send endpoints
+require explicit IN memberships, validate text, resolve direct recipients
+server-side and share a bounded process-local two-second attempt limiter.
+The limiter is not distributed or persisted. Queue admission is not
+delivery. No GPS disclosure is required. No independent chat store.
+
+The existing chat panel now supports both message classes. The recipient
+must be explicitly selected; contact refresh cannot silently select the
+group after a direct recipient disappears. The panel distinguishes group
+and direct reception and clears stale selections on revocation. Native
+wire-shape variants and real authorization boundaries require lab tests.
+Browser chat remains disabled by default. The location-free upstream
+GeoChat point-reference problem, historical replay, routing/revocation
+races, native receipt and real service capacity remain unresolved. Do
+not expose unfiltered stored messages or fabricate a participant point.
+The browser live transcript is bounded and ephemeral, not a durable
+history or delivery guarantee.
+
+The #255 YAML line-length failure was corrected without changing the
+Debian digest, alternate registry, install command or verification gate.
+The latest comprehensive CI and physical interoperability tests remain
+pending. Source regression cases include direct addressing by UID and
+callsign, negative recipients, wildcard/anonymous rejection, and the
+shared rate limiter. No new runtime services or dependencies.
 
 ## Implementation state
 
