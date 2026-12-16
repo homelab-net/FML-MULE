@@ -596,3 +596,43 @@ def test_portal_lists_all_participant_paths(tmp_path: Path) -> None:
     assert "Browser TAK map," in portal
     assert "does not provide an" in portal
     assert "/join/?client=radio" not in portal
+
+
+def test_authority_ingress_requires_bootstrap(tmp_path: Path) -> None:
+    s = r.read_secrets(secrets_file(tmp_path))
+    r.render(dep(), node("mule-a"), s, tmp_path / "a")
+    r.render(dep(), node("mule-b"), s, tmp_path / "b")
+    dropin = "etc/systemd/system/nginx.service.d/ftx-bootstrap.conf"
+    text = (tmp_path / "a" / dropin).read_text()
+    assert "Requires=ftx-ots-bootstrap.service" in text
+    assert "After=ftx-ots-bootstrap.service" in text
+    assert not (tmp_path / "b" / dropin).exists()
+
+
+def test_bootstrap_refuses_configured_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    boot = _load("ots_bootstrap", ROOT / "os" / "ftx-2027-iec" / "ots_bootstrap.py")
+    monkeypatch.setattr(boot, "read_secret", lambda p, k: boot.DEFAULT_PASSWORD)
+    assert boot.main(["--secrets", "unused"]) == 1
+
+
+def test_bootstrap_refuses_when_old_password_still_works(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    boot = _load("ots_bootstrap", ROOT / "os" / "ftx-2027-iec" / "ots_bootstrap.py")
+
+    class FakeApi:
+        def __init__(self, base: str) -> None:
+            self.base = base
+
+        def login(self, user: str, password: str) -> bool:
+            return True
+
+        def post(self, path: str, body: dict) -> tuple[int, dict]:
+            return 200, {}
+
+    monkeypatch.setattr(boot, "Api", FakeApi)
+    monkeypatch.setattr(boot, "wait_up", lambda api, seconds: None)
+    monkeypatch.setattr(boot, "read_secret", lambda p, k: "configured-pw")
+    assert boot.main(["--secrets", "unused"]) == 1
