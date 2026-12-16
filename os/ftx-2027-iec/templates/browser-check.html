@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local browser compatibility check</title>
+<style>
+body { font: 1rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 1rem auto; padding: 0 1rem; }
+button { font: inherit; padding: .7rem; }
+dt { font-weight: bold; }
+dd { margin: 0 0 .8rem; }
+</style>
+</head>
+<body>
+<h1>Local browser compatibility check</h1>
+<p>This diagnostic tests the existing local web service. It does not enroll
+you, sign you in or share your location. Confirm the network and server
+with the exercise administrator before proceeding.</p>
+<p>Browser secure-context status is not proof that the certificate has a
+valid name or is trusted. Record any certificate warning separately.
+Do not enter credentials on an unverified connection.</p>
+<dl>
+<dt>Connection protocol</dt><dd id="protocol">Not checked</dd>
+<dt>Secure context</dt><dd id="secure">Not checked</dd>
+<dt>Location API</dt><dd id="available">Not checked</dd>
+<dt>Location permission</dt><dd id="permission">Not checked</dd>
+<dt>Position test</dt><dd id="result" role="status" aria-live="polite">Not requested</dd>
+</dl>
+<button id="test" type="button" disabled>Test location once</button>
+<p>Pressing the button asks your browser for a single position.
+Only success or the error category is shown. Coordinates are not displayed,
+stored or sent by this page. If a permission prompt appears, you may decline.
+The browser or device may use its own location services; switch off cellular
+data and disconnect WAN for the offline test.</p>
+<h2>Offline certificate trust</h2>
+<p>If the browser still warns about its certificate, ask the administrator
+for the exercise's verified public CA certificate and the corresponding
+hostname-valid browser service. Install a CA only after confirming it
+through a trusted independent channel. This grants broader device trust;
+remove the exercise CA when finished. Do not install any private key.
+Repeat this check with no certificate warning. Do not enter credentials
+until the connection is verified.</p>
+<noscript>JavaScript is required for the diagnostic. Native TAK enrollment is unchanged.</noscript>
+<script>
+"use strict";
+const field = (id, value) => { document.getElementById(id).textContent = value; };
+const button = document.getElementById("test");
+const secure = window.isSecureContext === true;
+const available = typeof navigator.geolocation?.getCurrentPosition === "function";
+field("protocol", window.location.protocol);
+field("secure", secure ? "Yes" : "No");
+field("available", available ? "Available" : "Unavailable");
+async function permission() {
+  try {
+    const status = await navigator.permissions.query({name: "geolocation"});
+    field("permission", ["granted", "denied", "prompt"].includes(status.state)
+      ? status.state : "Unknown");
+  } catch {
+    field("permission", "Not reported by this browser");
+  }
+}
+permission();
+button.disabled = !secure || !available;
+if (!secure) field("result", "Not tested: insecure context");
+else if (!available) field("result", "Not tested: location API unavailable");
+button.addEventListener("click", () => {
+  if (!secure || !available || button.disabled) return;
+  button.disabled = true;
+  field("result", "Waiting for permission or position");
+  const finish = (message) => {
+    field("result", message);
+    button.disabled = false;
+    permission();
+  };
+  try {
+    navigator.geolocation.getCurrentPosition(
+      () => finish("Position received"),
+      error => finish({
+        1: "Permission denied or location blocked",
+        2: "Position unavailable",
+        3: "Position timed out"
+      }[error.code] || "Unknown location error"),
+      {enableHighAccuracy: false, maximumAge: 0, timeout: 30000}
+    );
+  } catch {
+    finish("Location request failed");
+  }
+});
+</script>
+</body>
+</html>

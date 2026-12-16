@@ -36,6 +36,81 @@ workflow on a passing revision and independently exercise its failed-gate
 path; measure timings rather than assert a speed improvement.
 Do not advance implementation scope until the current CI is reconciled.
 
+## Epic 2.1 continuation
+
+PR #251 was owner-merged at `cd492f1`. Its final rapid feedback job
+passed at inspection; the comprehensive jobs were not all complete then.
+Epic 2.1 branches from that commit. It serves a static browser diagnostic
+through the existing OTS HTTPS listener, links it from the existing
+portal, and adds renderer and fake-browser tests. The Node 22 step reuses
+the existing Markdown job's toolchain. No certificate issuance, admission
+or identity logic changes. Related uncertainty: FML-AUD-005,
+TBR-ID-01 and TBR-TIME-01.
+
+Six fake-browser tests passed locally under Node 22; both local files
+matched the committed Git blob hashes. Full renderer and pinned CI tests
+remain pending. Reproduce with
+`node --test test/ftx-2027-iec/browser-check.test.mjs`.
+Execute the handset matrix in section 8 of the deployment guide; browser
+warning bypass, secure-context status and actual location fix must be
+recorded separately. Check the existing certificate's name and validity
+on the node. No real handset or certificate result is asserted. Proceed
+to Epic 2.2 using the observed trust results; do not make an untested
+certificate-warning bypass a supported GPS path.
+
+## Epic 2.2 continuation and CI correction
+
+PR #252's initial Rapid Python feedback, full Python, Markdown (including
+Node tests), and Topology passed. Shell failed only the two decision-index
+consistency tests (run 49874060226, job 153691922444). The new references in
+this handoff require the generated index to be refreshed. The fix updates
+its affected entries using the generator's citation inclusion and sort
+rules; confirm with the complete generator and CI. No validator weakened.
+
+Upstream OTS 1.8.4 issues the default leaf for opentakserver, not the
+deployment service name. Epic 2.2 adds an optional web leaf with a DNS
+SAN signed by the existing OTS CA. It uses the existing OpenSSL runtime.
+The helper was exercised locally against disposable synthetic CA
+material; its Git blob matches the tested source. Issuance, selection,
+root-only export, permissions, wrong host, wrong key, unsafe name and
+refusal to overwrite were exercised. The renderer and Bats regression
+cases are pending the new CI run.
+
+The administrator prepares the leaf before selecting it via the existing
+offline configure flow. Only port 443 selects the optional leaf; native
+certificates remain unchanged. Its private material is inside the
+existing CA replication boundary; promotion should select the restored
+pair without new issuance, but this is an unverified integration claim.
+The 90-day leaf duration is a prototype implementation choice, not a
+production trade disposition. Root distribution is a verified local
+administrator transfer, not blind trust from an HTTP download.
+
+Next: run the actual OTS CA/ingress procedure, test failure and restored
+pair selection, exercise Android and iOS trust installation/removal and
+GPS with WAN disabled. Record outcomes, not certificates or positions.
+Keep the remaining identity and enrollment work in Epic 2.3–2.6.
+
+## Epic 2.3 continuation
+
+The portal now exposes browser, ATAK, iTAK and personal Meshtastic paths.
+The existing join form takes an allowlisted guidance choice and uses the
+same OTS account API and throttle. Existing accounts skip registration;
+radio-only participants do not create a TAK account. No public radio key,
+new role, identity database or separate enrollment service is introduced.
+Browser participant functions remain pending Epic 3. The return link uses
+an exact nginx redirect to the local public portal, without credentials.
+The rapid CI gate now includes the existing renderer and setup tests.
+New synthetic HTTP and render assertions cover the client choices, reused
+account semantics and unknown selection. Five local focused cases passed
+against a copied join_page excerpt with a stub page renderer (three client
+choices, unknown/error escaping and account label escaping); this was not
+execution of the committed HTTP test module. Full new-head CI and physical
+onboarding are pending; no completed offline enrollment campaign claimed.
+The Lint workflow still defines nine jobs and Topology three. Superseded
+runs may be cancelled before their dependent jobs are registered; no gate
+has been removed.
+Next: exercise the actual flow and continue 2.4 authorization and identity.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |

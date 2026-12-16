@@ -25,6 +25,23 @@ creation and an allowlisted synthetic smoke/workload summary. Raw diagnostic
 bundles are not repository evidence. New collector unit cases are written;
 full pinned CI and live evidence export remain pending. See
 [development handoff](DEVELOPMENT-HANDOFF.md) for continuation and open tests.
+Epic 2.1 adds a diagnostic on the existing HTTPS listener to characterize
+browser secure context, permission and a consensual single position fix.
+No coordinates are read, stored or sent by the page. Renderer and fake
+browser tests exercise its wiring and outcomes; actual Android/iOS TLS
+trust and location behavior remain UNVERIFIED (FML-AUD-005). Follow the
+deployment guide, section 8, before selecting a trust fallback.
+Epic 2.2 adds an opt-in hostname-valid browser leaf signed by the existing
+OTS CA. Synthetic OpenSSL checks passed locally for issuance, selection,
+public root export, key permissions, invalid host, wrong key and repeated
+issuance refusal. Actual OTS CA compatibility, nginx selection, restored
+pair selection, phone trust installation, GPS and removal remain UNVERIFIED.
+No change to the production trust decision or native client credentials.
+Epic 2.3 organizes the portal into four participant paths and extends the
+existing join page with client-specific instructions. Client selection is
+not an authorization input; radio onboarding retains the existing channel
+trust boundary. Renderer and synthetic HTTP regression cases are added;
+new-head CI and actual offline participant onboarding remain pending.
 
 | Test | Where | Result |
 | --- | --- | --- |

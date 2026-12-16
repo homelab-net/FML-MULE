@@ -2226,20 +2226,50 @@ class Wizard:
         )
         return page("New users", body)
 
-    def join_page(self, note: str = "", done: str = "") -> bytes:
-        """Show the open join form, or what to do next once joined."""
+    def join_page(self, note: str = "", done: str = "", client: str = "") -> bytes:
+        """Keep one account flow; the client choice only changes guidance."""
+        choices = {
+            "": "ATAK or iTAK",
+            "atak": "ATAK (Android)",
+            "itak": "iTAK (iPhone)",
+            "browser": "Browser (experimental)",
+        }
+        if client not in choices:
+            client = ""
         if done:
+            guidance = (
+                '<p><a href="/browser-check.html">Run the browser compatibility '
+                "check</a>. Browser map, chat and position sharing are not yet "
+                "available.</p>"
+                if client == "browser"
+                else '<p><a href="/join/portal">Return to the local portal</a> for '
+                "the selected TAK app's server settings and map files. Use "
+                "this account and a unique "
+                "device callsign.</p>"
+            )
             return page(
                 "You have an account",
                 f"<p>User name <b>{html.escape(done)}</b>, with the password you "
-                "chose. Now add the server in ATAK or iTAK, as the steps at "
-                "<code>http://enroll.&lt;domain&gt;/</code> show, using this user "
-                "name and password. Pick a callsign nobody else uses.</p>",
+                "chose. Keep this account for your other devices.</p>"
+                + guidance,
             )
         msg = f"<p class=bad>{html.escape(note)}</p>" if note else ""
+        options = "".join(
+            f'<option value="{key}"'
+            + (" selected" if key == client else "")
+            + f">{label}</option>"
+            for key, label in choices.items()
+        )
         return page(
             "Join the exercise network",
-            msg + "<form method=post action=./>"
+            msg + "<p>Already have an exercise account? Do not make another. "
+            '<a href="/join/portal">Return to the local portal</a> for your client '
+            "instructions.</p>"
+            "<p>Only submit credentials after verifying the server certificate. "
+            "Personal Meshtastic radios use the administrator's channel "
+            "onboarding, not this account form.</p>"
+            "<form method=post action=./>"
+            f"<p>Client instructions<br><select name=client>{options}</select></p>"
             "<p>User name (letters, digits, underscores)<br>"
             "<input name=username size=24 required></p>"
             f"<p>Password, at least {MIN_JOIN_PASSWORD} characters<br>"
@@ -2328,7 +2358,9 @@ def make_handler(wiz: Wizard) -> type:
 
         def do_GET(self) -> None:
             if self.path.startswith(JOIN_PREFIX):
-                return self._send(wiz.join_page())
+                query = urllib.parse.urlsplit(self.path).query
+                client = urllib.parse.parse_qs(query).get("client", [""])[0]
+                return self._send(wiz.join_page(client=client))
             if wiz.in_setup_mode():
                 if not on_setup_wifi(self._client()):
                     return self._not_setup_wifi()
@@ -2384,15 +2416,19 @@ def make_handler(wiz: Wizard) -> type:
                     return self._json(429, {"error": "too many requests"})
                 return self._json(200, wiz.node_request(origin))
             if self.path.startswith(JOIN_PREFIX):
+                client = form.get("client", "")
                 if not wiz.join_throttle.allow(self._client()):
                     return self._send(
-                        wiz.join_page("Too many tries. Wait ten minutes."), 429
+                        wiz.join_page(
+                            "Too many tries. Wait ten minutes.", client=client
+                        ),
+                        429,
                     )
                 try:
                     name = join(form, wiz.admin_password(), wiz.api())
                 except SetupError as e:
-                    return self._send(wiz.join_page(str(e)), 400)
-                return self._send(wiz.join_page(done=name))
+                    return self._send(wiz.join_page(str(e), client=client), 400)
+                return self._send(wiz.join_page(done=name, client=client))
             action = self.path.rstrip("/").rsplit("/", 1)[-1]
             if action == "login":
                 sid = wiz.gate.login(form.get("password", ""))

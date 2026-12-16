@@ -465,6 +465,108 @@ Wi-Fi can open `https://ots.<domain>/join/`, choose a user name and password,
 and then enroll with them as in step 3. The Wi-Fi passphrase is therefore the
 only gate: anyone who has it can make a TAK identity.
 
+**Participant paths (Epic 2.3; integration pending).** Start at the local
+portal and select browser, ATAK, iTAK or personal Meshtastic radio. Existing
+account holders skip registration; a new TAK device uses the same account
+with its own callsign. The ATAK, iTAK and browser links preselect guidance in
+the existing join form, not a new account type or authorization role. The
+form returns participants to the local instructions after registration.
+Browser access is still limited to the trust diagnostic until Epic 3 adds
+participant functions. Native apps must be installed before the exercise.
+Personal radios retain administrator-mediated channel onboarding as in the
+radio section above; no public channel key or separate OTS account is
+needed for radio-only participation. The portal and map downloads remain
+local to the connected node. Verify all four paths with WAN and cellular
+data disabled; browser account creation requires verified HTTPS.
+
+**Browser trust characterization (Epic 2.1; handset results pending).**
+Before entering credentials, confirm the deployment's network and server
+with the administrator. On a previously unconfigured Android Chrome and
+iOS Safari device, turn off cellular data and disconnect the node's WAN.
+Open the portal's browser compatibility link, which serves the diagnostic
+at `https://ots.<domain>/browser-check.html`. Record whether the page
+opens, whether the browser displays a certificate warning, and whether
+the operator accepted it. A warning bypass is not certificate validation.
+Do not enter credentials on an unverified connection.
+
+Record the connection protocol, secure-context status, API availability
+and permission status shown by the page. With consent, press Test location
+once and record only its outcome. Denied permission, unavailable location,
+timeout and insecure context are distinct outcomes. The page neither
+reads nor publishes the coordinates. Repeat with the permission refused
+and then granted, and on both sides of authority recovery when available.
+The diagnostic is not a TAK browser client.
+
+On the administrator's node, inspect the existing public server
+certificate without changing it:
+
+```sh
+cert=/var/lib/ots/ca/certs/opentakserver/opentakserver.pem
+openssl x509 -in "$cert" -noout -dates -ext subjectAltName
+openssl verify -CAfile /var/lib/ots/ca/ca.pem \
+  -verify_hostname "ots.<domain>" "$cert"
+```
+
+Replace the example service name with the configured domain. Record only
+the verification verdict, name match, validity and browser/device
+versions in evidence; never commit the actual certificate. The native OTS
+server certificate is issued for `opentakserver`, not `ots.<domain>`
+(OTS 1.8.4, blueprints/cli.py, issue_server_certificate). Installing the
+root alone therefore does not resolve the browser hostname mismatch.
+
+**Optional local CA trust (Epic 2.2; administrator preparation).** If
+warning bypass does not provide a usable secure context, prepare a
+separate web-server leaf under the existing exercise CA. Do this locally
+on the authority, with the correct date/time and existing OTS CA intact.
+Use the deployment's actual service name, not the example below.
+
+```sh
+cd /opt/fml-ftx/repo/os/ftx-2027-iec
+sudo sh ftx-browser-tls.sh issue /var/lib/ots/ca ots.ftx.lan
+sudo sh install.sh --configure
+sudo nginx -t
+sudo sh ftx-browser-tls.sh export-root /var/lib/ots/ca ots.ftx.lan > exercise-root.cer
+openssl x509 -inform DER -in exercise-root.cer -noout -fingerprint -sha256
+```
+
+OpenSSL prompts locally for the existing CA key passphrase if required.
+The leaf has the exact service DNS SAN and serverAuth usage, a separate
+private key and a locally renewable 90-day prototype validity. Only 443
+selects it; the native 8089, 8443 and 8446 certificates and OTS JWT key
+are unchanged. Configure selects a valid existing pair or retains the
+legacy certificate with a warning; an invalid pair is not treated as
+trusted. Recheck the actual served certificate after configure. The pair
+is inside the existing replicated CA directory, so restored authority
+state can reuse it without issuance. This recovery path remains untested.
+
+Distribute only the public DER root file using a trusted in-person
+transfer. Confirm its fingerprint independently with the administrator
+before installation. Never trust a root solely because an unverified
+webpage supplies it, and never export the CA private key.
+
+- Android: Settings > Security & privacy > More security settings >
+  Encryption & credentials > Install a certificate > CA certificate.
+  Menu wording varies; see [Pixel certificate guidance][android-ca].
+- iOS: open the verified certificate file, install the downloaded
+  profile in Settings, then Settings > General > About > Certificate
+  Trust Settings, and enable full trust for the exercise root. See
+  [Apple certificate trust guidance][ios-ca].
+
+[android-ca]: https://support.google.com/pixelphone/answer/2844832
+[ios-ca]: https://support.apple.com/en-us/102390
+
+Device-wide root trust has consequences beyond MULE. Obtain participant
+consent, do not override managed-device policy, and remove the exercise
+root and any associated profile after the event. Reopen the HTTPS
+diagnostic without bypassing a warning and repeat the location test with
+WAN and cellular data disabled. If trust, name, time or GPS still fails,
+retain the existing native enrollment path; do not bypass verification.
+
+For an expired or intentionally replaced leaf, archive the existing
+`/var/lib/ots/ca/ftx-browser` directory securely before issuing another
+leaf, then reconfigure and verify. No internet issuance, renewal, public
+domain or new CA is required. Do not remove or replace the OTS CA itself.
+
 **The setup wizard (*lab-tested; in progress*).** `https://ots.<domain>/setup/`,
 signed in with the administrator's password, picks the area of operations (map
 click, latitude and longitude, or MGRS), pulls its maps when the node has

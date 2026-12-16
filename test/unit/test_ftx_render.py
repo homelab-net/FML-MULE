@@ -560,3 +560,39 @@ def test_each_node_has_its_own_bridge_and_mesh_addresses(tmp_path: Path) -> None
             ]
     assert len(macs) == 4 and len(set(macs)) == 4
     assert all(int(m.split(":")[0], 16) & 0x02 for m in macs)  # locally administered
+
+
+def test_browser_check_uses_existing_tls_listener(tmp_path: Path) -> None:
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    www = tmp_path / "var/lib/fml-ftx/www"
+    portal = (www / "index.html").read_text()
+    page = (www / "browser-check.html").read_text()
+    nginx = (tmp_path / "etc/nginx/sites-available/ftx-ots").read_text()
+    assert 'href="https://ots.ftx.lan/browser-check.html"' in portal
+    browser_tls = (tmp_path / "etc/nginx/snippets/ftx-browser-tls.conf").read_text()
+    assert "include /etc/nginx/snippets/ftx-browser-tls.conf;" in nginx
+    assert "opentakserver.pem;" in browser_tls
+    assert nginx.count("opentakserver.pem;") == 2
+    assert "location = /join/portal { return 302 http://enroll.ftx.lan/; }" in nginx
+    assert "location = /browser-check.html {" in nginx
+    assert "root /var/lib/fml-ftx/www;" in nginx
+    assert "window.isSecureContext" in page
+    assert "getCurrentPosition" in page
+    assert 'addEventListener("click"' in page
+    assert "<script src=" not in page
+    assert "fetch(" not in page
+    assert "XMLHttpRequest" not in page
+    assert "sendBeacon" not in page
+
+
+def test_portal_lists_all_participant_paths(tmp_path: Path) -> None:
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    portal = (tmp_path / "var/lib/fml-ftx/www/index.html").read_text()
+    for client in ("atak", "itak", "browser"):
+        assert f'id="{client}"' in portal
+        assert f'href="https://ots.ftx.lan/join/?client={client}"' in portal
+    assert 'id="radio"' in portal
+    assert "private channel key is not published here" in portal
+    assert "Browser TAK map," in portal
+    assert "does not provide an" in portal
+    assert "/join/?client=radio" not in portal

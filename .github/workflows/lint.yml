@@ -61,7 +61,9 @@ jobs:
           pytest -q test/unit/test_ftx_lab_smoke.py \
             test/unit/test_ftx_offline_smoke.py \
             test/unit/test_ftx_client_workload.py \
-            test/unit/test_ftx_collect.py
+            test/unit/test_ftx_collect.py \
+            test/unit/test_ftx_render.py \
+            test/unit/test_ftx_setup.py
 
   secrets:
     name: Secret scan
@@ -128,6 +130,9 @@ jobs:
 
       - name: Lint Markdown
         run: markdownlint-cli2 "**/*.md"
+
+      - name: Browser diagnostic tests (Node 22)
+        run: node --test test/ftx-2027-iec/browser-check.test.mjs
 
   shell:
     name: Shell

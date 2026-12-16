@@ -1233,3 +1233,38 @@ def test_the_host_page_takes_both_halow_numbers_or_neither() -> None:
     assert "halow" not in su.host_config("Example", "EXAMPLE", "x" * 12)[0]
     with pytest.raises(su.SetupError, match="both"):
         su.host_config("Example", "EXAMPLE", "x" * 12, halow=("27", ""))
+
+
+@pytest.mark.parametrize("client", ["atak", "itak", "browser"])
+def test_join_client_choice_is_guidance_only(
+    server: tuple[int, FakeApi], client: str
+) -> None:
+    port, api = server
+    status, _, body = _req(port, "GET", f"/join/?client={client}")
+    assert status == 200
+    assert f'<option value="{client}" selected>' in body
+    form = {
+        "username": "participant",
+        "password": "long-enough",
+        "password2": "long-enough",
+        "client": client,
+    }
+    status, _, body = _req(port, "POST", "/join/", form)
+    assert status == 200 and "You have an account" in body
+    assert api.users["participant"] == "long-enough"
+    assert "long-enough" not in body
+    assert ("Browser map, chat and position sharing" in body) == (client == "browser")
+    assert _req(port, "POST", "/join/", form)[0] == 400
+
+
+def test_join_client_choice_is_not_reflected_or_a_radio_admission(
+    server: tuple[int, FakeApi],
+) -> None:
+    port, _ = server
+    query = urllib.parse.urlencode({"client": "<script>unknown</script>"})
+    status, _, body = _req(port, "GET", f"/join/?{query}")
+    assert status == 200
+    assert "<script>unknown</script>" not in body
+    assert '<option value="" selected>' in body
+    assert "not this account form" in body
+    assert 'value="radio"' not in body

@@ -21,21 +21,55 @@ radio, 911, or any emergency communications plan.</p>
 <h2>Service status</h2>
 <div class="box" id="status">Status not loaded yet. It refreshes every 30 seconds.</div>
 
-<h2>1. Connect your TAK app</h2>
-<ol>
-<li>Make your own account at
-<a href="https://ots.${domain}/join/">https://ots.${domain}/join/</a> (accept
-the certificate warning; the node made its own), or get one from the exercise
-administrator. It belongs to you only. Use a callsign nobody else uses.</li>
-<li><b>ATAK (Android):</b> Settings, Network Preferences, TAK Servers, Add.
-Address <b>ots.${domain}</b>, port 8089, SSL, tick "Use authentication" and
-"Enroll for client certificate", then your user name and password.</li>
-<li><b>iTAK (iPhone):</b> Settings, Network, Servers, the plus sign, Advanced.
+<h2>1. Choose how to participate</h2>
+<p>Use an existing exercise account if you have one. Otherwise create one
+through the local HTTPS join page. Confirm the server and certificate with
+the administrator before entering a password. Each TAK device needs a unique
+callsign; a new device does not require a new participant account.</p>
+<ul>
+<li><a href="#browser">Phone browser (no installed TAK app)</a></li>
+<li><a href="#atak">ATAK (Android)</a></li>
+<li><a href="#itak">iTAK (iPhone)</a></li>
+<li><a href="#radio">Personal Meshtastic radio</a></li>
+</ul>
+
+<h3 id="browser">Browser (experimental)</h3>
+<p><a href="https://ots.${domain}/browser-check.html">Check HTTPS and location
+availability</a> first. If needed, ask the administrator for the verified
+exercise CA. The diagnostic does not share coordinates. Browser TAK map,
+position sharing and chat are not available yet. You may
+<a href="https://ots.${domain}/join/?client=browser">create an exercise account</a>
+for later use; no administrator access is required.</p>
+
+<h3 id="atak">ATAK (Android)</h3>
+<p>Already installed? Use your exercise account or
+<a href="https://ots.${domain}/join/?client=atak">make an account</a>.
+Settings, Network Preferences, TAK Servers, Add. Address
+<b>ots.${domain}</b>, port 8089, SSL, tick "Use authentication" and
+"Enroll for client certificate", then your user name and password.
+If Android warns that this Wi-Fi has no internet, choose to stay connected
+or turn mobile data off.</p>
+
+<h3 id="itak">iTAK (iPhone)</h3>
+<p>Already installed? Use your exercise account or
+<a href="https://ots.${domain}/join/?client=itak">make an account</a>.
+Settings, Network, Servers, the plus sign, Advanced.
 Host <b>ots.${domain}</b>, port 8089, protocol SSL, then your user name and
-password when asked. Allow "Local Network" access if asked.</li>
-<li>Android: if it warns that this Wi-Fi has no internet, choose to stay
-connected, or turn mobile data off.</li>
-</ol>
+password when asked. Allow "Local Network" access if asked.</p>
+<p>Native apps must already be installed; this network does not provide an
+app store or an installer.</p>
+
+<h3 id="radio">Personal Meshtastic radio</h3>
+<p>Use the installed Meshtastic app to pair with your radio. Ask the
+administrator for the authorized exercise channel QR code and radio
+compatibility instructions. Scan the code inside the Meshtastic app,
+not with the phone camera. The private channel key is not published here.
+A radio alone does not need an OTS account; if also using native TAK on
+Wi-Fi, use the same exercise account as above. Radio-only access does not
+provide IP services or live map downloads.</p>
+
+<p><a href="https://ots.${domain}/join/">General account creation</a>
+(only if you do not already have an exercise account).</p>
 
 <h2>2. Add the maps</h2>
 <ul>
