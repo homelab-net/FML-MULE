@@ -62,6 +62,11 @@ participant portal and checks ordinary-user map-state response shape in
 lab smoke. External map sources remain until Epic 3.2; browser use is
 laboratory-only with WAN disconnected. Live login, map rendering and
 socket authorization remain unverified.
+Epic 3.2 adds a pinned upstream map source overlay, same-origin HTTPS
+manifest/raster ingress and optional prebuilt artifact provisioning on both
+nodes. Two source-overlay tests passed locally; the upstream build, real
+browser tile requests, WAN-denied behavior and recovery remain unverified.
+No alternate map service or runtime package is introduced.
 
 | Test | Where | Result |
 | --- | --- | --- |
