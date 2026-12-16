@@ -53,6 +53,7 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if os.getpid() != 1:
         raise RuntimeError("run inside the dedicated PID and network namespaces")
+    args.out.unlink(missing_ok=True)
     # No physical or virtual uplink is allowed, even before services start.
     check_isolation({"lo"})
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)  # noqa: S603, S607
@@ -61,7 +62,6 @@ def main(argv: list[str]) -> int:
         check=True,
     )
     check_isolation({"lo", "br0"})
-    args.out.unlink(missing_ok=True)
     result = subprocess.run(  # noqa: S603
         [
             sys.executable,
