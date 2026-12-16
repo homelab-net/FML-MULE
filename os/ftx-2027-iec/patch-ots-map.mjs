@@ -368,11 +368,26 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearCont
     const seen = new Set<string>();
     let stream: EventSource | undefined;
     let ready = false;
+    let wanted = false;
+    let attempt = 0;
+    let generation = 0;
+    let retryTimer: number | undefined;
+    let lastActivity = 0;
+    const capable = !receive.disabled;
 
-    function disconnect(clear: boolean) {
+    function closeStream() {
         stream?.close();
         stream = undefined;
         ready = false;
+        lastActivity = 0;
+        if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+        retryTimer = undefined;
+    }
+
+    function disconnect(clear: boolean) {
+        wanted = false;
+        generation++;
+        closeStream();
         receive.textContent = 'Connect live chat';
         if (clear) {
             seen.clear();
@@ -381,36 +396,62 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearCont
         }
     }
 
-    receive.onclick = async () => {
-        if (signal.aborted || receive.disabled) return;
-        if (stream) {
+    function retry(renew = false) {
+        if (!wanted || signal.aborted) return;
+        generation++;
+        closeStream();
+        clearContacts();
+        const delay = renew ? 500 : chatRetryDelay(attempt++);
+        if (delay === null) {
             disconnect(true);
-            status.textContent = 'Disconnected.';
+            status.textContent = 'Chat recovery exhausted. Connect manually.';
             return;
         }
+        status.textContent = renew
+            ? 'Renewing live chat; missed messages are not replayed.'
+            : 'Chat reconnecting; missed messages are not replayed.';
+        retryTimer = window.setTimeout(() => {
+            retryTimer = undefined;
+            void connect();
+        }, delay);
+    }
+
+    async function connect() {
+        if (!wanted || signal.aborted) return;
+        const current = ++generation;
         status.textContent = 'Connecting to authorized chat…';
-        receive.disabled = true;
         try {
             await axios.post('/api/ftx/browser/chat/connect', {}, {
                 withCredentials: true, withXSRFToken: true, signal, timeout: 10000
             });
-        } catch {
-            if (!signal.aborted) status.textContent = 'Chat not enabled or not authorized.';
+        } catch (error) {
+            if (!wanted || signal.aborted || current !== generation) return;
+            if (axios.isAxiosError(error) && [401, 403, 409, 503].includes(error.response?.status ?? 0)) {
+                disconnect(true);
+                status.textContent = 'Chat not enabled, authorized or available. Connect manually.';
+            } else retry();
             return;
-        } finally {
-            if (!signal.aborted) receive.disabled = false;
         }
-        if (signal.aborted) return;
+        if (!wanted || signal.aborted || current !== generation) return;
         const source = new EventSource('/api/ftx/browser/group-chat/stream');
         stream = source;
-        receive.textContent = 'Disconnect chat';
+        lastActivity = performance.now();
         source.addEventListener('ready', () => {
             if (signal.aborted || stream !== source) return;
             ready = true;
+            attempt = 0;
+            lastActivity = performance.now();
             status.textContent = 'Live group and direct reception connected; no replay.';
+        });
+        source.addEventListener('heartbeat', () => {
+            if (stream === source && ready) lastActivity = performance.now();
+        });
+        source.addEventListener('renew', () => {
+            if (stream === source) retry(true);
         });
         source.addEventListener('chat', event => {
             if (!ready || signal.aborted || stream !== source) return;
+            lastActivity = performance.now();
             try {
                 const item = JSON.parse((event as MessageEvent).data);
                 if (!item || typeof item.id !== 'string' || !item.id
@@ -441,22 +482,35 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearCont
             status.textContent = 'Group access changed; reception stopped.';
         });
         source.addEventListener('unavailable', () => {
-            if (stream !== source) return;
-            disconnect(true);
-            status.textContent = 'Chat service unavailable. Reconnect manually.';
+            if (stream === source) retry();
         });
         source.onerror = () => {
-            if (stream !== source || signal.aborted) return;
-            if (!ready || source.readyState === EventSource.CLOSED) {
-                disconnect(true);
-                status.textContent = 'Reception unavailable or not authorized.';
-            } else {
-                ready = false;
-                status.textContent = 'Reconnecting; messages may be missed.';
-            }
+            if (stream === source && !signal.aborted) retry();
         };
+    }
+
+    receive.onclick = () => {
+        if (signal.aborted || !capable) return;
+        if (wanted) {
+            disconnect(true);
+            status.textContent = 'Disconnected.';
+            return;
+        }
+        wanted = true;
+        attempt = 0;
+        receive.textContent = 'Disconnect chat';
+        void connect();
     };
-    signal.addEventListener('abort', () => disconnect(true), {once: true});
+    const watchdog = () => {
+        if (wanted && stream && performance.now() - lastActivity >= 15000) retry();
+    };
+    const timer = window.setInterval(watchdog, 1000);
+    document.addEventListener('visibilitychange', watchdog);
+    signal.addEventListener('abort', () => {
+        window.clearInterval(timer);
+        document.removeEventListener('visibilitychange', watchdog);
+        disconnect(true);
+    }, {once: true});
     panel.append(receive, status, list);
 }
 
@@ -601,6 +655,11 @@ export function acceptPosition(previous, incoming) {
     return previous === null || (incoming !== null && incoming >= previous);
 }
 
+export function chatRetryDelay(attempt) {
+    return Number.isInteger(attempt) && attempt >= 0 && attempt < 5
+        ? 1000 * 2 ** attempt : null;
+}
+
 export function patchRecovery(source) {
     const replace = (old, next) => {
         if (!source.includes(old)) throw new Error("Pinned OTS recovery anchor differs");
@@ -619,7 +678,9 @@ export function patchRecovery(source) {
             "positionAge(stamp: number | null, now: number, connected: boolean): string")
         + "\n" + acceptPosition.toString().replace("export ", "")
         .replace("acceptPosition(previous, incoming)",
-            "acceptPosition(previous: number | null, incoming: number | null): boolean");
+            "acceptPosition(previous: number | null, incoming: number | null): boolean")
+        + "\n" + chatRetryDelay.toString().replace("export ", "")
+        .replace("chatRetryDelay(attempt)", "chatRetryDelay(attempt: number): number | null");
     replace("export default function Map() {", helpers + "\nexport default function Map() {");
     replace("    const [haveMapState, setHaveMapState] = useState(false);", `
     const [participantMarkers] = useState(() => new globalThis.Map<string, L.Marker>());
