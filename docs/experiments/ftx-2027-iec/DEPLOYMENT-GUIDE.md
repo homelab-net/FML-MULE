@@ -481,8 +481,13 @@ account holders skip registration; a new TAK device uses the same account
 with its own callsign. The ATAK, iTAK and browser links preselect guidance in
 the existing join form, not a new account type or authorization role. The
 form returns participants to the local instructions after registration.
-Browser access is still limited to the trust diagnostic until Epic 3 adds
-participant functions. Native apps must be installed before the exercise.
+The portal links to the existing OTS login and map routes (Epic 3.1).
+Sign in with an ordinary exercise account and select Map; the pinned UI
+redirects a fresh login to its dashboard. The upstream map still requests
+external basemaps. Use this entry point only in an isolated laboratory
+with WAN and cellular data disconnected until local basemaps are ready.
+Browser position sharing and chat are not yet implemented. Native apps
+must be installed before the exercise.
 Personal radios retain administrator-mediated channel onboarding as in the
 radio section above; no public channel key or separate OTS account is
 needed for radio-only participation. The portal and map downloads remain
