@@ -67,6 +67,10 @@ manifest/raster ingress and optional prebuilt artifact provisioning on both
 nodes. Two source-overlay tests passed locally; the upstream build, real
 browser tile requests, WAN-denied behavior and recovery remain unverified.
 No alternate map service or runtime package is introduced.
+Epic 3.3 adds a disabled-by-default, consented single-fix browser
+check-in adapter and UI control. Nineteen pure validation and registration
+unit tests passed locally. Actual OTS authorization, parser delivery,
+native display and stale browser identity handling remain unverified.
 The 3.2 alignment revision shares the native XYZ ingress, permits future
 logical source catalogs and runtime node-local HTTPS selection, and
 separates requestable zoom from installed coverage. Node-local HTTPS
