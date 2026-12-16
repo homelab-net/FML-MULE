@@ -47,7 +47,10 @@ the existing Markdown job's toolchain. No certificate issuance, admission
 or identity logic changes. Related uncertainty: FML-AUD-005,
 TBR-ID-01 and TBR-TIME-01.
 
-Run the renderer tests and `node --test test/ftx-2027-iec/browser-check.test.mjs`.
+Six fake-browser tests passed locally under Node 22; both local files
+matched the committed Git blob hashes. Full renderer and pinned CI tests
+remain pending. Reproduce with
+`node --test test/ftx-2027-iec/browser-check.test.mjs`.
 Execute the handset matrix in section 8 of the deployment guide; browser
 warning bypass, secure-context status and actual location fix must be
 recorded separately. Check the existing certificate's name and validity
