@@ -598,6 +598,7 @@ def test_portal_lists_all_participant_paths(tmp_path: Path) -> None:
     assert "private channel key is not published here" in portal
     assert 'href="https://ots.ftx.lan/login"' in portal
     assert 'href="https://ots.ftx.lan/map"' in portal
+    assert 'href="https://ots.ftx.lan/map?participant=1"' in portal
     assert "local-map UI build" in portal
     assert "does not provide an" in portal
     assert "/join/?client=radio" not in portal
