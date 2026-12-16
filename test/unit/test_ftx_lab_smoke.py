@@ -125,6 +125,4 @@ def test_enroll_clients_records_all_attempts(
     assert [row["ok"] for row in results.rows] == [True, True, False, True, False]
     assert not results.ok
     assert [call.args[1] for call in enroll.call_args_list] == ["onerun", "threerun"]
-    assert all(
-        call.args[1]["roles"] == ["user"] for call in api.post.call_args_list
-    )
+    assert all(call.args[1]["roles"] == ["user"] for call in api.post.call_args_list)
