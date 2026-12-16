@@ -2226,9 +2226,7 @@ class Wizard:
         )
         return page("New users", body)
 
-    def join_page(
-        self, note: str = "", done: str = "", client: str = ""
-    ) -> bytes:
+    def join_page(self, note: str = "", done: str = "", client: str = "") -> bytes:
         """Keep one account flow; the client choice only changes guidance."""
         choices = {
             "": "ATAK or iTAK",
@@ -2244,8 +2242,9 @@ class Wizard:
                 "check</a>. Browser map, chat and position sharing are not yet "
                 "available.</p>"
                 if client == "browser"
-                else "<p>Return to the local portal for the selected TAK app's "
-                "server settings and map files. Use this account and a unique "
+                else '<p><a href="/join/portal">Return to the local portal</a> for '
+                "the selected TAK app's server settings and map files. Use "
+                "this account and a unique "
                 "device callsign.</p>"
             )
             return page(
@@ -2264,7 +2263,8 @@ class Wizard:
         return page(
             "Join the exercise network",
             msg + "<p>Already have an exercise account? Do not make another. "
-            "Return to the local portal for your client instructions.</p>"
+            '<a href="/join/portal">Return to the local portal</a> for your client '
+            "instructions.</p>"
             "<p>Only submit credentials after verifying the server certificate. "
             "Personal Meshtastic radios use the administrator's channel "
             "onboarding, not this account form.</p>"
