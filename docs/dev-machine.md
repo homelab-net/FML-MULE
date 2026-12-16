@@ -40,9 +40,9 @@ repository's signature failure. It is waiting for you on line one.
 
 ## Rapid feedback on the FTX branch
 
-The Lint workflow runs the pinned Ruff lint and format checks and the six
-FTX smoke, isolation, workload, collector, renderer and setup unit modules
-first. Python,
+The Lint workflow runs the pinned Ruff lint and format checks and the seven
+FTX smoke, isolation, workload, collector, renderer, setup and replica unit
+modules first. Python,
 Shell and Fresh Debian install depend on this rapid gate; a failed gate
 fails those checks explicitly rather than allowing a successful skip.
 All three comprehensive jobs still execute for a passing gate. Secret,
@@ -58,7 +58,8 @@ tools/install-deps.sh --only python
 .venv/bin/pytest -q test/unit/test_ftx_lab_smoke.py \
   test/unit/test_ftx_offline_smoke.py \
   test/unit/test_ftx_client_workload.py test/unit/test_ftx_collect.py \
-  test/unit/test_ftx_render.py test/unit/test_ftx_setup.py
+  test/unit/test_ftx_render.py test/unit/test_ftx_setup.py \
+  test/unit/test_ftx_replica.py
 ```
 
 This is rapid feedback, not a replacement for the full lint suite.
