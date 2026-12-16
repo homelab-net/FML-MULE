@@ -188,6 +188,7 @@ def register_position_route(blueprint: object) -> None:
         user = db.session.execute(
             select(User)
             .where(User.id == current_user.id)
+            .with_for_update()
             .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if (
@@ -195,7 +196,8 @@ def register_position_route(blueprint: object) -> None:
             or not user.active
             or not user.has_role("user")
             or user.has_role("administrator")
-            or (user.username or "").lower().startswith("gw_")
+            or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", user.username or "")
+            or user.username.lower().startswith("gw_")
         ):
             return jsonify({"success": False, "error": "Not permitted"}), 403
         matches = (
@@ -205,9 +207,28 @@ def register_position_route(blueprint: object) -> None:
             .scalars()
             .all()
         )
-        if len(matches) != 1 or not matches[0].uid.startswith("fml-web-"):
-            return jsonify({"success": False, "error": "Browser identity required"}), 409
-        eud = matches[0]
+        if len(matches) > 1 or (
+            matches and not matches[0].uid.startswith("fml-web-")
+        ):
+            db.session.rollback()
+            return jsonify({"success": False, "error": "Identity conflict"}), 409
+        if matches:
+            eud = matches[0]
+        else:
+            # Messaging must not require disclosing a location.
+            eud = EUD(
+                uid="fml-web-" + str(uuid4()),
+                callsign="browser-" + user.username,
+                platform=PLATFORM,
+                device="Browser",
+                user_id=user.id,
+            )
+            db.session.add(eud)
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            return jsonify({"success": False, "error": "Identity conflict"}), 409
         body = json.dumps(
             {
                 "uid": eud.uid,
