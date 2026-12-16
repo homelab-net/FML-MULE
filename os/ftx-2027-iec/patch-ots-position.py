@@ -32,7 +32,7 @@ GEOCHAT_REVISION = "fmlftx000001"
 GEOCHAT_FILE = GEOCHAT_REVISION + "_nullable_geochat_point.py"
 AUDIENCE_REVISION = "fmlftx000002"
 AUDIENCE_FILE = AUDIENCE_REVISION + "_geochat_audience.py"
-AUDIENCE_MIGRATION = '''"""Store private route-time audience metadata on native GeoChat."""
+AUDIENCE_MIGRATION = '''"""Private route-time audience metadata on native GeoChat."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -106,7 +106,9 @@ def patch_parser(source: str) -> str:
             if (
                 cot_id is not None
                 and event.attrs.get("type") == "b-t-f"
-                and self.context.app.config.get("FTX_BROWSER_GROUP_CHAT_ENABLED") is True
+                and self.context.app.config.get(
+                    "FTX_BROWSER_GROUP_CHAT_ENABLED"
+                ) is True
             ):
                 with self.context:
                     try:
