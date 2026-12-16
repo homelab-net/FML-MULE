@@ -521,25 +521,44 @@ Without the optional archive, the original pinned upstream UI remains;
 that fallback is not an offline-map client. An offline configure refuses
 to download a missing UI.
 
-The existing authority serves the map manifest and raster tile requests
-through its HTTPS origin, using the same Martin store as native map
-clients. These map files are already public on the local access network;
-the new endpoints do not expose the Martin catalog or administration.
-The patched map chooses local layers from the manifest, uses their
-attribution and zoom ranges, and fits the first map's bounds when present.
-No manifest or an empty set produces a local status notice, not an
-internet basemap fallback. Browser maps use the authority's store, not the
-connected access node's store; this is not browser caching or disconnected
-operation when the authority is unreachable.
+The HTTP map portal and the authority HTTPS ingress share a single
+`/tiles/<source>/z/x/y` contract and `/map-manifest.json` endpoint.
+The shared nginx snippet currently forwards to local Martin. It does not
+expose the Martin catalog or administration. Map imagery is already
+public within the local access network.
+
+The browser reads its map origin at runtime from `/ftx-map-config.json`.
+The default is the authority's HTTPS origin, an experimental fallback.
+The deployment flag `browser_map_local_https: true` selects the local
+`https://maps.<domain>` name without recompiling the UI. Do not enable it
+until each node has an independently provisioned, hostname-valid HTTPS
+map listener and the manifest permits cross-origin reads from the OTS
+origin. The flag does not install that listener or its certificates.
+No cross-origin credentials are sent with the manifest request.
+
+The client refreshes the manifest every 30 seconds, preserves the selected
+source where possible, and fits the first map's bounds once. It accepts the
+existing installed `maps` list or a future logical `sources` catalog. Source
+request limits (`request_min_zoom`, `request_max_zoom`, default 0–20) are
+separate from installed coverage. Missing tiles remain legitimate requests;
+the UI does not upscale installed imagery instead of asking for a tile.
+No external fallback is introduced. A missing service shows a status notice.
+
+The node-local map service remains the production target (S1), independent
+of the shared TAK server (S2). Future peer lookup and guarded WAN enrichment
+belong behind the same endpoint, with separate expiring fetch storage and
+operating-mode and provider gates. These mechanisms, node-local HTTPS and
+the logical source catalog producer are not implemented here. Until then
+the browser's default imagery path depends on reaching the authority.
 
 On the staged build, use a fresh browser with verified HTTPS, disable WAN
 and cellular, sign in, select Map, and inspect the browser network log.
 Verify imagery and topo at staged zoom levels, native position display,
 layer switching, empty/missing manifest behavior and tile service errors.
 Confirm no external map requests and compare tile bytes to the original
-store. Repeat on a promoted standby. The full UI build, live nginx/Martin
-integration, browser behavior and other UI network requests remain to
-be checked; the source overlay is not a qualification result.
+store. Repeat on a promoted standby. The first UI build passed before the map
+alignment changes. The revised build, live Martin integration, browser
+behavior and other UI network requests remain to be checked.
 
 **Browser trust characterization (Epic 2.1; handset results pending).**
 Before entering credentials, confirm the deployment's network and server
