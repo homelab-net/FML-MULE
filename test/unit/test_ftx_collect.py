@@ -6,6 +6,9 @@ import importlib.util
 import sys
 import tarfile
 from pathlib import Path
+from unittest.mock import patch
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
@@ -77,3 +80,104 @@ def test_a_missing_tool_is_recorded_not_fatal() -> None:
 
 def test_since_is_checked() -> None:
     assert fc.main(["--since", "yesterday; rm"]) == 2
+
+
+def test_archive_is_private_at_creation_and_does_not_replace_existing(
+    tmp_path: Path,
+) -> None:
+    original = tarfile.open
+
+    def inspect_open(*args: object, **kwargs: object) -> tarfile.TarFile:
+        path = tmp_path / "ftx-report-example-run.tar.gz"
+        assert path.stat().st_mode & 0o077 == 0
+        return original(*args, **kwargs)
+
+    with patch.object(fc.tarfile, "open", side_effect=inspect_open):
+        path = fc.write({"journal.txt": "synthetic"}, tmp_path, "example", "run")
+    before = path.read_bytes()
+    with pytest.raises(FileExistsError):
+        fc.write({"journal.txt": "replacement"}, tmp_path, "example", "run")
+    assert path.read_bytes() == before
+
+
+def test_smoke_summary_does_not_copy_free_text() -> None:
+    raw = {
+        "tier": "SIMULATED",
+        "results": [
+            {"check": "example-private-map", "ok": True, "detail": PSK},
+            {"check": "example-identity", "ok": False, "detail": SAE},
+        ],
+        "journal": PSK,
+    }
+    summary = fc.evidence_summary(raw, "smoke", "a" * 40)
+    assert summary == {
+        "schema": 1,
+        "tier": "SIMULATED",
+        "source_commit": "a" * 40,
+        "scenario": "smoke",
+        "checks": 2,
+        "passed": 1,
+        "failed": 1,
+        "ok": False,
+        "wan_denial_recorded": False,
+    }
+
+
+def test_workload_summary_excludes_unknown_fields() -> None:
+    raw = {
+        "tier": "SIMULATED",
+        "scenario": "native chat fan-out with position background traffic",
+        "clients": 2,
+        "rounds": 1,
+        "window_seconds": 10,
+        "results": [
+            {
+                "expected": 2,
+                "delivered": 1,
+                "missing": 1,
+                "duplicates": 0,
+                "closed_streams": 0,
+                "elapsed_seconds": 10.1,
+                "payload": PSK,
+            }
+        ],
+        "ok": False,
+    }
+    summary = fc.evidence_summary(raw, "native-workload", "b" * 40)
+    assert summary["results"] == [
+        {
+            "expected": 2,
+            "delivered": 1,
+            "missing": 1,
+            "duplicates": 0,
+            "closed_streams": 0,
+            "elapsed_seconds": 10.1,
+        }
+    ]
+    assert not summary["ok"]
+    raw["results"][0]["delivered"] = 2
+    with pytest.raises(ValueError, match="inconsistent workload counts"):
+        fc.evidence_summary(raw, "native-workload", "b" * 40)
+
+
+@pytest.mark.parametrize("value", [True, -1, "2", 2.5])
+def test_integer_metrics_reject_invalid_values(value: object) -> None:
+    with pytest.raises(ValueError):
+        fc.nonnegative_int(value)
+
+
+@pytest.mark.parametrize("value", [True, -1, "2", float("nan"), float("inf")])
+def test_duration_metrics_reject_invalid_values(value: object) -> None:
+    with pytest.raises(ValueError):
+        fc.finite_seconds(value)
+
+
+def test_summary_rejects_unverified_or_empty_input() -> None:
+    with pytest.raises(ValueError):
+        fc.evidence_summary({"tier": "HARDWARE-VERIFIED"}, "smoke", "a" * 40)
+    with pytest.raises(ValueError):
+        fc.evidence_summary({"tier": "SIMULATED", "results": []}, "smoke", "a" * 40)
+    with pytest.raises(ValueError):
+        fc.evidence_summary(
+            {"tier": "SIMULATED", "results": [{"ok": True}]}, "smoke", PSK
+        )
