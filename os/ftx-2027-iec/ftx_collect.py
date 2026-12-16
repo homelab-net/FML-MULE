@@ -19,7 +19,8 @@ channel link, the CA). It then replaces any secret value from secrets.env that
 still appears in a log with [secret], and callsigns and radio senders in the
 gateway's log lines with [callsign], because a report may be pasted into a chat
 or an evidence note; a report is still not for the repository (CLAUDE.md:
-nothing real is committed).
+nothing real is committed). For synthetic smoke/workload JSON, --evidence
+instead produces a separate allowlisted aggregate summary for review.
 """
 
 from __future__ import annotations
@@ -162,14 +163,19 @@ def write(files: dict[str, str], out_dir: Path, node: str, stamp: str) -> Path:
 
 def nonnegative_int(value: object) -> int:
     """Accept only nonnegative integer metrics, not strings or booleans."""
-    if type(value) is not int or value < 0:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         raise ValueError("invalid integer metric")
     return value
 
 
 def finite_seconds(value: object) -> float:
     """Accept only finite, nonnegative numeric durations."""
-    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or not math.isfinite(value)
+        or value < 0
+    ):
         raise ValueError("invalid duration")
     return float(value)
 
@@ -190,7 +196,7 @@ def evidence_summary(raw: dict, kind: str, source_commit: str) -> dict:
         "scenario": kind,
     }
     if kind == "smoke":
-        if any(type(row["ok"]) is not bool for row in rows):
+        if any(not isinstance(row["ok"], bool) for row in rows):
             raise ValueError("invalid smoke verdict")
         passed = sum(row["ok"] for row in rows)
         report.update(
@@ -208,7 +214,8 @@ def evidence_summary(raw: dict, kind: str, source_commit: str) -> dict:
             "checked_before_and_after_smoke": True,
         }
     elif kind == "native-workload":
-        if raw.get("scenario") != "native chat fan-out with position background traffic":
+        scenario = "native chat fan-out with position background traffic"
+        if raw.get("scenario") != scenario:
             raise ValueError("unexpected workload scenario")
         clients = nonnegative_int(raw["clients"])
         rounds = nonnegative_int(raw["rounds"])
@@ -273,7 +280,14 @@ def main(argv: list[str] | None = None) -> int:
             summary = evidence_summary(
                 json.loads(a.evidence.read_text()), a.evidence_kind, a.source_commit
             )
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            OverflowError,
+        ):
             print("ftx_collect: invalid synthetic evidence input", file=sys.stderr)
             return 2
         print(json.dumps(summary, indent=2))
