@@ -560,3 +560,21 @@ def test_each_node_has_its_own_bridge_and_mesh_addresses(tmp_path: Path) -> None
             ]
     assert len(macs) == 4 and len(set(macs)) == 4
     assert all(int(m.split(":")[0], 16) & 0x02 for m in macs)  # locally administered
+
+
+def test_browser_check_uses_existing_tls_listener(tmp_path: Path) -> None:
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    www = tmp_path / "var/lib/fml-ftx/www"
+    portal = (www / "index.html").read_text()
+    page = (www / "browser-check.html").read_text()
+    nginx = (tmp_path / "etc/nginx/sites-available/ftx-ots").read_text()
+    assert 'href="https://ots.ftx.lan/browser-check.html"' in portal
+    assert "location = /browser-check.html {" in nginx
+    assert "root /var/lib/fml-ftx/www;" in nginx
+    assert "window.isSecureContext" in page
+    assert "getCurrentPosition" in page
+    assert 'addEventListener("click"' in page
+    assert "<script src=" not in page
+    assert "fetch(" not in page
+    assert "XMLHttpRequest" not in page
+    assert "sendBeacon" not in page
