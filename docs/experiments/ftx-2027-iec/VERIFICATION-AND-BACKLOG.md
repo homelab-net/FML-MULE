@@ -67,6 +67,12 @@ manifest/raster ingress and optional prebuilt artifact provisioning on both
 nodes. Two source-overlay tests passed locally; the upstream build, real
 browser tile requests, WAN-denied behavior and recovery remain unverified.
 No alternate map service or runtime package is introduced.
+The 3.2 alignment revision shares the native XYZ ingress, permits future
+logical source catalogs and runtime node-local HTTPS selection, and
+separates requestable zoom from installed coverage. Node-local HTTPS
+provisioning, peer retrieval and WAN fetch/cache remain open. The shared
+snippet passed isolated template substitution, nginx syntax and synthetic
+upstream forwarding tests; the revised UI build and full CI are pending.
 
 | Test | Where | Result |
 | --- | --- | --- |
