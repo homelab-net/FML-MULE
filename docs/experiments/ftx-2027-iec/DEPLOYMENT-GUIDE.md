@@ -483,9 +483,10 @@ the existing join form, not a new account type or authorization role. The
 form returns participants to the local instructions after registration.
 The portal links to the existing OTS login and map routes (Epic 3.1).
 Sign in with an ordinary exercise account and select Map; the pinned UI
-redirects a fresh login to its dashboard. The upstream map still requests
-external basemaps. Use this entry point only in an isolated laboratory
-with WAN and cellular data disconnected until local basemaps are ready.
+redirects a fresh login to its dashboard. The unmodified upstream map requests external basemaps. For Epic 3.2,
+stage the local-map UI artifact on **both** nodes before the exercise,
+using the procedure below. Until the artifact is built, staged and tested,
+use the upstream map only in an isolated laboratory.
 Browser position sharing and chat are not yet implemented. Native apps
 must be installed before the exercise.
 Personal radios retain administrator-mediated channel onboarding as in the
@@ -493,6 +494,51 @@ radio section above; no public channel key or separate OTS account is
 needed for radio-only participation. The portal and map downloads remain
 local to the connected node. Verify all four paths with WAN and cellular
 data disabled; browser account creation requires verified HTTPS.
+
+**Offline browser basemaps (Epic 3.2; build and integration pending).**
+The Lint workflow's Offline OTS UI build checks out the pinned UI commit,
+applies the map-only source overlay, installs its immutable Yarn lockfile
+and runs the upstream build. Download the successful run's
+`ftx-browser-ui` artifact from the trusted repository and verify its
+archive against the accompanying SHA-256. Stage the same reviewed artifact
+on both prospective authority and standby during standard provisioning:
+
+```sh
+sha256sum -c ftx-browser-ui.zip.sha256
+sudo os/ftx-2027-iec/install.sh --standard \
+  --browser-ui "$PWD/ftx-browser-ui.zip" \
+  --browser-ui-sha256 "$(cut -d ' ' -f 1 ftx-browser-ui.zip.sha256)"
+```
+
+For an already provisioned authority on a disposable lab, the same
+artifact arguments can be supplied to `install.sh --configure --lab`.
+Do not run standard setup again on an active deployment. The artifact is
+static UI only; subsequent configure and promotion keep the staged build.
+No Node or Yarn runtime is needed on the field node. The source checkout
+and dependency installation are build-time operations, not field steps.
+Without the optional archive, the original pinned upstream UI remains;
+that fallback is not an offline-map client. An offline configure refuses
+to download a missing UI.
+
+The existing authority serves the map manifest and raster tile requests
+through its HTTPS origin, using the same Martin store as native map
+clients. These map files are already public on the local access network;
+the new endpoints do not expose the Martin catalog or administration.
+The patched map chooses local layers from the manifest, uses their
+attribution and zoom ranges, and fits the first map's bounds when present.
+No manifest or an empty set produces a local status notice, not an
+internet basemap fallback. Browser maps use the authority's store, not the
+connected access node's store; this is not browser caching or disconnected
+operation when the authority is unreachable.
+
+On the staged build, use a fresh browser with verified HTTPS, disable WAN
+and cellular, sign in, select Map, and inspect the browser network log.
+Verify imagery and topo at staged zoom levels, native position display,
+layer switching, empty/missing manifest behavior and tile service errors.
+Confirm no external map requests and compare tile bytes to the original
+store. Repeat on a promoted standby. The full UI build, live nginx/Martin
+integration, browser behavior and other UI network requests remain to
+be checked; the source overlay is not a qualification result.
 
 **Browser trust characterization (Epic 2.1; handset results pending).**
 Before entering credentials, confirm the deployment's network and server
