@@ -690,6 +690,15 @@ export function chatRetryDelay(attempt) {
         ? 1000 * 2 ** attempt : null;
 }
 
+// A snapshot can replace or remove only objects untouched since it began.
+export function overlayPlan(known, touched, incoming, started) {
+    const present = new Set(incoming);
+    return {
+        update: [...present].filter(key => (touched.get(key) ?? 0) <= started),
+        remove: [...known].filter(key => !present.has(key) && (touched.get(key) ?? 0) <= started),
+    };
+}
+
 export function patchRecovery(source) {
     const replace = (old, next) => {
         if (!source.includes(old)) throw new Error("Pinned OTS recovery anchor differs");
@@ -711,12 +720,15 @@ export function patchRecovery(source) {
             "acceptPosition(previous: number | null, incoming: number | null): boolean")
         + "\n" + chatRetryDelay.toString().replace("export ", "")
         .replace("chatRetryDelay(attempt)", "chatRetryDelay(attempt: number): number | null");
-    replace("export default function Map() {", helpers + "\nexport default function Map() {");
+    const overlayHelper = overlayPlan.toString().replace("export ", "")
+        .replace("overlayPlan(known, touched, incoming, started)",
+            "overlayPlan(known: Iterable<string>, touched: globalThis.Map<string, number>, incoming: string[], started: number)");
+    replace("export default function Map() {", helpers + "\n" + overlayHelper + "\nexport default function Map() {");
     replace("    const [haveMapState, setHaveMapState] = useState(false);", `
     const [participantMarkers] = useState(() => new globalThis.Map<string, L.Marker>());
     const [participantInfo] = useState(() => new globalThis.Map<string, any>());
     const [participantTimes] = useState(() => new globalThis.Map<string, number | null>());
-    const [snapshotState] = useState(() => ({overlaysLoaded: false, denied: false}));
+    const [snapshotState] = useState(() => ({denied: false}));
 `);
     for (const name of ["eudsLayer", "rbLinesLayer", "markersLayer", "fovsLayer"])
         replace("    const " + name + " = new L.LayerGroup();",
@@ -801,6 +813,40 @@ export function patchRecovery(source) {
             let pending: AbortController | undefined;
             let serial = 0;
             const touched = new globalThis.Map<string, number>();
+            const overlayTouched = new globalThis.Map<string, number>();
+            const overlayKnown = new Set<string>([
+                ...Object.keys(markers), ...Object.keys(circles), ...Object.keys(rbLines),
+            ]);
+
+            function removeOverlay(key: string) {
+                if (Object.hasOwn(markers, key)) {
+                    markersLayer.removeLayer(markers[key]);
+                    markers[key].remove();
+                    delete markers[key];
+                }
+                if (Object.hasOwn(circles, key)) {
+                    markersLayer.removeLayer(circles[key]);
+                    circles[key].remove();
+                    delete circles[key];
+                }
+                if (Object.hasOwn(rbLines, key)) {
+                    rbLinesLayer.removeLayer(rbLines[key]);
+                    rbLines[key].remove();
+                    delete rbLines[key];
+                }
+                overlayKnown.delete(key);
+            }
+
+            function overlayKey(kind: string, value: any): string | null {
+                if (!value || typeof value.uid !== 'string' || !value.uid) return null;
+                return kind + ':' + value.uid;
+            }
+
+            function validOverlay(value: any): boolean {
+                const p = value?.point;
+                return !!p && Number.isFinite(p.latitude) && Number.isFinite(p.longitude)
+                    && Math.abs(p.latitude) <= 90 && Math.abs(p.longitude) <= 180;
+            }
             let lastSnapshot: number | null = null;
             let denied = snapshotState.denied;
             let snapshotFailed = false;
@@ -871,17 +917,26 @@ export function patchRecovery(source) {
                             delete fovs[uid];
                         }
                     }
-                    // Existing nonparticipant overlays retain their upstream live handlers.
-                    // Only the participant snapshot is reconciled on every refresh.
-                    if (!snapshotState.overlaysLoaded) {
-                        data.markers.forEach(onMarker);
-                        data.rb_lines.forEach(onRBLine);
-                        data.casevacs.forEach(onCaseEvac);
-                        snapshotState.overlaysLoaded = true;
+                    const incoming = new globalThis.Map<string, () => void>();
+                    for (const [kind, rows, apply] of [
+                        ['marker', data.markers, onMarker],
+                        ['line', data.rb_lines, onRBLine],
+                        ['casevac', data.casevacs, onCaseEvac],
+                    ] as const) {
+                        for (const value of rows) {
+                            const key = overlayKey(kind, value);
+                            if (key) incoming.set(key, () => apply(value, true));
+                        }
                     }
+                    const plan = overlayPlan(overlayKnown, overlayTouched, [...incoming.keys()], started);
+                    for (const key of plan.remove) {
+                        removeOverlay(key);
+                        overlayTouched.delete(key);
+                    }
+                    for (const key of plan.update) incoming.get(key)?.();
                     lastSnapshot = Date.now();
                     snapshotFailed = false;
-                    status('Map: participant snapshot current');
+                    status('Map: snapshot current');
                     participantMarkers.forEach((_marker, uid) => renderParticipant(uid));
                 } catch (error) {
                     if (disposed || request.signal.aborted) return;
@@ -902,7 +957,8 @@ export function patchRecovery(source) {
                                 delete store[key];
                             }
                         }
-                        snapshotState.overlaysLoaded = false;
+                        overlayKnown.clear();
+                        overlayTouched.clear();
                         status('Map: access denied');
                         close();
                         setDetailRows([]);
@@ -960,10 +1016,22 @@ export function patchRecovery(source) {
                 socket.off('point', onPointEvent);
 `);
     // Stop the live handlers after explicit authorization denial.
-    for (const [name, arg] of [["onPointEvent", "point"], ["onEud", "value"],
-        ["onCaseEvac", "value"], ["onRBLine", "value"], ["onMarker", "value"]])
+    for (const [name, arg] of [["onPointEvent", "point"], ["onEud", "value"]])
         replace("            function " + name + "(" + arg + ": any) {",
             "            function " + name + "(" + arg + ": any) {\n                if (denied) return;");
+    for (const [name, kind] of [["onMarker", "marker"], ["onCaseEvac", "casevac"], ["onRBLine", "line"]]) {
+        const anchor = "            function " + name + "(value: any) {\n                const { uid } = value;";
+        replace(anchor, "            function " + name + "(value: any, snapshot = false) {\n"
+            + "                if (denied) return;\n"
+            + "                const uid = overlayKey('" + kind + "', value);\n"
+            + "                if (!uid || !validOverlay(value)) return;\n"
+            + (kind === "line" ? "                if (!Number.isFinite(value.end_latitude) || !Number.isFinite(value.end_longitude)"
+                + " || Math.abs(value.end_latitude) > 90 || Math.abs(value.end_longitude) > 180) return;\n" : "")
+            + "                if (!snapshot) overlayTouched.set(uid, ++serial);\n"
+            + "                removeOverlay(uid);\n"
+            + "                overlayKnown.add(uid);");
+    }
+    replace("circle.addTo(map);", "circle.addTo(markersLayer);");
     return source;
 }
 

@@ -540,3 +540,15 @@ Location-free durable messaging and authorized history, complete
 overlay reconciliation, browser automation and disposable lab
 verification remain open. No publication defaults, production trade
 or native protocol changes.
+
+## Epic 3 map reconciliation
+
+Refresh markers, range/bearing lines and casevac overlays from every
+successful authorized snapshot. Maintain kind-qualified layer identities
+and preserve live changes that arrive after a request begins. Remove
+absent objects and replace prior layers before applying updates, rather
+than accumulating duplicate layers or stale click handlers. Keep spot
+circles within the existing marker layer group. Source-level tests cover
+the reconciliation plan and pinned source anchors. Compiled browser
+interaction, malformed upstream object handling and live OTS evidence
+remain necessary before claiming qualification.

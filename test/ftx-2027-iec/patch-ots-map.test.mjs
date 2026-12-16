@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { patchMap, patchRecovery, positionStamp, positionAge, acceptPosition,
-  chatRetryDelay } from "../../os/ftx-2027-iec/patch-ots-map.mjs";
+  chatRetryDelay, overlayPlan } from "../../os/ftx-2027-iec/patch-ots-map.mjs";
 
 const source = [
   "import { TileLayer, useMap, WMSTileLayer } from 'react-leaflet';",
@@ -168,9 +168,16 @@ const recoveryFixture = [
   "    function MapContext() {",
   "        useEffect(() => {",
   "            function onPointEvent(point: any) {}",
-  "            function onCaseEvac(value: any) {}",
-  "            function onRBLine(value: any) {}",
-  "            function onMarker(value: any) {}",
+  "            function onCaseEvac(value: any) {",
+  "                const { uid } = value;",
+  "            }",
+  "            function onRBLine(value: any) {",
+  "                const { uid } = value;",
+  "            }",
+  "            function onMarker(value: any) {",
+  "                const { uid } = value;",
+  "            }",
+  "            circle.addTo(map);",
   "            function onEud(value: any) {}",
   "            socket.on('point', onPointEvent);",
   "            return () => {",
@@ -210,4 +217,20 @@ test("participant tool icons retain labels and native keyboard dismissal", () =>
   assert.match(result, /wrapper.open = false;\s*summary.focus\(\)/);
   assert.match(result, /else summary.textContent = label/);
   assert.match(result, /toolLabel\(fullscreen, active \? 'Exit fullscreen' : 'Fullscreen'/);
+});
+
+test("overlay refresh preserves concurrent updates and removes absent objects", () => {
+  const known = new Set(["marker:a", "line:a", "casevac:b", "marker:c"]);
+  const touched = new Map([["marker:a", 8], ["casevac:b", 9]]);
+  assert.deepEqual(overlayPlan(known, touched, ["marker:a", "line:a", "marker:d"], 7),
+    {update: ["line:a", "marker:d"], remove: ["marker:c"]});
+  assert.deepEqual(overlayPlan(known, touched, ["marker:a", "line:a"], 9),
+    {update: ["marker:a", "line:a"], remove: ["casevac:b", "marker:c"]});
+  const result = patchRecovery(recoveryFixture);
+  assert.match(result, /overlayPlan\(overlayKnown, overlayTouched/);
+  assert.match(result, /removeOverlay\(key\)/);
+  assert.match(result, /if \(!snapshot\) overlayTouched.set\(uid, \+\+serial\)/);
+  assert.match(result, /overlayKey\('casevac', value\)/);
+  assert.match(result, /circle.addTo\(markersLayer\)/);
+  assert.doesNotMatch(result, /overlaysLoaded/);
 });
