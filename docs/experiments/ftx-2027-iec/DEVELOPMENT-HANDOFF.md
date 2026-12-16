@@ -1,0 +1,108 @@
+# FTX development handoff
+
+Date: 2026-12-16. Working direction: implementation plan revision 4
+(Agile, upstream-first, preserve capability and offline operation). This
+record is a continuation aid, not a release or a production decision.
+
+## Configuration and evidence
+
+- Target branch: `ftx-2027-iec`.
+- Owner merged PR #250 as `bd8d6b3`; its final head was `3c7e72f`.
+- PR #250's Topology run 49862115613 passed. Lint run 49862115470
+  had a Python lint failure (S607/RUF100 in the offline runner); the
+  Fresh Debian job was still running when inspected.
+- Follow-on branch: `ftx-epic1-workload`, based on the merged FTX
+  baseline. PR #251 corrects those lint findings and adds Epics 1.4–1.5.
+- PR #251 initially failed Ruff formatting on one declaration; commit
+  `72de33f` applies the reported correction. Its subsequent CI was still
+  running when inspected. No complete green run is claimed.
+- PR #249 is closed without merge; its performance changes were
+  ported in #250. Reconcile shared tooling with main independently.
+  Do not resolve unrelated main conflicts by discarding FTX capability.
+
+## Rapid feedback and CI evidence
+
+On PR #251 head `9792028`, Python job 153685560086 (Lint run
+49872267898) passed Ruff lint, formatting (628 files), the runtime wheel
+check, mission validation, pytest (939 passed, 9 skipped), and the coverage
+check. Shell also passed. Fresh Debian was still running at inspection.
+These results apply to that source revision, not subsequent workflow edits.
+
+The follow-on CI change adds a pinned rapid lint/format/FTX test gate
+before Python, Shell and Fresh Debian. The existing checks fail explicitly
+if the gate fails. Topology and other checks remain independent.
+No branch protection or full test coverage was removed. Verify the new
+workflow on a passing revision and independently exercise its failed-gate
+path; measure timings rather than assert a speed improvement.
+Do not advance implementation scope until the current CI is reconciled.
+
+## Implementation state
+
+| Increment | Implementation | Evidence / outstanding work |
+| --- | --- | --- |
+| Epic 0 | CI speed and retry changes merged | Measure actual timings; retain all gates. |
+| 1.1 | Smoke failure reporting merged | Earlier Python CI passed; rerun full current suite. |
+| 1.2 | Shared synthetic clients merged | Earlier Python CI passed; live scenario pending. |
+| 1.3 | Isolated single-node runner merged | Correct lint in follow-on; live namespace run pending. |
+| 1.4 | Native-client workload on follow-on branch | Unit cases written; CI and live run pending. |
+| 1.5 | Private archives and allowlisted summaries added | Local isolated function tests passed; full CI and live export pending. |
+
+No new hardware qualification is claimed. See the laboratory README and
+VERIFICATION-AND-BACKLOG.md for procedures and evidence boundaries.
+
+## Execution environment and assumptions
+
+The chat-based implementation used the GitHub connector for file edits,
+commits, PRs and CI inspection. It did not run the complete local checkout
+with the pinned toolchain or the live OTS/Martin stack. No independent
+subagent review was performed. Network namespace execution was reported
+unavailable in the earlier chat environment; independently reproduce this
+or identify a suitable lab. These observations are not program blockers.
+
+For 1.5, a local isolated copy of the archive and evidence-summary functions
+passed 13 focused test cases. This was not a complete repository checkout,
+a pinned Ruff run or execution of the committed unit-test file. The owner
+approved continuing this sprint before comprehensive CI reconciliation;
+no verification gate was waived for qualification.
+
+The offline runner requires a disposable provisioned VM with stopped
+parent-namespace services, valid local service configuration and staged
+maps. Confirm actual namespace isolation, startup, teardown, no stale
+evidence on failure, and absence of necessary external dependencies.
+
+The workload uses native synthetic EUDs on one authority endpoint. It
+measures aggregate peer group-chat fan-out, not position delivery,
+per-message latency, browser capacity, RF capacity or Pi endurance.
+Check OTS group-chat routing semantics, message identity, concurrent
+stream reads, timeouts, late events, cleanup and resource limits in a
+real lab. Early enrollment or connection errors may produce no report;
+treat that as a failed run, not a passing empty report.
+
+## Independent continuation task
+
+1. Read AGENTS.md, STATUS.md, the FTX initial capability and backlog,
+   and current branch/PR state. Run the pinned full lint suite and
+   targeted tests. Correct actual failures without weakening checks.
+2. Run the existing functional smoke on a disposable provisioned lab,
+   then execute the namespace-denied smoke per the laboratory README.
+   Record the actual environment, exit codes and observations.
+3. Execute the native workload with two clients, then eight and sixteen
+   if the preceding case works. Verify delivery accounting against
+   real server behavior, including loss and duplicates. Do not publish
+   raw identities, credentials, coordinates or traffic.
+4. Add position, map and resource characterization incrementally;
+   distributed and browser cases follow their available interfaces.
+5. Verify Epic 1.5 against the committed tests and actual synthetic smoke
+   and workload JSON. Confirm restrictive creation permissions, collision
+   refusal, invalid-input rejection and no free-text leakage. Verify that
+   summary provenance matches the tested checkout. Extend measurement
+   fields only when a real scenario requires them.
+6. Independently review unresolved limitations and update this record
+   and the affected verification backlog in the same change.
+
+Keep revision 4's five epics: verification, offline enrollment/trust,
+upstream-first browser participation, shared hardware readings, and
+integrated exercise characterization. Preserve all 18 audit findings
+and V-01 through V-18 as open until supported by evidence. No mandatory
+WAN after provisioning; no new production trust or authority service,
+trade closure, release tag or promotion without the applicable gates.

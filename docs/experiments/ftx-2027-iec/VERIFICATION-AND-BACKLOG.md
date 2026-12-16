@@ -17,6 +17,14 @@ verification tools, not a capacity or delivery-rate result. Epic 1.3 adds
 an isolated single-node offline smoke runner and tests for the isolation
 gates. The scenario is pending execution on a provisioned disposable lab;
 it does not establish complete FTX disconnected-operation qualification.
+Epic 1.4 adds the parameterized native-client chat fan-out workload described
+in the laboratory README. Its live execution is pending; neither its client
+count nor its observation windows constitute measured node capacity.
+Epic 1.5 extends the existing collector with exclusive, owner-only archive
+creation and an allowlisted synthetic smoke/workload summary. Raw diagnostic
+bundles are not repository evidence. New collector unit cases are written;
+full pinned CI and live evidence export remain pending. See
+[development handoff](DEVELOPMENT-HANDOFF.md) for continuation and open tests.
 
 | Test | Where | Result |
 | --- | --- | --- |

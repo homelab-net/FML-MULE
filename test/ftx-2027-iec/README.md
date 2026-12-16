@@ -65,3 +65,66 @@ namespace or satisfy its prerequisites is not a passing offline run.
 This demonstrates the single-node lab's WAN independence when executed.
 It does not qualify physical Wi-Fi, a second node, browser assets, handset
 GPS, real radios or physical reboot. Those remain separate scenarios.
+
+## Native client workload (Epic 1.4)
+
+After the functional smoke scenario passes on a disposable, provisioned lab
+with OpenTAKServer running, execute the workload with synthetic users only:
+
+```sh
+sudo /opt/fml-ftx/ots-venv/bin/python \
+  test/ftx-2027-iec/client_workload.py \
+  --secrets /etc/fml-ftx/ots-admin.env --host ots.ftx.lan \
+  --clients 8 --rounds 3 --window-seconds 10 --out /tmp/ftx-load.json
+```
+
+Start with two clients before increasing the population to eight or sixteen.
+These are experiment inputs, not approved performance specifications. The
+administrator API is local by default; the CoT/enrollment endpoint is
+configurable. Each round sends one synthetic position and one group chat per
+client, then observes all client streams concurrently for the chosen window.
+The report counts expected peer chat deliveries, unique deliveries, missing
+messages, duplicates, closed streams and elapsed time. Missing or duplicate
+messages fail the scenario; this is a functional characterization criterion,
+not a production delivery-rate requirement. Position events are background
+traffic, not a position-delivery measurement. The window is not an exact
+publication interval or per-message latency measurement.
+
+The workload changes the lab's account and TAK state. Restore the disposable
+lab snapshot or tear it down after testing. Do not run it on a field node or
+publish its raw service logs. The report contains aggregate counts rather
+than credentials, callsigns, locations or message payloads.
+
+This initial scenario is native-only, one authority endpoint and one lab.
+Distributed endpoints, browser workloads, concurrent map requests, resource
+sampling and live WAN-denied workload execution remain follow-on scenarios.
+
+## Evidence export (Epic 1.5)
+
+The existing node collector writes private diagnostic archives, not
+repository evidence. Files are created with owner-only permissions and
+an existing archive is never overwritten. Raw logs, configuration and
+node names remain local even after the collector's best-effort redaction.
+
+For synthetic smoke or workload results, the same collector can generate
+an allowlisted aggregate summary without collecting any node logs:
+
+```sh
+umask 077
+python3 os/ftx-2027-iec/ftx_collect.py \
+  --evidence /tmp/ftx-load.json --evidence-kind native-workload \
+  --source-commit "$(git rev-parse HEAD)" > /tmp/ftx-summary.json
+```
+
+Use `--evidence-kind smoke` for the ordinary or WAN-denied smoke output.
+Supply the actual full source SHA used for the run, not the current
+checkout's SHA if the two differ. The exporter checks the SHA's shape;
+it does not establish provenance independently.
+
+The summary retains fixed schema fields, aggregate counts, verdicts,
+synthetic workload parameters and durations. Arbitrary strings, map names,
+identities, message contents and logs are not copied. Malformed metrics or
+inconsistent workload verdicts cause rejection. Export success means the
+summary is valid, not that the underlying test passed. Review the summary
+and its supporting provenance before any repository publication; this is
+not a general-purpose anonymizer or a substitute for evidence requirements.

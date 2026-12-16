@@ -35,6 +35,34 @@ permissions:
   contents: read
 
 jobs:
+  rapid:
+    name: Rapid Python feedback
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install the pinned Python toolchain
+        run: |
+          tools/install-deps.sh --only python
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Ruff lint
+        run: ruff check .
+
+      - name: Ruff formatting
+        run: ruff format --check .
+
+      - name: Focused FTX regression tests
+        run: |
+          pytest -q test/unit/test_ftx_lab_smoke.py \
+            test/unit/test_ftx_offline_smoke.py \
+            test/unit/test_ftx_client_workload.py \
+            test/unit/test_ftx_collect.py
+
   secrets:
     name: Secret scan
     runs-on: ubuntu-latest
@@ -103,8 +131,17 @@ jobs:
 
   shell:
     name: Shell
+    # GitHub's required-check guidance: "Use `always()` with `needs` for
+    # required checks that depend on other jobs." Without the explicit
+    # failure step, a failed prerequisite can skip a required check.
+    # https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks
+    needs: rapid
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
+      - name: Require rapid verification to pass
+        if: ${{ needs.rapid.result != 'success' }}
+        run: exit 1
       - uses: actions/checkout@v7
         with:
           # actions/checkout: "Only a single commit is fetched by default."
@@ -148,8 +185,17 @@ jobs:
 
   python:
     name: Python
+    # GitHub's required-check guidance: "Use `always()` with `needs` for
+    # required checks that depend on other jobs." Without the explicit
+    # failure step, a failed prerequisite can skip a required check.
+    # https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks
+    needs: rapid
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
+      - name: Require rapid verification to pass
+        if: ${{ needs.rapid.result != 'success' }}
+        run: exit 1
       - uses: actions/checkout@v7
         with:
           # actions/checkout: "Only a single commit is fetched by default."
@@ -167,12 +213,6 @@ jobs:
         run: |
           tools/install-deps.sh --only python
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-
-      - name: ruff lint
-        run: ruff check .
-
-      - name: ruff format
-        run: ruff format --check .
 
       - name: Build and invoke the MULE runtime distribution
         run: |
@@ -210,11 +250,20 @@ jobs:
 
   fresh:
     name: Fresh Debian install
+    # GitHub's required-check guidance: "Use `always()` with `needs` for
+    # required checks that depend on other jobs." Without the explicit
+    # failure step, a failed prerequisite can skip a required check.
+    # https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks
+    needs: rapid
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     # The baseline operating system, not the runner's Ubuntu. FML-ADR-022
     # selects Debian stable and every other job here runs on something else.
     container: debian:13
     steps:
+      - name: Require rapid verification to pass
+        if: ${{ needs.rapid.result != 'success' }}
+        run: exit 1
       # A pristine debian:13 has no git, no python3, no curl and no sudo. git
       # is the one prerequisite a person genuinely needs before they can clone,
       # so it is the only thing installed before the repository's own script.
