@@ -217,7 +217,7 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal) {
         : 'Live messages only. Missed messages are not replayed.';
     const list = document.createElement('div');
     list.setAttribute('role', 'log');
-    list.setAttribute('aria-label', 'Received group messages');
+    list.setAttribute('aria-label', 'Received chat messages');
     list.style.maxHeight = '180px';
     list.style.overflowY = 'auto';
     list.style.overflowWrap = 'anywhere';
@@ -236,21 +236,33 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal) {
         }
     }
 
-    receive.onclick = () => {
+    receive.onclick = async () => {
         if (signal.aborted || receive.disabled) return;
         if (stream) {
             disconnect(true);
             status.textContent = 'Disconnected.';
             return;
         }
-        status.textContent = 'Connecting to authorized receive groups…';
+        status.textContent = 'Connecting to authorized chat…';
+        receive.disabled = true;
+        try {
+            await axios.post('/api/ftx/browser/chat/connect', {}, {
+                withCredentials: true, withXSRFToken: true, signal, timeout: 10000
+            });
+        } catch {
+            if (!signal.aborted) status.textContent = 'Chat not enabled or not authorized.';
+            return;
+        } finally {
+            if (!signal.aborted) receive.disabled = false;
+        }
+        if (signal.aborted) return;
         const source = new EventSource('/api/ftx/browser/group-chat/stream');
         stream = source;
         receive.textContent = 'Disconnect chat';
         source.addEventListener('ready', () => {
             if (signal.aborted || stream !== source) return;
             ready = true;
-            status.textContent = 'Live group reception connected; no replay.';
+            status.textContent = 'Live group and direct reception connected; no replay.';
         });
         source.addEventListener('chat', event => {
             if (!ready || signal.aborted || stream !== source) return;
@@ -259,11 +271,13 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal) {
                 if (!item || typeof item.id !== 'string' || !item.id
                     || item.id.length > 255 || seen.has(item.id)
                     || typeof item.sender !== 'string' || item.sender.length > 255
-                    || typeof item.text !== 'string' || item.text.length > 255)
+                    || typeof item.text !== 'string' || item.text.length > 255
+                    || (item.kind !== 'group' && item.kind !== 'direct'))
                     return;
                 const row = document.createElement('p');
                 row.dataset.messageId = item.id;
-                row.textContent = item.sender + ': ' + item.text;
+                row.textContent = (item.kind === 'direct' ? '[Direct] ' : '[Group] ')
+                    + item.sender + ': ' + item.text;
                 seen.add(item.id);
                 list.append(row);
                 while (list.childElementCount > 64) {
@@ -315,7 +329,41 @@ function BrowserGroupChat() {
             L.DomEvent.disableClickPropagation(panel);
             L.DomEvent.disableScrollPropagation(panel);
             const label = document.createElement('label');
-            label.textContent = 'Exercise group message (lab)';
+            label.textContent = 'Exercise chat (lab)';
+            const recipient = document.createElement('select');
+            recipient.setAttribute('aria-label', 'Message recipient');
+            recipient.append(new Option('All Chat Rooms', ''));
+            const refresh = document.createElement('button');
+            refresh.type = 'button';
+            refresh.textContent = 'Refresh contacts';
+            const contactStatus = document.createElement('div');
+            contactStatus.setAttribute('role', 'status');
+            contactStatus.textContent = 'Select group chat or refresh direct contacts.';
+            refresh.disabled = !window.isSecureContext;
+            refresh.onclick = async () => {
+                if (controller.signal.aborted || refresh.disabled) return;
+                refresh.disabled = true;
+                recipient.replaceChildren(new Option('All Chat Rooms', ''));
+                try {
+                    const result = await axios.get('/api/ftx/browser/chat/contacts', {
+                        withCredentials: true, signal: controller.signal, timeout: 10000
+                    });
+                    if (controller.signal.aborted) return;
+                    const contacts = result.data?.contacts;
+                    if (!Array.isArray(contacts)) throw new Error('Invalid directory');
+                    for (const c of contacts.slice(0, 128)) {
+                        if (typeof c.uid === 'string' && c.uid.length <= 128
+                            && typeof c.callsign === 'string' && c.callsign.length <= 255)
+                            recipient.append(new Option(c.callsign, c.uid));
+                    }
+                    contactStatus.textContent = 'Eligible devices; presence not confirmed.';
+                } catch {
+                    if (!controller.signal.aborted)
+                        contactStatus.textContent = 'Contacts unavailable or not authorized.';
+                } finally {
+                    if (!controller.signal.aborted) refresh.disabled = false;
+                }
+            };
             const input = document.createElement('textarea');
             input.rows = 2;
             input.maxLength = 255;
@@ -323,12 +371,12 @@ function BrowserGroupChat() {
             label.append(input);
             const button = document.createElement('button');
             button.type = 'button';
-            button.textContent = 'Send to group';
+            button.textContent = 'Send message';
             const status = document.createElement('div');
             status.setAttribute('role', 'status');
             status.textContent = 'Sending requires an enabled native send group.';
             attachGroupReception(panel, controller.signal);
-            panel.append(label, button, status);
+            panel.append(recipient, refresh, contactStatus, label, button, status);
             button.disabled = !window.isSecureContext;
             button.onclick = async () => {
                 if (button.disabled || controller.signal.aborted) return;
@@ -339,8 +387,12 @@ function BrowserGroupChat() {
                 }
                 button.disabled = true;
                 try {
-                    const response = await axios.post('/api/ftx/browser/group-chat',
-                        {text}, {withCredentials: true, withXSRFToken: true,
+                    const uid = recipient.value;
+                    const endpoint = uid ? '/api/ftx/browser/direct-chat'
+                        : '/api/ftx/browser/group-chat';
+                    const payload = uid ? {text, recipient_uid: uid} : {text};
+                    const response = await axios.post(endpoint,
+                        payload, {withCredentials: true, withXSRFToken: true,
                             signal: controller.signal, timeout: 10000});
                     if (controller.signal.aborted) return;
                     if (response.status === 202) {
