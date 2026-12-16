@@ -126,3 +126,56 @@ def test_enroll_clients_records_all_attempts(
     assert not results.ok
     assert [call.args[1] for call in enroll.call_args_list] == ["onerun", "threerun"]
     assert all(call.args[1]["roles"] == ["user"] for call in api.post.call_args_list)
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        None,
+        {"username": "someone_else", "active": True, "roles": [{"name": "user"}]},
+        {"username": "example", "active": False, "roles": [{"name": "user"}]},
+        {"username": "example", "active": True, "roles": [{"name": "administrator"}]},
+        {
+            "username": "example",
+            "active": True,
+            "roles": [{"name": "user"}, {"name": "administrator"}],
+        },
+    ],
+)
+def test_participant_profile_rejects_wrong_identity_or_privilege(
+    profile: object,
+) -> None:
+    assert not smoke.participant_role_ok(profile, "example")
+
+
+def test_participant_profile_accepts_active_ordinary_account() -> None:
+    profile = {"username": "example", "active": True, "roles": [{"name": "user"}]}
+    assert smoke.participant_role_ok(profile, "example")
+
+
+def test_web_access_records_unexpected_administrator_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = MagicMock()
+    admin.base = "http://127.0.0.1:8081"
+    participant = MagicMock()
+    participant.login.return_value = True
+    factory = MagicMock(side_effect=[MagicMock(), participant])
+    monkeypatch.setattr(smoke.ots_bootstrap, "Api", factory)
+    profile = {"username": "example", "active": True, "roles": [{"name": "user"}]}
+    read = MagicMock(
+        side_effect=[
+            (401, None),
+            (401, None),
+            (403, None),
+            (200, profile),
+            (200, []),
+            (200, []),
+        ]
+    )
+    monkeypatch.setattr(smoke, "api_read", read)
+    results = smoke.Results()
+    smoke.check_web_access(admin, "example", "synthetic-password", results)
+    assert len(results.rows) == 7
+    assert not results.ok
+    assert not results.rows[5]["ok"]
