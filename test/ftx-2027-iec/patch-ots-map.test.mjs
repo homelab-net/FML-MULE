@@ -86,3 +86,16 @@ test("participant mode is explicit and preserves a standard map exit", () => {
   assert.match(local, /Fix not published to TAK/);
   assert.doesNotMatch(local, /axios\.post|socket\.emit|watchPosition\(/);
 });
+
+
+test("participant kiosk uses explicit document fullscreen with graceful fallback", () => {
+  const result = patchMap(source);
+  assert.match(result, /document\.documentElement\.requestFullscreen\(\)/);
+  assert.match(result, /document\.exitFullscreen\(\)/);
+  assert.match(result, /document\.fullscreenEnabled/);
+  assert.match(result, /addEventListener\('fullscreenchange'/);
+  assert.match(result, /removeEventListener\('fullscreenchange'/);
+  assert.match(result, /Browser fullscreen unavailable/);
+  assert.match(result, /!participantMode\(\) && <FullscreenControl \/>/);
+  assert.match(result, /aria-pressed/);
+});
