@@ -61,7 +61,21 @@ test("experimental group chat submits text only and does not claim receipt", () 
   const result = patchMap(source);
   assert.match(result, /<BrowserGroupChat \/>/);
   assert.match(result, /\/api\/ftx\/browser\/group-chat/);
-  assert.match(result, /Send only; use native client to receive/);
+  assert.match(result, /Sending requires an enabled native send group/);
   assert.match(result, /Accepted; delivery not confirmed/);
   assert.match(result, /new TextEncoder\(\).encode\(text\).length > 255/);
+});
+
+
+test("live reception is opt-in, bounded, nonpersistent and closes on revocation", () => {
+  const result = patchMap(source);
+  assert.match(result, /function attachGroupReception/);
+  assert.match(result, /new EventSource\('\/api\/ftx\/browser\/group-chat\/stream'\)/);
+  assert.match(result, /source.addEventListener\('revoked'/);
+  assert.match(result, /stream\?\.close\(\)/);
+  assert.match(result, /list.childElementCount > 64/);
+  assert.match(result, /row.textContent = item.sender/);
+  assert.match(result, /seen.has\(item.id\)/);
+  assert.match(result, /Missed messages are not replayed/);
+  assert.match(result, /signal.addEventListener\('abort'/);
 });
