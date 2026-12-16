@@ -53,8 +53,11 @@ publishes a provisioning archive; it does not replace any existing gate.
 Existing check names are unchanged.
 
 Fresh Debian install now tries the official Debian 13 image on ECR Public
-first and Docker Hub second, with a bounded pull attempt for each. The
-runner checks out the full history and runs the original toolchain
+first and Docker Hub second, with a bounded pull attempt for each. Both
+references use the exact immutable manifest digest observed in the passing
+PR #254 fresh-install job (153764599872). A registry that cannot serve that
+digest fails the pull; no mutable tag is substituted. The runner checks
+out the full history and runs the original toolchain
 installation and complete lint suite inside a fresh Debian 13 container.
 Neither a registry failure nor a skipped tool is treated as success.
 The alternate registry addresses the repeated pre-install registry errors
