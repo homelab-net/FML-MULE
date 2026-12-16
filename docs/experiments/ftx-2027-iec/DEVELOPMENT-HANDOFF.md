@@ -357,6 +357,11 @@ navigation, expands the map to the viewport, and places location and
 experimental chat in dismissible tool panels. Existing layers and
 marker details are retained. A real socket-connect/disconnect
 indicator is not a claim of fresh map data or verified delivery.
+The explicit Fullscreen toggle requests browser document fullscreen
+on a user gesture, retains tool sheets, handles exit and resizes the
+map. Unsupported browsers retain viewport mode with an honest notice.
+This is not OS-level kiosk lockdown; iOS browser behavior requires
+physical verification. The standard map retains its original control.
 The recenter control uses one device fix without publishing it as
 a TAK event; subsequent tile requests can reveal viewed map coverage.
 Publication remains a separate explicit consent action. No change
