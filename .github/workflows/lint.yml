@@ -320,7 +320,11 @@ jobs:
       - name: Pull official Debian 13
         shell: bash
         run: |
-          for image in public.ecr.aws/docker/library/debian:13 docker.io/library/debian:13; do
+          # Digest observed in successful PR #254 Fresh Debian job 153764599872.
+          # Both registries must supply the same immutable manifest.
+          for image in \
+            public.ecr.aws/docker/library/debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 \
+            docker.io/library/debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2; do
             if timeout 120s docker pull "$image"; then
               echo "DEBIAN_IMAGE=$image" >> "$GITHUB_ENV"
               exit 0
