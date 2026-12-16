@@ -179,3 +179,28 @@ def test_web_access_records_unexpected_administrator_access(
     assert len(results.rows) == 7
     assert not results.ok
     assert not results.rows[5]["ok"]
+
+
+def test_revocation_records_live_session_access_and_restores_account(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = MagicMock()
+    admin.post.return_value = (200, {"success": True})
+    participant = MagicMock()
+    participant.login.return_value = True
+    fresh = MagicMock()
+    fresh.login.return_value = False
+    restored = MagicMock()
+    restored.login.return_value = True
+    factory = MagicMock(side_effect=[participant, fresh, restored])
+    monkeypatch.setattr(smoke.ots_bootstrap, "Api", factory)
+    monkeypatch.setattr(smoke, "api_read", lambda *_: (200, {}))
+    results = smoke.Results()
+    smoke.check_account_revocation(admin, "example", "synthetic-password", results)
+    assert len(results.rows) == 6
+    assert not results.ok
+    assert not results.rows[3]["ok"]
+    assert [call.args[0] for call in admin.post.call_args_list] == [
+        "/api/user/deactivate",
+        "/api/user/activate",
+    ]
