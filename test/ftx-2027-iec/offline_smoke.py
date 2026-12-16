@@ -27,8 +27,11 @@ def require_isolation(
 
 def ip_json(*args: str) -> list[dict]:
     """Read the current network namespace's links or routes."""
-    result = subprocess.run(  # noqa: S603, S607
-        ["ip", "-j", *args], check=True, capture_output=True, text=True
+    result = subprocess.run(  # noqa: S603
+        ["ip", "-j", *args],  # noqa: S607
+        check=True,
+        capture_output=True,
+        text=True,
     )
     return json.loads(result.stdout)
 
@@ -56,9 +59,9 @@ def main(argv: list[str]) -> int:
     args.out.unlink(missing_ok=True)
     # No physical or virtual uplink is allowed, even before services start.
     check_isolation({"lo"})
-    subprocess.run(["ip", "link", "set", "lo", "up"], check=True)  # noqa: S603, S607
-    subprocess.run(  # noqa: S603, S607
-        ["bash", str(HERE / "lab-up.sh"), args.address, args.domain],
+    subprocess.run(["ip", "link", "set", "lo", "up"], check=True)  # noqa: S607
+    subprocess.run(  # noqa: S603
+        ["bash", str(HERE / "lab-up.sh"), args.address, args.domain],  # noqa: S607
         check=True,
     )
     check_isolation({"lo", "br0"})
