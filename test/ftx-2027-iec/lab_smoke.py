@@ -192,26 +192,62 @@ def geochat(uid: str, callsign: str, text: str, msg_id: str) -> bytes:
     ).encode()
 
 
-def read_events(s: ssl.SSLSocket, seconds: float) -> list[ET.Element]:
-    """Read whatever CoT arrives within seconds."""
-    buf, end = b"", time.monotonic() + seconds
-    while time.monotonic() < end:
-        try:
-            chunk = s.recv(65536)
-            if not chunk:
-                break
-            buf += chunk
-        except (TimeoutError, ssl.SSLWantReadError):
-            continue
-    out = []
-    for part in buf.split(b"</event>"):
-        start = part.find(b"<event")
-        if start >= 0:
+class EventReader:
+    """Read CoT events across successive observation windows on one stream."""
+
+    def __init__(self, stream: ssl.SSLSocket) -> None:
+        """Retain incomplete frames until the next read."""
+        self.stream = stream
+        self.pending = b""
+        self.closed = False
+
+    def feed(self, chunk: bytes) -> list[ET.Element]:
+        """Decode complete XML events without discarding the trailing fragment."""
+        parts = (self.pending + chunk).split(b"</event>")
+        self.pending = parts.pop()
+        events = []
+        for part in parts:
+            start = part.find(b"<event")
+            if start >= 0:
+                try:
+                    event = ET.fromstring(part[start:] + b"</event>")  # noqa: S314
+                except ET.ParseError:
+                    continue
+                events.append(event)
+        return events
+
+    def read(self, seconds: float) -> list[ET.Element]:
+        """Collect events until the deadline or a closed stream."""
+        events = []
+        end = time.monotonic() + seconds
+        while not self.closed and time.monotonic() < end:
             try:
-                out.append(ET.fromstring(part[start:] + b"</event>"))  # noqa: S314
-            except ET.ParseError:
+                chunk = self.stream.recv(65536)
+            except (TimeoutError, ssl.SSLWantReadError):
                 continue
-    return out
+            if not chunk:
+                self.closed = True
+                break
+            events.extend(self.feed(chunk))
+        return events
+
+
+def read_events(s: ssl.SSLSocket, seconds: float) -> list[ET.Element]:
+    """Collect events for a single observation window."""
+    return EventReader(s).read(seconds)
+
+
+def matching_chat(events: list[ET.Element], message_id: str) -> list[ET.Element]:
+    """Select chat by its actual message identity, retaining duplicate deliveries."""
+    return [
+        event
+        for event in events
+        if event.get("type") == "b-t-f"
+        and any(
+            chat.get("messageId") == message_id
+            for chat in event.findall("detail/__chat")
+        )
+    ]
 
 
 def tile_check(host: str, map_id: str, results: Results) -> None:
@@ -369,15 +405,16 @@ def main(argv: list[str]) -> int:
         time.sleep(3)
         text, mid = f"smoke {secrets.token_hex(4)}", str(uuid.uuid4())
         sa_.sendall(geochat(ua, ca, text, mid))
-        seen = read_events(sb, 10)
+        reader = EventReader(sb)
+        seen = reader.read(10)
         got_sa = any(e.get("uid") == ua for e in seen)
-        got_chat = [
-            e
-            for e in seen
-            if e.get("type") == "b-t-f" and text in ET.tostring(e).decode()
-        ]
+        got_chat = matching_chat(seen, mid)
         res.add("bravo receives alpha's position over 8089", got_sa)
         res.add("bravo receives alpha's All Chat Rooms message", bool(got_chat))
+        res.add(
+            "chat text intact",
+            any(e.findtext("detail/remarks") == text for e in got_chat),
+        )
         if got_chat:
             chat = got_chat[0].find("detail/__chat")
             sender = chat.get("senderCallsign") if chat is not None else None
@@ -391,7 +428,8 @@ def main(argv: list[str]) -> int:
         uc = f"ANDROID-{uuid.uuid4().hex[:12]}"
         dup.sendall(sa(uc, cb, 38.87, -104.93))
         time.sleep(3)
-        seen = read_events(sb, 6)
+        seen = reader.read(6)
+        res.add("bravo stream stays connected", not reader.closed)
         res.add(
             "known OTS 1.8.4 defect: reused callsign on a new device is dropped",
             not any(e.get("uid") == uc for e in seen),
