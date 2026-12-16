@@ -5,8 +5,10 @@ import { patchMap } from "../../os/ftx-2027-iec/patch-ots-map.mjs";
 
 const source = [
   "import { TileLayer, useMap, WMSTileLayer } from 'react-leaflet';",
+  "import 'leaflet/dist/leaflet.css';",
   "export default function Map() {",
   "    return (",
+  '            <Paper shadow="xl" radius="md" p="md" withBorder>',
   "                    <LayersControl>",
   '                        <LayersControl.BaseLayer name="OSM" checked>',
   '                            <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />',
@@ -14,6 +16,7 @@ const source = [
   "                    </LayersControl>",
   '                    <LayersControl.Overlay name="Google Terrain Overlay" />',
   "                    <FullscreenControl />",
+  "            </Paper>",
   "    );",
   "}"
 ].join("\n");
@@ -64,4 +67,22 @@ test("experimental group chat submits text only and does not claim receipt", () 
   assert.match(result, /Send only; use native client to receive/);
   assert.match(result, /Accepted; delivery not confirmed/);
   assert.match(result, /new TextEncoder\(\).encode\(text\).length > 255/);
+});
+
+
+test("participant mode is explicit and preserves a standard map exit", () => {
+  const result = patchMap(source);
+  assert.match(result, /<ParticipantTools \/>/);
+  assert.match(result, /get\('participant'\) === '1'/);
+  assert.match(result, /ftx-participant\.css/);
+  assert.match(result, /className="ftx-map-paper"/);
+  assert.match(result, /exit.href = '\/map'/);
+  assert.match(result, /socket.connected \? 'TAK socket connected'/);
+  assert.match(result, /classList.remove\('ftx-participant-map'\)/);
+  assert.match(result, /wrapper.open = !participantMode\(\)/);
+  const local = result.slice(result.indexOf("function ParticipantTools()"),
+    result.indexOf("function BrowserCheckIn()"));
+  assert.match(local, /getCurrentPosition\(/);
+  assert.match(local, /Fix not published to TAK/);
+  assert.doesNotMatch(local, /axios\.post|socket\.emit|watchPosition\(/);
 });
