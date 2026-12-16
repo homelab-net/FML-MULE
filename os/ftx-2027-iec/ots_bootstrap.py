@@ -107,6 +107,9 @@ def main(argv: list[str]) -> int:
     )
     a = p.parse_args(argv)
     new = read_secret(a.secrets, "OTS_ADMIN_PASSWORD")
+    if new == DEFAULT_PASSWORD:
+        print("refusing the published default administrator password", file=sys.stderr)
+        return 1
     api = Api(a.api)
     wait_up(api, a.wait)
     current = DEFAULT_PASSWORD
@@ -130,7 +133,10 @@ def main(argv: list[str]) -> int:
     if not Api(a.api).login(DEFAULT_USER, new):
         print("the configured administrator password does not work", file=sys.stderr)
         return 1
-    print("administrator password verified")
+    if Api(a.api).login(DEFAULT_USER, DEFAULT_PASSWORD):
+        print("published administrator password still accepted", file=sys.stderr)
+        return 1
+    print("administrator password verified; published default refused")
     admin = Api(a.api)
     admin.login(DEFAULT_USER, new)
     for name in a.create_user:
