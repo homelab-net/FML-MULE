@@ -244,7 +244,8 @@ def received_group_message(
                 or not set(dest.attrib) <= {"uid", "callsign"}
                 or ("uid" in dest.attrib and dest.get("uid") != recipient_uid)
                 or (
-                    "callsign" in dest.attrib and dest.get("callsign") != recipient_label
+                    "callsign" in dest.attrib
+                    and dest.get("callsign") != recipient_label
                 )
                 or chat.get("id") not in {recipient_uid, recipient_label}
                 or group.get("uid1") not in {recipient_uid, recipient_label}
@@ -304,13 +305,132 @@ def register_position_route(blueprint: object) -> None:
             and not user.username.lower().startswith("gw_")
         )
 
-    def receive_keys(user_id: int) -> set[str]:
+    def browser_identity(user_id: int) -> tuple[str, str] | None:
+        matches = db.session.execute(
+            select(EUD).where(EUD.user_id == user_id, EUD.platform == PLATFORM)
+        ).scalars().all()
+        if len(matches) != 1:
+            return None
+        eud = matches[0]
+        if not eud.uid.startswith("fml-web-") or not eud.callsign:
+            return None
+        if not valid_route_key(eud.uid) or not valid_route_key(eud.callsign):
+            return None
+        return eud.uid, eud.callsign
+
+    def receive_state(user_id: int) -> tuple[set[str], tuple[str, str] | None]:
         try:
-            if not active_participant(user_id):
-                return set()
-            return group_keys(membership_names(user_id, Group.OUT))
+            if (
+                current_app.config.get("FTX_BROWSER_GROUP_CHAT_ENABLED") is not True
+                or not active_participant(user_id)
+            ):
+                return set(), None
+            return (
+                group_keys(membership_names(user_id, Group.OUT)),
+                browser_identity(user_id),
+            )
         finally:
             db.session.remove()
+
+    def direct_allowed(sender_id: int, recipient_id: int) -> bool:
+        if sender_id == recipient_id or not active_participant(recipient_id):
+            return False
+        return bool(
+            group_keys(membership_names(sender_id, Group.IN))
+            & group_keys(membership_names(recipient_id, Group.OUT))
+        )
+
+    def resolve_contact(uid: str, sender_id: int) -> tuple[str, str] | None:
+        target = db.session.execute(
+            select(EUD).where(EUD.uid == uid)
+        ).scalar_one_or_none()
+        if (
+            target is None
+            or target.user_id is None
+            or not target.callsign
+            or not valid_route_key(target.uid)
+            or not valid_route_key(target.callsign)
+            or len(target.uid) > 128
+            or not direct_allowed(sender_id, target.user_id)
+        ):
+            return None
+        # Native OTS binds both UID and callsign. Refuse ambiguous aliases.
+        collision = db.session.execute(
+            select(EUD.uid).where(
+                EUD.uid != target.uid,
+                (EUD.callsign == target.uid) | (EUD.uid == target.callsign),
+            ).limit(1)
+        ).first()
+        if collision:
+            return None
+        return target.uid, target.callsign
+
+    @blueprint.route("/api/ftx/browser/chat/connect", methods=["POST"])
+    @auth_required()
+    def browser_chat_connect() -> tuple[Response, int]:
+        """Establish a stable account-owned chat identity without GPS."""
+        if current_app.config.get("FTX_BROWSER_GROUP_CHAT_ENABLED") is not True:
+            return jsonify({"success": False, "error": "Not enabled"}), 503
+        if not same_https_origin(request.headers.get("Origin", ""), request.host):
+            return jsonify({"success": False, "error": "Invalid origin"}), 403
+        user = db.session.execute(
+            select(User).where(User.id == current_user.id).with_for_update()
+        ).scalar_one_or_none()
+        if user is None or not active_participant(user.id):
+            db.session.rollback()
+            return jsonify({"success": False, "error": "Not permitted"}), 403
+        if not group_keys(membership_names(user.id, Group.OUT)):
+            db.session.rollback()
+            return jsonify({"success": False, "error": "Receive group required"}), 403
+        matches = db.session.execute(
+            select(EUD).where(EUD.user_id == user.id, EUD.platform == PLATFORM)
+        ).scalars().all()
+        if not matches:
+            db.session.add(
+                EUD(
+                    uid="fml-web-" + str(uuid4()),
+                    callsign="browser-" + user.username,
+                    platform=PLATFORM,
+                    device="Browser",
+                    user_id=user.id,
+                )
+            )
+        elif browser_identity(user.id) is None:
+            db.session.rollback()
+            return jsonify({"success": False, "error": "Identity conflict"}), 409
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            return jsonify({"success": False, "error": "Identity conflict"}), 409
+        return jsonify({"success": True}), 200
+
+    @blueprint.route("/api/ftx/browser/chat/contacts", methods=["GET"])
+    @auth_required()
+    def browser_chat_contacts() -> tuple[Response, int]:
+        """List bounded eligible device identities, not account or position data."""
+        if current_app.config.get("FTX_BROWSER_GROUP_CHAT_ENABLED") is not True:
+            return jsonify({"success": False, "error": "Not enabled"}), 503
+        if request.headers.get("Sec-Fetch-Site") != "same-origin":
+            return jsonify({"success": False, "error": "Invalid origin"}), 403
+        user_id = current_user.id
+        if not active_participant(user_id):
+            return jsonify({"success": False, "error": "Not permitted"}), 403
+        candidates = db.session.execute(
+            select(EUD.uid).where(
+                EUD.user_id.is_not(None), EUD.user_id != user_id
+            ).order_by(EUD.callsign, EUD.uid).limit(256)
+        ).scalars().all()
+        contacts = []
+        for uid in candidates:
+            target = resolve_contact(uid, user_id)
+            if target is not None:
+                contacts.append({"uid": target[0], "callsign": target[1]})
+                if len(contacts) == 128:
+                    break
+        response = jsonify({"contacts": contacts})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 200
 
     @blueprint.route("/api/ftx/browser/group-chat/stream", methods=["GET"])
     @auth_required()
@@ -328,8 +448,8 @@ def register_position_route(blueprint: object) -> None:
         if request.accept_mimetypes["text/event-stream"] <= 0:
             return jsonify({"success": False, "error": "Stream required"}), 400
         user_id = current_user.id
-        keys = receive_keys(user_id)
-        if not keys:
+        keys, identity = receive_state(user_id)
+        if not keys or identity is None:
             return jsonify({"success": False, "error": "Receive group required"}), 403
 
         def messages() -> Iterator[str]:
@@ -344,6 +464,8 @@ def register_position_route(blueprint: object) -> None:
                 ).method.queue
                 for key in keys:
                     channel.queue_bind(queue=queue, exchange="groups", routing_key=key)
+                for key in identity:
+                    channel.queue_bind(queue=queue, exchange="dms", routing_key=key)
                 yield "event: ready\ndata: {}\n\n"
                 deadline = monotonic() + 25
                 for method, _properties, body in channel.consume(
@@ -351,7 +473,7 @@ def register_position_route(blueprint: object) -> None:
                 ):
                     # Re-read enabled membership and account status even on idle.
                     # Do not hold a database transaction while waiting on AMQP.
-                    if receive_keys(user_id) != keys:
+                    if receive_state(user_id) != (keys, identity):
                         yield "event: revoked\ndata: {}\n\n"
                         return
                     if monotonic() >= deadline:
@@ -359,9 +481,13 @@ def register_position_route(blueprint: object) -> None:
                     if method is None:
                         yield ": heartbeat\n\n"
                         continue
-                    if method.routing_key not in keys:
+                    direct = method.exchange == "dms"
+                    if direct:
+                        if method.routing_key not in identity:
+                            continue
+                    elif method.exchange != "groups" or method.routing_key not in keys:
                         continue
-                    message = received_group_message(body)
+                    message = received_group_message(body, identity if direct else None)
                     if message is None:
                         continue
                     try:
@@ -373,15 +499,23 @@ def register_position_route(blueprint: object) -> None:
                             or sender.user_id is None
                             or not sender.user
                             or not sender.user.active
-                            or method.routing_key
-                            not in group_keys(
-                                membership_names(sender.user_id, Group.IN)
+                            or (
+                                direct
+                                and not direct_allowed(sender.user_id, user_id)
+                            )
+                            or (
+                                not direct
+                                and method.routing_key
+                                not in group_keys(
+                                    membership_names(sender.user_id, Group.IN)
+                                )
                             )
                         ):
                             continue
                         # Resolve the displayed label from the existing EUD.
                         message["sender"] = sender.callsign or sender.uid
                         del message["sender_uid"]
+                        message["kind"] = "direct" if direct else "group"
                     finally:
                         db.session.remove()
                     yield "event: chat\ndata: " + json.dumps(message) + "\n\n"
@@ -401,10 +535,11 @@ def register_position_route(blueprint: object) -> None:
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
+    @blueprint.route("/api/ftx/browser/direct-chat", methods=["POST"])
     @blueprint.route("/api/ftx/browser/group-chat", methods=["POST"])
     @auth_required()
     def browser_group_chat() -> tuple[Response, int]:
-        """Accept one exercise-wide message from an existing browser identity."""
+        """Accept a group or authorized direct message using the existing EUD."""
         if current_app.config.get("FTX_BROWSER_GROUP_CHAT_ENABLED") is not True:
             return jsonify({"success": False, "error": "Not enabled"}), 503
         if not same_https_origin(request.headers.get("Origin", ""), request.host):
@@ -413,8 +548,13 @@ def register_position_route(blueprint: object) -> None:
             return jsonify({"success": False, "error": "JSON required"}), 400
         if request.content_length > 2048:
             return jsonify({"success": False, "error": "Too large"}), 413
+        recipient_uid = None
         try:
-            message = chat_text(request.get_json(silent=True))
+            payload = request.get_json(silent=True)
+            if request.path.endswith("/direct-chat"):
+                recipient_uid, message = chat_recipient(payload)
+            else:
+                message = chat_text(payload)
         except (ValueError, UnicodeError):
             return jsonify({"success": False, "error": "Invalid message"}), 400
         user = db.session.execute(
@@ -436,6 +576,12 @@ def register_position_route(blueprint: object) -> None:
         if not send_groups or len(group_keys(send_groups)) != len(set(send_groups)):
             db.session.rollback()
             return jsonify({"success": False, "error": "Send group required"}), 403
+        recipient = None
+        if recipient_uid is not None:
+            recipient = resolve_contact(recipient_uid, user.id)
+            if recipient is None:
+                db.session.rollback()
+                return jsonify({"success": False, "error": "Recipient unavailable"}), 403
         matches = (
             db.session.execute(
                 select(EUD).where(EUD.user_id == user.id, EUD.platform == PLATFORM)
@@ -468,7 +614,7 @@ def register_position_route(blueprint: object) -> None:
                 "uid": eud.uid,
                 "user_id": user.id,
                 "cot": group_chat_xml(
-                    eud.uid, eud.callsign, message, datetime.now(UTC)
+                    eud.uid, eud.callsign, message, datetime.now(UTC), recipient
                 ),
             }
         )
