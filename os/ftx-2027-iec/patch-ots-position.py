@@ -30,6 +30,108 @@ def patch_source(source: str) -> str:
 
 GEOCHAT_REVISION = "fmlftx000001"
 GEOCHAT_FILE = GEOCHAT_REVISION + "_nullable_geochat_point.py"
+AUDIENCE_REVISION = "fmlftx000002"
+AUDIENCE_FILE = AUDIENCE_REVISION + "_geochat_audience.py"
+AUDIENCE_MIGRATION = '''"""Store private route-time audience metadata on native GeoChat."""
+
+import sqlalchemy as sa
+from alembic import op
+
+revision = "fmlftx000002"
+down_revision = "fmlftx000001"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    op.add_column("geochat", sa.Column("ftx_audience", sa.JSON(), nullable=True))
+
+
+def downgrade():
+    op.drop_column("geochat", "ftx_audience")
+'''
+
+
+def patch_audience_model(source: str) -> str:
+    """Add private routing metadata without changing upstream serializers."""
+    changes = (
+        (
+            "from sqlalchemy import DateTime, ForeignKey, Integer, String",
+            "from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String",
+        ),
+        (
+            '    cot_id: Mapped[int] = mapped_column(Integer, ForeignKey("cot.id"))',
+            '    cot_id: Mapped[int] = mapped_column(Integer, ForeignKey("cot.id"))\n'
+            '    ftx_audience: Mapped[list | None] = mapped_column(\n'
+            '        JSON(none_as_null=True), nullable=True\n'
+            '    )',
+        ),
+    )
+    for old, new in changes:
+        if source.count(new) == 1:
+            continue
+        if source.count(old) != 1:
+            raise ValueError("pinned GeoChat audience anchor differs")
+        source = source.replace(old, new)
+    return source
+
+
+def patch_parser(source: str) -> str:
+    """Capture audience only at the existing native routing boundary."""
+    marker = "        # FTX private route-time audience capture."
+    if marker in source:
+        return source
+    start = "    def route_cot(self, event, uid: str, user_id: int):"
+    end = "    def on_message("
+    call = '                self.route_cot(event, uid, body.get("user_id"))'
+    if source.count(start) != 1 or source.count(call) != 1:
+        raise ValueError("pinned OTS routing source differs")
+    a = source.index(start)
+    b = source.index(end, a)
+    route = source[a:b]
+    if route.count("self.rabbit_channel.basic_publish(") != 5:
+        raise ValueError("pinned OTS publish anchors differ")
+    route = route.replace("self.rabbit_channel.basic_publish(", "publish(")
+    route = route.replace(
+        start,
+        "    def route_cot(self, event, uid: str, user_id: int, cot_id=None):\n"
+        + marker
+        + """
+        from opentakserver.ftx_browser_position import (
+            capture_history_route, persist_history_route,
+        )
+
+        def publish(**kwargs):
+            grant = None
+            if (
+                cot_id is not None
+                and event.attrs.get("type") == "b-t-f"
+                and self.context.app.config.get("FTX_BROWSER_GROUP_CHAT_ENABLED") is True
+            ):
+                with self.context:
+                    try:
+                        grant = capture_history_route(
+                            kwargs["exchange"], kwargs["routing_key"],
+                            kwargs["body"], uid, user_id,
+                        )
+                    except Exception:
+                        self.db.session.rollback()
+                        self.logger.warning("FTX history audience capture failed")
+            self.rabbit_channel.basic_publish(**kwargs)
+            if grant is not None:
+                with self.context:
+                    try:
+                        persist_history_route(cot_id, grant)
+                    except Exception:
+                        self.db.session.rollback()
+                        self.logger.warning("FTX history audience persistence failed")
+""",
+    )
+    source = source[:a] + route + source[b:]
+    return source.replace(
+        call, '                self.route_cot(event, uid, body.get("user_id"), cot_pk)'
+    )
+
 
 
 def patch_geochat(source: str) -> str:
@@ -98,14 +200,14 @@ def install_geochat_migration(site: Path) -> None:
     from alembic.script import ScriptDirectory
 
     model = site / "models/GeoChat.py"
-    patched = patch_geochat(model.read_text("utf-8"))
+    patched = patch_audience_model(patch_geochat(model.read_text("utf-8")))
     compile(patched, str(model), "exec")
     directory = site / "migrations"
     script = ScriptDirectory(str(directory))
     head = script.get_current_head()
     migration = directory / "versions" / GEOCHAT_FILE
     if migration.exists():
-        if head != GEOCHAT_REVISION:
+        if head not in (GEOCHAT_REVISION, AUDIENCE_REVISION):
             raise ValueError("unexpected FTX migration head")
         parent = script.get_revision(GEOCHAT_REVISION).down_revision
         if not isinstance(parent, str):
@@ -119,6 +221,16 @@ def install_geochat_migration(site: Path) -> None:
         expected = migration_source(head)
         compile(expected, str(migration), "exec")
         migration.write_text(expected, "utf-8")
+    audience = directory / "versions" / AUDIENCE_FILE
+    if audience.exists():
+        if (
+            head != AUDIENCE_REVISION
+            or audience.read_text("utf-8") != AUDIENCE_MIGRATION
+        ):
+            raise ValueError("FTX audience migration differs")
+    else:
+        compile(AUDIENCE_MIGRATION, str(audience), "exec")
+        audience.write_text(AUDIENCE_MIGRATION, "utf-8")
     model.write_text(patched, "utf-8")
 
 
@@ -127,7 +239,11 @@ def main() -> None:
     if len(sys.argv) != 2 or version("opentakserver") != "1.8.4":
         raise SystemExit("requires the pinned OTS 1.8.4 installation")
     site = Path(sys.argv[1])
+    parser = site / "cot_parser/cot_parser.py"
+    parser_source = patch_parser(parser.read_text("utf-8"))
+    compile(parser_source, str(parser), "exec")
     install_geochat_migration(site)
+    parser.write_text(parser_source, "utf-8")
     api = site / "blueprints/ots_api/api.py"
     patched = patch_source(api.read_text("utf-8"))
     compile(patched, str(api), "exec")

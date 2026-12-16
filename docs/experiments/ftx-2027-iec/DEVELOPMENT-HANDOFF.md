@@ -581,3 +581,24 @@ and standard-view restoration; and rejects external requests or
 unsolicited publication. Test-host dependencies only. The runner has
 not been executed against a live staged application; no browser
 acceptance or integrated lab pass is claimed.
+
+## Epic 3 historical authorization foundation
+
+A second local migration adds private nullable routing audience metadata
+to the existing GeoChat row. The pinned parser overlay captures an
+explicit group or uniquely addressed direct route immediately before
+its existing publish, then records the grant against the exact CoT and
+GeoChat row after the publish returns. No changes to native destinations,
+no second message store, no historical backfill, no delivery assertion.
+Capture is bounded and optional, with account and group incarnation
+keys and a conservative intersection with explicit IN/OUT memberships.
+A duplicate message with a different CoT row cannot change an old grant.
+Legacy, anonymous, mission, ambiguous and unsupported messages receive
+no grant. Capture failure does not stop native routing.
+
+A pure authorization predicate checks both routing-time eligibility and
+current sender and recipient group access, including the direct target.
+Historical API and client replay are not yet enabled. Verify migration,
+parser context handling, actual route/record alignment, membership
+changes, duplicate events and replica restore in a disposable lab.
+This is a partial implementation, not a historical delivery claim.
