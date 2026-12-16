@@ -47,7 +47,9 @@ Shell and Fresh Debian install depend on this rapid gate; a failed gate
 fails those checks explicitly rather than allowing a successful skip.
 All three comprehensive jobs still execute for a passing gate. Secret,
 document, Markdown, YAML and arm64 checks and the separate Topology
-workflow remain independent. Existing check names are unchanged.
+workflow remain independent. The additional Offline OTS UI build job
+compiles the pinned upstream UI with the local map source overlay and
+publishes a provisioning archive; it does not replace any existing gate. Existing check names are unchanged.
 
 For local iteration on the same FTX tests:
 
