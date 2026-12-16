@@ -1,7 +1,8 @@
 // Exercise the source overlay without downloading the upstream build toolchain.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { patchMap } from "../../os/ftx-2027-iec/patch-ots-map.mjs";
+import { patchMap, patchRecovery, positionStamp, positionAge, acceptPosition,
+  chatRetryDelay } from "../../os/ftx-2027-iec/patch-ots-map.mjs";
 
 const source = [
   "import { TileLayer, useMap, WMSTileLayer } from 'react-leaflet';",
@@ -117,4 +118,84 @@ test("unified chat uses native group and direct endpoints with explicit recipien
   assert.match(result, /Missed messages are not replayed/);
   assert.match(result, /signal.addEventListener\('abort'/);
   assert.match(result, /toolPanel\('Chat \(lab\)', 'chat'\)/);
+});
+
+
+test("position freshness uses event timestamp, not fetch or connection time", () => {
+  const now = Date.parse("2026-01-01T00:02:00Z");
+  assert.equal(positionStamp("2026-01-01T00:00:00.1234Z"), now - 119877);
+  assert.equal(positionStamp("2026-01-01T00:00:00"), null);
+  assert.equal(positionStamp("invalid"), null);
+  assert.equal(positionAge(null, now, true), "Unknown age");
+  assert.equal(positionAge(now + 31000, now, true), "Unknown age");
+  assert.equal(positionAge(now - 120000, now, true), "Stale");
+  assert.equal(positionAge(now - 119999, now, true), "Recent position");
+  assert.equal(positionAge(now - 1000, now, false), "Last known");
+  assert.equal(acceptPosition(now, now - 1), false);
+  assert.equal(acceptPosition(now, null), false);
+  assert.equal(acceptPosition(null, now), true);
+  assert.equal(acceptPosition(now, now + 1), true);
+});
+
+test("chat recovery has bounded backoff and no automatic publication", () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(chatRetryDelay),
+    [1000, 2000, 4000, 8000, 16000, null, null]);
+  const result = patchMap(source);
+  const chat = result.slice(result.indexOf("function attachGroupReception"),
+    result.indexOf("function BrowserGroupChat"));
+  assert.match(chat, /source.addEventListener\('heartbeat'/);
+  assert.match(chat, /source.addEventListener\('renew'/);
+  assert.match(chat, /performance.now\(\) - lastActivity >= 15000/);
+  assert.match(chat, /chatRetryDelay\(attempt\+\+\)/);
+  assert.match(chat, /Chat recovery exhausted/);
+  assert.match(chat, /401, 403, 409, 503/);
+  assert.match(chat, /window.clearInterval\(timer\)/);
+  assert.match(chat, /window.clearTimeout\(retryTimer\)/);
+  assert.match(chat, /generation/);
+  assert.doesNotMatch(chat, /\/api\/ftx\/browser\/position|\/api\/ftx\/browser\/direct-chat/);
+  assert.equal((chat.match(/axios\.post\(/g) || []).length, 1);
+  assert.match(chat, /\/api\/ftx\/browser\/chat\/connect/);
+});
+
+const recoveryFixture = [
+  "export default function Map() {",
+  "    const [haveMapState, setHaveMapState] = useState(false);",
+  "    const eudsLayer = new L.LayerGroup();",
+  "    const rbLinesLayer = new L.LayerGroup();",
+  "    const markersLayer = new L.LayerGroup();",
+  "    const fovsLayer = new L.LayerGroup();",
+  "    function addEud(eud:any) {}",
+  "    function MapContext() {",
+  "        useEffect(() => {",
+  "            function onPointEvent(point: any) {}",
+  "            function onCaseEvac(value: any) {}",
+  "            function onRBLine(value: any) {}",
+  "            function onMarker(value: any) {}",
+  "            function onEud(value: any) {}",
+  "            socket.on('point', onPointEvent);",
+  "            return () => {",
+  "                socket.off('point', onPointEvent);",
+  "            };",
+  "        }, []);",
+  "    }",
+  "}"
+].join("\n");
+
+test("recovery refreshes and reconciles participant state; rejects source drift", () => {
+  const result = patchRecovery(recoveryFixture);
+  assert.match(result, /point\?\.device_uid/);
+  assert.match(result, /acceptPosition\(participantTimes/);
+  assert.match(result, /marker.setOpacity/);
+  assert.match(result, /tooltip.textContent/);
+  assert.match(result, /socket.on\('connect', connected\)/);
+  assert.match(result, /socket.off\('connect', connected\)/);
+  assert.match(result, /window.setInterval\(refreshSnapshot, 30000\)/);
+  assert.match(result, /window.clearInterval\(refreshTimer\)/);
+  assert.match(result, /pending\?\.abort\(\)/);
+  assert.match(result, /touched.get\(eud.uid\)/);
+  assert.match(result, /Map: access denied/);
+  assert.match(result, /participantMarkers.clear\(\)/);
+  assert.match(result, /Map: snapshot unavailable; last known only/);
+  assert.doesNotMatch(result, /haveMapState|\[999, 999\]/);
+  assert.throws(() => patchRecovery(recoveryFixture.replace("function addEud", "function changed")));
 });

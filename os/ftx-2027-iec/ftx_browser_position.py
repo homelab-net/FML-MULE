@@ -513,6 +513,7 @@ def register_position_route(blueprint: object) -> None:
                     channel.queue_bind(queue=queue, exchange="dms", routing_key=key)
                 yield "event: ready\ndata: {}\n\n"
                 deadline = monotonic() + 25
+                next_heartbeat = monotonic() + 5
                 for method, _properties, body in channel.consume(
                     queue, auto_ack=True, inactivity_timeout=1
                 ):
@@ -521,10 +522,14 @@ def register_position_route(blueprint: object) -> None:
                     if receive_state(user_id) != (keys, identity):
                         yield "event: revoked\ndata: {}\n\n"
                         return
-                    if monotonic() >= deadline:
+                    now = monotonic()
+                    if now >= deadline:
+                        yield "event: renew\ndata: {}\n\n"
                         return
+                    if now >= next_heartbeat:
+                        yield "event: heartbeat\ndata: {}\n\n"
+                        next_heartbeat = now + 5
                     if method is None:
-                        yield ": heartbeat\n\n"
                         continue
                     direct = method.exchange == "dms"
                     if direct:
