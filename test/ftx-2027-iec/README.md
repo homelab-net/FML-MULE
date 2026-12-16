@@ -294,3 +294,24 @@ do not publish browser traces or credentials.
 This is a browser smoke, not a handset, chat delivery, overlay race,
 session revocation or distributed recovery qualification. The runner
 has not yet been executed against a staged compiled application.
+
+### Recent history (Epic 3 closeout)
+
+Only on the disposable lab, enable FTX_BROWSER_HISTORY_ENABLED alongside
+the existing browser chat flag. Start with synthetic ordinary accounts
+and explicit groups. Verify messages sent while an authorized browser
+is disconnected appear after reconnect, with native group and direct
+messages tested separately. The direct recipient must be the enrolled
+browser identity. Confirm a newly added member cannot retrieve earlier
+messages, and a removed member or replaced account cannot retrieve
+previously granted records. Revoke sender IN and receiver OUT access
+separately. Try ambiguous direct aliases, anonymous routes, duplicate
+message identifiers and legacy records without captured grants. None
+may bypass authorization. Verify the 64-message output bound, no raw
+grants or location data, and history clearing on disconnect.
+
+Run against the real pinned OTS parser, database and broker after both
+local schema migrations; check duplicate row handling and standby
+restoration. Reset flags and restore the lab snapshot afterwards.
+The history window is bounded across recent captured rows, not a
+guarantee that every missed message can be retrieved.

@@ -602,3 +602,22 @@ Historical API and client replay are not yet enabled. Verify migration,
 parser context handling, actual route/record alignment, membership
 changes, duplicate events and replica restore in a disposable lab.
 This is a partial implementation, not a historical delivery claim.
+
+## Epic 3 bounded history read path
+
+The optional history API requires both the existing browser chat flag
+and a separate FTX_BROWSER_HISTORY_ENABLED flag. It projects at most
+64 authorized received messages from the most recent 128 captured
+records; it never returns raw grants, CoT or coordinates. Both the
+original route grant and current account, device and group access must
+match. It refuses old rows without grants and rechecks receiver access
+before replying. The live transcript and recent history remain distinct
+in the same chat tool. On opt-in live connection and reconnect the
+browser requests the recent history and clears history on disconnect.
+No automatic publication or browser persistence is introduced.
+
+History remains disabled by default. This is bounded recent retrieval,
+not complete archival search, a delivery receipt or an atomic
+revocation guarantee. Real database queries, both message classes,
+negative access tests, migration/restore and compiled browser behavior
+remain unverified; do not enable field use.

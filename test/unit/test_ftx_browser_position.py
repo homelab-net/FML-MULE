@@ -332,3 +332,13 @@ def test_parser_history_capture_is_scoped_and_drift_checked() -> None:
     assert patch.patch_parser(result) == result
     with pytest.raises(ValueError):
         patch.patch_parser(source.replace("basic_publish", "unexpected", 1))
+
+
+def test_history_grant_rejects_malformed_metadata() -> None:
+    allows = position.history_grant_allows
+    for grant in (
+        {"sender": "s", "kind": [], "audience": []},
+        {"sender": "s", "kind": "group", "audience": [{"account": "r", "groups": [{}]}]},
+        {"sender": "s", "kind": "group", "audience": "r"},
+    ):
+        assert not allows(grant, "r", "s", {"g"}, {"g"}, "b")

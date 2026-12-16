@@ -378,7 +378,7 @@ function BrowserCheckIn() {
     return null;
 }
 
-// Live-only browser fallback. No browser-side chat persistence or history API.
+// Browser fallback with optional bounded server-authorized recent history.
 function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearContacts: () => void) {
     const receive = document.createElement('button');
     receive.type = 'button';
@@ -388,13 +388,25 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearCont
     status.setAttribute('role', 'status');
     status.textContent = receive.disabled
         ? 'Live reception unavailable on this browser.'
-        : 'Live messages only. Missed messages are not replayed.';
+        : 'Missed messages are not replayed in the live stream.';
     const list = document.createElement('div');
     list.setAttribute('role', 'log');
     list.setAttribute('aria-label', 'Received chat messages');
     list.style.maxHeight = '180px';
     list.style.overflowY = 'auto';
     list.style.overflowWrap = 'anywhere';
+    const historyStatus = document.createElement('div');
+    historyStatus.setAttribute('role', 'status');
+    historyStatus.textContent = 'Recent history requires server authorization.';
+    const history = document.createElement('div');
+    history.setAttribute('role', 'log');
+    history.setAttribute('aria-label', 'Recent authorized history');
+    history.style.maxHeight = '160px';
+    history.style.overflowY = 'auto';
+    const historyButton = document.createElement('button');
+    historyButton.type = 'button';
+    historyButton.textContent = 'Refresh recent history';
+    historyButton.disabled = true;
     const seen = new Set<string>();
     let stream: EventSource | undefined;
     let ready = false;
@@ -410,6 +422,9 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearCont
         stream = undefined;
         ready = false;
         lastActivity = 0;
+        historyButton.disabled = true;
+        history.replaceChildren();
+        historyStatus.textContent = 'Recent history unavailable while disconnected.';
         if (retryTimer !== undefined) window.clearTimeout(retryTimer);
         retryTimer = undefined;
     }
@@ -438,13 +453,56 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearCont
             return;
         }
         status.textContent = renew
-            ? 'Renewing live chat; missed messages are not replayed.'
-            : 'Chat reconnecting; missed messages are not replayed.';
+            ? 'Renewing live chat; checking recent history on reconnect.'
+            : 'Chat reconnecting; checking recent history on reconnect.';
         retryTimer = window.setTimeout(() => {
             retryTimer = undefined;
             void connect();
         }, delay);
     }
+
+    async function loadHistory() {
+        const current = generation;
+        if (!ready || !wanted || signal.aborted) return;
+        historyButton.disabled = true;
+        historyStatus.textContent = 'Checking recent authorized history…';
+        try {
+            const response = await axios.get('/api/ftx/browser/chat/history', {
+                withCredentials: true, signal, timeout: 10000
+            });
+            if (!ready || signal.aborted || current !== generation) return;
+            history.replaceChildren();
+            if (!Array.isArray(response.data?.messages)) throw new Error('Invalid history');
+            const ids = new Set<string>();
+            for (const item of response.data.messages.slice(0, 64)) {
+                if (!item || typeof item.id !== 'string' || !item.id
+                    || item.id.length > 255 || ids.has(item.id)
+                    || typeof item.sender !== 'string' || item.sender.length > 255
+                    || typeof item.text !== 'string' || item.text.length > 255
+                    || (item.kind !== 'group' && item.kind !== 'direct')) continue;
+                const row = document.createElement('p');
+                row.textContent = (item.kind === 'direct' ? '[Direct] ' : '[Group] ')
+                    + item.sender + ': ' + item.text;
+                ids.add(item.id);
+                history.append(row);
+            }
+            historyStatus.textContent = 'Recent authorized history; not a complete archive.';
+            history.scrollTop = history.scrollHeight;
+        } catch (error) {
+            if (!ready || signal.aborted || current !== generation) return;
+            history.replaceChildren();
+            if (axios.isAxiosError(error) && [401, 403].includes(error.response?.status ?? 0)) {
+                disconnect(true);
+                status.textContent = 'Chat access changed; reception stopped.';
+                return;
+            }
+            historyStatus.textContent = 'Recent history unavailable or disabled.';
+        } finally {
+            if (ready && !signal.aborted && current === generation)
+                historyButton.disabled = false;
+        }
+    }
+    historyButton.onclick = () => void loadHistory();
 
     async function connect() {
         if (!wanted || signal.aborted) return;
@@ -471,7 +529,8 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearCont
             ready = true;
             attempt = 0;
             lastActivity = performance.now();
-            status.textContent = 'Live group and direct reception connected; no replay.';
+            status.textContent = 'Live group and direct reception connected.';
+            void loadHistory();
         });
         source.addEventListener('heartbeat', () => {
             if (stream === source && ready) lastActivity = performance.now();
@@ -541,7 +600,7 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearCont
         document.removeEventListener('visibilitychange', watchdog);
         disconnect(true);
     }, {once: true});
-    panel.append(receive, status, list);
+    panel.append(receive, status, list, historyButton, historyStatus, history);
 }
 
 function BrowserGroupChat() {

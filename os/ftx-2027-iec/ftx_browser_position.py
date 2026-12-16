@@ -458,11 +458,13 @@ def history_grant_allows(
     browser_uid: str,
 ) -> bool:
     """Require routing-time eligibility and matching current access."""
+    if not sender_key or not account_key:
+        return False
     if not isinstance(grant, dict) or grant.get("sender") != sender_key:
         return False
     kind = grant.get("kind")
     audience = grant.get("audience")
-    if kind not in {"group", "direct"} or not isinstance(audience, list):
+    if kind not in ("group", "direct") or not isinstance(audience, list):
         return False
     if len(audience) > HISTORY_LIMIT:
         return False
@@ -493,6 +495,7 @@ def register_position_route(blueprint: object) -> None:
     from opentakserver.blueprints.ots_api.api import get_blocking_rabbitmq_channel
     from opentakserver.extensions import db, socketio
     from opentakserver.models.EUD import EUD
+    from opentakserver.models.GeoChat import GeoChat
     from opentakserver.models.Group import Group
     from opentakserver.models.GroupUser import GroupUser
     from opentakserver.models.user import User
@@ -672,6 +675,91 @@ def register_position_route(blueprint: object) -> None:
                 if len(contacts) == 128:
                     break
         response = jsonify({"contacts": contacts})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 200
+
+    @blueprint.route("/api/ftx/browser/chat/history", methods=["GET"])
+    @auth_required()
+    def browser_chat_history() -> tuple[Response, int]:
+        """Return bounded recent native messages with original and current access."""
+        if (
+            current_app.config.get("FTX_BROWSER_GROUP_CHAT_ENABLED") is not True
+            or current_app.config.get("FTX_BROWSER_HISTORY_ENABLED") is not True
+        ):
+            return jsonify({"success": False, "error": "Not enabled"}), 503
+        origin = request.headers.get("Origin")
+        if origin is not None:
+            same_origin = same_https_origin(origin, request.host)
+        else:
+            same_origin = request.headers.get("Sec-Fetch-Site") == "same-origin"
+        if not same_origin:
+            return jsonify({"success": False, "error": "Invalid origin"}), 403
+        user_id = current_user.id
+        if not active_participant(user_id):
+            return jsonify({"success": False, "error": "Not permitted"}), 403
+        identity = browser_identity(user_id)
+        account_key = history_account_key(current_user)
+        groups = set(history_groups(user_id, Group.OUT).values())
+        if identity is None or not account_key or not groups:
+            return jsonify({"success": False, "error": "Receive group required"}), 403
+
+        # Bound the candidate window before projecting rows; this is recent
+        # received history, not an exhaustive archive or delivery guarantee.
+        query = (
+            select(GeoChat, EUD)
+            .select_from(GeoChat)
+            .join(EUD, EUD.uid == GeoChat.sender_uid)
+            .where(GeoChat.ftx_audience.is_not(None))
+            .order_by(GeoChat.cot_id.desc())
+            .limit(HISTORY_LIMIT)
+        )
+        rows = db.session.execute(query).all()
+        messages = []
+        for row, sender in rows:
+            grants = row.ftx_audience
+            if not isinstance(grants, list) or len(grants) > HISTORY_LIMIT:
+                continue
+            if not sender.user_id:
+                continue
+            sender_key = history_account_key(sender.user)
+            if not sender_key:
+                continue
+            send_groups = set(history_groups(sender.user_id, Group.IN).values())
+            for grant in grants:
+                if (
+                    not isinstance(grant, dict)
+                    or grant.get("id") != row.uid
+                    or grant.get("sender_uid") != row.sender_uid
+                    or not history_grant_allows(
+                        grant, account_key, sender_key, groups, send_groups, identity[0]
+                    )
+                ):
+                    continue
+                try:
+                    text = chat_text({"text": row.remarks})
+                except (ValueError, UnicodeError):
+                    continue
+                messages.append(
+                    {
+                        "id": row.uid,
+                        "sender": sender.callsign or sender.uid,
+                        "text": text,
+                        "kind": grant["kind"],
+                    }
+                )
+                break
+            if len(messages) >= 64:
+                break
+        # Do not return a transcript if receiver access changed during the read.
+        db.session.expire_all()
+        if (
+            not active_participant(user_id)
+            or history_account_key(current_user) != account_key
+            or browser_identity(user_id) != identity
+            or set(history_groups(user_id, Group.OUT).values()) != groups
+        ):
+            return jsonify({"success": False, "error": "Access changed"}), 403
+        response = jsonify({"messages": list(reversed(messages)), "bounded": True})
         response.headers["Cache-Control"] = "no-store"
         return response, 200
 

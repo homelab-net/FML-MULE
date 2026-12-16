@@ -234,3 +234,13 @@ test("overlay refresh preserves concurrent updates and removes absent objects", 
   assert.match(result, /circle.addTo\(markersLayer\)/);
   assert.doesNotMatch(result, /overlaysLoaded/);
 });
+
+test("recent history is bounded, read-only and cleared on disconnect", () => {
+  const result = patchMap(source);
+  assert.match(result, /axios.get\('\/api\/ftx\/browser\/chat\/history'/);
+  assert.match(result, /response.data.messages.slice\(0, 64\)/);
+  assert.match(result, /history.replaceChildren\(\)/);
+  assert.match(result, /current !== generation/);
+  assert.match(result, /Recent authorized history; not a complete archive/);
+  assert.match(result, /void loadHistory\(\)/);
+});
