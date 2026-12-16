@@ -37,6 +37,11 @@ public root export, key permissions, invalid host, wrong key and repeated
 issuance refusal. Actual OTS CA compatibility, nginx selection, restored
 pair selection, phone trust installation, GPS and removal remain UNVERIFIED.
 No change to the production trust decision or native client credentials.
+Epic 2.3 organizes the portal into four participant paths and extends the
+existing join page with client-specific instructions. Client selection is
+not an authorization input; radio onboarding retains the existing channel
+trust boundary. Renderer and synthetic HTTP regression cases are added;
+new-head CI and actual offline participant onboarding remain pending.
 
 | Test | Where | Result |
 | --- | --- | --- |
