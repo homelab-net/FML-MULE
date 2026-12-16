@@ -582,3 +582,16 @@ def test_browser_check_uses_existing_tls_listener(tmp_path: Path) -> None:
     assert "fetch(" not in page
     assert "XMLHttpRequest" not in page
     assert "sendBeacon" not in page
+
+
+def test_portal_lists_all_participant_paths(tmp_path: Path) -> None:
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    portal = (tmp_path / "var/lib/fml-ftx/www/index.html").read_text()
+    for client in ("atak", "itak", "browser"):
+        assert f'id="{client}"' in portal
+        assert f'href="https://ots.ftx.lan/join/?client={client}"' in portal
+    assert 'id="radio"' in portal
+    assert "private channel key is not published here" in portal
+    assert "Browser TAK map," in portal
+    assert "does not provide an" in portal
+    assert "/join/?client=radio" not in portal
