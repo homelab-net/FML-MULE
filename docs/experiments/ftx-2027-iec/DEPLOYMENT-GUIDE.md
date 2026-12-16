@@ -475,8 +475,12 @@ is separate again. The join form does not bind or assign device UIDs or
 radio identities. Browser participant authorization and device association
 need live verification before browser publication is enabled.
 
-**Participant paths (Epic 2.3; integration pending).** Start at the local
-portal and select browser, ATAK, iTAK or personal Meshtastic radio. Existing
+**Participant paths (Epic 2.3; integration pending).** Native TAK is the
+primary operational environment: ATAK, iTAK, WinTAK and compatible native
+clients. Use the local portal to select a native client first. The browser
+is a reduced-capability fallback for participants without a compatible
+native client; Meshtastic is complementary. Desktop TAK qualification
+remains outstanding. Existing
 account holders skip registration; a new TAK device uses the same account
 with its own callsign. The ATAK, iTAK and browser links preselect guidance in
 the existing join form, not a new account type or authorization role. The
