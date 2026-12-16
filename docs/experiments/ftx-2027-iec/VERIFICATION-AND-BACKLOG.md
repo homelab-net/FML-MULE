@@ -31,6 +31,12 @@ No coordinates are read, stored or sent by the page. Renderer and fake
 browser tests exercise its wiring and outcomes; actual Android/iOS TLS
 trust and location behavior remain UNVERIFIED (FML-AUD-005). Follow the
 deployment guide, section 8, before selecting a trust fallback.
+Epic 2.2 adds an opt-in hostname-valid browser leaf signed by the existing
+OTS CA. Synthetic OpenSSL checks passed locally for issuance, selection,
+public root export, key permissions, invalid host, wrong key and repeated
+issuance refusal. Actual OTS CA compatibility, nginx selection, restored
+pair selection, phone trust installation, GPS and removal remain UNVERIFIED.
+No change to the production trust decision or native client credentials.
 
 | Test | Where | Result |
 | --- | --- | --- |
