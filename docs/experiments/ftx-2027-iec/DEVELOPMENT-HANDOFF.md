@@ -138,6 +138,39 @@ remain open; do not enable browser write operations based on these
 checks alone. Next: verify current CI, exercise these checks in the
 provisioned lab, and address bootstrap and blocking in Epic 2.5.
 
+## Epic 2.5 continuation
+
+PR #253 first rapid job 153710234700 failed E501 on the reserved-name
+test decorator. The dependent jobs correctly rejected the prerequisite.
+The follow-on wraps the decorator; current full CI is pending.
+
+The authority renderer now emits an nginx dependency on the existing
+administrator bootstrap oneshot. Bootstrap refuses the published
+default as a configured password and independently checks that the
+default is rejected before reporting success. The lab startup script
+also runs bootstrap before starting nginx. Access-role configuration
+removes the authority-only nginx site and dependency. This is a cold
+startup mitigation, not proof that a running proxy is always protected
+during reconfiguration. The authority's local HTTP map service also
+waits for successful bootstrap; access-node maps do not.
+
+The lab smoke extends existing account checks by deactivating only its
+fresh synthetic join account, testing a new login and its existing
+HTTP session, and restoring the account in a finally block. The
+existing session result is deliberately falsifiable; no revocation
+behavior is assumed. Existing native CoT and Marti blocking mechanisms
+are unchanged. Browser WebSocket invalidation, active native stream
+termination, blocklist propagation and recovery remain separate tests.
+
+Regression cases cover bootstrap refusal, authority-only rendering and
+residual HTTP access. No full local checkout, pinned lint, live
+systemd cold boot or live OTS test was executed for this increment.
+Verify failure injection at cold boot, service ordering, role changes,
+and the actual scope of exposed endpoints before closing B-6. Run the
+new revocation scenario on a disposable lab, not a field system.
+No production trust or recovery decision is changed. Next: Epic 2.6,
+credential continuity through recovery, after reviewing CI.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
