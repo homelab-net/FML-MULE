@@ -346,7 +346,7 @@ function BrowserCheckIn() {
 }
 
 // Live-only browser fallback. No browser-side chat persistence or history API.
-function attachGroupReception(panel: HTMLElement, signal: AbortSignal) {
+function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearContacts: () => void) {
     const receive = document.createElement('button');
     receive.type = 'button';
     receive.textContent = 'Connect live chat';
@@ -374,6 +374,7 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal) {
         if (clear) {
             seen.clear();
             list.replaceChildren();
+            clearContacts();
         }
     }
 
@@ -438,13 +439,13 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal) {
         });
         source.addEventListener('unavailable', () => {
             if (stream !== source) return;
-            disconnect(false);
+            disconnect(true);
             status.textContent = 'Chat service unavailable. Reconnect manually.';
         });
         source.onerror = () => {
             if (stream !== source || signal.aborted) return;
             if (!ready || source.readyState === EventSource.CLOSED) {
-                disconnect(false);
+                disconnect(true);
                 status.textContent = 'Reception unavailable or not authorized.';
             } else {
                 ready = false;
@@ -467,7 +468,18 @@ function BrowserGroupChat() {
             label.textContent = 'Exercise chat (lab)';
             const recipient = document.createElement('select');
             recipient.setAttribute('aria-label', 'Message recipient');
-            recipient.append(new Option('All Chat Rooms', ''));
+            const groupOption = () => new Option('All Chat Rooms (send groups)', '');
+            const selectPrompt = () => {
+                const option = new Option('Choose recipient', '__choose__');
+                option.disabled = true;
+                return option;
+            };
+            recipient.append(selectPrompt(), groupOption());
+            recipient.value = '__choose__';
+            const clearContacts = () => {
+                recipient.replaceChildren(selectPrompt(), groupOption());
+                recipient.value = '__choose__';
+            };
             const refresh = document.createElement('button');
             refresh.type = 'button';
             refresh.textContent = 'Refresh contacts';
@@ -478,7 +490,8 @@ function BrowserGroupChat() {
             refresh.onclick = async () => {
                 if (controller.signal.aborted || refresh.disabled) return;
                 refresh.disabled = true;
-                recipient.replaceChildren(new Option('All Chat Rooms', ''));
+                const previous = recipient.value;
+                clearContacts();
                 try {
                     const result = await axios.get('/api/ftx/browser/chat/contacts', {
                         withCredentials: true, signal: controller.signal, timeout: 10000
@@ -491,6 +504,8 @@ function BrowserGroupChat() {
                             && typeof c.callsign === 'string' && c.callsign.length <= 255)
                             recipient.append(new Option(c.callsign, c.uid));
                     }
+                    if (Array.from(recipient.options).some(option => option.value === previous))
+                        recipient.value = previous;
                     contactStatus.textContent = 'Eligible devices; presence not confirmed.';
                 } catch {
                     if (!controller.signal.aborted)
@@ -510,17 +525,24 @@ function BrowserGroupChat() {
             const status = document.createElement('div');
             status.setAttribute('role', 'status');
             status.textContent = 'Sending requires an enabled native send group.';
-            attachGroupReception(panel, controller.signal);
+            attachGroupReception(panel, controller.signal, clearContacts);
             panel.append(recipient, refresh, contactStatus, label, button, status);
             button.disabled = !window.isSecureContext;
             button.onclick = async () => {
                 if (button.disabled || controller.signal.aborted) return;
+                if (refresh.disabled || recipient.value === '__choose__') {
+                    status.textContent = 'Choose a recipient before sending.';
+                    return;
+                }
                 const text = input.value.trim();
                 if (!text || new TextEncoder().encode(text).length > 255) {
                     status.textContent = 'Enter 1–255 UTF-8 bytes.';
                     return;
                 }
                 button.disabled = true;
+                recipient.disabled = true;
+                refresh.disabled = true;
+                input.disabled = true;
                 try {
                     const uid = recipient.value;
                     const endpoint = uid ? '/api/ftx/browser/direct-chat'
@@ -540,7 +562,12 @@ function BrowserGroupChat() {
                     if (!controller.signal.aborted)
                         status.textContent = 'Not confirmed; check before resending.';
                 } finally {
-                    if (!controller.signal.aborted) button.disabled = false;
+                    if (!controller.signal.aborted) {
+                        button.disabled = false;
+                        recipient.disabled = false;
+                        refresh.disabled = false;
+                        input.disabled = false;
+                    }
                 }
             };
             return wrapper;
