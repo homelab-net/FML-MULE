@@ -299,6 +299,37 @@ def required_maps(directory: Path, results: Results) -> list[Path]:
     return files
 
 
+def enroll_clients(
+    api: ots_bootstrap.Api,
+    host: str,
+    roles: tuple[str, ...],
+    run: str,
+    directory: Path,
+    results: Results,
+) -> dict[str, tuple[Path, Path]]:
+    """Create and enroll synthetic clients through the existing native APIs."""
+    creds = {}
+    for role in roles:
+        name, pw = f"{role}{run}", secrets.token_urlsafe(12)
+        status, _body = api.post(
+            "/api/user/add",
+            {
+                "username": name,
+                "password": pw,
+                "confirm_password": pw,
+                "roles": ["user"],
+            },
+        )
+        results.add(f"create user {role}", status == 200, f"HTTP {status}")
+        if status != 200:
+            continue
+        cert, key, status = enroll(host, name, pw, directory)
+        results.add(f"enroll {role} over 8446", status == 200, f"HTTP {status}")
+        if status == 200:
+            creds[role] = (cert, key)
+    return creds
+
+
 def main(argv: list[str]) -> int:
     """Run every check; exit 0 only if all pass."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -328,30 +359,9 @@ def main(argv: list[str]) -> int:
 
     # Fresh names each run, so a rerun never meets last run's passwords.
     run = secrets.token_hex(3)
-    users = {}
-    for role in ("alpha", "bravo"):
-        name, pw = f"{role}{run}", secrets.token_urlsafe(12)
-        status, _body = api.post(
-            "/api/user/add",
-            {
-                "username": name,
-                "password": pw,
-                "confirm_password": pw,
-                "roles": ["user"],
-            },
-        )
-        res.add(f"create user {role}", status == 200, f"HTTP {status}")
-        if status == 200:
-            users[role] = (name, pw)
-
+    creds = enroll_clients(api, a.host, ("alpha", "bravo"), run, tmp, res)
     _, _, bad = enroll(a.host, f"alpha{run}", "wrong-password", tmp)
     res.add("enrollment with a wrong password refused", bad == 401, f"HTTP {bad}")
-    creds = {}
-    for role, (name, pw) in users.items():
-        cert, key, status = enroll(a.host, name, pw, tmp)
-        res.add(f"enroll {role} over 8446", status == 200, f"HTTP {status}")
-        if status == 200:
-            creds[role] = (cert, key)
 
     # The open join page (ftx_setup.py): a newcomer makes their own account,
     # then enrolls with it exactly as an administrator-made account does.
