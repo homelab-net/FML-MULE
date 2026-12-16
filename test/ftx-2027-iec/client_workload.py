@@ -57,7 +57,7 @@ def main(argv: list[str]) -> int:
         or not math.isfinite(args.window_seconds)
         or args.window_seconds <= 0
     ):
-        parser.error("need at least two clients, one round and a positive finite window")
+        parser.error("need two or more clients, one or more rounds and a finite window")
     args.out.unlink(missing_ok=True)
     results = smoke.Results()
     api = smoke.ots_bootstrap.Api(args.admin_api)
@@ -72,7 +72,9 @@ def main(argv: list[str]) -> int:
         tempfile.TemporaryDirectory(prefix="ftx-load-") as directory,
         ExitStack() as stack,
     ):
-        creds = smoke.enroll_clients(api, args.host, roles, run, Path(directory), results)
+        creds = smoke.enroll_clients(
+            api, args.host, roles, run, Path(directory), results
+        )
         if len(creds) != args.clients:
             return 1
         streams = {
