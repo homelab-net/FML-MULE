@@ -483,7 +483,8 @@ the existing join form, not a new account type or authorization role. The
 form returns participants to the local instructions after registration.
 The portal links to the existing OTS login and map routes (Epic 3.1).
 Sign in with an ordinary exercise account and select Map; the pinned UI
-redirects a fresh login to its dashboard. The unmodified upstream map requests external basemaps. For Epic 3.2,
+redirects a fresh login to its dashboard. The unmodified upstream map
+requests external basemaps. For Epic 3.2,
 stage the local-map UI artifact on **both** nodes before the exercise,
 using the procedure below. Until the artifact is built, staged and tested,
 use the upstream map only in an isolated laboratory.
