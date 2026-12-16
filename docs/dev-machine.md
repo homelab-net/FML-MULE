@@ -49,7 +49,17 @@ All three comprehensive jobs still execute for a passing gate. Secret,
 document, Markdown, YAML and arm64 checks and the separate Topology
 workflow remain independent. The additional Offline OTS UI build job
 compiles the pinned upstream UI with the local map source overlay and
-publishes a provisioning archive; it does not replace any existing gate. Existing check names are unchanged.
+publishes a provisioning archive; it does not replace any existing gate.
+Existing check names are unchanged.
+
+Fresh Debian install now tries the official Debian 13 image on ECR Public
+first and Docker Hub second, with a bounded pull attempt for each. The
+runner checks out the full history and runs the original toolchain
+installation and complete lint suite inside a fresh Debian 13 container.
+Neither a registry failure nor a skipped tool is treated as success.
+The alternate registry addresses the repeated pre-install registry errors
+on PR #255; the new container invocation still requires hosted CI
+verification. No production operating system or toolchain change.
 
 For local iteration on the same FTX tests:
 
