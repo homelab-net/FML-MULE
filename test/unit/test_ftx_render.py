@@ -573,6 +573,7 @@ def test_browser_check_uses_existing_tls_listener(tmp_path: Path) -> None:
     assert "include /etc/nginx/snippets/ftx-browser-tls.conf;" in nginx
     assert "opentakserver.pem;" in browser_tls
     assert nginx.count("opentakserver.pem;") == 2
+    assert "location = /join/portal { return 302 http://enroll.ftx.lan/; }" in nginx
     assert "location = /browser-check.html {" in nginx
     assert "root /var/lib/fml-ftx/www;" in nginx
     assert "window.isSecureContext" in page
