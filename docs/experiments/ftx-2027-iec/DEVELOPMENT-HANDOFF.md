@@ -20,6 +20,22 @@ record is a continuation aid, not a release or a production decision.
   ported in #250. Reconcile shared tooling with main independently.
   Do not resolve unrelated main conflicts by discarding FTX capability.
 
+## Rapid feedback and CI evidence
+
+On PR #251 head `9792028`, Python job 153685560086 (Lint run
+49872267898) passed Ruff lint, formatting (628 files), the runtime wheel
+check, mission validation, pytest (939 passed, 9 skipped), and the coverage
+check. Shell also passed. Fresh Debian was still running at inspection.
+These results apply to that source revision, not subsequent workflow edits.
+
+The follow-on CI change adds a pinned rapid lint/format/FTX test gate
+before Python, Shell and Fresh Debian. The existing checks fail explicitly
+if the gate fails. Topology and other checks remain independent.
+No branch protection or full test coverage was removed. Verify the new
+workflow on a passing revision and independently exercise its failed-gate
+path; measure timings rather than assert a speed improvement.
+Do not advance implementation scope until the current CI is reconciled.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
