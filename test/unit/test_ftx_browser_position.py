@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -117,3 +118,72 @@ def test_group_chat_message_escapes_text_and_uses_fixed_room() -> None:
     assert "a &lt; b &amp; c" in event
     assert 'lat="0" lon="0"' in event
     assert "<dest" not in event
+
+
+def test_group_keys_exclude_implicit_and_wildcard_groups() -> None:
+    assert position.group_keys(
+        ["Response", "Response", "Medical.East", "", "__ANON__", "any.*", "#"]
+    ) == {"Response.OUT", "Medical.East.OUT"}
+
+
+def _broadcast() -> str:
+    return position.group_chat_xml(
+        "synthetic-sender",
+        "synthetic-label",
+        "a < b & c",
+        datetime(2026, 1, 1, tzinfo=UTC),
+    )
+
+
+def _envelope(cot: str, sender: str = "synthetic-sender") -> bytes:
+    return json.dumps({"uid": sender, "cot": cot}).encode()
+
+
+def test_receive_projects_only_plain_broadcast_message() -> None:
+    cot = _broadcast()
+    result = position.received_group_message(_envelope(cot))
+    assert result is not None
+    assert result["id"].startswith("GeoChat.synthetic-sender.")
+    assert result["sender_uid"] == "synthetic-sender"
+    assert result["text"] == "a < b & c"
+    assert set(result) == {"id", "sender_uid", "text"}
+
+
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ('type="b-t-f"', 'type="a-f-G"'),
+        ('id="All Chat Rooms"', 'id="private-room"'),
+        ('uid1="All Chat Rooms"', 'uid1="other-participant"'),
+        ('uid0="synthetic-sender"', 'uid0="other-participant"'),
+        ('to="All Chat Rooms"', 'to="other-participant"'),
+        ("</detail>", '<dest uid="other-participant"/></detail>'),
+        ("</detail>", '<dest xmlns="urn:example" uid="other"/></detail>'),
+        ("a &lt; b &amp; c", ""),
+        ("a &lt; b &amp; c", "<nested>private</nested>"),
+    ],
+)
+def test_receive_rejects_nonbroadcast_or_invalid_content(before: str, after: str) -> None:
+    cot = _broadcast()
+    assert before in cot
+    changed = _envelope(cot.replace(before, after))
+    assert position.received_group_message(changed) is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b"null",
+        b'{"uid":"sender","cot":null}',
+        b'{"uid":"sender","cot":"<event"}',
+        b'{"uid":"sender","cot":"<!DOCTYPE event><event/>"}',
+        b"x" * 32769,
+    ],
+)
+def test_receive_rejects_malformed_envelopes(body: bytes) -> None:
+    assert position.received_group_message(body) is None
+
+
+def test_receive_rejects_sender_mismatch() -> None:
+    assert position.received_group_message(_envelope(_broadcast(), "other")) is None
