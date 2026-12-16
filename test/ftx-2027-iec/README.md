@@ -7,7 +7,11 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   systemd as PID 1, on a bridge holding the node address.
 - `lab_smoke.py` drives the node the way a phone does, with synthetic clients:
   administrator password replacement, enrollment over 8446, mutual-TLS CoT on
-  8089, chat between two clients, tile and offline-map delivery.
+  8089, chat between two clients, tile and offline-map delivery. Stage at
+  least one MBTiles file before running; an empty map store is a failed
+  prerequisite, not a passing smoke test. An unexpected self-enrollment
+  page also records a failure even if it returns HTTP 200. The unit tests
+  in `test/unit/test_ftx_lab_smoke.py` exercise these reporting paths.
 - `pins-twin.py` passes map pins between two simulated Meshtastic radios
   through the LoRa gateway's code, both apps' forms both ways (backlog B-20).
 - `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway
