@@ -465,6 +465,41 @@ Wi-Fi can open `https://ots.<domain>/join/`, choose a user name and password,
 and then enroll with them as in step 3. The Wi-Fi passphrase is therefore the
 only gate: anyone who has it can make a TAK identity.
 
+**Browser trust characterization (Epic 2.1; handset results pending).**
+Before entering credentials, confirm the deployment's network and server
+with the administrator. On a previously unconfigured Android Chrome and
+iOS Safari device, turn off cellular data and disconnect the node's WAN.
+Open the portal's browser compatibility link, which serves the diagnostic
+at `https://ots.<domain>/browser-check.html`. Record whether the page
+opens, whether the browser displays a certificate warning, and whether
+the operator accepted it. A warning bypass is not certificate validation.
+Do not enter credentials on an unverified connection.
+
+Record the connection protocol, secure-context status, API availability
+and permission status shown by the page. With consent, press Test location
+once and record only its outcome. Denied permission, unavailable location,
+timeout and insecure context are distinct outcomes. The page neither
+reads nor publishes the coordinates. Repeat with the permission refused
+and then granted, and on both sides of authority recovery when available.
+The diagnostic is not a TAK browser client.
+
+On the administrator's node, inspect the existing public server
+certificate without changing it:
+
+```sh
+cert=/var/lib/ots/ca/certs/opentakserver/opentakserver.pem
+openssl x509 -in "$cert" -noout -dates -ext subjectAltName
+openssl verify -CAfile /var/lib/ots/ca/ca.pem \
+  -verify_hostname "ots.<domain>" "$cert"
+```
+
+Replace the example service name with the configured domain. Record only
+the verification verdict, name match, validity and browser/device
+versions in evidence; never commit the actual certificate. If the
+warning-bypass path is not sufficient, Epic 2.2 evaluates the offline
+local-CA trust fallback, including service-name and clock validity. No
+public CA, additional credential or WAN dependency is introduced here.
+
 **The setup wizard (*lab-tested; in progress*).** `https://ots.<domain>/setup/`,
 signed in with the administrator's password, picks the area of operations (map
 click, latitude and longitude, or MGRS), pulls its maps when the node has
