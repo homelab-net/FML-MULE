@@ -135,6 +135,25 @@ after it ages; the stale display policy is still outstanding. Inspect
 the existing map and event subscription visibility and revocation
 boundaries before allowing real participant data. Test with WAN denied.
 
+## Experimental browser group message (Epic 3.4 initial slice)
+
+Native TAK is the primary operational interface. The browser send control
+is fallback-only and does not yet receive chat. On a disposable isolated
+lab only, the administrator may enable `FTX_BROWSER_GROUP_CHAT_ENABLED`
+in the existing OTS config after reviewing the route. Reset the flag
+and restore the lab after testing. Do not enable field use.
+
+Test disabled, unauthenticated, blocked, wrong-origin and privileged
+account rejection; validate text bounds and rejection of identity or
+destination fields. Use synthetic accounts and messages. Check that a
+browser account can submit without sharing its location. Verify actual
+native receipt and parser persistence separately from broker acceptance.
+The pinned parser discards zero-coordinate points and the chat model
+requires a point reference; characterize this without inventing a
+participant location. Verify OTS group boundaries, rate limits and
+revocation before any field activation. Authorized browser reception
+is still outstanding. No unfiltered message history should be exposed.
+
 ## Native client workload (Epic 1.4)
 
 After the functional smoke scenario passes on a disposable, provisioned lab
