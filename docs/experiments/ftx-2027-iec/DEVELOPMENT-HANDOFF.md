@@ -342,6 +342,44 @@ was not execution of the complete committed route module. Full current
 CI and real service execution are pending.
 Direct messages remain outside this initial slice.
 
+## Epic 3.4 live reception continuation
+
+PR #254 was merged at `8a07b57` with all 13 checks green. This
+independent branch preserves PR #255's ongoing verification; reconcile
+the shared map overlay when both increments are integrated.
+
+The existing account-owned OTS adapter now subscribes to the native
+groups exchange through a bounded, exclusive, per-account temporary
+queue. It binds only explicitly enabled OUT memberships, excludes
+anonymous and wildcard groups, and rechecks receiver and sender
+authorization. It projects only plain broadcast GeoChat messages,
+not coordinates, raw CoT, direct messages or historical records.
+Browser submission requires explicit enabled IN membership. Upstream
+routing-time membership changes still require race characterization.
+
+The existing map chat panel gains explicit connect and disconnect,
+a bounded in-memory list, duplicate suppression and revocation
+cleanup. Live reception is not guaranteed delivery. Missed messages
+are not replayed, and no independent message store is introduced.
+Both chat routes remain disabled by default.
+
+The exact committed Python test module (blob b8b3652d) passed all
+46 cases locally against copied pure helpers, including 18 new cases.
+The complete committed route module was not executed locally.
+Six source-overlay tests passed in an isolated JavaScript evaluation
+with assertion adapters, and the patch applied to the pinned UI
+source. These are not full frontend compilation or service tests.
+Full current CI remains pending.
+
+The disposable lab procedure covers native/browser directions,
+cross-group isolation, revocation and cleanup. Verify actual
+broker/Flask/nginx streaming, native client message variants,
+authorization changes, logout, reconnect gaps and resource usage.
+The upstream location-free GeoChat persistence issue, historical
+replay, server-side send throttling and actual native interoperability
+remain open. Do not enable field use on this evidence. Direct messages
+remain a separate increment.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
