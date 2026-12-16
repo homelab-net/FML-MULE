@@ -378,6 +378,44 @@ manifest and socket behavior under WAN denial. No recording or
 participant data is committed. Keep the separate branch until
 the preceding PR is reconciled; do not merge out of order.
 
+## Epics 3.4 and 3.5 unified live messaging
+
+The owner directed that all browser messaging be consolidated in PR #256.
+Reconciled the merged #255 map shell, fullscreen and portal links with
+the unified chat tool. Native ATAK, iTAK and WinTAK remain primary.
+
+The experimental route uses the pinned OTS account/EUD, parser and
+existing groups and dms exchanges. A single bounded exclusive temporary
+queue per browser account receives explicitly enabled OUT groups and
+only its own validated UID/callsign addresses. Sender membership and
+receiver account, identity and group state are rechecked. Unknown,
+ambiguous, anonymous, wildcard and directed-to-other identities are
+rejected. The contact list is bounded and returns only eligible device
+UIDs and callsigns; it does not assert online presence. Send endpoints
+require explicit IN memberships, validate text, resolve direct recipients
+server-side and share a bounded process-local two-second attempt limiter.
+The limiter is not distributed or persisted. Queue admission is not
+delivery. No GPS disclosure is required. No independent chat store.
+
+The existing chat panel now supports both message classes. The recipient
+must be explicitly selected; contact refresh cannot silently select the
+group after a direct recipient disappears. The panel distinguishes group
+and direct reception and clears stale selections on revocation. Native
+wire-shape variants and real authorization boundaries require lab tests.
+Browser chat remains disabled by default. The location-free upstream
+GeoChat point-reference problem, historical replay, routing/revocation
+races, native receipt and real service capacity remain unresolved. Do
+not expose unfiltered stored messages or fabricate a participant point.
+The browser live transcript is bounded and ephemeral, not a durable
+history or delivery guarantee.
+
+The #255 YAML line-length failure was corrected without changing the
+Debian digest, alternate registry, install command or verification gate.
+The latest comprehensive CI and physical interoperability tests remain
+pending. Source regression cases include direct addressing by UID and
+callsign, negative recipients, wildcard/anonymous rejection, and the
+shared rate limiter. No new runtime services or dependencies.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |

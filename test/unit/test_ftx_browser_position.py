@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -117,3 +118,140 @@ def test_group_chat_message_escapes_text_and_uses_fixed_room() -> None:
     assert "a &lt; b &amp; c" in event
     assert 'lat="0" lon="0"' in event
     assert "<dest" not in event
+
+
+def test_group_keys_exclude_implicit_and_wildcard_groups() -> None:
+    names = ["Response", "Response", "Medical.East", "", "__ANON__", "any.*", "#"]
+    assert position.group_keys(names) == {"Response.OUT", "Medical.East.OUT"}
+
+
+def _broadcast() -> str:
+    return position.group_chat_xml(
+        "synthetic-sender",
+        "synthetic-label",
+        "a < b & c",
+        datetime(2026, 1, 1, tzinfo=UTC),
+    )
+
+
+def _envelope(cot: str, sender: str = "synthetic-sender") -> bytes:
+    return json.dumps({"uid": sender, "cot": cot}).encode()
+
+
+def test_receive_projects_only_plain_broadcast_message() -> None:
+    cot = _broadcast()
+    result = position.received_group_message(_envelope(cot))
+    assert result is not None
+    assert result["id"].startswith("GeoChat.synthetic-sender.")
+    assert result["sender_uid"] == "synthetic-sender"
+    assert result["text"] == "a < b & c"
+    assert set(result) == {"id", "sender_uid", "text"}
+
+
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ('type="b-t-f"', 'type="a-f-G"'),
+        ('id="All Chat Rooms"', 'id="private-room"'),
+        ('uid1="All Chat Rooms"', 'uid1="other-participant"'),
+        ('uid0="synthetic-sender"', 'uid0="other-participant"'),
+        ('to="All Chat Rooms"', 'to="other-participant"'),
+        ("</detail>", '<dest uid="other-participant"/></detail>'),
+        ("</detail>", '<dest xmlns="urn:example" uid="other"/></detail>'),
+        ("a &lt; b &amp; c", ""),
+        ("a &lt; b &amp; c", "<nested>private</nested>"),
+    ],
+)
+def test_receive_rejects_nonbroadcast_content(before: str, after: str) -> None:
+    cot = _broadcast()
+    assert before in cot
+    changed = _envelope(cot.replace(before, after))
+    assert position.received_group_message(changed) is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b"null",
+        b'{"uid":"sender","cot":null}',
+        b'{"uid":"sender","cot":"<event"}',
+        b'{"uid":"sender","cot":"<!DOCTYPE event><event/>"}',
+        b"x" * 32769,
+    ],
+)
+def test_receive_rejects_malformed_envelopes(body: bytes) -> None:
+    assert position.received_group_message(body) is None
+
+
+def test_receive_rejects_sender_mismatch() -> None:
+    assert position.received_group_message(_envelope(_broadcast(), "other")) is None
+
+
+def test_direct_chat_codec_has_one_recipient_and_no_broadcast() -> None:
+    recipient = ("target-uid", "Target")
+    cot = position.group_chat_xml(
+        "synthetic-sender",
+        "Sender",
+        "a < b & c",
+        datetime(2026, 1, 1, tzinfo=UTC),
+        recipient,
+    )
+    assert '<dest uid="target-uid"' in cot
+    assert position.received_group_message(_envelope(cot)) is None
+    result = position.received_group_message(_envelope(cot), recipient)
+    assert result is not None
+    assert result["text"] == "a < b & c"
+    other = ("other-uid", "Other")
+    assert position.received_group_message(_envelope(cot), other) is None
+    callsign_cot = cot.replace('dest uid="target-uid"', 'dest callsign="Target"')
+    assert position.received_group_message(_envelope(callsign_cot), recipient)
+    double = cot.replace("</detail>", '<dest uid="other"/></detail>')
+    assert position.received_group_message(_envelope(double), recipient) is None
+    mission = cot.replace('dest uid="target-uid"', 'dest mission="secret"')
+    assert position.received_group_message(_envelope(mission), recipient) is None
+    broadcast = _broadcast()
+    assert position.received_group_message(_envelope(broadcast), recipient) is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"recipient_uid": "", "text": "test"},
+        {"recipient_uid": "*", "text": "test"},
+        {"recipient_uid": "#", "text": "test"},
+        {"recipient_uid": "All Chat Rooms", "text": "test"},
+        {"recipient_uid": "__ANON__", "text": "test"},
+        {"recipient_uid": "x" * 129, "text": "test"},
+        {"recipient_uid": "test", "text": "test", "sender": "forged"},
+    ],
+)
+def test_direct_payload_rejects_ambiguous_recipient(payload: object) -> None:
+    with pytest.raises(ValueError):
+        position.chat_recipient(payload)
+
+
+def test_direct_payload_accepts_only_uid_and_text() -> None:
+    assert position.chat_recipient({"recipient_uid": "target", "text": " hi "}) == (
+        "target",
+        "hi",
+    )
+
+
+def test_send_rate_limit_shared_between_messages() -> None:
+    attempts: dict[int, float] = {}
+    assert position.allow_chat_send(attempts, 1, 0)
+    assert not position.allow_chat_send(attempts, 1, 1)
+    assert position.allow_chat_send(attempts, 2, 1)
+    assert position.allow_chat_send(attempts, 1, 2)
+    assert attempts == {1: 2, 2: 1}
+    assert position.allow_chat_send(attempts, 3, 4)
+    assert attempts == {3: 4}
+
+
+def test_send_rate_limit_is_bounded() -> None:
+    attempts = dict.fromkeys(range(position.CHAT_RATE_CAPACITY), 0.0)
+    assert not position.allow_chat_send(attempts, 2000, 1)
+    assert position.allow_chat_send(attempts, 2000, 2)
+    assert attempts == {2000: 2}

@@ -492,8 +492,11 @@ requests external basemaps. For Epic 3.2,
 stage the local-map UI artifact on **both** nodes before the exercise,
 using the procedure below. Until the artifact is built, staged and tested,
 use the upstream map only in an isolated laboratory.
-The browser offers experimental single-fix check-in and group message
-submission, disabled by default. The initial participant-layout slice
+The browser offers experimental single-fix check-in and unified live
+GeoChat, disabled by default. Chat requires enabled native IN and OUT
+memberships. Connect live chat and refresh contacts; choose group or a
+specific eligible device before sending. Messages missed while disconnected
+are not replayed. The initial participant-layout slice
 adds a portal link to `/map?participant=1` after login; the standard
 OTS map remains accessible. Select Fullscreen in the participant view
 to request complete browser screen fill where supported; select Exit

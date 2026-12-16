@@ -64,7 +64,7 @@ test("experimental group chat submits text only and does not claim receipt", () 
   const result = patchMap(source);
   assert.match(result, /<BrowserGroupChat \/>/);
   assert.match(result, /\/api\/ftx\/browser\/group-chat/);
-  assert.match(result, /Send only; use native client to receive/);
+  assert.match(result, /Sending requires an enabled native send group/);
   assert.match(result, /Accepted; delivery not confirmed/);
   assert.match(result, /new TextEncoder\(\).encode\(text\).length > 255/);
 });
@@ -98,4 +98,23 @@ test("participant kiosk uses explicit document fullscreen with graceful fallback
   assert.match(result, /Browser fullscreen unavailable/);
   assert.match(result, /!participantMode\(\) && <FullscreenControl \/>/);
   assert.match(result, /aria-pressed/);
+});
+
+
+test("unified chat uses native group and direct endpoints with explicit recipient", () => {
+  const result = patchMap(source);
+  assert.match(result, /\/api\/ftx\/browser\/chat\/connect/);
+  assert.match(result, /\/api\/ftx\/browser\/chat\/contacts/);
+  assert.match(result, /\/api\/ftx\/browser\/direct-chat/);
+  assert.match(result, /recipient_uid: uid/);
+  assert.match(result, /Choose a recipient before sending/);
+  assert.match(result, /recipient.value = '__choose__'/);
+  assert.match(result, /new EventSource\('\/api\/ftx\/browser\/group-chat\/stream'\)/);
+  assert.match(result, /source.addEventListener\('revoked'/);
+  assert.match(result, /list.childElementCount > 64/);
+  assert.match(result, /row.textContent = \(item.kind/);
+  assert.match(result, /seen.has\(item.id\)/);
+  assert.match(result, /Missed messages are not replayed/);
+  assert.match(result, /signal.addEventListener\('abort'/);
+  assert.match(result, /toolPanel\('Chat \(lab\)', 'chat'\)/);
 });
