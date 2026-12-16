@@ -120,3 +120,84 @@ def test_each_tree_gets_its_own_pytest_temporary_directory(
     assert basetemps[0] != basetemps[1]
     assert not basetemps[0].is_relative_to(first)
     assert not basetemps[1].is_relative_to(second)
+
+
+def test_listed_test_files_cover_everything_pytest_collects(tool: ModuleType) -> None:
+    """Listing files explicitly drops nothing a bare `pytest` would run."""
+    collected = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--collect-only",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    files = {
+        Path(line.split("::", 1)[0])
+        for line in collected.stdout.splitlines()
+        if "::" in line
+    }
+    assert files
+    assert files <= set(tool.test_files(REPO_ROOT))
+
+
+def _tree(tmp_path: Path) -> Path:
+    root = tmp_path / "tree"
+    (root / "pkg").mkdir(parents=True)
+    (root / "pkg" / "thing.py").write_text("VALUE = 1\n")
+    (root / "test" / "unit").mkdir(parents=True)
+    (root / "test" / "twin").mkdir(parents=True)
+    (root / "pyproject.toml").write_text(
+        "[tool.pytest.ini_options]\n"
+        'testpaths = ["test/unit", "test/twin"]\n'
+        'python_files = ["test_*.py"]\n'
+    )
+    (root / "test" / "unit" / "test_a.py").write_text("def test_a(): pass\n")
+    (root / "test" / "unit" / "test_b.py").write_text("from pkg.thing import VALUE\n")
+    (root / "test" / "twin" / "helper.py").write_text("from pkg import thing\n")
+    (root / "test" / "twin" / "test_c.py").write_text("from helper import x\n")
+    return root
+
+
+def test_tests_that_name_the_mutated_file_run_first(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    root = _tree(tmp_path)
+    (mutation,) = [
+        tool.Mutation(
+            id="M1", path=Path("pkg/thing.py"), find="1", replace="2", describe=""
+        )
+    ]
+    order = tool.ordered_tests(root, mutation)
+    assert sorted(order) == sorted(str(p) for p in tool.test_files(root))
+    assert len(order) == len(set(order))
+    # Direct reference, then one helper hop, ahead of the unrelated file.
+    assert order.index("test/unit/test_a.py") > order.index("test/unit/test_b.py")
+    assert order.index("test/unit/test_a.py") > order.index("test/twin/test_c.py")
+
+
+def test_each_mutation_run_lists_every_test_file(
+    tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _tree(tmp_path)
+    seen: list[list[str]] = []
+
+    def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess:
+        seen.append(args)
+        return subprocess.CompletedProcess(args, 1)
+
+    monkeypatch.setattr(tool.subprocess, "run", fake_run)
+    mutation = tool.Mutation(
+        id="M1", path=Path("pkg/thing.py"), find="1", replace="2", describe=""
+    )
+    assert tool.apply_and_test(mutation, root) == "killed"
+    listed = [a for a in seen[0] if a.endswith(".py")]
+    assert sorted(listed) == sorted(str(p) for p in tool.test_files(root))
+    assert (root / "pkg" / "thing.py").read_text() == "VALUE = 1\n"
