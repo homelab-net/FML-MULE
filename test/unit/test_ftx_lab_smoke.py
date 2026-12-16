@@ -107,3 +107,24 @@ def test_chat_matching_uses_identity_and_retains_duplicates() -> None:
     assert smoke.matching_chat(events, "second") == [events[1]]
     assert smoke.matching_chat(events, "first") == [events[0], events[2]]
     assert smoke.matching_chat(events, "missing") == []
+
+
+def test_enroll_clients_records_all_attempts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    api = MagicMock()
+    api.post.side_effect = [(200, {}), (409, {}), (200, {})]
+    cert, key = tmp_path / "client.pem", tmp_path / "client.key"
+    enroll = MagicMock(side_effect=[(cert, key, 200), (Path(), Path(), 401)])
+    monkeypatch.setattr(smoke, "enroll", enroll)
+    results = smoke.Results()
+    creds = smoke.enroll_clients(
+        api, "example.invalid", ("one", "two", "three"), "run", tmp_path, results
+    )
+    assert creds == {"one": (cert, key)}
+    assert [row["ok"] for row in results.rows] == [True, True, False, True, False]
+    assert not results.ok
+    assert [call.args[1] for call in enroll.call_args_list] == ["onerun", "threerun"]
+    assert all(
+        call.args[1]["roles"] == ["user"] for call in api.post.call_args_list
+    )
