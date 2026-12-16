@@ -185,6 +185,23 @@ Exercise the shared process-local limiter and ensure rejection is not
 reported as delivery. Check actual native receipt and persistence
 separately from broker acceptance; no historical replay is implemented.
 
+### Browser recovery (Epic 3.7)
+
+On a disposable WAN-denied lab with synthetic participants, open the
+participant map and opt in to live chat. Interrupt the local network,
+then restore it. Verify socket and snapshot indicators independently,
+refresh of the latest participant positions, stale/unknown labels,
+and no automatic message or location retransmission. Exercise delayed
+and out-of-order points, undated and future timestamps, and removal
+of a participant from the snapshot. Confirm the map never invents a fix.
+
+Test heartbeat silence, normal subscription renewal, broker failure,
+exhausted retries, manual disconnect, tab suspension and resume.
+Deactivate the account or remove group membership during recovery and
+verify reception stops; test explicit HTTP map denial and cleanup.
+Measure message gaps, resource use and restoration time with native
+and browser clients. These are test cases, not demonstrated results.
+
 ## Native client workload (Epic 1.4)
 
 After the functional smoke scenario passes on a disposable, provisioned lab

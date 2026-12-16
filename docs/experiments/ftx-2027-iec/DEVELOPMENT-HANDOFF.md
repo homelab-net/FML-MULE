@@ -416,6 +416,38 @@ pending. Source regression cases include direct addressing by UID and
 callsign, negative recipients, wildcard/anonymous rejection, and the
 shared rate limiter. No new runtime services or dependencies.
 
+## Epic 3.7 participant recovery and stale-state handling
+
+Stacked on PR #256 to preserve its verification. The pinned map overlay
+now refreshes the participant snapshot on socket connection, visible-tab
+resume and a bounded 30-second interval. Requests have a ten-second
+timeout; disconnect and unmount abort them. Concurrent live participant
+updates take precedence over an in-flight snapshot. Participant markers
+use the native point device UID and the source point timestamp, not
+the arrival or fetch time. No fake coordinates for identities without
+a fix. Last-known, stale and unknown-age positions are visibly distinct.
+The initial lab age heuristic is 120 seconds with 30 seconds of tolerated
+future skew. It is not a native CoT stale-time or clock-policy decision.
+
+The map reports socket connectivity separately from snapshot state.
+Explicit HTTP 401/403 clears rendered map data and stops live handlers.
+Nonparticipant overlays retain their existing live behavior; their
+complete reconciliation on reconnect is not part of this increment.
+
+The existing opt-in chat session receives authenticated heartbeat and
+renewal events. Failed receive connections use five bounded backoff
+attempts (1, 2, 4, 8, 16 seconds); a 15-second silence watchdog detects
+stalled streams. Revocation or authorization denial stops recovery and
+clears the chat/contact display. Recovery never resends messages or
+publishes location. The normal 25-second subscription renewal still has
+a possible delivery gap; no history or replay is introduced.
+
+Regression tests cover source timestamp age/order, retry limits, source
+overlay anchors, and listener cleanup. Live network interruption, clock
+skew, tab suspension, authority change, authorization races, resource
+use and native-client interoperability remain unverified. Browser
+messaging remains disabled by default. No new runtime service or protocol.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
