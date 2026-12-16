@@ -2243,8 +2243,9 @@ class Wizard:
             guidance = (
                 '<p><a href="/browser-check.html">Run the browser compatibility '
                 'check</a>. <a href="/login">Sign in to OpenTAKServer</a> '
-                "with your new account, then select Map. Offline browser "
-                "basemaps, chat and position sharing are not yet ready.</p>"
+                "with your new account, then select Map. Confirm the local-map "
+                "build is staged. Browser chat and position sharing are not "
+                "yet ready.</p>"
                 if client == "browser"
                 else '<p><a href="/join/portal">Return to the local portal</a> for '
                 "the selected TAK app's server settings and map files. Use "
