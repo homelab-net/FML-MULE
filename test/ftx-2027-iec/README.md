@@ -66,6 +66,22 @@ This demonstrates the single-node lab's WAN independence when executed.
 It does not qualify physical Wi-Fi, a second node, browser assets, handset
 GPS, real radios or physical reboot. Those remain separate scenarios.
 
+## Bootstrap and account revocation (Epic 2.5)
+
+The authority's nginx unit depends on the existing administrator bootstrap.
+The lab startup script runs bootstrap before starting nginx. Bootstrap
+rejects the upstream default password as a configured password and confirms
+it no longer works. Test failed bootstrap on a disposable fresh system;
+verify that its participant-facing HTTPS listener does not start. The
+systemd dependency also delays the authority's map portal on failure.
+The startup dependency does not independently qualify live reconfiguration.
+
+The native smoke scenario checks fresh login and an existing HTTP session
+against deactivation of its own synthetic account, then reactivates it.
+The existing session test fails if access persists. No real accounts are
+modified. This is not a WebSocket, native stream or distributed revocation
+test. Restore the lab snapshot after running.
+
 ## Native client workload (Epic 1.4)
 
 After the functional smoke scenario passes on a disposable, provisioned lab
