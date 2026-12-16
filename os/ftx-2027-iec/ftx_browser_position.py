@@ -8,13 +8,14 @@ import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 from uuid import uuid4
-from xml.etree.ElementTree import Element, SubElement, tostring
+from xml.etree.ElementTree import Element, SubElement, tostring  # noqa: S405 (write only)
 
 PLATFORM = "FML Browser"
 MIN_INTERVAL = 30
 
 
 def position_values(payload: object) -> tuple[float, float, float]:
+    """Validate a position fix without accepting identity or routing fields."""
     if not isinstance(payload, dict) or set(payload) != {
         "latitude",
         "longitude",
@@ -24,7 +25,9 @@ def position_values(payload: object) -> tuple[float, float, float]:
     values = []
     for name in ("latitude", "longitude", "accuracy"):
         value = payload[name]
-        if type(value) not in (float, int) or not math.isfinite(value):
+        if isinstance(value, bool) or not isinstance(value, (float, int)):
+            raise ValueError("invalid position value")
+        if not math.isfinite(value):
             raise ValueError("invalid position value")
         values.append(float(value))
     lat, lon, accuracy = values
@@ -36,6 +39,7 @@ def position_values(payload: object) -> tuple[float, float, float]:
 
 
 def same_https_origin(origin: str, host: str) -> bool:
+    """Match the HTTPS origin forwarded by the existing nginx listener."""
     try:
         actual = urlsplit(origin)
         expected = urlsplit("https://" + host)
@@ -57,6 +61,7 @@ def same_https_origin(origin: str, host: str) -> bool:
 def event_xml(
     uid: str, callsign: str, fix: tuple[float, float, float], now: datetime
 ) -> str:
+    """Construct an event from server-controlled identity and time."""
     lat, lon, accuracy = fix
     start = now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
     stale = (
@@ -94,7 +99,7 @@ def event_xml(
 def register_position_route(blueprint: object) -> None:
     """Register before upstream registers its API blueprint."""
     import pika
-    from flask import current_app, jsonify, request
+    from flask import Response, current_app, jsonify, request
     from flask_security import auth_required, current_user
     from sqlalchemy import select
     from sqlalchemy.exc import IntegrityError
@@ -106,7 +111,8 @@ def register_position_route(blueprint: object) -> None:
 
     @blueprint.route("/api/ftx/browser/position", methods=["POST"])
     @auth_required()
-    def browser_position():
+    def browser_position() -> tuple[Response, int]:
+        """Accept one authorized location check-in when enabled for lab use."""
         if current_app.config.get("FTX_BROWSER_POSITION_ENABLED") is not True:
             return jsonify({"success": False, "error": "Not enabled"}), 503
         if not same_https_origin(request.headers.get("Origin", ""), request.host):
