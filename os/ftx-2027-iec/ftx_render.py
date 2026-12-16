@@ -465,6 +465,9 @@ def plan(
     if n.role == "authority":
         files |= {
             "etc/nginx/sites-available/ftx-ots": "nginx-ots.conf",
+            "etc/systemd/system/nginx.service.d/ftx-bootstrap.conf": (
+                "units/nginx-bootstrap.conf"
+            ),
             "etc/nginx/snippets/ftx-browser-tls.conf": "nginx-browser-tls.conf",
             "etc/systemd/system/opentakserver.service": "units/opentakserver.service",
             "etc/systemd/system/cot_parser.service": "units/cot_parser.service",
