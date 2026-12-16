@@ -193,6 +193,30 @@ decision. Initial Epic 2 implementation is delivered; integration and
 handset verification are open. Proceed to Epic 3 only with these limits
 visible and preserve the upstream OTS service boundary.
 
+## Epic 3.1 continuation
+
+PR #253 was owner-merged at `c82fb79`. Its final Topology checks passed;
+Lint was pending at inspection. No full green baseline is asserted.
+
+Pinned OpenTAKServer-UI v1.8.2 source: src/routes.tsx defines /map;
+src/DefaultLayout.tsx redirects unauthenticated UI navigation to /login;
+src/pages/Login/Login.tsx redirects successful login to /dashboard;
+src/pages/Map/Map.tsx loads map state and subscribes to the existing socket
+events. The pinned backend map endpoint is authenticated and returns euds,
+markers, rb_lines and casevacs; its query is not a per-user visibility filter.
+The frontend login flag is not server authorization.
+
+The participant portal and browser join completion now link the upstream
+login and map, without a second UI, role, account store or data API. The
+existing lab smoke checks that an ordinary participant receives the four
+map collections and retains the anonymous and administrator denial checks.
+New tests are written, not executed locally. The map still uses external
+basemaps and overlays; do not enable field use yet. Live browser login,
+HTTPS ingress, socket access/revocation, map rendering and visibility
+policy remain unverified. Epic 3.2 replaces external map sources with
+local imagery through existing ingress and Martin. No new production
+identity decision or trade closure.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
