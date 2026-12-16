@@ -129,6 +129,9 @@ jobs:
       - name: Lint Markdown
         run: markdownlint-cli2 "**/*.md"
 
+      - name: Browser diagnostic tests (Node 22)
+        run: node --test test/ftx-2027-iec/browser-check.test.mjs
+
   shell:
     name: Shell
     # GitHub's required-check guidance: "Use `always()` with `needs` for
