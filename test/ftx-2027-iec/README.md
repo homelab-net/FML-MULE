@@ -135,24 +135,40 @@ after it ages; the stale display policy is still outstanding. Inspect
 the existing map and event subscription visibility and revocation
 boundaries before allowing real participant data. Test with WAN denied.
 
-## Experimental browser group message (Epic 3.4 initial slice)
+## Experimental browser group chat (Epic 3.4)
 
-Native TAK is the primary operational interface. The browser send control
-is fallback-only and does not yet receive chat. On a disposable isolated
-lab only, the administrator may enable `FTX_BROWSER_GROUP_CHAT_ENABLED`
-in the existing OTS config after reviewing the route. Reset the flag
-and restore the lab after testing. Do not enable field use.
+Native TAK is the primary operational interface. Browser chat is a live
+fallback only. On a disposable isolated lab only, the administrator may
+enable `FTX_BROWSER_GROUP_CHAT_ENABLED` in the existing OTS config after
+reviewing the routes. Reset the flag and restore the lab after testing.
+Do not enable field use.
 
-Test disabled, unauthenticated, blocked, wrong-origin and privileged
-account rejection; validate text bounds and rejection of identity or
-destination fields. Use synthetic accounts and messages. Check that a
-browser account can submit without sharing its location. Verify actual
-native receipt and parser persistence separately from broker acceptance.
-The pinned parser discards zero-coordinate points and the chat model
-requires a point reference; characterize this without inventing a
-participant location. Verify OTS group boundaries, rate limits and
-revocation before any field activation. Authorized browser reception
-is still outstanding. No unfiltered message history should be exposed.
+Assign synthetic sender and receiver accounts explicit enabled native
+group IN and OUT memberships through OTS. Include a separate account
+with no matching OUT membership. Do not rely on anonymous groups.
+Connect the browser chat control before transmitting.
+
+- Confirm disabled, unauthenticated, blocked, cross-origin and privileged
+  accounts cannot open a stream or submit a message.
+- Send native broadcast chat and confirm the authorized browser receives
+  it, while the unrelated account does not. Reverse the direction and
+  verify receipt on a native client without requiring browser location.
+- Confirm direct, mission, non-chat and malformed events never appear.
+  Exercise sender mismatch and duplicate message IDs.
+- Remove the receiver's OUT membership and deactivate its account during
+  an active stream. Verify reception stops and the browser clears its list.
+  Exercise sender revocation, logout and changes during routing.
+- Exercise a second stream using the same account, disconnect and
+  reconnect, broker failure, and WAN denial. Record missed messages.
+  Verify temporary queues disappear and no unfiltered history is exposed.
+- Characterize concurrent connections and server resource use. The
+  experimental queue and stream bounds are not verified capacity limits.
+
+Verify actual native receipt and parser persistence separately from broker
+acceptance. The pinned parser discards zero-coordinate points and the
+chat model requires a point reference; characterize this without inventing
+a participant location. Live reception does not repair that persistence
+issue. Historical replay and server-side send throttling remain open.
 
 ## Native client workload (Epic 1.4)
 
