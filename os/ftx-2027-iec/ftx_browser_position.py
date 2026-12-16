@@ -7,6 +7,7 @@ import math
 import re
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -14,6 +15,8 @@ from xml.etree.ElementTree import Element, ParseError, SubElement, fromstring, t
 
 PLATFORM = "FML Browser"
 MIN_INTERVAL = 30
+CHAT_INTERVAL = 2
+CHAT_RATE_CAPACITY = 1024
 
 
 def position_values(payload: object) -> tuple[float, float, float]:
@@ -164,12 +167,23 @@ def group_chat_xml(
     return tostring(event, encoding="unicode")
 
 
+def allow_chat_send(attempts: dict[int, float], account: int, now: float) -> bool:
+    """Bound process-local send attempts; expire old entries before admission."""
+    for key in list(attempts):
+        if now - attempts[key] >= CHAT_INTERVAL:
+            del attempts[key]
+    if account in attempts or len(attempts) >= CHAT_RATE_CAPACITY:
+        return False
+    attempts[account] = now
+    return True
+
+
 def group_keys(names: list[str]) -> set[str]:
     """Use exact, explicit group names, never anonymous or wildcard bindings."""
     return {
         name + ".OUT"
         for name in names
-        if name and name != "__ANON__" and "*" not in name and "#" not in name
+        if valid_route_key(name) and len(name.encode("utf-8")) <= 251
     }
 
 
@@ -222,6 +236,14 @@ def received_group_message(
         remarks = event.find("./detail/remarks")
         if chat is None or group is None or remarks is None:
             return None
+        paths = (
+            "./detail",
+            "./detail/__chat",
+            "./detail/__chat/chatgrp",
+            "./detail/remarks",
+        )
+        if any(len(event.findall(path)) != 1 for path in paths):
+            return None
         if group.get("uid0") != sender or not sender or len(sender) > 255:
             return None
         destinations = event.findall(".//dest")
@@ -248,6 +270,7 @@ def received_group_message(
                     and dest.get("callsign") != recipient_label
                 )
                 or chat.get("id") not in {recipient_uid, recipient_label}
+                or chat.get("chatroom") not in {recipient_uid, recipient_label}
                 or group.get("uid1") not in {recipient_uid, recipient_label}
                 or remarks.get("to") not in (None, recipient_uid, recipient_label)
             ):
@@ -277,6 +300,9 @@ def register_position_route(blueprint: object) -> None:
     from opentakserver.models.user import User
     from sqlalchemy import select
     from sqlalchemy.exc import IntegrityError
+
+    attempts: dict[int, float] = {}
+    attempts_lock = Lock()
 
     def membership_names(user_id: int, direction: str) -> list[str]:
         query = (
@@ -316,6 +342,8 @@ def register_position_route(blueprint: object) -> None:
             return None
         if not valid_route_key(eud.uid) or not valid_route_key(eud.callsign):
             return None
+        if not unique_aliases(eud.uid, eud.callsign):
+            return None
         return eud.uid, eud.callsign
 
     def receive_state(user_id: int) -> tuple[set[str], tuple[str, str] | None]:
@@ -340,6 +368,17 @@ def register_position_route(blueprint: object) -> None:
             & group_keys(membership_names(recipient_id, Group.OUT))
         )
 
+    def unique_aliases(uid: str, callsign: str) -> bool:
+        collision = db.session.execute(
+            select(EUD.uid)
+            .where(
+                EUD.uid != uid,
+                (EUD.callsign == uid) | (EUD.uid == callsign),
+            )
+            .limit(1)
+        ).first()
+        return collision is None
+
     def resolve_contact(uid: str, sender_id: int) -> tuple[str, str] | None:
         target = db.session.execute(
             select(EUD).where(EUD.uid == uid)
@@ -355,13 +394,7 @@ def register_position_route(blueprint: object) -> None:
         ):
             return None
         # Native OTS binds both UID and callsign. Refuse ambiguous aliases.
-        collision = db.session.execute(
-            select(EUD.uid).where(
-                EUD.uid != target.uid,
-                (EUD.callsign == target.uid) | (EUD.uid == target.callsign),
-            ).limit(1)
-        ).first()
-        if collision:
+        if not unique_aliases(target.uid, target.callsign):
             return None
         return target.uid, target.callsign
 
@@ -417,9 +450,10 @@ def register_position_route(blueprint: object) -> None:
         if not active_participant(user_id):
             return jsonify({"success": False, "error": "Not permitted"}), 403
         candidates = db.session.execute(
-            select(EUD.uid).where(
-                EUD.user_id.is_not(None), EUD.user_id != user_id
-            ).order_by(EUD.callsign, EUD.uid).limit(256)
+            select(EUD.uid)
+            .where(EUD.user_id.is_not(None), EUD.user_id != user_id)
+            .order_by(EUD.callsign, EUD.uid)
+            .limit(256)
         ).scalars().all()
         contacts = []
         for uid in candidates:
@@ -487,7 +521,9 @@ def register_position_route(blueprint: object) -> None:
                             continue
                     elif method.exchange != "groups" or method.routing_key not in keys:
                         continue
-                    message = received_group_message(body, identity if direct else None)
+                    message = received_group_message(
+                        body, identity if direct else None
+                    )
                     if message is None:
                         continue
                     try:
@@ -499,10 +535,7 @@ def register_position_route(blueprint: object) -> None:
                             or sender.user_id is None
                             or not sender.user
                             or not sender.user.active
-                            or (
-                                direct
-                                and not direct_allowed(sender.user_id, user_id)
-                            )
+                            or (direct and not direct_allowed(sender.user_id, user_id))
                             or (
                                 not direct
                                 and method.routing_key
@@ -576,12 +609,17 @@ def register_position_route(blueprint: object) -> None:
         if not send_groups or len(group_keys(send_groups)) != len(set(send_groups)):
             db.session.rollback()
             return jsonify({"success": False, "error": "Send group required"}), 403
+        with attempts_lock:
+            allowed = allow_chat_send(attempts, user.id, monotonic())
+        if not allowed:
+            db.session.rollback()
+            return jsonify({"success": False, "error": "Try again later"}), 429
         recipient = None
         if recipient_uid is not None:
             recipient = resolve_contact(recipient_uid, user.id)
             if recipient is None:
                 db.session.rollback()
-                return jsonify({"success": False, "error": "Recipient unavailable"}), 403
+                return jsonify({"success": False, "error": "Recipient denied"}), 403
         matches = (
             db.session.execute(
                 select(EUD).where(EUD.user_id == user.id, EUD.platform == PLATFORM)
