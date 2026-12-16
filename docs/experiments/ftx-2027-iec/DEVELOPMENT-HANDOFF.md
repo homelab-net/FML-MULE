@@ -58,6 +58,38 @@ on the node. No real handset or certificate result is asserted. Proceed
 to Epic 2.2 using the observed trust results; do not make an untested
 certificate-warning bypass a supported GPS path.
 
+## Epic 2.2 continuation and CI correction
+
+PR #252's initial Rapid Python feedback, full Python, Markdown (including
+Node tests), and Topology passed. Shell failed only the two decision-index
+consistency tests (run 49874060226, job 153691922444). The new references in
+this handoff require the generated index to be refreshed. The fix updates
+its affected entries using the generator's citation inclusion and sort
+rules; confirm with the complete generator and CI. No validator weakened.
+
+Upstream OTS 1.8.4 issues the default leaf for opentakserver, not the
+deployment service name. Epic 2.2 adds an optional web leaf with a DNS
+SAN signed by the existing OTS CA. It uses the existing OpenSSL runtime.
+The helper was exercised locally against disposable synthetic CA
+material; its Git blob matches the tested source. Issuance, selection,
+root-only export, permissions, wrong host, wrong key, unsafe name and
+refusal to overwrite were exercised. The renderer and Bats regression
+cases are pending the new CI run.
+
+The administrator prepares the leaf before selecting it via the existing
+offline configure flow. Only port 443 selects the optional leaf; native
+certificates remain unchanged. Its private material is inside the
+existing CA replication boundary; promotion should select the restored
+pair without new issuance, but this is an unverified integration claim.
+The 90-day leaf duration is a prototype implementation choice, not a
+production trade disposition. Root distribution is a verified local
+administrator transfer, not blind trust from an HTTP download.
+
+Next: run the actual OTS CA/ingress procedure, test failure and restored
+pair selection, exercise Android and iOS trust installation/removal and
+GPS with WAN disabled. Record outcomes, not certificates or positions.
+Keep the remaining identity and enrollment work in Epic 2.3–2.6.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
