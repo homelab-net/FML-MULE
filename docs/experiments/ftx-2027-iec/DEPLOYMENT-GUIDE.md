@@ -495,10 +495,63 @@ openssl verify -CAfile /var/lib/ots/ca/ca.pem \
 
 Replace the example service name with the configured domain. Record only
 the verification verdict, name match, validity and browser/device
-versions in evidence; never commit the actual certificate. If the
-warning-bypass path is not sufficient, Epic 2.2 evaluates the offline
-local-CA trust fallback, including service-name and clock validity. No
-public CA, additional credential or WAN dependency is introduced here.
+versions in evidence; never commit the actual certificate. The native OTS
+server certificate is issued for `opentakserver`, not `ots.<domain>`
+(OTS 1.8.4, blueprints/cli.py, issue_server_certificate). Installing the
+root alone therefore does not resolve the browser hostname mismatch.
+
+**Optional local CA trust (Epic 2.2; administrator preparation).** If
+warning bypass does not provide a usable secure context, prepare a
+separate web-server leaf under the existing exercise CA. Do this locally
+on the authority, with the correct date/time and existing OTS CA intact.
+Use the deployment's actual service name, not the example below.
+
+```sh
+cd /opt/fml-ftx/repo/os/ftx-2027-iec
+sudo sh ftx-browser-tls.sh issue /var/lib/ots/ca ots.ftx.lan
+sudo sh install.sh --configure
+sudo nginx -t
+sudo sh ftx-browser-tls.sh export-root /var/lib/ots/ca ots.ftx.lan > exercise-root.cer
+openssl x509 -inform DER -in exercise-root.cer -noout -fingerprint -sha256
+```
+
+OpenSSL prompts locally for the existing CA key passphrase if required.
+The leaf has the exact service DNS SAN and serverAuth usage, a separate
+private key and a locally renewable 90-day prototype validity. Only 443
+selects it; the native 8089, 8443 and 8446 certificates and OTS JWT key
+are unchanged. Configure selects a valid existing pair or retains the
+legacy certificate with a warning; an invalid pair is not treated as
+trusted. Recheck the actual served certificate after configure. The pair
+is inside the existing replicated CA directory, so restored authority
+state can reuse it without issuance. This recovery path remains untested.
+
+Distribute only the public DER root file using a trusted in-person
+transfer. Confirm its fingerprint independently with the administrator
+before installation. Never trust a root solely because an unverified
+webpage supplies it, and never export the CA private key.
+
+- Android: Settings > Security & privacy > More security settings >
+  Encryption & credentials > Install a certificate > CA certificate.
+  Menu wording varies; see [Pixel certificate guidance][android-ca].
+- iOS: open the verified certificate file, install the downloaded
+  profile in Settings, then Settings > General > About > Certificate
+  Trust Settings, and enable full trust for the exercise root. See
+  [Apple certificate trust guidance][ios-ca].
+
+[android-ca]: https://support.google.com/pixelphone/answer/2844832
+[ios-ca]: https://support.apple.com/en-us/102390
+
+Device-wide root trust has consequences beyond MULE. Obtain participant
+consent, do not override managed-device policy, and remove the exercise
+root and any associated profile after the event. Reopen the HTTPS
+diagnostic without bypassing a warning and repeat the location test with
+WAN and cellular data disabled. If trust, name, time or GPS still fails,
+retain the existing native enrollment path; do not bypass verification.
+
+For an expired or intentionally replaced leaf, archive the existing
+`/var/lib/ots/ca/ftx-browser` directory securely before issuing another
+leaf, then reconfigure and verify. No internet issuance, renewal, public
+domain or new CA is required. Do not remove or replace the OTS CA itself.
 
 **The setup wizard (*lab-tested; in progress*).** `https://ots.<domain>/setup/`,
 signed in with the administrator's password, picks the area of operations (map
