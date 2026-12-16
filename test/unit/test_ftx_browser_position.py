@@ -121,9 +121,8 @@ def test_group_chat_message_escapes_text_and_uses_fixed_room() -> None:
 
 
 def test_group_keys_exclude_implicit_and_wildcard_groups() -> None:
-    assert position.group_keys(
-        ["Response", "Response", "Medical.East", "", "__ANON__", "any.*", "#"]
-    ) == {"Response.OUT", "Medical.East.OUT"}
+    names = ["Response", "Response", "Medical.East", "", "__ANON__", "any.*", "#"]
+    assert position.group_keys(names) == {"Response.OUT", "Medical.East.OUT"}
 
 
 def _broadcast() -> str:
@@ -163,7 +162,7 @@ def test_receive_projects_only_plain_broadcast_message() -> None:
         ("a &lt; b &amp; c", "<nested>private</nested>"),
     ],
 )
-def test_receive_rejects_nonbroadcast_or_invalid_content(before: str, after: str) -> None:
+def test_receive_rejects_nonbroadcast_content(before: str, after: str) -> None:
     cot = _broadcast()
     assert before in cot
     changed = _envelope(cot.replace(before, after))
