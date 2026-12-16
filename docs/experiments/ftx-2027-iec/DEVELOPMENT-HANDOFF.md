@@ -271,6 +271,41 @@ and three non-tile paths rejected. This is not a real Martin or TLS test.
 New renderer and overlay regression assertions are committed; revised
 build and complete CI remain pending.
 
+## Epic 3.3 continuation
+
+PR #251 finished with all twelve checks green. PR #254 head 5527f80
+passed rapid feedback, Markdown, the revised UI build and other completed
+static checks (nine green, four pending at inspection). The last two
+rapid failures on the preceding head were test assertions rejecting
+the valid nginx dollar signs. Corrected those assertions. Also removed
+a duplicated installer tail and restored the archive checksum guard;
+the corrected full installer still needs its comprehensive CI run.
+
+The initial browser check-in adapter registers a narrow endpoint in
+the pinned OTS 1.8.4 API module. The patched UI asks for explicit consent
+and one position fix; no background watch or automatic publishing.
+The endpoint is disabled unless the existing OTS config explicitly
+enables it. It requires native OTS authentication, an active ordinary
+account, same HTTPS origin and bounded numeric fields. The server owns
+the EUD UID and callsign; one browser identity per account is a
+prototype choice, not a production identity decision. The existing EUD
+table, parser and group routing are reused. The 30-second rate interval
+and 120-second event stale time are experimental defaults.
+A broker acknowledgement is not confirmation of downstream delivery.
+
+Nineteen pure unit tests passed locally; the adapter, patch utility and
+test module matched their committed Git blob hashes. These cases cover
+payload validation, origin checking, event construction and source
+registration idempotence, not actual Flask authentication or OTS routing.
+The UI overlay has additional source assertions; revised UI build and
+full CI are pending. The new endpoint remains disabled by default.
+Live auth, existing-session revocation, visibility policy, parser and
+broker delivery, native display, account collision and stale-map
+behavior remain open. Do not enable field publication on this evidence.
+The upstream map's broad visibility behavior is unchanged. Verify a
+disposable synthetic check-in end to end before proceeding beyond the
+lab. Continuous reporting and reconnect behavior remain unimplemented.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
