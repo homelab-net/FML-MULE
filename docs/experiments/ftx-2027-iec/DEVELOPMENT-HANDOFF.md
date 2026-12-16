@@ -217,6 +217,33 @@ policy remain unverified. Epic 3.2 replaces external map sources with
 local imagery through existing ingress and Martin. No new production
 identity decision or trade closure.
 
+## Epic 3.2 continuation
+
+The preceding PR #254 rapid job passed; comprehensive checks were still
+running at inspection. The pinned upstream UI commit is
+`e2a9976b0494acadc777a2f94923c84348ff48a1` (v1.8.2). The overlay replaces
+only the external basemap/overlay controls in Map.tsx, preserving native
+UI authentication, map-state and Socket.IO behavior. It uses the existing
+manifest and local raster tiles via the authority's HTTPS origin.
+The browser reads the authority's map store, not a nearby access node's
+store. Map manifest/tiles are already public locally. No new map daemon.
+
+Two Node 22 overlay tests passed locally; tested source and test files
+match their committed blob hashes. They verify source transformation and
+drift refusal, not the React runtime. The new CI job builds the pinned
+upstream UI with its immutable Yarn lock and packages a reviewed static
+artifact. The installer accepts the local archive and explicit SHA-256;
+stage both nodes before deployment. The original upstream UI remains
+the default when no artifact is staged, and is not field-ready for offline
+browser mapping. Offline configure cannot fetch a missing UI.
+
+The current full build, staged install, live nginx/Martin, browser
+rendering, network capture, and recovery tests are pending. Verify the
+actual patch build and test all other upstream browser routes for network
+dependencies; the overlay alone does not prove whole-application WAN
+independence. Do not advance a new runtime or close any trade based on
+this result. Next: authenticated consensual browser position reporting.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
