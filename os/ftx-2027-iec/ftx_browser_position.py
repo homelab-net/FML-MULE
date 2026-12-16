@@ -161,13 +161,12 @@ def register_position_route(blueprint: object) -> None:
     import pika
     from flask import Response, current_app, jsonify, request
     from flask_security import auth_required, current_user
-    from sqlalchemy import select
-    from sqlalchemy.exc import IntegrityError
-
     from opentakserver.blueprints.ots_api.api import get_blocking_rabbitmq_channel
     from opentakserver.extensions import db, socketio
     from opentakserver.models.EUD import EUD
     from opentakserver.models.user import User
+    from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
 
     @blueprint.route("/api/ftx/browser/group-chat", methods=["POST"])
     @auth_required()
