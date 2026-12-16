@@ -1521,6 +1521,9 @@ def join(
     names = parse_usernames(form.get("username", ""))
     if len(names) != 1:
         raise SetupError("type one user name")
+    # These names are already reserved by the existing service account convention.
+    if names[0].lower() == "administrator" or names[0].lower().startswith("gw_"):
+        raise SetupError("that user name is reserved; pick another")
     pw, again = form.get("password", ""), form.get("password2", "")
     if len(pw) < MIN_JOIN_PASSWORD or pw != again:
         raise SetupError(
@@ -2250,8 +2253,7 @@ class Wizard:
             return page(
                 "You have an account",
                 f"<p>User name <b>{html.escape(done)}</b>, with the password you "
-                "chose. Keep this account for your other devices.</p>"
-                + guidance,
+                "chose. Keep this account for your other devices.</p>" + guidance,
             )
         msg = f"<p class=bad>{html.escape(note)}</p>" if note else ""
         options = "".join(
