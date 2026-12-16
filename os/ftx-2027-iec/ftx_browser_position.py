@@ -8,7 +8,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 from uuid import uuid4
-from xml.etree.ElementTree import Element, SubElement, tostring  # noqa: S405
+from xml.etree.ElementTree import Element, SubElement, tostring
 
 PLATFORM = "FML Browser"
 MIN_INTERVAL = 30
