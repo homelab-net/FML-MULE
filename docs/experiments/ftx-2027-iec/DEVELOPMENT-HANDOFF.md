@@ -111,6 +111,33 @@ runs may be cancelled before their dependent jobs are registered; no gate
 has been removed.
 Next: exercise the actual flow and continue 2.4 authorization and identity.
 
+## Epic 2.4 continuation
+
+PR #252 was merged at `6d10d52`. Its final rapid job 153708132585
+failed only the formatter on the join-page string concatenation; the
+dependent Python and Shell jobs failed the prerequisite gate. Topology
+passed. The exact formatter correction is included in the follow-on.
+
+The participant join flow now rejects the existing administrator name
+and gateway prefix case-insensitively. It does not change the OTS role
+or the account database. The existing lab smoke test uses separate
+anonymous, participant and administrator API sessions to verify read
+access and the authenticated participant's ordinary role, using the
+pinned OTS `/api/me`, `/api/map_state` and `/api/users/all` routes.
+It records verdicts rather than response bodies or tokens. The reserved
+name tests and authorization-accounting tests are added; actual full
+CI and live OTS execution have not been observed yet.
+
+The account, certificate common name, device UID, callsign and radio ID
+remain separate concepts. No global identity protocol is introduced.
+The existing duplicate-callsign smoke characterization is retained.
+The web API checks are loopback-only lab checks, not browser ingress,
+live event-subscription authorization or full account-to-device
+binding verification. Those and simultaneous browser/native sessions
+remain open; do not enable browser write operations based on these
+checks alone. Next: verify current CI, exercise these checks in the
+provisioned lab, and address bootstrap and blocking in Epic 2.5.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
