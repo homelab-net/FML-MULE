@@ -57,6 +57,11 @@ removal of a standby-only leaf. Tests exercise the existing archive and
 certificate-selection paths with substituted SQL commands. The laboratory
 README records the outstanding live credential-continuity and stale
 snapshot cases. No new recovery architecture or qualification claim.
+Epic 3.1 exposes the upstream browser login and map entry through the
+participant portal and checks ordinary-user map-state response shape in
+lab smoke. External map sources remain until Epic 3.2; browser use is
+laboratory-only with WAN disconnected. Live login, map rendering and
+socket authorization remain unverified.
 
 | Test | Where | Result |
 | --- | --- | --- |
