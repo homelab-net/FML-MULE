@@ -1,12 +1,39 @@
 # FTX 2027 verification and backlog
 
-**Status at 2026-12-13:** the software is built, installs, and passes every
-check that one cloud machine can run. Everything is `SIMULATED` or
-source-confirmed. No Raspberry Pi, HaLow unit, radio or phone has run it yet.
+The winter exercise target is two Pi 4 nodes with three independent
+paths. Bench access is planned for January 7, 2027. The owner has
+reserved approval of reduced configurations and regional settings.
+The [acceptance procedure](BEARER-ACCEPTANCE.md) gives the test order.
 
 ## 1. Tests completed
 
 ### Current acceptance register
+
+These results are `SIMULATED` and belong to separate PR test runs.
+No combined software or physical acceptance follows from them.
+
+| PR | Observed result | Remaining evidence |
+| --- | --- | --- |
+| [#263][mesh-repair] | [48 checks](wan-49961795088.json) passed with synthetic links, including each administrative stop, removal, surviving path and forced return. | Timer, networkd and real radios. |
+| [#264][stream-check] | A live browser stream delivered its control message. Removing OUT membership and deactivating an account each produced revocation and closure. | Concurrent routing, existing native streams and handset behavior. |
+| [#265][workload-check] | [Smoke](offline-49961487315-ftx-smoke.json), [2](offline-49961487315-clients-2.json), [8](offline-49961487315-clients-8.json) and [16](offline-49961487315-clients-16.json) clients. All 894 expected messages and 894 peer positions observed, nine tile rounds passed. | CPU time and peak memory apply to the load generator only. |
+| [#266](https://github.com/homelab-net/FML-MULE/pull/266) | Separate synthetic driver candidates passed renderer checks with one or both paths permitted. | Profile approval, physical identification and join. |
+| [#267][standby-check] | A second OTS web API accepted the pre-export participant and certificate after source deactivation. | Shared lab database server. No native takeover proof. A stale snapshot can reintroduce revoked access. |
+| [#269][marti-check] | The 8443 roster denied the blocked certificate and accepted the unaffected control after nginx reload. | Existing sessions and phone reconnect after service restart. |
+| [#270][consent-check] | Chromium checked cancellation and simulated location denial before and after link recovery. | Handset consent, actual fixes and authorized publication remain open. |
+
+[mesh-repair]: https://github.com/homelab-net/FML-MULE/actions/runs/49961795088/job/154000583129
+[stream-check]: https://github.com/homelab-net/FML-MULE/actions/runs/49962070249/job/154002074113
+[workload-check]: https://github.com/homelab-net/FML-MULE/actions/runs/49961487315/job/153998061554
+[standby-check]: https://github.com/homelab-net/FML-MULE/actions/runs/49964425209/job/154007840500
+[marti-check]: https://github.com/homelab-net/FML-MULE/actions/runs/49965614564/job/154012103472
+[consent-check]: https://github.com/homelab-net/FML-MULE/actions/runs/49965051077/job/154009754178
+
+The four #265 summaries match checkout
+`cf48f1798d5190233d0df7d6bf290832ffaf4262`. Keep the 18 revision 4
+findings and V-01 through V-18 open until the original list is available.
+
+### Earlier baseline before the winter rehearsal changes
 
 [Run 49946840789, workload job][load-job] exercised a provisioned OTS lab
 inside a network namespace with synthetic clients. The checkout reported
@@ -224,15 +251,15 @@ tags.
 
 ### Open
 
-- Job 153940492980, simulated IP mesh: administrative shutdown of the
-  first member left Wi-Fi active but the authority reported the mesh
-  disabled. All 30 ping attempts failed. Reproduce device removal and
-  recovery separately from medium loss before accepting either as
-  automatic recovery. The three browser viewport checks also failed
-  at the participant map after successful login. Job 153953123621 passed
-  symmetric frame loss on each link, partition and native recovery,
-  but the browser socket returned HTTP 400 before and after recovery.
-  Verify the forwarded HTTPS origin with the compiled browser job.
+- The initial shutdown failure in job 153940492980 and the first
+  repair attempt in job 153995654611 preceded the passing simulated
+  [two-sided check][mesh-repair]. Confirm automatic repair on the bench.
+- The [compiled browser run][consent-check] supersedes the earlier
+  viewport and proxy errors for its tested configuration.
+- The [standby test][standby-check] intentionally used a copy taken
+  before revocation. Reconcile changed access before accepting takeover.
+- Job 154007840638 failed its initial ping before any fault. Record
+  the convergence result separately from the passing restore job.
 
 | Severity | Defect or limit | Effect | Next step |
 | --- | --- | --- | --- |
@@ -243,8 +270,8 @@ tags.
 | Medium | Automatic startup run under systemd only in an Ubuntu container (B-2, section 1) | Boot on a Pi, with hostapd and a radio, unproven | Owner test O-1 |
 | High | 2.7.26 role behaviour known only from the simulated daemon | If wrong, the radio settings in the guide are wrong | Owner test O-3 on one real radio |
 | Medium | OpenTAKServer drops a second device reusing a callsign, silently | That person never appears | Unique callsigns, enforced by procedure; consider an upstream report |
-| Medium | Default `administrator`/`password` is live for the seconds between first start and bootstrap | A person on the Wi-Fi at first boot could sign in | Do not join phones until bootstrap finishes (guide); B-6 makes 443 wait for it |
-| Low | Blocking a user stops their certificate on the CoT port (8089) only when the phone next connects, and the Marti API on 8443 was not tested with a blocked user | An open connection carries on until a reconnect or **Disconnect everyone now**; a blocked phone may still fetch from 8443 | Test 8443 with a blocked user (B-9); rotate the CA between exercises |
+| Medium | The authority proxy depends on bootstrap. Failed startup and live reconfiguration still need observation. | Participant access before initialization remains unqualified. | Keep participants off until verified, B-6. |
+| Medium | Established native streams can outlive an account block. Fresh 8443 requests were checked separately in the [Marti job][marti-check]. | A connected device may still receive traffic. | Verify established stream cutoff and reconnection of allowed participants before acceptance. |
 | Medium | Phones on a Wi-Fi with no internet may route names over cellular | `ots.<domain>` fails to resolve | Procedure (mobile data off); handset test O-7 |
 | Low | Martin's TileJSON advertises 127.0.0.1 | Only a client that reads TileJSON is affected; ATAK and iTAK use the z/x/y template | Set Martin's public URL (B-8) |
 | Low | `/oauth/token` on 8446 returns 500 | Cosmetic; enrollment uses `/Marti/api/tls` | None |
@@ -442,29 +469,11 @@ orientation and power where the test asks for them, which no log holds.
 | B-29 | Release tag (Program Owner, 2026-12-15: "Tag after Pi tests"): once owner tests O-1, O-15 and O-3 to O-5 pass, tag the commit they ran on and point `bootstrap.sh`'s default at that tag, so the one-line install fetches the tested code and not the moving branch. Nothing is tagged before then | P1, after B-1 | Small |
 | B-21 | Not needed: it was the host's HaLowLink 2 out of router mode, and no HaLowLink 2 is used (Program Owner, 2026-12-14) | Closed | |
 
-Estimated remaining engineering effort before the exercise: about 6 to 9
-working sessions, plus about 1 for fixes from the LoRa fallback owner tests
-(B-14) and 2 to 3 for the rest of the setup wizard (B-16), most of it hardware
-testing and the fixes it produces. The exercise is about six weeks away. The
-Program Owner chose on 2026-12-15
-to clear the backlog items that need no hardware first, B-27, B-28 and B-24
-included, and then start the owner tests ("Backlog first"), knowing that O-15,
-the HaLow go or no-go targeted for about 2026-12-27, may slip past that date.
-O-15 stays first among the hardware tests when they start.
+## 8. Continuation
 
-## 8. Continuation prompt
-
-For the next session on this track:
-
-> Continue the FML-MULE January 2027 experimental capability on branch
-> `ftx-2027-iec` (never `main`). Read
-> `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md` first, then work
-> the backlog in order, starting with B-13 steps 3 to 5 (the HaLow HAT's mesh
-> at boot, its profile from the setup page and the join over it), simulated on
-> `mac80211_hwsim` until owner test O-15 has run. The Program Owner chose on
-> 2026-12-15 to clear every backlog item that needs no hardware, B-27, B-28 and
-> B-24 included, before the owner tests start. Keep every claim
-> `SIMULATED` unless an owner evidence note exists. Re-run
-> `test/ftx-2027-iec/lab_smoke.py` and the unit tests after each change, and
-> record results here. Keep real names, locations, callsigns and keys out of the
-> repository.
+Use `ftx-2027-iec`. Recheck the exact combined candidate in the
+WAN-denied lab. Retain the two-node recovery path as the exercise scope.
+General host ranking and additional nodes stay on the wider roadmap.
+Use O-1 and then O-15 to begin physical acceptance. Record all three
+paths independently before degradation. Rehearse seven days before
+the exercise. Epic 5 remains open through the demonstration.

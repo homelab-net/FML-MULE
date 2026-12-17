@@ -18,7 +18,7 @@ import tempfile
 import time
 import urllib.request
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -40,6 +40,36 @@ from offline_smoke import check_isolation
 HERE = Path(__file__).resolve().parent
 HOST = "ots.ftx.lan"
 NAMESPACES = ("ftxb", "ftxeuda", "ftxeudb")
+
+
+# Preserve the existing lab window. Job 154007840638 saw ping return
+# after three unreachable errors in two seconds, before the mesh converged.
+MESH_WINDOW_S = 30
+PING = ["/usr/bin/ping", "-c", "1", "-w", "1", "10.77.0.1"]
+
+
+def ping_once() -> bool:
+    """Retry only no-reply status. Propagate command errors immediately."""
+    result = subprocess.run(PING, check=False, stdout=subprocess.DEVNULL)  # noqa: S603
+    if result.returncode not in (0, 1):
+        result.check_returncode()
+    return result.returncode == 0
+
+
+def wait_for_mesh(
+    probe: Callable[[], bool] = ping_once,
+    clock: Callable[[], float] = time.monotonic,
+    pause: Callable[[float], None] = time.sleep,
+) -> None:
+    """Require an actual response within the original convergence window."""
+    deadline = clock() + MESH_WINDOW_S
+    while clock() < deadline:
+        if probe() and clock() <= deadline:
+            return
+        left = deadline - clock()
+        if left > 0:
+            pause(min(0.1, left))
+    raise subprocess.CalledProcessError(1, PING)
 
 
 def ip(*args: str) -> None:
@@ -336,10 +366,7 @@ def main() -> int:
     results.add("WAN absent before data flow", True)
     # Wait for the real mesh to learn both translation tables.
     with netns("ftxeudb"):
-        subprocess.run(
-            ["/usr/bin/ping", "-c", "1", "-w", "30", "10.77.0.1"],
-            check=True,
-        )
+        wait_for_mesh()
     api = ots_bootstrap.Api("http://127.0.0.1:8081")
     pw = ots_bootstrap.read_secret(
         Path("/etc/fml-ftx/ots-admin.env"), "OTS_ADMIN_PASSWORD"
@@ -416,10 +443,7 @@ def main() -> int:
                 print(f"Interrupting {absent}, expecting {surviving}", flush=True)
                 try:
                     with frame_loss(absent), netns("ftxeudb"):
-                        subprocess.run(
-                            ["/usr/bin/ping", "-c", "1", "-w", "30", "10.77.0.1"],
-                            check=True,
-                        )
+                        wait_for_mesh()
                         check_delivery(
                             alpha, rb, ua, ca, results, surviving + " surrogate alone"
                         )
@@ -442,20 +466,14 @@ def main() -> int:
                     phase = bearer + (" removed" if remove else " stopped")
                     print(phase, flush=True)
                     with radio_fault(bearer, remove), netns("ftxeudb"):
-                        subprocess.run(
-                            ["/usr/bin/ping", "-c", "1", "-w", "30", "10.77.0.1"],
-                            check=True,
-                        )
+                        wait_for_mesh()
                         check_delivery(alpha, rb, ua, ca, results, phase)
                         for path in required_maps(MAPS, results):
                             tile_check("maps.ftx.lan", path.stem, results)
                     # Prove the returned path serves traffic by itself.
                     other = "wifi" if bearer == "halow" else "halow"
                     with frame_loss(other), netns("ftxeudb"):
-                        subprocess.run(
-                            ["/usr/bin/ping", "-c", "1", "-w", "30", "10.77.0.1"],
-                            check=True,
-                        )
+                        wait_for_mesh()
                         check_delivery(
                             alpha, rb, ua, ca, results, phase + " then returned"
                         )
@@ -476,10 +494,7 @@ def main() -> int:
                 for interface in ("halow-a", "wifi-a"):
                     ip("link", "set", interface, "up")
             with netns("ftxeudb"):
-                subprocess.run(
-                    ["/usr/bin/ping", "-c", "1", "-w", "30", "10.77.0.1"],
-                    check=True,
-                )
+                wait_for_mesh()
             bravo.close()
             with netns("ftxeudb"):
                 bravo = cot_connect(HOST, *credentials[1])

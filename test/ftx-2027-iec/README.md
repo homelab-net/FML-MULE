@@ -361,7 +361,11 @@ Native sessions, handset behavior and startup races remain separate.
 
 Only on the disposable lab, enable FTX_BROWSER_HISTORY_ENABLED alongside
 the existing browser chat flag. Start with synthetic ordinary accounts
-and explicit groups. Verify messages sent while an authorized browser
+and explicit groups. The history response rechecks each contributing
+sender and the recipient
+after projecting the rows. A change observed at that check denies the
+whole read. This is not an atomic guarantee across network delivery.
+Verify messages sent while an authorized browser
 is disconnected appear after reconnect, with native group and direct
 messages tested separately. The direct recipient must be the enrolled
 browser identity. Confirm a newly added member cannot retrieve earlier

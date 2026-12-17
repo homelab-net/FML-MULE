@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "tier": "SIMULATED",
+  "source_commit": "cf48f1798d5190233d0df7d6bf290832ffaf4262",
+  "scenario": "native-workload",
+  "clients": 16,
+  "rounds": 3,
+  "window_seconds": 10.0,
+  "results": [
+    {
+      "expected": 240,
+      "delivered": 240,
+      "missing": 0,
+      "duplicates": 0,
+      "closed_streams": 0,
+      "elapsed_seconds": 10.31,
+      "positions": 240,
+      "maps_ok": true,
+      "client_cpu_seconds": 0.064388,
+      "client_peak_kib": 48064
+    },
+    {
+      "expected": 240,
+      "delivered": 240,
+      "missing": 0,
+      "duplicates": 0,
+      "closed_streams": 0,
+      "elapsed_seconds": 10.296,
+      "positions": 240,
+      "maps_ok": true,
+      "client_cpu_seconds": 0.039687,
+      "client_peak_kib": 48704
+    },
+    {
+      "expected": 240,
+      "delivered": 240,
+      "missing": 0,
+      "duplicates": 0,
+      "closed_streams": 0,
+      "elapsed_seconds": 10.277,
+      "positions": 240,
+      "maps_ok": true,
+      "client_cpu_seconds": 0.038091,
+      "client_peak_kib": 48704
+    }
+  ],
+  "ok": true
+}

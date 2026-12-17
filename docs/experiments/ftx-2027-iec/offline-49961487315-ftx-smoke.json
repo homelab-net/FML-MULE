@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "tier": "SIMULATED",
+  "source_commit": "cf48f1798d5190233d0df7d6bf290832ffaf4262",
+  "scenario": "smoke",
+  "checks": 38,
+  "passed": 38,
+  "failed": 0,
+  "ok": true,
+  "wan_denial_recorded": true
+}
