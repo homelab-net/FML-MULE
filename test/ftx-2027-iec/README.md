@@ -88,6 +88,15 @@ test. Restore the lab snapshot after running.
 
 ## Credential continuity after restore (Epic 2.6)
 
+CI adds `--check-replica` after the workload ladder. In the same
+disposable lab, `replica_smoke.py` exports the live OTS archive and
+redirects the restore to a fresh database and private file tree.
+It skips database deletion and ownership changes. The runner discards
+the database at teardown. The test compares synthetic account rows,
+administrator file, CA, browser pair and key permissions. It does not
+start a second authority or demonstrate client reconnection. The
+following owner procedure still applies.
+
 Use the existing B-26 standby laboratory on disposable nodes. Before taking
 the snapshot, prepare the optional browser TLS leaf, enroll synthetic native
 clients, create a synthetic browser account and deactivate a separate test

@@ -260,6 +260,31 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
         rp.host_context(conf)
 
 
+def test_disposable_restore_never_targets_the_authority(tmp_path: Path) -> None:
+    sys.path.insert(0, str(ROOT / "test/ftx-2027-iec"))
+    import replica_smoke as lab
+
+    replica, ots, conf, state = _standby(tmp_path)
+    target = "ftx_restore_synthetic"
+    commands = []
+
+    def redirect(cmd: list[str], check: bool) -> None:
+        if cmd[0] != "/usr/bin/chown":
+            mapped = lab.restore_command(cmd, target)
+            if mapped:
+                commands.append(mapped)
+                assert cmd != mapped
+
+    rp.restore(replica, ots, conf, state, run=redirect)
+    assert commands[0][-1] == target
+    assert all("dropdb" not in cmd for cmd in commands)
+    assert any("pg_restore" in cmd for cmd in commands)
+    for cmd in commands[1:]:
+        assert cmd[cmd.index("-d") + 1] == target
+    with pytest.raises(ValueError):
+        lab.restore_command(commands[0], "ots")
+
+
 def test_restore_preserves_browser_leaf_and_account_blocklist(tmp_path: Path) -> None:
     host_ots, host_conf, host_state = host_tree(tmp_path / "authority")
     ca = host_ots / "ca"

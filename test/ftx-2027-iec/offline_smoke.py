@@ -52,9 +52,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--workload-dir", type=Path, help="new directory for the FTX workload ladder"
     )
+    parser.add_argument("--check-replica", action="store_true")
     parser.add_argument("--address", default="10.77.0.1/16")
     parser.add_argument("--domain", default="ftx.lan")
     args = parser.parse_args(argv)
+    if args.check_replica and args.workload_dir is None:
+        parser.error("--check-replica requires --workload-dir")
     if os.getpid() != 1:
         raise RuntimeError("run inside the dedicated PID and network namespaces")
     if args.workload_dir is not None:
@@ -123,6 +126,11 @@ def main(argv: list[str]) -> int:
             return run.returncode
         if not output.is_file():
             raise RuntimeError("workload produced no result")
+    if args.check_replica:
+        from replica_smoke import check_restore
+
+        check_restore()
+        check_isolation({"lo", "br0"})
     return 0
 
 
