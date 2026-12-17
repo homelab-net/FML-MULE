@@ -41,7 +41,8 @@
     min-height: 0;
 }
 .ftx-participant-map .ftx-map-paper {
-    padding: 0;
+    /* Mantine Paper supplies inline padding through p="md". */
+    padding: 0 !important;
     border: 0;
     border-radius: 0;
     box-shadow: none;
@@ -63,7 +64,16 @@
     clear: none;
     margin: 4px;
 }
+.ftx-participant-map .leaflet-bottom.leaflet-left {
+    width: calc(100% - 36px);
+    box-sizing: border-box;
+}
+/* Keep both triggers in the final row below the open panel. */
+.ftx-participant-map .leaflet-bottom.leaflet-left .leaflet-control:not(.ftx-tool) {
+    flex-basis: 100%;
+}
 .ftx-participant-map .ftx-tool {
+    order: 1;
     position: relative;
     border-radius: 24px;
     background: #f8fafc;

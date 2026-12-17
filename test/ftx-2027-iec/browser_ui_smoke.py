@@ -127,6 +127,7 @@ def main() -> int:
                     stage = "map-size"
                     box = map_view.bounding_box()
                     assert box is not None
+                    assert abs(box["x"]) <= 1 and abs(box["y"]) <= 1
                     assert box["width"] >= width - 4
                     assert box["height"] >= height - 4
 
