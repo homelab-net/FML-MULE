@@ -97,7 +97,10 @@ test. Restore the lab snapshot after running.
 
 CI adds `--check-replica` after the workload ladder. In the same
 disposable lab, `replica_smoke.py` exports the live OTS archive and
-redirects the restore to a fresh database and private file tree.
+first presents it to a disposable state directory with a later takeover
+number. That attempt fails before any database command. The positive
+control restores into a fresh database and private file tree using a
+separate initial state directory.
 It skips database deletion and delays ownership changes until the account
 rows, administrator file, CA, browser pair and key permissions match.
 A second unprivileged OTS web process serves the restored database on

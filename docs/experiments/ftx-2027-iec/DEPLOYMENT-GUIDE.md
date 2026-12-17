@@ -816,6 +816,19 @@ need their Meshtastic radio for the takeover to be automatic, because the
 host's heartbeat on LoRa is how the standby tells a dead host from a broken
 HaLow link.
 
+A standby refuses a pull that goes backwards in takeover number or, within
+the same takeover, export time. Conflicting archives with the same number
+and timestamp require another export. A damaged local archive can be fetched
+again. Before replacing the database, restore also refuses a copy older than
+the locally recorded takeover number. Investigate a refusal using the
+replica pull and failover logs. Check the active host and its clock, then
+obtain a new export. Do not reset the takeover number to force recovery.
+
+These checks cannot detect a revocation that never reached the standby.
+Compare restored access against the latest trusted participant record
+before accepting shared service. If uncertain, keep the trial isolated
+with synthetic accounts and use the independent communications plan.
+
 - **The host is gone** (no answer over IP and no heartbeat on LoRa for 3
   minutes): node 2 restores the copy, takes the host's address and restarts as
   the host, about a minute more. Phones reconnect by themselves with the
@@ -825,7 +838,7 @@ HaLow link.
   fallback carries positions and chat until IP service returns.
 - **A planned shutdown of the host:** run `sudo python3
   /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py handover` on it and wait a
-  minute before powering it off; node 2 takes over at once.
+  minute before powering it off. Check that node 2 accepted the copy and took over.
 - **The old host comes back:** it hears the new host's heartbeat with a higher
   takeover number, saves what it holds to `/var/lib/fml-ftx/split-<time>` and
   restarts as the standby. Its address is also refused to it while the new
