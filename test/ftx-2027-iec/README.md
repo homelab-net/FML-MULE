@@ -45,7 +45,12 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   two nodes from the renderer's own files, linked by batman-adv over an 802.11s
   mesh and an Ethernet cable, each with its access point, and a phone on node
   B reaching the host on node A (backlog B-13). A Wi-Fi mesh stands in for
-  HaLow.
+  HaLow. Only disposable copies substitute the hwsim driver. The
+  script exercises the startup condition with both module names before
+  invoking the supplicant directly. It does not run the systemd unit.
+  The client pins B's AP address because the two APs share an SSID.
+  Check association again and verify A's mesh link is down before
+  counting Ethernet fallback.
 
 Every result is `SIMULATED`. No radio, no phone, no Raspberry Pi. The recorded
 run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.
@@ -475,7 +480,9 @@ both ends of one virtual link. Both devices remain administratively up.
 This models a lost medium. Administrative shutdown of the primary member
 failed separately in job 153940492980. The regression now stops each
 member, then separately removes each veth pair. It invokes the same
-reconciliation as the status timer on a synthetic manifest and tests
+reconciliation as the status timer on a synthetic manifest. For veth
+pairs the lab reads the link kind from netlink in place of a physical
+module symlink. It tests
 chat, positions and map tiles over the survivor. Isolation of the
 survivor forces fresh traffic over the returned path. The lab invokes
 the repair directly, so timer timing and networkd interaction remain

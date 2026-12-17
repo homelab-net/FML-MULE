@@ -8,6 +8,9 @@
 # before adding it to bat0 (os/config/networkd.conf.template).
 [Match]
 Name=${interface}
+# systemd.network(5), Driver=: "matching the driver currently bound to
+# the device". Without it, a replacement with the same name also joins.
+Driver=${net_driver}
 
 [Link]
 MTUBytes=1560

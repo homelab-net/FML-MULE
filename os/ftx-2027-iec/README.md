@@ -17,7 +17,7 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_render.py` | Turns the shared deployment file and one node file into that node's configuration, and refuses inputs that would field a broken or non-compliant node. |
 | `ftx_status.py` | Writes the status page participants and the administrator read, including each HaLow link to the other nodes and when it went down. |
 | `ftx_heal.py` | On the TAK host, restarts an OpenTAKServer process that is running but has stopped answering on its port. |
-| `ftx_mesh.py` | On both nodes the status timer also requests a separate check of configured mesh radio membership. A down member can be detached when another has carrier. A returned, unassigned radio with carrier can rejoin. Interface presence alone does not prove connectivity. |
+| `ftx_mesh.py` | On both nodes the status timer also requests a separate check of configured mesh radio membership. Only radios with matching driver modules participate in repair. A down member can be detached when another matched member has carrier. A returned, unassigned radio with carrier can rejoin. Interface presence alone does not prove connectivity. |
 | `ots_config.py` | Sets the few OpenTAKServer options an offline node needs. |
 | `ots_bootstrap.py` | Replaces OpenTAKServer's published default administrator password, once. |
 | `ftx_setup.py` | The setup wizard: sign-in with the TAK administrator's password, the area of operations and its map pull, issuing participant accounts, and copying maps between nodes. Installed by `install.sh`: the wizard on the host, the map copy on access nodes, and the root map install (`ftx-maps-apply`) on both. **In progress** (backlog B-16). |

@@ -718,7 +718,10 @@ scenario with both sender IN and receiver OUT removal and passed.
 The Linux interface inventory feeds setup and separate presence and
 driver checks on the status page. Setup and the renderer share the FTX
 driver mapping. A legacy manifest reports unknown driver status until
-configuration is rendered again. Failed enumeration reports unknown. A driver module
+configuration is rendered again. Install the matching networkd files
+and supplicant drop-ins together. A legacy manifest lacks the module
+mapping required for startup by the new guard and for timer repair.
+Failed enumeration reports unknown. A driver module
 name can identify a HaLow candidate but does not prove a usable radio
 or select a channel. Synthetic sysfs and status tests cover this
 distinction. B-28 automatic role selection and cross-chipset

@@ -1779,8 +1779,8 @@ class Wizard:
             "<button>Make this the TAK host</button></form>"
             "<h2>Client</h2><p>Any other node. Join it to the host with an "
             "Ethernet cable between the two, then press the button: the host's "
-            "setup page asks you to approve it. The cable may stay in once HaLow "
-            "is up: it is a second path between the nodes, not a loop.</p>"
+            "setup page asks you to approve it. Remove the cable before "
+            "testing radio paths. Do not rely on cable failover.</p>"
             "<form method=post action=client>"
             "<button>Join a TAK host</button></form>",
         )
