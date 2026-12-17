@@ -927,28 +927,60 @@ with synthetic accounts and use the independent communications plan.
 - **Check it:** `journalctl -u ftx-failover` on node 2 says each 15 s why it
   waits or takes over; `cat /var/lib/fml-ftx/epoch` is the takeover number.
 
-### Power cuts and the SD card (*untested*)
+### Power cuts and the SD card (O-11)
 
-A node is a Raspberry Pi running from an SD card, and a power cut while it is
-writing is the most likely way to lose data or a card.
+The proposed field routine is plug in the USB-C power bank to boot,
+unplug to stop and plug in a charged bank to resume. Physical recovery
+is **UNVERIFIED**. Until accepted, use an orderly shutdown when possible.
+Keep a tested spare image and an independent communications fallback.
+Do not pull power on a live deployment to qualify a card.
 
-- **Use a high-endurance or A2-rated card from a known brand**, and carry a
-  spare card already installed with the standard install. A card that fails is
-  replaced faster than it is repaired.
-- **Shut down with `sudo poweroff`, over SSH or with a keyboard, when you
-  can.** Pulling power is survivable but is the case most likely to damage a
-  card.
-- **What survives a cut:** the configuration (`/etc/fml-ftx`), the maps, the
-  accounts and enrolled certificates, and the TAK server's database. This
-  install leaves PostgreSQL's `fsync` and `synchronous_commit` at their
-  defaults, both on, so a write the server confirmed is on the card.
-- **What is lost:** whatever was in flight in the last seconds, and the clock
-  on a Pi with no RTC module (section 6).
+#### Battery swap trial
+
+1. Use disposable, recoverable copies on both Pi 4s with synthetic data.
+   Record image, card type, bank and cable models, peripherals and RTC
+   presence. Check that no PoE or other supply masks a cut. Start with
+   a normal shutdown and cold start as the control. Confirm the node
+   starts from USB-C without a login, network uplink or terminal.
+2. Record the last confirmed configuration, node role and takeover
+   number, latest successful replica, enrolled and blocked access,
+   refused radio, maps and persisted TAK records. Keep a separate list
+   of operations in flight. Use synthetic labels and counts only.
+3. Exercise unplug, bank replacement and normal bank exhaustion separately.
+   First try idle, then interrupt an active update and repeat immediately
+   after confirmation. Test the access node first, then the host with
+   takeover inhibited by isolation, then a controlled takeover and
+   former-host return. Include a simultaneous cold start. Use the approved
+   radio configuration only. Record any intervention and time to usable
+   service, including time to acquire a credible clock.
+4. Compare against the baseline after every boot. Check for reset loops,
+   power warnings, storage or database errors, read-only mounts, missing
+   devices, incomplete settings and unexpected setup mode. Verify a single
+   authority before reconnecting participants. If time or authority is
+   uncertain, keep access isolated and investigate. With an RTC, verify
+   retained time independently. Without one, check recovery after time sync.
+5. Verify old devices remain denied, permitted devices reconnect without
+   re-enrollment and fresh position and chat pass on Android and iOS.
+   Check HaLow, Alfa 5 GHz and LoRa independently with alternate paths
+   excluded. Confirm map and sensor freshness. Reconcile interrupted
+   operations against the last confirmed state before retrying.
+
+Stop acceptance on unexplained loss, silent rollback, duplicate actions,
+reopened access, competing hosts, manual repair or unresolved power and
+storage errors. Live sockets are re-established. A pending write may be
+absent, but partially applied or falsely acknowledged changes fail.
+After takeover compare against the last transferred copy as well as the
+original host. Flag every missing confirmed change for owner disposition.
+
+The local file flushes in `ftx_durable.py` cover individual access records
+and the takeover number. They do not make a database update, proxy reload,
+configuration bundle or replication atomic as a group. See the
+[simulated reset](VERIFICATION-AND-BACKLOG.md#power-interruption-o-11).
+
 - **TAK history is not deleted on a timer.** OpenTAKServer's Delete Old Data
   job is off until an administrator turns it on in its Scheduled Jobs page; if
   turned on, it deletes markers, positions and messages older than one week by
   default (`OTS_DELETE_OLD_DATA_WEEKS`, OpenTAKServer documentation).
-- Owner test O-11 pulls power from one node and checks it comes back.
 
 ## 11. Adding a node
 

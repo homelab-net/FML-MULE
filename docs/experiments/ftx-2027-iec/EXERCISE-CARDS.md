@@ -137,6 +137,13 @@ Changing versions does not invalidate previously issued credentials.
 6. Set up participants' radios: plug each into the host, **Set up this radio**
    on the setup page (`https://ots.ftx.lan/setup/`, section 3), unplug.
 
+### After power loss or a battery swap
+
+Use independent communications until the [O-11 recovery
+checks](DEPLOYMENT-GUIDE.md#battery-swap-trial) pass. Confirm the active
+host, time, last accepted changes and denied access before resuming.
+Check a fresh position and chat. Record any repair or missing change.
+
 ### At enrollment
 
 - Read out the Wi-Fi passphrase; show the radio QR code only to people who

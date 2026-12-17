@@ -1039,6 +1039,9 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
     }
 
 
+sys.path.insert(0, str(HERE))
+from ftx_durable import publish_public, sync_directory  # noqa: E402
+
 sys.path.insert(0, str(HERE.parents[1]))
 from mule.sysfs import NETWORK_ROOT as SYS_NET  # noqa: E402
 from mule.sysfs import network_modules  # noqa: E402
@@ -1321,12 +1324,10 @@ def write_blocked(conf: Path, names: list[str], reload: Callable[[], object]) ->
     if path.exists() and path.read_text() == text and not marker.exists():
         return False
     marker.touch()
-    tmp = path.with_suffix(".new")
-    tmp.write_text(text)
-    tmp.chmod(0o644)
-    os.replace(tmp, path)
+    publish_public(path, text)
     reload()
     marker.unlink()
+    sync_directory(conf)
     return True
 
 
@@ -1354,13 +1355,11 @@ def write_refused(conf: Path, nodes: list[str]) -> None:
     if bad:
         raise SetupError(f"not a radio node id: {bad[0]!r}")
     path = conf / REFUSED_RADIOS
-    tmp = path.with_suffix(".new")
-    tmp.write_text(
+    publish_public(
+        path,
         "# Written by ftx_setup.py: radios refused in the setup wizard.\n"
-        + "".join(f"{n}\n" for n in sorted(set(nodes)))
+        + "".join(f"{n}\n" for n in sorted(set(nodes))),
     )
-    tmp.chmod(0o644)
-    os.replace(tmp, path)
 
 
 def heard_radios(path: Path = HEARD_FILE) -> list[dict[str, Any]]:

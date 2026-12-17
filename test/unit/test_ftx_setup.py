@@ -1709,3 +1709,56 @@ def test_export_view_refuses_unusable_local_evidence(tmp_path: Path) -> None:
     (tmp_path / "epoch").write_text("0")
     wiz.gate.clock = lambda: float("nan")
     unavailable()
+
+
+@pytest.mark.parametrize("record", ["account", "radio", "epoch"])
+def test_power_cut_publish_order(
+    record: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import stat
+
+    replica = _load("power_replica", FTX / "ftx_replica.py")
+    events = []
+    replace = os.replace
+    sync = os.fsync
+
+    def flush(fd: int) -> None:
+        events.append("directory" if stat.S_ISDIR(os.fstat(fd).st_mode) else "data")
+        sync(fd)
+
+    def publish(source: Path, dest: Path) -> None:
+        assert source.parent == dest.parent == tmp_path
+        events.append("publish")
+        replace(source, dest)
+
+    monkeypatch.setattr(os, "fsync", flush)
+    monkeypatch.setattr(os, "replace", publish)
+    if record == "account":
+        su.write_blocked(tmp_path, ["example"], lambda: events.append("reload"))
+    elif record == "radio":
+        su.write_refused(tmp_path, ["!0000beef"])
+    else:
+        replica.write_epoch(replica.epoch(tmp_path) + 1, tmp_path)
+    expected = ["data", "publish", "directory"]
+    if record == "account":
+        expected.extend(["reload", "directory"])
+    assert events == expected
+
+
+def test_power_cut_write_error_keeps_previous_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    old = ["example"]
+    su.write_blocked(tmp_path, old, lambda: None)
+
+    def fail(fd: int) -> None:
+        raise OSError("synthetic storage failure")
+
+    monkeypatch.setattr(os, "fsync", fail)
+    with pytest.raises(OSError, match="synthetic storage failure"):
+        su.write_blocked(tmp_path, [], lambda: pytest.fail("premature reload"))
+    assert su.blocked_names(tmp_path) == set(old)
+    assert (tmp_path / su.RELOAD_PENDING).exists()
