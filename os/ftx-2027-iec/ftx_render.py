@@ -454,6 +454,7 @@ def plan(
         if n.role == "authority"
         else "chrony-access.conf",
         "etc/systemd/system/ftx-hostapd.service": "units/ftx-hostapd.service",
+        "etc/systemd/system/ftx-mesh.service": "units/ftx-mesh.service",
         "etc/systemd/system/ftx-status.service": "units/ftx-status.service",
         "etc/systemd/system/ftx-status.timer": "units/ftx-status.timer",
         # A hung board reboots itself (backlog B-22).
