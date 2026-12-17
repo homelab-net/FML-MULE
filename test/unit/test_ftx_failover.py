@@ -418,3 +418,59 @@ def test_pre_upgrade_wall_time_is_not_a_monotonic_receipt() -> None:
     assert fo.decide_standby(NOW, None, old, True, 0)[0] == "wait"
     old.update(state="up", epoch=1)
     assert fo.decide_host(NOW, old, 0)[0] == "serve"
+
+
+def test_returning_host_stops_before_export_and_holds_after_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import yaml
+
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    state = _standby_files(tmp_path)
+    node = {
+        "role": "authority",
+        "index": 1,
+        "address": DEP["lan"]["authority_address"],
+        "lora_device": "synthetic",
+        "name": "example",
+    }
+    (conf / "node.yml").write_text(yaml.safe_dump(node))
+    (conf / "deployment.yml").write_text(yaml.safe_dump(DEP))
+    monkeypatch.setattr(fo, "CONF", conf)
+    monkeypatch.setattr(fo, "STATE", state)
+    load = fo._load
+    monkeypatch.setattr(
+        fo, "_load", lambda name: rp if name == "ftx_replica" else load(name)
+    )
+    steps = []
+
+    def stop(cmd: list[str]) -> None:
+        assert (conf / rp.ROLE_PENDING).exists()
+        assert cmd[:2] == ["systemctl", "stop"]
+        assert {"opentakserver", "nginx", "eud_handler_ssl", "ftx-lora-gw"}.issubset(
+            cmd
+        )
+        steps.append("stop")
+
+    def export(out: Path) -> None:
+        assert out.parent == state and steps == ["stop"]
+        steps.append("export")
+        raise OSError("cut during export")
+
+    monkeypatch.setattr(rp, "_run", stop)
+    monkeypatch.setattr(rp, "export", export)
+
+    def trigger(*args: object, **kwargs: object) -> dict:
+        callback = args[6]
+        assert callable(callback)
+        callback(hb(0, epoch=rp.epoch(state) + 1))
+        pytest.fail("unexpected return")
+
+    monkeypatch.setattr(fo, "step", trigger)
+    with pytest.raises(OSError, match="cut during export"):
+        fo.main(["check"])
+    for action in ("check", "handover"):
+        with pytest.raises(SystemExit, match="unresolved"):
+            fo.main([action])
+    assert steps == ["stop", "export"]

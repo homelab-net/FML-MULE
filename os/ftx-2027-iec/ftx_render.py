@@ -537,6 +537,21 @@ def plan(
             }
     if n.lora_device:
         files["etc/systemd/system/ftx-lora-gw.service"] = "units/ftx-lora-gw.service"
+    # B-26: a reboot can interrupt a role change before either role is safe.
+    for service in (
+        "nginx",
+        "opentakserver",
+        "cot_parser",
+        "eud_handler_ssl",
+        "ftx-ots-bootstrap",
+        "ftx-setup",
+        "ftx-heal",
+        "ftx-replica-export",
+        "ftx-replica-pull",
+        "ftx-failover",
+    ):
+        guard = f"etc/systemd/system/{service}.service.d/ftx-role.conf"
+        files[guard] = "units/ftx-role.conf"
     return files
 
 
@@ -646,6 +661,11 @@ def values_for(
             "ExecStartPre=+/usr/bin/python3 /opt/fml-ftx/repo/"
             "os/ftx-2027-iec/ftx_replica.py recover"
             if n.role == "access" and n.index == STANDBY_INDEX
+            else (
+                "ExecStartPre=+/usr/bin/python3 /opt/fml-ftx/repo/"
+                "os/ftx-2027-iec/ftx_replica.py check-role"
+            )
+            if n.role == "authority"
             else ""
         ),
         "lora_device": n.lora_device or "",

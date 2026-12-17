@@ -464,6 +464,15 @@ fi
 (cd "$render" && find . -type f -print) | while IFS= read -r f; do
   mode=0644
   case "$f" in ./etc/hostapd/ftx.conf | ./etc/wpa_supplicant/*) mode=0600 ;; esac
+  # Do not truncate the startup guards during the transition they protect.
+  case "$f" in
+    *.service.d/ftx-role.conf)
+      if [ -e "$CONF/role.pending" ]; then
+        cmp -s "$render/$f" "/${f#./}" || die "missing or changed role guard"
+        continue
+      fi
+      ;;
+  esac
   install -D -m "$mode" "$render/$f" "/${f#./}"
 done
 rm -rf "$render"
@@ -560,6 +569,11 @@ if [ "$OFFLINE" -eq 1 ]; then
     sync
     rm -f "$CONF/configure.installing"
     sync
+  fi
+  # Persist the completed install before allowing reconciliation on a new boot.
+  if [ -f "$CONF/role.pending" ]; then
+    sync
+    python3 "$HERE/ftx_replica.py" installed-role
   fi
   say "configured as $ROLE; restarting"
   systemctl reboot

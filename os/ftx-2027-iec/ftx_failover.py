@@ -260,6 +260,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=["check", "handover"], nargs="?", default="check")
     a = p.parse_args(argv)
     rp = _load("ftx_replica")
+    if (CONF / rp.ROLE_PENDING).exists():
+        raise SystemExit("role change unresolved; reconcile before takeover")
     if a.action == "handover":
         HANDOVER_FILE.parent.mkdir(parents=True, exist_ok=True)
         HANDOVER_FILE.write_text("")
@@ -271,14 +273,27 @@ def main(argv: list[str] | None = None) -> int:
     def step_down(heartbeat: dict[str, Any]) -> None:
         # Keep what this host recorded while cut off, then become the standby.
         split = STATE / f"split-{int(time.time())}"
+        rp.begin_role(CONF)
+        services = [
+            "nginx",
+            "ftx-setup",
+            "ftx-heal.timer",
+            "ftx-replica-export.timer",
+            "opentakserver",
+            "cot_parser",
+            "eud_handler_ssl",
+        ]
+        if node.get("lora_device"):
+            services.append("ftx-lora-gw")
+        rp._run(["systemctl", "stop", *services])
         rp.export(out=split)
         render = _load("ftx_render")
-        (CONF / "node.yml").write_text(
-            yaml.safe_dump(
-                standby_node(node, deployment, render.STANDBY_INDEX), sort_keys=False
-            )
+        rp.stage_role(
+            CONF,
+            STATE,
+            standby_node(node, deployment, render.STANDBY_INDEX),
+            heartbeat["epoch"],
         )
-        rp.write_epoch(int(heartbeat.get("epoch", 0)))
         rp._run(["/opt/fml-ftx/repo/os/ftx-2027-iec/install.sh", "--configure"])
 
     got = step(

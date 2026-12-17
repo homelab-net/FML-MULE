@@ -41,7 +41,7 @@ from typing import Any
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ftx_durable import publish_record
+from ftx_durable import directory_lock, publish_record
 
 #: Deployment region profile -> the Meshtastic firmware's RegionCode name.
 #: DEPLOYMENT-GUIDE.md section 7 and INITIAL-CAPABILITY.md section 4 set the US
@@ -270,15 +270,16 @@ def serial_devices(by_id: Path = SERIAL_BY_ID) -> list[str]:
 def set_lora_device(conf: Path, dev: str) -> None:
     """Name dev as this node's gateway radio in node.yml."""
     path = conf / "node.yml"
-    node = yaml.safe_load(path.read_text())
-    node["lora_device"] = dev
-    # B-22 / O-11: a cut during replacement also risks the node role.
-    # Match install.sh's public node record without widening a private one.
-    publish_record(
-        path,
-        yaml.safe_dump(node, sort_keys=False),
-        public=bool(path.stat().st_mode & stat.S_IROTH),
-    )
+    with directory_lock(conf):
+        node = yaml.safe_load(path.read_text())
+        node["lora_device"] = dev
+        # B-22 / O-11: a cut during replacement also risks the node role.
+        # Match install.sh's public node record without widening a private one.
+        publish_record(
+            path,
+            yaml.safe_dump(node, sort_keys=False),
+            public=bool(path.stat().st_mode & stat.S_IROTH),
+        )
 
 
 def detect(conf: Path, devices: list[str]) -> str | None:

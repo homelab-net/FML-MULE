@@ -49,7 +49,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ftx_durable import publish_record, sync_directory
+from ftx_durable import directory_lock, publish_record, sync_directory
 
 CONF = Path("/etc/fml-ftx")
 STATE = Path("/var/lib/fml-ftx")
@@ -283,15 +283,9 @@ def _finish_transfer(folder: Path) -> None:
 @contextmanager
 def _replica_lock(folder: Path) -> Iterator[None]:
     """Serialize publication with promotion, never with a network fetch."""
-    import fcntl
-
-    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with directory_lock(folder):
         _finish_transfer(folder)
         yield
-    finally:
-        os.close(fd)
 
 
 def _radio_list(tar: tarfile.TarFile) -> list[str] | None:
@@ -651,6 +645,119 @@ def host_node(own: dict[str, Any], deployment: dict[str, Any]) -> dict[str, Any]
     return node
 
 
+ROLE_PENDING = "role.pending"
+
+
+def begin_role(conf: Path) -> None:
+    """Hold host startup and further promotion before mutating either role."""
+    with directory_lock(conf):
+        if (conf / ROLE_PENDING).exists():
+            raise SystemExit("standby or host role change unresolved")
+        publish_record(conf / ROLE_PENDING, "{}\n")
+
+
+def stage_role(conf: Path, state: Path, node: dict[str, Any], number: int) -> None:
+    """Keep the hold until both writes and subsequent installation succeed."""
+    import yaml
+
+    # A gateway swap can finish while the database is being restored.
+    # Keep its selection, even when the earlier role snapshot had no radio.
+    path = conf / "node.yml"
+    with directory_lock(conf):
+        current = yaml.safe_load(path.read_text())
+        if "lora_device" in current:
+            node = {**node, "lora_device": current["lora_device"]}
+        publish_record(path, yaml.safe_dump(node, sort_keys=False), public=True)
+    write_epoch(number, state)
+    target = {"role": node["role"], "epoch": number, "address": node["address"]}
+    publish_record(conf / ROLE_PENDING, json.dumps(target) + "\n")
+
+
+def _bridge_addresses() -> set[str] | None:
+    # iproute2 ip(8), -j: "Output results in JavaScript Object Notation (JSON)."
+    # The default text is unsuitable for checking the live br0 address.
+    try:
+        raw = subprocess.check_output(
+            ["/usr/sbin/ip", "-j", "address", "show", "dev", "br0"]
+        )
+        (link,) = json.loads(raw)
+        return {
+            item["local"]
+            for item in link["addr_info"]
+            if item["family"] == "inet" and "UP" in link["flags"]
+        }
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _boot_id() -> str | None:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip() or None
+    except (OSError, ValueError):
+        return None
+
+
+def check_role(conf: Path, state: Path, *, installed: bool = False) -> None:
+    """Serialize startup checks so a late reader cannot clear a newer hold."""
+    with directory_lock(conf):
+        _check_role(conf, state, installed)
+
+
+def _check_role(conf: Path, state: Path, installed: bool) -> None:
+    """Release a completed install only after a matching boot (O-11, O-22)."""
+    import yaml
+    from ftx_render import STANDBY_INDEX
+
+    marker = conf / ROLE_PENDING
+    try:
+        target = json.loads(marker.read_text())
+    except FileNotFoundError:
+        return
+    node = yaml.safe_load((conf / "node.yml").read_text())
+    role = node["role"]
+    address = node["address"]
+    number = target.get("epoch")
+    if (
+        role not in ("authority", "access")
+        or type(node.get("index")) is not int
+        or node["index"] != (1 if role == "authority" else STANDBY_INDEX)
+        or target.get("role") != role
+        or target.get("address") != address
+        or type(number) is not int
+        or not (state / EPOCH).is_file()
+        or number != epoch(state)
+    ):
+        raise SystemExit("role change incomplete or inconsistent")
+    rendered = json.loads((conf / "node.json").read_text())
+    deployment = yaml.safe_load((conf / "deployment.yml").read_text())
+    authority = deployment["lan"]["authority_address"]
+    if (
+        rendered.get("node") != node["name"]
+        or rendered.get("role") != role
+        or rendered.get("address") != address
+        or rendered.get("authority") != authority
+        or (address == authority) != (role == "authority")
+    ):
+        raise SystemExit("installed role does not match the transition")
+    boot = _boot_id()
+    if not boot:
+        raise SystemExit("unknown boot")
+    if installed:
+        target["installed_boot"] = boot
+        publish_record(marker, json.dumps(target) + "\n")
+        return
+    if (
+        type(target.get("installed_boot")) is not str
+        or not target["installed_boot"]
+        or target["installed_boot"] == boot
+    ):
+        raise SystemExit("role change awaits completed installation and reboot")
+    if _bridge_addresses() != {address}:
+        raise SystemExit("running bridge does not match the installed role")
+    marker.unlink(missing_ok=True)
+    sync_directory(conf)
+
+
 def _standby_node(conf: Path) -> dict[str, Any]:
     """Only the designated access node can take over (FML-ADR-049)."""
     import yaml
@@ -692,17 +799,15 @@ def promote(
             raise SystemExit("standby transfer interrupted; verify the copy first")
         if expected_epoch is not None and snapshot_epoch(replica) != expected_epoch:
             raise SystemExit("snapshot takeover number changed; retry failover check")
+        begin_role(conf)
         manifest = (
             restore_fn()
             if restore_fn
             else restore(replica=replica, conf=conf, state=state)
         )
         deployment = yaml.safe_load((conf / "deployment.yml").read_text())
-        (conf / "node.yml").write_text(
-            yaml.safe_dump(host_node(own, deployment), sort_keys=False)
-        )
         new = max(int(manifest.get("epoch", 0)), epoch(state)) + 1
-        write_epoch(new, state)
+        stage_role(conf, state, host_node(own, deployment), new)
     if configure is None:
 
         def configure() -> None:
@@ -717,14 +822,26 @@ def main(argv: list[str] | None = None) -> int:
     import yaml
 
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("action", choices=["export", "pull", "recover", "promote"])
+    p.add_argument(
+        "action",
+        choices=[
+            "export",
+            "pull",
+            "recover",
+            "promote",
+            "check-role",
+            "installed-role",
+        ],
+    )
     p.add_argument(
         "--lab",
         action="store_true",
         help="promote: configure with install.sh --lab (no network change, no restart)",
     )
     a = p.parse_args(argv)
-    if a.action == "export":
+    if a.action in {"check-role", "installed-role"}:
+        check_role(CONF, STATE, installed=a.action == "installed-role")
+    elif a.action == "export":
         m = export()
         print(json.dumps({"ev": "replica exported", **m}))
     elif a.action == "recover":

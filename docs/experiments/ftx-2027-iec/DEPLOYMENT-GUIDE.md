@@ -955,6 +955,28 @@ leave the host role paired with its earlier takeover number. Isolate
 that node, use independent communications and reconcile both nodes
 before allowing service. Do not edit the counter to force agreement.
 
+**Interrupted role change.** Install the updated units on both nodes
+before exercising promotion or return. A node changing roles records
+`/etc/fml-ftx/role.pending` before restore or step-down. A returning host
+stops its TAK services and host gateway before saving its split copy.
+Host startup and automatic takeover stay on hold while unresolved.
+A completed install can release the hold on a subsequent boot only if
+the role, index, number, rendered settings and live bridge address agree.
+This local check cannot establish that the other host stopped.
+
+If a gateway radio was replaced during restore, verify the new radio on
+the returning node. The role update keeps the latest saved radio name.
+A saved name alone does not confirm that the radio responds.
+
+If the hold persists, keep participants off the node. Use independent
+communications to identify the current host. Preserve the split copy,
+check for missing access changes and inspect the installation and service
+logs. A partial restore or unknown role requires maintenance from a
+verified recovery source. Do not delete the marker, edit the counter,
+force a handover or use a lab install to release it. Check every service
+after recovery. Earlier startup attempts can have failed before the
+bridge was ready. Record any manual repair as an acceptance failure.
+
 After a host steps down, verify a new successful pull before testing
 handover back. The installer keeps the host's CA for this check. If a
 previous deployment gave the replica token to other nodes, treat the
