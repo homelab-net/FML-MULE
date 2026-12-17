@@ -454,11 +454,15 @@ participant is out of Wi-Fi range.
 
 ## 8. Enroll participants (*lab-tested with synthetic clients*)
 
-1. On the laptop, join the deployment Wi-Fi and open
-   `https://ots.<domain>/` (accept the self-signed certificate). Sign in as
-   `administrator` with the password from `/etc/fml-ftx/ots-admin.env`.
-2. Add one user per participant. User names may use letters, digits and
-   underscores, not hyphens. Give each a password to read out once.
+1. Verify the laptop clock, service name and trust chain using the local
+   CA procedure below before opening `https://ots.<domain>/setup/`.
+   Stop at any certificate warning. If trust cannot be verified, keep
+   web sign-in off and resolve the problem with the administrator.
+2. Sign in as administrator. In Users, enter one verified participant
+   per line and select Create the users. Give each password privately
+   to its owner when shown. Reserve `administrator` and the `gw_` prefix
+   for service use. Confirm the service name independently with each
+   participant. Never enter credentials on the HTTP portal.
 3. Each participant joins the Wi-Fi (the passphrase from `secrets.env`), opens
    `http://enroll.<domain>/` for the instructions and the map files, then in
    their TAK app adds a server:
@@ -477,18 +481,19 @@ participant is out of Wi-Fi range.
    or accept "stay connected" when Android warns the Wi-Fi has no internet; on
    iOS, allow ATAK or iTAK "Local Network" access when asked.
 
-**Making accounts without the administrator (*lab-tested*).** Anyone on the
-Wi-Fi can open `https://ots.<domain>/join/`, choose a user name and password,
-and then enroll with them as in step 3. The Wi-Fi passphrase is therefore the
-only gate: anyone who has it can make a TAK identity, except the reserved
-administrator name and the `gw_` gateway-account prefix (case-insensitive).
-This is experimental admission, not the production identity service.
+**Admission change (December 16).** Retire public registration. Check
+that posting the former `/join/` form returns HTTP 410 and creates no
+account. Check that OTS email remains disabled on the authority and
+after restore. In OTS 1.8.4 enabling email also enables registration.
+Confirm the administrator can issue that name and the participant
+can enroll. Repeat on the standby after takeover. Review existing accounts
+before reuse. Updating the wizard does not revoke earlier credentials.
 
 Account name authenticates a participant. A certificate authenticates the
 native connection through its common name; the device CoT UID identifies
 an EUD, and its callsign is the unique human-readable label. Do not treat
 these identifiers as interchangeable. A personal radio's node identifier
-is separate again. The join form does not bind or assign device UIDs or
+is separate again. Account issuance does not bind or assign device UIDs or
 radio identities. Browser participant authorization and device association
 need live verification before browser publication is enabled.
 
@@ -497,11 +502,8 @@ primary operational environment: ATAK, iTAK, WinTAK and compatible native
 clients. Use the local portal to select a native client first. The browser
 is a reduced-capability fallback for participants without a compatible
 native client; Meshtastic is complementary. Desktop TAK qualification
-remains outstanding. Existing
-account holders skip registration; a new TAK device uses the same account
-with its own callsign. The ATAK, iTAK and browser links preselect guidance in
-the existing join form, not a new account type or authorization role. The
-form returns participants to the local instructions after registration.
+remains outstanding. Use an existing account with a unique
+callsign for each device. Client selection grants no permissions.
 The portal links to the existing OTS login and map routes (Epic 3.1).
 Sign in with an ordinary exercise account and select Map; the pinned UI
 redirects a fresh login to its dashboard. The unmodified upstream map
@@ -531,7 +533,7 @@ Personal radios retain administrator-mediated channel onboarding as in the
 radio section above; no public channel key or separate OTS account is
 needed for radio-only participation. The portal and map downloads remain
 local to the connected node. Verify all four paths with WAN and cellular
-data disabled; browser account creation requires verified HTTPS.
+data disabled; browser sign-in requires verified HTTPS.
 
 **Offline browser basemaps (Epic 3.2; build and integration pending).**
 The Lint workflow's Offline OTS UI build checks out the pinned UI commit,
@@ -603,8 +605,8 @@ with the administrator. On a previously unconfigured Android Chrome and
 iOS Safari device, turn off cellular data and disconnect the node's WAN.
 Open the portal's browser compatibility link, which serves the diagnostic
 at `https://ots.<domain>/browser-check.html`. Record whether the page
-opens, whether the browser displays a certificate warning, and whether
-the operator accepted it. A warning bypass is not certificate validation.
+opens without a certificate warning. Stop on a warning and record the
+failure. Check the device clock, configured hostname and approved CA.
 Do not enter credentials on an unverified connection.
 
 Record the connection protocol, secure-context status, API availability
@@ -632,8 +634,8 @@ server certificate is issued for `opentakserver`, not `ots.<domain>`
 (OTS 1.8.4, blueprints/cli.py, issue_server_certificate). Installing the
 root alone therefore does not resolve the browser hostname mismatch.
 
-**Optional local CA trust (Epic 2.2; administrator preparation).** If
-warning bypass does not provide a usable secure context, prepare a
+**Local CA trust (administrator preparation).** Before web sign-in,
+verify the service name and certificate chain. If necessary, prepare a
 separate web-server leaf under the existing exercise CA. Do this locally
 on the authority, with the correct date/time and existing OTS CA intact.
 Use the deployment's actual service name, not the example below.

@@ -296,8 +296,8 @@ def restore(
 
     The database goes back with pg_restore; the durable set replaces this
     node's own. config.yml keeps the host's settings, its CA password among
-    them (the copied CA key is encrypted with it), except the database
-    address, which stays this node's own.
+    them (the copied CA key is encrypted with it), except for this node's own
+    database address and the exercise restriction on public registration.
     """
     import yaml
 
@@ -345,6 +345,10 @@ def restore(
         if cfg_path.exists():
             cfg = yaml.safe_load(cfg_path.read_text("utf-8")) or {}
             cfg["SQLALCHEMY_DATABASE_URI"] = db_uri
+            # OTS 1.8.4 app.py: 'if app.config.get("OTS_ENABLE_EMAIL"):' sets
+            # '"SECURITY_REGISTERABLE": True,'. Default False. Without this
+            # override an older host could restore public signup on takeover.
+            cfg["OTS_ENABLE_EMAIL"] = False
             cfg_path.write_text(yaml.safe_dump(cfg), "utf-8")
         run(["/usr/bin/chown", "-R", "ots:ots", str(ots_home)], True)
         for name in CONF_FILES:

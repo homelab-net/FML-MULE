@@ -17,6 +17,10 @@ import yaml
 
 #: option -> (value, why)
 SETTINGS = {
+    # OTS 1.8.4 app.py: 'if app.config.get("OTS_ENABLE_EMAIL"):' sets
+    # '"SECURITY_REGISTERABLE": True,'. Default False (defaultconfig.py).
+    # Omitting this override preserves an enabled value on reconfiguration.
+    "OTS_ENABLE_EMAIL": (False, "administrator-issued exercise accounts only"),
     # Default True: adds about 35 internet map sources to every enrollment
     # package. Offline they draw nothing and hide the local one.
     "OTS_PROFILE_MAP_SOURCES": (False, "internet map sources are useless offline"),

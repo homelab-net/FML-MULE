@@ -25,9 +25,10 @@ radio, 911, or any emergency communications plan.</p>
 <h2>1. Choose how to participate</h2>
 <p>Use a compatible native TAK app whenever available. The browser is a
 limited fallback, not the primary participant application.</p>
-<p>Use an existing exercise account if you have one. Otherwise create one
-through the local HTTPS join page. Confirm the server and certificate with
-the administrator before entering a password. Each TAK device needs a unique
+<p>Use your exercise account or ask the administrator for one. Never enter
+a password on this HTTP page. Confirm the service address independently.
+If you see a certificate warning, stop and ask the administrator to
+verify the address, time and trust setup before signing in. Each TAK device needs a unique
 callsign; a new device does not require a new participant account.</p>
 <ul>
 <li><a href="#atak">ATAK (Android) — primary</a></li>
@@ -38,8 +39,7 @@ callsign; a new device does not require a new participant account.</p>
 </ul>
 
 <h3 id="atak">ATAK (Android)</h3>
-<p>Already installed? Use your exercise account or
-<a href="https://ots.${domain}/join/?client=atak">make an account</a>.
+<p>Already installed? Use your exercise account.
 Settings, Network Preferences, TAK Servers, Add. Address
 <b>ots.${domain}</b>, port 8089, SSL, tick "Use authentication" and
 "Enroll for client certificate", then your user name and password.
@@ -47,8 +47,7 @@ If Android warns that this Wi-Fi has no internet, choose to stay connected
 or turn mobile data off.</p>
 
 <h3 id="itak">iTAK (iPhone)</h3>
-<p>Already installed? Use your exercise account or
-<a href="https://ots.${domain}/join/?client=itak">make an account</a>.
+<p>Already installed? Use your exercise account.
 Settings, Network, Servers, the plus sign, Advanced.
 Host <b>ots.${domain}</b>, port 8089, protocol SSL, then your user name and
 password when asked. Allow "Local Network" access if asked.</p>
@@ -69,8 +68,6 @@ exercise account to <a href="https://ots.${domain}/login">sign in to OpenTAKServ
 then return here and
 <a href="https://ots.${domain}/map?participant=1">open the participant map</a>.
 The <a href="https://ots.${domain}/map">standard OTS map</a> remains available.
-If you need an account,
-<a href="https://ots.${domain}/join/?client=browser">create one here</a>.
 For offline browser maps, the administrator must have staged the FTX
 local-map UI build on the authority and standby. The unmodified upstream
 UI still requests internet basemaps; do not use it in the field. Confirm
@@ -87,9 +84,6 @@ not with the phone camera. The private channel key is not published here.
 A radio alone does not need an OTS account; if also using native TAK on
 Wi-Fi, use the same exercise account as above. Radio-only access does not
 provide IP services or live map downloads.</p>
-
-<p><a href="https://ots.${domain}/join/">General account creation</a>
-(only if you do not already have an exercise account).</p>
 
 <h2>2. Add the maps</h2>
 <ul>

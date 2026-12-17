@@ -42,6 +42,7 @@ def host_tree(tmp: Path) -> tuple[Path, Path, Path]:
             {
                 "SQLALCHEMY_DATABASE_URI": HOST_URI,
                 "OTS_CA_PASSWORD": "example-ca-password",
+                "OTS_ENABLE_EMAIL": True,
                 "SECURITY_PASSWORD_SALT": "example-salt",
             }
         )
@@ -173,6 +174,7 @@ def test_restore_brings_the_host_back_on_the_standbys_database(tmp_path: Path) -
     for key in ("OTS_CA_PASSWORD", "SECURITY_PASSWORD_SALT"):
         assert cfg[key] == host[key]
     assert cfg["SQLALCHEMY_DATABASE_URI"] == STANDBY_URI
+    assert cfg["OTS_ENABLE_EMAIL"] is False
     assert "REPLICA_TOKEN" in (conf / "secrets.env").read_text()
     assert (conf / "ots-admin.env").stat().st_mode & 0o077 == 0
     assert (state / "setup" / "nodes.json").exists()

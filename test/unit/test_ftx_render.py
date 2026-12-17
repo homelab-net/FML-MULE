@@ -290,13 +290,18 @@ def test_the_map_source_is_served_as_a_download(tmp_path: Path) -> None:
 
 def test_ots_config_turns_off_what_needs_the_internet(tmp_path: Path) -> None:
     p = tmp_path / "config.yml"
-    p.write_text(yaml.safe_dump({"OTS_PROFILE_MAP_SOURCES": True, "KEEP": 1}))
+    p.write_text(
+        yaml.safe_dump(
+            {"OTS_PROFILE_MAP_SOURCES": True, "OTS_ENABLE_EMAIL": True, "KEEP": 1}
+        )
+    )
     conf = cfg.apply(p)
     assert conf["OTS_PROFILE_MAP_SOURCES"] is False
     assert conf["OTS_ENABLE_PLUGINS"] is False
     # Offline, the change-notice mail turns every password change into a 500.
     assert conf["SECURITY_SEND_PASSWORD_CHANGE_EMAIL"] is False
     assert conf["KEEP"] == 1
+    assert yaml.safe_load(p.read_text())["OTS_ENABLE_EMAIL"] is False
 
 
 def test_no_unauthenticated_cot_handler_is_rendered(tmp_path: Path) -> None:
@@ -379,11 +384,11 @@ def test_the_wizard_runs_on_the_host_and_maps_sync_to_access_nodes(
     sync = (tmp_path / "b/etc/systemd/system/ftx-map-sync.service").read_text()
     assert f"--from http://{node('mule-a')['address']}" in sync
     ots = (tmp_path / "a/etc/nginx/sites-available/ftx-ots").read_text()
-    for path in ("/setup/", "/join/"):
-        block = ots[ots.index(f"location {path} {{") :]
-        assert "proxy_pass http://127.0.0.1:8090;" in block[: block.index("}")]
+    block = ots.split("location /setup/ {", 1)[1].split("}", 1)[0]
+    assert "proxy_pass http://127.0.0.1:8090;" in block
+    assert "location /join/ { return 410; }" in ots
     portal = (tmp_path / "b/var/lib/fml-ftx/www/index.html").read_text()
-    assert 'href="https://ots.ftx.lan/join/"' in portal
+    assert "/join/" not in portal
 
 
 def test_usb_internet_is_matched_by_driver_and_never_bridged(tmp_path: Path) -> None:
@@ -591,7 +596,7 @@ def test_browser_check_uses_existing_tls_listener(tmp_path: Path) -> None:
     assert "include /etc/nginx/snippets/ftx-browser-tls.conf;" in nginx
     assert "opentakserver.pem;" in browser_tls
     assert nginx.count("opentakserver.pem;") == 2
-    assert "location = /join/portal { return 302 http://enroll.ftx.lan/; }" in nginx
+    assert "/join/portal" not in nginx
     assert "include /etc/nginx/snippets/ftx-map-service.conf;" in nginx
     assert "location = /ftx-map-config.json {" in nginx
     assert "location = /browser-check.html {" in nginx
@@ -621,7 +626,8 @@ def test_portal_lists_all_participant_paths(tmp_path: Path) -> None:
     portal = (tmp_path / "var/lib/fml-ftx/www/index.html").read_text()
     for client in ("atak", "itak", "browser"):
         assert f'id="{client}"' in portal
-        assert f'href="https://ots.ftx.lan/join/?client={client}"' in portal
+    assert "/join/" not in portal
+    assert "certificate warning" in portal
     assert 'id="radio"' in portal
     assert "private channel key is not published here" in portal
     assert 'href="https://ots.ftx.lan/login"' in portal

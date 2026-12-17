@@ -45,7 +45,7 @@ All four exported summaries match it. Evidence tier: `SIMULATED`.
 | 1.1–1.3 | PASS | [38 smoke checks](offline-49946840789-ftx-smoke.json), including isolation before and after smoke. One check reproduces the known duplicate callsign defect. |
 | 1.4 | PASS | [2 clients](offline-49946840789-clients-2.json) delivered 6/6, [8 clients](offline-49946840789-clients-8.json) 168/168, [16 clients](offline-49946840789-clients-16.json) 720/720. Three rounds each, no missing or duplicate messages or closed streams. No capacity claim. |
 | 1.5 | PASS | Four aggregate collector outputs checked against the checkout. Keep private archives out of repository evidence. |
-| 2.1–2.3 | PASS in part | The portal served, created an ordinary account and enrolled it. Handset certificate trust and location remain open. |
+| 2.1–2.3 | PASS in part | Historical public signup run only. Administrator issuance awaits a new installed run. Handset certificate trust and location remain open. |
 | 2.4–2.5 | PASS in part | Anonymous denial, role separation, administrator bootstrap, fresh and existing HTTP session denial, reactivation and login passed in the [job log][load-job]. Active stream revocation and startup exposure remain open. |
 | 2.6 | PASS in part | [Private archive restore][restore-job] matched SQL accounts, CA, browser TLS material and administrator file. Verify credential reuse on a separate running standby. |
 | 3 | PASS in part | [Browser and native recovery][browser-job] passed before and after interruption. [History][history-job] passed group, direct, peer exclusion, late joiner, sender IN removal, receiver OUT removal and HTTP deactivation checks. The stream and concurrent permission changes need separate evidence. |
@@ -107,12 +107,15 @@ public root export, key permissions, invalid host, wrong key and repeated
 issuance refusal. Actual OTS CA compatibility, nginx selection, restored
 pair selection, phone trust installation, GPS and removal remain UNVERIFIED.
 No change to the production trust decision or native client credentials.
-Epic 2.3 organizes the portal into four participant paths and extends the
-existing join page with client-specific instructions. Client selection is
-not an authorization input; radio onboarding retains the existing channel
-trust boundary. Renderer and synthetic HTTP regression cases are added;
-new-head CI and actual offline participant onboarding remain pending.
-Epic 2.4 protects reserved service names in participant registration and
+December 16 admission change (TBR-SEC-01, exercise only). Public signup
+is retired. Earlier open-join evidence below is historical. Require the
+legacy POST to return 410 and administrator issuance of the same name to
+succeed. Recheck enrollment, browser login and revocation on the installed
+stack. Record separate trusted ATAK and iTAK results and repeat after
+takeover. These new installation and handset results remain UNVERIFIED.
+
+Client choice grants no role. Radio onboarding retains its existing
+channel trust boundary. Epic 2.4 protects reserved account names and
 adds read-only native OTS role and authorization checks to the lab smoke
 scenario. New unit cases are written; live authorization, browser event
 subscriptions and device association remain unverified.
