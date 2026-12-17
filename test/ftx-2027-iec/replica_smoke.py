@@ -7,12 +7,19 @@ The source stays live. The disposable runner owns the new database.
 from __future__ import annotations
 
 import os
+import re
 import secrets
+import select
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
+import urllib.parse
+import urllib.request
 from pathlib import Path
+
+import yaml
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "os" / "ftx-2027-iec"))
@@ -48,6 +55,89 @@ def account_rows(database: str) -> bytes:
     ).stdout
 
 
+def target_uri(source: str, target: str) -> str:
+    """Redirect the installer's loopback URL to the disposable copy only."""
+    parsed = urllib.parse.urlsplit(source)
+    if (
+        not re.fullmatch(r"ftx_restore_[a-z0-9]+", target)
+        or parsed.hostname != "127.0.0.1"
+        or parsed.scheme != "postgresql+psycopg"
+        or parsed.path != "/ots"
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("invalid lab database mapping")
+    return parsed._replace(path="/" + target).geturl()
+
+
+def check_web(
+    ots: Path, target: str, name: str, password: str, context: ssl.SSLContext
+) -> None:
+    """Authenticate with the original certificate and account on a second API."""
+    import ots_bootstrap as boot
+
+    cfg_path = ots / "config.yml"
+    cfg = yaml.safe_load(cfg_path.read_text())
+    uri = target_uri(replica.local_db_uri(), target)
+    cfg["SQLALCHEMY_DATABASE_URI"] = uri
+    for key, value in cfg.items():
+        if isinstance(value, str) and value.startswith(str(replica.OTS_HOME) + "/"):
+            cfg[key] = str(ots) + value[len(str(replica.OTS_HOME)) :]
+    cfg["OTS_DATA_FOLDER"] = str(ots)
+    cfg_path.write_text(yaml.safe_dump(cfg))
+    shutil.copyfile(HERE / "restored_web.py", ots / "restored_web.py")
+    # Only the copy is accessible to the ots account, never the sibling archive.
+    shutil.chown(ots.parent, group="ots")
+    ots.parent.chmod(0o710)
+    replica._run(["/usr/bin/chown", "-R", "ots:ots", str(ots)])
+    env = {
+        **os.environ,
+        **replica.read_env(replica.CONF / "ots.env"),
+        "OTS_DATA_FOLDER": str(ots),
+        "SQLALCHEMY_DATABASE_URI": uri,
+        "HOME": str(ots),
+    }
+    reader, writer = os.pipe()
+    with (
+        os.fdopen(reader) as ready,
+        os.fdopen(writer, "w") as signal,
+        subprocess.Popen(  # noqa: S603
+            [sys.executable, "restored_web.py", str(writer)],
+            user="ots",
+            group="ots",
+            extra_groups=[],
+            cwd=ots,
+            env=env,
+            pass_fds=(writer,),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ) as child,
+    ):
+        signal.close()
+        try:
+            if not select.select([ready], [], [], 60)[0]:
+                raise RuntimeError("standby API startup timed out")
+            port = ready.readline().strip()
+            if not port.isdecimal():
+                raise RuntimeError("standby API failed to start")
+            api = boot.Api(f"https://ots.ftx.lan:{port}")
+            api.opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler({}),
+                urllib.request.HTTPSHandler(context=context),
+            )
+            if not api.login(name, password):
+                raise RuntimeError("restored API rejected pre-export credentials")
+            print(
+                "PASS  restored OTS API accepted pre-export account and client TLS"
+            )
+        finally:
+            child.terminate()
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+
+
 def check_restore() -> None:
     """Verify archive, SQL and TLS continuity without promotion."""
     if os.getpid() != 1:
@@ -56,7 +146,7 @@ def check_restore() -> None:
 
     def run(cmd: list[str], check: bool) -> None:
         if cmd[0] == "/usr/bin/chown":
-            return  # disposable tree is root-only and never starts a service
+            return  # defer ownership until after file comparison
         command = restore_command(cmd, target)
         if command is not None:
             replica._run(command, check)
@@ -65,8 +155,33 @@ def check_restore() -> None:
         root = Path(directory)
         copy, conf, state, ots = (root / n for n in ("copy", "conf", "state", "ots"))
         for path in (conf, state, ots):
-            path.mkdir()
+            path.mkdir(mode=0o700)
         shutil.copyfile(replica.CONF / "ots.env", conf / "ots.env")
+        import lab_smoke as smoke
+
+        admin = smoke.ots_bootstrap.Api("http://127.0.0.1:8081")
+        if not admin.login(
+            "administrator",
+            replica.read_env(replica.CONF / "ots-admin.env")["OTS_ADMIN_PASSWORD"],
+        ):
+            raise RuntimeError("synthetic account setup failed")
+        name, password = "restore" + secrets.token_hex(5), secrets.token_urlsafe(16)
+        status, _ = admin.post(
+            "/api/user/add",
+            {
+                "username": name,
+                "password": password,
+                "confirm_password": password,
+                "roles": ["user"],
+            },
+        )
+        if status != 200:
+            raise RuntimeError("synthetic participant creation failed")
+        cert, key, status = smoke.enroll("ots.ftx.lan", name, password, conf)
+        if status != 200:
+            raise RuntimeError("pre-export enrollment failed")
+        context = ssl.create_default_context(cafile=str(smoke.CA))
+        context.load_cert_chain(cert, key)
         expected = account_rows("ots")
         replica.export(copy)
         replica.restore(copy, ots, conf, state, run=run)
@@ -83,3 +198,7 @@ def check_restore() -> None:
         ).read_bytes():
             raise RuntimeError("restored administrator file differs")
         print("PASS  restored account rows, TLS material and administrator file")
+        status, _ = admin.post("/api/user/deactivate", {"username": name})
+        if status != 200 or smoke.ots_bootstrap.Api(admin.base).login(name, password):
+            raise RuntimeError("source account still active after snapshot")
+        check_web(ots, target, name, password, context)

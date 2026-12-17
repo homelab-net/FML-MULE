@@ -91,11 +91,16 @@ test. Restore the lab snapshot after running.
 CI adds `--check-replica` after the workload ladder. In the same
 disposable lab, `replica_smoke.py` exports the live OTS archive and
 redirects the restore to a fresh database and private file tree.
-It skips database deletion and file ownership changes. The runner discards
-the database at teardown. The test compares synthetic account rows,
-administrator file, CA, browser pair and key permissions. It does not
-start a second authority or demonstrate client reconnection. The
-following owner procedure still applies.
+It skips database deletion and delays ownership changes until the account
+rows, administrator file, CA, browser pair and key permissions match.
+A second unprivileged OTS web process serves the restored database on
+an ephemeral lab port using the restored TLS material. An ordinary user
+enrolled before export is then deactivated on the source to distinguish
+the databases. The original client certificate and password are required
+on the restored API. This also illustrates why an outdated snapshot can
+restore revoked access. Never promote this deliberately stale fixture.
+The lab shares PostgreSQL and does not demonstrate automatic promotion,
+native reconnect or radio behavior. The following owner procedure applies.
 
 The restore filters the archive table of contents to leave the destination
 PostGIS extension comment with its owner. The temporary insert grant on
