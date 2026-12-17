@@ -43,7 +43,9 @@ run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.
 Use a disposable Linux VM, not a field node or a shared development host.
 Install the lab software and stage at least one map before the test. Stop
 any existing lab services (including PostgreSQL, RabbitMQ and nginx) in the
-VM before entering the isolated lab; the new PID namespace does not see
+VM before entering the isolated lab. The lab checks RabbitMQ and the
+OTS listener separately. The local hostname needs to resolve to the
+same loopback address as the Erlang services. The new PID namespace does not see
 processes in the parent namespace. The test uses the VM's installed files,
 database and configuration, so take a snapshot first.
 
@@ -340,7 +342,11 @@ the actual OTS process, and PostgreSQL must retain the location-free
 chat rows.
 The remote EUD also reads actual map bytes, tiles and node status.
 Nominal traffic must pass with both IP links present before testing each
-surrogate in isolation, then both down. Restoring the IP links must permit
+surrogate in isolation, then both down. Single-link loss uses netem on
+both ends of one virtual link. Both devices remain administratively up.
+This models a lost medium. Administrative shutdown of the primary member
+failed separately in job 153940492980 and remains open. Restoring the IP
+links must permit
 the existing certificate to reconnect and receive new data.
 
 The required check is **WAN-independent FTX data flow**. The access

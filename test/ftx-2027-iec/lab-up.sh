@@ -39,7 +39,8 @@ pg_lsclusters -h | grep -q online || pg_ctlcluster --skip-systemctl-redirect "$(
 # The disposable runner can lose DNS on isolation. Resolve the local
 # Erlang node through the hosts file even when provisioning used DNS.
 if ! getent -s files hosts "$(hostname -s)" >/dev/null; then
-  printf '127.0.1.1 %s\n' "$(hostname -s)" >>/etc/hosts
+  # install.sh binds EPMD and Erlang distribution specifically to 127.0.0.1.
+  printf '127.0.0.1 %s\n' "$(hostname -s)" >>/etc/hosts
 fi
 pgrep -x beam.smp >/dev/null || runuser -u rabbitmq -- rabbitmq-server -detached
 broker_ready=false
@@ -52,6 +53,14 @@ for _ in $(seq 1 30); do
 done
 if [ "$broker_ready" != true ]; then
   echo "RabbitMQ did not become ready inside the lab namespace" >&2
+  for port in 4369 5672 25672; do
+    if ss -Hntl "sport = :$port" | grep -q .; then
+      echo "Local listener on $port" >&2
+    fi
+  done
+  if ! getent ahostsv4 "$(hostname -s)" | grep -q '^127\.0\.0\.1 '; then
+    echo "Local Erlang name does not resolve to the configured loopback" >&2
+  fi
   exit 1
 fi
 
