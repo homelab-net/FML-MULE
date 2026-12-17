@@ -9,11 +9,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import time
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Dialog, Page
+    from playwright.sync_api import Dialog, Locator, Page
 
 from offline_smoke import check_isolation
 
@@ -78,6 +79,30 @@ def check_consent(page: Page) -> None:
     )
     assert page.evaluate("window.ftxGeoCalls") == 1
     expect(share).to_be_enabled()
+
+
+def check_map_size(
+    view: Locator, width: int, height: int, timeout: float = 5.0
+) -> None:
+    """Check consecutive rendered frames, not the first socket response."""
+    deadline = time.monotonic() + timeout
+    previous = False
+    while time.monotonic() < deadline:
+        box = view.bounding_box(timeout=max(1, (deadline - time.monotonic()) * 1000))
+        fits = bool(
+            box
+            and abs(box["x"]) <= 1
+            and abs(box["y"]) <= 1
+            and box["width"] >= width - 4
+            and box["height"] >= height - 4
+        )
+        if previous and fits:
+            return
+        previous = fits
+        view.page.evaluate(
+            "() => new Promise(resolve => requestAnimationFrame(resolve))"
+        )
+    raise AssertionError("participant map did not fill the viewport")
 
 
 def main() -> int:
@@ -169,11 +194,7 @@ def main() -> int:
                         "Map: snapshot current", timeout=30000
                     )
                     stage = "map-size"
-                    box = map_view.bounding_box()
-                    assert box is not None
-                    assert abs(box["x"]) <= 1 and abs(box["y"]) <= 1
-                    assert box["width"] >= width - 4
-                    assert box["height"] >= height - 4
+                    check_map_size(map_view, width, height)
 
                     stage = "tools"
                     location = page.locator(".ftx-location summary")
