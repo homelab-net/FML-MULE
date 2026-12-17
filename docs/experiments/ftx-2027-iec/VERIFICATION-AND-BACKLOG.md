@@ -298,6 +298,13 @@ tags.
   the certificate SAN as well as the exercise CA. Prepare the Epic 2.2
   web leaf before the first backup. Check both an address mismatch and
   a successful named transfer. Keep the initial cable join separate.
+- On O-11 and O-22, correct the clock forward and backward with
+  synthetic clients and an independent stopwatch. Check that neither
+  correction changes the silence interval. Confirm a new heartbeat
+  after boot and verify planned handover separately. SIMULATED
+  (`test_ftx_failover.py`): before the fix, a forward correction
+  reported 360 seconds of silence after 90 elapsed. The revised check
+  waited for the full interval despite both clock corrections.
 - On O-22, check that the returning host fetches a fresh copy after
   stepping down. The public CA is kept for this purpose. Check the
   designated standby and earlier grants before the drill. Filtering

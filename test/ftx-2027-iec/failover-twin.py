@@ -50,8 +50,8 @@ def load(name: str, path: Path) -> Any:  # noqa: ANN401 - a module loaded from a
 
 def wait(pred: Callable[[], bool], secs: float = 40) -> bool:
     """Poll pred until it holds or secs pass."""
-    end = time.time() + secs
-    while time.time() < end:
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
         if pred():
             return True
         time.sleep(0.5)
@@ -130,6 +130,7 @@ def main() -> int:
             step_down=stepped.append,
             state=sides[name].state,
             heartbeat_file=sides[name].heard,
+            outage_file=sides[name].state / fo.FAILOVER_STATE.name,
         )
 
     host_node = {"role": "authority", "index": 1}
@@ -141,7 +142,7 @@ def main() -> int:
         "single step: the host's heartbeat reaches the standby",
         wait(lambda: sides["standby"].heard.exists()),
     )
-    t0 = time.time()
+    t0 = time.monotonic()
     got = decide("standby", standby_node, t0, True)
     check("HaLow up: the standby waits", got["action"] == "wait")
 
@@ -149,14 +150,14 @@ def main() -> int:
     decide("standby", standby_node, t0, False)
     sides["host"].gw.send_heartbeat("up")
     time.sleep(3)
-    got = decide("standby", standby_node, time.time() + 30, False)
+    got = decide("standby", standby_node, time.monotonic() + 30, False)
     check(
         "HaLow down, host still heard on LoRa: no takeover",
         got["action"] == "wait" and "alive on LoRa" in got["why"],
     )
 
     # The host goes silent on both: takeover once 3 minutes have passed.
-    last = json.loads(sides["standby"].heard.read_text())["heard_at"]
+    last = json.loads(sides["standby"].heard.read_text())["heard_monotonic"]
     got = decide("standby", standby_node, last + fo.SILENCE_S - 30, False)
     check("silent for less than 3 minutes: no takeover yet", got["action"] == "wait")
     got = decide("standby", standby_node, last + fo.SILENCE_S + 1, False)
@@ -172,12 +173,12 @@ def main() -> int:
         "the new host's heartbeat reaches the old host",
         wait(lambda: sides["host"].heard.exists()),
     )
-    got = decide("host", host_node, time.time(), True)
+    got = decide("host", host_node, time.monotonic(), True)
     check(
         "the old host steps down for the newer one",
         got["action"] == "step_down" and stepped and stepped[0]["epoch"] == 1,
     )
-    got = decide("standby", {"role": "authority", "index": 1}, time.time(), True)
+    got = decide("standby", {"role": "authority", "index": 1}, time.monotonic(), True)
     check("the new host keeps serving", got["action"] == "serve")
 
     # A planned handover is taken at once.
@@ -187,7 +188,7 @@ def main() -> int:
     sides["host"].gw.send_heartbeat("handover")
     wait(lambda: sides["standby"].heard.exists())
     rp.write_epoch(0, sides["standby"].state)
-    received = json.loads(sides["standby"].heard.read_text())["heard_at"]
+    received = json.loads(sides["standby"].heard.read_text())["heard_monotonic"]
     got = decide("standby", standby_node, received - fo.SILENCE_S, True)
     check(
         "local clock before handover receipt: no promotion",
@@ -196,13 +197,13 @@ def main() -> int:
     manifest.write_text(
         json.dumps({"epoch": rp.epoch(sides["host"].state) + 1, "created": 0})
     )
-    got = decide("standby", standby_node, time.time(), True)
+    got = decide("standby", standby_node, time.monotonic(), True)
     check(
         "handover from a different takeover number waits",
         got["action"] == "wait" and not promoted,
     )
     manifest.write_text(original)
-    got = decide("standby", standby_node, time.time(), True)
+    got = decide("standby", standby_node, time.monotonic(), True)
     check(
         "a handover heartbeat: the standby takes over at once",
         got["action"] == "promote" and promoted == [1],

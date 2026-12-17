@@ -44,7 +44,7 @@ STATE = Path("/var/lib/fml-ftx")
 OUT_DIR = Path("/root")
 #: Settings files with no secret in them; everything else under CONF stays out.
 CONF_FILES = ("deployment.yml", "node.yml", "node.json")
-STATE_FILES = ("links.json", "heal.json", "failover.json", "epoch")
+STATE_FILES = ("links.json", "heal.json", "epoch")
 #: Units whose state and logs a test needs.
 UNITS = (
     "ftx-*",
@@ -124,7 +124,11 @@ def redact(text: str, secrets: list[str]) -> str:
 
 
 def gather(
-    run: Run = run_cmd, conf: Path = CONF, state: Path = STATE, since: str = "2h"
+    run: Run = run_cmd,
+    conf: Path = CONF,
+    state: Path = STATE,
+    since: str = "2h",
+    outage_file: Path = Path("/run/fml-ftx-failover.json"),
 ) -> dict[str, str]:
     """Return every file of the report, redacted, by its name in the report."""
     files = {name: run(cmd) for name, cmd in COMMANDS.items()}
@@ -140,6 +144,8 @@ def gather(
         p = state / name
         if p.exists():
             files[f"state/{name}"] = p.read_text()
+    if outage_file.exists():
+        files["state/failover.json"] = outage_file.read_text()
     secrets = secret_values(conf)
     return {k: redact(v, secrets) for k, v in files.items()}
 

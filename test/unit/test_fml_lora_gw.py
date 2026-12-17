@@ -1233,10 +1233,11 @@ def test_a_heard_heartbeat_is_recorded_for_the_failover_check(tmp_path: Path) ->
 
     g = gw.Gateway.__new__(gw.Gateway)
     g.a = NS(heartbeat_file=str(tmp_path / "hb.json"))
+    before = time.monotonic()
     g.heard_heartbeat({"from": "!host0001", "epoch": 3, "state": "up"})
     got = json.loads((tmp_path / "hb.json").read_text())
     assert (got["epoch"], got["state"]) == (3, "up")
-    assert abs(got["heard_at"] - time.time()) < 5
+    assert before <= got["heard_monotonic"] <= time.monotonic()
 
 
 def test_the_host_sends_its_takeover_number_and_hands_over(tmp_path: Path) -> None:

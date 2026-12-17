@@ -40,7 +40,7 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   This tests neither the download transport nor physical radios.
 - `failover-twin.py` sends the TAK host's heartbeat between two simulated
   radios and lets the takeover check decide: no takeover while the host is
-  heard on LoRa, a takeover after 3 minutes silent, the old host stepping down
+  heard on LoRa, a takeover after 3 minutes of simulated monotonic silence, the old host stepping down
   (backlog B-26).
 
 - `mesh-hwsim.sh`, on a Linux VM or machine with `mac80211_hwsim` (not CI):
