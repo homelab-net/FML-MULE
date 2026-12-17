@@ -46,6 +46,26 @@ MILLIDEGREES_PER_DEGREE = 1000
 #: Where the kernel's thermal framework lives. A parameter so tests can point
 #: at a synthetic tree, not because it is expected to move.
 THERMAL_ROOT = Path("/sys/class/thermal")
+NETWORK_ROOT = Path("/sys/class/net")
+
+
+def network_modules(root: Path = NETWORK_ROOT) -> dict[str, str | None] | None:
+    """List Linux interfaces and their optional driver modules (FTX B-28).
+
+    Missing module links are normal for virtual interfaces and built-in
+    drivers. A failed inventory is unknown, even if the first entries read.
+    """
+    modules: dict[str, str | None] = {}
+    try:
+        for interface in sorted(root.iterdir()):
+            try:
+                link = interface / "device" / "driver" / "module"
+                modules[interface.name] = link.readlink().name
+            except FileNotFoundError:
+                modules[interface.name] = None
+    except OSError:
+        return None
+    return modules
 
 
 @dataclass(frozen=True)

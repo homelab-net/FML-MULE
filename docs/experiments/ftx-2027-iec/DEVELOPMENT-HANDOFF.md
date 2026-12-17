@@ -652,6 +652,15 @@ mesh tables on failure before interpreting this as service recovery.
 Chromium and its dependencies are staged before isolation and
 are test-host-only. The historical-access scenario remains separate.
 
+## Shared interface readings
+
+The Linux interface inventory feeds setup and per-interface presence on
+the status page. Failed enumeration reports unknown. A driver module
+name can identify a HaLow candidate but does not prove a usable radio
+or select a channel. Synthetic sysfs and status tests cover this
+distinction. B-28 automatic role selection and cross-chipset
+qualification remain open.
+
 ## All bearer acceptance
 
 The Program Owner directs nominal operation across all available

@@ -1212,7 +1212,8 @@ def test_a_halow_hat_is_found_by_its_driver_module(tmp_path: Path) -> None:
     net = _sysfs(tmp_path, {"eth0": "bcmgenet", "wlan0": "brcmfmac", "wlan1": "morse"})
     (net / "lo").mkdir()  # no device link at all
     assert su.detect_mesh_links(net) == [{"interface": "wlan1", "bearer": "halow"}]
-    assert su.detect_mesh_links(tmp_path / "absent") == []
+    assert su.detect_mesh_links(tmp_path / "absent") is None
+    assert su.detect_mesh_links(_sysfs(tmp_path / "other", {"eth0": "bcmgenet"})) == []
 
 
 def test_halow_is_left_off_rather_than_failing_setup(tmp_path: Path) -> None:
@@ -1224,6 +1225,8 @@ def test_halow_is_left_off_rather_than_failing_setup(tmp_path: Path) -> None:
     assert "mesh_links" not in kept
     assert "HaLow left off" in note
     assert su.with_mesh_links(deployment, node, [], render) == (node, "")
+    kept, note = su.with_mesh_links(deployment, node, None, render)
+    assert kept == node and note
 
 
 def test_the_host_page_takes_both_halow_numbers_or_neither() -> None:

@@ -30,6 +30,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+# The installed status script is beside the repo copy. In a checkout it
+# lives under os/ftx-2027-iec alongside the setup wizard.
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "repo" if (HERE / "repo").is_dir() else HERE.parents[1]))
+from mule.sysfs import NETWORK_ROOT, network_modules  # noqa: E402
+
 #: The OpenTAKServer SSL CoT port participants connect to (OTS default,
 #: OTS_SSL_STREAMING_PORT in opentakserver/defaultconfig.py at 1.8.4).
 OTS_SSL_PORT = 8089
@@ -212,6 +218,23 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
     return out
 
 
+def mesh_presence(
+    node: dict[str, Any], root: Path = NETWORK_ROOT
+) -> list[dict[str, str]]:
+    """Report configured interface presence only, never peer or path health."""
+    links = node.get("mesh_links", [])
+    if not links:
+        return []
+    modules = network_modules(root)
+    rows = []
+    for name in links:
+        state = "unknown"
+        if modules is not None:
+            state = "ok" if name in modules else "bad"
+        rows.append({"label": f"Mesh interface {name} present", "state": state})
+    return rows
+
+
 def evaluate(checks: list[tuple[str, Check]]) -> list[dict[str, str]]:
     """Run every check; a check that raises is ``unknown``, never ``ok``."""
     results = []
@@ -254,7 +277,8 @@ def main(argv: list[str]) -> int:
     a = p.parse_args(argv)
     node = json.loads(a.node.read_text("utf-8"))
     authority = a.authority or f"ots.{node.get('domain', 'invalid')}"
-    results = evaluate(checks_for(node, authority)) + link_checks(peers(node))
+    results = evaluate(checks_for(node, authority)) + mesh_presence(node)
+    results += link_checks(peers(node))
     write(node, results, a.out)
     return 0
 

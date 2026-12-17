@@ -221,6 +221,10 @@ python -m pytest test/digital_twin
 tools/mutation-check.py
 ```
 
+The synthetic network directory in `test_sysfs.py` and the setup test
+helper `_sysfs` model module links, missing entries and failed inventory.
+The status test follows a configured interface into the rendered JSON.
+
 No radios, no battery, no enclosure, no network. If a scenario ever needs one of
 those, the boundary is in the wrong place and the fix is a narrower interface,
 not a skipped test.
