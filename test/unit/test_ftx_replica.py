@@ -1084,3 +1084,49 @@ def test_only_current_standby_can_begin_restore(
         )
     assert path.read_bytes() == original
     assert rp.epoch(state) == number
+
+
+@pytest.mark.parametrize(
+    "failure", ["upload", "ca", "config", "blocklist", "registry", "directory"]
+)
+def test_restore_sync_error_stops_before_role_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    replica, ots, conf, state = _standby(tmp_path)
+    role = (conf / "node.yml").read_bytes()
+    number = rp.epoch(state)
+    # Add a blocked user to the synthetic export.
+    (tmp_path / "host" / "conf" / "blocked-users.map").write_text("example 1;\n")
+    rp.export(
+        replica,
+        tmp_path / "host" / "ots",
+        tmp_path / "host" / "conf",
+        tmp_path / "host" / "state",
+        dump=lambda: b"synthetic",
+    )
+    target = {
+        "upload": ots / "uploads" / "pin.zip",
+        "ca": ots / "ca" / "ca.pem",
+        "config": ots / "config.yml",
+        "blocklist": conf / "blocked-users.map",
+        "registry": state / "setup" / "nodes.json",
+        "directory": ots / "uploads",
+    }[failure]
+    real = rp.os.fsync
+
+    def inject(fd: int) -> None:
+        if Path(f"/proc/self/fd/{fd}").resolve() == target.resolve():
+            raise OSError("simulated restore flush failure")
+        real(fd)
+
+    monkeypatch.setattr(rp.os, "fsync", inject)
+    with pytest.raises(OSError, match="restore flush"):
+        rp.promote(
+            replica,
+            conf,
+            state,
+            lambda: pytest.fail("configured"),
+            lambda: rp.restore(replica, ots, conf, state, run=lambda *_: None),
+        )
+    assert (conf / "node.yml").read_bytes() == role
+    assert rp.epoch(state) == number

@@ -945,7 +945,10 @@ restore. Only the designated standby can proceed. An interrupted transfer
 holds both paths until recovery verifies the copy. If a promotion response
 is lost, check the role, takeover number and running services before any
 retry. A host refuses another promotion. That refusal does not establish
-that the preceding restore and service restart finished.
+that the preceding restore and service restart finished. A reset can
+leave the host role paired with its earlier takeover number. Isolate
+that node, use independent communications and reconcile both nodes
+before allowing service. Do not edit the counter to force agreement.
 
 After a host steps down, verify a new successful pull before testing
 handover back. The installer keeps the host's CA for this check. If a
@@ -1024,7 +1027,12 @@ After takeover compare against the last transferred copy as well as the
 original host. Flag every missing confirmed change for owner disposition.
 
 The local file flushes in `ftx_durable.py` cover setup inputs, the node registry,
-individual access records and the takeover number. They do not make a database update, proxy reload,
+individual access records and the takeover number. Restore also flushes the
+copied files and their directories before publishing the host role. Check
+upload contents and access records after reboot even if the filesystem
+check passes. A flush error stops promotion. Keep that node isolated
+until the database and files have been reconciled.
+These steps do not make a database update, proxy reload,
 configuration bundle or replication atomic as a group. See the
 [simulated reset](VERIFICATION-AND-BACKLOG.md#power-interruption-o-11).
 
