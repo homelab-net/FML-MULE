@@ -114,6 +114,8 @@ def main(argv: list[str]) -> int:
                 str(args.secrets),
                 "--host",
                 f"ots.{args.domain}",
+                "--maps-host",
+                f"maps.{args.domain}",
                 "--clients",
                 str(clients),
                 "--out",
