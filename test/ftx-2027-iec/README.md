@@ -473,6 +473,33 @@ verification without hostname verification). Physical and browser
 qualification remain separate. CI artifacts contain aggregate
 synthetic results only; no raw service logs or credentials.
 
+### Compare primary interface selection
+
+For B-24, keep the normal WAN run as the acceptance gate. In a second
+fresh, disposable lab with the dummy driver available, repeat the
+workflow's isolated cold start after the same provisioning steps.
+Use a separate output file.
+
+```sh
+sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
+  /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/wan_data_flow.py \
+  --stable-primary --out /tmp/ftx-comparison.json \
+  --browser-python /opt/ftx-browser-test/bin/python
+```
+
+The comparison adds a peerless dummy member first on each node,
+outside the bridge. Both radio surrogates remain attached at startup.
+The lab checks the primary on both nodes before and after the run.
+Keep the partition, return and application checks in both runs.
+Discard a comparison if either node reports a different primary.
+No installed configuration changes.
+
+Compare `stable_primary` and `icmp_wait_s` in the summaries. The probe
+clock starts after any explicit repair and ends with a reply. A timeout
+prints the elapsed time and attempt count before failing. Measure
+application recovery separately from fault onset through fresh delivery.
+A fast ping alone cannot establish service recovery.
+
 ## Bearer qualification and degraded operation
 
 Follow [the bearer acceptance matrix][bearer-acceptance] for the

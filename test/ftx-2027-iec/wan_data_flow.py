@@ -45,6 +45,7 @@ NAMESPACES = ("ftxb", "ftxeuda", "ftxeudb")
 # Preserve the existing lab window. Job 154007840638 saw ping return
 # after three unreachable errors in two seconds, before the mesh converged.
 MESH_WINDOW_S = 30
+ANCHOR = "anchor0"
 PING = ["/usr/bin/ping", "-c", "1", "-w", "1", "10.77.0.1"]
 
 
@@ -60,15 +61,23 @@ def wait_for_mesh(
     probe: Callable[[], bool] = ping_once,
     clock: Callable[[], float] = time.monotonic,
     pause: Callable[[float], None] = time.sleep,
-) -> None:
-    """Require an actual response within the original convergence window."""
-    deadline = clock() + MESH_WINDOW_S
-    while clock() < deadline:
-        if probe() and clock() <= deadline:
-            return
-        left = deadline - clock()
+) -> float:
+    """Measure only the ICMP probe window, excluding fault reconciliation."""
+    start = clock()
+    deadline = start + MESH_WINDOW_S
+    attempts = 0
+    while (now := clock()) < deadline:
+        attempts += 1
+        answered = probe()
+        now = clock()
+        if answered and now <= deadline:
+            elapsed = now - start
+            print(f"Mesh reply attempts={attempts} elapsed_s={elapsed:.3f}", flush=True)
+            return elapsed
+        left = deadline - now
         if left > 0:
             pause(min(0.1, left))
+    print(f"Mesh timeout attempts={attempts} elapsed_s={now - start:.3f}", flush=True)
     raise subprocess.CalledProcessError(1, PING)
 
 
@@ -97,9 +106,21 @@ def batctl(*args: str) -> None:
     subprocess.run(["batctl", *args], check=True)  # noqa: S603, S607
 
 
-def attach_mesh(interfaces: tuple[str, str], mac: str) -> None:
+def attach_mesh(
+    interfaces: tuple[str, str], mac: str, *, stable_primary: bool = False
+) -> None:
     """Use the FTX BATMAN_IV configuration on both radio stand-ins."""
     batctl("routing_algo", "BATMAN_IV")
+    if stable_primary:
+        # Diagnostic only. ip-link(8) "dummy - Dummy network interface".
+        # Linux v7.0 net/batman-adv/hard-interface.c selects the first
+        # active member: "if (!primary_if)" then
+        # "batadv_primary_if_select(bat_priv, hard_iface);".
+        # By default the first radio is primary. Compare a peerless member
+        # with the same test MTU and a distinct synthetic address.
+        ip("link", "add", ANCHOR, "type", "dummy")
+        ip("link", "set", ANCHOR, "address", mac[:-2] + "03", "mtu", "1560", "up")
+        batctl("meshif", "bat0", "interface", "add", ANCHOR)
     for interface in interfaces:
         batctl("meshif", "bat0", "interface", "add", interface)
     for setting in ("distributed_arp_table", "multicast_mode", "bridge_loop_avoidance"):
@@ -109,7 +130,7 @@ def attach_mesh(interfaces: tuple[str, str], mac: str) -> None:
     ip("link", "set", "bat0", "up")
 
 
-def build_topology() -> None:
+def build_topology(*, stable_primary: bool = False) -> None:
     """Connect A and B over two independent batman-adv hard links."""
     for name in NAMESPACES:
         ip("netns", "add", name)
@@ -123,10 +144,14 @@ def build_topology() -> None:
         ip("link", "set", b, "netns", "ftxb")
         ip("link", "set", a, "mtu", "1560", "up")
         ip("-n", "ftxb", "link", "set", b, "mtu", "1560", "up")
-    attach_mesh(("halow-a", "wifi-a"), "02:77:00:00:01:02")
+    attach_mesh(
+        ("halow-a", "wifi-a"), "02:77:00:00:01:02", stable_primary=stable_primary
+    )
     ip("link", "set", "br0", "address", "02:77:00:00:01:01")
     with netns("ftxb"):
-        attach_mesh(("halow-b", "wifi-b"), "02:77:00:00:02:02")
+        attach_mesh(
+            ("halow-b", "wifi-b"), "02:77:00:00:02:02", stable_primary=stable_primary
+        )
         ip("link", "set", "br0", "address", "02:77:00:00:02:01")
 
     for name, port, address in (
@@ -230,11 +255,30 @@ def radio_fault(bearer: str, remove: bool) -> Iterator[None]:
             assert_member(peer, True)
 
 
-def isolation() -> None:
+def require_anchor(header: str) -> None:
+    """Reject a comparison if batctl cannot confirm the intended primary."""
+    if f"MainIF/MAC: {ANCHOR}/" not in header:
+        raise RuntimeError("Stable primary not observed")
+
+
+def check_node(side: str, stable_primary: bool) -> None:
+    expected = {"lo", "br0", "bat0", f"halow-{side}", f"wifi-{side}", f"ap-{side}"}
+    if stable_primary:
+        expected.add(ANCHOR)
+        require_anchor(
+            subprocess.check_output(
+                ["batctl", "meshif", "bat0", "originators"],  # noqa: S607
+                text=True,
+            ).split("\n", 1)[0]
+        )
+    check_isolation(expected)
+
+
+def isolation(*, stable_primary: bool = False) -> None:
     """Fail if any participant or node has an uplink or default route."""
-    check_isolation({"lo", "br0", "bat0", "halow-a", "wifi-a", "ap-a"})
+    check_node("a", stable_primary)
     with netns("ftxb"):
-        check_isolation({"lo", "br0", "bat0", "halow-b", "wifi-b", "ap-b"})
+        check_node("b", stable_primary)
     for name in ("ftxeuda", "ftxeudb"):
         with netns(name):
             check_isolation({"lo", "eud"})
@@ -349,6 +393,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--browser-python", type=Path)
+    parser.add_argument(
+        "--stable-primary",
+        action="store_true",
+        help="Compare a peerless mesh primary in this isolated lab only",
+    )
     args = parser.parse_args()
     if os.getpid() != 1:
         raise RuntimeError("requires isolated PID and network namespaces")
@@ -361,12 +410,14 @@ def main() -> int:
         env={**os.environ, "FTX_PRIVATE_HOSTS": "1"},
         check=True,
     )
-    build_topology()
-    isolation()
+    timings: dict[str, float] = {}
+    print(f"Mesh diagnostic stable_primary={args.stable_primary}", flush=True)
+    build_topology(stable_primary=args.stable_primary)
+    isolation(stable_primary=args.stable_primary)
     results.add("WAN absent before data flow", True)
     # Wait for the real mesh to learn both translation tables.
     with netns("ftxeudb"):
-        wait_for_mesh()
+        timings["initial"] = wait_for_mesh()
     api = ots_bootstrap.Api("http://127.0.0.1:8081")
     pw = ots_bootstrap.read_secret(
         Path("/etc/fml-ftx/ots-admin.env"), "OTS_ADMIN_PASSWORD"
@@ -443,7 +494,7 @@ def main() -> int:
                 print(f"Interrupting {absent}, expecting {surviving}", flush=True)
                 try:
                     with frame_loss(absent), netns("ftxeudb"):
-                        wait_for_mesh()
+                        timings[surviving + " surrogate alone"] = wait_for_mesh()
                         check_delivery(
                             alpha, rb, ua, ca, results, surviving + " surrogate alone"
                         )
@@ -466,14 +517,14 @@ def main() -> int:
                     phase = bearer + (" removed" if remove else " stopped")
                     print(phase, flush=True)
                     with radio_fault(bearer, remove), netns("ftxeudb"):
-                        wait_for_mesh()
+                        timings[phase] = wait_for_mesh()
                         check_delivery(alpha, rb, ua, ca, results, phase)
                         for path in required_maps(MAPS, results):
                             tile_check("maps.ftx.lan", path.stem, results)
                     # Prove the returned path serves traffic by itself.
                     other = "wifi" if bearer == "halow" else "halow"
                     with frame_loss(other), netns("ftxeudb"):
-                        wait_for_mesh()
+                        timings[phase + " then returned"] = wait_for_mesh()
                         check_delivery(
                             alpha, rb, ua, ca, results, phase + " then returned"
                         )
@@ -494,7 +545,7 @@ def main() -> int:
                 for interface in ("halow-a", "wifi-a"):
                     ip("link", "set", interface, "up")
             with netns("ftxeudb"):
-                wait_for_mesh()
+                timings["reconnected B"] = wait_for_mesh()
             bravo.close()
             with netns("ftxeudb"):
                 bravo = cot_connect(HOST, *credentials[1])
@@ -507,11 +558,13 @@ def main() -> int:
         finally:
             alpha.close()
             bravo.close()
-    isolation()
+    isolation(stable_primary=args.stable_primary)
     results.add("WAN absent after data flow", True)
     evidence = {
         "tier": "SIMULATED",
         "topology": "real OTS, BATMAN_IV, two IP radio surrogates, two native EUDs",
+        "stable_primary": args.stable_primary,
+        "icmp_wait_s": timings,
         "wan_denied": True,
         "results": results.rows,
     }

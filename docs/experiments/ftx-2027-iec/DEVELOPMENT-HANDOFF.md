@@ -690,7 +690,12 @@ The first single-link ping failed before browser execution. Job
 153940492980 then showed an inactive primary with the second member
 still active. The single-medium test now drops all frames in both
 directions on one link. Administrative shutdown remains a separate
-failure in the backlog. The browser ran and failed at the map on all
+failure in the backlog. See the [shutdown evidence][shutdown-evidence]
+for later intermittent failures and a lab-only comparison.
+
+[shutdown-evidence]: VERIFICATION-AND-BACKLOG.md#open
+
+The browser ran and failed at the map on all
 three viewport sizes. A local Chromium replay with synthetic endpoints
 and the compiled UI from run 49943759599 reproduced a 16 px map inset
 and a location panel obscuring Chat. With the participant CSS correction,
