@@ -65,10 +65,33 @@ The new PID namespace does not see
 processes in the parent namespace. The test uses the VM's installed files,
 database and configuration, so take a snapshot first.
 
+### HTTPS identity in the disposable lab
+
+Prepare the exercise service certificate with the deployment guide's
+**Local CA trust** procedure. In a disposable VM use the issue and select
+steps from the Lint workflow's Chromium staging step. The selected
+snippet belongs at `/etc/nginx/snippets/ftx-browser-tls.conf`. Do not
+reconfigure a field node for this trial.
+
+In the isolated runners only, `lab-up.sh` bind-mounts a temporary copy
+of the nginx site. It reuses the validated browser snippet for 8446
+enrollment and 8443 Marti. The client checks the exercise CA and the
+requested service DNS SAN before sending enrollment credentials. A
+common name alone fails. Enrollment and the retired signup check refuse
+redirects. Port 8089 checks the separate OTS-issued DNS SAN
+`opentakserver` against the exercise CA. This is not evidence that 8089
+matches the deployment domain. Wrong-name controls require an explicit
+hostname mismatch on all four TLS listeners.
+
+The installed site, native certificate and signing keys remain unchanged.
+Running the strict client against the default site can fail on a name
+mismatch. Keep that failure visible. Check both native phone platforms
+and the restored host separately before considering a field change.
+
 From the repository root on the disposable VM:
 
 ```sh
-sudo unshare --net --pid --fork --mount-proc --kill-child \
+sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
   /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/offline_smoke.py \
   --secrets /etc/fml-ftx/ots-admin.env --out /tmp/ftx-offline.json
 ```
@@ -544,9 +567,9 @@ Wi-Fi association, native handset behavior, B-local map serving,
 distributed failover or historical access. The same check now stages a
 test-only Chromium installation and the public exercise CA before
 isolation, then runs the compiled browser smoke from EUD B.
-The test uses the existing native enrollment trust behavior (CA
-verification without hostname verification). Physical and browser
-qualification remain separate. CI artifacts contain aggregate
+This runner uses the [disposable HTTPS
+site](#https-identity-in-the-disposable-lab) and strict enrollment name
+checks. Physical and browser qualification remain separate. CI artifacts contain aggregate
 synthetic results only; no raw service logs or credentials.
 
 ### Compare primary interface selection

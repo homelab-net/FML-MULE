@@ -30,6 +30,22 @@ if [ "${FTX_PRIVATE_HOSTS:-}" = 1 ]; then
   chmod 0644 "$hosts"
   mount --bind "$hosts" /etc/hosts
   rm -f "$hosts"
+
+  # Disposable native HTTPS trial. As for /etc/hosts above, only this
+  # mount namespace sees the replacement. Never edit the installed site.
+  site=/etc/nginx/sites-available/ftx-ots
+  selection=$(mktemp)
+  python3 - "$(dirname "$0")" "$site" >"$selection" <<'PYTHON'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from lab_smoke import lab_https_site
+sys.stdout.write(lab_https_site(Path(sys.argv[2]).read_text()))
+PYTHON
+  chmod 0644 "$selection"
+  mount --bind "$selection" "$site"
+  rm -f "$selection"
+  echo "LAB ONLY: 8443 and 8446 use the exercise HTTPS certificate"
 fi
 
 if ! ip link show br0 >/dev/null 2>&1; then

@@ -111,6 +111,13 @@ public root export, key permissions, invalid host, wrong key and repeated
 issuance refusal. Actual OTS CA compatibility, nginx selection, restored
 pair selection, phone trust installation, GPS and removal remain UNVERIFIED.
 No change to the production trust decision or native client credentials.
+The [private lab trial](../../../test/ftx-2027-iec/README.md#https-identity-in-the-disposable-lab)
+uses the hostname-valid snippet on 8446 and 8443 as well as 443. A
+loopback test reproduced acceptance of a trusted wrong-name certificate
+and an enrollment redirect before the synthetic client was corrected.
+The installed nginx site still selects the native certificate on both
+native HTTPS ports. Verify the actual service identities and stop on
+warnings. The 8089 lab client expects the separate upstream server name.
 December 16 admission change (TBR-SEC-01, exercise only). Public signup
 is retired. Earlier open-join evidence below is historical. Require the
 legacy POST to return 410 and administrator issuance of the same name to
