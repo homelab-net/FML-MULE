@@ -219,6 +219,13 @@ every service at boot. Running it again is safe. After the reboot the node needs
 no internet. Installing with `--lab` on a laptop or cloud machine sets up the
 services without touching the network (*lab-tested*, seven runs).
 
+After an interrupted installation, check the complete network configuration
+before returning the node to service. The installer replaces each networkd
+definition separately. A previously installed file can outlive a failed
+write, but the directory can contain files from different installations.
+Keep local console access available for recovery. See O-11 in
+[verification and backlog](VERIFICATION-AND-BACKLOG.md).
+
 What runs at boot (*untested under systemd boot*): `systemd-networkd` (bridge
 `br0`), `ftx-hostapd`, `dnsmasq`, `nginx`, `chrony`, `ftx-martin`,
 `ftx-status.timer`; on the authority also `opentakserver`, `cot_parser`,
