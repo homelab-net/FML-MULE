@@ -22,6 +22,8 @@ No combined software or physical acceptance follows from them.
 | [#269][marti-check] | The 8443 roster denied the blocked certificate and accepted the unaffected control after nginx reload. | Existing sessions and phone reconnect after service restart. |
 | [#270][consent-check] | Chromium checked cancellation and simulated location denial before and after link recovery. | Handset consent, actual fixes and authorized publication remain open. |
 
+[stop-timeout]: https://github.com/homelab-net/FML-MULE/actions/runs/50028075822/job/154225688608
+[primary-test]: ../../../test/ftx-2027-iec/README.md#compare-primary-interface-selection
 [mesh-repair]: https://github.com/homelab-net/FML-MULE/actions/runs/49961795088/job/154000583129
 [stream-check]: https://github.com/homelab-net/FML-MULE/actions/runs/49962070249/job/154002074113
 [workload-check]: https://github.com/homelab-net/FML-MULE/actions/runs/49961487315/job/153998061554
@@ -256,7 +258,10 @@ tags.
 
 - The initial shutdown failure in job 153940492980 and the first
   repair attempt in job 153995654611 preceded the passing simulated
-  [two-sided check][mesh-repair]. Confirm automatic repair on the bench.
+  [two-sided check][mesh-repair]. Later shutdowns timed out again,
+  including [job 154225688608][stop-timeout]. Keep B-24 open.
+  Repeat the [primary comparison][primary-test] and confirm automatic
+  repair on the bench before considering an installed change.
 - The [compiled browser run][consent-check] supersedes the earlier
   viewport and proxy errors for its tested configuration.
 - Teardown now lists files after stopping writers and checks for
