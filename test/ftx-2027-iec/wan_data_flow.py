@@ -173,7 +173,20 @@ def radio_fault(bearer: str, remove: bool) -> Iterator[None]:
         reconcile_radios("a")
         if not remove:
             assert_member(local, False)
-        yield
+            with netns("ftxb"):
+                reconcile_radios("b")
+                assert_member(peer, False)
+        try:
+            yield
+        except subprocess.CalledProcessError:
+            # Inspect the failure before restoring either side.
+            for node in ("authority", "ftxb"):
+                prefix = [] if node == "authority" else ["ip", "netns", "exec", node]
+                for table in ("interface", "neighbors", "originators", "transglobal"):
+                    subprocess.run(  # noqa: S603
+                        [*prefix, "batctl", "meshif", "bat0", table], check=False
+                    )
+            raise
     finally:
         if remove:
             ip("link", "add", local, "type", "veth", "peer", "name", peer)

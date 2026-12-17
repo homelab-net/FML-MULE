@@ -36,7 +36,11 @@ def changes(configured: Sequence[str], links: Inventory) -> list[list[str]]:
     for name, link in known.items():
         if name in ready and link.get("master") is None:
             actions.append([name, "master", MESH])
-        elif survivor and link.get("master") == MESH and "UP" not in link["flags"]:
+        elif (
+            survivor
+            and link.get("master") == MESH
+            and ("UP" not in link["flags"] or "NO-CARRIER" in link["flags"])
+        ):
             actions.append([name, "nomaster"])
     return actions
 

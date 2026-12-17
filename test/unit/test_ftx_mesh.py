@@ -54,3 +54,9 @@ def test_shutdown_then_return(tmp_path: Path) -> None:
     links[0] = member(CONFIG[0], UP, None)
     repair(manifest, lambda: links, calls.append)
     assert calls == [[CONFIG[0], "master", links[1]["master"]]]
+
+
+def test_peer_carrier_loss_is_not_packet_loss() -> None:
+    repair = runpy.run_path(str(SCRIPT))["changes"]
+    peer = member(CONFIG[0], ["UP", "NO-CARRIER"])
+    assert repair(CONFIG, [peer, member(CONFIG[1], UP)]) == [[CONFIG[0], "nomaster"]]
