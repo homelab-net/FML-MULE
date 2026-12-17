@@ -1,0 +1,247 @@
+{
+  "tier": "SIMULATED",
+  "topology": "real OTS, BATMAN_IV, two IP radio surrogates, two native EUDs",
+  "wan_denied": true,
+  "results": [
+    {
+      "check": "WAN absent before data flow",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "alpha offline enrollment",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "bravo offline enrollment",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "EUD A to B position",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "EUD A to B group chat",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "EUD B to A position",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "EUD B to A group chat",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "direct A to B",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "direct B to A",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "location-free messages persisted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "at least one offline map is staged",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "check": "tiles for ci-map served byte-identical in XYZ order",
+      "ok": true,
+      "detail": "5/5"
+    },
+    {
+      "check": "MULE map to EUD B",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "MULE status to EUD B",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "compiled UI across B without WAN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "Wi-Fi surrogate alone position",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "Wi-Fi surrogate alone group chat",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "HaLow surrogate alone position",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "HaLow surrogate alone group chat",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "halow stopped position",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "halow stopped group chat",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "at least one offline map is staged",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "check": "tiles for ci-map served byte-identical in XYZ order",
+      "ok": true,
+      "detail": "5/5"
+    },
+    {
+      "check": "halow stopped then returned position",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "halow stopped then returned group chat",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "halow removed position",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "halow removed group chat",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "at least one offline map is staged",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "check": "tiles for ci-map served byte-identical in XYZ order",
+      "ok": true,
+      "detail": "5/5"
+    },
+    {
+      "check": "halow removed then returned position",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "halow removed then returned group chat",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "wifi stopped position",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "wifi stopped group chat",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "at least one offline map is staged",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "check": "tiles for ci-map served byte-identical in XYZ order",
+      "ok": true,
+      "detail": "5/5"
+    },
+    {
+      "check": "wifi stopped then returned position",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "wifi stopped then returned group chat",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "wifi removed position",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "wifi removed group chat",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "at least one offline map is staged",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "check": "tiles for ci-map served byte-identical in XYZ order",
+      "ok": true,
+      "detail": "5/5"
+    },
+    {
+      "check": "wifi removed then returned position",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "wifi removed then returned group chat",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "both IP bearers down: partition observed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "reconnected B position",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "reconnected B group chat",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "compiled UI across B without WAN",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "WAN absent after data flow",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

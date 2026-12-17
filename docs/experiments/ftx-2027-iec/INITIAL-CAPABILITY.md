@@ -41,34 +41,34 @@ ADR, trade or CONOPS text.
    |  status page        |       |                    |       +-------------+
    +----+----------------+       +-----+--------------+
         | wlan1                        | wlan1
-   [HaLow HAT]  ~~ 902-928 MHz 802.11s, batman-adv ~~  [HaLow HAT]
+   [HaLow HAT]  ~~ HaLow mesh under batman-adv ~~  [HaLow HAT]
+   [Alfa USB]   ~~ Wi-Fi mesh under batman-adv ~~  [Alfa USB]
+   [LoRa USB]   ~~ separate non-IP fallback    ~~  [LoRa USB]
 ```
 
-- **One layer 2 segment.** Each node's bridge `br0` holds its access point and
-  `bat0`, the batman-adv mesh interface; `bat0`'s hard interfaces are the
-  HAT's 802.11s HaLow interface and the Ethernet port, so a cable between two
-  nodes is a second path batman-adv chooses between, not a loop (`FML-ADR-056`).
-  Phones on either node and every service share one IP prefix from the
-  deployment file.
-- **One authority.** OpenTAKServer runs only on node A. Every node runs its own
-  DHCP from a disjoint range, its own name server, Martin with the same maps,
-  the participant portal and a status page, so Wi-Fi, names and maps survive the
-  loss of any one node. TAK survives only while node A does.
+- **One layer 2 segment.** Each node bridges its access point and
+  `bat0` in `br0`. HaLow and Alfa are separate mesh members. The
+  provisioning cable also joins through the mesh (`FML-ADR-056`).
+  Remove the cable for radio acceptance. All nodes share the deployment
+  prefix and issue addresses from disjoint pools.
+- **One authority.** Node A hosts OpenTAKServer initially. Node B is
+  the designated standby for B-26. Test takeover, credential continuity
+  and return of the original host in O-22. Both nodes serve local maps,
+  names, participant access and status.
 - **Time.** Node A is the deployment's clock (chrony, local stratum); the others
   follow it. Its own time is set by the administrator before the exercise, or
   from an optional RTC module.
-- **LoRa.** One gateway, on node A, relays GeoChat and position between
-  OpenTAKServer and one private Meshtastic channel. Only one gateway may run per
-  deployment: two would each relay the same traffic (the gateway's own loop
-  notes).
+- **LoRa.** Both nodes have radios. The access gateway stays on
+  standby while the authority is reachable over IP. Section 5 describes
+  the limited fallback when both IP paths fail.
 - **What runs where** is decided by `ftx_render.py` from three inputs kept apart:
   common software, the shared deployment file, and each node's identity and
   secrets.
 
-### Bearers are not switched automatically
+### Participant devices and inter-node paths
 
-A phone uses the Wi-Fi/HaLow network while it can reach a node. The LoRa path
-is separate: it carries what the gateway relays, or what a participant's own
+A phone joins a node over Wi-Fi. The mesh selects an inter-node path.
+LoRa carries what the gateway relays, or what a participant's own
 radio and Meshtastic app carry. Nothing moves a phone from one to the other.
 A participant who walks out of Wi-Fi range keeps the downloaded maps and, with
 a paired radio, Meshtastic chat and positions; OpenTAKServer then shows that

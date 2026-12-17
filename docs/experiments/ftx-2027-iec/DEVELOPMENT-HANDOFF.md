@@ -4,6 +4,35 @@ Date: 2026-12-16. Working direction: implementation plan revision 4
 (Agile, upstream-first, preserve capability and offline operation). This
 record is a continuation aid, not a release or a production decision.
 
+## Winter software review
+
+Start with the [current register](VERIFICATION-AND-BACKLOG.md) and
+[three-path acceptance procedure](BEARER-ACCEPTANCE.md). Older sections
+below are chronological. Their pending checks refer to earlier revisions.
+
+The local Ubuntu integration of PRs #263 through #271 at tree
+`246278529f485f0b1980a78e0b42fd2e4232623a` passed
+`tools/lint.sh` without skipped linters, all 57 shell tests, 132 mutation
+checks and full line coverage of `mule/`. The extended run of the FTX
+and LoRa gateway unit modules passed 445 tests with the device tree
+compiler and QR dependency present. The browser and map patch suites
+passed 20 Node 22 tests. These counts describe this tree only. The
+hosted service jobs in the register ran on separate PR checkouts.
+
+A local systemd 255 user-manager probe substituted disposable unit names
+in the nginx bootstrap dependency. A marker stood in for starting the
+proxy. With a successful prerequisite the marker appeared. With
+`ots_bootstrap.py` refusing the synthetic default, startup failed and
+the marker stayed absent. Replacing Requires with Wants in the temporary
+copy caused the marker to appear on failure. This isolates dependency
+ordering. It leaves real proxy startup and live role changes open.
+
+Keep the candidate off the release path until the existing Pi gate.
+Recheck the combined revision in isolation. Exercise fresh startup,
+role reversal, existing native stream cutoff and recovery from a stale
+copy before accepting those capabilities. Reconcile the original
+revision 4 list when available.
+
 ## Configuration and evidence
 
 - Target branch: `ftx-2027-iec`.
