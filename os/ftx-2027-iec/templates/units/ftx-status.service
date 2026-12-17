@@ -1,6 +1,10 @@
 # FTX 2027 experimental node ${node_name}: write the status page once.
 [Unit]
 Description=Write the FTX node status page
+# systemd.unit(5), Wants=, "Configures (weak) requirement dependencies on other units."
+# No dependency by default. Reuse the status timer but allow status to
+# run independently even if a radio disappeared during the repair.
+Wants=ftx-mesh.service
 
 [Service]
 Type=oneshot

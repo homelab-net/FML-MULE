@@ -491,7 +491,7 @@ fi
 say "network and services"
 [ "$OFFLINE" -eq 1 ] ||
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony \
-    wpasupplicant batctl
+    wpasupplicant batctl iproute2
 # Keep NetworkManager (Raspberry Pi OS default) off the interfaces networkd owns.
 if [ -d /etc/NetworkManager/conf.d ]; then
   cat >/etc/NetworkManager/conf.d/ftx-unmanaged.conf <<EOF

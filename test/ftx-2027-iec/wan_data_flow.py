@@ -139,6 +139,67 @@ def frame_loss(*links: str) -> Iterator[None]:
         yield
 
 
+def reconcile_radios(side: str) -> None:
+    """Run the installed decision with a synthetic node manifest."""
+    import ftx_mesh
+
+    with tempfile.TemporaryDirectory() as directory:
+        manifest = Path(directory) / "node.json"
+        manifest.write_text(
+            json.dumps({"mesh_links": [f"halow-{side}", f"wifi-{side}"]})
+        )
+        ftx_mesh.reconcile(manifest)
+
+
+def assert_member(name: str, attached: bool) -> None:
+    """Reject a successful ping over a path that was never disturbed."""
+    import ftx_mesh
+
+    link = next(row for row in ftx_mesh.inventory() if row["ifname"] == name)
+    if (link.get("master") == ftx_mesh.MESH) != attached:
+        raise RuntimeError(f"unexpected mesh membership for {name}")
+
+
+@contextmanager
+def radio_fault(bearer: str, remove: bool) -> Iterator[None]:
+    """Exercise removal independently of an administrative stop."""
+    local, peer = bearer + "-a", bearer + "-b"
+    assert_member(local, True)
+    if remove:
+        ip("link", "delete", local)
+    else:
+        ip("link", "set", local, "down")
+    try:
+        reconcile_radios("a")
+        if not remove:
+            assert_member(local, False)
+            with netns("ftxb"):
+                reconcile_radios("b")
+                assert_member(peer, False)
+        try:
+            yield
+        except subprocess.CalledProcessError:
+            # Inspect the failure before restoring either side.
+            for node in ("authority", "ftxb"):
+                prefix = [] if node == "authority" else ["ip", "netns", "exec", node]
+                for table in ("interface", "neighbors", "originators", "transglobal"):
+                    subprocess.run(  # noqa: S603
+                        [*prefix, "batctl", "meshif", "bat0", table], check=False
+                    )
+            raise
+    finally:
+        if remove:
+            ip("link", "add", local, "type", "veth", "peer", "name", peer)
+            ip("link", "set", peer, "netns", "ftxb")
+            ip("-n", "ftxb", "link", "set", peer, "mtu", "1560", "up")
+        ip("link", "set", local, "mtu", "1560", "up")
+        reconcile_radios("a")
+        assert_member(local, True)
+        with netns("ftxb"):
+            reconcile_radios("b")
+            assert_member(peer, True)
+
+
 def isolation() -> None:
     """Fail if any participant or node has an uplink or default route."""
     check_isolation({"lo", "br0", "bat0", "halow-a", "wifi-a", "ap-a"})
@@ -376,6 +437,30 @@ def main() -> int:
                             )
                     raise
                 time.sleep(5)
+            for bearer in ("halow", "wifi"):
+                for remove in (False, True):
+                    phase = bearer + (" removed" if remove else " stopped")
+                    print(phase, flush=True)
+                    with radio_fault(bearer, remove), netns("ftxeudb"):
+                        subprocess.run(
+                            ["/usr/bin/ping", "-c", "1", "-w", "30", "10.77.0.1"],
+                            check=True,
+                        )
+                        check_delivery(alpha, rb, ua, ca, results, phase)
+                        for path in required_maps(MAPS, results):
+                            tile_check("maps.ftx.lan", path.stem, results)
+                    # Prove the returned path serves traffic by itself.
+                    other = "wifi" if bearer == "halow" else "halow"
+                    with frame_loss(other), netns("ftxeudb"):
+                        subprocess.run(
+                            ["/usr/bin/ping", "-c", "1", "-w", "30", "10.77.0.1"],
+                            check=True,
+                        )
+                        check_delivery(
+                            alpha, rb, ua, ca, results, phase + " then returned"
+                        )
+                    if not results.ok:
+                        raise RuntimeError(phase + " recovery failed")
             # Only now disconnect both IP bearers; LoRa is a separate plane.
             for interface in ("halow-a", "wifi-a"):
                 ip("link", "set", interface, "down")

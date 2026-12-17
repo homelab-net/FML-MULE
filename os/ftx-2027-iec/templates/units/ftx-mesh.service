@@ -1,0 +1,6 @@
+[Unit]
+Description=Recover FTX radio membership on both node roles
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_mesh.py

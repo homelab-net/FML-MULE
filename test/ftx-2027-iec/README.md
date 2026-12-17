@@ -373,8 +373,13 @@ Nominal traffic must pass with both IP links present before testing each
 surrogate in isolation, then both down. Single-link loss uses netem on
 both ends of one virtual link. Both devices remain administratively up.
 This models a lost medium. Administrative shutdown of the primary member
-failed separately in job 153940492980 and remains open. Restoring the IP
-links must permit
+failed separately in job 153940492980. The regression now stops each
+member, then separately removes each veth pair. It invokes the same
+reconciliation as the status timer on a synthetic manifest and tests
+chat, positions and map tiles over the survivor. Isolation of the
+survivor forces fresh traffic over the returned path. The lab invokes
+the repair directly, so timer timing and networkd interaction remain
+physical acceptance items. Restoring the IP links must permit
 the existing certificate to reconnect and receive new data.
 
 The required check is **WAN-independent FTX data flow**. The access
