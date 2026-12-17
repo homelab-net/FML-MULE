@@ -193,6 +193,10 @@ def test_restore_refuses_sql_errors_before_replacing_files(tmp_path: Path) -> No
 
     def fail_sql(cmd: list[str], check: bool) -> None:
         attempted.append(cmd)
+        if "pg_restore" in cmd:
+            dump = Path(cmd[-1])
+            assert dump.parent.stat().st_mode & 0o077 == 0
+            assert dump.stat().st_mode & 0o077 == 0
         if "pg_restore" in cmd and check:
             raise subprocess.CalledProcessError(1, cmd)
 

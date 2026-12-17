@@ -312,8 +312,7 @@ def restore(
         with tarfile.open(replica / SNAPSHOT) as tar:
             tar.extractall(tmp, filter="data")
         dump = tmp / "ots.dump"
-        dump.chmod(0o644)
-        Path(tmpdir).chmod(0o755)  # pg_restore runs as postgres
+        dump.chmod(0o600)
         # A fresh database owned by ots, then the host's objects created as ots
         # (--role), so OpenTAKServer owns what it writes. The standby's TAK
         # server is not running, so nothing holds the old database open.
@@ -379,18 +378,25 @@ def _run(cmd: list[str], check: bool = True) -> None:
         # selecting/ordering output". Otherwise every archive item is
         # attempted, including COMMENT ON EXTENSION owned by postgres.
         dump = Path(cmd[-1])
-        listing = subprocess.run(  # noqa: S603
-            [*cmd[:5], "--list", str(dump)],
-            check=True,
-            stdout=subprocess.PIPE,
-            timeout=900,
-        )
-        with tempfile.NamedTemporaryFile(dir=dump.parent) as toc:
+        # pg_restore --help: "If no input file name is supplied, then
+        # standard input is used." Open as root before runuser so postgres
+        # needs no access to the archive tree or private keys.
+        with dump.open("rb") as stream, tempfile.NamedTemporaryFile() as toc:
+            listing = subprocess.run(  # noqa: S603
+                [*cmd[:5], "--list"],
+                stdin=stream,
+                check=True,
+                stdout=subprocess.PIPE,
+                timeout=900,
+            )
             toc.write(restore_entries(listing.stdout))
             toc.flush()
-            os.chmod(toc.name, 0o644)  # postgres reads the list beside ots.dump
+            shutil.chown(toc.name, group="postgres")
+            os.chmod(toc.name, 0o640)
+            stream.seek(0)
             subprocess.run(  # noqa: S603
-                [*cmd[:-1], "--use-list", toc.name, str(dump)],
+                [*cmd[:-1], "--use-list", toc.name],
+                stdin=stream,
                 check=True,
                 timeout=900,
             )

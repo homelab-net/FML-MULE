@@ -102,6 +102,8 @@ PostGIS extension comment with its owner. The temporary insert grant on
 its spatial reference table is revoked after import. SQL errors stop restoration
 before credentials are copied. A failed restore can still leave a partial
 database on the standby. Keep it offline and retry from a known snapshot.
+The extracted archive and database dump stay private to the restoring
+user. Only the table of contents is shared with the postgres group.
 
 Use the existing B-26 standby laboratory on disposable nodes. Before taking
 the snapshot, prepare the optional browser TLS leaf, enroll synthetic native
