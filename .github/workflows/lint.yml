@@ -104,7 +104,11 @@ jobs:
           if-no-files-found: error
 
   wan-data-flow:
-    name: WAN-independent FTX data flow
+    name: ${{ matrix.scenario }}
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [WAN-independent FTX data flow, Offline FTX workload, Offline FTX history]
     needs: [rapid, browser-ui]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
@@ -180,14 +184,51 @@ jobs:
             echo "Provision-time services still running" >&2
             exit 1
           fi
+      - name: Verify opt-in history in a separate disposable authority
+        if: matrix.scenario == 'Offline FTX history'
+        run: |
+          sudo python3 - <<'PY'
+          import yaml
+          from pathlib import Path
+          path = Path("/var/lib/ots/config.yml")
+          settings = yaml.safe_load(path.read_text())
+          settings.update(FTX_BROWSER_GROUP_CHAT_ENABLED=True, FTX_BROWSER_HISTORY_ENABLED=True)
+          path.write_text(yaml.safe_dump(settings))
+          PY
+          sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
+            /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/history_smoke.py
+      - name: Run single-node smoke before increasing the workload
+        if: matrix.scenario == 'Offline FTX workload'
+        run: |
+          sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
+            /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/offline_smoke.py \
+            --secrets /etc/fml-ftx/ots-admin.env --out /tmp/ftx-smoke.json \
+            --workload-dir /tmp/ftx-loads --check-replica
+          mkdir /tmp/ftx-summaries
+          export_summary() {
+            sudo python3 os/ftx-2027-iec/ftx_collect.py --evidence "$1" \
+              --evidence-kind "$2" --source-commit "$(git rev-parse HEAD)" \
+              >"/tmp/ftx-summaries/${1##*/}"
+          }
+          export_summary /tmp/ftx-smoke.json smoke
+          for size in 2 8 16; do
+            export_summary "/tmp/ftx-loads/clients-$size.json" native-workload
+          done
+      - uses: actions/upload-artifact@v4
+        if: matrix.scenario == 'Offline FTX workload'
+        with:
+          name: ftx-workload-summaries
+          path: /tmp/ftx-summaries/*.json
+          if-no-files-found: error
       - name: Cold start and exercise data flow without WAN
+        if: matrix.scenario == 'WAN-independent FTX data flow'
         run: |
           sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
             /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/wan_data_flow.py \
             --out /tmp/ftx-wan-data-flow.json \
             --browser-python /opt/ftx-browser-test/bin/python
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.scenario == 'WAN-independent FTX data flow'
         with:
           name: ftx-wan-data-flow
           path: /tmp/ftx-wan-data-flow.json

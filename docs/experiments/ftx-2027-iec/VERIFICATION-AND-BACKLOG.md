@@ -6,6 +6,49 @@ source-confirmed. No Raspberry Pi, HaLow unit, radio or phone has run it yet.
 
 ## 1. Tests completed
 
+### Current acceptance register
+
+[Run 49946840789, workload job][load-job] exercised a provisioned OTS lab
+inside a network namespace with synthetic clients. The checkout reported
+`7c87c695108cd11890df48b91d687854cc463062` (PR #259 test merge).
+All four exported summaries match it. Evidence tier: `SIMULATED`.
+
+| Increment | Result | Evidence and remaining acceptance |
+| --- | --- | --- |
+| 1.1–1.3 | PASS | [38 smoke checks](offline-49946840789-ftx-smoke.json), including isolation before and after smoke. One check reproduces the known duplicate callsign defect. |
+| 1.4 | PASS | [2 clients](offline-49946840789-clients-2.json) delivered 6/6, [8 clients](offline-49946840789-clients-8.json) 168/168, [16 clients](offline-49946840789-clients-16.json) 720/720. Three rounds each, no missing or duplicate messages or closed streams. No capacity claim. |
+| 1.5 | PASS | Four aggregate collector outputs checked against the checkout. Keep private archives out of repository evidence. |
+| 2.1–2.3 | PASS in part | The portal served, created an ordinary account and enrolled it. Handset certificate trust and location remain open. |
+| 2.4–2.5 | PASS in part | Anonymous denial, role separation, administrator bootstrap, fresh and existing HTTP session denial, reactivation and login passed in the [job log][load-job]. Active stream revocation and startup exposure remain open. |
+| 2.6 | PASS in part | [Private archive restore][restore-job] matched SQL accounts, CA, browser TLS material and administrator file. Verify credential reuse on a separate running standby. |
+| 3 | PASS in part | [Browser and native recovery][browser-job] passed before and after interruption. [History][history-job] passed group, direct, peer exclusion, late joiner, sender IN removal, receiver OUT removal and HTTP deactivation checks. The stream and concurrent permission changes need separate evidence. |
+| 4 | PASS in part | [PR #260](https://github.com/homelab-net/FML-MULE/pull/260) covers synthetic interface inventory and setup/status behavior. Confirm it on devices. Automatic role selection remains open. |
+| 5 | PASS in part | [All 24 checks](wan-49949748263.json) passed with simulated media, including both single-link losses, partition and recovery. [LoRa simulation][lora-job] passed separately. [Administrative shutdown][map-job] failed. Owner demonstration remains open. |
+
+[load-job]: https://github.com/homelab-net/FML-MULE/actions/runs/49946840789/job/153949036027
+[browser-job]: https://github.com/homelab-net/FML-MULE/actions/runs/49949748263/job/153959269524
+[history-job]: https://github.com/homelab-net/FML-MULE/actions/runs/49953597194/job/153972509301
+[restore-job]: https://github.com/homelab-net/FML-MULE/actions/runs/49953231688/job/153971320850
+[map-job]: https://github.com/homelab-net/FML-MULE/actions/runs/49943759599/job/153940492980
+[lora-job]: https://github.com/homelab-net/FML-MULE/actions/runs/49943759602/job/153938147583
+
+The separate WAN job on the original workload revision failed during
+broker startup. After isolating host resolution and fixing the HTTPS
+proxy, the [repeat run](https://github.com/homelab-net/FML-MULE/actions/runs/49950148497)
+passed both jobs. WAN evidence below uses checkout
+`3c4f45ffb2a3149f2b12e81115bb82e86455907b`. The distinct history run
+used `8db44a082d9f9cdd24deb4ed7a3140ccc782158e`. Private archive restore used
+`f93ce183ea60c6aaf078c29a4c98213f0c5efaaf`.
+
+Keep all 18 original audit findings and V-01 through V-18 open pending
+the original revision 4 list. Return to roadmap prioritization after
+software acceptance. Physical acceptance stays with the owner.
+
+### Historical implementation notes
+
+The following entries describe their individual increments. The register
+above supersedes their pending-test statements where evidence now exists.
+
 Historical smoke counts below describe the checks present at the time of each
 run. The Epic 1 regression increment adds a mandatory staged-map check and
 records unsuccessful join responses even when they return HTTP 200. Its unit

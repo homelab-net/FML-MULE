@@ -71,6 +71,10 @@ STATE_FILES = ("setup/nodes.json",)
 EPOCH = "epoch"
 FETCH_TIMEOUT_S = 120
 POSTGIS = "CREATE EXTENSION IF NOT EXISTS postgis;"
+# FTX job 153961879120: COPY of custom coordinate systems is part of the
+# database dump even when there are no custom rows. PostGIS owns the table.
+ALLOW_SRS_COPY = "GRANT INSERT ON public.spatial_ref_sys TO ots"
+END_SRS_COPY = "REVOKE INSERT ON public.spatial_ref_sys FROM ots"
 #: Fails unless the restore brought the accounts back: OpenTAKServer 1.8.4
 #: keeps them in the "user" table (Flask-Security's model).
 RESTORE_CHECK = 'SELECT 1/(SELECT count(*) FROM "user")::int;'
@@ -308,8 +312,7 @@ def restore(
         with tarfile.open(replica / SNAPSHOT) as tar:
             tar.extractall(tmp, filter="data")
         dump = tmp / "ots.dump"
-        dump.chmod(0o644)
-        Path(tmpdir).chmod(0o755)  # pg_restore runs as postgres
+        dump.chmod(0o600)
         # A fresh database owned by ots, then the host's objects created as ots
         # (--role), so OpenTAKServer owns what it writes. The standby's TAK
         # server is not running, so nothing holds the old database open.
@@ -317,12 +320,17 @@ def restore(
         run([*pg, "dropdb", "--if-exists", "ots"], True)
         run([*pg, "createdb", "-O", "ots", "ots"], True)
         run([*pg, "psql", "-q", "-d", "ots", "-c", POSTGIS], True)
-        # pg_restore exits 1 when it skips something it may not do as ots,
-        # such as the extension's comment; the check below is what counts.
-        run(
-            [*pg, "pg_restore", "--no-owner", "--role=ots", "-d", "ots", str(dump)],
-            False,
-        )
+        # The destination already owns its PostGIS extension metadata.
+        # Fail on any error restoring the application objects.
+        sql = [*pg, "psql", "-Xq", "-d", "ots", "-c"]
+        run([*sql, ALLOW_SRS_COPY], True)
+        try:
+            run(
+                [*pg, "pg_restore", "--no-owner", "--role=ots", "-d", "ots", str(dump)],
+                True,
+            )
+        finally:
+            run([*sql, END_SRS_COPY], True)
         run([*pg, "psql", "-q", "-d", "ots", "-c", RESTORE_CHECK], True)
         for name in OTS_PATHS:
             src, dst = tmp / "ots" / name, ots_home / name
@@ -354,7 +362,45 @@ def restore(
     return manifest
 
 
+def restore_entries(toc: bytes) -> bytes:
+    """Keep all archive items except the preinstalled PostGIS comment."""
+    return b"".join(
+        line
+        for line in toc.splitlines(keepends=True)
+        if line.split()[1:] != [b"0", b"0", b"COMMENT", b"-", b"EXTENSION", b"postgis"]
+    )
+
+
 def _run(cmd: list[str], check: bool = True) -> None:
+    if cmd[4:5] == ["pg_restore"]:
+        # pg_restore --help: --list "print summarized TOC of the archive";
+        # --use-list "use table of contents from this file for
+        # selecting/ordering output". Otherwise every archive item is
+        # attempted, including COMMENT ON EXTENSION owned by postgres.
+        dump = Path(cmd[-1])
+        # pg_restore --help: "If no input file name is supplied, then
+        # standard input is used." Open as root before runuser so postgres
+        # needs no access to the archive tree or private keys.
+        with dump.open("rb") as stream, tempfile.NamedTemporaryFile() as toc:
+            listing = subprocess.run(  # noqa: S603
+                [*cmd[:5], "--list"],
+                stdin=stream,
+                check=True,
+                stdout=subprocess.PIPE,
+                timeout=900,
+            )
+            toc.write(restore_entries(listing.stdout))
+            toc.flush()
+            shutil.chown(toc.name, group="postgres")
+            os.chmod(toc.name, 0o640)
+            stream.seek(0)
+            subprocess.run(  # noqa: S603
+                [*cmd[:-1], "--use-list", toc.name],
+                stdin=stream,
+                check=True,
+                timeout=900,
+            )
+        return
     subprocess.run(cmd, check=check, timeout=900)  # noqa: S603 (fixed argv)
 
 

@@ -453,11 +453,15 @@ messaging remains disabled by default. No new runtime service or protocol.
 | Increment | Implementation | Evidence / outstanding work |
 | --- | --- | --- |
 | Epic 0 | CI speed and retry changes merged | Measure actual timings; retain all gates. |
-| 1.1 | Smoke failure reporting merged | Earlier Python CI passed; rerun full current suite. |
-| 1.2 | Shared synthetic clients merged | Earlier Python CI passed; live scenario pending. |
-| 1.3 | Isolated single-node runner merged | Correct lint in follow-on; live namespace run pending. |
-| 1.4 | Native-client workload on follow-on branch | Unit cases written; CI and live run pending. |
-| 1.5 | Private archives and allowlisted summaries added | Local isolated function tests passed; full CI and live export pending. |
+| 1.1 | Smoke failure reporting merged | See the acceptance register for the latest smoke. |
+| 1.2 | Shared synthetic clients merged | Synthetic enrollment and delivery passed in job 153949036027. |
+| 1.3 | Isolated single-node runner merged | 38 checks passed inside the isolated lab. |
+| 1.4 | Native-client workload on follow-on branch | 894 of 894 expected deliveries across the three client populations. |
+| 1.5 | Private archives and allowlisted summaries added | All four allowlisted summaries matched the tested checkout. |
+
+See the [acceptance register](VERIFICATION-AND-BACKLOG.md#current-acceptance-register)
+for revision, scope and results. The separate WAN job failed at broker
+startup on the same revision. Earlier continuation notes are historical.
 
 No new hardware qualification is claimed. See the laboratory README and
 VERIFICATION-AND-BACKLOG.md for procedures and evidence boundaries.
@@ -504,6 +508,9 @@ treat that as a failed run, not a passing empty report.
    raw identities, credentials, coordinates or traffic.
 4. Add position, map and resource characterization incrementally;
    distributed and browser cases follow their available interfaces.
+   The Offline FTX workload job runs the smoke and native client ladder on
+   a separate disposable runner. Check its exit status and all four
+   summaries against the checkout before recording acceptance.
 5. Verify Epic 1.5 against the committed tests and actual synthetic smoke
    and workload JSON. Confirm restrictive creation permissions, collision
    refusal, invalid-input rejection and no free-text leakage. Verify that
@@ -639,7 +646,7 @@ through separate node-side network segments, fetch local data, and
 recover after the inter-node link is cut. Check actual location-free
 GeoChat persistence and no external interfaces or default routes
 before and after the data flow. The access-node bridge is a wired
-surrogate, not a second fully installed MULE. CI success is pending;
+surrogate, not a second fully installed MULE. See the register for results;
 do not claim actual bearer, handset or field qualification.
 
 The gate additionally exercises native direct messages in both
@@ -655,14 +662,17 @@ failure in the backlog. The browser ran and failed at the map on all
 three viewport sizes. A local Chromium replay with synthetic endpoints
 and the compiled UI from run 49943759599 reproduced a 16 px map inset
 and a location panel obscuring Chat. With the participant CSS correction,
-the map filled each test viewport and Chat and Escape worked. Recheck
-against the live isolated authority before accepting the browser.
+the map filled each test viewport and Chat and Escape worked.
 Job 153953123621 passed synthetic traffic on each remaining IP path,
 the partition and native reconnection. Socket.IO returned HTTP 400 on
 each viewport. The proxy now supplies the external scheme and host for
-Engine.IO origin checks. Repeat both browser passes.
+Engine.IO origin checks. Job 153959269524 subsequently passed all
+three viewports before interruption and after recovery. Job 153967069983
+also passed the separate group and direct history exercise with late
+joiner exclusion and HTTP account deactivation.
 Chromium and its dependencies are staged before isolation and
-are test-host-only. The historical-access scenario remains separate.
+are test-host-only. Job 153972509301 repeated the separate history
+scenario with both sender IN and receiver OUT removal and passed.
 
 ## Shared interface readings
 
@@ -672,6 +682,22 @@ name can identify a HaLow candidate but does not prove a usable radio
 or select a channel. Synthetic sysfs and status tests cover this
 distinction. B-28 automatic role selection and cross-chipset
 qualification remain open.
+
+## Offline archive check
+
+The workload lab now optionally runs a replica check on a fresh database.
+Job 153956888759 exposed a nonzero restore exit. A PostgreSQL 16 fixture
+reproduced an ownership error for an extension comment using hstore.
+The lab log did not identify the failed SQL statement. The restore now
+retains the destination PostGIS comment and checks the restore exit
+before replacing files. Job 153961879120 then failed on a COPY into
+the PostGIS spatial reference table. Restore now grants the application
+role insert permission on that table only for the import and revokes it
+on both completion and error. Job 153966269281 passed the archive
+comparison. The subsequent staging fix keeps the extracted tree private
+and supplies the dump on standard input. Job 153971320850 passed the
+same comparison with private staging.
+Account comparison alone does not prove client continuity.
 
 ## All bearer acceptance
 
@@ -704,6 +730,7 @@ the PID namespace has no service manager (job 153837053956 reported bus
 errors). Both LoRa jobs passed on 5304e0e. Job 153949035999 found a
 local hostname outside the Erlang loopback binding after WAN removal.
 The isolated runners now mount a private hosts file for the lab.
+Run 49950148497 passed both the workload and WAN jobs on fresh runners.
 
 The separate mesh probe is moved to the
 Ubuntu 24.04 runner and loads the actual module if already available.

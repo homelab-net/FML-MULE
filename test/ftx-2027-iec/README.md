@@ -88,6 +88,23 @@ test. Restore the lab snapshot after running.
 
 ## Credential continuity after restore (Epic 2.6)
 
+CI adds `--check-replica` after the workload ladder. In the same
+disposable lab, `replica_smoke.py` exports the live OTS archive and
+redirects the restore to a fresh database and private file tree.
+It skips database deletion and file ownership changes. The runner discards
+the database at teardown. The test compares synthetic account rows,
+administrator file, CA, browser pair and key permissions. It does not
+start a second authority or demonstrate client reconnection. The
+following owner procedure still applies.
+
+The restore filters the archive table of contents to leave the destination
+PostGIS extension comment with its owner. The temporary insert grant on
+its spatial reference table is revoked after import. SQL errors stop restoration
+before credentials are copied. A failed restore can still leave a partial
+database on the standby. Keep it offline and retry from a known snapshot.
+The extracted archive and database dump stay private to the restoring
+user. Only the table of contents is shared with the postgres group.
+
 Use the existing B-26 standby laboratory on disposable nodes. Before taking
 the snapshot, prepare the optional browser TLS leaf, enroll synthetic native
 clients, create a synthetic browser account and deactivate a separate test
@@ -237,7 +254,18 @@ than credentials, callsigns, locations or message payloads.
 
 This initial scenario is native-only, one authority endpoint and one lab.
 Distributed endpoints, browser workloads, concurrent map requests, resource
-sampling and live WAN-denied workload execution remain follow-on scenarios.
+sampling remain follow-on scenarios.
+
+For the WAN-denied progression, add `--workload-dir /tmp/ftx-loads` to
+the isolated smoke command on a disposable VM. Supply a new directory.
+Only a successful smoke starts the two-client workload. The runner
+checks isolation before and after each workload and stops on failure.
+CI provisions a separate runner for this progression and exports only
+the collector summaries for the smoke and the three workloads. The
+source revision is the checked-out commit, including a PR test merge.
+A failed run cannot qualify the ladder. Lab startup resolves the local
+Erlang node offline and stops at the first failed RabbitMQ or OTS
+readiness check. Inspect service logs only inside the disposable lab.
 
 ## Evidence export (Epic 1.5)
 
@@ -292,14 +320,23 @@ layouts, native details tools, focus restoration and fullscreen
 or its unsupported fallback. It blocks unexpected external HTTP
 requests and unsolicited position/chat publication and fails the
 scenario if any are attempted. Namespace checks bracket the run.
-A failing case records only the viewport, stage and exception type;
+A failing case records the viewport, stage, exception type, allowlisted
+HTTP status codes and request policy categories;
 do not publish browser traces or credentials.
 
 This is a browser smoke, not a handset, chat delivery, overlay race,
-session revocation or distributed recovery qualification. The runner
-has not yet been executed against a staged compiled application.
+session revocation or distributed recovery qualification. In job
+153959269524 the compiled application passed all three viewports
+both before the simulated interruption and after reconnection.
 
 ### Recent history (Epic 3 closeout)
+
+The separate Offline FTX history job opts its disposable authority into
+both flags. After the ordinary smoke, `history_smoke.py` checks group
+and direct history over HTTPS, a peer, a late joiner, sender and receiver
+group removal and the existing
+session of a deactivated account. The other jobs keep the defaults.
+These API checks do not exercise the actual handset or stream lifecycle.
 
 Only on the disposable lab, enable FTX_BROWSER_HISTORY_ENABLED alongside
 the existing browser chat flag. Start with synthetic ordinary accounts
