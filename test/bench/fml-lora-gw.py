@@ -1869,7 +1869,9 @@ class Gateway:
         out = Path(path)
         tmp = out.with_suffix(".new")
         try:
-            tmp.write_text(json.dumps({**hb, "heard_at": time.time()}) + "\n")
+            tmp.write_text(
+                json.dumps({**hb, "heard_monotonic": time.monotonic()}) + "\n"
+            )
             os.replace(tmp, out)
         except OSError as e:
             log("heartbeat not recorded", err=str(e)[:120])

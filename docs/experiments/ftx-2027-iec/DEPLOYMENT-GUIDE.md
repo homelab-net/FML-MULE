@@ -924,6 +924,14 @@ marker to force startup. Seek maintenance if the local manifest is
 unreadable. The check applies only to interrupted publication. A normal
 gateway start gives no assurance of backup health.
 
+Update the gateway and takeover timer together. After reboot or upgrade,
+confirm a new host heartbeat before relying on automatic takeover. The
+timer ignores older wall-clock receipts. Both local elapsed times use a
+monotonic clock. The IP outage record in `/run/fml-ftx-failover.json`
+starts afresh each boot. The report's `state/failover.json` now shows
+seconds on that local clock, unsuitable for comparing different nodes.
+Check the calendar clock separately before trusting credentials.
+
 For automatic takeover, the recorded host heartbeat and the standby
 copy need the same takeover number. An older number than the local
 record is refused. This applies to both a planned handover and silence

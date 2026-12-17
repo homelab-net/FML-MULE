@@ -212,3 +212,18 @@ def test_extended_round_cannot_hide_missing_positions() -> None:
     row["maps_ok"] = False
     with pytest.raises(ValueError, match="verdict"):
         fc.evidence_summary(raw, "native-workload", "a" * 40)
+
+
+def test_report_ignores_outage_from_an_earlier_boot(tmp_path: Path) -> None:
+    conf, state = node_files(tmp_path)
+    stale = state / "failover.json"
+    stale.write_text("previous boot")
+    current = tmp_path / "outage"
+    assert "state/failover.json" not in fc.gather(
+        fake_run, conf, state, outage_file=current
+    )
+    current.write_text("current boot")
+    assert (
+        fc.gather(fake_run, conf, state, outage_file=current)["state/failover.json"]
+        == current.read_text()
+    )
