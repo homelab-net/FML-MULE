@@ -20,7 +20,7 @@ All four exported summaries match it. Evidence tier: `SIMULATED`.
 | 1.5 | PASS | Four aggregate collector outputs checked against the checkout. Keep private archives out of repository evidence. |
 | 2.1–2.3 | PASS in part | The portal served, created an ordinary account and enrolled it. Handset certificate trust and location remain open. |
 | 2.4–2.5 | PASS in part | Anonymous denial, role separation, administrator bootstrap, fresh and existing HTTP session denial, reactivation and login passed in the [job log][load-job]. Active stream revocation and startup exposure remain open. |
-| 2.6 | NOT RUN end to end | Restore the actual OTS database and verify existing credentials and blocked accounts. |
+| 2.6 | PASS in part | [Archive restore](https://github.com/homelab-net/FML-MULE/actions/runs/49951861321/job/153966269281) on 865a44b matched SQL accounts, CA, browser TLS material and administrator file. Verify the private staging rerun and reuse of credentials on a separate running standby. |
 | 3 | FAIL | [Job 153940492980][map-job] failed the compiled participant map checks on all three viewports. Repeat with corrected layout and test history authorization separately. |
 | 4 | NOT RUN on devices | Confirm the reported inventory against the installed equipment. |
 | 5 | FAIL in part | [Mesh shutdown][map-job] failed with the primary down. [LoRa simulation][lora-job] passed. Rehearsal and owner demonstration remain open. |

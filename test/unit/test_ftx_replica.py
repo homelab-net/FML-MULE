@@ -180,6 +180,37 @@ def test_restore_brings_the_host_back_on_the_standbys_database(tmp_path: Path) -
     assert any("dropdb --if-exists ots" in c for c in commands)
     assert any("pg_restore --no-owner --role=ots -d ots" in c for c in commands)
     assert any(rp.RESTORE_CHECK in c for c in commands)
+    restore = next(i for i, cmd in enumerate(ran) if "pg_restore" in cmd)
+    assert ran[restore - 1][-1] == rp.ALLOW_SRS_COPY
+    assert ran[restore + 1][-1] == rp.END_SRS_COPY
+
+
+def test_restore_refuses_sql_errors_before_replacing_files(tmp_path: Path) -> None:
+    replica, ots, conf, state = _standby(tmp_path)
+    original = (ots / "ca/ca.pem").read_bytes()
+
+    attempted = []
+
+    def fail_sql(cmd: list[str], check: bool) -> None:
+        attempted.append(cmd)
+        if "pg_restore" in cmd:
+            dump = Path(cmd[-1])
+            assert dump.parent.stat().st_mode & 0o077 == 0
+            assert dump.stat().st_mode & 0o077 == 0
+        if "pg_restore" in cmd and check:
+            raise subprocess.CalledProcessError(1, cmd)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        rp.restore(replica, ots, conf, state, run=fail_sql)
+    assert (ots / "ca/ca.pem").read_bytes() == original
+    assert attempted[-1][-1] == rp.END_SRS_COPY
+
+
+def test_restore_preserves_application_comments() -> None:
+    app = b"81; 0 0 COMMENT public TABLE geochat ots\n"
+    extension = b"17; 3079 16387 EXTENSION - postgis \n"
+    comment = b"82; 0 0 COMMENT - EXTENSION postgis \n"
+    assert rp.restore_entries(extension + comment + app) == extension + app
 
 
 def test_restore_refuses_a_copy_that_changed_on_disk(tmp_path: Path) -> None:
@@ -258,6 +289,31 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
     (conf / "secrets.env").write_text("WIFI_PSK=x\n")
     with pytest.raises(SystemExit):
         rp.host_context(conf)
+
+
+def test_disposable_restore_never_targets_the_authority(tmp_path: Path) -> None:
+    sys.path.insert(0, str(ROOT / "test/ftx-2027-iec"))
+    import replica_smoke as lab
+
+    replica, ots, conf, state = _standby(tmp_path)
+    target = "ftx_restore_synthetic"
+    commands = []
+
+    def redirect(cmd: list[str], check: bool) -> None:
+        if cmd[0] != "/usr/bin/chown":
+            mapped = lab.restore_command(cmd, target)
+            if mapped:
+                commands.append(mapped)
+                assert cmd != mapped
+
+    rp.restore(replica, ots, conf, state, run=redirect)
+    assert commands[0][-1] == target
+    assert all("dropdb" not in cmd for cmd in commands)
+    assert any("pg_restore" in cmd for cmd in commands)
+    for cmd in commands[1:]:
+        assert cmd[cmd.index("-d") + 1] == target
+    with pytest.raises(ValueError):
+        lab.restore_command(commands[0], "ots")
 
 
 def test_restore_preserves_browser_leaf_and_account_blocklist(tmp_path: Path) -> None:
