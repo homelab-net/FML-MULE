@@ -555,6 +555,12 @@ fi
 if [ "$OFFLINE" -eq 1 ]; then
   # The setup wizard started this, or ftx_teardown.py with --standard: restart
   # into the chosen role or into setup mode.
+  if [ -f "$CONF/configure.installing" ]; then
+    # A cut before this point requires review before replaying the installer.
+    sync
+    rm -f "$CONF/configure.installing"
+    sync
+  fi
   say "configured as $ROLE; restarting"
   systemctl reboot
   exit 0

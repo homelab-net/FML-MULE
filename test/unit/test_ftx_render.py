@@ -749,3 +749,17 @@ def test_manual_install_respects_standby_scope(
     assert r.main(args) != 0
     captured = capsys.readouterr()
     assert marker not in captured.out + captured.err
+
+
+def test_apply_watches_the_private_setup_recovery_file(tmp_path: Path) -> None:
+    ftx_setup = _load("setup_watch", EX.parent / "ftx_setup.py")
+
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    unit = tmp_path / "etc/systemd/system/ftx-maps-apply.path"
+    paths = [
+        line.split("=", 1)[1]
+        for line in unit.read_text().splitlines()
+        if line.startswith("PathExists=")
+    ]
+    assert "/etc/fml-ftx/" + ftx_setup.CONFIG_PENDING in paths
+    assert "/var/lib/fml-ftx/setup/staging/request.json" in paths
