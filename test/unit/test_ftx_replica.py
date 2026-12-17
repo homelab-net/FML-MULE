@@ -180,19 +180,26 @@ def test_restore_brings_the_host_back_on_the_standbys_database(tmp_path: Path) -
     assert any("dropdb --if-exists ots" in c for c in commands)
     assert any("pg_restore --no-owner --role=ots -d ots" in c for c in commands)
     assert any(rp.RESTORE_CHECK in c for c in commands)
+    restore = next(i for i, cmd in enumerate(ran) if "pg_restore" in cmd)
+    assert ran[restore - 1][-1] == rp.ALLOW_SRS_COPY
+    assert ran[restore + 1][-1] == rp.END_SRS_COPY
 
 
 def test_restore_refuses_sql_errors_before_replacing_files(tmp_path: Path) -> None:
     replica, ots, conf, state = _standby(tmp_path)
     original = (ots / "ca/ca.pem").read_bytes()
 
+    attempted = []
+
     def fail_sql(cmd: list[str], check: bool) -> None:
+        attempted.append(cmd)
         if "pg_restore" in cmd and check:
             raise subprocess.CalledProcessError(1, cmd)
 
     with pytest.raises(subprocess.CalledProcessError):
         rp.restore(replica, ots, conf, state, run=fail_sql)
     assert (ots / "ca/ca.pem").read_bytes() == original
+    assert attempted[-1][-1] == rp.END_SRS_COPY
 
 
 def test_restore_preserves_application_comments() -> None:

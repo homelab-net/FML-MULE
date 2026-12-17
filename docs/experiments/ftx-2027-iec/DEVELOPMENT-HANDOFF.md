@@ -678,7 +678,10 @@ Job 153956888759 exposed a nonzero restore exit. A PostgreSQL 16 fixture
 reproduced an ownership error for an extension comment using hstore.
 The lab log did not identify the failed SQL statement. The restore now
 retains the destination PostGIS comment and checks the restore exit
-before replacing files. Verify the actual OTS archive on the runner.
+before replacing files. Job 153961879120 then failed on a COPY into
+the PostGIS spatial reference table. Restore now grants the application
+role insert permission on that table only for the import and revokes it
+on both completion and error. Verify the actual OTS archive on the runner.
 Account comparison alone does not prove client continuity.
 
 ## All bearer acceptance

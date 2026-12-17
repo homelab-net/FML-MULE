@@ -71,6 +71,10 @@ STATE_FILES = ("setup/nodes.json",)
 EPOCH = "epoch"
 FETCH_TIMEOUT_S = 120
 POSTGIS = "CREATE EXTENSION IF NOT EXISTS postgis;"
+# FTX job 153961879120: COPY of custom coordinate systems is part of the
+# database dump even when there are no custom rows. PostGIS owns the table.
+ALLOW_SRS_COPY = "GRANT INSERT ON public.spatial_ref_sys TO ots"
+END_SRS_COPY = "REVOKE INSERT ON public.spatial_ref_sys FROM ots"
 #: Fails unless the restore brought the accounts back: OpenTAKServer 1.8.4
 #: keeps them in the "user" table (Flask-Security's model).
 RESTORE_CHECK = 'SELECT 1/(SELECT count(*) FROM "user")::int;'
@@ -319,10 +323,15 @@ def restore(
         run([*pg, "psql", "-q", "-d", "ots", "-c", POSTGIS], True)
         # The destination already owns its PostGIS extension metadata.
         # Fail on any error restoring the application objects.
-        run(
-            [*pg, "pg_restore", "--no-owner", "--role=ots", "-d", "ots", str(dump)],
-            True,
-        )
+        sql = [*pg, "psql", "-Xq", "-d", "ots", "-c"]
+        run([*sql, ALLOW_SRS_COPY], True)
+        try:
+            run(
+                [*pg, "pg_restore", "--no-owner", "--role=ots", "-d", "ots", str(dump)],
+                True,
+            )
+        finally:
+            run([*sql, END_SRS_COPY], True)
         run([*pg, "psql", "-q", "-d", "ots", "-c", RESTORE_CHECK], True)
         for name in OTS_PATHS:
             src, dst = tmp / "ots" / name, ots_home / name

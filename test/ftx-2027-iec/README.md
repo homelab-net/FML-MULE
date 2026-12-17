@@ -98,7 +98,8 @@ start a second authority or demonstrate client reconnection. The
 following owner procedure still applies.
 
 The restore filters the archive table of contents to leave the destination
-PostGIS extension comment with its owner. Other SQL errors stop restoration
+PostGIS extension comment with its owner. The temporary insert grant on
+its spatial reference table is revoked after import. SQL errors stop restoration
 before credentials are copied. A failed restore can still leave a partial
 database on the standby. Keep it offline and retry from a known snapshot.
 
