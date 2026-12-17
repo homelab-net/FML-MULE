@@ -1494,26 +1494,46 @@ class NodeRegistry:
             self._save()
             return token, code
 
+    def _discard_invalid_requests(self) -> None:
+        """Under the registry lock, retire invalid waiting codes permanently."""
+        now = self.clock()
+        nodes = self.data["nodes"]
+        invalid = [
+            token
+            for token, node in nodes.items()
+            if node["index"] is None and not 0 <= now - node["asked"] < JOIN_REQUEST_S
+        ]
+        if invalid:
+            for token in invalid:
+                del nodes[token]
+            self._save()
+
+    def known(self, token: str) -> bool:
+        """Keep approved nodes and requests still inside the approval window."""
+        with self.lock:
+            self._discard_invalid_requests()
+            return token in self.data["nodes"]
+
     def pending(self) -> list[tuple[str, float]]:
         """List the addresses waiting, newest first, as (address, asked)."""
-        now = self.clock()
-        rows = [
-            (n.get("from", ""), n["asked"])
-            for n in self.data["nodes"].values()
-            if n["index"] is None and now - n["asked"] < JOIN_REQUEST_S
-        ]
+        with self.lock:
+            self._discard_invalid_requests()
+            rows = [
+                (n.get("from", ""), n["asked"])
+                for n in self.data["nodes"].values()
+                if n["index"] is None
+            ]
         return sorted(rows, key=lambda r: -r[1])
 
     def approve(self, code: str) -> int:
         """Approve the waiting request whose code was typed; return its index."""
         typed = "".join(ch for ch in code if ch.isdigit())
         with self.lock:
-            now = self.clock()
+            self._discard_invalid_requests()
             match = [
                 n
                 for n in self.data["nodes"].values()
                 if n["index"] is None
-                and now - n["asked"] < JOIN_REQUEST_S
                 and len(typed) == JOIN_CODE_DIGITS
                 and hmac.compare_digest(n["code"], typed)
             ]
@@ -1659,8 +1679,14 @@ def host_call(path: str, method: str = "GET", base: str = "https://10.77.0.1") -
     req = urllib.request.Request(  # noqa: S310 - the host on the HaLow link
         base + path, data=b"" if method == "POST" else None, method=method
     )
-    with opener.open(req, timeout=10) as r:
-        return r.status, json.loads(r.read() or b"null")
+    try:
+        with opener.open(req, timeout=10) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as exc:
+        if exc.code != 410:
+            raise
+        exc.close()
+        return exc.code, None
 
 
 class Wizard:
@@ -1797,6 +1823,12 @@ class Wizard:
                 "</p>",
                 refresh=True,
             )
+        if status == 410:
+            self.joining = None
+            return self.setup_home(
+                "This request expired or was replaced. Check the host clock, "
+                "then choose Join a TAK host for a new code."
+            )
         if status == 200 and body:
             body["node"], note = with_mesh_links(
                 body["deployment"],
@@ -1830,11 +1862,13 @@ class Wizard:
         return {"token": token, "code": code}
 
     def node_status(self, token: str) -> tuple[int, dict[str, Any] | None]:
-        """202 while waiting; 200 with the bundle once approved."""
+        """Return 410 for a retired request, 202 while waiting, 200 on approval."""
         import yaml
 
         if self.conf is None:
             return 404, None
+        if not self.registry.known(token):
+            return 410, None
         deployment = yaml.safe_load((self.conf / "deployment.yml").read_text())
         env = {}
         for line in (self.conf / JOIN_SECRETS).read_text().splitlines():

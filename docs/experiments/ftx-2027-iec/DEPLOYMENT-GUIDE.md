@@ -135,6 +135,10 @@ side. It offers two buttons:
    **Approve**. The new node then fetches the deployment and its secrets from
    the host, configures itself and restarts on the same Wi-Fi. The host takes
    join requests only from the HaLow side, one waiting request per address.
+   The host discards waiting codes it sees outside the approval window
+   (`JOIN_REQUEST_S` in `ftx_setup.py`), including requests dated in its future.
+   If the client returns to setup, check the host clock and choose **Join a
+   TAK host** again. Use the new code. This does not revoke an approved node.
 
 What is tested: the host's configure step ran offline on the lab node and the
 administrator password changed to the chosen one; the host and client pages

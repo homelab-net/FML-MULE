@@ -1395,3 +1395,52 @@ def test_mesh_does_not_claim_ambiguous_or_reserved_radios() -> None:
             dep, node, [{"interface": node[key], "bearer": "wifi"}], render
         )
         assert kept == node and "already assigned" in note
+
+
+def test_future_join_cannot_be_approved(tmp_path: Path) -> None:
+    clock = Clock()
+    reg = su.NodeRegistry(tmp_path / "nodes.json", clock)
+    _, code = reg.request()
+    clock.t -= 1
+    with pytest.raises(su.SetupError):
+        reg.approve(code)
+
+
+@pytest.mark.parametrize("offset", [-1, su.JOIN_REQUEST_S])
+def test_discard_invalid_join_across_restart(tmp_path: Path, offset: int) -> None:
+    clock = Clock()
+    path = tmp_path / "nodes.json"
+    reg = su.NodeRegistry(path, clock)
+    _, code = reg.request()
+    clock.t += offset
+    assert reg.pending() == []
+    clock.t -= offset
+    with pytest.raises(su.SetupError):
+        su.NodeRegistry(path, clock).approve(code)
+
+
+def test_expired_join_returns_to_setup_without_configuring(tmp_path: Path) -> None:
+    clock = Clock()
+    conf = tmp_path / "host"
+    su.write_conf(conf, *su.host_config("Ex", "W", "a-long-admin-pw"))
+    (conf / su.JOIN_SECRETS).write_text("")
+    host = _wizard(tmp_path, conf, [].append)
+    host.registry.clock = clock
+    port = _serve(host)
+
+    def call(path: str, method: str = "GET") -> tuple[int, object]:
+        if method == "POST":
+            return 200, host.node_request("example.invalid")
+        return su.host_call(path, base=f"http://127.0.0.1:{port}")
+
+    actions: list[dict] = []
+    client = _wizard(tmp_path / "client", tmp_path / "client", actions.append, call)
+    assert b"Waiting for approval" in client.setup_client_start()
+    old = client.joining["token"]
+    clock.t += su.JOIN_REQUEST_S
+    page = client.setup_home()
+    assert b"Join a TAK host" in page
+    assert client.joining is None
+    assert actions == [{"uplink": True}]
+    assert b"Waiting for approval" in client.setup_client_start()
+    assert client.joining["token"] != old
