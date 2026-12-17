@@ -369,3 +369,64 @@ def test_marti_denial_requires_each_old_certificate(
         monkeypatch.setattr(marti, "monotonic", clock.__next__)
         with pytest.raises(RuntimeError):
             marti.require_denial("example.invalid", pairs)
+
+
+@pytest.mark.parametrize("response", [b"", b"data", TimeoutError("no response")])
+def test_native_refusal_needs_eof(
+    monkeypatch: pytest.MonkeyPatch, response: bytes | Exception
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    import marti_smoke as marti
+
+    client = MagicMock()
+    stream = client.return_value.__enter__.return_value
+    stream.recv.side_effect = [response]
+    monkeypatch.setattr(marti.smoke, "cot_connect", client)
+    pair = Path("original"), Path("synthetic")
+    if response == b"":
+        marti.require_native_refusal("example.invalid", pair)
+    else:
+        with pytest.raises((RuntimeError, TimeoutError)):
+            marti.require_native_refusal("example.invalid", pair)
+    client.assert_called_once_with("example.invalid", *pair)
+    stream.recv.assert_called_once()
+
+
+def test_restart_requires_both_established_connections_to_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    import marti_smoke as marti
+
+    for left, right in ((True, True), (True, False), (False, True)):
+        old, control = MagicMock(), MagicMock()
+        old.closed, control.closed = left, right
+        if left and right:
+            marti.require_cutoff(old, control)
+        else:
+            with pytest.raises(RuntimeError):
+                marti.require_cutoff(old, control)
+
+
+def test_listener_stop_refuses_an_unrelated_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    import marti_smoke as marti
+
+    kill = MagicMock()
+    child = MagicMock(pid=42)
+    child.poll.return_value = None
+    monkeypatch.setattr(marti.os, "killpg", kill)
+    monkeypatch.setattr(marti.os, "getpid", lambda: 42)
+    with pytest.raises(RuntimeError):
+        marti.stop_listener(child)
+    monkeypatch.setattr(marti.os, "getpid", lambda: 1)
+    monkeypatch.setattr(marti.os, "getpgid", lambda _: 99)
+    with pytest.raises(RuntimeError):
+        marti.stop_listener(child)
+    kill.assert_not_called()
+    monkeypatch.setattr(marti.os, "getpgid", lambda _: child.pid)
+    marti.stop_listener(child)
+    kill.assert_called_once_with(child.pid, marti.signal.SIGTERM)
+    child.wait.assert_called_once()
