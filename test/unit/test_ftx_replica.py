@@ -386,6 +386,8 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
     (conf / "secrets.env").write_text(f"HOST_CA_PEM_B64={b64}\n")
     ctx = rp.host_context(conf)
     assert ctx.verify_mode == ssl.CERT_REQUIRED
+    assert ctx.check_hostname
+    assert not ctx.hostname_checks_common_name
     assert [c["subject"] for c in ctx.get_ca_certs()] == [
         ((("commonName", "example-ca"),),)
     ]
@@ -757,3 +759,95 @@ def test_lab_requires_explicit_private_replica_refusal(
     response.getheader.return_value = cache
     with pytest.raises(RuntimeError):
         lab.check_replica_denial(client)
+
+
+@pytest.mark.parametrize(
+    "case", ["match", "wrong-name", "common-name-only", "redirect"]
+)
+def test_backup_request_requires_trusted_service_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Observe HTTP only after a real loopback TLS handshake."""
+    import base64
+    import http.server
+    import ssl
+    import threading
+    import urllib.error
+
+    monkeypatch.syspath_prepend(str(ROOT / "os/ftx-2027-iec"))
+    files = _served(tmp_path)
+    key, cert = tmp_path / "key.pem", tmp_path / "cert.pem"
+    host = "localhost"
+    name = "other.example" if case == "wrong-name" else host
+    san = (
+        [] if case == "common-name-only" else ["-addext", f"subjectAltName=DNS:{name}"]
+    )
+    subprocess.run(  # noqa: S603 (fixed command and disposable test material)
+        [
+            "/usr/bin/openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-days",
+            "1",
+            "-subj",
+            f"/CN={host}",
+            *san,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    trusted = base64.b64encode(cert.read_bytes()).decode()
+    monkeypatch.setattr(rp, "read_env", lambda _: {"HOST_CA_PEM_B64": trusted})
+    received = []
+
+    class Backup(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            received.append((self.path, self.headers.get(rp.TOKEN_HEADER) == TOKEN))
+            if case == "redirect":
+                self.send_response(302)
+                self.send_header("Location", "/elsewhere")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(files[Path(self.path).name])
+
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    out = tmp_path / "receiver"
+    with http.server.HTTPServer(("127.0.0.1", 0), Backup) as server:
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        prefix = "/setup/replica/"
+        base = f"https://{host}:{server.server_port}{prefix}"
+        try:
+            if case == "match":
+                rp.pull(base, TOKEN, out)
+                assert (out / rp.SNAPSHOT).read_bytes() == files[rp.SNAPSHOT]
+                assert received == [
+                    (prefix + n, True) for n in (rp.MANIFEST, rp.SNAPSHOT)
+                ]
+            elif case == "redirect":
+                with pytest.raises(urllib.error.HTTPError) as redirect:
+                    rp.pull(base, TOKEN, out)
+                assert redirect.value.code == 302
+                assert received == [(prefix + rp.MANIFEST, True)]
+            else:
+                with pytest.raises(urllib.error.URLError) as error:
+                    rp.pull(base, TOKEN, out)
+                assert isinstance(error.value.reason, ssl.SSLCertVerificationError)
+                assert not received
+                assert not out.exists()
+        finally:
+            server.shutdown()
+            thread.join()

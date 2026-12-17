@@ -13,10 +13,12 @@ import re
 import secrets
 import select
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
@@ -72,7 +74,6 @@ def transfer(copy: Path, conf: Path) -> dict:
     """Exercise the installed setup route and the standby's normal pull."""
     manifest = replica.export()
     context = replica.host_context()
-    context.check_hostname = True
     client = http.client.HTTPSConnection(
         "ots.ftx.lan", context=context, timeout=replica.FETCH_TIMEOUT_S
     )
@@ -80,6 +81,19 @@ def transfer(copy: Path, conf: Path) -> dict:
         check_replica_denial(client)
     finally:
         client.close()
+    # The staged leaf names the DNS service only. Reach the same lab
+    # listener by address with a dummy grant. A 403 is already too late.
+    address = socket.gethostbyname("ots.ftx.lan")
+    try:
+        replica.pull(
+            f"https://{address}/setup/replica/", secrets.token_hex(32), copy, conf=conf
+        )
+    except urllib.error.URLError as error:
+        if not isinstance(error.reason, ssl.SSLCertVerificationError):
+            raise
+    else:
+        raise RuntimeError("standby accepted an address outside the certificate")
+    print("PASS  standby rejected the unnamed address during TLS")
     token = replica.read_env(replica.CONF / "secrets.env")["REPLICA_TOKEN"]
     result = replica.pull("https://ots.ftx.lan/setup/replica/", token, copy, conf=conf)
     if not result.startswith("pulled "):
@@ -233,7 +247,6 @@ def check_restore() -> None:
     if os.getpid() != 1:
         raise RuntimeError("requires the isolated workload runner")
     context = replica.host_context()
-    context.check_hostname = True
     client = http.client.HTTPSConnection(
         "ots.ftx.lan", context=context, timeout=replica.FETCH_TIMEOUT_S
     )
@@ -284,7 +297,6 @@ def check_restore() -> None:
             # Use the installed authority's retained CA as it would after
             # stepping down. This lab endpoint also has the browser DNS name.
             context = replica.host_context()
-            context.check_hostname = True
             context.load_cert_chain(cert, key)
             if not smoke.ots_bootstrap.Api(admin.base).login(name, password):
                 raise RuntimeError("synthetic login before deactivation failed")

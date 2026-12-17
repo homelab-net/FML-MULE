@@ -14,7 +14,7 @@ node's own files that make it the host. Deciding when to promote is separate.
             by the setup wizard, which serves them to the standby.
   pull      on the standby, as root (ftx-replica-pull.timer): fetch the newest
             snapshot from https://ots.<domain>/setup/replica/, checked against
-            the host's CA and the snapshot's own SHA-256.
+            the host's CA, service name and the snapshot's own SHA-256.
   promote   on the standby, as root: restore the newest snapshot over this
             node's TAK server, make this node the host at the host's address,
             and run install.sh --configure, which restarts it.
@@ -245,14 +245,11 @@ def host_context(conf: Path = CONF) -> ssl.SSLContext:
         raise SystemExit("no HOST_CA_PEM_B64 in secrets.env: rejoin from the host")
     ctx = ssl.create_default_context(cadata=pem.decode("ascii"))
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    # OpenTAKServer 1.8.4 issues its server certificate for the name
-    # "opentakserver" (blueprints/cli.py issue_server_certificate:
-    # ca.issue_certificate("opentakserver", True)), not ots.<domain>, so the
-    # name cannot match (lab, 2026-12-15: "Hostname mismatch"). The chain to
-    # the host's own CA is still required, as the LoRa gateway does it
-    # (--no-hostname-check), and only that CA's holder can present one.
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_REQUIRED
+    # B-26 uses the HTTPS service, not the native TAK listener.
+    # Python ssl.SSLContext.hostname_checks_common_name defaults to true:
+    # "falls back to verify the cert's subject common name" without a SAN.
+    # Require the service SAN issued by ftx-browser-tls.sh instead.
+    ctx.hostname_checks_common_name = False
     return ctx
 
 
@@ -309,6 +306,8 @@ def pull(
     if fetch is None:
         from ftx_setup import host_opener
 
+        if not base_url.startswith("https://"):
+            raise ValueError("standby transfer requires HTTPS")
         opener = host_opener(host_context())
 
         def fetch(name: str) -> bytes:
