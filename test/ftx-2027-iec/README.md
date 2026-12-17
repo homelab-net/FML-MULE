@@ -602,6 +602,12 @@ Keep the partition, return and application checks in both runs.
 Discard a comparison if either node reports a different primary.
 No installed configuration changes.
 
+This disposable comparison branch runs both scenarios on separate
+fresh runners. The control keeps the original topology. The second job
+adds only `--stable-primary` and publishes `ftx-primary-comparison`.
+Both retain the same checks. A failure of either stays visible. The
+candidate cannot clear a failed control or authorize a deployment.
+
 Compare `stable_primary` and `icmp_wait_s` in the summaries. The probe
 clock starts after any explicit repair and ends with a reply. A timeout
 prints the elapsed time and attempt count before failing. Measure
