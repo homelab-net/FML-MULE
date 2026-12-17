@@ -157,7 +157,9 @@ sets no retention period beyond the teardown.
 
 1. Decide whether to keep the exercise record. If yes, copy it off the host
    first (`DEPLOYMENT-GUIDE.md` section 13).
-2. Run the teardown on every node (section 13).
+2. Preview and run teardown on every node (section 13). Keep a node out
+   of service if cleanup fails. Confirm the new setup network and check
+   that the previous credentials fail before reuse.
 3. Remind participants to clear their phones and radios.
 
 ## 4. Failure drills
