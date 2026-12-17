@@ -664,6 +664,10 @@ and the compiled UI from run 49943759599 reproduced a 16 px map inset
 and a location panel obscuring Chat. With the participant CSS correction,
 the map filled each test viewport and Chat and Escape worked. Recheck
 against the live isolated authority before accepting the browser.
+Job 153953123621 passed synthetic traffic on each remaining IP path,
+the partition and native reconnection. Socket.IO returned HTTP 400 on
+each viewport. The proxy now supplies the external scheme and host for
+Engine.IO origin checks. Repeat both browser passes.
 Chromium and its dependencies are staged before isolation and
 are test-host-only. The historical-access scenario remains separate.
 
