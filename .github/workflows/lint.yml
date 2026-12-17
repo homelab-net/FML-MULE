@@ -203,7 +203,7 @@ jobs:
           sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
             /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/offline_smoke.py \
             --secrets /etc/fml-ftx/ots-admin.env --out /tmp/ftx-smoke.json \
-            --workload-dir /tmp/ftx-loads
+            --workload-dir /tmp/ftx-loads --check-replica
           mkdir /tmp/ftx-summaries
           export_summary() {
             sudo python3 os/ftx-2027-iec/ftx_collect.py --evidence "$1" \
