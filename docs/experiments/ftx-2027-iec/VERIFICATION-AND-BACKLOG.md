@@ -342,9 +342,23 @@ running host withholds the bundle until both flushes succeed. If the
 directory sync fails after rename, disk state is uncertain. Check the
 assignment before retrying. A stale standby can still lack the update.
 
+At 38f045f a reset after `configure` returned lost all new inputs. Forcing
+the deployment file to disk before a mid-write reset produced a new
+deployment with the previous node and secrets. In the revised guest,
+reset separately after publishing each of the three files. On remount,
+the root apply command completed all three from the private pending
+record before reaching a stand-in installer. After the final handoff
+the inputs also survived an immediate reset. In a separate systemd 257
+guest, starting the path unit with a pending record and no wizard
+request launched the apply unit and reached the stand-in once.
+
+This covers setup input recovery only. The installer changes services
+and credentials. After leaving setup mode, an interrupted install
+requires inspection. The wizard refuses requests during that interval.
+
 The simulated reset discards guest memory. It does not model a dying
 bank, card controller, actual nginx reload, database recovery or an
-interrupted promotion. Keep O-11 open. Settings, snapshots, uploads
+interrupted promotion. Keep O-11 open. Installed settings, snapshots, uploads
 and multi-file updates still require interruption trials.
 
 ## 4. Upstream compatibility limits

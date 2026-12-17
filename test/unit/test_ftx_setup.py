@@ -1818,3 +1818,109 @@ def test_failed_request_preserves_previous_code(
     with pytest.raises(OSError, match="storage"):
         reg.request()
     assert reg.known(token)
+
+
+@pytest.mark.parametrize("index", [1, 2])
+@pytest.mark.parametrize("stop", ["deployment.yml", "node.yml", "secrets.env"])
+def test_recover_setup_after_interrupted_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: str, index: int
+) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    su.setup_mode(conf)
+    dep, node, env = su.host_config("Example", "EXAMPLE", "example-only-password")
+    if index != node["index"]:
+        from ftx_render import join_secrets
+
+        node = su.node_for(index, dep["lan"]["prefix"])
+        env = join_secrets(index, env)
+    args = ["apply", "--conf", str(conf), "--state", str(state)]
+    ask = su.request_apply(state / "staging")
+    ask({"configure": {"deployment": dep, "node": node, "secrets": env}})
+    publish = su.publish_record
+
+    def interrupt(path: Path, text: str, *, public: bool = False) -> None:
+        publish(path, text, public=public)
+        if path.name == stop:
+            raise SystemExit("simulated interruption")
+
+    installs = []
+
+    def install(cmd: list[str], **kwargs: object) -> None:
+        assert not (conf / su.SETUP_MARKER).exists()
+        assert yaml.safe_load((conf / "deployment.yml").read_text()) == dep
+        assert yaml.safe_load((conf / "node.yml").read_text()) == node
+        assert (
+            dict(
+                line.split("=", 1)
+                for line in (conf / "secrets.env").read_text().splitlines()
+            )
+            == env
+        )
+        assert (conf / "secrets.env").stat().st_mode & 0o077 == 0
+        installs.append(cmd)
+
+    monkeypatch.setattr(su.subprocess, "run", install)
+    with monkeypatch.context() as cut:
+        cut.setattr(su, "publish_record", interrupt)
+        with pytest.raises(SystemExit, match="simulated interruption"):
+            su.main(args)
+    assert not installs
+    with pytest.raises(su.SetupError):
+        su.setup_mode(conf)
+    pending = conf / su.CONFIG_PENDING
+    assert pending.stat().st_mode & 0o077 == 0
+    assert (conf / su.SETUP_MARKER).exists()
+    assert not (state / "staging/request.json").exists()
+    port = _serve(_wizard(tmp_path, conf, lambda req: pytest.fail("second request")))
+    for method in ("GET", "POST"):
+        assert _req(port, method, "/setup/host")[0] == 503
+    if stop == "node.yml":
+        ask({"configure": {"deployment": {}, "node": {}, "secrets": {}}})
+    assert su.main(args) == 0
+    assert not pending.exists()
+    assert not (state / "staging/request.json").exists()
+    assert len(installs) == 1 and "--configure" in installs[0]
+
+
+def test_failed_configuration_is_not_replayed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    su.setup_mode(conf)
+    dep, node, env = su.host_config("Example", "EXAMPLE", "example-only-password")
+    ask = su.request_apply(state / "staging")
+    ask({"configure": {"deployment": dep, "node": node, "secrets": env}})
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise OSError("synthetic media failure")
+
+    monkeypatch.setattr(su, "write_conf", fail)
+    assert su.main(["apply", "--conf", str(conf), "--state", str(state)]) == 1
+    assert (conf / su.CONFIG_FAILED).read_bytes() == b""
+    assert not (conf / su.CONFIG_PENDING).exists()
+    assert not (state / "staging/request.json").exists()
+    assert _req(_serve(_wizard(tmp_path, conf, ask)), "GET", "/setup/")[0] == 503
+
+
+def test_installer_failure_stays_out_of_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    su.setup_mode(conf)
+    dep, node, env = su.host_config("Example", "EXAMPLE", "example-only-password")
+    ask = su.request_apply(state / "staging")
+    ask({"configure": {"deployment": dep, "node": node, "secrets": env}})
+
+    def refuse(cmd: list[str], *, check: bool) -> None:
+        assert check
+        assert (conf / su.CONFIG_INSTALLING).exists()
+        assert not (conf / su.CONFIG_PENDING).exists()
+        raise su.subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(su.subprocess, "run", refuse)
+    assert su.main(["apply", "--conf", str(conf), "--state", str(state)]) == 1
+    assert (conf / su.CONFIG_FAILED).read_bytes() == b""
+    assert not (conf / su.CONFIG_PENDING).exists()
+    assert not (conf / su.SETUP_MARKER).exists()
+    with pytest.raises(su.SetupError):
+        su.setup_mode(conf)

@@ -177,6 +177,21 @@ request someone else made carries a code only their screen shows. Anyone who
 could put a fake host on that cable during setup could hand a client a wrong
 configuration, so set nodes up on a cable you control.
 
+### If power fails during setup
+
+Use the same updated build on both nodes. Reinstall the rendered units
+before testing recovery. With the new path watcher, a node still in setup
+mode can finish writing its configuration on boot. Wait for the chosen
+Wi-Fi and confirm the node role and address before admitting participants.
+Do not submit a second configuration during recovery.
+
+If setup reports failure or stays unavailable after a restart, isolate the
+node. Keep the other node available for independent checks. A maintainer
+checks storage, the setup service and the last confirmed role before
+restoring a known-good image. Do not delete markers to force a retry.
+An interruption during installation can leave services partly configured.
+Do not copy the pending file into a report. It contains setup secrets.
+
 ### Alternative: install from files
 
 The earlier path, kept for a laptop-prepared deployment. On each node, as root:
@@ -977,7 +992,7 @@ absent, but partially applied or falsely acknowledged changes fail.
 After takeover compare against the last transferred copy as well as the
 original host. Flag every missing confirmed change for owner disposition.
 
-The local file flushes in `ftx_durable.py` cover the node registry,
+The local file flushes in `ftx_durable.py` cover setup inputs, the node registry,
 individual access records and the takeover number. They do not make a database update, proxy reload,
 configuration bundle or replication atomic as a group. See the
 [simulated reset](VERIFICATION-AND-BACKLOG.md#power-interruption-o-11).

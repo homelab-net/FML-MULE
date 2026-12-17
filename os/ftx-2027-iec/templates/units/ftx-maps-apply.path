@@ -6,5 +6,10 @@ Description=Watch for FTX map install requests
 [Path]
 PathExists=/var/lib/fml-ftx/setup/staging/request.json
 
+# systemd.path(5): "Multiple directives may be combined, of the same and
+# of different types, to watch multiple paths." Without this second path
+# only the wizard queue triggers apply, leaving interrupted inputs stranded.
+PathExists=/etc/fml-ftx/configure.pending
+
 [Install]
 WantedBy=multi-user.target

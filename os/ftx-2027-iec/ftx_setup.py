@@ -760,6 +760,9 @@ def request_apply(staging: Path) -> Callable[[dict[str, Any]], None]:
 
     def ask(req: dict[str, Any]) -> None:
         staging.mkdir(parents=True, exist_ok=True)
+        if "configure" in req:
+            publish_record(staging / "request.json", json.dumps(req))
+            return
         tmp = staging / "request.json.new"
         tmp.write_text(json.dumps(req))
         os.replace(tmp, staging / "request.json")
@@ -1160,6 +1163,9 @@ def host_config(
 
 #: The marker that says this node has not been set up yet.
 SETUP_MARKER = "setup-mode"
+CONFIG_PENDING = "configure.pending"
+CONFIG_FAILED = "configure.failed"
+CONFIG_INSTALLING = "configure.installing"
 #: Setup mode's own network, apart from DEFAULT_PREFIX.
 SETUP_LAN = "10.78.0.0/16"
 SETUP_ADDRESS = "10.78.0.1"
@@ -1215,12 +1221,15 @@ def write_conf(
     import yaml
 
     conf.mkdir(parents=True, exist_ok=True)
-    (conf / "deployment.yml").write_text(yaml.safe_dump(deployment, sort_keys=False))
-    (conf / "node.yml").write_text(yaml.safe_dump(node, sort_keys=False))
-    sec = conf / "secrets.env"
-    sec.touch(mode=0o600)
-    sec.chmod(0o600)
-    sec.write_text("".join(f"{k}={v}\n" for k, v in env.items()))
+    publish_record(
+        conf / "deployment.yml",
+        yaml.safe_dump(deployment, sort_keys=False),
+        public=True,
+    )
+    publish_record(
+        conf / "node.yml", yaml.safe_dump(node, sort_keys=False), public=True
+    )
+    publish_record(conf / "secrets.env", "".join(f"{k}={v}\n" for k, v in env.items()))
 
 
 def in_join_network(address: str) -> bool:
@@ -1252,6 +1261,11 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
     (an interface name that matches nothing), so nodes in setup mode never meet
     each other's DHCP. Its Wi-Fi is the setup Wi-Fi printed by the installer.
     """
+    if any(
+        (conf / name).exists()
+        for name in (CONFIG_PENDING, CONFIG_FAILED, CONFIG_INSTALLING)
+    ):
+        raise SetupError("configuration in progress or interrupted")
     if (conf / "deployment.yml").exists() and not (conf / SETUP_MARKER).exists():
         raise SetupError("this node is already set up; nothing was changed")
     wifi = conf / "setup-wifi.txt"
@@ -1270,10 +1284,10 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
     deployment["lan"] = {"prefix": SETUP_LAN, "authority_address": SETUP_ADDRESS}
     node["address"] = SETUP_ADDRESS
     node["uplink_interface"] = "setupnone0"
+    conf.mkdir(parents=True, exist_ok=True)
+    publish_record(conf / SETUP_MARKER, "")
     write_conf(conf, deployment, node, env)
-    (conf / SETUP_MARKER).write_text("")
-    wifi.touch(mode=0o600)
-    wifi.write_text(f"SETUP_SSID={ssid}\nSETUP_PASSPHRASE={env['WIFI_PSK']}\n")
+    publish_record(wifi, f"SETUP_SSID={ssid}\nSETUP_PASSPHRASE={env['WIFI_PSK']}\n")
     return {"ssid": ssid, "passphrase": env["WIFI_PSK"]}
 
 
@@ -1281,6 +1295,51 @@ def configure(conf: Path, req: dict[str, Any]) -> None:
     """As root: write the wizard's chosen configuration and leave setup mode."""
     write_conf(conf, req["deployment"], req["node"], req["secrets"])
     (conf / SETUP_MARKER).unlink(missing_ok=True)
+    sync_directory(conf)
+
+
+def apply_configuration(conf: Path, req: Path, chosen: dict[str, Any]) -> int:
+    """Recover the root-owned input bundle only while still in setup mode."""
+    pending = conf / CONFIG_PENDING
+    failed = conf / CONFIG_FAILED
+    installing = conf / CONFIG_INSTALLING
+    try:
+        if not (conf / SETUP_MARKER).exists() or failed.exists() or installing.exists():
+            raise SetupError("configuration unavailable")
+        if pending.exists():
+            chosen = json.loads(pending.read_text())
+        else:
+            publish_record(pending, json.dumps(chosen))
+        # The wizard owns staging. Only the private copy controls recovery.
+        req.unlink(missing_ok=True)
+        sync_directory(req.parent)
+        configure(conf, chosen)
+        # Never replay installer side effects automatically. The installer
+        # clears this marker after flushing its output and before reboot.
+        publish_record(installing, "")
+        pending.unlink()
+        sync_directory(conf)
+        subprocess.run(  # noqa: S603 - installed script and fixed arguments
+            ["/bin/bash", str(HERE / "install.sh"), "--configure"], check=True
+        )
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        subprocess.CalledProcessError,
+    ):
+        if pending.exists() or installing.exists():
+            publish_record(failed, "")
+            pending.unlink(missing_ok=True)
+            installing.unlink(missing_ok=True)
+            sync_directory(conf)
+        req.unlink(missing_ok=True)
+        sync_directory(req.parent)
+        print("configuration refused or interrupted; check the node", file=sys.stderr)
+        return 1
+    return 0
 
 
 #: Accounts nginx refuses on the Marti API (8443), one regex a line. A blocked
@@ -2444,11 +2503,30 @@ def make_handler(wiz: Wizard) -> type:
                 403,
             )
 
+        def _configuring(self) -> bool:
+            if wiz.conf is None:
+                return False
+            if (wiz.conf / CONFIG_FAILED).exists():
+                message = "Setup failed. Keep this node isolated and check storage."
+            elif any(
+                (wiz.conf / name).exists()
+                for name in (CONFIG_PENDING, CONFIG_INSTALLING)
+            ):
+                message = (
+                    "Setup in progress. If interrupted, check the node before use."
+                )
+            else:
+                return False
+            self._send(page("Setup unavailable", f"<p>{message}</p>"), 503)
+            return True
+
         def do_GET(self) -> None:
             if self.path.startswith(JOIN_PREFIX):
                 return self._send(
                     b"Ask the exercise administrator for an account.", 410
                 )
+            if self._configuring():
+                return
             if wiz.in_setup_mode():
                 if not on_setup_wifi(self._client()):
                     return self._not_setup_wifi()
@@ -2490,6 +2568,8 @@ def make_handler(wiz: Wizard) -> type:
         def do_POST(self) -> None:
             form = self._form()
             action = self.path.rstrip("/").rsplit("/", 1)[-1]
+            if self._configuring():
+                return
             if wiz.in_setup_mode():
                 if not on_setup_wifi(self._client()):
                     return self._not_setup_wifi()
@@ -2601,6 +2681,8 @@ def main(argv: list[str]) -> int:
         return 0
     if a.command == "apply":
         req = staging / "request.json"
+        if (a.conf / CONFIG_PENDING).exists():
+            return apply_configuration(a.conf, req, {})
         body = json.loads(req.read_text())
         if body.get("uplink"):
             req.unlink()
@@ -2608,19 +2690,7 @@ def main(argv: list[str]) -> int:
                 subprocess.run(cmd, check=False)  # noqa: S603 - fixed commands
             return 0
         if body.get("configure"):
-            req.unlink()
-            if not (a.conf / SETUP_MARKER).exists():
-                # Only a node in setup mode is configured from the page; a
-                # set-up node keeps its settings (audit, 2026-12-14).
-                print("refused: this node is already set up", file=sys.stderr)
-                return 1
-            configure(a.conf, body["configure"])
-            # install.sh --configure downloads nothing and ends by rebooting.
-            subprocess.run(  # noqa: S603 - the installed tree's own installer
-                ["/bin/bash", str(HERE / "install.sh"), "--configure"],
-                check=False,
-            )
-            return 0
+            return apply_configuration(a.conf, req, body["configure"])
         if "refuse_radios" in body:
             req.unlink()
             write_refused(a.conf, [str(n) for n in body["refuse_radios"]])

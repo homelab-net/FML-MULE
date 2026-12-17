@@ -84,6 +84,22 @@ This demonstrates the single-node lab's WAN independence when executed.
 It does not qualify physical Wi-Fi, a second node, browser assets, handset
 GPS, real radios or physical reboot. Those remain separate scenarios.
 
+## Interrupted setup (B-16 and O-11)
+
+Use a disposable isolated guest and synthetic settings only. Compare a
+clean boot with a reset after each of the deployment, node and secrets
+writes. Start the rendered path watcher with only the private recovery
+record in `/etc/fml-ftx`. Check that the installer receives the entire
+original selection once. A competing wizard request cannot replace it.
+Verify host and access inputs separately, including secret scope. Check
+the wizard refuses reads and writes while recovery is incomplete.
+Keep the pending file and all credentials out of evidence.
+
+Observe setup exit, installation and the eventual service restart
+separately. An input-only replay with a stand-in installer gives no
+evidence of successful installation. See the deployment guide for the
+physical battery swap and failure procedure.
+
 ## Bootstrap and account revocation (Epic 2.5)
 
 The isolated workload job checks the Marti roster over 8443. It enrolls
