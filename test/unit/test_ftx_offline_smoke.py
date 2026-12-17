@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import runpy
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -77,3 +79,42 @@ def test_workloads_follow_successful_smoke_only(
         expected = expected[: expected.index(fail_at) + 1]
     assert calls == expected
     assert bool(status) == (fail_at is not None)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_itak_settings_require_login(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    check = runpy.run_path(str(ROOT / "test/ftx-2027-iec/browser_ui_smoke.py"))[
+        "check_itak"
+    ]
+    page = Mock()
+    page.evaluate.return_value = [status, ""]
+    check(page, "https://example.invalid", port=12345, signed_in=False)
+    with pytest.raises(RuntimeError):
+        check(page, "https://example.invalid", port=12345, signed_in=True)
+
+
+def test_itak_settings_are_server_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    check = runpy.run_path(str(ROOT / "test/ftx-2027-iec/browser_ui_smoke.py"))[
+        "check_itak"
+    ]
+    page = Mock()
+    host = "example.invalid"
+    settings = f"OpenTAKServer_{host},{host},12345,SSL"
+    page.evaluate.return_value = [200, settings]
+    check(page, "https://" + host, port=12345, signed_in=True)
+    with pytest.raises(RuntimeError):
+        check(page, "https://" + host, port=12345, signed_in=False)
+    for wrong in (
+        settings + ",synthetic-extra",
+        settings.replace("SSL", "TCP"),
+        settings.replace(host, "other.invalid"),
+        settings.replace("12345", "443"),
+    ):
+        page.evaluate.return_value = [200, wrong]
+        with pytest.raises(RuntimeError) as failed:
+            check(page, "https://" + host, port=12345, signed_in=True)
+        assert wrong not in str(failed.value)

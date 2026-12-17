@@ -55,6 +55,29 @@ Object.defineProperty(navigator, 'geolocation', {value: {
 """
 
 
+def check_itak(page: Page, base: str, port: int, *, signed_in: bool) -> None:
+    """Verify OTS 1.8.4 api.get_settings without recording a QR or user data."""
+    status, payload = page.evaluate(
+        """async base => {
+            if (location.origin !== base) throw new Error("Unexpected origin");
+            const r = await fetch("/api/itak_qr_string", {
+                mode: "same-origin", redirect: "error", cache: "no-store",
+                headers: {Accept: "application/json"}
+            });
+            return [r.status, r.ok ? await r.text() : ""];
+        }""",
+        base,
+    )
+    if not signed_in:
+        if status not in (401, 403):
+            raise RuntimeError("Expected anonymous QR denial")
+        return
+    # OTS api.py: "OpenTAKServer_SERVER-ADDRESS,SERVER-ADDRESS,8089,SSL"
+    host = urlsplit(base).hostname
+    if status != 200 or payload != f"OpenTAKServer_{host},{host},{port},SSL":
+        raise RuntimeError("Unexpected iTAK server settings")
+
+
 def check_consent(page: Page) -> None:
     """Require cancellation before acquisition and retry after denial."""
     from playwright.sync_api import expect
@@ -107,7 +130,13 @@ def check_map_size(
 
 def main() -> int:
     """Test layout, tool interactions, fullscreen and no unsolicited writes."""
+    import sys
+    from pathlib import Path
+
     from playwright.sync_api import Response, Route, expect, sync_playwright
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "os/ftx-2027-iec"))
+    from ftx_status import OTS_SSL_PORT
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--origin", required=True)
@@ -174,10 +203,15 @@ def main() -> int:
                 page.on("response", record_response)
                 try:
                     page.goto(base + "/login")
+                    stage = "itak-anonymous"
+                    check_itak(page, base, OTS_SSL_PORT, signed_in=False)
+                    stage = "login"
                     page.get_by_placeholder("Username", exact=True).fill(username)
                     page.get_by_placeholder("Your password", exact=True).fill(password)
                     page.get_by_role("button", name="Login", exact=True).click()
                     page.wait_for_url("**/dashboard", timeout=30000)
+                    stage = "itak-settings"
+                    check_itak(page, base, OTS_SSL_PORT, signed_in=True)
                     stage = "participant-map"
                     page.goto(base + "/map?participant=1")
                     map_view = page.locator(".ftx-map-paper .leaflet-container")
