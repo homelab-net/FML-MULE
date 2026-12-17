@@ -644,7 +644,11 @@ do not claim actual bearer, handset or field qualification.
 
 The gate additionally exercises native direct messages in both
 directions and runs the compiled browser UI smoke from EUD B
-after restoration, with a verified local TLS leaf and public CA.
+before interruption and after restoration, with a verified local TLS
+leaf and public CA. Job 153934610921 passed synthetic enrollment, position,
+group and direct delivery, location-free persistence, maps and status.
+The first single-link ping failed before browser execution. Inspect both
+mesh tables on failure before interpreting this as service recovery.
 Chromium and its dependencies are staged before isolation and
 are test-host-only. The historical-access scenario remains separate.
 
