@@ -184,6 +184,12 @@ def main() -> int:
     sides["host"].gw.send_heartbeat("handover")
     wait(lambda: sides["standby"].heard.exists())
     rp.write_epoch(0, sides["standby"].state)
+    received = json.loads(sides["standby"].heard.read_text())["heard_at"]
+    got = decide("standby", standby_node, received - fo.SILENCE_S, True)
+    check(
+        "local clock before handover receipt: no promotion",
+        got["action"] == "wait" and not promoted,
+    )
     got = decide("standby", standby_node, time.time(), True)
     check(
         "a handover heartbeat: the standby takes over at once",

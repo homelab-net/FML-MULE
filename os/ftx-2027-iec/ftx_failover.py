@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import math
 import socket
 import sys
 import time
@@ -70,6 +71,18 @@ def _load(name: str) -> ModuleType:
     return mod
 
 
+def elapsed(now: float, observed: object) -> float | None:
+    """Return local elapsed seconds only when the observation precedes now."""
+    # Gateway receipt times and the port probe use this node's clock.
+    if isinstance(observed, bool) or not isinstance(observed, (int, float)):
+        return None
+    try:
+        age = now - observed
+    except OverflowError:
+        return None
+    return age if math.isfinite(age) and age >= 0 else None
+
+
 def decide_standby(
     now: float,
     halow_down_since: float | None,
@@ -85,21 +98,27 @@ def decide_standby(
     """
     if not have_copy:
         return "wait", "no copy of the host yet"
-    if heartbeat is not None and heartbeat.get("epoch", -1) >= own_epoch:
-        fresh = now - float(heartbeat.get("heard_at", 0)) < SILENCE_S
-        if fresh and heartbeat.get("state") == "handover":
-            return "promote", "the host handed over"
-    if halow_down_since is None:
-        return "wait", "the host answers over HaLow"
     if heartbeat is None:
         return "wait", (
             "the host has never been heard on LoRa, so a dead host cannot be "
             "told from a broken HaLow link"
         )
-    silent_lora = now - float(heartbeat.get("heard_at", 0))
+    silent_lora = elapsed(now, heartbeat.get("heard_at"))
+    if silent_lora is None:
+        return "wait", "unusable local heartbeat receipt time"
+    if (
+        heartbeat.get("epoch", -1) >= own_epoch
+        and silent_lora < SILENCE_S
+        and heartbeat.get("state") == "handover"
+    ):
+        return "promote", "the host handed over"
+    if halow_down_since is None:
+        return "wait", "the host answers over IP"
     if silent_lora < SILENCE_S:
         return "wait", "the host is alive on LoRa: the HaLow link is down"
-    silent_halow = now - halow_down_since
+    silent_halow = elapsed(now, halow_down_since)
+    if silent_halow is None:
+        return "wait", "unusable local IP outage time"
     if silent_halow < SILENCE_S:
         return "wait", f"the host has been silent for {int(silent_halow)} s"
     return "promote", (
@@ -112,7 +131,10 @@ def decide_host(
     now: float, heartbeat: dict[str, Any] | None, own_epoch: int
 ) -> tuple[str, str]:
     """Return ("step_down" or "serve", why) for a node that is the host."""
-    if heartbeat is None or now - float(heartbeat.get("heard_at", 0)) >= SILENCE_S:
+    if heartbeat is None:
+        return "serve", "no other host heard"
+    age = elapsed(now, heartbeat.get("heard_at"))
+    if age is None or age >= SILENCE_S:
         return "serve", "no other host heard"
     if heartbeat.get("state") == "up" and heartbeat.get("epoch", -1) > own_epoch:
         return "step_down", (
