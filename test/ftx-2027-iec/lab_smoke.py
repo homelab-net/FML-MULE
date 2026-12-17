@@ -394,6 +394,39 @@ def check_web_access(
     )
 
 
+# Flask-Security-Too 5.8.3 core.py, English CI authentication messages.
+DISABLED_ACCOUNT = "Account is disabled."
+GENERIC_AUTHN_FAILED = "Authentication failed - identity or password/passcode invalid"
+
+
+def login_denied(api: ots_bootstrap.Api, username: str, password: str) -> bool:
+    """Distinguish rejection of a previously valid login from a failed API."""
+    status, body = api.post("/api/login", {"username": username, "password": password})
+    if status in (401, 403):
+        return True
+    # Flask-Security-Too 5.8.3 views.login and utils.base_render_json
+    # return 400 with field_errors. OTS enables generic responses.
+    if status != 400 or not isinstance(body, dict):
+        return False
+    response = body.get("response")
+    if not isinstance(response, dict):
+        return False
+    fields = response.get("field_errors")
+    # forms.form_errors_munge moves login errors to the form level.
+    # utils.json_error_response serializes that under the empty key.
+    if fields == {"": [GENERIC_AUTHN_FAILED]}:
+        return True
+    return bool(
+        isinstance(fields, dict)
+        and fields
+        and set(fields) <= {"username", "email", "password"}
+        and all(
+            messages in ([GENERIC_AUTHN_FAILED], [DISABLED_ACCOUNT])
+            for messages in fields.values()
+        )
+    )
+
+
 def check_account_revocation(
     admin: ots_bootstrap.Api, username: str, password: str, results: Results
 ) -> None:
@@ -411,7 +444,8 @@ def check_account_revocation(
     try:
         fresh = ots_bootstrap.Api(admin.base)
         results.add(
-            "blocked account refused fresh login", not fresh.login(username, password)
+            "blocked account refused fresh login",
+            login_denied(fresh, username, password),
         )
         status, _ = api_read(participant, "/api/me")
         results.add("blocked account existing session denied", status in (401, 403))
