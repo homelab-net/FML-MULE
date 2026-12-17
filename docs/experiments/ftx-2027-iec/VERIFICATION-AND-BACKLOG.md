@@ -277,6 +277,9 @@ tags.
 - On the host's Setup page, compare the displayed UTC export time
   against the last account change. Verify receipt independently on
   node 2. The host view alone cannot establish current authorization.
+- For B-24 and B-28 check the expected driver row after an adapter
+  change. A present interface can have the wrong module. Confirm
+  association and per-path traffic independently on both nodes.
 - For B-26 the standby now verifies the HTTPS service name against
   the certificate SAN as well as the exercise CA. Prepare the Epic 2.2
   web leaf before the first backup. Check both an address mismatch and

@@ -40,7 +40,9 @@ def test_configured_mesh_presence_reaches_status(tmp_path: Path) -> None:
         readings = st.mesh_presence(node, root)
         path = st.write(node, readings, tmp_path / "www")
         rows = json.loads(path.read_text())["checks"]
-        assert [r["state"] for r in rows] == expected
+        # Legacy manifests still show presence separately from driver status.
+        assert [r["state"] for r in rows[::2]] == expected
+        assert [r["state"] for r in rows[1::2]] == ["unknown"] * len(expected)
     assert st.mesh_presence({}, root) == []
 
 
@@ -167,3 +169,40 @@ def test_a_link_check_against_a_real_port(tmp_path: Path) -> None:
             lambda a: st.tcp_open(a, port),
         )
     assert r["state"] == "ok"
+
+
+def test_same_interface_different_mesh_driver(tmp_path: Path) -> None:
+    """Replay two USB adapters under the same synthetic interface name."""
+    root = tmp_path / "net"
+    name = "test1"
+    module = root / name / "device" / "driver" / "module"
+    module.parent.mkdir(parents=True)
+    node = {"mesh_links": [name], "mesh_drivers": {name: "mt76x2u"}}
+    for driver, expected in (
+        (None, "unknown"),
+        ("mt76x2u", "ok"),
+        ("rtw88_8812au", "bad"),
+        ("morse", "bad"),
+    ):
+        if driver:
+            module.symlink_to(tmp_path / driver)
+        rows = st.mesh_presence(node, root)
+        assert [row["state"] for row in rows] == ["ok", expected]
+        if driver:
+            module.unlink()
+    assert [row["state"] for row in st.mesh_presence(node, tmp_path / "absent")] == [
+        "unknown",
+        "unknown",
+    ]
+
+
+def test_malformed_driver_expectation_cannot_pass(tmp_path: Path) -> None:
+    name = "test0"
+    module = tmp_path / name / "device" / "driver" / "module"
+    module.parent.mkdir(parents=True)
+    module.symlink_to(tmp_path / "mt76x2u")
+    for drivers in (None, {}, [], {name: False}, {name: ""}):
+        rows = st.mesh_presence(
+            {"mesh_links": [name], "mesh_drivers": drivers}, tmp_path
+        )
+        assert [row["state"] for row in rows] == ["ok", "unknown"]

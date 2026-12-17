@@ -1336,6 +1336,16 @@ def test_a_halow_hat_is_found_by_its_driver_module(tmp_path: Path) -> None:
     assert su.detect_mesh_links(_sysfs(tmp_path / "other", {"eth0": "bcmgenet"})) == []
 
 
+def test_replacement_wifi_driver_is_not_a_mesh_candidate(tmp_path: Path) -> None:
+    interface = "test1"
+    approved = _sysfs(tmp_path / "approved", {interface: "mt76x2u"})
+    replacement = _sysfs(tmp_path / "replacement", {interface: "rtw88_8812au"})
+    assert su.detect_mesh_links(approved) == [
+        {"interface": interface, "bearer": "wifi"}
+    ]
+    assert su.detect_mesh_links(replacement) == []
+
+
 def test_halow_is_left_off_rather_than_failing_setup(tmp_path: Path) -> None:
     render = su._load("ftx_render", su.HERE / "ftx_render.py")
     links = [{"interface": "wlan1", "bearer": "halow"}]

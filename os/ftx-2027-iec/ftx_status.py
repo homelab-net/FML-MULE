@@ -221,17 +221,26 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
 def mesh_presence(
     node: dict[str, Any], root: Path = NETWORK_ROOT
 ) -> list[dict[str, str]]:
-    """Report configured interface presence only, never peer or path health."""
+    """Report interface presence and driver match, never peer or path health."""
     links = node.get("mesh_links", [])
     if not links:
         return []
     modules = network_modules(root)
+    expected = node.get("mesh_drivers")
     rows = []
     for name in links:
         state = "unknown"
         if modules is not None:
             state = "ok" if name in modules else "bad"
         rows.append({"label": f"Mesh interface {name} present", "state": state})
+        # B-24: a replacement can reuse the interface name. Older manifests
+        # have no driver expectation, and built-in drivers can lack a module.
+        driver = expected.get(name) if isinstance(expected, dict) else None
+        observed = modules.get(name) if modules is not None else None
+        match = "unknown"
+        if isinstance(driver, str) and driver and observed:
+            match = "ok" if observed == driver else "bad"
+        rows.append({"label": f"Expected mesh driver on {name}", "state": match})
     return rows
 
 

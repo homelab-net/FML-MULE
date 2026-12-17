@@ -38,6 +38,7 @@ required offline service or failed recovery. Record an owner decision
 for any exercise with less scope. Epic 5 stays open until demonstrated.
 
 [register]: VERIFICATION-AND-BACKLOG.md
+[alfa-card]: ../../evidence/TBR-RF-01/2026-10-10-awus036acm-one-hop-mesh-card.md
 
 ## Acceptance layers
 
@@ -66,6 +67,11 @@ O-10, O-15 through O-22 continue to apply.
 - Record actual commit, image revision, installed driver/firmware
   versions, interface mapping and radio inventory. Use the existing
   setup/join path and stage one synthetic map on both nodes.
+- Check the configured driver as well as interface presence. An adapter
+  replacement can reuse the same Linux interface name. For B-24 compare
+  against the [adapter card][alfa-card] and check mesh point support
+  under supported interface modes. A frame-type listing is insufficient.
+  Resolve absent or unknown readings before counting N1.
 - Disconnect the Internet uplink and EUD cellular data after
   provisioning. Verify both IPv4 and IPv6 paths; no default route to
   WAN and no alternative uplink. Use local console access if needed.

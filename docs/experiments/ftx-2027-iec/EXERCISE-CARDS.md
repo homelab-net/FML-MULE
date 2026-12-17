@@ -146,8 +146,9 @@ Changing versions does not invalidate previously issued credentials.
 
 ### During
 
-- Watch node reachability and individual interface presence separately.
-  A working alternate path can hide a failed radio.
+- Check reachability, interface presence and the expected driver
+  separately. Investigate a mismatch before relying on that path.
+  Confirm the peer and test delivery. Another path can hide a failure.
 - **Remove someone:** confirm the account and select **Block** for all its
   devices. Verify the result and wait for the blocklist update. **Disconnect
   everyone now** interrupts all users. Verify denial and peer reconnection.

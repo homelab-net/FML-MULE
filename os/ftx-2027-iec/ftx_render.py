@@ -52,7 +52,11 @@ REPO = HERE.parents[1]
 ROLES = ("authority", "access")
 #: Radio links a node may join the mesh by (node file mesh_links): the HaLow
 #: HAT (FML-ADR-062) and a conventional Wi-Fi radio (backlog B-24).
-MESH_BEARERS = ("halow", "wifi")
+# B-24 and O-15 use the same candidates in setup and status.
+# See docs/evidence/TBR-RF-01/2026-10-10-awus036acm-one-hop-mesh-card.md
+# and halow-hat/README.md. The HAT module still awaits O-15 confirmation.
+MESH_DRIVERS = {"halow": "morse", "wifi": "mt76x2u"}
+MESH_BEARERS = tuple(MESH_DRIVERS)
 #: secrets.env key for every mesh link's SAE passphrase.
 MESH_SECRET = "MESH_SAE"  # noqa: S105 (a key name, not a secret)
 
@@ -755,6 +759,9 @@ def render(
                 "lora": bool(n.lora_device),
                 # The interfaces install.sh starts wpa_supplicant@ on (B-13).
                 "mesh_links": [x["interface"] for x in links],
+                "mesh_drivers": {
+                    x["interface"]: MESH_DRIVERS[x["bearer"]] for x in links
+                },
             },
             indent=2,
         )

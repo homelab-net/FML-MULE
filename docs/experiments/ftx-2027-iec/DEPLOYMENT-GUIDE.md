@@ -831,7 +831,12 @@ met hardware.
   seconds. Owner test O-21 checks the board has one.
 - **One mesh path drops.** The other path may keep the node reachable.
   Confirm service and path counters separately. An interface presence
-  check alone cannot show a working association.
+  check alone cannot show a working association. Compare the separate
+  **Expected mesh driver** row with the configured interface. If the
+  driver differs, check for a swapped adapter or reassigned interface.
+  An unknown result can mean an older manifest, an unreadable inventory
+  or no driver module link. Check the installed configuration before
+  testing the peer. A driver match does not establish association.
 
 ### When the TAK host is lost (*simulated only*; backlog B-26)
 

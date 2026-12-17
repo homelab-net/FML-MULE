@@ -1039,13 +1039,6 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
     }
 
 
-#: The kernel module of the Heltec HAT's Morse Micro MM6108 driver
-#: (`modprobe morse`, os/ftx-2027-iec/halow-hat/README.md). Read from sysfs:
-#: /sys/class/net/<if>/device/driver/module links to the module that drives
-#: the interface. Not yet seen on a card (owner test O-15 reads it back).
-HALOW_MODULE = "morse"
-# See docs/evidence/TBR-RF-01/2026-10-10-awus036acm-one-hop-mesh-card.md.
-MESH_DRIVERS = {HALOW_MODULE: "halow", "mt76x2u": "wifi"}
 sys.path.insert(0, str(HERE.parents[1]))
 from mule.sysfs import NETWORK_ROOT as SYS_NET  # noqa: E402
 from mule.sysfs import network_modules  # noqa: E402
@@ -1056,10 +1049,12 @@ def detect_mesh_links(sys_net: Path = SYS_NET) -> list[dict[str, str]] | None:
     modules = network_modules(sys_net)
     if modules is None:
         return None
+    render = _load("ftx_render", HERE / "ftx_render.py")
     return [
-        {"interface": name, "bearer": MESH_DRIVERS[module]}
+        {"interface": name, "bearer": bearer}
         for name, module in modules.items()
-        if module in MESH_DRIVERS
+        for bearer, driver in render.MESH_DRIVERS.items()
+        if module == driver
     ]
 
 
