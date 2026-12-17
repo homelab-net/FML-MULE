@@ -232,7 +232,7 @@ with OpenTAKServer running, execute the workload with synthetic users only:
 sudo /opt/fml-ftx/ots-venv/bin/python \
   test/ftx-2027-iec/client_workload.py \
   --secrets /etc/fml-ftx/ots-admin.env --host ots.ftx.lan \
-  --clients 8 --rounds 3 --window-seconds 10 --out /tmp/ftx-load.json
+  --maps-host maps.ftx.lan --clients 8 --rounds 3 --window-seconds 10 --out /tmp/ftx-load.json
 ```
 
 Start with two clients before increasing the population to eight or sixteen.
@@ -243,9 +243,13 @@ client, then observes all client streams concurrently for the chosen window.
 The report counts expected peer chat deliveries, unique deliveries, missing
 messages, duplicates, closed streams and elapsed time. Missing or duplicate
 messages fail the scenario; this is a functional characterization criterion,
-not a production delivery-rate requirement. Position events are background
-traffic, not a position-delivery measurement. The window is not an exact
-publication interval or per-message latency measurement.
+not a production delivery-rate requirement. Each round also checks the current
+synthetic position from every other client and compares served tiles
+with the staged map while client streams are being read. Missing
+positions, absent maps or mismatched tiles fail the round. The aggregate
+report includes load generator CPU seconds per round and Linux process
+peak resident memory in KiB since startup. Neither measures the server
+or Pi. Earlier chat-only summaries remain readable.
 
 The workload changes the lab's account and TAK state. Restore the disposable
 lab snapshot or tear it down after testing. Do not run it on a field node or
@@ -253,8 +257,8 @@ publish its raw service logs. The report contains aggregate counts rather
 than credentials, callsigns, locations or message payloads.
 
 This initial scenario is native-only, one authority endpoint and one lab.
-Distributed endpoints, browser workloads, concurrent map requests, resource
-sampling remain follow-on scenarios.
+Distributed endpoints, browser workloads and server resource sampling
+remain follow-on scenarios.
 
 For the WAN-denied progression, add `--workload-dir /tmp/ftx-loads` to
 the isolated smoke command on a disposable VM. Supply a new directory.

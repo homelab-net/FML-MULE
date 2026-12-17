@@ -60,3 +60,11 @@ def test_invalid_client_count_rejected(clients: str) -> None:
             ]
         )
     assert error.value.code == 2
+
+
+def test_positions_require_this_round_and_distinct_peers() -> None:
+    peers = {"one", "two"}
+    current = ET.fromstring(workload.smoke.sa("one", "A", 1.0, 0.0))  # noqa: S314 (local synthetic fixture)
+    old = ET.fromstring(workload.smoke.sa("two", "B", 0.0, 0.0))  # noqa: S314 (local synthetic fixture)
+    assert workload.positions([current, current, old, chat("one")], peers, 1.0) == 1
+    assert workload.positions([current], {"two"}, 1.0) == 0

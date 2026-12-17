@@ -223,6 +223,8 @@ def evidence_summary(raw: dict, kind: str, source_commit: str) -> dict:
         if clients < 2 or rounds != len(rows) or window <= 0:
             raise ValueError("invalid workload parameters")
         metrics = []
+        extra = {"positions", "maps_ok", "client_cpu_seconds", "client_peak_kib"}
+        extended = any(extra.intersection(r) for r in rows)
         for row in rows:
             counts = {
                 key: nonnegative_int(row[key])
@@ -241,9 +243,23 @@ def evidence_summary(raw: dict, kind: str, source_commit: str) -> dict:
             ):
                 raise ValueError("inconsistent workload counts")
             counts["elapsed_seconds"] = finite_seconds(row["elapsed_seconds"])
+            if extended:
+                if not extra.issubset(row) or not isinstance(row["maps_ok"], bool):
+                    raise ValueError("incomplete workload measurements")
+                counts["positions"] = nonnegative_int(row["positions"])
+                if counts["positions"] > counts["expected"]:
+                    raise ValueError("inconsistent position count")
+                counts["maps_ok"] = row["maps_ok"]
+                counts["client_cpu_seconds"] = finite_seconds(row["client_cpu_seconds"])
+                counts["client_peak_kib"] = nonnegative_int(row["client_peak_kib"])
             metrics.append(counts)
         ok = not any(
-            row["missing"] or row["duplicates"] or row["closed_streams"]
+            row["missing"]
+            or row["duplicates"]
+            or row["closed_streams"]
+            or (
+                extended and (not row["maps_ok"] or row["positions"] != row["expected"])
+            )
             for row in metrics
         )
         if raw.get("ok") is not ok:
