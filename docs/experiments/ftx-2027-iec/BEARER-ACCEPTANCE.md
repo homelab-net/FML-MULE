@@ -6,6 +6,39 @@ degradation and missing hardware. This is an experimental verification
 plan, not evidence or authorization to transmit. Use synthetic disaster
 response traffic, permitted RF configuration and disposable nodes.
 
+## Exercise decision and record
+
+Program Owner direction, 2026-12-16. The two Pi 4 nodes require all
+three paths for the winter exercise. HaLow, Alfa and LoRa are separate
+acceptance items. Any reduced exercise requires explicit owner approval
+and a repeat of the applicable nominal cases. Keep the original cases
+open. The regional profile stays unchanged pending owner input. Synthetic
+settings belong only in the lab.
+
+- **Through January 6, 2027** engineering records the candidate commit,
+  isolated workload, access cutoff, recovery results and open defects.
+  Review the development roadmap after software acceptance. Keep the
+  revision 4 findings and V-01 through V-18 open pending reconciliation.
+- **From January 7** the owner and bench lead plan for O-1, O-15 and
+  O-3 through O-5. Run N1–N9 before deliberate degradation, including
+  the interruption portion of O-4. Then execute D1–D8, O-6 through
+  O-13 and O-16 through O-22. O-2 and O-14 are superseded.
+- **Seven days before the exercise** the exercise lead rehearses the
+  [cards](EXERCISE-CARDS.md) from provisioning through teardown.
+  Repeat affected cases after fixes. Freeze the tested configuration
+  four days before the exercise and review it with the owner the day
+  before. Apply the separate B-29 tag gate in the [register][register].
+
+Each physical row starts as NOT RUN. Record each attempt privately with
+the scenario ID, time, role, revision, environment, expected and observed
+behavior, result, sanitized evidence reference and retest owner. Keep
+equipment inventory private. Do not accept the affected configuration
+with continued unauthorized access, conflicting authorities, missing
+required offline service or failed recovery. Record an owner decision
+for any exercise with less scope. Epic 5 stays open until demonstrated.
+
+[register]: VERIFICATION-AND-BACKLOG.md
+
 ## Acceptance layers
 
 | Layer | Execution | Evidence |
