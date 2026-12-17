@@ -851,3 +851,23 @@ def test_backup_request_requires_trusted_service_name(
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_export_interval_is_not_a_recovery_bound() -> None:
+    """Catch the retired B-26 loss estimate in operator guidance and timers."""
+    import re
+
+    docs = ROOT / "docs/experiments/ftx-2027-iec"
+    units = ROOT / "os/ftx-2027-iec/templates/units"
+    bound = re.compile(
+        r"\b(?:up to|at most|no more than) (?:about )?(?:5|five)[ -]minutes?\b",
+        re.IGNORECASE,
+    )
+    offenders = []
+    for path in [*docs.glob("*.md"), *units.glob("ftx-replica-*.timer")]:
+        for block in re.split(r"\n(?:\n|(?=\|))", path.read_text()):
+            if re.search(
+                r"takeover|standby|replica", block, re.IGNORECASE
+            ) and bound.search(" ".join(block.replace("\n# ", " ").split())):
+                offenders.append(path.name)
+    assert not offenders

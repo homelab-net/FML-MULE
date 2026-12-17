@@ -1620,3 +1620,82 @@ def test_proxy_check_detects_stripped_authorization(tmp_path: Path) -> None:
                 lab.check_join_poll(client)
         finally:
             client.close()
+
+
+def test_host_export_is_admin_only_and_distinct_from_standby_receipt(
+    tmp_path: Path,
+) -> None:
+    from datetime import UTC, datetime
+
+    conf = tmp_path / "conf"
+    su.write_conf(conf, *su.host_config("Ex", "EX-WIFI", "a-long-admin-pw"))
+    wiz = _wizard(tmp_path / "host", conf, lambda _: None)
+    wiz.replica_dir = tmp_path / "backup"
+    wiz.replica_dir.mkdir()
+    created = datetime(2026, 12, 17, 11, 8, 7, tzinfo=UTC)
+    wiz.gate.clock = lambda: created.timestamp() + 1
+    data = b"synthetic private archive"
+    marker = "a" * 64
+    meta = {
+        "created": int(created.timestamp()),
+        "epoch": 0,
+        "size": len(data),
+        "sha256": marker,
+    }
+    (wiz.replica_dir / "snapshot.tar").write_bytes(data)
+    (wiz.replica_dir / "snapshot.json").write_text(json.dumps(meta))
+    port = _serve(wiz)
+    stamp = created.strftime("%Y-%m-%d %H:%M:%S UTC")
+    assert stamp not in _req(port, "GET", "/setup/")[2]
+    _, headers, _ = _req(port, "POST", "/setup/login", {"password": "right"})
+    cookie = headers["Set-Cookie"].split(";")[0]
+    _, headers, body = _req(port, "GET", "/setup/", cookie=cookie)
+    assert headers["Cache-Control"] == "no-store"
+    assert stamp in body
+    assert "Standby receipt unconfirmed" in body
+    assert marker not in body and data.decode() not in body
+    wiz.gate.clock = lambda: created.timestamp() + su.SESSION_S + 2
+    assert stamp not in _req(port, "GET", "/setup/", cookie=cookie)[2]
+
+
+def test_export_view_refuses_unusable_local_evidence(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    su.write_conf(conf, *su.host_config("Ex", "EX-WIFI", "a-long-admin-pw"))
+    wiz = _wizard(tmp_path / "host", conf, lambda _: None)
+    wiz.replica_dir = tmp_path / "backup"
+    wiz.replica_dir.mkdir()
+    manifest = wiz.replica_dir / "snapshot.json"
+    archive = wiz.replica_dir / "snapshot.tar"
+    now = 1800000000
+    wiz.gate.clock = lambda: now
+    record = {"created": now, "epoch": 0, "size": 1, "sha256": "b" * 64}
+
+    def unavailable() -> None:
+        body = wiz.home("example").decode()
+        assert "Host export unavailable" in body
+        assert "Last host export" not in body
+        assert "Area of operations" in body
+
+    unavailable()
+    manifest.write_text(json.dumps(record))
+    unavailable()
+    archive.write_bytes(b"x")
+    for change in (
+        {"epoch": 1},
+        {"created": now + 1},
+        {"size": 2},
+        {"size": True},
+        {"sha256": "short"},
+    ):
+        manifest.write_text(json.dumps({**record, **change}))
+        unavailable()
+    manifest.write_text("{")
+    unavailable()
+    manifest.write_text(json.dumps(record))
+    (tmp_path / "epoch").write_text("bad")
+    unavailable()
+    (tmp_path / "epoch").write_text("1")
+    unavailable()
+    (tmp_path / "epoch").write_text("0")
+    wiz.gate.clock = lambda: float("nan")
+    unavailable()

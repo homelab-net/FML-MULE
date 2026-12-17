@@ -107,7 +107,11 @@ nginx with a missing and an unknown grant. It requires distinct denials,
 no configuration and no caching. The trial refuses an existing export
 directory. With the synthetic archive published, both the manifest and
 archive route have to refuse missing and unknown grants with empty,
-uncacheable denials. Reach the same listener by its unnamed IP address
+uncacheable denials. On each export, check the setup page through
+nginx before and after administrator login. Only the signed-in page
+shows the UTC export time and warns that standby receipt is unconfirmed.
+Keep the response, session cookie and digest out of evidence.
+Reach the same listener by its unnamed IP address
 with a dummy grant and require certificate rejection during TLS. An HTTP
 denial or an outage fails this check. The normal standby pull then
 fetches the new copy by the configured DNS name

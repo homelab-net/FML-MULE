@@ -54,6 +54,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -1915,6 +1916,45 @@ class Wizard:
         replica = _load("ftx_replica", HERE / "ftx_replica.py")
         return replica.serve(name, token, expected, self.replica_dir)
 
+    def _backup_html(self) -> str:
+        """Show only the B-26 host export record, never infer a successful pull."""
+        replica = _load("ftx_replica", HERE / "ftx_replica.py")
+        folder = self.replica_dir
+        try:
+            record = json.loads((folder / replica.MANIFEST).read_text())
+            number, created = replica.snapshot_order(record)
+            size = record.get("size")
+            digest = record.get("sha256")
+            now = self.gate.clock()
+            # Read metadata only. The standby verifies the full archive.
+            if (
+                number != replica.epoch(folder.parent)
+                or not math.isfinite(now)
+                or created > now
+                or type(size) is not int
+                or size <= 0
+                or (folder / replica.SNAPSHOT).stat().st_size != size
+                or not isinstance(digest, str)
+                or not re.fullmatch(r"[a-f0-9]{64}", digest)
+            ):
+                raise ValueError("unusable local export record")
+            stamp = datetime.fromtimestamp(created, UTC)
+            status = (
+                f"Last host export recorded at <b>{stamp:%Y-%m-%d %H:%M:%S UTC}</b>."
+            )
+        except (OSError, ValueError, OverflowError, SystemExit):
+            # epoch() stops command-line operations on an unreadable counter.
+            status = (
+                "<b class=bad>Host export unavailable.</b> Check the host clock, "
+                "storage and export service. Refresh this page after the next export."
+            )
+        return (
+            f"<h2>Standby backup</h2><p>{status}</p>"
+            "<p><b>Standby receipt unconfirmed.</b> Before handover, confirm "
+            "the standby fetched a copy after the last account change. "
+            "If unsure, keep recovery isolated and use backup communications.</p>"
+        )
+
     def _nodes_html(self, csrf: str) -> str:
         waiting = self.registry.pending()
         if not waiting:
@@ -1959,6 +1999,7 @@ class Wizard:
             "</li></ul>"
         )
         parts.append(self._nodes_html(csrf))
+        parts.append(self._backup_html())
         parts.append(self._pull_html(csrf))
         parts.append(
             "<h2>1. Area of operations</h2>"

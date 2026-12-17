@@ -23,6 +23,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -70,6 +71,44 @@ def check_replica_denial(client: http.client.HTTPConnection) -> None:
                 raise RuntimeError("standby route did not confirm private refusal")
 
 
+def check_export_view(client: http.client.HTTPSConnection, manifest: dict) -> None:
+    """Verify the installed wizard before and after a real administrator login."""
+    stamp = (
+        datetime.fromtimestamp(manifest["created"], UTC)
+        .strftime("%Y-%m-%d %H:%M:%S UTC")
+        .encode()
+    )
+    client.request("GET", "/setup/")
+    response = client.getresponse()
+    public = response.read()
+    if response.status != 200 or stamp in public or b"Standby backup" in public:
+        raise RuntimeError("unexpected public setup page")
+    password = replica.read_env(replica.CONF / "ots-admin.env")["OTS_ADMIN_PASSWORD"]
+    client.request(
+        "POST",
+        "/setup/login",
+        urllib.parse.urlencode({"password": password}),
+        {"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    response = client.getresponse()
+    response.read()
+    cookie = (response.getheader("Set-Cookie") or "").split(";")[0]
+    if response.status != 303 or not cookie:
+        raise RuntimeError("setup administrator login failed")
+    client.request("GET", "/setup/", headers={"Cookie": cookie})
+    response = client.getresponse()
+    private = response.read()
+    if (
+        response.status != 200
+        or response.getheader("Cache-Control") != "no-store"
+        or stamp not in private
+        or b"Standby receipt unconfirmed" not in private
+        or manifest["sha256"].encode() in private
+    ):
+        raise RuntimeError("unexpected administrator export view")
+    print("PASS  setup shows the host export only after administrator login")
+
+
 def transfer(copy: Path, conf: Path) -> dict:
     """Exercise the installed setup route and the standby's normal pull."""
     manifest = replica.export()
@@ -79,6 +118,7 @@ def transfer(copy: Path, conf: Path) -> dict:
     )
     try:
         check_replica_denial(client)
+        check_export_view(client, manifest)
     finally:
         client.close()
     # The staged leaf names the DNS service only. Reach the same lab
