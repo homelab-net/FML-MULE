@@ -48,6 +48,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -358,7 +359,7 @@ def set_blocked(name: str, blocked: bool, admin_password: str, api: OtsApi) -> N
     (EudHandler.py, 1.8.4), so blocking stops an already-issued certificate.
     Measured in the lab on 2026-12-14: a blocked account's positions stop
     reaching others when its phone next connects; an open connection carries
-    on until then, which disconnect_all() ends.
+    on until the connection closes or the native service restarts.
     """
     if not USERNAME_PATTERN.fullmatch(name) or reserved_account(name):
         raise SetupError("that account cannot be blocked here")
@@ -426,6 +427,7 @@ class Gate:
         self.clock = clock
         self.failures: list[float] = []
         self.sessions: dict[str, tuple[float, str]] = {}
+        self.disconnect_reviews: dict[str, str] = {}
         self.lock = threading.Lock()
 
     def locked(self) -> bool:
@@ -448,12 +450,31 @@ class Gate:
             self.sessions[sid] = (self.clock() + SESSION_S, secrets.token_urlsafe(16))
             return sid
 
+    def review_disconnect(self, sid: str) -> str:
+        """Replace any earlier review for this administrator session."""
+        with self.lock:
+            token = secrets.token_urlsafe(16)
+            self.disconnect_reviews[sid] = token
+            return token
+
+    def consume_disconnect(self, sid: str, token: str) -> bool:
+        """Accept the latest review once, including when the user cancels."""
+        with self.lock:
+            expected = self.disconnect_reviews.get(sid)
+            if not expected or not secrets.compare_digest(
+                expected.encode(), token.encode()
+            ):
+                return False
+            del self.disconnect_reviews[sid]
+            return True
+
     def csrf(self, sid: str | None) -> str | None:
         """Return the session's form token, or None if the session is not valid."""
         with self.lock:
             entry = self.sessions.get(sid or "")
-            if entry is None or entry[0] < self.clock():
+            if entry is None or entry[0] <= self.clock():
                 self.sessions.pop(sid or "", None)
+                self.disconnect_reviews.pop(sid or "", None)
                 return None
             return entry[1]
 
@@ -760,9 +781,21 @@ def request_apply(staging: Path) -> Callable[[dict[str, Any]], None]:
 
     def ask(req: dict[str, Any]) -> None:
         staging.mkdir(parents=True, exist_ok=True)
-        tmp = staging / "request.json.new"
-        tmp.write_text(json.dumps(req))
-        os.replace(tmp, staging / "request.json")
+        dest = staging / "request.json"
+        # Publish a completed request. A disconnect cannot replace a
+        # blocklist queued after the wizard checked the staging directory.
+        if "disconnect" in req:
+            with tempfile.NamedTemporaryFile(dir=staging, mode="w") as tmp:
+                json.dump(req, tmp)
+                tmp.flush()
+                try:
+                    os.link(tmp.name, dest)
+                except FileExistsError as error:
+                    raise SetupError("Another setup action is pending.") from error
+            return
+        path = staging / "request.json.new"
+        path.write_text(json.dumps(req))
+        os.replace(path, dest)
 
     return ask
 
@@ -1574,6 +1607,8 @@ STYLE = (
     "input,textarea{box-sizing:border-box;max-width:100%;font-size:1em}"
     ".channel{background:#fff;width:min(280px,100% - 16px);padding:8px}"
     ".bad{color:#b00}.ok{color:#070}"
+    ".disconnect button{font:inherit;padding:.8em;width:100%}"
+    ".disconnect [value=confirm]{background:#902020;color:white}"
     "#map{position:relative;width:min(100%,384px);aspect-ratio:1;overflow:hidden;"
     "outline:1px solid #999;cursor:crosshair;background:#ddd}"
     "#map img{position:absolute;width:calc(100% / 3);height:calc(100% / 3)}"
@@ -2148,16 +2183,25 @@ class Wizard:
                 f"<input type=hidden name=blocked value={value}>"
                 f"<button>{verb}</button></form></td></tr>"
             )
+        pending = self.disconnect_pending()
+        control = (
+            (
+                f"<p class=bad>{html.escape(pending)} "
+                '<a href="./#accounts">Refresh accounts</a></p>'
+            )
+            if pending
+            else (
+                "<form method=post action=review-disconnect>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                "<button>Review disconnection</button></form>"
+            )
+        )
         return (
-            "<h3>Accounts</h3><p>Check the user name first. Block affects every "
-            "device on that account. Existing connections may continue. "
-            "Wait for the blocklist update before requesting "
-            "<b>Disconnect everyone now</b>. This interrupts all users. "
-            "Verify the blocked device loses access and other users reconnect.</p>"
+            "<h3 id=accounts>Accounts</h3><p>Check the name. Block affects every "
+            "device on that account. Existing connections may continue.</p>"
             f"<table><tr><th>User</th><th>State</th><th></th></tr>{''.join(rows)}"
-            "</table><form method=post action=disconnect>"
-            f"<input type=hidden name=csrf value={csrf}>"
-            "<button>Disconnect everyone now</button></form>"
+            "</table><p>To end existing TAK connections, review the impact on "
+            f"all users first.</p>{control}"
         )
 
     def block(self, form: dict[str, str]) -> str:
@@ -2213,12 +2257,18 @@ class Wizard:
             return
         self.request({"blocklist": sorted(inactive)})
 
+    def disconnect_pending(self) -> str:
+        """Explain why it is too early to disconnect all native clients."""
+        if self.conf and (self.conf / RELOAD_PENDING).exists():
+            return "Certificate blocklist reload unconfirmed. Wait and retry."
+        if (self.staging / "request.json").exists():
+            return "A setup action is pending. Wait for it to finish."
+        return ""
+
     def disconnect(self) -> str:
         """Ask the root step to restart the CoT service, dropping every phone."""
-        if (self.staging / "request.json").exists():
-            raise SetupError(
-                "A setup action is pending. Retry disconnect after it finishes."
-            )
+        if pending := self.disconnect_pending():
+            raise SetupError(pending)
         self.request({"disconnect": True})
         return "Disconnect requested. Verify service restart and client reconnection."
 
@@ -2359,6 +2409,25 @@ class Wizard:
             "<p><a href=./>Back</a></p>"
         )
         return page("New users", body)
+
+
+def disconnect_page(csrf: str, review: str) -> bytes:
+    """Show the scope of a native service restart before requesting it."""
+    return page(
+        "Disconnect everyone?",
+        "<p>This restarts the TAK connection service. <strong>Every connected "
+        "native TAK client on this host loses its connection</strong>, including "
+        "the gateway. Messages sent during the interruption may be missed.</p>"
+        "<p>Check the blocked account first. Warn participants using the "
+        "fallback channel. After the restart, verify that the blocked device "
+        "cannot reconnect and another participant receives a new message.</p>"
+        '<form method=post action=disconnect class="disconnect">'
+        f"<input type=hidden name=csrf value={csrf}>"
+        f"<input type=hidden name=review value={review}>"
+        "<p><button name=decision value=cancel>Cancel</button></p>"
+        "<p><button name=decision value=confirm>Disconnect everyone now</button></p>"
+        "</form>",
+    )
 
 
 def make_handler(wiz: Wizard) -> type:
@@ -2528,7 +2597,7 @@ def make_handler(wiz: Wizard) -> type:
             csrf = wiz.gate.csrf(self._sid())
             if csrf is None:
                 return self._login_page()
-            if not hmac.compare_digest(form.get("csrf", ""), csrf):
+            if not hmac.compare_digest(form.get("csrf", "").encode(), csrf.encode()):
                 return self._send(page("Refused", "<p>Form expired.</p>"), 403)
             try:
                 if action == "plan":
@@ -2542,7 +2611,21 @@ def make_handler(wiz: Wizard) -> type:
                     return self._send(wiz.users(form))
                 if action == "block":
                     return self._send(wiz.home(csrf, html.escape(wiz.block(form))))
+                if action == "review-disconnect":
+                    if pending := wiz.disconnect_pending():
+                        raise SetupError(pending)
+                    review = wiz.gate.review_disconnect(self._sid() or "")
+                    return self._send(disconnect_page(csrf, review))
                 if action == "disconnect":
+                    if not wiz.gate.consume_disconnect(
+                        self._sid() or "", form.get("review", "")
+                    ):
+                        return self._send(
+                            page("Review expired", '<a href="./">Return to setup</a>'),
+                            403,
+                        )
+                    if form.get("decision") != "confirm":
+                        return self._redirect()
                     return self._send(wiz.home(csrf, html.escape(wiz.disconnect())))
                 if action == "approve":
                     return self._send(wiz.home(csrf, html.escape(wiz.approve(form))))
@@ -2649,8 +2732,14 @@ def main(argv: list[str]) -> int:
                 )
             )
             return 0
-        if body.get("disconnect"):
+        if "disconnect" in body:
             req.unlink()
+            if body["disconnect"] is not True or (a.conf / RELOAD_PENDING).exists():
+                print(
+                    "Disconnect refused. Check the blocklist and retry.",
+                    file=sys.stderr,
+                )
+                return 1
             subprocess.run(
                 ["/usr/bin/systemctl", "restart", "eud_handler_ssl.service"],
                 check=True,

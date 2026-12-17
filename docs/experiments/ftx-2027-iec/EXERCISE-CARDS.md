@@ -150,8 +150,11 @@ Changing versions does not invalidate previously issued credentials.
   separately. Investigate a mismatch before relying on that path.
   Confirm the peer and test delivery. Another path can hide a failure.
 - **Remove someone:** confirm the account and select **Block** for all its
-  devices. Verify the result and wait for the blocklist update. **Disconnect
-  everyone now** interrupts all users. Verify denial and peer reconnection.
+  devices. Verify the result and wait for the blocklist update. Select
+  **Review disconnection** and warn participants on the fallback channel.
+  **Cancel** keeps connections open. **Disconnect everyone now** interrupts
+  native clients and the gateway. Verify denial and fresh traffic after
+  allowed clients reconnect.
   Their radio still reaches the mesh until the channel key changes
   (`DEPLOYMENT-GUIDE.md` section 7).
 - **Planned host shutdown:** on the host run

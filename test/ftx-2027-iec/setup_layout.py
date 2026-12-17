@@ -47,7 +47,13 @@ def main() -> None:
             page = browser.new_page(has_touch=True, offline=True)
             for width in (320, 390, 768):
                 page.set_viewport_size({"width": width, "height": 760})
-                for form in forms:
+                review = setup.disconnect_page("example", "example-review")
+                page.set_content(review.decode())
+                for decision in ("cancel", "confirm"):
+                    button = page.locator(f"button[value={decision}]")
+                    if not button.is_visible():
+                        raise RuntimeError(f"missing {decision} at {width}px")
+                for form in (review, *forms):
                     page.set_content(form.decode())
                     if page.evaluate(
                         "document.documentElement.scrollWidth > innerWidth"
