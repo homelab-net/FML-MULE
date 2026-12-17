@@ -316,6 +316,28 @@ tags.
 | Low | Martin's TileJSON advertises 127.0.0.1 | Only a client that reads TileJSON is affected; ATAK and iTAK use the z/x/y template | Set Martin's public URL (B-8) |
 | Low | `/oauth/token` on 8446 returns 500 | Cosmetic; enrollment uses `/Marti/api/tls` | None |
 
+### Power interruption (O-11)
+
+SIMULATED on 2026-12-17. In an isolated QEMU guest with kernel
+6.8.0-155-generic and a fresh ext4 virtio disk, seed an epoch and account
+map, sync, then use `write_epoch` and `write_blocked` with a no-op reload
+to advance the epoch and add a synthetic block. Compare orderly unmount
+with an immediate unsynced guest reset after both calls return. Remount
+in a fresh boot, read both records and check the unmounted disk with
+`e2fsck -fn`. At 885739c both changes survived orderly shutdown but both
+rolled back on reset despite a clean filesystem check. With file and
+directory sync, both survived both cases. Tests in `test_ftx_setup.py`
+exercise sync ordering for these records and radio refusals and inject
+a storage failure before publication. In a further guest replay including
+`write_refused`, the new refusal survived orderly unmount, abrupt reset
+and reset inside the reload callback. Only the interrupted reload left
+the pending marker after reboot.
+
+The simulated reset discards guest memory. It does not model a dying
+bank, card controller, actual nginx reload, database recovery or an
+interrupted promotion. Keep O-11 open. Settings, snapshots, uploads
+and multi-file updates still require interruption trials.
+
 ## 4. Upstream compatibility limits
 
 - Positions and GeoChat only over LoRa (2.7.x `TAKPacket` V1). Markers, routes,
@@ -462,7 +484,7 @@ orientation and power where the test asks for them, which no log holds.
 | O-8 | Meshtastic app message on the deployment channel to TAK chat, and back | Both directions, sender shown |
 | O-9 | GPS tracker on CLIENT or TRACKER role | `MESHTASTIC-<id>` marker within a few metres of truth |
 | O-10 | Phone's own Meshtastic TAK server with ATAK and iTAK, out of Wi-Fi range | Position and chat over LoRa only |
-| O-11 | Power-cut recovery of one node | Services return; clock still right (with RTC) |
+| O-11 | [USB-C unplug, depletion and battery swap](DEPLOYMENT-GUIDE.md#battery-swap-trial) on both roles | Automatic boot, confirmed state retained, clock checked, access enforced, single authority and fresh delivery. Physical trial open. |
 | O-12 | Cold soak of a node with its HaLow HAT at exercise temperature | Link and services stay up for the planned period |
 | O-13 | A relay radio between two radios out of each other's range: CLIENT role, then ROUTER with rebroadcast mode set back to All | TAK positions and chat cross in both cases; with ROUTER left at its default, they do not |
 | O-14 | Not planned: three HaLowLink 2 units. On the HAT path a relay is a third node with a HAT (DEPLOYMENT-GUIDE.md section 5) | |

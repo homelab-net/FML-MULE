@@ -46,6 +46,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ftx_durable import publish_public, sync_directory
+
 CONF = Path("/etc/fml-ftx")
 STATE = Path("/var/lib/fml-ftx")
 OTS_HOME = Path("/var/lib/ots")
@@ -137,11 +140,10 @@ def snapshot_epoch(replica: Path) -> int | None:
 
 def write_epoch(value: int, state: Path = STATE) -> None:
     """Record the takeover number, readable by the LoRa gateway, which sends it."""
-    state.mkdir(parents=True, exist_ok=True)
-    tmp = state / (EPOCH + ".new")
-    tmp.write_text(f"{value}\n")
-    tmp.chmod(0o644)
-    os.replace(tmp, state / EPOCH)
+    if not state.exists():
+        state.mkdir(parents=True, exist_ok=True)
+        sync_directory(state.parent)
+    publish_public(state / EPOCH, f"{value}\n")
 
 
 # --- on the host --------------------------------------------------------------
