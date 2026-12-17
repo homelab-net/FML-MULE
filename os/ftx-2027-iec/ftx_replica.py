@@ -641,8 +641,13 @@ def promote(
 
     with _replica_lock(replica):
         # A pull can publish between the timer decision and this lock.
-        if expected_epoch is not None and snapshot_epoch(replica) != expected_epoch:
-            raise SystemExit("snapshot takeover number changed; retry failover check")
+        if expected_epoch is not None:
+            if (replica / INTERRUPTED).exists():
+                raise SystemExit("standby transfer interrupted; retry failover check")
+            if snapshot_epoch(replica) != expected_epoch:
+                raise SystemExit(
+                    "snapshot takeover number changed; retry failover check"
+                )
         manifest = (
             restore_fn()
             if restore_fn

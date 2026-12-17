@@ -1024,3 +1024,17 @@ def test_gateway_waits_for_repair_after_failed_refusal_write(
     assert rp.pull("u", TOKEN, local, fetch, conf=dest).startswith("pulled")
     assert not (local / rp.INTERRUPTED).exists()
     assert setup.refused_radios(dest) == {blocked}
+
+
+def test_transfer_gate_is_rechecked_under_the_promotion_lock(tmp_path: Path) -> None:
+    replica, _, conf, state = _standby(tmp_path)
+    (replica / rp.INTERRUPTED).touch()
+    with pytest.raises(SystemExit, match="transfer"):
+        rp.promote(
+            replica,
+            conf,
+            state,
+            lambda: pytest.fail("configure"),
+            lambda: pytest.fail("restore"),
+            expected_epoch=rp.epoch(state),
+        )

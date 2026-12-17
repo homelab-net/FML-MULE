@@ -913,7 +913,9 @@ copy before starting the LoRa gateway. The last committed manifest
 selects the archive by checksum. If no matching, readable copy is
 available or its takeover number is older than the local one, startup
 waits. Keep independent communications available. This can delay host
-heartbeats and automatic takeover. Restore the IP link to the verified
+heartbeats. Automatic takeover waits during recovery, including a planned
+handover. A timer check that sees the interruption resets the IP silence
+interval. Confirm a fresh heartbeat after recovery. Restore the IP link to the verified
 host so the standby can pull a valid copy. Check the active host and
 confirm the latest refusals before use. Do not remove the transfer
 marker to force startup. Seek maintenance if the local manifest is

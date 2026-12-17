@@ -379,7 +379,10 @@ systemd 257 the rendered standby pre-start command permitted an ordinary
 start despite unrelated backup damage, stopped startup on an interrupted
 damaged copy and allowed a verified repair. The main service was a
 stand-in. The Program Owner chose to pause standby gateway startup only
-for unresolved interruptions. Verify radio startup, heartbeat return,
+for unresolved interruptions. Timer tests reproduced both silence and
+planned takeover during an unresolved transfer before the guard. The
+timer now waits, clears the observed IP outage and rechecks the marker
+under the promotion lock. Verify radio startup, heartbeat return,
 freshness and access on physical nodes. An offline copy can still lack
 changes made at the host.
 

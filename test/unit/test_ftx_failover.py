@@ -310,3 +310,41 @@ def test_heartbeat_during_failed_probe_cancels_takeover(tmp_path: Path) -> None:
         )["action"]
         == "wait"
     )
+
+
+@pytest.mark.parametrize("planned", [True, False])
+def test_interrupted_transfer_cannot_count_as_host_silence(
+    tmp_path: Path, planned: bool
+) -> None:
+    state = _standby_files(tmp_path)
+    marker = state / "replica" / rp.INTERRUPTED
+    beat = tmp_path / "hb.json"
+    calls = []
+
+    def run(now: float) -> str:
+        return fo.step(
+            now,
+            STANDBY,
+            DEP,
+            lambda _: False,
+            rp,
+            lambda n: calls.append(n) or n + 1,
+            lambda _: pytest.fail("step down"),
+            state,
+            beat,
+        )["action"]
+
+    beat.write_text(json.dumps(hb(0)))
+    assert run(NOW) == "wait"
+    marker.touch()
+    later = NOW + S + 1
+    if planned:
+        beat.write_text(json.dumps({**hb(0, state="handover"), "heard_at": later}))
+    assert run(later) == "wait"
+    assert not calls
+    marker.unlink()
+    if not planned:
+        assert run(later) == "wait"
+        later += S + 1
+    assert run(later) == "promote"
+    assert calls == [rp.epoch(state)]
