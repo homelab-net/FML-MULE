@@ -670,7 +670,9 @@ text flow in both directions, then exercises the existing FTX gateway
 direct-message and failover twins against the pinned simulated daemons.
 The host test client is not itself a WAN-denied MULE; the internal
 radio segment is isolated. The runner uses loopback-only socat listeners
-to reach the two bridge addresses. Check the first API before bringing
+to reach the two bridge addresses. Each simulator shares a persistent
+internal namespace with a route to its multicast group. Job 153933986858
+reached both APIs but received no text. Check the first API before bringing
 up the second. A listening daemon alone did not prove host reachability
 in job 153836365659. The isolated lab starts PostgreSQL directly because
 the PID namespace has no service manager (job 153837053956 reported bus
