@@ -102,7 +102,9 @@ test. Restore the lab snapshot after running.
 ## Credential continuity after restore (Epic 2.6)
 
 CI adds `--check-replica` after the workload ladder. In the same
-disposable lab, `replica_smoke.py` exports the live OTS archive and
+disposable lab, `replica_smoke.py` checks the node approval route through
+nginx with a missing and an unknown grant. It requires distinct denials,
+no configuration and no caching. It then exports the live OTS archive and
 first presents it to a disposable state directory with a later takeover
 number. That attempt fails before any database command. The positive
 control restores into a fresh database and private file tree using a

@@ -299,15 +299,16 @@ def pull(
     An archive-only caller leaves the running gateway alone.
     """
     if fetch is None:
-        ctx = host_context()
+        from ftx_setup import host_opener
+
+        opener = host_opener(host_context())
 
         def fetch(name: str) -> bytes:
             req = urllib.request.Request(  # noqa: S310 (https, fixed base)
-                base_url + name, headers={TOKEN_HEADER: token}
+                base_url + name
             )
-            with urllib.request.urlopen(  # noqa: S310
-                req, timeout=FETCH_TIMEOUT_S, context=ctx
-            ) as r:
+            req.add_unredirected_header(TOKEN_HEADER, token)
+            with opener.open(req, timeout=FETCH_TIMEOUT_S) as r:
                 return r.read()
 
     have = out / MANIFEST

@@ -45,6 +45,7 @@ import secrets
 import shutil
 import socket
 import sqlite3
+import ssl
 import subprocess
 import sys
 import threading
@@ -1661,25 +1662,48 @@ def local_tile(maps_dir: Path) -> Callable[[int, int, int], bytes | None]:
     return read
 
 
-def host_call(path: str, method: str = "GET", base: str = "https://10.77.0.1") -> Any:  # noqa: ANN401
+class _NoHostRedirect(urllib.request.HTTPRedirectHandler):
+    """Keep setup and backup requests on the configured endpoint."""
+
+    def redirect_request(self, *args: object) -> None:
+        # urllib.request.HTTPRedirectHandler.redirect_request: "Return
+        # a Request or None in response to a redirect." The default
+        # handler follows eligible redirects, including for GET requests.
+        return None
+
+
+def host_opener(ctx: ssl.SSLContext) -> urllib.request.OpenerDirector:
+    """Use a direct connection without following host redirects."""
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=ctx),
+        _NoHostRedirect(),
+    )
+
+
+def host_call(
+    path: str,
+    method: str = "GET",
+    base: str = "https://10.77.0.1",
+    *,
+    token: str | None = None,
+) -> tuple[int, Any]:
     """Call the host's node-join API from a client in setup mode.
 
     The client has no trust anchor for the host's certificate yet, so it is not
-    verified. What stops a look-alike host is the code: the client shows the
-    code the host gave it, and the administrator types it on the real host's
-    own setup page, where only a real request carries it.
+    verified. The approval code identifies the request to an administrator.
+    It does not authenticate the host. Use only the controlled setup cable.
     """
-    import ssl
-
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx)
-    )
+    opener = host_opener(ctx)
     req = urllib.request.Request(  # noqa: S310 - the host on the HaLow link
         base + path, data=b"" if method == "POST" else None, method=method
     )
+    if token is not None:
+        # TBR-SEC-01: keep the grant out of access logs and redirected requests.
+        req.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with opener.open(req, timeout=10) as r:
             return r.status, json.loads(r.read() or b"null")
@@ -1815,7 +1839,7 @@ class Wizard:
             if not j.get("token"):
                 status, body = self.host("/setup/node/request", "POST")
                 j["token"], j["code"] = body["token"], body["code"]
-            status, body = self.host(f"/setup/node/{j['token']}")
+            status, body = self.host("/setup/node/status", token=j["token"])
         except (OSError, ValueError, KeyError, TypeError):
             return page(
                 "Looking for the TAK host",
@@ -2304,6 +2328,10 @@ def make_handler(wiz: Wizard) -> type:
     class Handler(http.server.BaseHTTPRequestHandler):
         server_version = "ftx-setup"
 
+        def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
+            # Older clients put grants in the path. Record the outcome only.
+            self.log_message("HTTP %s", code)
+
         def log_message(self, fmt: str, *args: object) -> None:
             sys.stderr.write("setup: " + fmt % args + "\n")
 
@@ -2384,12 +2412,18 @@ def make_handler(wiz: Wizard) -> type:
                 if not on_setup_wifi(self._client()):
                     return self._not_setup_wifi()
                 return self._send(wiz.setup_home())
-            node = re.fullmatch(
-                re.escape(SETUP_PREFIX) + r"node/([A-Za-z0-9_-]{16,64})", self.path
-            )
-            if node:
-                status, body = wiz.node_status(node.group(1))
+            if self.path == SETUP_PREFIX + "node/status":
+                values = self.headers.get_all("Authorization", [])
+                grant = re.fullmatch(
+                    r"(?i:Bearer) ([A-Za-z0-9_-]{16,64})",
+                    values[0] if len(values) == 1 else "",
+                )
+                if not grant:
+                    return self._json(403, None)
+                status, body = wiz.node_status(grant.group(1))
                 return self._json(status, body)
+            if self.path.startswith(SETUP_PREFIX + "node/"):
+                return self._json(410, None)
             if self.path.startswith(SETUP_PREFIX + "replica/"):
                 name = self.path[len(SETUP_PREFIX + "replica/") :]
                 path = wiz.replica_file(name, self.headers.get(REPLICA_HEADER, ""))

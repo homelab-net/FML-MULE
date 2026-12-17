@@ -117,6 +117,11 @@ which name sender, recipient and kind but never message text. If the
 administrators keep the record, they decide and say for how long; this build
 sets no retention period beyond the teardown.
 
+Before a node join, check both nodes run the same exercise build.
+Earlier builds put approval tokens in request paths. Keep old proxy
+and setup logs private and exclude them from exported evidence.
+Changing versions does not invalidate previously issued credentials.
+
 ## 3. Administrator card: exercise day
 
 ### Before participants arrive
