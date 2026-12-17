@@ -28,7 +28,10 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   through the LoRa gateway's code, both apps' forms both ways (backlog B-20).
 - `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway
   stops, then plugs a second radio in its place and checks it is set up and the
-  gateway comes back on it (backlog B-22).
+  gateway comes back on it (backlog B-22). The radio swap tests in
+  `test/unit/test_ftx_setup.py` exercise the gateway pre-start tool with a
+  synthetic replacement. They inject file and directory sync failures and
+  check the complete node record, retry and gateway link (O-11).
 - `dm-twin.py` sends direct messages both ways between a phone on node B and a
   person behind node A while HaLow is down, through node B's gateway and two
   simulated radios, and checks the other phones on node B do not get them.
