@@ -52,7 +52,7 @@ OTS_HOME = Path("/var/lib/ots")
 REPLICA = STATE / "replica"
 SNAPSHOT, MANIFEST = "snapshot.tar", "snapshot.json"
 #: The header the standby presents; its value is REPLICA_TOKEN from the
-#: deployment's secrets, which only the host and approved nodes hold.
+#: host's secrets. New wizard joins issue it only to the standby.
 TOKEN_HEADER = "X-FTX-Replica"  # noqa: S105 (a header name, not a secret)
 #: FML-ADR-071's out-of-SQL durable set, under OpenTAKServer's data folder.
 OTS_PATHS = ("config.yml", "ca", "uploads")
@@ -229,7 +229,8 @@ def host_context(conf: Path = CONF) -> ssl.SSLContext:
     """Return a TLS context that trusts only the host's own CA.
 
     The CA certificate arrives with the deployment's secrets when the node is
-    approved (HOST_CA_PEM_B64), so the standby never trusts what it first sees.
+    approved (HOST_CA_PEM_B64). An authority also records its own CA at
+    installation for its later turn as standby. Neither uses first contact.
     """
     pem = base64.b64decode(read_env(conf / "secrets.env").get("HOST_CA_PEM_B64", ""))
     if not pem:

@@ -111,7 +111,10 @@ It skips database deletion and delays ownership changes until the account
 rows, administrator file, CA, browser pair and key permissions match.
 A second unprivileged OTS web process serves the restored database on
 an ephemeral lab port using the restored TLS material. Two ordinary accounts
-first enroll and prove login. Deactivate one before export and one after.
+first enroll and prove login. Their TLS contexts use the CA retained in
+the original host's private settings and verify the restored browser
+hostname. This exercises the trust input for a returning host, without a
+real role change. Deactivate one before export and one after.
 Both fail fresh login at the source. The restored web API denies the first
 and accepts the second, using separate client certificates and sessions.
 An outage or unexpected error does not count as a successful denial.

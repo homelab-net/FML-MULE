@@ -713,3 +713,34 @@ def test_map_origin_can_change_without_rebuilding_ui(tmp_path: Path) -> None:
     d["browser_map_local_https"] = "true"
     with pytest.raises(r.DeploymentError, match="must be a boolean"):
         r.render(d, node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+
+
+def test_manual_install_respects_standby_scope(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "node.yml"
+    sec = secrets_file(tmp_path)
+    args = [
+        "check",
+        "--deployment",
+        str(EX / "deployment.yml"),
+        "--node",
+        str(path),
+        "--secrets",
+        str(sec),
+    ]
+    access = dict(node("mule-b"), index=3, address="10.77.0.3", name="mule-c")
+    path.write_text(yaml.safe_dump(access))
+    assert r.main(args) == 0
+    marker = "example-standby-only"
+    sec.write_text(sec.read_text() + f"REPLICA_TOKEN={marker}\n")
+    assert r.main(args) != 0
+    with pytest.raises(r.DeploymentError):
+        r.render(dep(), access, r.read_secrets(sec), tmp_path / "output")
+    assert not (tmp_path / "output").exists()
+    path.write_text(yaml.safe_dump(node("mule-b")))
+    assert r.main(args) == 0
+    sec.write_text(sec.read_text() + "OTS_ADMIN_PASSWORD=example-admin\n")
+    assert r.main(args) != 0
+    captured = capsys.readouterr()
+    assert marker not in captured.out + captured.err

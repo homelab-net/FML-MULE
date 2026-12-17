@@ -962,6 +962,7 @@ def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> No
     cookie = headers["Set-Cookie"].split(";")[0]
     page_ = _req(hport, "GET", "/setup/", cookie=cookie)[2]
     assert code not in page_ and "from 10.77.255.40" in page_
+    assert "standby" in page_ and "private key" in page_
     csrf = page_.split("name=csrf value=")[1].split(">")[0]
     _req(hport, "POST", "/setup/approve", {"csrf": csrf, "code": code}, cookie)
     body = _req(cport, "GET", "/setup/")[2]
@@ -1444,3 +1445,57 @@ def test_expired_join_returns_to_setup_without_configuring(tmp_path: Path) -> No
     assert actions == [{"uplink": True}]
     assert b"Waiting for approval" in client.setup_client_start()
     assert client.joining["token"] != old
+
+
+def test_only_the_standby_receives_backup_access(tmp_path: Path) -> None:
+    """Check the join response and the actual backup handler together."""
+    conf = tmp_path / "host"
+    dep, node, secrets = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, secrets)
+    common = {key: secrets[key] for key in ("WIFI_PSK", "MESHTASTIC_PSK", "MESH_SAE")}
+    common["HOST_CA_PEM_B64"] = "example-ca"
+    grants = {**common, "REPLICA_TOKEN": "example-only-replica"}
+    (conf / su.JOIN_SECRETS).write_text(
+        "".join(f"{k}={v}\n" for k, v in grants.items())
+    )
+    host = _wizard(tmp_path, conf, [].append)
+    host.replica_dir = tmp_path / "copy"
+    host.replica_dir.mkdir()
+    archive = host.replica_dir / "snapshot.tar"
+    archive.write_bytes(b"synthetic backup")
+    port = _serve(host)
+
+    def get(path: str, headers: dict[str, str]) -> tuple[int, bytes]:
+        client = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            client.request("GET", path, headers=headers)
+            response = client.getresponse()
+            return response.status, response.read()
+        finally:
+            client.close()
+
+    for standby in (True, False):
+        request = host.node_request("example.invalid")
+        path = f"/setup/node/{request['token']}"
+        assert get(path, {})[0] == 202
+        index = host.registry.approve(request["code"])
+        assert (index == render.STANDBY_INDEX) == standby
+        status, body = get(path, {})
+        assert status == 200
+        issued = json.loads(body)["secrets"]
+        assert issued == (grants if standby else common)
+        headers = {su.REPLICA_HEADER: issued["REPLICA_TOKEN"]} if standby else {}
+        status, data = get("/setup/replica/snapshot.tar", headers)
+        assert status == (200 if standby else 403)
+        assert (data == archive.read_bytes()) == standby
+
+
+def test_unrecognized_secrets_do_not_enter_a_join(tmp_path: Path) -> None:
+    registry = su.NodeRegistry(tmp_path / "nodes.json", Clock())
+    dep, _, secrets = su.host_config("Ex", "W", "a-long-admin-pw")
+    token, code = registry.request()
+    registry.approve(code)
+    secrets["UNKNOWN_HOST_KEY"] = "example"
+    bundle = registry.bundle(token, dep, secrets)
+    assert bundle is not None
+    assert "UNKNOWN_HOST_KEY" not in bundle["secrets"]

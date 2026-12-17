@@ -39,8 +39,11 @@ change any production decision. Every place it departs from one is listed in
   refuses a key that looks like a secret.
 - **Node identity and credentials:** one node file per node, and a
   `secrets.env` generated on the authority node, mode 0600, never committed.
-  Access nodes receive a copy of it so they broadcast the same Wi-Fi
-  passphrase. OpenTAKServer's own secrets never leave the authority.
+  The wizard shares network keys and the public host CA. Only the
+  designated standby also receives the replica token. Protect it like
+  the host because the archive includes the CA key and administrator
+  credentials. The installer checks access-node files against the same
+  list before copying them.
 
 ## Tests
 

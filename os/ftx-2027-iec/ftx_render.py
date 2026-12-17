@@ -404,6 +404,22 @@ def check(deployment: dict[str, Any], node: dict[str, Any], root: Path = REPO) -
     return n
 
 
+def join_secrets(index: int, values: dict[str, str]) -> dict[str, str]:
+    """B-26, TBR-SEC-01: issue replica access only to the designated standby."""
+    allowed = {"WIFI_PSK", "MESHTASTIC_PSK", MESH_SECRET, "HOST_CA_PEM_B64"}
+    if index == STANDBY_INDEX:
+        allowed.add("REPLICA_TOKEN")
+    return {key: value for key, value in values.items() if key in allowed}
+
+
+def _check_secrets(node: Node, values: dict[str, str]) -> None:
+    if node.role == "access" and values != join_secrets(node.index, values):
+        raise DeploymentError(
+            "credentials exceed this node's role. Use the approved join "
+            "or a role-specific secrets file"
+        )
+
+
 def read_secrets(path: Path) -> dict[str, str]:
     """Parse KEY=VALUE lines; refuse a file other users can read."""
     mode = path.stat().st_mode & 0o077
@@ -659,6 +675,7 @@ def render(
 ) -> list[Path]:
     """Write every file for one node under out/, and return what was written."""
     n = check(deployment, node, root)
+    _check_secrets(n, secrets)
     ap = resolve_ap(deployment, load_region(deployment["region"], root))
     maps = resolve_maps(deployment)
     vals = values_for(deployment, n, maps, ap, secrets)
@@ -764,6 +781,8 @@ def main(argv: list[str]) -> int:
             check_map_stores(resolve_maps(dep), a.maps_dir)
         if a.command == "check":
             n = check(dep, node)
+            if a.secrets is not None:
+                _check_secrets(n, read_secrets(a.secrets))
             print(f"ok: {n.name} ({n.role}) at {n.address}")
             return 0
         if a.secrets is None or a.out is None:
