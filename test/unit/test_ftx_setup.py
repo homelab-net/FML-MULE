@@ -1040,6 +1040,66 @@ def test_the_host_page_asks_for_the_configuration(tmp_path: Path) -> None:
 # --- Meshtastic radios (backlog B-16) ------------------------------------------
 
 
+def test_radio_swap_keeps_a_private_node_record_private(tmp_path: Path) -> None:
+    import stat
+
+    radio = _load("ftx_radio_for_setup", FTX / "ftx_radio.py")
+    record = tmp_path / "node.yml"
+    record.write_text(yaml.safe_dump({"role": "access"}))
+    record.chmod(stat.S_IRUSR | stat.S_IWUSR)
+    radio.set_lora_device(tmp_path, str(tmp_path / "new"))
+    assert not record.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO)
+
+
+@pytest.mark.parametrize("cut", [None, "file", "directory"])
+def test_radio_swap_preserves_node_record_across_sync_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: str | None
+) -> None:
+    """Exercise the gateway pre-start path without the optional radio package."""
+    import os
+    import stat
+
+    radio = _load("ftx_radio_for_setup", FTX / "ftx_radio.py")
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    node["lora_device"] = str(tmp_path / "missing")
+    su.write_conf(conf, dep, node, sec)
+    record = conf / "node.yml"
+    old = record.read_bytes()
+    mode = stat.S_IMODE(record.stat().st_mode)
+    dev = tmp_path / "replacement"
+    dev.touch()
+    link = tmp_path / "gateway"
+    monkeypatch.setattr(radio, "try_connect", lambda *_: object())
+    monkeypatch.setattr(radio, "configure", lambda *args, **kwargs: None)
+    calls = []
+    sync = os.fsync
+
+    def interrupt(fd: int) -> None:
+        step = "directory" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file"
+        calls.append(step)
+        if step == cut:
+            raise OSError("simulated loss")
+        sync(fd)
+
+    with record.open("rb") as reader, monkeypatch.context() as fault:
+        fault.setattr(os, "fsync", interrupt)
+        if cut:
+            with pytest.raises(OSError, match="simulated loss"):
+                radio.ensure(conf, link, [str(dev)])
+            assert not link.is_symlink()
+        else:
+            assert radio.ensure(conf, link, [str(dev)]) == str(dev)
+        assert reader.read() == old
+    assert calls == (["file"] if cut == "file" else ["file", "directory"])
+    updated = {**node, "lora_device": str(dev)}
+    assert yaml.safe_load(record.read_text()) == (node if cut == "file" else updated)
+    assert stat.S_IMODE(record.stat().st_mode) == mode
+    assert radio.ensure(conf, link, [str(dev)]) == str(dev)
+    assert link.resolve() == dev
+    assert yaml.safe_load(record.read_text()) == updated
+
+
 def test_radios_are_listed_by_their_stable_name(tmp_path: Path) -> None:
     by_id = tmp_path / "by-id"
     assert su.radio_devices(by_id) == []
