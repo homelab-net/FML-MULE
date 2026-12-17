@@ -838,12 +838,19 @@ heartbeat and one active authority before continuing O-22. The local
 timestamp check does not protect against forward clock jumps or
 guarantee that the standby copy contains the latest account changes.
 
-The first client node (node 2) is the standby. Every 5 minutes it fetches a
+The first client node (node 2) is the standby. Every 5 minutes it requests a
 copy of the host over IP including accounts, the CA, settings, uploads
 and radio refusals. Both nodes
 need their Meshtastic radio for the takeover to be automatic, because the
 host's heartbeat on LoRa is how the standby tells a dead host from a broken
 HaLow link.
+
+On the host, sign in to **Setup** and find **Standby backup**. Refresh
+the page to read the local export time in UTC. If unavailable, check
+the host clock, storage and export service. This time comes from the
+host manifest. It does not verify archive contents or receipt on node 2.
+The export and pull timers run separately. Their intervals do not bound
+data loss.
 
 Before O-22, check for a successful pull after the latest account change.
 A backup transfer requires HTTPS, the retained exercise CA and a matching

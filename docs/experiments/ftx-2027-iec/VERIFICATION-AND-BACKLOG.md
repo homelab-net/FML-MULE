@@ -274,6 +274,9 @@ tags.
   The URL-based poll is retired. Loopback tests in `test_ftx_setup.py`
   cover request logs, redirects and grant handling. Check the installed
   proxy path on the isolated bench and exclude old logs from evidence.
+- On the host's Setup page, compare the displayed UTC export time
+  against the last account change. Verify receipt independently on
+  node 2. The host view alone cannot establish current authorization.
 - For B-26 the standby now verifies the HTTPS service name against
   the certificate SAN as well as the exercise CA. Prepare the Epic 2.2
   web leaf before the first backup. Check both an address mismatch and
