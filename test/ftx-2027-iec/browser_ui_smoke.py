@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Dialog, Locator, Page
+    from playwright.sync_api import Dialog, Locator, Page, Route
 
 from offline_smoke import check_isolation
 
@@ -91,8 +91,24 @@ def check_consent(page: Page) -> None:
         dialogs.append(dialog.type)
         dialog.dismiss()
 
+    # First exercise the actual default-off server. Do not grant location.
+    status = page.locator(".ftx-location [role=status]")
+    page.on("dialog", cancel)
+    share.click()
+    expect(status).to_contain_text("Sharing unavailable")
+    assert not dialogs and page.evaluate("window.ftxGeoCalls") == 0
+    page.remove_listener("dialog", cancel)
+
+    # Isolated consent fixture only. Intercept just two access reads. The
+    # context guard still prohibits every publication. Server flags stay off.
+    def permitted(route: Route) -> None:
+        assert route.request.method == "GET"
+        route.fulfill(json={"actions": ["check-in"]})
+
+    page.route("**/api/ftx/browser/access", permitted, times=2)
     page.once("dialog", cancel)
     share.click()
+    expect(status).to_contain_text("Canceled")
     assert dialogs == ["confirm"]
     assert page.evaluate("window.ftxGeoCalls") == 0
     page.once("dialog", lambda dialog: dialog.accept())
@@ -133,7 +149,7 @@ def main() -> int:
     import sys
     from pathlib import Path
 
-    from playwright.sync_api import Response, Route, expect, sync_playwright
+    from playwright.sync_api import Response, expect, sync_playwright
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "os/ftx-2027-iec"))
     from ftx_status import OTS_SSL_PORT
