@@ -430,3 +430,137 @@ def test_listener_stop_refuses_an_unrelated_group(
     marti.stop_listener(child)
     kill.assert_called_once_with(child.pid, marti.signal.SIGTERM)
     child.wait.assert_called_once()
+
+
+@pytest.mark.parametrize("identity", ["service", "wrong", "cn-only", "redirect"])
+def test_enrollment_releases_credentials_only_to_named_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, identity: str
+) -> None:
+    """Route test port 8446 to a real local TLS listener with a trusted leaf."""
+    import http.server
+    import socket
+    import subprocess
+    import threading
+
+    key, cert = tmp_path / "key", tmp_path / "cert"
+    host = "ots.example.invalid"
+    name = "other.example.invalid" if identity == "wrong" else host
+    extensions = (
+        [] if identity == "cn-only" else ["-addext", f"subjectAltName=DNS:{name}"]
+    )
+    subprocess.run(  # noqa: S603 - temporary self-signed test server
+        [
+            "/usr/bin/openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-days",
+            "1",
+            "-subj",
+            f"/CN={host}",
+            *extensions,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    monkeypatch.setattr(smoke, "CA", cert)
+    received = []
+
+    class Endpoint(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args: object) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            received.append((self.command, "Authorization" in self.headers))
+            self.rfile.read(int(self.headers["Content-Length"]))
+            if identity == "redirect":
+                self.send_response(302)
+                self.send_header("Location", "/elsewhere")
+            else:
+                self.send_response(401)
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            received.append((self.command, "Authorization" in self.headers))
+            self.send_error(403)
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    connect = socket.create_connection
+    with http.server.HTTPServer(("127.0.0.1", 0), Endpoint) as server:
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+
+        def route(
+            address: tuple[str, int], *args: object, **kw: object
+        ) -> socket.socket:
+            assert address == (host, 8446)
+            return connect(server.server_address, *args, **kw)
+
+        monkeypatch.setattr(socket, "create_connection", route)
+        thread = threading.Thread(
+            target=server.serve_forever, args=(0.02,), daemon=True
+        )
+        thread.start()
+        try:
+
+            def enroll() -> int:
+                return smoke.enroll(host, "example", "synthetic", tmp_path)[2]
+
+            if identity in {"wrong", "cn-only"}:
+                with pytest.raises(urllib.error.URLError) as error:
+                    enroll()
+                assert isinstance(error.value.reason, ssl.SSLCertVerificationError)
+                assert received == []
+            else:
+                assert enroll() == (302 if identity == "redirect" else 401)
+                assert received == [("POST", True)]
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_cot_checks_the_ots_server_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    context = MagicMock()
+    raw = MagicMock()
+    monkeypatch.setattr(smoke, "server_context", lambda: context)
+    monkeypatch.setattr(smoke.socket, "create_connection", lambda *a, **kw: raw)
+    smoke.cot_connect("example.invalid", None, None)
+    context.wrap_socket.assert_called_once_with(raw, server_hostname="opentakserver")
+
+
+def test_disposable_nginx_changes_only_the_two_native_https_certificates() -> None:
+    template = ROOT / "os/ftx-2027-iec/templates/nginx-ots.conf"
+    original = template.read_text()
+    lab = smoke.lab_https_site(original)
+    snippet = "include /etc/nginx/snippets/ftx-browser-tls.conf;"
+    parts = original.split("    ssl_certificate ")
+    assert len(parts) == 3
+    expected = parts[0] + "".join(
+        "    " + snippet + "\n" + part.split("\n", 2)[2] for part in parts[1:]
+    )
+    assert lab == expected
+    assert lab.count(snippet) == len(parts)
+    with pytest.raises(ValueError):
+        smoke.lab_https_site(original.replace("ssl_certificate ", "other "))
+
+
+@pytest.mark.parametrize(
+    "error", [None, TimeoutError(), ssl.SSLCertVerificationError()]
+)
+def test_wrong_name_requires_a_specific_rejection(
+    monkeypatch: pytest.MonkeyPatch, error: Exception | None
+) -> None:
+    ctx = MagicMock()
+    monkeypatch.setattr(smoke, "server_context", lambda: ctx)
+    monkeypatch.setattr(smoke.socket, "create_connection", MagicMock())
+    ctx.wrap_socket.side_effect = error
+    with pytest.raises((OSError, RuntimeError)):
+        smoke.require_name_mismatch("ots.example.invalid", 8446)

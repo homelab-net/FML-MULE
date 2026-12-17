@@ -121,6 +121,12 @@ pair selection, exercise Android and iOS trust installation/removal and
 GPS with WAN disabled. Record outcomes, not certificates or positions.
 Keep the remaining identity and enrollment work in Epic 2.3–2.6.
 
+The later private HTTPS trial in the laboratory README extends the
+service leaf to 8446 and 8443 in a disposable mount namespace only.
+The synthetic CoT client checks the upstream 8089 DNS identity. Earlier
+chain-only trials provide no hostname evidence. Do not infer handset
+compatibility or change operational certificate selection from this run.
+
 ## Epic 2.3 continuation
 
 The portal now exposes browser, ATAK, iTAK and personal Meshtastic paths.

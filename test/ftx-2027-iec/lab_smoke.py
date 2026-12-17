@@ -2,7 +2,8 @@
 """End-to-end smoke test of an FTX 2027 lab node: enrollment, CoT, chat, maps.
 
 Run with the OpenTAKServer virtualenv's Python, which carries ``cryptography``,
-after ``install.sh --lab`` and ``lab-up.sh``:
+inside the private lab after the HTTPS trial in test/ftx-2027-iec/README.md.
+The ordinary installed nginx site lacks the enrollment service SAN:
 
   sudo /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/lab_smoke.py \
       --secrets /etc/fml-ftx/ots-admin.env --out results.json
@@ -50,6 +51,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "os" / "ftx-2027-iec"))
 import ots_bootstrap  # noqa: E402 (path set just above)
+from ftx_setup import host_opener  # noqa: E402
 
 # A lab machine may carry an outbound proxy in its environment; the node is
 # local, and a proxied request would test the proxy instead.
@@ -77,15 +79,45 @@ class Results:
         return bool(self.rows) and all(r["ok"] for r in self.rows)
 
 
-def server_context() -> ssl.SSLContext:
-    """Trust only the node's own CA.
+def lab_https_site(site: str) -> str:
+    """Test the exercise web leaf on the two native HTTPS ports only."""
+    native = "/var/lib/ots/ca/certs/opentakserver/opentakserver"
+    pair = (
+        f"    ssl_certificate {native}.pem;\n"
+        f"    ssl_certificate_key {native}.nopass.key;"
+    )
+    for port in (8443, 8446):
+        _, found, block = site.partition(f"listen {port} ssl;")
+        if not found or block.split("\n}", 1)[0].count(pair) != 1:
+            raise ValueError(f"unexpected native TLS site on {port}")
+    if site.count(pair) != 2:
+        raise ValueError("unexpected additional native TLS listener")
+    return site.replace(pair, "    include /etc/nginx/snippets/ftx-browser-tls.conf;")
 
-    Its server certificate names 'opentakserver', not the service name, so
-    the name is not checked; the chain still is.
-    """
+
+def server_context() -> ssl.SSLContext:
+    """Require a matching SAN and the exercise CA."""
     ctx = ssl.create_default_context(cafile=str(CA))
-    ctx.check_hostname = False
+    # Python SSLContext.hostname_checks_common_name defaults to true and
+    # "falls back to verify the cert's subject common name" without a SAN.
+    ctx.hostname_checks_common_name = False
     return ctx
+
+
+# openssl/x509_vfy.h: "X509_V_ERR_HOSTNAME_MISMATCH                    62"
+HOSTNAME_MISMATCH = 62
+
+
+def require_name_mismatch(host: str, port: int) -> None:
+    """No credentials or application data. A generic TLS failure cannot pass."""
+    ctx = server_context()
+    with socket.create_connection((host, port), timeout=10) as raw:
+        try:
+            with ctx.wrap_socket(raw, server_hostname="wrong.example.invalid"):
+                raise RuntimeError(f"wrong TLS name accepted on {port}")
+        except ssl.SSLCertVerificationError as error:
+            if getattr(error, "verify_code", None) != HOSTNAME_MISMATCH:
+                raise
 
 
 def enroll(host: str, user: str, password: str, tmp: Path) -> tuple[Path, Path, int]:
@@ -121,10 +153,11 @@ def enroll(host: str, user: str, password: str, tmp: Path) -> tuple[Path, Path, 
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, context=server_context(), timeout=30) as r:  # noqa: S310
+        with host_opener(server_context()).open(req, timeout=30) as r:
             doc = json.loads(r.read())
             status = r.status
     except urllib.error.HTTPError as e:
+        e.close()
         return Path(), Path(), e.code
     cert_pem = (
         "-----BEGIN CERTIFICATE-----\n"
@@ -150,7 +183,10 @@ def cot_connect(host: str, cert: Path | None, key: Path | None) -> ssl.SSLSocket
     if cert and key:
         ctx.load_cert_chain(str(cert), str(key))
     raw = socket.create_connection((host, 8089), timeout=10)
-    s = ctx.wrap_socket(raw)
+    # OTS 1.8.4 blueprints/cli.py: ca.issue_certificate("opentakserver", True)
+    # certificate_authority.py sign_csr uses DNS.1 for this non-IP name.
+    # This checks the OTS identity, not a deployment-domain SAN on 8089.
+    s = ctx.wrap_socket(raw, server_hostname="opentakserver")
     s.settimeout(2)
     return s
 
@@ -275,10 +311,7 @@ def check_join(host: str, form: bytes, results: Results) -> bool:
     """Only explicit retirement passes. An outage proves nothing."""
     retired = False
     try:
-        direct = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}),
-            urllib.request.HTTPSHandler(context=server_context()),
-        )
+        direct = host_opener(server_context())
         request = urllib.request.Request(f"https://{host}/join/", data=form)
         with direct.open(request, timeout=20) as response:
             detail = f"HTTP {response.status}"
@@ -484,6 +517,10 @@ def main(argv: list[str]) -> int:
         ),
     )
     res.add("admin login", api.login("administrator", admin_pw))
+
+    for port in (443, 8446, 8443, 8089):
+        require_name_mismatch(a.host, port)
+        print(f"PASS  wrong server name rejected on {port}")
 
     # Fresh names each run, so a rerun never meets last run's passwords.
     run = secrets.token_hex(3)
