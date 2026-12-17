@@ -1,6 +1,6 @@
-# FTX 2027 experimental authority node ${node_name}: the setup wizard and the
-# open join page (os/ftx-2027-iec/ftx_setup.py), behind nginx at
-# https://ots.${domain}/setup/ and /join/. Rendered by ftx_render.py.
+# FTX 2027 experimental authority node ${node_name}: the setup wizard
+# (os/ftx-2027-iec/ftx_setup.py), behind nginx at
+# https://ots.${domain}/setup/. Rendered by ftx_render.py.
 # It runs unprivileged: it downloads maps into its own staging directory and
 # asks ftx-maps-apply.path to install them as root.
 [Unit]

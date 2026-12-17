@@ -22,7 +22,9 @@ _spec.loader.exec_module(smoke)
 @pytest.mark.parametrize(
     ("status", "body", "expected"),
     [
-        (200, b"You have an account", True),
+        (200, b"You have an account", False),
+        (410, b"", True),
+        (404, b"", False),
         (200, b"Try again", False),
         (403, b"You have an account", False),
     ],
@@ -34,7 +36,12 @@ def test_join_always_records_result(
     response.status = status
     response.read.return_value = body
     opener = MagicMock()
-    opener.open.return_value.__enter__.return_value = response
+    if status >= 400:
+        opener.open.side_effect = urllib.error.HTTPError(
+            "https://example.invalid", status, "error", None, None
+        )
+    else:
+        opener.open.return_value.__enter__.return_value = response
     monkeypatch.setattr(smoke, "server_context", ssl.create_default_context)
     monkeypatch.setattr(smoke.urllib.request, "build_opener", lambda *_: opener)
 
