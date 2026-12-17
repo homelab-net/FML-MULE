@@ -53,7 +53,7 @@ def verify_marti(host: str, admin_file: Path) -> None:
             status(host, pair) != 200 for pair in clients.values()
         ):
             raise RuntimeError("Marti positive controls failed")
-        setup.set_blocked(name, True, password, admin)
+        setup.set_blocked(name, True, password, smoke.ots_bootstrap.Api(admin.base))
         try:
             setup.write_blocked(CONF, [*previous, name], reload_proxy)
             deadline = time.monotonic() + 10
@@ -66,4 +66,6 @@ def verify_marti(host: str, admin_file: Path) -> None:
             print("PASS  Marti denies blocked certificate and accepts control")
         finally:
             setup.write_blocked(CONF, previous, reload_proxy)
-            setup.set_blocked(name, False, password, admin)
+            setup.set_blocked(
+                name, False, password, smoke.ots_bootstrap.Api(admin.base)
+            )
