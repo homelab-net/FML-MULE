@@ -116,6 +116,29 @@ def build_topology() -> None:
         ip("-n", name, "link", "set", "eud", "up")
 
 
+@contextmanager
+def frame_loss(*links: str) -> Iterator[None]:
+    """Interrupt both directions without administratively disabling a member."""
+    from contextlib import ExitStack
+
+    # tc-netem(8), loss random: "adds an independent loss probability to
+    # the packets outgoing from the chosen network interface." Without
+    # this qdisc the virtual links deliver normally. Use both endpoints.
+    with ExitStack() as cleanup:
+        for link in links:
+            for suffix, prefix in (("a", []), ("b", ["ip", "netns", "exec", "ftxb"])):
+                dev = f"{link}-{suffix}"
+                cmd = [*prefix, "tc", "qdisc"]
+                subprocess.run(  # noqa: S603
+                    [*cmd, "add", "dev", dev, "root", "netem", "loss", "100%"],
+                    check=True,
+                )
+                cleanup.callback(
+                    subprocess.run, [*cmd, "del", "dev", dev, "root"], check=True
+                )
+        yield
+
+
 def isolation() -> None:
     """Fail if any participant or node has an uplink or default route."""
     check_isolation({"lo", "br0", "bat0", "halow-a", "wifi-a", "ap-a"})
@@ -324,22 +347,21 @@ def main() -> int:
             if args.browser_python is not None:
                 run_browser(args.browser_python, user, password, results)
             for absent, surviving in (
-                ("halow-a", "Wi-Fi"),
-                ("wifi-a", "HaLow"),
+                ("halow", "Wi-Fi"),
+                ("wifi", "HaLow"),
             ):
                 print(f"Interrupting {absent}, expecting {surviving}", flush=True)
-                ip("link", "set", absent, "down")
                 try:
-                    with netns("ftxeudb"):
+                    with frame_loss(absent), netns("ftxeudb"):
                         subprocess.run(
                             ["/usr/bin/ping", "-c", "1", "-w", "30", "10.77.0.1"],
                             check=True,
                         )
-                    check_delivery(
-                        alpha, rb, ua, ca, results, surviving + " surrogate alone"
-                    )
+                        check_delivery(
+                            alpha, rb, ua, ca, results, surviving + " surrogate alone"
+                        )
                 except subprocess.CalledProcessError:
-                    # Diagnose the two virtual nodes before restoring the link.
+                    # Inspect both nodes immediately after removing the loss rule.
                     for node in ("authority", "ftxb"):
                         print(f"Mesh after {absent} interruption: {node}", flush=True)
                         prefix = (
@@ -351,8 +373,6 @@ def main() -> int:
                                 check=False,
                             )
                     raise
-                finally:
-                    ip("link", "set", absent, "up")
                 time.sleep(5)
             # Only now disconnect both IP bearers; LoRa is a separate plane.
             for interface in ("halow-a", "wifi-a"):

@@ -329,7 +329,11 @@ the actual OTS process, and PostgreSQL must retain the location-free
 chat rows.
 The remote EUD also reads actual map bytes, tiles and node status.
 Nominal traffic must pass with both IP links present before testing each
-surrogate in isolation, then both down. Restoring the IP links must permit
+surrogate in isolation, then both down. Single-link loss uses netem on
+both ends of one virtual link. Both devices remain administratively up.
+This models a lost medium. Administrative shutdown of the primary member
+failed separately in job 153940492980 and remains open. Restoring the IP
+links must permit
 the existing certificate to reconnect and receive new data.
 
 The required check is **WAN-independent FTX data flow**. The access

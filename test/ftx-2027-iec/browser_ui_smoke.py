@@ -39,7 +39,7 @@ def origin(url: str) -> str:
 
 def main() -> int:
     """Test layout, tool interactions, fullscreen and no unsolicited writes."""
-    from playwright.sync_api import Route, expect, sync_playwright
+    from playwright.sync_api import Response, Route, expect, sync_playwright
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--origin", required=True)
@@ -70,6 +70,7 @@ def main() -> int:
                     locale="en-US",
                 )
                 violations = []
+                responses: dict[str, int] = {}
                 stage = "login"
 
                 def guard(route: Route, rejected: list[str] = violations) -> None:
@@ -89,6 +90,19 @@ def main() -> int:
 
                 context.route("**/*", guard)
                 page = context.new_page()
+
+                def record_response(
+                    response: Response, codes: dict[str, int] = responses
+                ) -> None:
+                    path = urlsplit(response.url).path
+                    if path in (
+                        "/api/map_state",
+                        "/socket.io/",
+                        "/ftx-map-config.json",
+                    ):
+                        codes[path] = response.status
+
+                page.on("response", record_response)
                 try:
                     page.goto(base + "/login")
                     page.get_by_placeholder("Username", exact=True).fill(username)
@@ -99,11 +113,18 @@ def main() -> int:
                     page.goto(base + "/map?participant=1")
                     map_view = page.locator(".ftx-map-paper .leaflet-container")
                     expect(map_view).to_be_visible(timeout=30000)
+                    stage = "connection-control"
                     expect(page.locator(".ftx-connection")).to_be_visible()
+                    stage = "socket"
+                    expect(page.locator(".ftx-connection")).to_have_attribute(
+                        "data-connected", "true", timeout=30000
+                    )
+                    stage = "snapshot"
                     # A real socket and successful API snapshot, not a fake login.
                     expect(page.locator(".ftx-connection")).to_contain_text(
                         "Map: snapshot current", timeout=30000
                     )
+                    stage = "map-size"
                     box = map_view.bounding_box()
                     assert box is not None
                     assert box["width"] >= width - 4
@@ -163,6 +184,8 @@ def main() -> int:
                             "passed": False,
                             "stage": stage,
                             "error_type": type(error).__name__,
+                            "responses": responses,
+                            "violations": sorted(set(violations)),
                         }
                     )
                 finally:

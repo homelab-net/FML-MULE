@@ -181,6 +181,13 @@ tags.
 
 ### Open
 
+- Job 153940492980, simulated IP mesh: administrative shutdown of the
+  first member left Wi-Fi active but the authority reported the mesh
+  disabled. All 30 ping attempts failed. Reproduce device removal and
+  recovery separately from medium loss before accepting either as
+  automatic recovery. The three browser viewport checks also failed
+  at the participant map after successful login.
+
 | Severity | Defect or limit | Effect | Next step |
 | --- | --- | --- | --- |
 | Medium | Automatic takeover of the TAK host needs a working Meshtastic radio on both the host and node 2 | Without one, the standby never takes over by itself: with no LoRa path a dead host and a broken HaLow link look the same | `ftx_replica.py promote` by hand; B-26 |
