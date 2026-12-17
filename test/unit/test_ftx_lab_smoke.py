@@ -199,6 +199,7 @@ def test_revocation_records_live_session_access_and_restores_account(
     participant.login.return_value = True
     fresh = MagicMock()
     fresh.login.return_value = False
+    fresh.post.return_value = (401, {})
     restored = MagicMock()
     restored.login.return_value = True
     factory = MagicMock(side_effect=[participant, fresh, restored])
@@ -218,3 +219,62 @@ def test_revocation_records_live_session_access_and_restores_account(
 @pytest.mark.parametrize("payload", [None, {}, {"euds": []}, {"euds": "invalid"}])
 def test_map_state_rejects_incomplete_response(payload: object) -> None:
     assert not smoke.map_state_ok(payload)
+
+
+@pytest.mark.parametrize(
+    "status,denied",
+    [
+        (200, False),
+        (401, True),
+        (403, True),
+        (404, False),
+        (429, False),
+        (500, False),
+        (503, False),
+    ],
+)
+def test_denied_login_distinguishes_service_failure(status: int, denied: bool) -> None:
+    client = MagicMock()
+    client.post.return_value = (status, {})
+    assert smoke.login_denied(client, "example", "synthetic") is denied
+    client.post.assert_called_once_with(
+        "/api/login", {"username": "example", "password": "synthetic"}
+    )
+
+
+def test_revocation_cannot_pass_on_server_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = MagicMock()
+    admin.post.return_value = (200, {"success": True})
+    fresh = MagicMock()
+    fresh.login.return_value = False
+    fresh.post.return_value = (503, {})
+    monkeypatch.setattr(
+        smoke.ots_bootstrap,
+        "Api",
+        MagicMock(side_effect=[MagicMock(), fresh, MagicMock()]),
+    )
+    monkeypatch.setattr(smoke, "api_read", lambda *_: (403, {}))
+    results = smoke.Results()
+    smoke.check_account_revocation(admin, "example", "synthetic", results)
+    assert not results.rows[2]["ok"]
+    assert not results.ok
+
+
+@pytest.mark.parametrize(
+    "fields,expected",
+    [
+        ({"": [smoke.GENERIC_AUTHN_FAILED]}, True),
+        ({"": ["Bad form"]}, False),
+        ({"username": ["denied"]}, True),
+        ({"email": ["denied"]}, True),
+        ({"csrf_token": ["expired"]}, False),
+        ({}, False),
+        ({"username": []}, False),
+    ],
+)
+def test_login_denial_requires_an_account_error(fields: dict, expected: bool) -> None:
+    client = MagicMock()
+    client.post.return_value = (400, {"response": {"field_errors": fields}})
+    assert smoke.login_denied(client, "example", "synthetic") is expected

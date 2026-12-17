@@ -71,9 +71,13 @@ def target_uri(source: str, target: str) -> str:
 
 
 def check_web(
-    ots: Path, target: str, name: str, password: str, context: ssl.SSLContext
+    ots: Path,
+    target: str,
+    allowed: tuple[str, str, ssl.SSLContext],
+    denied: tuple[str, str, ssl.SSLContext],
 ) -> None:
     """Authenticate with the original certificate and account on a second API."""
+    import lab_smoke as smoke
     import ots_bootstrap as boot
 
     cfg_path = ots / "config.yml"
@@ -123,14 +127,23 @@ def check_web(
                     port if re.fullmatch(r"[A-Za-z]+Error", port) else "no ready signal"
                 )
                 raise RuntimeError(f"standby API failed to start ({reason})")
-            api = boot.Api(f"https://ots.ftx.lan:{port}")
-            api.opener = urllib.request.build_opener(
-                urllib.request.ProxyHandler({}),
-                urllib.request.HTTPSHandler(context=context),
-            )
-            if not api.login(name, password):
+
+            def client(context: ssl.SSLContext) -> boot.Api:
+                api = boot.Api(f"https://ots.ftx.lan:{port}")
+                api.opener = urllib.request.build_opener(
+                    urllib.request.ProxyHandler({}),
+                    urllib.request.HTTPSHandler(context=context),
+                )
+                return api
+
+            name, password, context = allowed
+            if not client(context).login(name, password):
                 raise RuntimeError("restored API rejected pre-export credentials")
             print("PASS  restored OTS API accepted pre-export account and client TLS")
+            name, password, context = denied
+            if not smoke.login_denied(client(context), name, password):
+                raise RuntimeError("restored API did not confirm pre-export block")
+            print("PASS  restored API denied an account blocked before export")
         finally:
             child.terminate()
             try:
@@ -166,23 +179,40 @@ def check_restore() -> None:
             replica.read_env(replica.CONF / "ots-admin.env")["OTS_ADMIN_PASSWORD"],
         ):
             raise RuntimeError("synthetic account setup failed")
-        name, password = "restore" + secrets.token_hex(5), secrets.token_urlsafe(16)
-        status, _ = admin.post(
-            "/api/user/add",
-            {
-                "username": name,
-                "password": password,
-                "confirm_password": password,
-                "roles": ["user"],
-            },
-        )
-        if status != 200:
-            raise RuntimeError("synthetic participant creation failed")
-        cert, key, status = smoke.enroll("ots.ftx.lan", name, password, conf)
-        if status != 200:
-            raise RuntimeError("pre-export enrollment failed")
-        context = ssl.create_default_context(cafile=str(smoke.CA))
-        context.load_cert_chain(cert, key)
+
+        def participant() -> tuple[str, str, ssl.SSLContext]:
+            name, password = "restore" + secrets.token_hex(5), secrets.token_urlsafe(16)
+            status, _ = admin.post(
+                "/api/user/add",
+                {
+                    "username": name,
+                    "password": password,
+                    "confirm_password": password,
+                    "roles": ["user"],
+                },
+            )
+            if status != 200:
+                raise RuntimeError("synthetic participant creation failed")
+            cert, key, status = smoke.enroll("ots.ftx.lan", name, password, conf)
+            if status != 200:
+                raise RuntimeError("pre-export enrollment failed")
+            context = ssl.create_default_context(cafile=str(smoke.CA))
+            context.load_cert_chain(cert, key)
+            if not smoke.ots_bootstrap.Api(admin.base).login(name, password):
+                raise RuntimeError("synthetic login before deactivation failed")
+            return name, password, context
+
+        def deactivate(name: str, password: str) -> None:
+            status, result = admin.post("/api/user/deactivate", {"username": name})
+            if status != 200 or result.get("success") is not True:
+                raise RuntimeError(f"source deactivation failed (HTTP {status})")
+            if not smoke.login_denied(
+                smoke.ots_bootstrap.Api(admin.base), name, password
+            ):
+                raise RuntimeError("source did not confirm deactivation")
+
+        before, after = participant(), participant()
+        deactivate(before[0], before[1])
         expected = account_rows("ots")
         manifest = replica.export(copy)
 
@@ -216,9 +246,5 @@ def check_restore() -> None:
         ).read_bytes():
             raise RuntimeError("restored administrator file differs")
         print("PASS  restored account rows, TLS material and administrator file")
-        status, result = admin.post("/api/user/deactivate", {"username": name})
-        if status != 200 or result.get("success") is not True:
-            raise RuntimeError(f"source deactivation failed (HTTP {status})")
-        if smoke.ots_bootstrap.Api(admin.base).login(name, password):
-            raise RuntimeError("source account still active after snapshot")
-        check_web(ots, target, name, password, context)
+        deactivate(after[0], after[1])
+        check_web(ots, target, after, before)

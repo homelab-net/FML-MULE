@@ -104,11 +104,14 @@ separate initial state directory.
 It skips database deletion and delays ownership changes until the account
 rows, administrator file, CA, browser pair and key permissions match.
 A second unprivileged OTS web process serves the restored database on
-an ephemeral lab port using the restored TLS material. An ordinary user
-enrolled before export is then deactivated on the source to distinguish
-the databases. The original client certificate and password are required
-on the restored API. This also illustrates why an outdated snapshot can
-restore revoked access. Never promote this deliberately stale fixture.
+an ephemeral lab port using the restored TLS material. Two ordinary accounts
+first enroll and prove login. Deactivate one before export and one after.
+Both fail fresh login at the source. The restored web API denies the first
+and accepts the second, using separate client certificates and sessions.
+An outage or unexpected error does not count as a successful denial.
+The second account demonstrates the remaining risk of a missing change.
+Never promote this deliberately stale fixture. This tests password login
+over client TLS, not certificate revocation at the native CoT listener.
 The lab shares PostgreSQL and does not demonstrate automatic promotion,
 native reconnect or radio behavior. The following owner procedure applies.
 
