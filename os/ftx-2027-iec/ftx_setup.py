@@ -1464,39 +1464,74 @@ def qr_svg(text: str) -> str | None:
     return img.to_string(encoding="unicode")
 
 
+def gateway_radio(conf: Path | None) -> str | None:
+    """Return the reserved path, empty if unassigned, None if unknown."""
+    import yaml
+
+    if conf is None:
+        return None
+    try:
+        node = yaml.safe_load((conf / "node.yml").read_text())
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+    if not isinstance(node, dict) or node.get("role") not in ("authority", "access"):
+        return None
+    dev = node.get("lora_device", "")
+    return dev if isinstance(dev, str) else None
+
+
+def reserved_radio(dev: str, gateway: str) -> bool:
+    """Protect a gateway named by tty path or a by-id alias."""
+    try:
+        return bool(gateway) and Path(dev).resolve() == Path(gateway).resolve()
+    except (OSError, RuntimeError):
+        return True
+
+
 def set_up_radio(
     conf: Path,
     staging: Path,
     dev: str,
     devices: list[str],
     run: Callable[[list[str]], subprocess.CompletedProcess[str]],
+    *,
+    check_only: bool = False,
 ) -> str:
-    """As root: set the plugged-in radio dev to the exercise's channel.
-
-    Only a device that is plugged in now, and never this node's own gateway
-    radio, which the gateway holds open.
-    """
-    import yaml
-
-    node = yaml.safe_load((conf / "node.yml").read_text()) or {}
+    """Recheck the device and gateway reservation at privileged execution."""
+    gateway = gateway_radio(conf)
     if dev not in devices:
         result = "That radio is no longer plugged in."
-    elif dev == node.get("lora_device"):
-        result = "That is this node's own gateway radio; it was set up with the node."
+    elif gateway is None:
+        result = "Gateway assignment unavailable. Check node setup."
+    elif reserved_radio(dev, gateway):
+        result = "That is this node's own gateway radio. Leave it connected."
     else:
-        cmd = [GW_PYTHON, str(HERE / "ftx_radio.py"), "configure", "--dev", dev]
+        action = "check" if check_only else "configure"
+        cmd = [GW_PYTHON, str(HERE / "ftx_radio.py"), action, "--dev", dev]
+        name = Path(dev).name
         try:
             done = run([*cmd, "--conf", str(conf)])
         except subprocess.TimeoutExpired:
-            done = subprocess.CompletedProcess(cmd, 1, "", "no answer in time")
-        text = (done.stdout + done.stderr).strip().splitlines()
-        last = text[-1] if text else ""
-        result = (
-            f"{Path(dev).name}: {last or 'set up'}. Unplug it."
-            if done.returncode == 0
-            else f"{Path(dev).name} was not set up: {last or 'no answer'}"
-        )
-    (staging / RADIO_RESULT).write_text(result + "\n")
+            result = f"{name}: no answer in time. Check the data cable and retry."
+        except OSError:
+            result = "Radio tool unavailable. Check the node installation."
+        else:
+            # Never copy helper output, which can contain radio data, to the page.
+            if check_only:
+                result = (
+                    f"{name}: Meshtastic answered over USB. Settings unchanged. "
+                    "Test delivery with another radio."
+                    if done.returncode == 0
+                    else f"{name}: USB detected. Meshtastic response unconfirmed. "
+                    "Check the data cable, firmware and other connected apps."
+                )
+            elif done.returncode == 0:
+                result = f"{name}: set up and checked. Unplug it."
+            else:
+                result = (
+                    f"{name}: setup not confirmed. Check USB response before retrying."
+                )
+    publish_record(staging / RADIO_RESULT, result + "\n", public=True)
     return result
 
 
@@ -1633,6 +1668,7 @@ STYLE = (
     "overflow-wrap:anywhere}"
     "table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3em .6em}"
     "input,textarea{box-sizing:border-box;max-width:100%;font-size:1em}"
+    "fieldset{min-width:0;margin:.6em 0}summary,fieldset button{padding:.65em}"
     ".channel{background:#fff;width:min(280px,100% - 16px);padding:8px}"
     ".bad{color:#b00}.ok{color:#070}"
     "#map{position:relative;width:min(100%,384px);aspect-ratio:1;overflow:hidden;"
@@ -2120,23 +2156,52 @@ class Wizard:
                 "<p>No channel yet: this node was not set up from this page.</p>"
             )
         out.append(self._heard_html(csrf))
+        out.append("<h3>USB radios</h3>")
         result = self.staging / RADIO_RESULT
         if result.exists():
-            out.append(f"<p><b>{html.escape(result.read_text().strip())}</b></p>")
-        rows = "".join(
-            f"<tr><td>{html.escape(Path(dev).name)}</td><td>"
-            "<form method=post action=radio style=margin:0>"
-            f"<input type=hidden name=csrf value={csrf}>"
-            f"<input type=hidden name=dev value={html.escape(dev)}>"
-            "<button>Set up this radio</button></form></td></tr>"
-            for dev in self.radios()
-        )
-        out.append(
-            "<p>Or plug a radio into this node by USB and press its button: it "
-            "gets the exercise's channel, region and settings. It overwrites the "
-            "radio's own channel, and the radio restarts; allow a minute.</p>"
-            + (f"<table>{rows}</table>" if rows else "<p>No radio plugged in.</p>")
-        )
+            out.append(
+                f"<p><b>Last request</b> {html.escape(result.read_text().strip())}</p>"
+            )
+        devices = self.radios()
+        gateway = gateway_radio(self.conf)
+        if gateway is None:
+            out.append(
+                "<p class=bad>Gateway assignment unavailable. Check node setup.</p>"
+            )
+        elif not devices:
+            out.append(
+                "<p>No USB serial device listed. Check the data cable and "
+                "reload. A charging light only confirms power.</p>"
+            )
+        else:
+            out.append(
+                "<p>USB detection alone cannot identify a radio. Check only "
+                "a participant's Meshtastic device. The check leaves settings "
+                "unchanged.</p>"
+            )
+            for dev in devices:
+                name = html.escape(Path(dev).name)
+                if reserved_radio(dev, gateway):
+                    out.append(
+                        f"<p><b>Gateway reserved</b> · {name}. Leave connected.</p>"
+                    )
+                    continue
+                fields = (
+                    f'<input type=hidden name=csrf value="{html.escape(csrf)}">'
+                    f'<input type=hidden name=dev value="{html.escape(dev)}">'
+                )
+                out.append(
+                    f"<fieldset><b>{name}</b><form method=post action=radio>{fields}"
+                    "<button name=action value=check>Check USB response</button></form>"
+                    "<details><summary>Change radio settings</summary>"
+                    f"<form method=post action=radio>{fields}"
+                    "<label><input type=checkbox name=replace value=yes required>"
+                    "Replace the primary channel, region and settings. "
+                    "The radio may restart.</label>"
+                    "<p><button name=action value=configure>Set up this radio"
+                    "</button></p>"
+                    "</form></details></fieldset>"
+                )
         return "".join(out)
 
     def _heard_html(self, csrf: str) -> str:
@@ -2185,9 +2250,20 @@ class Wizard:
         dev = form.get("dev", "")
         if dev not in self.radios():
             raise SetupError("that radio is not plugged in")
+        gateway = gateway_radio(self.conf)
+        if gateway is None or reserved_radio(dev, gateway):
+            raise SetupError("Gateway reserved or unknown. Check node setup.")
+        if form.get("action") == "check":
+            request = {"check_radio": dev}
+            note = "Checking USB response. Reload for the result."
+        elif form.get("action") == "configure" and form.get("replace") == "yes":
+            request = {"radio": dev, "replace": True}
+            note = "Setting up the radio. Reload in a minute."
+        else:
+            raise SetupError("Confirm channel replacement first.")
         (self.staging / RADIO_RESULT).unlink(missing_ok=True)
-        self.request({"radio": dev})
-        return "Setting the radio up; reload this page in a minute."
+        self.request(request)
+        return note
 
     def _accounts_html(self, csrf: str) -> str:
         try:
@@ -2707,18 +2783,29 @@ def main(argv: list[str]) -> int:
             )
             print("8443 blocklist", "updated" if changed else "unchanged")
             return 0
-        if body.get("radio"):
+        if "radio" in body or "check_radio" in body:
             req.unlink()
-            print(
-                set_up_radio(
-                    a.conf,
-                    staging,
-                    str(body["radio"]),
-                    radio_devices(),
-                    lambda cmd: subprocess.run(  # noqa: S603 - fixed program
-                        cmd, capture_output=True, text=True, check=False, timeout=300
-                    ),
+            check_only = "check_radio" in body
+            if "radio" in body and (check_only or body.get("replace") is not True):
+                publish_record(
+                    staging / RADIO_RESULT,
+                    "Confirm channel replacement first.",
+                    public=True,
                 )
+                return 1
+            set_up_radio(
+                a.conf,
+                staging,
+                str(body["check_radio" if check_only else "radio"]),
+                radio_devices(),
+                lambda cmd: subprocess.run(  # noqa: S603 - fixed program
+                    cmd,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                    timeout=300,
+                ),
+                check_only=check_only,
             )
             return 0
         if body.get("disconnect"):

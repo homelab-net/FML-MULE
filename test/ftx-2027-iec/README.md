@@ -9,7 +9,8 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   so the test can stop the listener and its forked workers together.
 - `setup_layout.py` renders the initial and administrator setup forms
   with synthetic inputs in offline Chromium. It checks for horizontal
-  overflow and maps taps on three displayed tiles back to their pixels
+  overflow with the radio controls expanded, checks channel replacement
+  confirmation and maps taps on three displayed tiles back to their pixels
   at 320, 390 and 768 CSS pixels wide. No map download or real phone is
   involved. The installed login check runs separately.
 - `lab_smoke.py` drives the node the way a phone does, with synthetic clients:
