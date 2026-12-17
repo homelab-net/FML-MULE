@@ -131,6 +131,9 @@ side. It offers two buttons:
 2. **Approve the designated standby first.** The first approved node
    receives access to a backup containing the CA private key and the
    administrator password. Protect this node like the host.
+   Before approval, complete **Local CA trust** in section 8. Verify
+   the host serves a certificate for `ots.<domain>` on port 443.
+   Without it, the standby cannot refresh its copy.
    Choose **Join a TAK host** on each client once it can reach the host
    (section 5): the page shows a six-digit code. On the host's setup page
    (`https://ots.<domain>/setup/`, signed in), the waiting nodes are listed by
@@ -684,7 +687,7 @@ server certificate is issued for `opentakserver`, not `ots.<domain>`
 (OTS 1.8.4, blueprints/cli.py, issue_server_certificate). Installing the
 root alone therefore does not resolve the browser hostname mismatch.
 
-**Local CA trust (administrator preparation).** Before web sign-in,
+**Local CA trust (administrator preparation).** Before web sign-in or backup,
 verify the service name and certificate chain. If necessary, prepare a
 separate web-server leaf under the existing exercise CA. Do this locally
 on the authority, with the correct date/time and existing OTS CA intact.
@@ -707,7 +710,8 @@ are unchanged. Configure selects a valid existing pair or retains the
 legacy certificate with a warning; an invalid pair is not treated as
 trusted. Recheck the actual served certificate after configure. The pair
 is inside the existing replicated CA directory, so restored authority
-state can reuse it without issuance. This recovery path remains untested.
+state can reuse it without issuance. The disposable restore lab checks
+the browser endpoint. Verify the actual replacement host after takeover.
 
 Distribute only the public DER root file using a trusted in-person
 transfer. Confirm its fingerprint independently with the administrator
@@ -840,6 +844,16 @@ and radio refusals. Both nodes
 need their Meshtastic radio for the takeover to be automatic, because the
 host's heartbeat on LoRa is how the standby tells a dead host from a broken
 HaLow link.
+
+Before O-22, check for a successful pull after the latest account change.
+A backup transfer requires HTTPS, the retained exercise CA and a matching
+DNS subject alternative name on the host. The legacy `opentakserver`
+certificate or a common name alone cannot satisfy this check. If TLS
+verification fails, keep the trial isolated. Check both clocks, local DNS
+and the served certificate against **Local CA trust** in section 8.
+Confirm a new transfer before relying on the copy. A failed pull leaves
+the last copy in place. It does not disable automatic takeover or make
+that copy current. The initial cable join remains a separate trust gap.
 
 A standby refuses a pull that goes backwards in takeover number or, within
 the same takeover, export time. Conflicting archives with the same number

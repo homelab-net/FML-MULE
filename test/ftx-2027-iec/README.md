@@ -107,7 +107,10 @@ nginx with a missing and an unknown grant. It requires distinct denials,
 no configuration and no caching. The trial refuses an existing export
 directory. With the synthetic archive published, both the manifest and
 archive route have to refuse missing and unknown grants with empty,
-uncacheable denials. The normal standby pull then fetches the new copy
+uncacheable denials. Reach the same listener by its unnamed IP address
+with a dummy grant and require certificate rejection during TLS. An HTTP
+denial or an outage fails this check. The normal standby pull then
+fetches the new copy by the configured DNS name
 through nginx. Check its complete manifest and digest against the export.
 The lab first presents it to a disposable state directory with a later takeover
 number. That attempt fails before any database command. The positive
@@ -143,7 +146,7 @@ The extracted archive and database dump stay private to the restoring
 user. Only the table of contents is shared with the postgres group.
 
 Use the existing B-26 standby laboratory on disposable nodes. Before taking
-the snapshot, prepare the optional browser TLS leaf, enroll synthetic native
+the snapshot, prepare the hostname-valid web leaf, enroll synthetic native
 clients, create a synthetic browser account and deactivate a separate test
 account. Record the expected account states, snapshot time and service name.
 Keep credentials and trust material outside the repository.
@@ -159,8 +162,9 @@ After restoring and starting the replacement authority with WAN disconnected:
 - Record whether browser sessions require a fresh login. Session-token
   continuity is not assumed and the browser participant client is not yet
   implemented.
-- Repeat with no optional browser leaf in the original snapshot, confirming
-  that a standby-only leaf is not retained.
+- Separately restore a local synthetic archive without a browser leaf.
+  Confirm that a standby-only leaf is not retained. Require the next
+  HTTPS pull to fail if the host serves only the legacy certificate.
 - Measure the snapshot age and record changes made after the snapshot as
   potentially lost, including account creation and revocation. A stale
   snapshot is not proof of current authorization.

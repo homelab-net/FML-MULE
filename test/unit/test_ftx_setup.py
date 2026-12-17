@@ -1554,7 +1554,7 @@ def test_poll_requires_one_authorization_header(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("operation", ["join", "replica"])
-def test_rejects_redirected_configuration(
+def test_rejects_redirected_join_and_plaintext_backup(
     operation: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A redirect target gets neither a credential nor a say in setup."""
@@ -1563,9 +1563,11 @@ def test_rejects_redirected_configuration(
     import urllib.error
 
     forwarded: list[str | None] = []
+    requests = []
 
     class Redirect(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
+            requests.append(self.path)
             if self.path != "/elsewhere":
                 self.send_response(302)
                 self.send_header("Location", "/elsewhere")
@@ -1589,8 +1591,9 @@ def test_rejects_redirected_configuration(
                 monkeypatch.syspath_prepend(str(FTX))
                 replica = _load("redirect_replica", FTX / "ftx_replica.py")
                 monkeypatch.setattr(replica, "host_context", ssl.create_default_context)
-                with pytest.raises(urllib.error.HTTPError):
+                with pytest.raises(ValueError, match="HTTPS"):
                     replica.pull(base + "/setup/replica/", "example-only", tmp_path)
+                assert not requests
             assert not forwarded
         finally:
             srv.shutdown()

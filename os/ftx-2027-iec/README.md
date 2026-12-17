@@ -43,7 +43,9 @@ change any production decision. Every place it departs from one is listed in
   designated standby also receives the replica token. Protect it like
   the host because the archive includes the CA key and administrator
   credentials. The installer checks access-node files against the same
-  list before copying them.
+  list before copying them. Before the first standby pull, prepare the
+  DNS certificate for `ots.<domain>` on the host as described in the
+  deployment guide. The standby checks the service name and host CA.
 
 ## Tests
 

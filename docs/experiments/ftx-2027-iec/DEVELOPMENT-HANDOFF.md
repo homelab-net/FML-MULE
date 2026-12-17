@@ -99,6 +99,8 @@ rules; confirm with the complete generator and CI. No validator weakened.
 Upstream OTS 1.8.4 issues the default leaf for opentakserver, not the
 deployment service name. Epic 2.2 adds an optional web leaf with a DNS
 SAN signed by the existing OTS CA. It uses the existing OpenSSL runtime.
+B-26 standby transfers now require the HTTPS service name in the SAN.
+The legacy native certificate alone no longer permits a backup pull.
 The helper was exercised locally against disposable synthetic CA
 material; its Git blob matches the tested source. Issuance, selection,
 root-only export, permissions, wrong host, wrong key, unsafe name and
