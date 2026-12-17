@@ -715,8 +715,10 @@ scenario with both sender IN and receiver OUT removal and passed.
 
 ## Shared interface readings
 
-The Linux interface inventory feeds setup and per-interface presence on
-the status page. Failed enumeration reports unknown. A driver module
+The Linux interface inventory feeds setup and separate presence and
+driver checks on the status page. Setup and the renderer share the FTX
+driver mapping. A legacy manifest reports unknown driver status until
+configuration is rendered again. Failed enumeration reports unknown. A driver module
 name can identify a HaLow candidate but does not prove a usable radio
 or select a channel. Synthetic sysfs and status tests cover this
 distinction. B-28 automatic role selection and cross-chipset

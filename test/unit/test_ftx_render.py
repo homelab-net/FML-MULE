@@ -554,6 +554,11 @@ def test_dual_radio_mesh_and_absent_bearers_render(tmp_path: Path) -> None:
         n = {**node("mule-b"), "mesh_links": configured}
         out = tmp_path / f"variant-{i}"
         r.render(_halow_dep(), n, _mesh_secrets(tmp_path), out, root=root)
+        manifest = json.loads((out / "etc/fml-ftx/node.json").read_text())
+        assert manifest["mesh_links"] == [link["interface"] for link in configured]
+        assert manifest["mesh_drivers"] == {
+            link["interface"]: r.MESH_DRIVERS[link["bearer"]] for link in configured
+        }
         for link in links:
             interface = link["interface"]
             profile = out / "etc/wpa_supplicant" / f"wpa_supplicant-{interface}.conf"
