@@ -347,3 +347,20 @@ def test_history_grant_rejects_malformed_metadata() -> None:
         {"sender": "s", "kind": "group", "audience": "r"},
     ):
         assert not allows(grant, "r", "s", {"g"}, {"g"}, "b")
+
+
+def test_recheck_each_contributing_sender_before_releasing_history() -> None:
+    groups = frozenset({"original", "other"})
+    observed = {
+        ("first", "first-account", groups),
+        ("second", "second-account", groups),
+    }
+    current = {uid: (key, member) for uid, key, member in observed}
+    assert position.history_senders_current(observed, current.get)
+    for replaced in (
+        None,
+        ("second-account", frozenset({"other"})),
+        ("new-account", groups),
+    ):
+        current["second"] = replaced
+        assert not position.history_senders_current(observed, current.get)

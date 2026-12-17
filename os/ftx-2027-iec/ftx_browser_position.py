@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 from time import monotonic
@@ -310,6 +310,14 @@ def history_group_key(group: object) -> str:
     """Bind a grant to a group incarnation rather than a reusable label."""
     identity = json.dumps([group.id, group.name, group.created.isoformat()])
     return hashlib.sha256(identity.encode()).hexdigest()
+
+
+def history_senders_current(
+    observed: set[tuple[str, str, frozenset[str]]],
+    current: Callable[[str], tuple[str, frozenset[str]] | None],
+) -> bool:
+    """Withhold the whole response if any included sender changed mid-read."""
+    return all(current(uid) == (account, groups) for uid, account, groups in observed)
 
 
 def history_groups(user_id: int, direction: str) -> dict[str, str]:
@@ -678,6 +686,15 @@ def register_position_route(blueprint: object) -> None:
         response.headers["Cache-Control"] = "no-store"
         return response, 200
 
+    def current_sender(uid: str) -> tuple[str, frozenset[str]] | None:
+        eud = db.session.execute(select(EUD).where(EUD.uid == uid)).scalar_one_or_none()
+        if eud is None or not eud.user_id:
+            return None
+        key = history_account_key(eud.user)
+        if not key:
+            return None
+        return key, frozenset(history_groups(eud.user_id, Group.IN).values())
+
     @blueprint.route("/api/ftx/browser/chat/history", methods=["GET"])
     @auth_required()
     def browser_chat_history() -> tuple[Response, int]:
@@ -715,6 +732,7 @@ def register_position_route(blueprint: object) -> None:
         )
         rows = db.session.execute(query).all()
         messages = []
+        senders = set()
         for row, sender in rows:
             grants = row.ftx_audience
             if not isinstance(grants, list) or len(grants) > HISTORY_LIMIT:
@@ -739,6 +757,7 @@ def register_position_route(blueprint: object) -> None:
                     text = chat_text({"text": row.remarks})
                 except (ValueError, UnicodeError):
                     continue
+                senders.add((sender.uid, sender_key, frozenset(send_groups)))
                 messages.append(
                     {
                         "id": row.uid,
@@ -750,10 +769,11 @@ def register_position_route(blueprint: object) -> None:
                 break
             if len(messages) >= 64:
                 break
-        # Do not return a transcript if receiver access changed during the read.
+        # Do not return a transcript if participant access changed during the read.
         db.session.expire_all()
         if (
-            not active_participant(user_id)
+            not history_senders_current(senders, current_sender)
+            or not active_participant(user_id)
             or history_account_key(current_user) != account_key
             or browser_identity(user_id) != identity
             or set(history_groups(user_id, Group.OUT).values()) != groups
