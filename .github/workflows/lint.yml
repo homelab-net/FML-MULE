@@ -108,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [WAN-independent FTX data flow, Offline FTX workload]
+        scenario: [WAN-independent FTX data flow, Offline FTX workload, Offline FTX history]
     needs: [rapid, browser-ui]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
@@ -184,6 +184,19 @@ jobs:
             echo "Provision-time services still running" >&2
             exit 1
           fi
+      - name: Verify opt-in history in a separate disposable authority
+        if: matrix.scenario == 'Offline FTX history'
+        run: |
+          sudo python3 - <<'PY'
+          import yaml
+          from pathlib import Path
+          path = Path("/var/lib/ots/config.yml")
+          settings = yaml.safe_load(path.read_text())
+          settings.update(FTX_BROWSER_GROUP_CHAT_ENABLED=True, FTX_BROWSER_HISTORY_ENABLED=True)
+          path.write_text(yaml.safe_dump(settings))
+          PY
+          sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
+            /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/history_smoke.py
       - name: Run single-node smoke before increasing the workload
         if: matrix.scenario == 'Offline FTX workload'
         run: |
