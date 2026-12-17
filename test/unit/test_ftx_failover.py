@@ -187,3 +187,24 @@ def test_the_old_host_steps_down_when_it_hears_a_newer_one(tmp_path: Path) -> No
     )
     assert got["action"] == "step_down"
     assert stepped and stepped[0]["epoch"] == 2
+
+
+def test_clock_rollback_does_not_make_future_handover_fresh() -> None:
+    command = hb(-S, state="handover")
+    assert fo.decide_standby(NOW, None, command, True, 0)[0] == "wait"
+    assert (
+        fo.decide_standby(command["heard_at"], None, command, True, 0)[0] == "promote"
+    )
+
+
+def test_missing_or_nonfinite_heartbeat_time_cannot_establish_silence() -> None:
+    for value in (None, False, "invalid", float("nan"), float("inf")):
+        beat = hb(S)
+        beat["heard_at"] = value
+        assert fo.decide_standby(NOW, NOW - S, beat, True, 0)[0] == "wait"
+    assert fo.decide_standby(NOW, NOW - S, {}, True, 0)[0] == "wait"
+
+
+def test_future_receipt_does_not_demote_the_current_host() -> None:
+    assert fo.decide_host(NOW, hb(-S, epoch=2), 1)[0] == "serve"
+    assert fo.decide_standby(NOW, NOW + S, hb(S), True, 0)[0] == "wait"

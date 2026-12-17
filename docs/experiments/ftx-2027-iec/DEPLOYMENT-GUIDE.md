@@ -759,6 +759,13 @@ met hardware.
 
 ### When the TAK host is lost (*simulated only*; backlog B-26)
 
+The gateway dates heartbeat receipt on the receiving node. If the
+clock moves behind that timestamp, the observation cannot establish
+silence or a current handover. Check both clocks and verify a fresh
+heartbeat and one active authority before continuing O-22. The local
+timestamp check does not protect against forward clock jumps or
+guarantee that the standby copy contains the latest account changes.
+
 The first client node (node 2) is the standby. Every 5 minutes it fetches a
 copy of the host over IP: accounts, the CA, settings and uploads. Both nodes
 need their Meshtastic radio for the takeover to be automatic, because the
