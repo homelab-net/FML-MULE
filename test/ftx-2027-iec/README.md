@@ -446,8 +446,9 @@ not a general-purpose anonymizer or a substitute for evidence requirements.
 
 On a disposable provisioned lab, stage the exact reviewed compiled UI
 artifact and install the verified local CA into the browser's trust store.
-Preinstall Playwright and its Chromium browser on the test host before
-isolating it; neither is installed on a MULE. Use a synthetic ordinary
+Before isolation, use the Chromium staging step in the Lint workflow
+to install Playwright, Chromium, Pillow and zxing-cpp on the test host.
+The decoder and browser are test tools only. Use a synthetic ordinary
 account and the existing isolated namespace with only lo and br0, no
 IPv4 or IPv6 default route. Set the two browser test environment variables
 privately, then run:
@@ -459,8 +460,11 @@ python test/ftx-2027-iec/browser_ui_smoke.py \
 
 The compiled browser test also checks that the native iTAK settings route
 denies anonymous reads. After login it checks the exact server-only response
-against the configured exercise origin and CoT port. It records no code,
-requests no ATAK token and does not test a phone camera or native import.
+against the configured exercise origin and CoT port. In each viewport
+it opens the iTAK dialog, checks the whole canvas is in view and decodes
+the rendered screen in memory. Only one symbol containing the exact
+settings passes. It records no image or code, requests no ATAK token
+and does not test a phone camera or native import.
 
 If the staged map configuration uses a distinct verified local map HTTPS
 origin, supply it using the optional maps-origin argument. The browser

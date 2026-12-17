@@ -523,7 +523,9 @@ participant is out of Wi-Fi range.
    **Optional iTAK trial.** On a separate trusted screen, sign in to the
    verified OTS site and select **iTAK QR Code**. Show the code in person.
    Compare the proposed host, SSL and port with the printed card before
-   proceeding. Use the participant's own account and stop at any certificate
+   proceeding. Keep the entire code and its white margin visible. With
+   an older UI that clips it, use a larger trusted display or manual entry.
+   Use the participant's own account and stop at any certificate
    warning. OTS 1.8.4 `api.py` returns only connection settings from
    `/api/itak_qr_string`. Record whether the phone imports the settings
    and exchanges a test message. Do not retain the code. Use manual entry
@@ -619,7 +621,7 @@ data disabled; browser sign-in requires verified HTTPS.
 
 **Offline browser basemaps (Epic 3.2; build and integration pending).**
 The Lint workflow's Offline OTS UI build checks out the pinned UI commit,
-applies the map-only source overlay, installs its immutable Yarn lockfile
+applies the map and iTAK layout changes, installs its immutable Yarn lockfile
 and runs the upstream build. Download the successful run's
 `ftx-browser-ui` artifact from the trusted repository and verify its
 archive against the accompanying SHA-256. Stage the same reviewed artifact

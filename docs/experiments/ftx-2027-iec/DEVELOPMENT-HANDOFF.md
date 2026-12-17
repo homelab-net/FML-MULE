@@ -264,8 +264,10 @@ identity decision or trade closure.
 The preceding PR #254 rapid job passed; comprehensive checks were still
 running at inspection. The pinned upstream UI commit is
 `e2a9976b0494acadc777a2f94923c84348ff48a1` (v1.8.2). The overlay replaces
-only the external basemap/overlay controls in Map.tsx, preserving native
-UI authentication, map-state and Socket.IO behavior. It uses the existing
+the external basemap/overlay controls in Map.tsx, preserving native
+UI authentication, map-state and Socket.IO behavior. A later phone
+layout correction also constrains the iTAK QR canvas in Navbar.tsx.
+The ATAK token dialog remains unchanged. It uses the existing
 manifest and local raster tiles via the authority's HTTPS origin.
 The browser reads the authority's map store, not a nearby access node's
 store. Map manifest/tiles are already public locally. No new map daemon.

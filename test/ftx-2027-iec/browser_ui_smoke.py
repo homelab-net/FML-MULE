@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 from offline_smoke import check_isolation
 
 VIEWPORTS = ((390, 844), (844, 390), (1440, 900))
+# Reuse the existing map layout observation window for the QR canvas.
+LAYOUT_TIMEOUT_S = 5.0
 WRITE_PATHS = {
     "/api/ftx/browser/position",
     "/api/ftx/browser/group-chat",
@@ -78,6 +80,39 @@ def check_itak(page: Page, base: str, port: int, *, signed_in: bool) -> None:
         raise RuntimeError("Unexpected iTAK server settings")
 
 
+def check_itak_dialog(page: Page, base: str, port: int) -> None:
+    """Decode the visible viewport in memory. Retain no image or QR data."""
+    import io
+
+    import zxingcpp
+    from PIL import Image
+    from playwright.sync_api import expect
+
+    link = page.get_by_text("iTAK QR Code", exact=True)
+    expect(link).to_be_visible()
+    box = link.bounding_box()
+    if box and box["x"] < 0:
+        page.locator("button.mantine-Burger-root:visible").click()
+    link.click()
+    dialog = page.get_by_role("dialog")
+    canvas = dialog.locator("canvas")
+    expect(canvas).to_be_in_viewport(ratio=1)
+    host = urlsplit(base).hostname
+    expected = f"OpenTAKServer_{host},{host},{port},SSL"
+    # The upstream logo is loaded asynchronously. Wait for a readable
+    # frame rather than assuming the first paint contains a symbol.
+    deadline = time.monotonic() + LAYOUT_TIMEOUT_S
+    while True:
+        with Image.open(io.BytesIO(page.screenshot(animations="disabled"))) as frame:
+            codes = zxingcpp.read_barcodes(frame, formats=zxingcpp.BarcodeFormat.QRCode)
+        if codes or time.monotonic() >= deadline:
+            break
+    if len(codes) != 1 or codes[0].text != expected:
+        raise RuntimeError("iTAK dialog did not display the expected settings")
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+
+
 def check_consent(page: Page) -> None:
     """Require cancellation before acquisition and retry after denial."""
     from playwright.sync_api import expect
@@ -121,7 +156,7 @@ def check_consent(page: Page) -> None:
 
 
 def check_map_size(
-    view: Locator, width: int, height: int, timeout: float = 5.0
+    view: Locator, width: int, height: int, timeout: float = LAYOUT_TIMEOUT_S
 ) -> None:
     """Check consecutive rendered frames, not the first socket response."""
     deadline = time.monotonic() + timeout
@@ -228,6 +263,8 @@ def main() -> int:
                     page.wait_for_url("**/dashboard", timeout=30000)
                     stage = "itak-settings"
                     check_itak(page, base, OTS_SSL_PORT, signed_in=True)
+                    stage = "itak-dialog"
+                    check_itak_dialog(page, base, OTS_SSL_PORT)
                     stage = "participant-map"
                     page.goto(base + "/map?participant=1")
                     map_view = page.locator(".ftx-map-paper .leaflet-container")

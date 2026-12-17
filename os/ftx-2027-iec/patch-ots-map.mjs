@@ -1,4 +1,4 @@
-// Apply the FTX map-only overlay to the pinned upstream OTS UI source.
+// Apply the FTX map and iTAK sizing overlay to the pinned upstream OTS UI source.
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1212,8 +1212,22 @@ export function patchMap(source) {
     return patched;
 }
 
+// The upstream 370 px canvas was clipped at both 320 and 390 px.
+// Cap it at the paper width and the tested short landscape height.
+// Keep its square aspect, quiet zone and upstream connection payload.
+export function patchItak(source) {
+    const block = /<Paper p="md" shadow="xl" withBorder bg="white">(\s*)<QRCode size=\{350\} value=\{itakQrString\}/g;
+    if ([...source.matchAll(block)].length !== 1)
+        throw new Error("Unexpected upstream iTAK dialog");
+    return source.replace(block, (match) => match
+        .replace("<Paper ", '<Paper maw="100%" ')
+        .replace("<QRCode ", '<QRCode style={{ display: "block", maxWidth: "min(100%, 60dvh)", height: "auto", marginInline: "auto" }} '));
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     if (process.argv.length !== 3) throw new Error("usage: node patch-ots-map.mjs UPSTREAM_CHECKOUT");
+    const navbar = resolve(process.argv[2], "src/components/Navbar/Navbar.tsx");
+    writeFileSync(navbar, patchItak(readFileSync(navbar, "utf8")));
     const file = resolve(process.argv[2], "src/pages/Map/Map.tsx");
     writeFileSync(file, patchRecovery(patchMap(readFileSync(file, "utf8"))));
     const css = new URL("./ftx-participant.css", import.meta.url);

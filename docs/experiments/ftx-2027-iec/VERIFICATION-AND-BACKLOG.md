@@ -118,6 +118,13 @@ and an enrollment redirect before the synthetic client was corrected.
 The installed nginx site still selects the native certificate on both
 native HTTPS ports. Verify the actual service identities and stop on
 warnings. The 8089 lab client expects the separate upstream server name.
+The compiled UI trial also checks the visible iTAK settings code.
+In local Chromium with synthetic settings, the original pinned layout
+clipped the canvas at 320 and 390 CSS pixels and in short landscape
+views. Constraining the canvas to its container and viewport restored
+decoding in the local layout experiment. Verify the actual phone camera
+and app import separately. This gives no ATAK token approval.
+
 December 16 admission change (TBR-SEC-01, exercise only). Public signup
 is retired. Earlier open-join evidence below is historical. Require the
 legacy POST to return 410 and administrator issuance of the same name to
