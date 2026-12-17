@@ -181,3 +181,34 @@ def test_summary_rejects_unverified_or_empty_input() -> None:
         fc.evidence_summary(
             {"tier": "SIMULATED", "results": [{"ok": True}]}, "smoke", PSK
         )
+
+
+def test_extended_round_cannot_hide_missing_positions() -> None:
+    row = {
+        "expected": 2,
+        "delivered": 2,
+        "missing": 0,
+        "duplicates": 0,
+        "closed_streams": 0,
+        "elapsed_seconds": 1,
+        "positions": 1,
+        "maps_ok": True,
+        "client_cpu_seconds": 0.2,
+        "client_peak_kib": 123,
+    }
+    raw = {
+        "tier": "SIMULATED",
+        "scenario": "native chat fan-out with position background traffic",
+        "clients": 2,
+        "rounds": 1,
+        "window_seconds": 1,
+        "results": [row],
+        "ok": True,
+    }
+    with pytest.raises(ValueError, match="verdict"):
+        fc.evidence_summary(raw, "native-workload", "a" * 40)
+    row["positions"] = row["expected"]
+    assert fc.evidence_summary(raw, "native-workload", "a" * 40)["results"] == [row]
+    row["maps_ok"] = False
+    with pytest.raises(ValueError, match="verdict"):
+        fc.evidence_summary(raw, "native-workload", "a" * 40)

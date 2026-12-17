@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import resource
 import secrets
 import sys
 import tempfile
@@ -40,11 +41,29 @@ def summarize(received: list[ET.Element], expected: set[str]) -> dict[str, int]:
     }
 
 
+def positions(received: list[ET.Element], peers: set[str], latitude: float) -> int:
+    """Count each peer once, ignoring warmup and previous round positions."""
+    seen = set()
+    for event in received:
+        point = event.find("point")
+        uid = event.get("uid")
+        if (
+            event.get("type") == "a-f-G-U-C"
+            and uid in peers
+            and point is not None
+            and float(point.get("lat", "nan")) == latitude
+            and float(point.get("lon", "nan")) == 0
+        ):
+            seen.add(uid)
+    return len(seen)
+
+
 def main(argv: list[str]) -> int:
     """Run a parameterized native-client workload and save aggregate results."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--secrets", type=Path, required=True)
     parser.add_argument("--host", required=True)
+    parser.add_argument("--maps-host")
     parser.add_argument("--admin-api", default="http://127.0.0.1:8081")
     parser.add_argument("--clients", type=int, required=True)
     parser.add_argument("--rounds", type=int, default=3)
@@ -96,9 +115,13 @@ def main(argv: list[str]) -> int:
 
         for index in range(args.rounds):
             started = time.monotonic()
+            cpu = time.process_time()
+            latitude = round((index + 1) / (args.rounds + 1), 7)
             ids = {role: str(uuid.uuid4()) for role in roles}
             for role in roles:
-                streams[role].sendall(smoke.sa(uids[role], callsigns[role], 0.0, 0.0))
+                streams[role].sendall(
+                    smoke.sa(uids[role], callsigns[role], latitude, 0.0)
+                )
                 streams[role].sendall(
                     smoke.geochat(
                         uids[role], callsigns[role], "synthetic load", ids[role]
@@ -108,14 +131,32 @@ def main(argv: list[str]) -> int:
                 role: pool.submit(readers[role].read, args.window_seconds)
                 for role in roles
             }
+            maps = smoke.Results()
+            for path in smoke.required_maps(smoke.MAPS, maps):
+                smoke.tile_check(
+                    args.maps_host or "maps." + args.host.removeprefix("ots."),
+                    path.stem,
+                    maps,
+                )
             totals: Counter[str] = Counter()
             for role in roles:
                 expected = set(ids.values()) - {ids[role]}
-                totals.update(summarize(pending[role].result(), expected))
+                events = pending[role].result()
+                totals.update(summarize(events, expected))
+                totals["positions"] += positions(
+                    events, set(uids.values()) - {uids[role]}, latitude
+                )
             row = dict(totals)
             row["closed_streams"] = sum(reader.closed for reader in readers.values())
             row["elapsed_seconds"] = round(time.monotonic() - started, 3)
+            row["client_cpu_seconds"] = round(time.process_time() - cpu, 6)
+            row["client_peak_kib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            row["maps_ok"] = maps.ok
             report.append(row)
+            results.add(
+                f"round {index + 1} positions and tiles",
+                maps.ok and row["positions"] == row["expected"],
+            )
             results.add(
                 f"round {index + 1} chat fan-out",
                 not (row["missing"] or row["duplicates"] or row["closed_streams"]),

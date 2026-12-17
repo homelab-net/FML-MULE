@@ -386,3 +386,20 @@ def test_restore_does_not_retain_standby_only_browser_leaf(tmp_path: Path) -> No
     (pair / "server.pem").write_text("not the authority certificate")
     rp.restore(replica, ots, conf, state, run=lambda *_: None)
     assert not pair.exists()
+
+
+def test_standby_refuses_source_and_remote_database() -> None:
+    sys.path.insert(0, str(ROOT / "test/ftx-2027-iec"))
+    import replica_smoke as lab
+
+    target = "ftx_restore_synthetic"
+    source = "postgresql+psycopg://ots:fake@127.0.0.1/ots"
+    assert lab.target_uri(source, target) == source.removesuffix("ots") + target
+    for uri, name in (
+        (source, "ots"),
+        (source.replace("127.0.0.1", "example.invalid"), target),
+        (source + "?dbname=ots", target),
+        (source, target + "/ots"),
+    ):
+        with pytest.raises(ValueError):
+            lab.target_uri(uri, name)

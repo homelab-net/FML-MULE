@@ -1283,3 +1283,40 @@ def test_open_join_reserves_existing_service_names(name: str) -> None:
         su.join(form, "right", api)
     assert not api.users
     assert not api.logged_in
+
+
+def test_mesh_candidates_preserve_approved_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    net = _sysfs(tmp_path, {"wlan1": "morse", "wlan2": "mt76x2u", "wlan0": "brcmfmac"})
+    links = su.detect_mesh_links(net)
+    assert links == [
+        {"interface": "wlan1", "bearer": "halow"},
+        {"interface": "wlan2", "bearer": "wifi"},
+    ]
+    render = su._load("ftx_render", su.HERE / "ftx_render.py")
+    dep, node, _ = su.host_config("Example", "EXAMPLE", "x" * 12, halow=("1", "1"))
+    region = render.load_region(dep["region"])
+    monkeypatch.setattr(render, "load_region", lambda *_: region)
+    region["halow"]["permitted"] = True
+    kept, note = su.with_mesh_links(dep, node, links, render)
+    assert kept["mesh_links"] == links[:1] and "Wi-Fi" in note
+    region["wifi"]["mesh_channel"] = 36
+    kept, note = su.with_mesh_links(dep, node, links, render)
+    assert kept["mesh_links"] == links and not note
+    region["halow"]["permitted"] = False
+    kept, note = su.with_mesh_links(dep, node, links, render)
+    assert kept["mesh_links"] == links[1:] and "HaLow" in note
+
+
+def test_mesh_does_not_claim_ambiguous_or_reserved_radios() -> None:
+    render = su._load("ftx_render", su.HERE / "ftx_render.py")
+    dep, node, _ = su.host_config("Example", "EXAMPLE", "x" * 12)
+    links = [{"interface": dev, "bearer": "wifi"} for dev in ("wlan2", "wlan3")]
+    kept, note = su.with_mesh_links(dep, node, links, render)
+    assert kept == node and "multiple candidates" in note
+    for key in ("ap_interface", "uplink_interface"):
+        kept, note = su.with_mesh_links(
+            dep, node, [{"interface": node[key], "bearer": "wifi"}], render
+        )
+        assert kept == node and "already assigned" in note
