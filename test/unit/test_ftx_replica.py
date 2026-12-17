@@ -160,6 +160,104 @@ def _standby(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
     return replica, ots, conf, state
 
 
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("epoch", -1),
+        ("epoch", True),
+        ("epoch", "0"),
+        ("created", None),
+        ("created", 1.5),
+    ],
+)
+def test_invalid_order_fails_before_database_changes(
+    tmp_path: Path, field: str, value: object
+) -> None:
+    replica, ots, conf, state = _standby(tmp_path)
+    path = replica / rp.MANIFEST
+    path.write_text(json.dumps({**json.loads(path.read_text()), field: value}))
+    commands = []
+    with pytest.raises(SystemExit):
+        rp.restore(replica, ots, conf, state, run=lambda cmd, _: commands.append(cmd))
+    assert not commands
+
+
+def test_previous_authority_cannot_replace_the_local_database(tmp_path: Path) -> None:
+    replica, ots, conf, state = _standby(tmp_path)
+    manifest = json.loads((replica / rp.MANIFEST).read_text())
+    rp.write_epoch(manifest["epoch"] + 1, state)
+    commands = []
+    with pytest.raises(SystemExit):
+        rp.restore(replica, ots, conf, state, run=lambda cmd, _: commands.append(cmd))
+    assert not commands
+
+
+@pytest.mark.parametrize("contents", ["broken", "-1", ""])
+def test_damaged_local_epoch_cannot_reset_authority(
+    tmp_path: Path, contents: str
+) -> None:
+    replica, ots, conf, state = _standby(tmp_path)
+    (state / rp.EPOCH).write_text(contents)
+    commands = []
+    with pytest.raises(SystemExit):
+        rp.restore(replica, ots, conf, state, run=lambda cmd, _: commands.append(cmd))
+    assert not commands
+
+
+def test_pull_refuses_rollback_and_ambiguous_replacement(tmp_path: Path) -> None:
+    files = _served(tmp_path)
+    out = tmp_path / "received"
+    manifest = json.loads(files[rp.MANIFEST])
+    assert rp.pull("u", TOKEN, out, files.__getitem__).startswith("pulled")
+    before = (out / rp.MANIFEST).read_bytes()
+    original = (out / rp.SNAPSHOT).read_bytes()
+    for changes in (
+        {"created": manifest["created"] - 1},
+        {"epoch": False},
+        {"sha256": hashlib.sha256(b"other").hexdigest()},
+    ):
+        files[rp.MANIFEST] = json.dumps({**manifest, **changes}).encode()
+        files[rp.SNAPSHOT] = b"other"
+        assert rp.pull("u", TOKEN, out, files.__getitem__).startswith("refused")
+        assert (out / rp.MANIFEST).read_bytes() == before
+        assert (out / rp.SNAPSHOT).read_bytes() == original
+
+
+def test_equal_digest_cannot_hide_new_takeover_or_damaged_copy(tmp_path: Path) -> None:
+    files = _served(tmp_path)
+    out = tmp_path / "received"
+    rp.pull("u", TOKEN, out, files.__getitem__)
+    old = json.loads(files[rp.MANIFEST])
+    newer = {**old, "epoch": old["epoch"] + 1}
+    files[rp.MANIFEST] = json.dumps(newer).encode()
+    rp.pull("u", TOKEN, out, files.__getitem__)
+    assert json.loads((out / rp.MANIFEST).read_text()) == newer
+    (out / rp.SNAPSHOT).write_bytes(b"truncated")
+    rp.pull("u", TOKEN, out, files.__getitem__)
+    assert (out / rp.SNAPSHOT).read_bytes() == files[rp.SNAPSHOT]
+    files[rp.MANIFEST] = json.dumps({**old, "created": old["created"] + 1}).encode()
+    assert rp.pull("u", TOKEN, out, files.__getitem__).startswith("refused")
+
+
+def test_replacement_during_unpack_requires_a_fresh_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replica, ots, conf, state = _standby(tmp_path)
+    original = tarfile.TarFile.extractall
+
+    def replace_copy(tar: tarfile.TarFile, *args: object, **kwargs: object) -> None:
+        original(tar, *args, **kwargs)
+        updated = replica / "replacement"
+        updated.write_bytes(b"next archive")
+        updated.replace(replica / rp.SNAPSHOT)
+
+    monkeypatch.setattr(tarfile.TarFile, "extractall", replace_copy)
+    commands = []
+    with pytest.raises(SystemExit, match="changed"):
+        rp.restore(replica, ots, conf, state, run=lambda cmd, _: commands.append(cmd))
+    assert not commands
+
+
 def test_restore_brings_the_host_back_on_the_standbys_database(tmp_path: Path) -> None:
     replica, ots, conf, state = _standby(tmp_path)
     ran: list[list[str]] = []

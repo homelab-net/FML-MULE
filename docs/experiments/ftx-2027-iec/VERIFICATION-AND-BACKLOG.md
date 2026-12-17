@@ -260,7 +260,9 @@ tags.
 - The [compiled browser run][consent-check] supersedes the earlier
   viewport and proxy errors for its tested configuration.
 - The [standby test][standby-check] intentionally used a copy taken
-  before revocation. Reconcile changed access before accepting takeover.
+  before revocation. The rollback check rejects earlier takeover numbers
+  before database changes. It does not establish that the latest account
+  changes have arrived. Reconcile changed access before accepting takeover.
 - Job 154007840638 failed its initial ping before any fault. Record
   the convergence result separately from the passing restore job.
 

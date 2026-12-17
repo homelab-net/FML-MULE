@@ -106,9 +106,22 @@ def read_env(path: Path) -> dict[str, str]:
 def epoch(state: Path = STATE) -> int:
     """Return this deployment's takeover count as this node knows it."""
     try:
-        return int((state / EPOCH).read_text().strip())
-    except (FileNotFoundError, ValueError):
+        raw = (state / EPOCH).read_text().strip()
+    except FileNotFoundError:
         return 0
+    if not raw.isascii() or not raw.isdecimal():
+        raise SystemExit("unreadable takeover number; check local state")
+    return int(raw)
+
+
+def snapshot_order(manifest: dict[str, Any]) -> tuple[int, int]:
+    """Compare export times only within a single takeover epoch."""
+    if not isinstance(manifest, dict):
+        raise ValueError("invalid manifest")
+    number, created = manifest.get("epoch"), manifest.get("created")
+    if type(number) is not int or type(created) is not int or min(number, created) < 0:
+        raise ValueError("invalid snapshot order")
+    return number, created
 
 
 def write_epoch(value: int, state: Path = STATE) -> None:
@@ -255,12 +268,23 @@ def pull(
             ) as r:
                 return r.read()
 
-    manifest = json.loads(fetch(MANIFEST))
     have = out / MANIFEST
-    if have.exists() and json.loads(have.read_text()).get("sha256") == manifest.get(
-        "sha256"
-    ):
-        return "unchanged"
+    try:
+        manifest = json.loads(fetch(MANIFEST))
+        incoming = snapshot_order(manifest)
+        if have.exists():
+            stored = json.loads(have.read_text())
+            previous = snapshot_order(stored)
+            if incoming < previous:
+                return "refused: snapshot predates the retained copy"
+            if incoming == previous:
+                if stored.get("sha256") != manifest.get("sha256"):
+                    return "refused: conflicting snapshots with the same export time"
+                archive = out / SNAPSHOT
+                if archive.is_file() and sha256(archive) == manifest.get("sha256"):
+                    return "unchanged"
+    except ValueError:
+        return "refused: invalid incoming or retained snapshot metadata"
     data = fetch(SNAPSHOT)
     if hashlib.sha256(data).hexdigest() != manifest.get("sha256"):
         return "refused: the snapshot does not match its manifest"
@@ -303,14 +327,32 @@ def restore(
 
     if run is None:
         run = _run
-    manifest = json.loads((replica / MANIFEST).read_text())
-    if sha256(replica / SNAPSHOT) != manifest.get("sha256"):
-        raise SystemExit("the snapshot does not match its manifest; not restoring")
+    try:
+        manifest = json.loads((replica / MANIFEST).read_text())
+        number, _ = snapshot_order(manifest)
+    except ValueError as error:
+        raise SystemExit("invalid snapshot metadata; not restoring") from error
+    if number < epoch(state):
+        raise SystemExit("snapshot predates the local takeover number; not restoring")
     db_uri = local_db_uri(conf)
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir)
-        with tarfile.open(replica / SNAPSHOT) as tar:
-            tar.extractall(tmp, filter="data")
+        # A concurrent pull can replace the path. Extract the descriptor
+        # that was verified, never a second lookup of the same filename.
+        with (replica / SNAPSHOT).open("rb") as archive:
+            if hashlib.file_digest(archive, "sha256").hexdigest() != manifest.get(
+                "sha256"
+            ):
+                raise SystemExit(
+                    "the snapshot does not match its manifest; not restoring"
+                )
+            archive.seek(0)
+            with tarfile.open(fileobj=archive) as tar:
+                tar.extractall(tmp, filter="data")
+            if not os.path.samestat(
+                os.fstat(archive.fileno()), (replica / SNAPSHOT).stat()
+            ):
+                raise SystemExit("snapshot changed during unpack; retry restore")
         dump = tmp / "ots.dump"
         dump.chmod(0o600)
         # A fresh database owned by ots, then the host's objects created as ots

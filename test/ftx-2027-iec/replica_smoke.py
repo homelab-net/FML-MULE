@@ -184,7 +184,21 @@ def check_restore() -> None:
         context = ssl.create_default_context(cafile=str(smoke.CA))
         context.load_cert_chain(cert, key)
         expected = account_rows("ots")
-        replica.export(copy)
+        manifest = replica.export(copy)
+
+        def reject_command(_cmd: list[str], _check: bool) -> None:
+            raise RuntimeError("stale restore reached a database or file command")
+
+        later = root / "later-state"
+        replica.write_epoch(manifest["epoch"] + 1, later)
+        try:
+            replica.restore(copy, ots, conf, later, run=reject_command)
+        except SystemExit as error:
+            if "predates the local takeover" not in str(error):
+                raise
+        else:
+            raise RuntimeError("prior authority archive accepted")
+        print("PASS  prior authority archive refused before database changes")
         replica.restore(copy, ots, conf, state, run=run)
         if not expected or account_rows(target) != expected:
             raise RuntimeError("restored account rows differ")

@@ -186,6 +186,9 @@ hardware evidence for `docs/evidence/` only with the configuration
 - **Restore:** power the old host back on. It hears node 2's heartbeat, saves
   what it held to `/var/lib/fml-ftx/split-<time>` and restarts as the
   standby. `cat /var/lib/fml-ftx/epoch` on each shows the takeover number.
+- **Check access:** confirm that a blocked test user stays denied and an
+  allowed peer reconnects. If the copy is refused or access is uncertain,
+  stay on the fallback plan. Do not reset takeover numbers.
 - **Record:** time to takeover, time to the first phone reconnecting, any phone
   that needed re-enrolling (none should).
 
