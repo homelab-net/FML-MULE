@@ -42,6 +42,10 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "test" / "bench"), str(ROOT / "os/ftx-2027-iec"), str(ROOT)]
 P1, P2 = int(os.environ.get("P1", "4403")), int(os.environ.get("P2", "4404"))
+# Meshtastic v2.7.26.54e0d8d, src/mesh/PhoneAPI.cpp lines 800-807:
+# "Text messages can only be sent once every 2 seconds". Job 154200123556
+# hit this guard on the second marker. Wait after receipt, before each send.
+TEXT_INTERVAL_S = 2.0
 HOST_UID, PHONE_UID = "ANDROID-twin-host", "ANDROID-twin-phone"
 POINT = (38.8339, -104.8214, 1839.0)
 
@@ -124,6 +128,7 @@ async def radio_control(
                 marker = f"ftx-radio-{action}"
                 received.clear()
                 delivered.clear()
+                await asyncio.sleep(TEXT_INTERVAL_S)
                 send(marker)
 
                 def find_packet(text: str = marker) -> dict | None:
