@@ -647,8 +647,16 @@ directions and runs the compiled browser UI smoke from EUD B
 before interruption and after restoration, with a verified local TLS
 leaf and public CA. Job 153934610921 passed synthetic enrollment, position,
 group and direct delivery, location-free persistence, maps and status.
-The first single-link ping failed before browser execution. Inspect both
-mesh tables on failure before interpreting this as service recovery.
+The first single-link ping failed before browser execution. Job
+153940492980 then showed an inactive primary with the second member
+still active. The single-medium test now drops all frames in both
+directions on one link. Administrative shutdown remains a separate
+failure in the backlog. The browser ran and failed at the map on all
+three viewport sizes. A local Chromium replay with synthetic endpoints
+and the compiled UI from run 49943759599 reproduced a 16 px map inset
+and a location panel obscuring Chat. With the participant CSS correction,
+the map filled each test viewport and Chat and Escape worked. Recheck
+against the live isolated authority before accepting the browser.
 Chromium and its dependencies are staged before isolation and
 are test-host-only. The historical-access scenario remains separate.
 
