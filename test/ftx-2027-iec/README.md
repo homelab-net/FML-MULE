@@ -43,7 +43,9 @@ run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.
 Use a disposable Linux VM, not a field node or a shared development host.
 Install the lab software and stage at least one map before the test. Stop
 any existing lab services (including PostgreSQL, RabbitMQ and nginx) in the
-VM before entering the isolated lab; the new PID namespace does not see
+VM before entering the isolated lab. The lab checks RabbitMQ and the
+OTS listener separately. The local hostname needs to resolve to the
+same loopback address as the Erlang services. The new PID namespace does not see
 processes in the parent namespace. The test uses the VM's installed files,
 database and configuration, so take a snapshot first.
 
