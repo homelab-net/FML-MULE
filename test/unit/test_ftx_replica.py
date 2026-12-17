@@ -698,3 +698,62 @@ def test_number_rechecked_before_restore(tmp_path: Path) -> None:
             expected_epoch=expected,
         )
     assert rp.epoch(state) == expected
+
+
+def test_lab_refuses_a_stale_or_incomplete_transfer(tmp_path: Path) -> None:
+    sys.path.insert(0, str(ROOT / "test/ftx-2027-iec"))
+    import replica_smoke as lab
+
+    files = _served(tmp_path)
+    copy = tmp_path / "receiver"
+    expected = json.loads(files[rp.MANIFEST])
+    rp.pull("u", TOKEN, copy, files.__getitem__)
+    lab.require_transfer(copy, expected)
+    with pytest.raises(RuntimeError):
+        lab.require_transfer(copy, {**expected, "created": expected["created"] + 1})
+    (copy / rp.SNAPSHOT).write_bytes(b"short")
+    with pytest.raises(RuntimeError):
+        lab.require_transfer(copy, expected)
+
+
+def test_lab_refuses_existing_export_directory(tmp_path: Path) -> None:
+    sys.path.insert(0, str(ROOT / "test/ftx-2027-iec"))
+    import replica_smoke as lab
+
+    retained = tmp_path / rp.SNAPSHOT
+    retained.write_bytes(b"retained")
+    with pytest.raises(FileExistsError), lab.publication(tmp_path):
+        pytest.fail("lab took ownership of existing directory")
+    assert retained.read_bytes() == b"retained"
+    fresh = tmp_path / "fresh"
+    with pytest.raises(RuntimeError), lab.publication(fresh):
+        (fresh / rp.MANIFEST).write_text("{}")
+        (fresh / rp.SNAPSHOT).write_bytes(b"example")
+        raise RuntimeError("stop")
+    assert not fresh.exists()
+
+
+@pytest.mark.parametrize(
+    "status, body, cache",
+    [
+        (200, b"", "no-store"),
+        (403, b"example", "no-store"),
+        (403, b"", None),
+        (500, b"", "no-store"),
+    ],
+)
+def test_lab_requires_explicit_private_replica_refusal(
+    status: int, body: bytes, cache: str | None
+) -> None:
+    from unittest.mock import Mock
+
+    sys.path.insert(0, str(ROOT / "test/ftx-2027-iec"))
+    import replica_smoke as lab
+
+    client = Mock()
+    response = client.getresponse.return_value
+    response.status = status
+    response.read.return_value = body
+    response.getheader.return_value = cache
+    with pytest.raises(RuntimeError):
+        lab.check_replica_denial(client)

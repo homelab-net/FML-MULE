@@ -24,6 +24,7 @@ No combined software or physical acceptance follows from them.
 
 [stop-timeout]: https://github.com/homelab-net/FML-MULE/actions/runs/50028075822/job/154225688608
 [primary-test]: ../../../test/ftx-2027-iec/README.md#compare-primary-interface-selection
+[refresh-trial]: ../../../test/ftx-2027-iec/README.md#credential-continuity-after-restore-epic-26
 [recovery]: DEPLOYMENT-GUIDE.md#when-the-tak-host-is-lost-simulated-only-backlog-b-26
 [mesh-repair]: https://github.com/homelab-net/FML-MULE/actions/runs/49961795088/job/154000583129
 [stream-check]: https://github.com/homelab-net/FML-MULE/actions/runs/49962070249/job/154002074113
@@ -282,7 +283,9 @@ tags.
   Repeat with a matching copy. Check for one active host and test
   permitted and blocked users separately. See the [recovery steps][recovery].
 - The [standby test][standby-check] intentionally used a copy taken
-  before revocation. The rollback check rejects earlier takeover numbers
+  before revocation. The [refresh trial][refresh-trial] compares the
+  stale copy with a second export pulled through the setup service.
+  The rollback check rejects earlier takeover numbers
   before database changes. It does not establish that the latest account
   changes have arrived. Reconcile changed access before accepting takeover.
 - Job 154007840638 failed its initial ping before any fault. Record

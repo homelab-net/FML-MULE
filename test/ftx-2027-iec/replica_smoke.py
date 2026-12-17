@@ -7,6 +7,7 @@ The source stays live. The disposable runner owns the new database.
 from __future__ import annotations
 
 import http.client
+import json
 import os
 import re
 import secrets
@@ -18,6 +19,8 @@ import sys
 import tempfile
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
@@ -27,6 +30,63 @@ sys.path.insert(0, str(HERE.parents[1] / "os" / "ftx-2027-iec"))
 import ftx_replica as replica  # noqa: E402
 
 PG = ["/usr/sbin/runuser", "-u", "postgres", "--"]
+
+
+@contextmanager
+def publication(folder: Path) -> Iterator[None]:
+    """Use only a new export directory in the disposable installed lab."""
+    folder.mkdir(mode=0o700)
+    try:
+        yield
+    finally:
+        for name in (replica.MANIFEST, replica.SNAPSHOT):
+            for suffix in ("", ".new"):
+                (folder / (name + suffix)).unlink(missing_ok=True)
+        folder.rmdir()
+
+
+def require_transfer(copy: Path, expected: dict) -> None:
+    """Require receipt of this export, even if an older copy is intact."""
+    if (
+        json.loads((copy / replica.MANIFEST).read_text()) != expected
+        or replica.sha256(copy / replica.SNAPSHOT) != expected["sha256"]
+    ):
+        raise RuntimeError("standby did not receive the expected export")
+
+
+def check_replica_denial(client: http.client.HTTPConnection) -> None:
+    """Require explicit, empty denials for both published files."""
+    for name in (replica.MANIFEST, replica.SNAPSHOT):
+        for headers in ({}, {replica.TOKEN_HEADER: secrets.token_hex(32)}):
+            client.request("GET", "/setup/replica/" + name, headers=headers)
+            response = client.getresponse()
+            if (
+                response.status != 403
+                or response.getheader("Cache-Control") != "no-store"
+                or response.read() != b""
+            ):
+                raise RuntimeError("standby route did not confirm private refusal")
+
+
+def transfer(copy: Path, conf: Path) -> dict:
+    """Exercise the installed setup route and the standby's normal pull."""
+    manifest = replica.export()
+    context = replica.host_context()
+    context.check_hostname = True
+    client = http.client.HTTPSConnection(
+        "ots.ftx.lan", context=context, timeout=replica.FETCH_TIMEOUT_S
+    )
+    try:
+        check_replica_denial(client)
+    finally:
+        client.close()
+    token = replica.read_env(replica.CONF / "secrets.env")["REPLICA_TOKEN"]
+    result = replica.pull("https://ots.ftx.lan/setup/replica/", token, copy, conf=conf)
+    if not result.startswith("pulled "):
+        raise RuntimeError("standby did not fetch a new archive")
+    require_transfer(copy, manifest)
+    print("PASS  backup declined invalid grants and reached the standby")
+    return manifest
 
 
 def restore_command(cmd: list[str], target: str) -> list[str] | None:
@@ -75,7 +135,7 @@ def check_web(
     ots: Path,
     target: str,
     allowed: tuple[str, str, ssl.SSLContext],
-    denied: tuple[str, str, ssl.SSLContext],
+    *denied: tuple[str, str, ssl.SSLContext],
 ) -> None:
     """Authenticate with the original certificate and account on a second API."""
     import lab_smoke as smoke
@@ -142,10 +202,10 @@ def check_web(
                 raise RuntimeError("restored API rejected pre-export credentials")
             print("PASS  former host trust verified the restored browser endpoint")
             print("PASS  restored OTS API accepted pre-export account and client TLS")
-            name, password, context = denied
-            if not smoke.login_denied(client(context), name, password):
-                raise RuntimeError("restored API did not confirm pre-export block")
-            print("PASS  restored API denied an account blocked before export")
+            for name, password, context in denied:
+                if not smoke.login_denied(client(context), name, password):
+                    raise RuntimeError("restored API did not confirm account block")
+            print(f"PASS  restored API denied {len(denied)} blocked account(s)")
         finally:
             child.terminate()
             try:
@@ -182,16 +242,15 @@ def check_restore() -> None:
     finally:
         client.close()
     print("PASS  node poll distinguishes missing and retired grants through nginx")
-    target = "ftx_restore_" + secrets.token_hex(8)
 
-    def run(cmd: list[str], check: bool) -> None:
+    def run(target: str, cmd: list[str], check: bool) -> None:
         if cmd[0] == "/usr/bin/chown":
             return  # defer ownership until after file comparison
         command = restore_command(cmd, target)
         if command is not None:
             replica._run(command, check)
 
-    with tempfile.TemporaryDirectory() as directory:
+    with publication(replica.REPLICA), tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         copy, conf, state, ots = (root / n for n in ("copy", "conf", "state", "ots"))
         for path in (conf, state, ots):
@@ -240,10 +299,10 @@ def check_restore() -> None:
             ):
                 raise RuntimeError("source did not confirm deactivation")
 
-        before, after = participant(), participant()
+        before, after, retained = participant(), participant(), participant()
         deactivate(before[0], before[1])
         expected = account_rows("ots")
-        manifest = replica.export(copy)
+        manifest = transfer(copy, conf)
 
         def reject_command(_cmd: list[str], _check: bool) -> None:
             raise RuntimeError("stale restore reached a database or file command")
@@ -258,22 +317,49 @@ def check_restore() -> None:
         else:
             raise RuntimeError("prior authority archive accepted")
         print("PASS  prior authority archive refused before database changes")
-        replica.restore(copy, ots, conf, state, run=run)
-        if not expected or account_rows(target) != expected:
-            raise RuntimeError("restored account rows differ")
-        for relative in ("ca.pem", "ftx-browser/server.pem", "ftx-browser/server.key"):
-            restored = ots / "ca" / relative
-            if (
-                restored.read_bytes()
-                != (replica.OTS_HOME / "ca" / relative).read_bytes()
+
+        def restore_copy(ots: Path, expected: bytes) -> str:
+            target = "ftx_restore_" + secrets.token_hex(8)
+            replica.restore(
+                copy, ots, conf, state, run=lambda cmd, check: run(target, cmd, check)
+            )
+            if not expected or account_rows(target) != expected:
+                raise RuntimeError("restored account rows differ")
+            for relative in (
+                "ca.pem",
+                "ftx-browser/server.pem",
+                "ftx-browser/server.key",
             ):
-                raise RuntimeError("restored TLS material differs")
-        if (ots / "ca/ftx-browser/server.key").stat().st_mode & 0o077:
-            raise RuntimeError("restored key is not private")
-        if (conf / "ots-admin.env").read_bytes() != (
-            replica.CONF / "ots-admin.env"
-        ).read_bytes():
-            raise RuntimeError("restored administrator file differs")
-        print("PASS  restored account rows, TLS material and administrator file")
+                restored = ots / "ca" / relative
+                if (
+                    restored.read_bytes()
+                    != (replica.OTS_HOME / "ca" / relative).read_bytes()
+                ):
+                    raise RuntimeError("restored TLS material differs")
+            if (ots / "ca/ftx-browser/server.key").stat().st_mode & 0o077:
+                raise RuntimeError("restored key is not private")
+            if (conf / "ots-admin.env").read_bytes() != (
+                replica.CONF / "ots-admin.env"
+            ).read_bytes():
+                raise RuntimeError("restored administrator file differs")
+            print("PASS  restored account rows, TLS material and administrator file")
+            return target
+
+        target = restore_copy(ots, expected)
         deactivate(after[0], after[1])
         check_web(ots, target, after, before)
+        print("OBSERVED  first copy still accepts the later blocked account")
+        # Same authority and retained standby directory, new source export.
+        expected = account_rows("ots")
+        refreshed = transfer(copy, conf)
+        if (
+            refreshed["epoch"] != manifest["epoch"]
+            or refreshed["created"] <= manifest["created"]
+        ):
+            raise RuntimeError("expected a later export from the same authority")
+        fresh = root / "refreshed"
+        fresh.mkdir(mode=0o700)
+        check_web(fresh, restore_copy(fresh, expected), retained, before, after)
+        print(
+            "PASS  refreshed copy denies both blocks and permits the unaffected account"
+        )

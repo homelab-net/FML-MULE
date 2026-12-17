@@ -104,24 +104,32 @@ test. Restore the lab snapshot after running.
 CI adds `--check-replica` after the workload ladder. In the same
 disposable lab, `replica_smoke.py` checks the node approval route through
 nginx with a missing and an unknown grant. It requires distinct denials,
-no configuration and no caching. It then exports the live OTS archive and
-first presents it to a disposable state directory with a later takeover
+no configuration and no caching. The trial refuses an existing export
+directory. With the synthetic archive published, both the manifest and
+archive route have to refuse missing and unknown grants with empty,
+uncacheable denials. The normal standby pull then fetches the new copy
+through nginx. Check its complete manifest and digest against the export.
+The lab first presents it to a disposable state directory with a later takeover
 number. That attempt fails before any database command. The positive
 control restores into a fresh database and private file tree using a
 separate initial state directory.
 It skips database deletion and delays ownership changes until the account
 rows, administrator file, CA, browser pair and key permissions match.
 A second unprivileged OTS web process serves the restored database on
-an ephemeral lab port using the restored TLS material. Two ordinary accounts
+an ephemeral lab port using the restored TLS material. Three ordinary accounts
 first enroll and prove login. Their TLS contexts use the CA retained in
 the original host's private settings and verify the restored browser
 hostname. This exercises the trust input for a returning host, without a
 real role change. Deactivate one before export and one after.
-Both fail fresh login at the source. The restored web API denies the first
-and accepts the second, using separate client certificates and sessions.
-An outage or unexpected error does not count as a successful denial.
-The second account demonstrates the remaining risk of a missing change.
-Never promote this deliberately stale fixture. This tests password login
+Both fail fresh login at the source. The first restore denies the first
+and accepts the second, demonstrating a missing change. Never promote
+this deliberately stale fixture. Export again under the same takeover
+number, pull into the retained directory, then restore into a second
+fresh database. Require denial for both blocked participants and fresh
+login for the unaffected third participant. Each login uses its own
+session and participant certificate. An outage or unexpected error
+does not count as a successful denial. No check here establishes how
+current a disconnected standby is. This tests password login
 over client TLS, not certificate revocation at the native CoT listener.
 The lab shares PostgreSQL and does not demonstrate automatic promotion,
 native reconnect or radio behavior. The following owner procedure applies.
