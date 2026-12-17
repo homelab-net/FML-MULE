@@ -315,8 +315,11 @@ python test/ftx-2027-iec/browser_ui_smoke.py \
 If the staged map configuration uses a distinct verified local map HTTPS
 origin, supply it using the optional maps-origin argument. The browser
 uses real login, socket and snapshot responses, not an injected login
-flag or fake map API. It exercises portrait, landscape and desktop
-layouts, native details tools, focus restoration and fullscreen
+flag or fake map API. It exercises portrait, landscape and desktop layouts
+with synthetic location permission denial. Canceling the share prompt
+leaves the location provider untouched. Confirming once exercises the
+denial message and retry control without reading a real position. It tests
+native details tools, focus restoration and fullscreen
 or its unsupported fallback. It blocks unexpected external HTTP
 requests and unsolicited position/chat publication and fails the
 scenario if any are attempted. Namespace checks bracket the run.

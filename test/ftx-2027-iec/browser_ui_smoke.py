@@ -9,7 +9,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Dialog, Page
 
 from offline_smoke import check_isolation
 
@@ -35,6 +39,45 @@ def origin(url: str) -> str:
     ):
         raise ValueError("expected an HTTPS origin")
     return f"https://{parsed.netloc}"
+
+
+# Exercise permission denial without ever consulting the test host's location.
+DENIED_LOCATION = """
+window.ftxGeoCalls = 0;
+Object.defineProperty(navigator, 'geolocation', {value: {
+    getCurrentPosition(_ok, denied) {
+        window.ftxGeoCalls++;
+        queueMicrotask(() => denied({code: 1}));
+    },
+    watchPosition() {window.ftxGeoCalls++; throw new Error('unexpected watch');}
+}});
+"""
+
+
+def check_consent(page: Page) -> None:
+    """Require cancellation before acquisition and retry after denial."""
+    from playwright.sync_api import expect
+
+    share = page.get_by_role("button", name="Share one location")
+    expect(share).to_be_enabled()
+    assert page.evaluate("window.ftxGeoCalls") == 0
+    dialogs = []
+
+    def cancel(dialog: Dialog) -> None:
+        dialogs.append(dialog.type)
+        dialog.dismiss()
+
+    page.once("dialog", cancel)
+    share.click()
+    assert dialogs == ["confirm"]
+    assert page.evaluate("window.ftxGeoCalls") == 0
+    page.once("dialog", lambda dialog: dialog.accept())
+    share.click()
+    expect(page.locator(".ftx-location [role=status]")).to_contain_text(
+        "permission denied"
+    )
+    assert page.evaluate("window.ftxGeoCalls") == 1
+    expect(share).to_be_enabled()
 
 
 def main() -> int:
@@ -89,6 +132,7 @@ def main() -> int:
                         route.continue_()
 
                 context.route("**/*", guard)
+                context.add_init_script(DENIED_LOCATION)
                 page = context.new_page()
 
                 def record_response(
@@ -138,6 +182,9 @@ def main() -> int:
                     expect(
                         page.get_by_role("button", name="Share one location")
                     ).to_be_visible()
+                    stage = "location-consent"
+                    check_consent(page)
+                    stage = "chat-control"
                     chat.click()
                     expect(page.locator(".ftx-location[open]")).to_have_count(0)
                     expect(page.get_by_label("Message recipient")).to_be_visible()
