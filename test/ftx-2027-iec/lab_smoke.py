@@ -394,7 +394,8 @@ def check_web_access(
     )
 
 
-# Flask-Security-Too 5.8.3 core.py GENERIC_AUTHN_FAILED, English CI fixture.
+# Flask-Security-Too 5.8.3 core.py, English CI authentication messages.
+DISABLED_ACCOUNT = "Account is disabled."
 GENERIC_AUTHN_FAILED = "Authentication failed - identity or password/passcode invalid"
 
 
@@ -419,7 +420,10 @@ def login_denied(api: ots_bootstrap.Api, username: str, password: str) -> bool:
         isinstance(fields, dict)
         and fields
         and set(fields) <= {"username", "email", "password"}
-        and all(isinstance(errors, list) and errors for errors in fields.values())
+        and all(
+            messages in ([GENERIC_AUTHN_FAILED], [DISABLED_ACCOUNT])
+            for messages in fields.values()
+        )
     )
 
 
