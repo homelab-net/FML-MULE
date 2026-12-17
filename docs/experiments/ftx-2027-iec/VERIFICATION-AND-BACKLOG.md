@@ -186,7 +186,10 @@ tags.
   disabled. All 30 ping attempts failed. Reproduce device removal and
   recovery separately from medium loss before accepting either as
   automatic recovery. The three browser viewport checks also failed
-  at the participant map after successful login.
+  at the participant map after successful login. Job 153953123621 passed
+  symmetric frame loss on each link, partition and native recovery,
+  but the browser socket returned HTTP 400 before and after recovery.
+  Verify the forwarded HTTPS origin with the compiled browser job.
 
 | Severity | Defect or limit | Effect | Next step |
 | --- | --- | --- | --- |
