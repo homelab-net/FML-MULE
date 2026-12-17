@@ -156,10 +156,16 @@ def main(argv: list[str]) -> int:
             results.add(
                 f"round {index + 1} positions and tiles",
                 maps.ok and row["positions"] == row["expected"],
+                f"clients={args.clients} expected={row['expected']} "
+                f"positions={row['positions']} maps_ok={maps.ok}",
             )
             results.add(
                 f"round {index + 1} chat fan-out",
                 not (row["missing"] or row["duplicates"] or row["closed_streams"]),
+                f"clients={args.clients} expected={row['expected']} "
+                f"delivered={row['delivered']} missing={row['missing']} "
+                f"duplicates={row['duplicates']} "
+                f"closed_streams={row['closed_streams']}",
             )
 
     args.out.write_text(
