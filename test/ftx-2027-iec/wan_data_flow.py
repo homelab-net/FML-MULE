@@ -321,10 +321,13 @@ def main() -> int:
             # Nominal data flow must pass before introducing any fault.
             if not results.ok:
                 raise RuntimeError("nominal offline data flow failed")
+            if args.browser_python is not None:
+                run_browser(args.browser_python, user, password, results)
             for absent, surviving in (
                 ("halow-a", "Wi-Fi"),
                 ("wifi-a", "HaLow"),
             ):
+                print(f"Interrupting {absent}, expecting {surviving}", flush=True)
                 ip("link", "set", absent, "down")
                 try:
                     with netns("ftxeudb"):
@@ -335,6 +338,19 @@ def main() -> int:
                     check_delivery(
                         alpha, rb, ua, ca, results, surviving + " surrogate alone"
                     )
+                except subprocess.CalledProcessError:
+                    # Diagnose the two virtual nodes before restoring the link.
+                    for node in ("authority", "ftxb"):
+                        print(f"Mesh after {absent} interruption: {node}", flush=True)
+                        prefix = (
+                            [] if node == "authority" else ["ip", "netns", "exec", node]
+                        )
+                        for table in ("interface", "neighbors", "originators"):
+                            subprocess.run(  # noqa: S603
+                                [*prefix, "batctl", "meshif", "bat0", table],
+                                check=False,
+                            )
+                    raise
                 finally:
                     ip("link", "set", absent, "up")
                 time.sleep(5)
