@@ -125,6 +125,24 @@ def test_group_keys_exclude_implicit_and_wildcard_groups() -> None:
     assert position.group_keys(names) == {"Response.OUT", "Medical.East.OUT"}
 
 
+def test_access_is_directional_and_never_discloses_group_names() -> None:
+    config = {
+        "FTX_BROWSER_GROUP_CHAT_ENABLED": True,
+        "FTX_BROWSER_HISTORY_ENABLED": True,
+    }
+    actions = position.browser_actions
+    assert actions({}, ["A"], ["A"], True) == []
+    assert actions(config, [], [], True) == []
+    assert actions(config, ["A"], [], True) == ["send"]
+    assert actions(config, [], ["A"], False) == ["receive"]
+    assert actions(config, ["A"], ["A"], True) == ["send", "receive", "history"]
+    assert actions(config, ["A", "*"], ["__ANON__"], True) == []
+    assert actions({"FTX_BROWSER_POSITION_ENABLED": True}, [], [], False) == [
+        "check-in"
+    ]
+    assert actions({"FTX_BROWSER_POSITION_ENABLED": "false"}, [], [], False) == []
+
+
 def _broadcast() -> str:
     return position.group_chat_xml(
         "synthetic-sender",

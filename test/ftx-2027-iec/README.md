@@ -360,6 +360,20 @@ session revocation or distributed recovery qualification. In job
 153959269524 the compiled application passed all three viewports
 both before the simulated interruption and after reconnection.
 
+### Account access on the participant map
+
+The signed-in OTS adapter reads the caller's ordinary participant role,
+enabled group directions and existing browser feature switches. Its
+same-origin access view returns action names only. It creates no EUD,
+sends no message and asks for no location. The result is a snapshot,
+never a credential. The browser discards it on disconnect or refresh.
+
+The compiled browser run expects Map only with the default switches.
+The isolated history run checks permission changes on removal of send
+and receive membership, administrator exclusion and deactivation. The
+Node test exercises a delayed reply after disconnect. Keep the real
+handset checks separate.
+
 ### Recent history (Epic 3 closeout)
 
 The separate Offline FTX history job opts its disposable authority into

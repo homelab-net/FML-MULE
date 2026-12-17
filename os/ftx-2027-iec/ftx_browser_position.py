@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 from time import monotonic
@@ -186,6 +186,31 @@ def group_keys(names: list[str]) -> set[str]:
         for name in names
         if valid_route_key(name) and len(name.encode("utf-8")) <= 251
     }
+
+
+def can_send(names: list[str]) -> bool:
+    """Use the same explicit send groups for discovery and publication."""
+    return bool(names) and len(group_keys(names)) == len(set(names))
+
+
+def browser_actions(
+    config: Mapping[str, object],
+    send: list[str],
+    receive: list[str],
+    history_ready: bool,
+) -> list[str]:
+    """Project permissions for an already authenticated ordinary participant."""
+    actions = []
+    if config.get("FTX_BROWSER_POSITION_ENABLED") is True:
+        actions.append("check-in")
+    if config.get("FTX_BROWSER_GROUP_CHAT_ENABLED") is True:
+        if can_send(send):
+            actions.append("send")
+        if group_keys(receive):
+            actions.append("receive")
+            if config.get("FTX_BROWSER_HISTORY_ENABLED") is True and history_ready:
+                actions.append("history")
+    return actions
 
 
 def valid_route_key(value: str) -> bool:
@@ -610,6 +635,34 @@ def register_position_route(blueprint: object) -> None:
             return None
         return target.uid, target.callsign
 
+    @blueprint.route("/api/ftx/browser/access", methods=["GET"])
+    @auth_required()
+    def browser_access() -> tuple[Response, int]:
+        """Read the caller's own permissions without creating a browser EUD."""
+        uid = current_user.id
+        if request.headers.get(
+            "Sec-Fetch-Site"
+        ) != "same-origin" or not active_participant(uid):
+            return jsonify({"success": False}), 403
+        config = current_app.config
+        chat = config.get("FTX_BROWSER_GROUP_CHAT_ENABLED") is True
+        history_ready = bool(
+            chat
+            and config.get("FTX_BROWSER_HISTORY_ENABLED") is True
+            and browser_identity(uid)
+            and history_account_key(current_user)
+            and history_groups(uid, Group.OUT)
+        )
+        actions = browser_actions(
+            config,
+            membership_names(uid, Group.IN) if chat else [],
+            membership_names(uid, Group.OUT) if chat else [],
+            history_ready,
+        )
+        response = jsonify({"actions": actions})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 200
+
     @blueprint.route("/api/ftx/browser/chat/connect", methods=["POST"])
     @auth_required()
     def browser_chat_connect() -> tuple[Response, int]:
@@ -926,7 +979,7 @@ def register_position_route(blueprint: object) -> None:
         ):
             return jsonify({"success": False, "error": "Not permitted"}), 403
         send_groups = membership_names(user.id, Group.IN)
-        if not send_groups or len(group_keys(send_groups)) != len(set(send_groups)):
+        if not can_send(send_groups):
             db.session.rollback()
             return jsonify({"success": False, "error": "Send group required"}), 403
         with attempts_lock:

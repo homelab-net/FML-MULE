@@ -524,9 +524,9 @@ stage the local-map UI artifact on **both** nodes before the exercise,
 using the procedure below. Until the artifact is built, staged and tested,
 use the upstream map only in an isolated laboratory.
 The browser offers experimental single-fix check-in and unified live
-GeoChat, disabled by default. Chat requires enabled native IN and OUT
-memberships. Connect live chat and refresh contacts; choose group or a
-specific eligible device before sending. Messages missed while disconnected
+GeoChat, disabled by default. Sending needs enabled native IN membership.
+Receiving needs enabled native OUT membership. Connect live chat, refresh
+contacts and choose a group or eligible device before sending. Messages missed while disconnected
 are not replayed. When live reception is connected, bounded recovery
 attempts are automatic; connect manually if recovery is exhausted.
 The map reports snapshot state separately from the socket. Faded
@@ -534,7 +534,17 @@ participant markers indicate last-known, stale or unknown-age positions.
 The initial 120-second age threshold is a lab display heuristic, not
 a native delivery guarantee. The initial participant-layout slice
 adds a portal link to `/map?participant=1` after login; the standard
-OTS map remains accessible. Select Fullscreen in the participant view
+OTS map remains accessible.
+
+Select **Access** on the signed-in participant map for the account's
+browser permissions. **Map only** means no additional actions are listed.
+Choose **Check again** after a role change or reconnect. If the check
+fails, use native TAK or ask the administrator. The list reports permissions
+at the time shown. It does not establish service health, message delivery
+or access to an individual recipient. Each action checks access again.
+Keep browser publication and chat off outside the disposable lab.
+
+Select Fullscreen in the participant view
 to request complete browser screen fill where supported; select Exit
 fullscreen to return. Unsupported devices retain viewport fill.
 No OS kiosk lockdown or guaranteed iPhone fullscreen is provided.

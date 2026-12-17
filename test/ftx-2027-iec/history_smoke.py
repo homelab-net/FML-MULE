@@ -48,6 +48,11 @@ def request(
     )
     try:
         with client.opener.open(req, timeout=10) as response:
+            if (
+                path == CHAT + "access"
+                and response.headers.get("Cache-Control") != "no-store"
+            ):
+                raise RuntimeError("access response permits caching")
             status, body = response.status, json.load(response)
     except urllib.error.HTTPError as error:
         status, body = error.code, {}
@@ -172,9 +177,14 @@ def main() -> int:
         request(client, CHAT + "chat/connect", "POST", {})
         return name, client
 
+    request(admin, CHAT + "access", expected=403)
     author, sender = join("sender")
     recipient, receiver = join("receiver")
     member, peer = join("peer")
+    if request(receiver, CHAT + "access") != {
+        "actions": ["send", "receive", "history"]
+    }:
+        raise RuntimeError("unexpected access projection")
     contacts = request(sender, CHAT + "chat/contacts")["contacts"]
     (target,) = [
         row["uid"] for row in contacts if row["callsign"] == "browser-" + recipient
@@ -225,16 +235,21 @@ def main() -> int:
                     raise RuntimeError("stream continued after OUT removal")
                 print("PASS  established browser stream revoked on OUT removal")
             request(peer, CHAT + "chat/history", expected=403)
+            if request(peer, CHAT + "access") != {"actions": ["send"]}:
+                raise RuntimeError("receive permission survived group removal")
             if history(receiver) != expected:
                 raise RuntimeError("unrelated recipient lost history")
         else:
             request(admin, "/api/groups/members?" + query, "DELETE")
+            if "send" in request(sender, CHAT + "access")["actions"]:
+                raise RuntimeError("send permission survived group removal")
             if history(receiver):
                 raise RuntimeError("history remained after sender permission removal")
         print(f"PASS  {direction} membership removal")
     with stream(receiver) as live:
         request(admin, "/api/user/deactivate", "POST", {"username": recipient})
         try:
+            request(receiver, CHAT + "access", expected=(401, 403))
             request(receiver, CHAT + "chat/history", expected=(401, 403))
             expect_event(live, "revoked")
             if next(live, None) is not None:

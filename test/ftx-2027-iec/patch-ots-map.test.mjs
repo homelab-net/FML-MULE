@@ -1,3 +1,5 @@
+import { stripTypeScriptTypes } from "node:module";
+import vm from "node:vm";
 // Exercise the source overlay without downloading the upstream build toolchain.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -243,4 +245,56 @@ test("recent history is bounded, read-only and cleared on disconnect", () => {
   assert.match(result, /current !== generation/);
   assert.match(result, /Recent authorized history; not a complete archive/);
   assert.match(result, /void loadHistory\(\)/);
+});
+
+test("access refresh removes old permissions and ignores a delayed reply after disconnect", async () => {
+  const result = patchMap(source);
+  const start = result.indexOf("function accessPanel(");
+  assert.ok(start >= 0);
+  const access = result.slice(start, result.indexOf("function ParticipantTools()", start));
+  const events = {};
+  const calls = [];
+  const wrapper = {open: true, addEventListener(name, fn) { events[name] = fn; }};
+  const panel = {append(...nodes) { this.nodes = nodes; }};
+  const env = {
+    AbortController,
+    toolPanel: () => ({wrapper, panel}),
+    socket: {
+      connected: true,
+      on(name, fn) { events[name] = fn; },
+      off(name) { delete events[name]; }
+    },
+    document: {createElement: () => ({
+      children: [], setAttribute() {}, append(item) { this.children.push(item); },
+      replaceChildren() { this.children = []; },
+      get childElementCount() { return this.children.length; }
+    })},
+    axios: {get(path, {signal}) {
+      assert.equal(path, "/api/ftx/browser/access");
+      return new Promise(resolve => calls.push({signal, resolve}));
+    }}
+  };
+  const control = vm.runInNewContext(stripTypeScriptTypes(access) + "\naccessPanel()", env);
+  const [note, list, refresh] = panel.nodes;
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 0);
+  events.toggle();
+  calls[0].resolve({data: {actions: ["receive"]}});
+  await settle();
+  assert.equal(list.children.length, 1);
+  assert.match(list.children[0].textContent, /receive/);
+  refresh.onclick();
+  assert.equal(list.children.length, 0);
+  calls[1].resolve({data: {actions: ["send", "unexpected"]}});
+  await settle();
+  assert.match(note.textContent, /unknown/i);
+  assert.equal(list.children.length, 0);
+  refresh.onclick();
+  events.disconnect();
+  assert.equal(calls[2].signal.aborted, true);
+  calls[2].resolve({data: {actions: ["send"]}});
+  await settle();
+  assert.equal(list.children.length, 0);
+  control.dispose();
+  assert.equal(events.disconnect, undefined);
 });
