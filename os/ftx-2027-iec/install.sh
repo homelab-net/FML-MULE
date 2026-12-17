@@ -19,10 +19,8 @@
 #
 #   --deployment  the deployment file every node shares (examples/deployment.yml)
 #   --node        this node's file (examples/nodes/mule-a.yml)
-#   --secrets     an existing secrets.env to reuse. It holds only the Wi-Fi
-#                 passphrase. An access node needs the authority's, so every
-#                 node broadcasts the same one. The authority generates one
-#                 when this is omitted.
+#   --secrets     private file for this node's role. Only the standby
+#                 receives the replica token among access nodes.
 #   --maps        a directory of <map-id>.mbtiles files to install
 #   --lab         install and configure the services but leave the host's
 #                 network alone: no bridge, no access point, no DHCP, nothing
@@ -122,7 +120,13 @@ if [ "$OFFLINE" -eq 0 ]; then
 fi
 
 # The renderer refuses before anything is installed if the inputs are wrong.
-python3 "$HERE/ftx_render.py" check --deployment "$DEPLOYMENT" --node "$NODE"
+# Check before copying any credentials, including on reconfiguration.
+credentials=${SECRETS:-$CONF/secrets.env}
+if [ -f "$credentials" ]; then
+  python3 "$HERE/ftx_render.py" check --deployment "$DEPLOYMENT" --node "$NODE" --secrets "$credentials"
+else
+  python3 "$HERE/ftx_render.py" check --deployment "$DEPLOYMENT" --node "$NODE"
+fi
 ROLE=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["role"])' "$NODE")
 LORA=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1])).get("lora_device") or "")' "$NODE")
 # --standard installs the software of both roles on every node; the role the
@@ -132,10 +136,8 @@ SOFT_ROLE=$ROLE
 [ "$OFFLINE" -eq 1 ] && [ ! -x "$PREFIX/bin/martin" ] && die "--configure needs --standard first"
 
 # --- secrets -----------------------------------------------------------------
-# Generated on the node, mode 0600, never in the repository. secrets.env holds
-# only the Wi-Fi passphrase and is the one file copied to access nodes; the
-# administrator password (ots-admin.env) and OpenTAKServer's own secrets
-# (ots.env) never leave the authority.
+# Generated on the node, mode 0600. The wizard selects what each node
+# receives. Treat the standby as sensitive as the host (B-26).
 say "secrets"
 install -d -m 0755 "$CONF"
 if [ -n "$SECRETS" ] && [ "$(realpath "$SECRETS")" != "$CONF/secrets.env" ]; then
@@ -177,7 +179,7 @@ if [ "$ROLE" = authority ]; then
   sed -i '/^OTS_ADMIN_PASSWORD=/d' "$CONF/secrets.env"
   chmod 0600 "$CONF/ots-admin.env"
   # The token the standby presents to fetch this host's copy (ftx_replica.py,
-  # backlog B-26). Shared with approved nodes through join-secrets.env.
+  # backlog B-26). Only the standby receives it in an approved join.
   grep -q '^REPLICA_TOKEN=' "$CONF/secrets.env" ||
     printf 'REPLICA_TOKEN=%s\n' "$(openssl rand -hex 24)" >>"$CONF/secrets.env"
 fi
@@ -192,8 +194,8 @@ if [ "$ROLE" = authority ]; then
   # The wizard signs in to OpenTAKServer as the administrator to add users.
   chgrp ftx-setup "$CONF/ots-admin.env"
   chmod 0640 "$CONF/ots-admin.env"
-  # What an approved client node receives: the shared Wi-Fi passphrase and
-  # radio channel key, never the administrator password (ftx_setup.py).
+  # Host inputs for the wizard. NodeRegistry.bundle in ftx_setup.py
+  # filters by assigned index before sending any join response.
   install -m 0640 -g ftx-setup /dev/null "$CONF/join-secrets.env"
   grep -E '^(WIFI_PSK|MESHTASTIC_PSK|MESH_SAE|REPLICA_TOKEN)=' "$CONF/secrets.env" >"$CONF/join-secrets.env" || true
   # Accounts refused on the Marti API (templates/nginx-ots.conf includes it);
@@ -335,9 +337,13 @@ if [ "$SOFT_ROLE" = authority ]; then
   ots_flask db upgrade
   ots_flask ots create-ca
   if [ "$ROLE" = authority ]; then
-    # The host's CA certificate (public), for approved nodes to check the host
-    # with when they fetch its standby copy (backlog B-26).
-    printf 'HOST_CA_PEM_B64=%s\n' "$(base64 -w0 "$OTS_HOME/ca/ca.pem")" >>"$CONF/join-secrets.env"
+    # B-26: keep the public CA with this host's own replica token too.
+    # A returning host keeps secrets.env when it becomes the standby.
+    host_ca=$(base64 -w0 "$OTS_HOME/ca/ca.pem")
+    [ -n "$host_ca" ] || die "the host CA is empty"
+    sed -i '/^HOST_CA_PEM_B64=/d' "$CONF/secrets.env"
+    printf 'HOST_CA_PEM_B64=%s\n' "$host_ca" >>"$CONF/secrets.env"
+    printf 'HOST_CA_PEM_B64=%s\n' "$host_ca" >>"$CONF/join-secrets.env"
   fi
 
   say "OpenTAKServer UI $OTS_UI_VERSION"
@@ -347,7 +353,9 @@ if [ "$SOFT_ROLE" = authority ]; then
     echo "$BROWSER_UI_SHA256  $BROWSER_UI" | sha256sum -c -
     stage=$(mktemp -d /var/www/html/.ftx-ui.XXXXXX)
     unzip -q "$BROWSER_UI" -d "$stage"
-    [ -f "$stage/index.html" ] && [ -f "$stage/.fml-local-maps" ] || die "not an FTX browser UI archive"
+    if [ ! -f "$stage/index.html" ] || [ ! -f "$stage/.fml-local-maps" ]; then
+      die "not an FTX browser UI archive"
+    fi
     [ "$(cat "$stage/.fml-local-maps")" = "e2a9976b0494acadc777a2f94923c84348ff48a1" ] || die "browser UI source revision mismatch"
     printf '%s\n' "$OTS_UI_VERSION" >"$stage/.fml-ui-version"
     chmod 0755 "$stage"

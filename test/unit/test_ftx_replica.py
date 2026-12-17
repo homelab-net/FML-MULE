@@ -390,6 +390,28 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
     with pytest.raises(SystemExit):
         rp.host_context(conf)
 
+    # Exercise the installer's actual post-CA block in private directories.
+    # The former authority keeps secrets.env when it steps down.
+    installer = (ROOT / "os/ftx-2027-iec/install.sh").read_text()
+    fragment = installer.split("  ots_flask ots create-ca\n", 1)[1].split(
+        '  say "OpenTAKServer UI', 1
+    )[0]
+    (tmp_path / "ca").mkdir()
+    (tmp_path / "ca/ca.pem").write_bytes(cert.read_bytes())
+    env = {"ROLE": "authority", "CONF": str(conf), "OTS_HOME": str(tmp_path)}
+    private = conf / "secrets.env"
+    private.chmod(0o600)
+    for _ in range(2):
+        (conf / "join-secrets.env").write_text("")
+        subprocess.run(
+            ["/bin/sh", "-eu"], input=fragment, text=True, env=env, check=True
+        )
+    assert rp.host_context(conf).get_ca_certs() == ctx.get_ca_certs()
+    assert private.read_text().count("HOST_CA_PEM_B64=") == 1
+    assert private.stat().st_mode & 0o077 == 0
+    assert rp.read_env(private)["WIFI_PSK"] == "x"
+    assert rp.read_env(conf / "join-secrets.env")["HOST_CA_PEM_B64"] == b64
+
 
 def test_disposable_restore_never_targets_the_authority(tmp_path: Path) -> None:
     sys.path.insert(0, str(ROOT / "test/ftx-2027-iec"))

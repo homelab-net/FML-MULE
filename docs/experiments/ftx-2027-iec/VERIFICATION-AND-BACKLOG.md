@@ -243,7 +243,7 @@ tags.
 | High | Plain CoT port 8088 accepted unauthenticated positions from anyone on the Wi-Fi | That process is no longer installed; TCP streaming turned off; smoke check that 8088 is closed |
 | High | No time source on a Pi without a clock | chrony: authority as local source, access nodes follow it; administrator sets the time |
 | High | Radio settings that break the TAK path (TAK roles on 2.7.26, precision 13) | Guide prescribes CLIENT role and precision 32; gateway warns below 32; the TAK_TRACKER guess removed; position source labelled from the radio's own report |
-| Medium | Admin password shared to access nodes | Split: `secrets.env` (Wi-Fi only, shared) and `ots-admin.env` (authority only) |
+| Medium | Admin password shared to access nodes | The wizard excludes the administrator password. New joins give only the standby the token for the archive, which includes administrator credentials. Review earlier grants before reuse. |
 | Medium | RabbitMQ reachable from the Wi-Fi | Bound to loopback; confirmed 127.0.0.1 in the lab |
 | Medium | Each node advertised only itself as DNS | Every lease names the node and the authority |
 | Medium | Map source zoom and format could disagree with the store | Installer refuses a mismatch |
@@ -263,6 +263,10 @@ tags.
   residual state before setup. The earlier container run predates
   these changes. Repeat on the host and standby, including an archive
   created during shutdown and a refused restart with residual files.
+- On O-22, check that the returning host fetches a fresh copy after
+  stepping down. The public CA is kept for this purpose. Check the
+  designated standby and earlier grants before the drill. Filtering
+  future joins cannot withdraw an already copied token.
 - The [standby test][standby-check] intentionally used a copy taken
   before revocation. The rollback check rejects earlier takeover numbers
   before database changes. It does not establish that the latest account

@@ -128,7 +128,10 @@ side. It offers two buttons:
    (step 8).
    Plug the node's Meshtastic radio into a USB port first: it is found and
    set to the exercise's channel during this step (*simulated only*).
-2. **Join a TAK host**, on every other node, once it can reach the host
+2. **Approve the designated standby first.** The first approved node
+   receives access to a backup containing the CA private key and the
+   administrator password. Protect this node like the host.
+   Choose **Join a TAK host** on each client once it can reach the host
    (section 5): the page shows a six-digit code. On the host's setup page
    (`https://ots.<domain>/setup/`, signed in), the waiting nodes are listed by
    address with no code; type the code from the new node's screen and press
@@ -168,11 +171,17 @@ The earlier path, kept for a laptop-prepared deployment. On each node, as root:
 sudo os/ftx-2027-iec/install.sh --deployment PRIVATE/deployment.yml \
   --node PRIVATE/mule-a.yml --maps PRIVATE/maps
 
-# Copy /etc/fml-ftx/secrets.env from the authority to the access node over SSH,
-# keep it mode 0600, then:
+# For the designated standby only, transfer its private file over
+# authenticated SSH, keep it mode 0600, then run on the standby:
 sudo os/ftx-2027-iec/install.sh --deployment PRIVATE/deployment.yml \
   --node PRIVATE/mule-b.yml --secrets PRIVATE/secrets.env --maps PRIVATE/maps
 ```
+
+Prepare the private file on the host before transfer. Include only
+`WIFI_PSK`, `MESH_SAE`, `MESHTASTIC_PSK` and the public `HOST_CA_PEM_B64`
+where present. Include `REPLICA_TOKEN` only for the designated standby
+(index 2). Never send the host's entire file to other nodes. Prefer the
+wizard, which selects the fields automatically.
 
 The installer downloads pinned versions (OpenTAKServer 1.8.4, its UI 1.8.2,
 Martin 2.1.0), checks their SHA-256 sums, writes the configuration, and enables
@@ -832,6 +841,13 @@ the locally recorded takeover number. Investigate a refusal using the
 replica pull and failover logs. Check the active host and its clock, then
 obtain a new export. Do not reset the takeover number to force recovery.
 
+After a host steps down, verify a new successful pull before testing
+handover back. The installer keeps the host's CA for this check. If a
+previous deployment gave the replica token to other nodes, treat the
+backup as accessible to them. Updating software does not withdraw prior
+copies. Use fresh synthetic credentials on a clean exercise setup and
+refer any earlier exposure to the owner before reuse.
+
 These checks cannot detect a revocation that never reached the standby.
 Compare restored access against the latest trusted participant record
 before accepting shared service. If uncertain, keep the trial isolated
@@ -880,11 +896,11 @@ writing is the most likely way to lose data or a card.
 ## 11. Adding a node
 
 Write a new node file with the next `index` (up to 9) and its own `address`
-inside the prefix, install it with the shared `secrets.env` and `--maps`, and
+inside the prefix, install it with the role-specific file and `--maps`, and
 fit and start its HaLow HAT with the same mesh profile (section 5). Each node
 hands out DHCP from its own /24, so
-nodes never collide. Only one node may have `role: authority` and only one may
-run the LoRa gateway.
+nodes never collide. Only one node may have `role: authority`. The access
+gateway relays during loss of IP service as described in section 7.
 
 ## 12. Troubleshooting
 

@@ -23,7 +23,7 @@ ADR, trade or CONOPS text.
 | R10 | Authorized offline enrollment through a local AP | WPA2 access point plus a per-person OpenTAKServer account; enrollment by username and password or QR token | Lab: enrollment works and a wrong password is refused |
 | R11 | Automatic startup | systemd units for every service, enabled by the installer, `Restart=on-failure` | Units rendered; never booted under systemd (the lab has no systemd as PID 1) |
 | R12 | Reproducible installation | One installer, pinned versions and SHA-256 checks, idempotent (run seven times in the lab) | Lab |
-| R13 | Additional authorized Pi nodes | A new node is a new `nodes/<name>.yml` and the shared `secrets.env`; DHCP ranges, names and time are derived per node | Renderer tests for nine nodes |
+| R13 | Additional authorized Pi nodes | A new node is a new `nodes/<name>.yml` and credentials scoped to its role. Only the standby receives replica access through the wizard. DHCP ranges, names and time are derived per node | Renderer tests for nine nodes |
 | R14 | No internet | No internet needed in the field: no upstream DNS, no internet map sources while serving; OpenTAKServer plugin and map-source downloads turned off. Before the exercise a node with internet over a USB tether or adapter pulls its maps over it, for itself only (section 3) | Lab ran with the node isolated on its own bridge |
 
 ## 2. Experimental architecture

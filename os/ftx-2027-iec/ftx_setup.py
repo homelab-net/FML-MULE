@@ -1167,8 +1167,8 @@ SETUP_ADDRESS = "10.78.0.1"
 UPLINK_PORT = "eth0"
 #: The batman-adv interface a client in setup mode joins the host over.
 JOIN_MESH = "bat0"
-#: On the host: the shared secrets a joining client receives, readable by the
-#: wizard (install.sh writes it; secrets.env itself stays root-only).
+#: The wizard reads the host's join inputs. NodeRegistry.bundle limits
+#: each response to the approved node's role (B-26, TBR-SEC-01).
 JOIN_SECRETS = "join-secrets.env"
 #: The header a standby presents to fetch the host's copy (ftx_replica.py).
 REPLICA_HEADER = "X-FTX-Replica"
@@ -1559,11 +1559,12 @@ class NodeRegistry:
         node = self.data["nodes"].get(token)
         if node is None or node["index"] is None:
             return None
-        shared = {k: v for k, v in secrets_env.items() if k != "OTS_ADMIN_PASSWORD"}
+        from ftx_render import join_secrets
+
         return {
             "deployment": deployment,
             "node": node_for(int(node["index"]), deployment["lan"]["prefix"]),
-            "secrets": shared,
+            "secrets": join_secrets(node["index"], secrets_env),
         }
 
 
@@ -1904,6 +1905,9 @@ class Wizard:
         # node being set up, so a request someone else made cannot be picked.
         return (
             f"<h2>Nodes asking to join</h2><ul>{rows}</ul>"
+            "<p>The first node approved becomes the standby. It can download "
+            "the host backup, including the CA private key and administrator "
+            "password. Approve the designated standby first.</p>"
             "<form method=post action=approve>"
             f"<input type=hidden name=csrf value={csrf}>"
             "<p>Type the six-digit code shown on the node you are setting up"
@@ -1914,7 +1918,8 @@ class Wizard:
     def approve(self, form: dict[str, str]) -> str:
         """Approve the node whose code the administrator typed."""
         index = self.registry.approve(form.get("code", ""))
-        return f"Approved: it joins as mule-{index} and restarts."
+        role = "standby" if index == self.render().STANDBY_INDEX else "access node"
+        return f"Approved: mule-{index} joins as the {role} and restarts."
 
     def home(self, csrf: str, note: str = "") -> bytes:
         """Status, the AOR form and the users form."""

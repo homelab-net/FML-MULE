@@ -139,6 +139,7 @@ def check_web(
             name, password, context = allowed
             if not client(context).login(name, password):
                 raise RuntimeError("restored API rejected pre-export credentials")
+            print("PASS  former host trust verified the restored browser endpoint")
             print("PASS  restored OTS API accepted pre-export account and client TLS")
             name, password, context = denied
             if not smoke.login_denied(client(context), name, password):
@@ -196,7 +197,10 @@ def check_restore() -> None:
             cert, key, status = smoke.enroll("ots.ftx.lan", name, password, conf)
             if status != 200:
                 raise RuntimeError("pre-export enrollment failed")
-            context = ssl.create_default_context(cafile=str(smoke.CA))
+            # Use the installed authority's retained CA as it would after
+            # stepping down. This lab endpoint also has the browser DNS name.
+            context = replica.host_context()
+            context.check_hostname = True
             context.load_cert_chain(cert, key)
             if not smoke.ots_bootstrap.Api(admin.base).login(name, password):
                 raise RuntimeError("synthetic login before deactivation failed")

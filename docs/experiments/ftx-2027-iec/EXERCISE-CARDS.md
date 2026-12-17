@@ -187,7 +187,8 @@ hardware evidence for `docs/evidence/` only with the configuration
   disconnected; the administrator announces when node 2 is the host.
 - **Restore:** power the old host back on. It hears node 2's heartbeat, saves
   what it held to `/var/lib/fml-ftx/split-<time>` and restarts as the
-  standby. `cat /var/lib/fml-ftx/epoch` on each shows the takeover number.
+  standby. Confirm a fresh pull from the new host before handing back.
+  `cat /var/lib/fml-ftx/epoch` on each shows the takeover number.
 - **Radio control:** before the cut, refuse one synthetic sender and keep
   another allowed. Verify the host and wait for a new export and pull.
   Check both senders again after takeover. Record results without radio IDs.
