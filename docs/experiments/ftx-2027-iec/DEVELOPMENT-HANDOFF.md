@@ -193,8 +193,10 @@ fresh synthetic join account, testing a new login and its existing
 HTTP session, and restoring the account in a finally block. The
 existing session result is deliberately falsifiable; no revocation
 behavior is assumed. Existing native CoT and Marti blocking mechanisms
-are unchanged. Browser WebSocket invalidation, active native stream
-termination, blocklist propagation and recovery remain separate tests.
+are unchanged. The subsequent isolated workload trial in
+`marti_smoke.py` exercises established native connections across a
+listener group restart. Keep the deployed service restart, handset
+reconnection and blocklist propagation as separate acceptance steps.
 
 Regression cases cover bootstrap refusal, authority-only rendering and
 residual HTTP access. No full local checkout, pinned lint, live

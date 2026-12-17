@@ -311,7 +311,7 @@ tags.
 | High | 2.7.26 role behaviour known only from the simulated daemon | If wrong, the radio settings in the guide are wrong | Owner test O-3 on one real radio |
 | Medium | OpenTAKServer drops a second device reusing a callsign, silently | That person never appears | Unique callsigns, enforced by procedure; consider an upstream report |
 | Medium | The authority proxy depends on bootstrap. Failed startup and live reconfiguration still need observation. | Participant access before initialization remains unqualified. | Keep participants off until verified, B-6. |
-| Medium | Established native streams can outlive an account block. Fresh 8443 requests were checked separately in the [Marti job][marti-check]. | A connected device may still receive traffic. | Verify established stream cutoff and reconnection of allowed participants before acceptance. |
+| Medium | Established native streams can outlive an account block. Fresh 8443 requests were checked separately in the [Marti job][marti-check]. | A connected device may still receive traffic. | Run the isolated listener restart in `marti_smoke.py` (B-9), then verify cutoff and authorized return on both phone platforms using the deployed service. |
 | Medium | Phones on a Wi-Fi with no internet may route names over cellular | `ots.<domain>` fails to resolve | Procedure (mobile data off); handset test O-7 |
 | Low | Martin's TileJSON advertises 127.0.0.1 | Only a client that reads TileJSON is affected; ATAK and iTAK use the z/x/y template | Set Martin's public URL (B-8) |
 | Low | `/oauth/token` on 8446 returns 500 | Cosmetic; enrollment uses `/Marti/api/tls` | None |

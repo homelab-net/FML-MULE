@@ -95,7 +95,11 @@ if [ "$api_ready" != true ]; then
   exit 1
 fi
 ots cot_parser cot_parser
-ots eud_handler_ssl eud_handler --ssl
+# Only the disposable workload runner owns a restartable child group.
+# All other startup paths keep the ordinary listener.
+if [ "${FTX_MANAGED_LISTENER:-}" != 1 ] || [ "$PPID" != 1 ] || [ "${FTX_PRIVATE_HOSTS:-}" != 1 ]; then
+  ots eud_handler_ssl eud_handler --ssl
+fi
 
 pgrep -f "/opt/fml-ftx/bin/martin" >/dev/null ||
   (runuser -u nobody -- /opt/fml-ftx/bin/martin --config /etc/fml-ftx/martin.yaml \

@@ -4,7 +4,9 @@ The end to end check of an FTX node on an ordinary Linux machine, after
 `os/ftx-2027-iec/install.sh --lab`:
 
 - `lab-up.sh` starts the installed services by hand, for a machine without
-  systemd as PID 1, on a bridge holding the node address.
+  systemd as PID 1, on a bridge holding the node address. In the isolated
+  replica trial, Python starts the native listener in its own session
+  so the test can stop the listener and its forked workers together.
 - `setup_layout.py` renders the initial and administrator setup forms
   with synthetic inputs in offline Chromium. It checks for horizontal
   overflow and maps taps on three displayed tiles back to their pixels
@@ -91,8 +93,18 @@ the second enrollment. This observation grants no revocation credit.
 After the account block and nginx reload, require 403 for both devices.
 Enroll a replacement under a separate synthetic account. Require 200
 for the replacement and the unaffected control, and 403 again for both
-previous devices. This checks fresh requests only. Existing native
-streams require a separate disconnect and reconnection demonstration.
+previous devices. These HTTP checks cover fresh requests only.
+
+On 8089, first prove delivery to an established client. After blocking,
+require both previous certificates to complete TLS and then see EOF
+without application data. Silence fails. Use a fresh replacement chat
+received by the control to observe whether the established client still
+receives traffic. A missing message alone gives no cutoff credit.
+Stop the isolated listener group and require closure on both original
+sockets. Start it again, repeat both denials and require new position
+and chat delivery between authorized clients. This checks the installed
+listener directly. Test the deployed service restart and phone recovery
+separately.
 
 The same job verifies each original chain with OpenSSL against only
 the lab CA. It checks the current time and then a verification instant

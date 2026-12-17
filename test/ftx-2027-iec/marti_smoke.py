@@ -5,8 +5,10 @@ from __future__ import annotations
 import http.client
 import os
 import secrets
+import signal
 import subprocess
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 from time import monotonic, sleep
 
@@ -73,7 +75,66 @@ def require_denial(host: str, pairs: list[tuple[Path, Path]]) -> None:
         sleep(0.25)
 
 
-def verify_marti(host: str, admin_file: Path) -> None:
+def start_listener() -> subprocess.Popen:
+    """Run the installed service command as ots in the private workload lab."""
+    from ftx_replica import read_env
+    from offline_smoke import check_isolation
+
+    if os.getpid() != 1:
+        raise RuntimeError("requires disposable workload namespace")
+    check_isolation({"lo", "br0"})
+    # EudServer inherits ForkingTCPServer. Put the listener and its
+    # connection workers in their own session for the cutoff check.
+    child = subprocess.Popen(
+        ["/opt/fml-ftx/ots-venv/bin/eud_handler", "--ssl"],
+        cwd="/var/lib/ots",
+        env={**os.environ, **read_env(CONF / "ots.env"), "HOME": "/var/lib/ots"},
+        user="ots",
+        group="ots",
+        extra_groups=[],
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    # Reuse lab-up.sh's service startup allowance and listener check.
+    for _ in range(60):
+        if child.poll() is not None:
+            raise RuntimeError("native lab listener exited during startup")
+        if subprocess.check_output(["ss", "-Hntl", "sport = :8089"]):  # noqa: S607
+            return child
+        sleep(2)
+    raise RuntimeError("native lab listener did not start")
+
+
+def stop_listener(child: subprocess.Popen) -> None:
+    """Stop only our own isolated, still-running listener group."""
+    if (
+        os.getpid() != 1
+        or child.poll() is not None
+        or os.getpgid(child.pid) != child.pid
+    ):
+        raise RuntimeError("invalid lab listener group")
+    os.killpg(child.pid, signal.SIGTERM)
+    child.wait(timeout=10)
+
+
+def require_native_refusal(host: str, pair: tuple[Path, Path]) -> None:
+    """OTS 1.8.4 closes after mutual TLS for an inactive account."""
+    with smoke.cot_connect(host, *pair) as stream:
+        # A failed handshake, silence or timeout cannot prove account denial.
+        if stream.recv(1) != b"":
+            raise RuntimeError("blocked native stream returned application data")
+
+
+def require_cutoff(old: smoke.EventReader, control: smoke.EventReader) -> None:
+    """Both participants lose an established connection on a global restart."""
+    for reader in (old, control):
+        reader.read(8)
+        if not reader.closed:
+            raise RuntimeError("established native stream survived listener shutdown")
+
+
+def verify_marti(host: str, admin_file: Path, listener: subprocess.Popen) -> None:
     """Check refusal of the original certificate and continued peer access."""
     if os.getpid() != 1:
         raise RuntimeError("requires disposable workload namespace")
@@ -85,7 +146,9 @@ def verify_marti(host: str, admin_file: Path) -> None:
     suffix = secrets.token_hex(4)
     name = "removed" + suffix
     previous = sorted(setup.blocked_names(CONF))
-    with tempfile.TemporaryDirectory() as tmp:
+    from wan_data_flow import check_delivery
+
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as streams:
         root = Path(tmp)
         clients = smoke.enroll_clients(
             admin, host, ("control",), suffix, root, smoke.Results()
@@ -115,10 +178,25 @@ def verify_marti(host: str, admin_file: Path) -> None:
         print(
             "PASS  both current chains verified and both expired leaves refused offline"
         )
+        control = streams.enter_context(smoke.cot_connect(host, *clients["control"]))
+        original = streams.enter_context(smoke.cot_connect(host, *pairs[-1]))
+        allowed = smoke.EventReader(control)
+        blocked = smoke.EventReader(original)
+        uid, label = "control-" + suffix, "CONTROL-" + suffix
+        control.sendall(smoke.sa(uid, label, 0, 0))
+        original.sendall(smoke.sa("old-" + suffix, "OLD-" + suffix, 0, 0))
+        sleep(3)
+        before = smoke.Results()
+        check_delivery(control, blocked, uid, label, before, "before account block")
+        if not before.ok or blocked.closed:
+            raise RuntimeError("missing established native positive control")
         setup.set_blocked(name, True, password, smoke.ots_bootstrap.Api(admin.base))
         try:
             setup.write_blocked(CONF, [*previous, name], reload_proxy)
             require_denial(host, pairs)
+            for pair in pairs:
+                require_native_refusal(host, pair)
+            print("PASS  both new native connections closed after account block")
             replacement = smoke.enroll_clients(
                 admin, host, ("replacement",), suffix, root, smoke.Results()
             )
@@ -136,6 +214,52 @@ def verify_marti(host: str, admin_file: Path) -> None:
             print(
                 "PASS  Marti rejects both old certs and accepts replacement and control"
             )
+            with smoke.cot_connect(host, *replacement["replacement"]) as new:
+                new_uid, new_label = "new-" + suffix, "NEW-" + suffix
+                new.sendall(smoke.sa(new_uid, new_label, 0, 0))
+                sleep(3)
+                live = smoke.Results()
+                chat = check_delivery(
+                    new, allowed, new_uid, new_label, live, "during account block"
+                )
+                if not live.ok or allowed.closed:
+                    raise RuntimeError("control lost access before restart")
+                marker = chat.rsplit(".", 1)[-1]
+                received = bool(smoke.matching_chat(blocked.read(8), marker))
+                print(
+                    f"OBSERVED  existing blocked stream received chat: {received}, "
+                    f"closed before restart: {blocked.closed}"
+                )
+            stop_listener(listener)
+            require_cutoff(blocked, allowed)
+            print("PASS  established native streams closed at cutoff")
+            restarted = start_listener()
+            try:
+                for pair in pairs:
+                    require_native_refusal(host, pair)
+                with (
+                    smoke.cot_connect(host, *clients["control"]) as peer,
+                    smoke.cot_connect(host, *replacement["replacement"]) as new,
+                ):
+                    peer.sendall(smoke.sa(uid, label, 0, 0))
+                    new.sendall(smoke.sa(new_uid, new_label, 0, 0))
+                    sleep(3)
+                    after = smoke.Results()
+                    check_delivery(
+                        peer,
+                        smoke.EventReader(new),
+                        uid,
+                        label,
+                        after,
+                        "after listener restart",
+                    )
+                    if not after.ok:
+                        raise RuntimeError(
+                            "missing fresh native delivery after restart"
+                        )
+                    print("PASS  old clients denied and authorized clients reconnected")
+            finally:
+                stop_listener(restarted)
         finally:
             setup.write_blocked(CONF, previous, reload_proxy)
             setup.set_blocked(
