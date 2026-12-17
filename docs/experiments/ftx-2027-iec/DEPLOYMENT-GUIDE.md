@@ -940,6 +940,13 @@ isolated from participants. Identify the active host, confirm its
 heartbeat and fetch a matching copy before retrying. Manual promotion
 does not compare a heartbeat. Do not use it to bypass a mismatch.
 
+Both paths check the local role and index under the replica lock before
+restore. Only the designated standby can proceed. An interrupted transfer
+holds both paths until recovery verifies the copy. If a promotion response
+is lost, check the role, takeover number and running services before any
+retry. A host refuses another promotion. That refusal does not establish
+that the preceding restore and service restart finished.
+
 After a host steps down, verify a new successful pull before testing
 handover back. The installer keeps the host's CA for this check. If a
 previous deployment gave the replica token to other nodes, treat the

@@ -305,6 +305,13 @@ tags.
   (`test_ftx_failover.py`): before the fix, a forward correction
   reported 360 seconds of silence after 90 elapsed. The revised check
   waited for the full interval despite both clock corrections.
+- O-11 and O-22, SIMULATED (`test_ftx_replica.py`): manual promotion
+  reached restore during interrupted publication. Both paths reached
+  restore with the wrong local role or index. The revised checks refuse
+  those requests before restore and reject a repeated promotion after
+  the role changes. On spare media interrupt a transfer, verify the
+  refusal, recover a valid copy and check service state after promotion.
+  A cut during restore or reconfiguration remains a separate trial.
 - On O-22, check that the returning host fetches a fresh copy after
   stepping down. The public CA is kept for this purpose. Check the
   designated standby and earlier grants before the drill. Filtering
@@ -324,7 +331,7 @@ tags.
 
 | Severity | Defect or limit | Effect | Next step |
 | --- | --- | --- | --- |
-| Medium | Automatic takeover of the TAK host needs a working Meshtastic radio on both the host and node 2 | Without one, the standby never takes over by itself: with no LoRa path a dead host and a broken HaLow link look the same | `ftx_replica.py promote` by hand; B-26 |
+| Medium | Automatic takeover of the TAK host needs a working Meshtastic radio on both the host and node 2 | Without one, the standby never takes over by itself: with no LoRa path a dead host and a broken HaLow link look the same | `ftx_replica.py promote` on the designated standby after verified recovery and independent host checks, B-26 |
 | Medium | A takeover can lose changes absent from the last successfully transferred copy. Its age is unbounded by the timers. The old host retains split data in a separate file. | Missing revocations can restore access. Chat, new accounts and uploads can also be lost. | The Program Owner selected the timer defaults on 2026-12-15. Verify the last successful pull and reconcile access before accepting service. Keep unresolved exposure open for owner disposition. |
 | High | HaLow starts at boot only once the region profile marks HaLow permitted and the host's setup page has the channel and operating class from O-15; until then it is started by hand. The boot path is `SIMULATED` with a Wi-Fi mesh standing in; `wpa_supplicant_s1g`, the Morse driver and batman-adv on Morse's kernel have not run | A node restarted in the field comes back without HaLow until both are set | O-15, then `halow.permitted` |
 | Medium | A client in setup mode asks to join over `eth0` only (`ftx_setup.py` `UPLINK_PORT`), over batman-adv | A client joins over an Ethernet cable between the Pis; the cable may stay in, as a second mesh path (`DEPLOYMENT-GUIDE.md` section 4) | B-13 step 5 |
