@@ -25,6 +25,12 @@ The end to end check of an FTX node on an ordinary Linux machine, after
 - `dm-twin.py` sends direct messages both ways between a phone on node B and a
   person behind node A while HaLow is down, through node B's gateway and two
   simulated radios, and checks the other phones on node B do not get them.
+  The same pair carries three marked texts for the B-18 standby check.
+  A temporary host writes the wizard list, exports a synthetic snapshot
+  and supplies its files locally to the standby pull. Each packet has to
+  arrive at the standby radio. Its gateway relays the first, counts a
+  refusal without relaying the second, then relays after **Allow**.
+  This tests neither the download transport nor physical radios.
 - `failover-twin.py` sends the TAK host's heartbeat between two simulated
   radios and lets the takeover check decide: no takeover while the host is
   heard on LoRa, a takeover after 3 minutes silent, the old host stepping down

@@ -448,8 +448,11 @@ last hour, by callsign and radio number, under **3. Meshtastic radios**:
 **Refuse** stops the host's gateway relaying that radio to the server, and
 **Allow** undoes it (*simulated only*, in unit tests; not run against radios).
 It does not stop the radio listening, and a radio's number can be copied.
-Access nodes' gateways do not get the list yet; they relay only while the host
-is unreachable.
+Node 2 applies the list from a verified standby copy for fallback and
+restores it on takeover. Other access nodes do not receive it. A change
+after export cannot reach a disconnected standby. A legacy copy without
+the list leaves the local file alone. Check an allowed and a refused sender
+on both gateways after a fresh pull before relying on this control.
 
 Phones can also use LoRa without the MULE: Meshtastic for Android 2.8.5 and for
 iOS 2.7.30 each have a built-in TAK server (Settings, TAK Server) that exports a
@@ -815,7 +818,8 @@ timestamp check does not protect against forward clock jumps or
 guarantee that the standby copy contains the latest account changes.
 
 The first client node (node 2) is the standby. Every 5 minutes it fetches a
-copy of the host over IP: accounts, the CA, settings and uploads. Both nodes
+copy of the host over IP including accounts, the CA, settings, uploads
+and radio refusals. Both nodes
 need their Meshtastic radio for the takeover to be automatic, because the
 host's heartbeat on LoRa is how the standby tells a dead host from a broken
 HaLow link.

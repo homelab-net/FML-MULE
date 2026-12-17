@@ -7,6 +7,10 @@ reach that phone only. This exercises both through the gateway's own code
 (test/bench/fml-lora-gw.py) and two simulated meshtasticd 2.7.26 radios linked
 by UDP: radio 1 is node B's gateway radio; radio 2 plays node A's gateway.
 
+After the direct exchange, send three marked text packets over the
+same radios. Node B's gateway consumes the wizard list through a verified
+local replica. Require delivery, refusal and renewed delivery in order.
+
 The phone is played here: its SA is given to the gateway as a multicast
 datagram, it listens on a direct TCP port as ATAK does on 4242, and it sends
 its reply to the endpoint the gateway gave the remote contact. SIMULATED: no
@@ -27,15 +31,21 @@ import json
 import logging
 import os
 import sys
+import tempfile
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "test" / "bench"), str(ROOT)]
+sys.path[:0] = [str(ROOT / "test" / "bench"), str(ROOT / "os/ftx-2027-iec"), str(ROOT)]
 P1, P2 = int(os.environ.get("P1", "4403")), int(os.environ.get("P2", "4404"))
+# Meshtastic v2.7.26.54e0d8d, src/mesh/PhoneAPI.cpp lines 800-807:
+# "Text messages can only be sent once every 2 seconds". Job 154200123556
+# hit this guard on the second marker. Wait after receipt, before each send.
+TEXT_INTERVAL_S = 2.0
 HOST_UID, PHONE_UID = "ANDROID-twin-host", "ANDROID-twin-phone"
 POINT = (38.8339, -104.8214, 1839.0)
 
@@ -70,6 +80,107 @@ def main() -> int:
     gw = load_gateway()
     logging.disable(logging.CRITICAL)
     return asyncio.run(run(gw, tcp, pub))
+
+
+async def radio_control(
+    gw: ModuleType,
+    gateway: Any,  # noqa: ANN401 - gateway loaded by path
+    send: Callable[[str], object],
+    sender: str,
+    received: list[dict],
+    delivered: list[bytes],
+    check: Callable[[str, object], None],
+) -> None:
+    """B-18: a silent link cannot stand in for a refused sender."""
+    import ftx_replica as replica
+    import ftx_setup as setup
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        host, standby, copy = root / "host", root / "standby", root / "copy"
+        host.mkdir()
+        standby.mkdir()
+        gateway.a.refused_radios = str(standby / setup.REFUSED_RADIOS)
+        inbox: asyncio.Queue = asyncio.Queue()
+        pump = asyncio.create_task(gateway.pump_lora(inbox))
+        try:
+            for index, action in enumerate(("baseline", "refuse", "allow")):
+                blocked = action == "refuse"
+                setup.write_refused(host, [sender] if blocked else [])
+                # Logical export order, independent of the CI runner's clock.
+                replica.export(
+                    copy,
+                    root / "ots",
+                    host,
+                    root / "state",
+                    dump=lambda: b"synthetic",
+                    now=lambda i=index: i,
+                )
+                result = replica.pull(
+                    "unused",
+                    "synthetic",
+                    root / "replica",
+                    lambda name: (copy / name).read_bytes(),
+                    conf=standby,
+                )
+                if not result.startswith("pulled"):
+                    raise RuntimeError("test replica was not accepted")
+                marker = f"ftx-radio-{action}"
+                received.clear()
+                delivered.clear()
+                await asyncio.sleep(TEXT_INTERVAL_S)
+                send(marker)
+
+                def find_packet(text: str = marker) -> dict | None:
+                    return next(
+                        (
+                            p
+                            for p in received
+                            if p.get("fromId") == sender
+                            and (p.get("decoded") or {}).get("text") == text
+                        ),
+                        None,
+                    )
+
+                if not await until(lambda find=find_packet: find() is not None):
+                    check(f"{action} control reached the standby radio", False)
+                    return
+                packet = find_packet()
+                message = gw.decode(packet, gateway.ch, gateway.me)
+                if message is None or message.node != sender:
+                    raise RuntimeError("radio control did not decode")
+                refused = gateway.stats["refused"]
+                inbox.put_nowait(message)
+                await until(
+                    lambda refused=refused: (
+                        pump.done()
+                        or gateway.stats["refused"] > refused
+                        or bool(delivered)
+                    )
+                )
+                if pump.done():
+                    await pump
+                dropped = gateway.stats["refused"] - refused
+                ok = (
+                    (
+                        sender in gateway.tr.refused_nodes
+                        and dropped == 1
+                        and not delivered
+                    )
+                    if blocked
+                    else (
+                        dropped == 0
+                        and len(delivered) == 1
+                        and marker.encode() in delivered[0]
+                    )
+                )
+                check(f"standby radio relay {action}", ok)
+        finally:
+            pump.cancel()
+            with suppress(asyncio.CancelledError):
+                await pump
+            delivered.clear()
+            gateway.a.refused_radios = None
 
 
 async def run(gw: Any, tcp: Any, pub: Any) -> int:  # noqa: ANN401
@@ -207,6 +318,8 @@ async def run(gw: Any, tcp: Any, pub: Any) -> int:  # noqa: ANN401
         check("it names node A's person as recipient", m.to == "HOST1")
         check("it carries the phone's own identity", m.uid == PHONE_UID)
 
+    # Keep the existing direct exchange independent of this new trial.
+    await radio_control(gw, g, ra.sendText, me_a, b_rx, to_chat_group, check)
     direct.close()
     phone.close()
     ra.close()

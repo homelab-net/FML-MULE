@@ -188,6 +188,9 @@ hardware evidence for `docs/evidence/` only with the configuration
 - **Restore:** power the old host back on. It hears node 2's heartbeat, saves
   what it held to `/var/lib/fml-ftx/split-<time>` and restarts as the
   standby. `cat /var/lib/fml-ftx/epoch` on each shows the takeover number.
+- **Radio control:** before the cut, refuse one synthetic sender and keep
+  another allowed. Verify the host and wait for a new export and pull.
+  Check both senders again after takeover. Record results without radio IDs.
 - **Check access:** confirm that a blocked test user stays denied and an
   allowed peer reconnects. If the copy is refused or access is uncertain,
   stay on the fallback plan. Do not reset takeover numbers.
@@ -204,7 +207,10 @@ between cases. Stop and record a failure if another authority starts.
 2. Interrupt Alfa alone. Repeat over HaLow. Check the surviving path's
    traffic counters in each case. Neither case calls for LoRa relay.
 3. Interrupt both IP paths with LoRa still available. Record the time
-   to fallback. Test supported position and group chat traffic, then
+   to fallback. With the latest refusal list on node 2, check that a
+   refused sender is absent from its relay while an allowed peer reaches
+   it. Distinguish direct reception on a radio from gateway relay.
+   Test supported position and group chat traffic, then
    direct chat in both directions and exclusion of the other handset.
    Record Android, iPhone and screen-off observations separately.
    Use preloaded maps. Do not expect remote tiles, files or enrollment.

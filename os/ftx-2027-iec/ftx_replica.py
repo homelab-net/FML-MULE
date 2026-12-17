@@ -41,7 +41,8 @@ import tarfile
 import tempfile
 import time
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -56,7 +57,9 @@ TOKEN_HEADER = "X-FTX-Replica"  # noqa: S105 (a header name, not a secret)
 #: FML-ADR-071's out-of-SQL durable set, under OpenTAKServer's data folder.
 OTS_PATHS = ("config.yml", "ca", "uploads")
 #: The host's own files a replacement host needs, under /etc/fml-ftx.
+RADIO_LIST = "refused-radios.txt"  # B-18, written by ftx_setup.write_refused
 CONF_FILES = (
+    RADIO_LIST,
     "secrets.env",
     "ots-admin.env",
     "deployment.yml",
@@ -244,17 +247,55 @@ def host_context(conf: Path = CONF) -> ssl.SSLContext:
     return ctx
 
 
+@contextmanager
+def _replica_lock(folder: Path) -> Iterator[None]:
+    """Serialize publication with promotion, never with a network fetch."""
+    import fcntl
+
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _radio_list(tar: tarfile.TarFile) -> list[str] | None:
+    """Read only the wizard's regular file. Older copies can omit it."""
+    try:
+        member = tar.getmember(f"conf/{RADIO_LIST}")
+    except KeyError:
+        return None
+    if not member.isfile():
+        raise ValueError("invalid radio refusal file")
+    stream = tar.extractfile(member)
+    if stream is None:
+        raise ValueError("missing radio refusal data")
+    with stream:
+        lines = stream.read().decode("utf-8").splitlines()
+    names = [line.partition("#")[0].strip() for line in lines]
+    from ftx_setup import NODE_ID
+
+    if any(name and not NODE_ID.fullmatch(name) for name in names):
+        raise ValueError("invalid radio refusal entry")
+    return [name for name in names if name]
+
+
 def pull(
     base_url: str,
     token: str,
     out: Path = REPLICA,
     fetch: Callable[[str], bytes] | None = None,
+    *,
+    conf: Path | None = None,
 ) -> str:
     """Fetch the host's newest snapshot into ``out``; return what happened.
 
     ``fetch`` takes a path below base_url and returns its body; by default it
     uses HTTPS with the host's CA and the replica token. A snapshot whose
     SHA-256 does not match its manifest is refused and the old one kept.
+    The installed standby supplies conf to update its fallback gateway.
+    An archive-only caller leaves the running gateway alone.
     """
     if fetch is None:
         ctx = host_context()
@@ -269,35 +310,63 @@ def pull(
                 return r.read()
 
     have = out / MANIFEST
+    archive = out / SNAPSHOT
     try:
         manifest = json.loads(fetch(MANIFEST))
         incoming = snapshot_order(manifest)
-        if have.exists():
-            stored = json.loads(have.read_text())
+        previous_text = have.read_text() if have.exists() else None
+        stored = None
+        if previous_text is not None:
+            stored = json.loads(previous_text)
             previous = snapshot_order(stored)
             if incoming < previous:
                 return "refused: snapshot predates the retained copy"
-            if incoming == previous:
-                if stored.get("sha256") != manifest.get("sha256"):
-                    return "refused: conflicting snapshots with the same export time"
-                archive = out / SNAPSHOT
-                if archive.is_file() and sha256(archive) == manifest.get("sha256"):
-                    return "unchanged"
+            if incoming == previous and stored.get("sha256") != manifest.get("sha256"):
+                return "refused: conflicting snapshots with the same export time"
     except ValueError:
         return "refused: invalid incoming or retained snapshot metadata"
-    data = fetch(SNAPSHOT)
-    if hashlib.sha256(data).hexdigest() != manifest.get("sha256"):
+    digest = manifest.get("sha256")
+    retained = stored == manifest and archive.is_file() and sha256(archive) == digest
+    data = None if retained else fetch(SNAPSHOT)
+    if data is not None and hashlib.sha256(data).hexdigest() != digest:
         return "refused: the snapshot does not match its manifest"
     out.mkdir(parents=True, exist_ok=True)
     out.chmod(0o700)
-    tmp = out / (SNAPSHOT + ".new")
-    tmp.touch(mode=0o600)
-    tmp.write_bytes(data)
-    os.replace(tmp, out / SNAPSHOT)
-    mtmp = out / (MANIFEST + ".new")
-    mtmp.write_text(json.dumps(manifest) + "\n")
-    mtmp.chmod(0o600)
-    os.replace(mtmp, have)
+    with _replica_lock(out):
+        if conf is not None and incoming[0] < epoch(out.parent):
+            return "refused: snapshot predates this node's takeover"
+        if (have.read_text() if have.exists() else None) != previous_text:
+            return "refused: retained copy changed during pull"
+        radios = None
+        if conf is not None:
+            # B-18: validate before replacing the retained copy. Recheck the
+            # retained file on the same handle used for reading its list.
+            try:
+                with archive.open("rb") if data is None else io.BytesIO(data) as source:
+                    if data is None:
+                        if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+                            return "refused: retained archive changed during pull"
+                        source.seek(0)
+                    with tarfile.open(fileobj=source) as tar:
+                        radios = _radio_list(tar)
+            except (ValueError, tarfile.TarError):
+                return "refused: invalid radio refusal data"
+        if data is not None:
+            tmp = out / (SNAPSHOT + ".new")
+            tmp.touch(mode=0o600)
+            tmp.write_bytes(data)
+            os.replace(tmp, archive)
+            mtmp = out / (MANIFEST + ".new")
+            mtmp.write_text(json.dumps(manifest) + "\n")
+            mtmp.chmod(0o600)
+            os.replace(mtmp, have)
+        # Retry publication on an unchanged pull after an interrupted write.
+        if conf is not None and radios is not None:
+            from ftx_setup import write_refused
+
+            write_refused(conf, radios)
+    if data is None:
+        return "unchanged"
     return f"pulled {manifest.get('size', len(data))} bytes"
 
 
@@ -348,6 +417,7 @@ def restore(
                 )
             archive.seek(0)
             with tarfile.open(fileobj=archive) as tar:
+                radios = _radio_list(tar)
                 tar.extractall(tmp, filter="data")
             if not os.path.samestat(
                 os.fstat(archive.fileno()), (replica / SNAPSHOT).stat()
@@ -393,7 +463,13 @@ def restore(
             cfg["OTS_ENABLE_EMAIL"] = False
             cfg_path.write_text(yaml.safe_dump(cfg), "utf-8")
         run(["/usr/bin/chown", "-R", "ots:ots", str(ots_home)], True)
+        if radios is not None:
+            from ftx_setup import write_refused
+
+            write_refused(conf, radios)
         for name in CONF_FILES:
+            if name == RADIO_LIST:
+                continue
             src = tmp / "conf" / name
             if src.exists():
                 shutil.copyfile(src, conf / name)
@@ -480,14 +556,15 @@ def promote(
     """
     import yaml
 
-    manifest = (restore_fn or restore)()
-    deployment = yaml.safe_load((conf / "deployment.yml").read_text())
-    own = yaml.safe_load((conf / "node.yml").read_text())
-    (conf / "node.yml").write_text(
-        yaml.safe_dump(host_node(own, deployment), sort_keys=False)
-    )
-    new = max(int(manifest.get("epoch", 0)), epoch(state)) + 1
-    write_epoch(new, state)
+    with _replica_lock(replica):
+        manifest = (restore_fn or restore)()
+        deployment = yaml.safe_load((conf / "deployment.yml").read_text())
+        own = yaml.safe_load((conf / "node.yml").read_text())
+        (conf / "node.yml").write_text(
+            yaml.safe_dump(host_node(own, deployment), sort_keys=False)
+        )
+        new = max(int(manifest.get("epoch", 0)), epoch(state)) + 1
+        write_epoch(new, state)
     if configure is None:
 
         def configure() -> None:
@@ -520,7 +597,7 @@ def main(argv: list[str] | None = None) -> int:
         token = read_env(CONF / "secrets.env").get("REPLICA_TOKEN", "")
         if not token:
             raise SystemExit("no REPLICA_TOKEN in secrets.env: rejoin from the host")
-        got = pull(f"https://ots.{domain}/setup/replica/", token)
+        got = pull(f"https://ots.{domain}/setup/replica/", token, conf=CONF)
         print(json.dumps({"ev": "replica pull", "result": got}))
     else:
         cmd = ["/opt/fml-ftx/repo/os/ftx-2027-iec/install.sh", "--configure"]
