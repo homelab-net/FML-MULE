@@ -669,7 +669,14 @@ The LoRa probe now uses an internal Docker segment, checks nominal
 text flow in both directions, then exercises the existing FTX gateway
 direct-message and failover twins against the pinned simulated daemons.
 The host test client is not itself a WAN-denied MULE; the internal
-radio segment is isolated. The separate mesh probe is moved to the
+radio segment is isolated. The runner uses loopback-only socat listeners
+to reach the two bridge addresses. Check the first API before bringing
+up the second. A listening daemon alone did not prove host reachability
+in job 153836365659. The isolated lab starts PostgreSQL directly because
+the PID namespace has no service manager (job 153837053956 reported bus
+errors). Recheck both paths in hosted CI before claiming a pass.
+
+The separate mesh probe is moved to the
 Ubuntu 24.04 runner and loads the actual module if already available.
 A prior Ubuntu latest runner lacked a matching modules-extra package;
 the check still fails if the real module cannot be loaded.

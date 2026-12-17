@@ -233,6 +233,19 @@ jobs:
           # A user-defined bridge rather than the default one: the default
           # bridge does not carry the broadcast traffic this depends on
           # reliably, and being explicit is cheaper than diagnosing it.
+          # Avoid relying on port publishing on an internal bridge. Keep the
+          # clients on loopback and connect directly from the Linux runner
+          # to each bridge address. No second network on either simulator.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq socat
+          cat > /tmp/lora-api.sh <<'SH'
+          set -eu
+          format='{{(index .NetworkSettings.Networks "lora-seg").IPAddress}}'
+          address=$(docker inspect -f "$format" "$1")
+          test -n "$address"
+          socat "TCP4-LISTEN:$2,bind=127.0.0.1,reuseaddr,fork" "TCP4:$address:4403" \
+            </dev/null >"/tmp/$1-api.log" 2>&1 &
+          SH
           docker network create --driver bridge --internal lora-seg
           test "$(docker network inspect lora-seg --format '{{.Internal}}')" = true
 
@@ -270,9 +283,9 @@ jobs:
           # nothing to talk to. A real node needs a supervisor for the same
           # reason; see docs/ROADMAP-DEV.md item 1.2.
           docker run -d --name lora1 --network lora-seg --restart unless-stopped \
-            -p 127.0.0.1:4403:4403 \
             -v "$PWD/cfg1/config.yaml:/etc/meshtasticd/config.yaml:ro" \
             "$MESHTASTICD_IMAGE" >/dev/null
+          sh /tmp/lora-api.sh lora1 4403
           sleep 10
           echo "=== node 1 startup log ==="
           docker logs lora1 2>&1 | tail -40
@@ -290,9 +303,9 @@ jobs:
       - name: Start node 2
         run: |
           docker run -d --name lora2 --network lora-seg --restart unless-stopped \
-            -p 127.0.0.1:4404:4403 \
             -v "$PWD/cfg2/config.yaml:/etc/meshtasticd/config.yaml:ro" \
             "$MESHTASTICD_IMAGE" >/dev/null
+          sh /tmp/lora-api.sh lora2 4404
           sh /tmp/wait-api.sh 4404 120 || {
             docker logs lora2 2>&1 | tail -30; exit 1; }
 
@@ -388,7 +401,8 @@ jobs:
           # daemon's own tables could not.
           for c in lora1 lora2; do
             echo "=== $c log ==="
-            docker logs "$c" 2>&1 | tail -60
+            tail -10 "/tmp/$c-api.log" || true
+            docker logs "$c" 2>&1 | tail -60 || true
           done
           echo "=== network ==="
           docker network inspect lora-seg || true

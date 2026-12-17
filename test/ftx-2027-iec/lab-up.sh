@@ -29,7 +29,11 @@ for name in ots enroll maps status; do
   grep -q " $name.$DOMAIN\$" /etc/hosts || printf '%s %s.%s\n' "$IP" "$name" "$DOMAIN" >>/etc/hosts
 done
 
-pg_lsclusters -h | grep -q online || pg_ctlcluster "$(pg_lsclusters -h | awk '{print $1; exit}')" main start
+# pg_ctlcluster(1), --skip-systemctl-redirect: "When running as root,
+# pg_ctlcluster redirects actions to systemctl so running clusters are
+# properly supervised by systemd." Without this option the isolated PID
+# namespace sees the host's /run/systemd but has no usable service manager.
+pg_lsclusters -h | grep -q online || pg_ctlcluster --skip-systemctl-redirect "$(pg_lsclusters -h | awk '{print $1; exit}')" main start
 # As its own user, the way the distribution unit runs it; started as root in the
 # first laboratory run it kept no log and its channels failed with 541.
 pgrep -x beam.smp >/dev/null || runuser -u rabbitmq -- rabbitmq-server -detached
