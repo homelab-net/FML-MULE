@@ -19,6 +19,19 @@ IP=${ADDR%/*}
 LOG=/var/log/fml-ftx-lab
 mkdir -p "$LOG"
 
+# The two isolated runners start us from PID 1 in a private mount
+# namespace. The runner host name can already resolve to an address
+# outside the lab. Match install.sh's loopback-only Erlang bindings.
+if [ "${FTX_PRIVATE_HOSTS:-}" = 1 ]; then
+  [ "$PPID" = 1 ] || exit 1
+  hosts=$(mktemp)
+  printf '127.0.0.1 localhost\n127.0.0.1 %s %s\n::1 localhost\n' \
+    "$(hostname)" "$(hostname -s)" >"$hosts"
+  chmod 0644 "$hosts"
+  mount --bind "$hosts" /etc/hosts
+  rm -f "$hosts"
+fi
+
 if ! ip link show br0 >/dev/null 2>&1; then
   # A bridge, as on the node; a dummy device is not available in every kernel.
   ip link add br0 type bridge
@@ -36,12 +49,7 @@ done
 pg_lsclusters -h | grep -q online || pg_ctlcluster --skip-systemctl-redirect "$(pg_lsclusters -h | awk '{print $1; exit}')" main start
 # As its own user, the way the distribution unit runs it; started as root in the
 # first laboratory run it kept no log and its channels failed with 541.
-# The disposable runner can lose DNS on isolation. Resolve the local
-# Erlang node through the hosts file even when provisioning used DNS.
-if ! getent -s files hosts "$(hostname -s)" >/dev/null; then
-  # install.sh binds EPMD and Erlang distribution specifically to 127.0.0.1.
-  printf '127.0.0.1 %s\n' "$(hostname -s)" >>/etc/hosts
-fi
+
 pgrep -x beam.smp >/dev/null || runuser -u rabbitmq -- rabbitmq-server -detached
 broker_ready=false
 for _ in $(seq 1 30); do
