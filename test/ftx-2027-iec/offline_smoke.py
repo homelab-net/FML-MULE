@@ -114,6 +114,8 @@ def main(argv: list[str]) -> int:
                 str(args.secrets),
                 "--host",
                 f"ots.{args.domain}",
+                "--maps-host",
+                f"maps.{args.domain}",
                 "--clients",
                 str(clients),
                 "--out",
@@ -127,8 +129,10 @@ def main(argv: list[str]) -> int:
         if not output.is_file():
             raise RuntimeError("workload produced no result")
     if args.check_replica:
+        from marti_smoke import verify_marti
         from replica_smoke import check_restore
 
+        verify_marti(f"ots.{args.domain}", args.secrets)
         check_restore()
         check_isolation({"lo", "br0"})
     return 0

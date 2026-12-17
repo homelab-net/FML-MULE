@@ -115,8 +115,8 @@ sets no retention period beyond the teardown.
    Meshtastic radio in before power.
 2. Set the host's clock (`DEPLOYMENT-GUIDE.md` section 6) unless it has an RTC
    module.
-3. Start the HaLow link on each node (section 5) until backlog B-13 makes it
-   start at boot.
+3. Disconnect the provisioning cable. Demonstrate HaLow, Alfa and LoRa
+   using [nominal cases N1–N9](BEARER-ACCEPTANCE.md).
 4. `http://status.ftx.lan/` on each node: every line green, clock plausible.
 5. Two test phones on different nodes see each other and exchange a chat.
 6. Set up participants' radios: plug each into the host, **Set up this radio**
@@ -131,14 +131,15 @@ sets no retention period beyond the teardown.
 
 ### During
 
-- Watch the status page. A red HaLow line shows when the link went down.
+- Watch node reachability and individual interface presence separately.
+  A working alternate path can hide a failed radio.
 - **Remove someone:** setup page, **Block**, then **Disconnect everyone now**.
   Their radio still reaches the mesh until the channel key changes
   (`DEPLOYMENT-GUIDE.md` section 7).
 - **Planned host shutdown:** on the host run
   `sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py handover`,
   wait a minute, then power it off. Node 2 takes over.
-- **Never** leave an Ethernet cable between two nodes while HaLow is up.
+- Keep the provisioning cable disconnected for radio acceptance.
 
 ### After
 
@@ -176,24 +177,25 @@ hardware evidence for `docs/evidence/` only with the configuration
 - **Record:** time to takeover, time to the first phone reconnecting, any phone
   that needed re-enrolling (none should).
 
-### D-2. HaLow between the nodes drops (*simulated only*; owner tests O-16 and O-17)
+### D-2. Loss and return of radio paths (owner tests O-16 and O-17)
 
-- **Needs:** a Meshtastic radio on both nodes.
-- **Inject:** on node 2, `sudo ip link set wlan1 down` (or unscrew the HaLow
-  antenna) for 10 minutes.
-- **Expected:** the status page shows the link red within a minute. After
-  about 30 s node 2's gateway starts relaying over LoRa: ATAK phones on node 2
-  see the host's people at most once every two minutes, and All Chat and
-  direct chats cross both ways. Markers, files and maps do not. No takeover:
-  the host is still heard on LoRa. *Not known yet:* whether ATAK keeps this
-  up while it also tries its server, whether iTAK does it at all, and whether
-  a phone with its screen off receives it (O-16 to O-19).
-- **People:** expect slow positions; send short chats; do not resend.
-- **Restore:** `sudo ip link set wlan1 up`. About 60 s after the link is back
-  node 2's gateway stands by and phones reconnect to the server. A chat may
-  show twice around the switch.
-- **Record:** time to the red line, time to the first position over LoRa,
-  whether a direct chat crossed each way.
+Begin after nominal acceptance. Keep the host powered. Use the recorded
+interface mapping and approved bench controls. Restore the nominal state
+between cases. Stop and record a failure if another authority starts.
+
+1. Interrupt HaLow alone. Confirm Alfa carries native chat and map reads.
+2. Interrupt Alfa alone. Repeat over HaLow. Check the surviving path's
+   traffic counters in each case. Neither case calls for LoRa relay.
+3. Interrupt both IP paths with LoRa still available. Record the time
+   to fallback. Test supported position and group chat traffic, then
+   direct chat in both directions and exclusion of the other handset.
+   Record Android, iPhone and screen-off observations separately.
+   Use preloaded maps. Do not expect remote tiles, files or enrollment.
+4. Restore one IP path, then the other. Verify normal service, standby
+   gateway behavior and no duplicate relay. Log time to recovery.
+
+Record missing radio, separation and host loss separately under D4–D8
+of the [acceptance matrix](BEARER-ACCEPTANCE.md).
 
 ### D-3. The TAK server stops
 

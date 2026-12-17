@@ -1021,24 +1021,22 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
 #: /sys/class/net/<if>/device/driver/module links to the module that drives
 #: the interface. Not yet seen on a card (owner test O-15 reads it back).
 HALOW_MODULE = "morse"
+# See docs/evidence/TBR-RF-01/2026-10-10-awus036acm-one-hop-mesh-card.md.
+MESH_DRIVERS = {HALOW_MODULE: "halow", "mt76x2u": "wifi"}
 sys.path.insert(0, str(HERE.parents[1]))
 from mule.sysfs import NETWORK_ROOT as SYS_NET  # noqa: E402
 from mule.sysfs import network_modules  # noqa: E402
 
 
 def detect_mesh_links(sys_net: Path = SYS_NET) -> list[dict[str, str]] | None:
-    """Return this node's radios that can carry the mesh: today, a HaLow HAT.
-
-    A Wi-Fi radio for the 5 GHz link (backlog B-24) is not offered yet, and
-    the general reading of a node's radios is backlog B-28.
-    """
+    """Find candidates by Linux driver, without selecting a channel."""
     modules = network_modules(sys_net)
     if modules is None:
         return None
     return [
-        {"interface": name, "bearer": "halow"}
+        {"interface": name, "bearer": MESH_DRIVERS[module]}
         for name, module in modules.items()
-        if module == HALOW_MODULE
+        if module in MESH_DRIVERS
     ]
 
 
@@ -1058,12 +1056,28 @@ def with_mesh_links(
         return node, "Could not read network interfaces. Check mesh setup manually."
     if not links:
         return node, ""
-    candidate = {**node, "mesh_links": links}
-    try:
-        render.check(deployment, candidate)
-    except render.DeploymentError as e:
-        return node, f"HaLow left off: {e}"
-    return candidate, ""
+    selected: list[dict[str, str]] = []
+    notes = []
+    for link in links:
+        label = {"halow": "HaLow", "wifi": "Wi-Fi"}.get(link["bearer"], "Mesh")
+        if link["interface"] in (
+            node.get("uplink_interface"),
+            node.get("ap_interface"),
+        ):
+            notes.append(f"{label} left off: interface already assigned.")
+            continue
+        if sum(other["bearer"] == link["bearer"] for other in links) > 1:
+            message = f"{label} left off: multiple candidates, check manually."
+            if message not in notes:
+                notes.append(message)
+            continue
+        try:
+            render.check(deployment, {**node, "mesh_links": [*selected, link]})
+        except render.DeploymentError as e:
+            notes.append(f"{label} left off: {e}")
+        else:
+            selected.append(link)
+    return ({**node, "mesh_links": selected} if selected else node), " ".join(notes)
 
 
 def host_config(
@@ -1254,6 +1268,7 @@ def configure(conf: Path, req: dict[str, Any]) -> None:
 #: signature, and /Marti/api/clientEndPoints checks nothing (lab, 2026-12-14).
 #: Written by the root step, read by templates/nginx-ots.conf.
 BLOCKED_MAP = "blocked-users.map"
+RELOAD_PENDING = BLOCKED_MAP + ".pending"
 
 
 def blocked_map(names: list[str]) -> str:
@@ -1284,13 +1299,16 @@ def write_blocked(conf: Path, names: list[str], reload: Callable[[], object]) ->
     """As root: write the map and reload nginx if it changed; return whether."""
     text = blocked_map(names)
     path = conf / BLOCKED_MAP
-    if path.exists() and path.read_text() == text:
+    marker = conf / RELOAD_PENDING
+    if path.exists() and path.read_text() == text and not marker.exists():
         return False
+    marker.touch()
     tmp = path.with_suffix(".new")
     tmp.write_text(text)
     tmp.chmod(0o644)
     os.replace(tmp, path)
     reload()
+    marker.unlink()
     return True
 
 
@@ -1746,17 +1764,12 @@ class Wizard:
         self.request(
             {"configure": {"deployment": deployment, "node": node, "secrets": env}}
         )
-        halow = (
-            f"<p class=bad>{html.escape(note)}</p>"
-            if note
-            else (
-                "<p>HaLow starts at boot on "
-                + ", ".join(html.escape(x["interface"]) for x in node["mesh_links"])
-                + ".</p>"
-                if node.get("mesh_links")
-                else ""
+        halow = f"<p class=bad>{html.escape(note)}</p>" if note else ""
+        if node.get("mesh_links"):
+            names = ", ".join(
+                html.escape(link["interface"]) for link in node["mesh_links"]
             )
-        )
+            halow += f"<p>Mesh configured for {names}. Check status after reboot.</p>"
         return page(
             "Setting up the TAK host",
             "<p>The node is configuring itself and will restart in a few minutes. "
@@ -2082,7 +2095,11 @@ class Wizard:
             pending = json.loads(waiting.read_text()) if waiting.exists() else None
         except (OSError, ValueError):
             pending = {}
-        if pending is None and inactive == blocked_names(self.conf):
+        if (
+            pending is None
+            and inactive == blocked_names(self.conf)
+            and not (self.conf / RELOAD_PENDING).exists()
+        ):
             return
         if pending is not None and set(pending) != {"blocklist"}:
             return
@@ -2092,8 +2109,12 @@ class Wizard:
 
     def disconnect(self) -> str:
         """Ask the root step to restart the CoT service, dropping every phone."""
+        if (self.staging / "request.json").exists():
+            raise SetupError(
+                "A setup action is pending. Retry disconnect after it finishes."
+            )
         self.request({"disconnect": True})
-        return "Disconnecting everyone; phones reconnect by themselves."
+        return "Disconnect requested. Verify service restart and client reconnection."
 
     def _pull_html(self, csrf: str) -> str:
         if not self.pull:
@@ -2556,7 +2577,7 @@ def main(argv: list[str]) -> int:
                 a.conf,
                 [str(n) for n in body["blocklist"]],
                 lambda: subprocess.run(
-                    ["/usr/bin/systemctl", "reload", "nginx.service"], check=False
+                    ["/usr/bin/systemctl", "reload", "nginx.service"], check=True
                 ),
             )
             print("8443 blocklist", "updated" if changed else "unchanged")
@@ -2579,9 +2600,9 @@ def main(argv: list[str]) -> int:
             req.unlink()
             subprocess.run(
                 ["/usr/bin/systemctl", "restart", "eud_handler_ssl.service"],
-                check=False,
+                check=True,
             )
-            print("CoT service restarted: every phone reconnects")
+            print("CoT service restarted. Check client reconnection.")
             return 0
         render = _load("ftx_render", HERE / "ftx_render.py")
         try:
