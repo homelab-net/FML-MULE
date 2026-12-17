@@ -6,6 +6,7 @@ The source stays live. The disposable runner owns the new database.
 
 from __future__ import annotations
 
+import http.client
 import os
 import re
 import secrets
@@ -153,10 +154,34 @@ def check_web(
                 child.kill()
 
 
+def check_join_poll(client: http.client.HTTPConnection) -> None:
+    """Check the proxy forwards the header without issuing a real grant."""
+    marker = secrets.token_urlsafe(24)
+    for headers, expected in (({}, 403), ({"Authorization": f"Bearer {marker}"}, 410)):
+        client.request("GET", "/setup/node/status", headers=headers)
+        response = client.getresponse()
+        if (
+            response.status != expected
+            or response.getheader("Cache-Control") != "no-store"
+            or response.read() != b"null"
+        ):
+            raise RuntimeError(f"unexpected node poll outcome (HTTP {response.status})")
+
+
 def check_restore() -> None:
     """Verify archive, SQL and TLS continuity without promotion."""
     if os.getpid() != 1:
         raise RuntimeError("requires the isolated workload runner")
+    context = replica.host_context()
+    context.check_hostname = True
+    client = http.client.HTTPSConnection(
+        "ots.ftx.lan", context=context, timeout=replica.FETCH_TIMEOUT_S
+    )
+    try:
+        check_join_poll(client)
+    finally:
+        client.close()
+    print("PASS  node poll distinguishes missing and retired grants through nginx")
     target = "ftx_restore_" + secrets.token_hex(8)
 
     def run(cmd: list[str], check: bool) -> None:

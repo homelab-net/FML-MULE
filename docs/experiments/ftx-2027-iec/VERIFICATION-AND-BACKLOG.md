@@ -263,6 +263,10 @@ tags.
   residual state before setup. The earlier container run predates
   these changes. Repeat on the host and standby, including an archive
   created during shutdown and a refused restart with residual files.
+- Verify both nodes run the header-based approval client and host.
+  The URL-based poll is retired. Loopback tests in `test_ftx_setup.py`
+  cover request logs, redirects and grant handling. Check the installed
+  proxy path on the isolated bench and exclude old logs from evidence.
 - On O-22, check that the returning host fetches a fresh copy after
   stepping down. The public CA is kept for this purpose. Check the
   designated standby and earlier grants before the drill. Filtering

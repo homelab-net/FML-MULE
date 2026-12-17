@@ -935,10 +935,15 @@ def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> No
     host = _wizard(tmp_path / "h", hconf, host_asked.append)
     hport = _serve(host)
 
-    def call(path: str, method: str = "GET") -> tuple[int, Any]:
+    def call(
+        path: str, method: str = "GET", *, token: str | None = None
+    ) -> tuple[int, Any]:
         c = http.client.HTTPConnection("127.0.0.1", hport, timeout=5)
         # The client asks from its HaLow-side join address, as nginx reports.
-        c.request(method, path, headers={"X-Real-IP": "10.77.255.40"})
+        headers = {"X-Real-IP": "10.77.255.40"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        c.request(method, path, headers=headers)
         r = c.getresponse()
         return r.status, json.loads(r.read() or b"null")
 
@@ -956,7 +961,7 @@ def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> No
     assert "Waiting for approval" in body
     # Nothing is handed over before approval.
     token = client.joining["token"]
-    assert call(f"/setup/node/{token}")[0] == 202
+    assert call("/setup/node/status", token=token)[0] == 202
     # The administrator signs in on the host and approves the matching code.
     _s, headers, _ = _req(hport, "POST", "/setup/login", {"password": "right"})
     cookie = headers["Set-Cookie"].split(";")[0]
@@ -1429,10 +1434,12 @@ def test_expired_join_returns_to_setup_without_configuring(tmp_path: Path) -> No
     host.registry.clock = clock
     port = _serve(host)
 
-    def call(path: str, method: str = "GET") -> tuple[int, object]:
+    def call(
+        path: str, method: str = "GET", *, token: str | None = None
+    ) -> tuple[int, object]:
         if method == "POST":
             return 200, host.node_request("example.invalid")
-        return su.host_call(path, base=f"http://127.0.0.1:{port}")
+        return su.host_call(path, base=f"http://127.0.0.1:{port}", token=token)
 
     actions: list[dict] = []
     client = _wizard(tmp_path / "client", tmp_path / "client", actions.append, call)
@@ -1476,11 +1483,12 @@ def test_only_the_standby_receives_backup_access(tmp_path: Path) -> None:
 
     for standby in (True, False):
         request = host.node_request("example.invalid")
-        path = f"/setup/node/{request['token']}"
-        assert get(path, {})[0] == 202
+        path = "/setup/node/status"
+        auth = {"Authorization": f"Bearer {request['token']}"}
+        assert get(path, auth)[0] == 202
         index = host.registry.approve(request["code"])
         assert (index == render.STANDBY_INDEX) == standby
-        status, body = get(path, {})
+        status, body = get(path, auth)
         assert status == 200
         issued = json.loads(body)["secrets"]
         assert issued == (grants if standby else common)
@@ -1499,3 +1507,113 @@ def test_unrecognized_secrets_do_not_enter_a_join(tmp_path: Path) -> None:
     bundle = registry.bundle(token, dep, secrets)
     assert bundle is not None
     assert "UNKNOWN_HOST_KEY" not in bundle["secrets"]
+
+
+def test_node_poll_keeps_the_grant_out_of_request_logs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conf = tmp_path / "host"
+    su.write_conf(conf, *su.host_config("Ex", "W", "a-long-admin-pw"))
+    (conf / su.JOIN_SECRETS).write_text("")
+    host = _wizard(tmp_path, conf, [].append)
+    port = _serve(host)
+    token, code = host.registry.request("example.invalid")
+    host.registry.approve(code)
+    status, _, body = _req(port, "GET", f"/setup/node/{token}")
+    assert status == 410 and "secrets" not in body
+    status, grant = su.host_call(
+        "/setup/node/status", base=f"http://127.0.0.1:{port}", token=token
+    )
+    assert status == 200 and grant["deployment"]["name"] == "Ex"
+    logs = capsys.readouterr().err
+    assert token not in logs
+    assert "HTTP 410" in logs and "HTTP 200" in logs
+
+
+def test_poll_requires_one_authorization_header(tmp_path: Path) -> None:
+    conf = tmp_path / "host"
+    su.write_conf(conf, *su.host_config("Ex", "W", "a-long-admin-pw"))
+    (conf / su.JOIN_SECRETS).write_text("")
+    host = _wizard(tmp_path, conf, [].append)
+    port = _serve(host)
+    token, code = host.registry.request("example.invalid")
+    host.registry.approve(code)
+    grant = f"Bearer {token}"
+    for headers in ([], [token], [grant, grant], [grant + ", invalid"]):
+        client = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            client.putrequest("GET", "/setup/node/status")
+            for value in headers:
+                client.putheader("Authorization", value)
+            client.endheaders()
+            response = client.getresponse()
+            assert response.status == 403
+            assert b"secrets" not in response.read()
+        finally:
+            client.close()
+
+
+@pytest.mark.parametrize("operation", ["join", "replica"])
+def test_rejects_redirected_configuration(
+    operation: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A redirect target gets neither a credential nor a say in setup."""
+    import http.server
+    import ssl
+    import urllib.error
+
+    forwarded: list[str | None] = []
+
+    class Redirect(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path != "/elsewhere":
+                self.send_response(302)
+                self.send_header("Location", "/elsewhere")
+                self.end_headers()
+                return
+            forwarded.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redirect) as srv:
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            base = f"http://127.0.0.1:{srv.server_port}"
+            if operation == "join":
+                with pytest.raises(urllib.error.HTTPError):
+                    su.host_call(
+                        "/setup/node/status", base=base, token="example-" + operation
+                    )
+            else:
+                monkeypatch.syspath_prepend(str(FTX))
+                replica = _load("redirect_replica", FTX / "ftx_replica.py")
+                monkeypatch.setattr(replica, "host_context", ssl.create_default_context)
+                with pytest.raises(urllib.error.HTTPError):
+                    replica.pull(base + "/setup/replica/", "example-only", tmp_path)
+            assert not forwarded
+        finally:
+            srv.shutdown()
+
+
+def test_proxy_check_detects_stripped_authorization(tmp_path: Path) -> None:
+    lab = _load("poll_lab", ROOT / "test/ftx-2027-iec/replica_smoke.py")
+    conf = tmp_path / "host"
+    su.write_conf(conf, *su.host_config("Ex", "W", "a-long-admin-pw"))
+    port = _serve(_wizard(tmp_path, conf, [].append))
+
+    class WithoutHeader(http.client.HTTPConnection):
+        def putheader(self, header: str, *values: str) -> None:
+            if header.lower() != "authorization":
+                super().putheader(header, *values)
+
+    for kind in (http.client.HTTPConnection, WithoutHeader):
+        client = kind("127.0.0.1", port, timeout=5)
+        try:
+            if kind is WithoutHeader:
+                with pytest.raises(RuntimeError, match="HTTP 403"):
+                    lab.check_join_poll(client)
+            else:
+                lab.check_join_poll(client)
+        finally:
+            client.close()

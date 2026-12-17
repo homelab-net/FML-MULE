@@ -138,6 +138,10 @@ side. It offers two buttons:
    **Approve**. The new node then fetches the deployment and its secrets from
    the host, configures itself and restarts on the same Wi-Fi. The host takes
    join requests only from the HaLow side, one waiting request per address.
+   Use the same build on both nodes before requesting a code. A new
+   client sends its approval token in the authorization header. The host
+   rejects the older URL form. Do not retry with an older client or put a
+   token in a browser. Treat earlier setup and proxy logs as sensitive.
    The host discards waiting codes it sees outside the approval window
    (`JOIN_REQUEST_S` in `ftx_setup.py`), including requests dated in its future.
    If the client returns to setup, check the host clock and choose **Join a
@@ -154,6 +158,10 @@ over real HaLow (backlog B-16).
 link. Join each client over a short Ethernet cable between the two Pis. The
 cable may stay in afterwards: batman-adv treats it as a second path, not a
 loop. Joining over HaLow with no cable is the rest of backlog B-13.
+
+Join and backup requests go directly to the configured host. They do
+not follow redirects. If a request fails, check the cable, the node
+versions and the host address before starting a new request.
 
 A client in setup mode reaches the host at 10.77.0.1 over that port
 without checking the host's certificate, because it has none to check against
