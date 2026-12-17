@@ -851,7 +851,12 @@ met hardware.
 - **The Meshtastic radio is unplugged or dies:** the gateway stops and tries
   again every 10 seconds. Plug in the same radio or any other one; a different
   radio is set up to the exercise's channel by itself, in about 12 seconds in
-  the lab, and becomes the node's radio. Nothing to do on the setup page.
+  the lab, and becomes the node's radio. Before switching the gateway link,
+  the replacement step saves the new radio name and the rest of `node.yml`
+  together. After a power cut, leave the replacement connected and check
+  the gateway on the status page. A listed USB device alone does not show
+  that Meshtastic answered. Check replacement in O-21 and test delivery
+  with a second radio before relying on the link.
 - **The gateway hangs:** it stops telling systemd it is alive, and systemd
   restarts it within 3 minutes.
 - **The TAK server hangs but keeps running:** the host checks its connection

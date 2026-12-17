@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import base64
 import logging
+import stat
 import sys
 import threading
 import time
@@ -38,6 +39,9 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ftx_durable import publish_record
 
 #: Deployment region profile -> the Meshtastic firmware's RegionCode name.
 #: DEPLOYMENT-GUIDE.md section 7 and INITIAL-CAPABILITY.md section 4 set the US
@@ -268,7 +272,13 @@ def set_lora_device(conf: Path, dev: str) -> None:
     path = conf / "node.yml"
     node = yaml.safe_load(path.read_text())
     node["lora_device"] = dev
-    path.write_text(yaml.safe_dump(node, sort_keys=False))
+    # B-22 / O-11: a cut during replacement also risks the node role.
+    # Match install.sh's public node record without widening a private one.
+    publish_record(
+        path,
+        yaml.safe_dump(node, sort_keys=False),
+        public=bool(path.stat().st_mode & stat.S_IROTH),
+    )
 
 
 def detect(conf: Path, devices: list[str]) -> str | None:
