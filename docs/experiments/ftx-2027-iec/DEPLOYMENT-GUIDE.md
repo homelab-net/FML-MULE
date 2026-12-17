@@ -700,7 +700,13 @@ checks the wizard shows "Internet for a map pull: yes".
 phone's certificate stops working the next time it connects to port 8089:
 OpenTAKServer looks the account up by the certificate's name and closes the
 connection of a blocked one. A connection already open carries on until then;
-let the blocklist update finish before requesting **Disconnect everyone now**.
+check the account name and the result in the wizard. A confirmed TAK
+account change covers all its devices. If the result is unconfirmed,
+refresh the list before retrying. The account state alone does not prove
+that the data service or an existing connection has stopped. Let the
+blocklist update finish before requesting **Disconnect everyone now**.
+An unreadable account list does not confirm a change. Omitted accounts
+keep earlier certificate blocks. Verify identity before reusing a name.
 Check the service restart and verify the blocked phone loses access. Confirm
 that the other phones
 reconnect by themselves. **Unblock** restores the account.
