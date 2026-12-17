@@ -16,6 +16,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import offline_smoke
@@ -73,6 +75,47 @@ def history(client: ots_bootstrap.Api) -> dict[str, str]:
     return {row["text"]: row["kind"] for row in rows}
 
 
+def expect_event(lines: Iterator[bytes], expected: str) -> dict:
+    """Reject disconnect, malformed frames, renewal and unexpected delivery."""
+    event = None
+    data = None
+    deadline = time.monotonic() + 25  # browser_group_stream renewal interval
+    for raw in lines:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("stream event timed out")
+        line = raw.rstrip(b"\r\n")
+        if line.startswith(b"event: ") and event is None:
+            event = line[7:]
+        elif line.startswith(b"data: ") and data is None:
+            data = line[6:]
+        elif not line and event and data is not None:
+            if event == expected.encode():
+                return json.loads(data)
+            if event != b"heartbeat":
+                raise RuntimeError("unexpected stream event")
+            event = data = None
+        else:
+            raise RuntimeError("malformed stream event")
+    raise RuntimeError("stream ended before expected event")
+
+
+@contextmanager
+def stream(client: ots_bootstrap.Api) -> Iterator[Iterator[bytes]]:
+    """Open the existing authenticated HTTPS event stream before a change."""
+    req = urllib.request.Request(  # noqa: S310
+        client.base + CHAT + "group-chat/stream",
+        headers={
+            "Origin": ORIGIN,
+            "Accept": "text/event-stream",
+            "Sec-Fetch-Site": "same-origin",
+        },
+    )
+    with client.opener.open(req, timeout=10) as response:
+        lines = iter(response)
+        expect_event(lines, "ready")
+        yield lines
+
+
 def main() -> int:
     """Check original audience and current account access with the real parser."""
     if os.getpid() != 1:
@@ -87,6 +130,8 @@ def main() -> int:
         "administrator", ots_bootstrap.read_secret(SECRETS, "OTS_ADMIN_PASSWORD")
     ):
         raise RuntimeError("lab administrator login failed")
+    # Test the public listener too. A local bootstrap login alone does
+    # not exercise reverse proxy startup.
     group = "Lab" + secrets.token_hex(4)
     request(admin, "/api/groups", "POST", {"name": group})
 
@@ -118,6 +163,10 @@ def main() -> int:
             urllib.request.HTTPSHandler(context=context),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
         )
+        if prefix == "sender" and client.login(
+            ots_bootstrap.DEFAULT_USER, ots_bootstrap.DEFAULT_PASSWORD
+        ):
+            raise RuntimeError("published default accepted on HTTPS after startup")
         if not client.login(name, password):
             raise RuntimeError("synthetic login failed")
         request(client, CHAT + "chat/connect", "POST", {})
@@ -156,19 +205,43 @@ def main() -> int:
         query = urllib.parse.urlencode(
             {"username": name, "group_name": group, "direction": direction}
         )
-        request(admin, "/api/groups/members?" + query, "DELETE")
         if direction == "OUT":
+            with stream(peer) as live:
+                probe = secrets.token_hex(12)
+                request(sender, CHAT + "group-chat", "POST", {"text": probe}, 202)
+                if expect_event(live, "chat").get("text") != probe:
+                    raise RuntimeError("authorized stream missed synthetic chat")
+                expected[probe] = "group"
+                deadline = time.monotonic() + 30
+                while history(receiver) != expected:
+                    if time.monotonic() > deadline:
+                        raise RuntimeError(
+                            "authorized control history did not converge"
+                        )
+                    time.sleep(1)
+                request(admin, "/api/groups/members?" + query, "DELETE")
+                expect_event(live, "revoked")
+                if next(live, None) is not None:
+                    raise RuntimeError("stream continued after OUT removal")
+                print("PASS  established browser stream revoked on OUT removal")
             request(peer, CHAT + "chat/history", expected=403)
             if history(receiver) != expected:
                 raise RuntimeError("unrelated recipient lost history")
-        elif history(receiver):
-            raise RuntimeError("history remained after sender permission removal")
+        else:
+            request(admin, "/api/groups/members?" + query, "DELETE")
+            if history(receiver):
+                raise RuntimeError("history remained after sender permission removal")
         print(f"PASS  {direction} membership removal")
-    request(admin, "/api/user/deactivate", "POST", {"username": recipient})
-    try:
-        request(receiver, CHAT + "chat/history", expected=(401, 403))
-    finally:
-        request(admin, "/api/user/activate", "POST", {"username": recipient})
+    with stream(receiver) as live:
+        request(admin, "/api/user/deactivate", "POST", {"username": recipient})
+        try:
+            request(receiver, CHAT + "chat/history", expected=(401, 403))
+            expect_event(live, "revoked")
+            if next(live, None) is not None:
+                raise RuntimeError("stream continued after account deactivation")
+            print("PASS  established browser stream revoked on deactivation")
+        finally:
+            request(admin, "/api/user/activate", "POST", {"username": recipient})
     offline_smoke.check_isolation({"lo", "br0"})
     print("PASS  late joiner exclusion and account revocation")
     return 0
