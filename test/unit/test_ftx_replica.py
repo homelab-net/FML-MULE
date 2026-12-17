@@ -182,6 +182,26 @@ def test_restore_brings_the_host_back_on_the_standbys_database(tmp_path: Path) -
     assert any(rp.RESTORE_CHECK in c for c in commands)
 
 
+def test_restore_refuses_sql_errors_before_replacing_files(tmp_path: Path) -> None:
+    replica, ots, conf, state = _standby(tmp_path)
+    original = (ots / "ca/ca.pem").read_bytes()
+
+    def fail_sql(cmd: list[str], check: bool) -> None:
+        if "pg_restore" in cmd and check:
+            raise subprocess.CalledProcessError(1, cmd)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        rp.restore(replica, ots, conf, state, run=fail_sql)
+    assert (ots / "ca/ca.pem").read_bytes() == original
+
+
+def test_restore_preserves_application_comments() -> None:
+    app = b"81; 0 0 COMMENT public TABLE geochat ots\n"
+    extension = b"17; 3079 16387 EXTENSION - postgis \n"
+    comment = b"82; 0 0 COMMENT - EXTENSION postgis \n"
+    assert rp.restore_entries(extension + comment + app) == extension + app
+
+
 def test_restore_refuses_a_copy_that_changed_on_disk(tmp_path: Path) -> None:
     replica, ots, conf, state = _standby(tmp_path)
     with (replica / rp.SNAPSHOT).open("ab") as f:

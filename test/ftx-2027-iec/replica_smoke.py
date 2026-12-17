@@ -59,9 +59,7 @@ def check_restore() -> None:
             return  # disposable tree is root-only and never starts a service
         command = restore_command(cmd, target)
         if command is not None:
-            result = subprocess.run(command, check=check, capture_output=True)  # noqa: S603
-            if result.returncode:
-                raise RuntimeError("database restore reported errors")
+            replica._run(command, check)
 
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)

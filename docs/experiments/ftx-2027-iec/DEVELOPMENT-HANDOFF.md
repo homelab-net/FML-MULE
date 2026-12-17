@@ -671,6 +671,16 @@ Engine.IO origin checks. Repeat both browser passes.
 Chromium and its dependencies are staged before isolation and
 are test-host-only. The historical-access scenario remains separate.
 
+## Offline archive check
+
+The workload lab now optionally runs a replica check on a fresh database.
+Job 153956888759 exposed a nonzero restore exit. A PostgreSQL 16 fixture
+reproduced an ownership error for an extension comment using hstore.
+The lab log did not identify the failed SQL statement. The restore now
+retains the destination PostGIS comment and checks the restore exit
+before replacing files. Verify the actual OTS archive on the runner.
+Account comparison alone does not prove client continuity.
+
 ## All bearer acceptance
 
 The Program Owner directs nominal operation across all available

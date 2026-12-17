@@ -317,11 +317,11 @@ def restore(
         run([*pg, "dropdb", "--if-exists", "ots"], True)
         run([*pg, "createdb", "-O", "ots", "ots"], True)
         run([*pg, "psql", "-q", "-d", "ots", "-c", POSTGIS], True)
-        # pg_restore exits 1 when it skips something it may not do as ots,
-        # such as the extension's comment; the check below is what counts.
+        # The destination already owns its PostGIS extension metadata.
+        # Fail on any error restoring the application objects.
         run(
             [*pg, "pg_restore", "--no-owner", "--role=ots", "-d", "ots", str(dump)],
-            False,
+            True,
         )
         run([*pg, "psql", "-q", "-d", "ots", "-c", RESTORE_CHECK], True)
         for name in OTS_PATHS:
@@ -354,7 +354,38 @@ def restore(
     return manifest
 
 
+def restore_entries(toc: bytes) -> bytes:
+    """Keep all archive items except the preinstalled PostGIS comment."""
+    return b"".join(
+        line
+        for line in toc.splitlines(keepends=True)
+        if line.split()[1:] != [b"0", b"0", b"COMMENT", b"-", b"EXTENSION", b"postgis"]
+    )
+
+
 def _run(cmd: list[str], check: bool = True) -> None:
+    if cmd[4:5] == ["pg_restore"]:
+        # pg_restore --help: --list "print summarized TOC of the archive";
+        # --use-list "use table of contents from this file for
+        # selecting/ordering output". Otherwise every archive item is
+        # attempted, including COMMENT ON EXTENSION owned by postgres.
+        dump = Path(cmd[-1])
+        listing = subprocess.run(  # noqa: S603
+            [*cmd[:5], "--list", str(dump)],
+            check=True,
+            stdout=subprocess.PIPE,
+            timeout=900,
+        )
+        with tempfile.NamedTemporaryFile(dir=dump.parent) as toc:
+            toc.write(restore_entries(listing.stdout))
+            toc.flush()
+            os.chmod(toc.name, 0o644)  # postgres reads the list beside ots.dump
+            subprocess.run(  # noqa: S603
+                [*cmd[:-1], "--use-list", toc.name, str(dump)],
+                check=True,
+                timeout=900,
+            )
+        return
     subprocess.run(cmd, check=check, timeout=900)  # noqa: S603 (fixed argv)
 
 
