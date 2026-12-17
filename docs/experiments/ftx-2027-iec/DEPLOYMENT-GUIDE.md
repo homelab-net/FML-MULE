@@ -145,6 +145,10 @@ side. It offers two buttons:
    client sends its approval token in the authorization header. The host
    rejects the older URL form. Do not retry with an older client or put a
    token in a browser. Treat earlier setup and proxy logs as sensitive.
+   The host saves the assignment before exposing the approved bundle.
+   If saving reports a storage error, stop enrollment. Check the current
+   assignment after storage recovery before retrying. A failed directory
+   flush can leave the replacement visible on disk despite the error.
    The host discards waiting codes it sees outside the approval window
    (`JOIN_REQUEST_S` in `ftx_setup.py`), including requests dated in its future.
    If the client returns to setup, check the host clock and choose **Join a
@@ -943,7 +947,8 @@ Do not pull power on a live deployment to qualify a card.
    a normal shutdown and cold start as the control. Confirm the node
    starts from USB-C without a login, network uplink or terminal.
 2. Record the last confirmed configuration, node role and takeover
-   number, latest successful replica, enrolled and blocked access,
+   number, approved node assignments, latest successful replica,
+   enrolled and blocked access,
    refused radio, maps and persisted TAK records. Keep a separate list
    of operations in flight. Use synthetic labels and counts only.
 3. Exercise unplug, bank replacement and normal bank exhaustion separately.
@@ -972,8 +977,8 @@ absent, but partially applied or falsely acknowledged changes fail.
 After takeover compare against the last transferred copy as well as the
 original host. Flag every missing confirmed change for owner disposition.
 
-The local file flushes in `ftx_durable.py` cover individual access records
-and the takeover number. They do not make a database update, proxy reload,
+The local file flushes in `ftx_durable.py` cover the node registry,
+individual access records and the takeover number. They do not make a database update, proxy reload,
 configuration bundle or replication atomic as a group. See the
 [simulated reset](VERIFICATION-AND-BACKLOG.md#power-interruption-o-11).
 

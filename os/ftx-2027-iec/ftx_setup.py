@@ -1040,7 +1040,7 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
 
 
 sys.path.insert(0, str(HERE))
-from ftx_durable import publish_public, sync_directory  # noqa: E402
+from ftx_durable import publish_record, sync_directory  # noqa: E402
 
 sys.path.insert(0, str(HERE.parents[1]))
 from mule.sysfs import NETWORK_ROOT as SYS_NET  # noqa: E402
@@ -1324,7 +1324,7 @@ def write_blocked(conf: Path, names: list[str], reload: Callable[[], object]) ->
     if path.exists() and path.read_text() == text and not marker.exists():
         return False
     marker.touch()
-    publish_public(path, text)
+    publish_record(path, text, public=True)
     reload()
     marker.unlink()
     sync_directory(conf)
@@ -1355,10 +1355,11 @@ def write_refused(conf: Path, nodes: list[str]) -> None:
     if bad:
         raise SetupError(f"not a radio node id: {bad[0]!r}")
     path = conf / REFUSED_RADIOS
-    publish_public(
+    publish_record(
         path,
         "# Written by ftx_setup.py: radios refused in the setup wizard.\n"
         + "".join(f"{n}\n" for n in sorted(set(nodes))),
+        public=True,
     )
 
 
@@ -1459,11 +1460,12 @@ class NodeRegistry:
             json.loads(path.read_text()) if path.exists() else {"nodes": {}}
         )
 
-    def _save(self) -> None:
+    def _save(self, nodes: dict[str, Any]) -> None:
+        """Expose a new approval only after persisting its private record."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".new")
-        tmp.write_text(json.dumps(self.data, indent=1))
-        os.replace(tmp, self.path)
+        candidate = {**self.data, "nodes": nodes}
+        publish_record(self.path, json.dumps(candidate, indent=1))
+        self.data = candidate
 
     def request(self, origin: str = "") -> tuple[str, str]:
         """Record a join request from origin; return its token and its code.
@@ -1472,7 +1474,7 @@ class NodeRegistry:
         address cannot fill the list and a node that asks again is not blocked.
         """
         with self.lock:
-            nodes = self.data["nodes"]
+            nodes = self.data["nodes"].copy()
             for t in [
                 t
                 for t, n in nodes.items()
@@ -1487,7 +1489,7 @@ class NodeRegistry:
                 "asked": self.clock(),
                 "index": None,
             }
-            self._save()
+            self._save(nodes)
             return token, code
 
     def _discard_invalid_requests(self) -> None:
@@ -1500,9 +1502,10 @@ class NodeRegistry:
             if node["index"] is None and not 0 <= now - node["asked"] < JOIN_REQUEST_S
         ]
         if invalid:
+            remaining = nodes.copy()
             for token in invalid:
-                del nodes[token]
-            self._save()
+                del remaining[token]
+            self._save(remaining)
 
     def known(self, token: str) -> bool:
         """Keep approved nodes and requests still inside the approval window."""
@@ -1527,8 +1530,8 @@ class NodeRegistry:
         with self.lock:
             self._discard_invalid_requests()
             match = [
-                n
-                for n in self.data["nodes"].values()
+                token
+                for token, n in self.data["nodes"].items()
                 if n["index"] is None
                 and len(typed) == JOIN_CODE_DIGITS
                 and hmac.compare_digest(n["code"], typed)
@@ -1538,15 +1541,15 @@ class NodeRegistry:
                     "no node waiting shows that code; check it on the node's "
                     "screen, or ask again from the node"
                 )
-            node = match[0]
-            if node["index"] is None:
-                used = {n["index"] for n in self.data["nodes"].values() if n["index"]}
-                free = [i for i in range(2, 10) if i not in used]
-                if not free:
-                    raise SetupError("this deployment already has nine nodes")
-                node["index"] = free[0]
-                self._save()
-            return int(node["index"])
+            token = match[0]
+            nodes = self.data["nodes"].copy()
+            used = {n["index"] for n in nodes.values() if n["index"]}
+            free = [i for i in range(2, 10) if i not in used]
+            if not free:
+                raise SetupError("this deployment already has nine nodes")
+            nodes[token] = {**nodes[token], "index": free[0]}
+            self._save(nodes)
+            return free[0]
 
     def bundle(
         self, token: str, deployment: dict[str, Any], secrets_env: dict[str, str]
