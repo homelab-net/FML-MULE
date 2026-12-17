@@ -51,6 +51,11 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
 4. Check: the server shows connected and you see another participant on the
    map.
 
+If using the approved browser fallback, open **Access** on the participant
+map to see your permissions. Select **Check again** after reconnecting.
+If access is unknown, ask the administrator. Keep using native TAK where
+available.
+
 ### Maps
 
 - **ATAK:** tap "live map" on the enroll page and open it with Import

@@ -170,7 +170,9 @@ function toolPanel(label: string, name: string) {
     const wrapper = L.DomUtil.create('details', 'leaflet-bar ftx-tool ftx-' + name) as HTMLDetailsElement;
     const summary = document.createElement('summary');
     if (participantMode()) {
-        const icon = name === 'chat'
+        const icon = name === 'access'
+            ? 'M4 6h16 M4 12h16 M4 18h16'
+            : name === 'chat'
             ? 'M4 4h16v12H9l-5 4V4z M8 8h8 M8 12h6'
             : 'M12 3v4 M12 17v4 M3 12h4 M17 12h4 M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10';
         toolLabel(summary, label, icon);
@@ -194,6 +196,64 @@ function toolPanel(label: string, name: string) {
     L.DomEvent.disableClickPropagation(wrapper);
     L.DomEvent.disableScrollPropagation(wrapper);
     return {wrapper, panel};
+}
+
+function accessPanel() {
+    const {wrapper, panel} = toolPanel('Access', 'access');
+    const note = document.createElement('div');
+    note.setAttribute('role', 'status');
+    const list = document.createElement('ul');
+    const refresh = document.createElement('button');
+    refresh.type = 'button';
+    refresh.textContent = 'Check again';
+    panel.append(note, list, refresh);
+    const tasks = new globalThis.Map<string, string>([
+        ['check-in', 'Location · Share one location with consent'],
+        ['send', 'Chat · Send to an authorized group'],
+        ['receive', 'Chat · Connect to receive live messages'],
+        ['history', 'Chat · Refresh recent authorized history']
+    ]);
+    let controller: AbortController | undefined;
+    function clear() {
+        controller?.abort();
+        list.replaceChildren();
+        note.textContent = 'Access unknown. Reconnect and check again.';
+    }
+    async function read() {
+        clear();
+        if (!wrapper.open || !socket.connected) return;
+        controller = new AbortController();
+        const {signal} = controller;
+        note.textContent = 'Checking account permissions…';
+        try {
+            const {data} = await axios.get('/api/ftx/browser/access', {
+                withCredentials: true, signal, timeout: 10000
+            });
+            if (signal.aborted || !wrapper.open) return;
+            if (!Array.isArray(data?.actions) ||
+                !data.actions.every((key: unknown) => typeof key === 'string' && tasks.has(key)))
+                throw new Error('Unknown actions');
+            for (const [key, label] of tasks) {
+                if (!data.actions.includes(key)) continue;
+                const row = document.createElement('li');
+                row.textContent = label;
+                list.append(row);
+            }
+            const time = new Date().toLocaleTimeString();
+            note.textContent = (list.childElementCount
+                ? 'Browser permissions checked at ' + time + '. Each request is checked again.'
+                : 'Map only at ' + time + '. Use native TAK for other tasks.');
+        } catch {
+            if (!signal.aborted) note.textContent = 'Access unknown. Sign in again or ask the administrator.';
+        }
+    }
+    refresh.onclick = () => void read();
+    wrapper.addEventListener('toggle', () => void read());
+    socket.on('disconnect', clear);
+    return {wrapper, dispose: () => {
+        socket.off('disconnect', clear);
+        clear();
+    }};
 }
 
 function ParticipantTools() {
@@ -305,6 +365,10 @@ function ParticipantTools() {
             return panel;
         };
         tools.addTo(map);
+        const access = accessPanel();
+        const accessControl = new L.Control({position: 'bottomleft'});
+        accessControl.onAdd = () => access.wrapper;
+        accessControl.addTo(map);
         const frame = window.requestAnimationFrame(() => map.invalidateSize());
         return () => {
             disposed = true;
@@ -315,6 +379,8 @@ function ParticipantTools() {
             removeFullscreenListener();
             if (ownsFullscreen && document.fullscreenElement)
                 void document.exitFullscreen().catch(() => {});
+            access.dispose();
+            accessControl.remove();
             statusControl.remove();
             tools.remove();
             localFix?.remove();

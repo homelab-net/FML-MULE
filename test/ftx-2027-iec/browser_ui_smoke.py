@@ -230,10 +230,19 @@ def main() -> int:
                     stage = "map-size"
                     check_map_size(map_view, width, height)
 
+                    stage = "account-access"
+                    access = page.locator(".ftx-access summary")
+                    access.click()
+                    expect(page.locator(".ftx-access [role=status]")).to_contain_text(
+                        "Map only"
+                    )
+                    expect(page.locator(".ftx-access li")).to_have_count(0)
+                    assert page.evaluate("window.ftxGeoCalls") == 0
                     stage = "tools"
                     location = page.locator(".ftx-location summary")
                     chat = page.locator(".ftx-chat summary")
                     location.click()
+                    expect(page.locator(".ftx-access[open]")).to_have_count(0)
                     expect(
                         page.get_by_role("button", name="Share one location")
                     ).to_be_visible()
@@ -250,7 +259,12 @@ def main() -> int:
                     chat.press("Escape")
                     expect(page.locator(".ftx-chat[open]")).to_have_count(0)
                     expect(chat).to_be_focused()
-                    controls = (location, chat, page.locator(".ftx-kiosk-toggle"))
+                    controls = (
+                        access,
+                        location,
+                        chat,
+                        page.locator(".ftx-kiosk-toggle"),
+                    )
                     for control in controls:
                         rect = control.bounding_box()
                         assert rect is not None
