@@ -197,6 +197,10 @@ jobs:
           PY
           sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
             /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/history_smoke.py
+      - name: Check the offline setup layout and map taps
+        if: matrix.scenario == 'Offline FTX workload'
+        run: |
+          sudo unshare --net /opt/ftx-browser-test/bin/python test/ftx-2027-iec/setup_layout.py
       - name: Run single-node smoke before increasing the workload
         if: matrix.scenario == 'Offline FTX workload'
         run: |

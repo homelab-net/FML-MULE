@@ -1573,12 +1573,15 @@ class NodeRegistry:
 # --- the pages ----------------------------------------------------------------
 
 STYLE = (
-    "body{font-family:sans-serif;max-width:46em;margin:1em auto;padding:0 1em}"
+    "body{font-family:sans-serif;max-width:46em;margin:1em auto;padding:0 1em;"
+    "overflow-wrap:anywhere}"
     "table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3em .6em}"
-    "input,textarea{font-size:1em}.bad{color:#b00}.ok{color:#070}"
-    "#map{position:relative;width:384px;height:384px;overflow:hidden;"
-    "border:1px solid #999;cursor:crosshair;background:#ddd}"
-    "#map img{position:absolute;width:128px;height:128px}"
+    "input,textarea{box-sizing:border-box;max-width:100%;font-size:1em}"
+    ".channel{background:#fff;width:min(280px,100% - 16px);padding:8px}"
+    ".bad{color:#b00}.ok{color:#070}"
+    "#map{position:relative;width:min(100%,384px);aspect-ratio:1;overflow:hidden;"
+    "outline:1px solid #999;cursor:crosshair;background:#ddd}"
+    "#map img{position:absolute;width:calc(100% / 3);height:calc(100% / 3)}"
 )
 
 #: A three-by-three tile map: arrows pan, plus and minus zoom, a click fills
@@ -1596,13 +1599,13 @@ var z=4,cx=3,cy=6;
 function draw(){var m=document.getElementById('map');m.innerHTML='';
 for(var i=0;i<3;i++)for(var j=0;j<3;j++){var n=1<<z,x=((cx-1+i)%n+n)%n,
 y=cy-1+j;if(y<0||y>=n)continue;var im=document.createElement('img');
-im.src='basemap/'+z+'/'+x+'/'+y;im.style.left=i*128+'px';im.style.top=j*128+'px';
+im.src='basemap/'+z+'/'+x+'/'+y;im.style.left=i*100/3+'%';im.style.top=j*100/3+'%';
 m.appendChild(im);}}
 function mv(dx,dy){cx+=dx;cy+=dy;draw();}
 function zm(d){if(z+d<1||z+d>15)return;cx=d>0?cx*2+1:cx>>1;cy=d>0?cy*2+1:cy>>1;
 z+=d;draw();}
 document.getElementById('map').onclick=function(e){var r=this.getBoundingClientRect(),
-n=1<<z,tx=cx-1+(e.clientX-r.left)/128,ty=cy-1+(e.clientY-r.top)/128,
+n=1<<z,tx=cx-1+3*(e.clientX-r.left)/r.width,ty=cy-1+3*(e.clientY-r.top)/r.height,
 lon=tx/n*360-180,lat=Math.atan(Math.sinh(Math.PI*(1-2*ty/n)))*180/Math.PI;
 document.getElementsByName('position')[0].value=lat.toFixed(5)+', '+lon.toFixed(5);};
 draw();
@@ -2049,7 +2052,7 @@ class Wizard:
                 "channel. Scan it in the app, not the phone's camera. It holds the "
                 "channel key: show it only to people who may join.</p>"
                 + (
-                    "<div style='background:#fff;width:280px;padding:8px'>"
+                    "<div class=channel>"
                     f"{svg.replace('<svg ', '<svg style=width:100%;height:auto ', 1)}"
                     "</div>"
                     if svg
