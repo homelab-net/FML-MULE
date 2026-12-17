@@ -1130,3 +1130,85 @@ def test_restore_sync_error_stops_before_role_change(
         )
     assert (conf / "node.yml").read_bytes() == role
     assert rp.epoch(state) == number
+
+
+def test_power_cut_before_epoch_holds_both_promotion_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replica, _, conf, state = _standby(tmp_path)
+    prior = rp.epoch(state)
+
+    def cut(number: int, folder: Path) -> None:
+        assert number > prior and folder == state
+        raise OSError("power cut")
+
+    monkeypatch.setattr(rp, "write_epoch", cut)
+    with pytest.raises(OSError, match="power cut"):
+        rp.promote(
+            replica,
+            conf,
+            state,
+            lambda: pytest.fail("configured"),
+            lambda: {"epoch": prior},
+        )
+    assert rp.epoch(state) == prior
+    assert (conf / "role.pending").exists()
+    with pytest.raises(SystemExit):
+        rp.check_role(conf, state)
+
+
+@pytest.mark.parametrize("role", ["authority", "access"])
+def test_release_only_after_consistent_install_and_new_boot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    _, _, conf, state = _standby(tmp_path)
+    dep = yaml.safe_load((conf / "deployment.yml").read_text())
+    node = yaml.safe_load((conf / "node.yml").read_text())
+    if role == "authority":
+        node = rp.host_node(node, dep)
+    marker = conf / rp.ROLE_PENDING
+    rp.check_role(conf, state)
+    rp.begin_role(conf)
+    with pytest.raises(SystemExit):
+        rp.begin_role(conf)
+    number = rp.epoch(state) + 1
+    rp.stage_role(conf, state, node, number)
+    rendered = dict(
+        node=node["name"],
+        role=role,
+        address=node["address"],
+        authority=dep["lan"]["authority_address"],
+    )
+    manifest = conf / "node.json"
+    manifest.write_text(json.dumps({**rendered, "role": "wrong"}))
+    with pytest.raises(SystemExit, match="installed role"):
+        rp.check_role(conf, state, installed=True)
+    manifest.write_text(json.dumps(rendered))
+    monkeypatch.setattr(rp, "_boot_id", lambda: "first")
+    with pytest.raises(SystemExit, match="installation"):
+        rp.check_role(conf, state)
+    rp.check_role(conf, state, installed=True)
+    with pytest.raises(SystemExit, match="reboot"):
+        rp.check_role(conf, state)
+    monkeypatch.setattr(rp, "_boot_id", lambda: "second")
+    monkeypatch.setattr(rp, "_bridge_addresses", set)
+    with pytest.raises(SystemExit, match="bridge"):
+        rp.check_role(conf, state)
+    monkeypatch.setattr(rp, "_bridge_addresses", lambda: {node["address"]})
+    rp.write_epoch(number + 1, state)
+    with pytest.raises(SystemExit, match="inconsistent"):
+        rp.check_role(conf, state)
+    assert marker.exists()
+    rp.write_epoch(number, state)
+    rp.check_role(conf, state)
+    assert not marker.exists()
+
+
+def test_unknown_bridge_never_confirms_an_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unavailable(cmd: list[str]) -> bytes:
+        raise OSError("no bridge")
+
+    monkeypatch.setattr(rp.subprocess, "check_output", unavailable)
+    assert rp._bridge_addresses() is None

@@ -419,6 +419,29 @@ the role or number. Restore may already have changed files and SQL.
 Repeat with the installed stack, checking interrupted role changes,
 actual authorization and the contents of each restored file.
 
+#### Role reconciliation before service starts
+
+O-11 and O-22, Program Owner decision on 2026-12-17. Hold automatic
+takeover and host service until the role, number and running configuration
+are reconciled. This is separate from standby radio transfer recovery.
+
+SIMULATED on systemd 257, kernel 6.8.0-155-generic, one ext4 virtual
+disk, three boots. With the startup drop-in on host and timer service
+stand-ins, force a reset with the host role and old number. Both starts
+failed on the next boot. Stage a consistent role and number in the fixture,
+write the rendered manifest, sync and run the installer's installed-role
+check. Both still refused on that boot. Reset again. Both refused a wrong
+IPv4 address on the virtual bridge and started with the expected address.
+An earlier fixture omitted the installer sync and rebooted with an empty
+manifest. Both starts stayed on hold.
+
+The test substituted the installer and service bodies. It did not measure
+Pi boot ordering, SQL recovery, availability, or physical network fencing.
+Repeat with actual services on both nodes, including unavailable bridge,
+stale settings, loss during step-down and a returning host. Check that
+no held node serves clients or initiates a takeover. See the
+[operator procedure][recovery].
+
 #### Battery interruption during a standby pull
 
 B-18 and B-26, 2026-12-17, SIMULATED. An ext4 guest with synthetic

@@ -771,3 +771,47 @@ def test_apply_watches_the_private_setup_recovery_file(tmp_path: Path) -> None:
     ]
     assert "/etc/fml-ftx/" + ftx_setup.CONFIG_PENDING in paths
     assert "/var/lib/fml-ftx/setup/staging/request.json" in paths
+
+
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_role_guard_precedes_host_and_takeover(tmp_path: Path, name: str) -> None:
+    n = node(name)
+    r.render(dep(), n, r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    units = tmp_path / "etc/systemd/system"
+    guarded = ["ftx-failover", "nginx"]
+    gateway = (units / "ftx-lora-gw.service").read_text()
+    assert ("ftx_replica.py check-role" in gateway) == (n["role"] == "authority")
+    if n["role"] == "authority":
+        guarded.extend(
+            [
+                "opentakserver",
+                "cot_parser",
+                "eud_handler_ssl",
+                "ftx-ots-bootstrap",
+                "ftx-setup",
+                "ftx-replica-export",
+                "ftx-heal",
+            ]
+        )
+    else:
+        guarded.append("ftx-replica-pull")
+    for service in guarded:
+        guard = units / f"{service}.service.d/ftx-role.conf"
+        assert "ftx_replica.py check-role" in guard.read_text()
+
+
+def test_install_preserves_guards_and_flushes_before_reconciliation() -> None:
+    install = (EX.parent / "install.sh").read_text()
+    guard = install.index("*.service.d/ftx-role.conf)")
+    assert (
+        guard
+        < install.index("cmp -s", guard)
+        < install.index('install -D -m "$mode"', guard)
+    )
+    completed = install.index("systemctl enable $units")
+    assert (
+        completed
+        < install.index('sync\n    python3 "$HERE/ftx_replica.py" installed-role')
+        < install.index("systemctl reboot", completed)
+    )
+    assert "check-role" in (EX.parent / "templates/units/ftx-role.conf").read_text()
