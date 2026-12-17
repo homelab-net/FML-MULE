@@ -44,6 +44,10 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
    - **iTAK:** Settings, Network, Servers, Add Server, Advanced. Host
      `ots.ftx.lan`, port `8089`, protocol SSL, then your user name and
      password when asked.
+   - Optional iTAK trial only. Use **iTAK QR Code** from a verified
+     administrator screen. Match host, port and SSL to the card before
+     continuing. Use your own account. Stop at certificate warnings.
+     Use manual entry for ATAK.
 4. Check: the server shows connected and you see another participant on the
    map.
 

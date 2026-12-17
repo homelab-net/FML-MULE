@@ -472,9 +472,21 @@ participant is out of Wi-Fi range.
    - **iTAK:** Settings, Network, Servers, Add Server, Advanced. Host
      `ots.<domain>`, port 8089, protocol SSL, then the user name and password
      when asked.
-   The app fetches its certificate from port 8446. If the OpenTAKServer web page
-   offers a QR code for the user, it carries the same details; the lab tested
-   the manual path only.
+   The app fetches its certificate from port 8446.
+
+   **Optional iTAK trial.** On a separate trusted screen, sign in to the
+   verified OTS site and select **iTAK QR Code**. Show the code in person.
+   Compare the proposed host, SSL and port with the printed card before
+   proceeding. Use the participant's own account and stop at any certificate
+   warning. OTS 1.8.4 `api.py` returns only connection settings from
+   `/api/itak_qr_string`. Record whether the phone imports the settings
+   and exchanges a test message. Do not retain the code. Use manual entry
+   if scanning is unavailable.
+
+   **ATAK.** Use manual entry. The separate ATAK QR contains an enrollment
+   token. OTS 1.8.4 `token_api.py` says it "only works if your server has a
+   Let's Encrypt certificate." This exercise uses a local CA. Do not generate
+   or share an ATAK token as a substitute for the iTAK settings code.
 4. **Every device needs its own callsign.** OpenTAKServer silently drops a
    second device that reuses a callsign (reproduced in the lab).
 5. **Phones on a network with no internet:** on Android, turn mobile data off,

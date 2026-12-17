@@ -335,6 +335,11 @@ python test/ftx-2027-iec/browser_ui_smoke.py \
   --origin https://ots.ftx.lan --disposable-lab
 ```
 
+The compiled browser test also checks that the native iTAK settings route
+denies anonymous reads. After login it checks the exact server-only response
+against the configured exercise origin and CoT port. It records no code,
+requests no ATAK token and does not test a phone camera or native import.
+
 If the staged map configuration uses a distinct verified local map HTTPS
 origin, supply it using the optional maps-origin argument. The browser
 uses real login, socket and snapshot responses, not an injected login
