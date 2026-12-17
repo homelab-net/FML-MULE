@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ftx_durable import publish_public, sync_directory
+from ftx_durable import publish_record, sync_directory
 
 CONF = Path("/etc/fml-ftx")
 STATE = Path("/var/lib/fml-ftx")
@@ -143,7 +143,7 @@ def write_epoch(value: int, state: Path = STATE) -> None:
     if not state.exists():
         state.mkdir(parents=True, exist_ok=True)
         sync_directory(state.parent)
-    publish_public(state / EPOCH, f"{value}\n")
+    publish_record(state / EPOCH, f"{value}\n", public=True)
 
 
 # --- on the host --------------------------------------------------------------

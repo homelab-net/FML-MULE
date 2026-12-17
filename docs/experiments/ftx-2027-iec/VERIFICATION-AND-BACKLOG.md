@@ -333,6 +333,15 @@ a storage failure before publication. In a further guest replay including
 and reset inside the reload callback. Only the interrupted reload left
 the pending marker after reboot.
 
+A separate B-16 trial used the same guest to sync a pending node
+request, approve it and reset immediately after `approve` returned.
+At 04c0b12 the node was pending again on restart. With the registry
+flush the approved assignment survived. The test read only counts,
+without exporting codes or tokens. The setup tests check that the
+running host withholds the bundle until both flushes succeed. If the
+directory sync fails after rename, disk state is uncertain. Check the
+assignment before retrying. A stale standby can still lack the update.
+
 The simulated reset discards guest memory. It does not model a dying
 bank, card controller, actual nginx reload, database recovery or an
 interrupted promotion. Keep O-11 open. Settings, snapshots, uploads

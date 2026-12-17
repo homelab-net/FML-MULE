@@ -1762,3 +1762,59 @@ def test_power_cut_write_error_keeps_previous_block(
         su.write_blocked(tmp_path, [], lambda: pytest.fail("premature reload"))
     assert su.blocked_names(tmp_path) == set(old)
     assert (tmp_path / su.RELOAD_PENDING).exists()
+
+
+@pytest.mark.parametrize("failure", ["file", "directory", None])
+def test_approved_bundle_waits_for_registry_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None
+) -> None:
+    import os
+    import stat
+
+    path = tmp_path / "nodes.json"
+    clock = Clock()
+    registry = su.NodeRegistry(path, clock)
+    dep, _, env = su.host_config("Ex", "W", "example-long-admin")
+    token, code = registry.request()
+    seen = []
+    sync = os.fsync
+
+    def check(fd: int) -> None:
+        stage = "directory" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file"
+        assert registry.bundle(token, dep, env) is None
+        seen.append(stage)
+        if stage == failure:
+            raise OSError("synthetic storage failure")
+        sync(fd)
+
+    monkeypatch.setattr(os, "fsync", check)
+    if failure:
+        with pytest.raises(OSError, match="synthetic storage failure"):
+            registry.approve(code)
+        assert registry.bundle(token, dep, env) is None
+        if failure == "file":
+            assert su.NodeRegistry(path, clock).bundle(token, dep, env) is None
+    else:
+        assigned = registry.approve(code)
+        assert seen == ["file", "directory"]
+        assert not path.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO)
+        recovered = su.NodeRegistry(path, clock).bundle(token, dep, env)
+        assert recovered == registry.bundle(token, dep, env)
+        assert recovered["node"]["index"] == assigned
+
+
+def test_failed_request_preserves_previous_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    reg = su.NodeRegistry(tmp_path / "nodes.json", Clock())
+    token, _ = reg.request()
+
+    def refuse(fd: int) -> None:
+        raise OSError("storage")
+
+    monkeypatch.setattr(os, "fsync", refuse)
+    with pytest.raises(OSError, match="storage"):
+        reg.request()
+    assert reg.known(token)
