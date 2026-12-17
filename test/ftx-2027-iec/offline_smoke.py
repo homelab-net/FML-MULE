@@ -49,11 +49,16 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--secrets", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument(
+        "--workload-dir", type=Path, help="new directory for the FTX workload ladder"
+    )
     parser.add_argument("--address", default="10.77.0.1/16")
     parser.add_argument("--domain", default="ftx.lan")
     args = parser.parse_args(argv)
     if os.getpid() != 1:
         raise RuntimeError("run inside the dedicated PID and network namespaces")
+    if args.workload_dir is not None:
+        args.workload_dir.mkdir(mode=0o700)
     args.out.unlink(missing_ok=True)
     # No physical or virtual uplink is allowed, even before services start.
     check_isolation({"lo"})
@@ -91,7 +96,34 @@ def main(argv: list[str]) -> int:
         "checked_before_and_after_smoke": True,
     }
     args.out.write_text(json.dumps(evidence, indent=2) + "\n")
-    return result.returncode
+    if result.returncode or args.workload_dir is None:
+        return result.returncode
+
+    # Experiment sizes from DEVELOPMENT-HANDOFF.md, Epic 1.4.
+    for clients in (2, 8, 16):
+        output = args.workload_dir / f"clients-{clients}.json"
+        check_isolation({"lo", "br0"})
+        run = subprocess.run(  # noqa: S603
+            [
+                sys.executable,
+                str(HERE / "client_workload.py"),
+                "--secrets",
+                str(args.secrets),
+                "--host",
+                f"ots.{args.domain}",
+                "--clients",
+                str(clients),
+                "--out",
+                str(output),
+            ],
+            check=False,
+        )
+        check_isolation({"lo", "br0"})
+        if run.returncode:
+            return run.returncode
+        if not output.is_file():
+            raise RuntimeError("workload produced no result")
+    return 0
 
 
 if __name__ == "__main__":

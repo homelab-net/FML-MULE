@@ -237,7 +237,18 @@ than credentials, callsigns, locations or message payloads.
 
 This initial scenario is native-only, one authority endpoint and one lab.
 Distributed endpoints, browser workloads, concurrent map requests, resource
-sampling and live WAN-denied workload execution remain follow-on scenarios.
+sampling remain follow-on scenarios.
+
+For the WAN-denied progression, add `--workload-dir /tmp/ftx-loads` to
+the isolated smoke command on a disposable VM. Supply a new directory.
+Only a successful smoke starts the two-client workload. The runner
+checks isolation before and after each workload and stops on failure.
+CI provisions a separate runner for this progression and exports only
+the collector summaries for the smoke and the three workloads. The
+source revision is the checked-out commit, including a PR test merge.
+A failed run cannot qualify the ladder. Lab startup resolves the local
+Erlang node offline and stops at the first failed RabbitMQ or OTS
+readiness check. Inspect service logs only inside the disposable lab.
 
 ## Evidence export (Epic 1.5)
 

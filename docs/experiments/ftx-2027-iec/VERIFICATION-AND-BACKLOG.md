@@ -6,6 +6,40 @@ source-confirmed. No Raspberry Pi, HaLow unit, radio or phone has run it yet.
 
 ## 1. Tests completed
 
+### Current acceptance register
+
+[Run 49946840789, workload job][load-job] exercised a provisioned OTS lab
+inside a network namespace with synthetic clients. The checkout reported
+`7c87c695108cd11890df48b91d687854cc463062` (PR #259 test merge).
+All four exported summaries match it. Evidence tier: `SIMULATED`.
+
+| Increment | Result | Evidence and remaining acceptance |
+| --- | --- | --- |
+| 1.1–1.3 | PASS | [38 smoke checks](offline-49946840789-ftx-smoke.json), including isolation before and after smoke. One check reproduces the known duplicate callsign defect. |
+| 1.4 | PASS | [2 clients](offline-49946840789-clients-2.json) delivered 6/6, [8 clients](offline-49946840789-clients-8.json) 168/168, [16 clients](offline-49946840789-clients-16.json) 720/720. Three rounds each, no missing or duplicate messages or closed streams. No capacity claim. |
+| 1.5 | PASS | Four aggregate collector outputs checked against the checkout. Keep private archives out of repository evidence. |
+| 2.1–2.3 | PASS in part | The portal served, created an ordinary account and enrolled it. Handset certificate trust and location remain open. |
+| 2.4–2.5 | PASS in part | Anonymous denial, role separation, administrator bootstrap, fresh and existing HTTP session denial, reactivation and login passed in the [job log][load-job]. Active stream revocation and startup exposure remain open. |
+| 2.6 | NOT RUN end to end | Restore the actual OTS database and verify existing credentials and blocked accounts. |
+| 3 | FAIL | [Job 153940492980][map-job] failed the compiled participant map checks on all three viewports. Repeat with corrected layout and test history authorization separately. |
+| 4 | NOT RUN on devices | Confirm the reported inventory against the installed equipment. |
+| 5 | FAIL in part | [Mesh shutdown][map-job] failed with the primary down. [LoRa simulation][lora-job] passed. Rehearsal and owner demonstration remain open. |
+
+[load-job]: https://github.com/homelab-net/FML-MULE/actions/runs/49946840789/job/153949036027
+[map-job]: https://github.com/homelab-net/FML-MULE/actions/runs/49943759599/job/153940492980
+[lora-job]: https://github.com/homelab-net/FML-MULE/actions/runs/49943759602/job/153938147583
+
+The separate WAN data-flow job on that same revision failed during
+RabbitMQ startup. Repeat on a fresh runner after the hosts-file fix.
+Keep all 18 original audit findings and V-01 through V-18 open pending
+the original revision 4 list. Return to roadmap prioritization after
+software acceptance. Physical acceptance stays with the owner.
+
+### Historical implementation notes
+
+The following entries describe their individual increments. The register
+above supersedes their pending-test statements where evidence now exists.
+
 Historical smoke counts below describe the checks present at the time of each
 run. The Epic 1 regression increment adds a mandatory staged-map check and
 records unsuccessful join responses even when they return HTTP 200. Its unit
