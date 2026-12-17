@@ -47,6 +47,12 @@ Units are recorded because they differ between kernel subsystems in ways that
 produce silent hundred-fold errors. The thermal framework reports
 **millidegrees**; the power supply class reports **tenths of a degree**.
 
+## Network interface inventory
+
+| Reading | Kind | Real source | Units | Status |
+| --- | --- | --- | --- | --- |
+| `network_modules` | `kernel` | `/sys/class/net/<interface>/device/driver/module` | interface and module names | `READER` in `mule/sysfs.py`. Unreadable inventory returns `None`, an empty directory gives an empty mapping, and a missing module link gives `None` for that interface. Presence alone says nothing about association or connectivity. |
+
 ## Thermal
 
 `mule/thermal.py`, read by `mule/sysfs.py`.

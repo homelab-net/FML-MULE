@@ -1021,29 +1021,31 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
 #: /sys/class/net/<if>/device/driver/module links to the module that drives
 #: the interface. Not yet seen on a card (owner test O-15 reads it back).
 HALOW_MODULE = "morse"
-SYS_NET = Path("/sys/class/net")
+sys.path.insert(0, str(HERE.parents[1]))
+from mule.sysfs import NETWORK_ROOT as SYS_NET  # noqa: E402
+from mule.sysfs import network_modules  # noqa: E402
 
 
-def detect_mesh_links(sys_net: Path = SYS_NET) -> list[dict[str, str]]:
+def detect_mesh_links(sys_net: Path = SYS_NET) -> list[dict[str, str]] | None:
     """Return this node's radios that can carry the mesh: today, a HaLow HAT.
 
     A Wi-Fi radio for the 5 GHz link (backlog B-24) is not offered yet, and
     the general reading of a node's radios is backlog B-28.
     """
-    found = []
-    if not sys_net.is_dir():
-        return found
-    for dev in sorted(sys_net.iterdir()):
-        module = dev / "device" / "driver" / "module"
-        if module.is_symlink() and Path(os.readlink(module)).name == HALOW_MODULE:
-            found.append({"interface": dev.name, "bearer": "halow"})
-    return found
+    modules = network_modules(sys_net)
+    if modules is None:
+        return None
+    return [
+        {"interface": name, "bearer": "halow"}
+        for name, module in modules.items()
+        if module == HALOW_MODULE
+    ]
 
 
 def with_mesh_links(
     deployment: dict[str, Any],
     node: dict[str, Any],
-    links: list[dict[str, str]],
+    links: list[dict[str, str]] | None,
     render: ModuleType,
 ) -> tuple[dict[str, Any], str]:
     """Return the node with the links the renderer accepts, and why any were not.
@@ -1052,6 +1054,8 @@ def with_mesh_links(
     region profile does not permit HaLow, sets up without it rather than
     failing the whole setup.
     """
+    if links is None:
+        return node, "Could not read network interfaces. Check mesh setup manually."
     if not links:
         return node, ""
     candidate = {**node, "mesh_links": links}
@@ -1793,7 +1797,7 @@ class Wizard:
                 refresh=True,
             )
         if status == 200 and body:
-            body["node"], _ = with_mesh_links(
+            body["node"], note = with_mesh_links(
                 body["deployment"],
                 body["node"],
                 detect_mesh_links(self.sys_net),
@@ -1807,7 +1811,7 @@ class Wizard:
                 "in a few minutes as part of "
                 f"<b>{html.escape(str(body['deployment']['name']))}</b>, "
                 f"Wi-Fi <b>{html.escape(str(body['deployment']['wifi']['ssid']))}"
-                "</b>.</p>",
+                "</b>.</p>" + (f"<p class=bad>{html.escape(note)}</p>" if note else ""),
             )
         return page(
             "Waiting for approval",

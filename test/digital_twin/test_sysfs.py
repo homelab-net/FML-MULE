@@ -23,11 +23,29 @@ from mule.sysfs import (
     SysfsTimeReadings,
     ZoneMap,
     chronyc_synchronized_probe,
+    network_modules,
     parse_chronyc_tracking,
 )
 from mule.thermal import Sensor, assess
 
 from .conftest import FIXTURE_THERMAL_LIMITS
+
+
+def test_network_inventory(tmp_path: Path) -> None:
+    root = tmp_path / "net"
+    assert network_modules(root) is None
+    root.mkdir()
+    assert network_modules(root) == {}
+    (root / "lo").mkdir()
+    driver = root / "test0/device/driver"
+    driver.mkdir(parents=True)
+    module = tmp_path / "synthetic"
+    module.mkdir()
+    (driver / "module").symlink_to(module)
+    assert network_modules(root) == {"lo": None, "test0": module.name}
+    (root / "test1").write_text("invalid interface entry")
+    assert network_modules(root) is None
+
 
 #: Zone type strings are driver-supplied. These are plausible shapes, chosen to
 #: differ from each other; no board is claimed to use them.

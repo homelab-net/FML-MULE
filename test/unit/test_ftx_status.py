@@ -27,6 +27,23 @@ def boom() -> str:
     raise RuntimeError("cannot tell")
 
 
+def test_configured_mesh_presence_reaches_status(tmp_path: Path) -> None:
+    root = tmp_path / "net"
+    node = {"mesh_links": ["test0", "test1"]}
+    for available, expected in (
+        (None, ["unknown", "unknown"]),
+        ("test0", ["ok", "bad"]),
+        ("test1", ["ok", "ok"]),
+    ):
+        if available:
+            (root / available).mkdir(parents=True)
+        readings = st.mesh_presence(node, root)
+        path = st.write(node, readings, tmp_path / "www")
+        rows = json.loads(path.read_text())["checks"]
+        assert [r["state"] for r in rows] == expected
+    assert st.mesh_presence({}, root) == []
+
+
 def test_a_check_that_raises_or_answers_nonsense_is_unknown() -> None:
     out = st.evaluate([("a", boom), ("b", lambda: "fine"), ("c", lambda: "ok")])
     assert [r["state"] for r in out] == ["unknown", "unknown", "ok"]

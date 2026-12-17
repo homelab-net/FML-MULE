@@ -671,7 +671,17 @@ three viewports before interruption and after recovery. Job 153967069983
 also passed the separate group and direct history exercise with late
 joiner exclusion and HTTP account deactivation.
 Chromium and its dependencies are staged before isolation and
-are test-host-only. The historical-access scenario remains separate.
+are test-host-only. Job 153972509301 repeated the separate history
+scenario with both sender IN and receiver OUT removal and passed.
+
+## Shared interface readings
+
+The Linux interface inventory feeds setup and per-interface presence on
+the status page. Failed enumeration reports unknown. A driver module
+name can identify a HaLow candidate but does not prove a usable radio
+or select a channel. Synthetic sysfs and status tests cover this
+distinction. B-28 automatic role selection and cross-chipset
+qualification remain open.
 
 ## Offline archive check
 
@@ -685,7 +695,8 @@ the PostGIS spatial reference table. Restore now grants the application
 role insert permission on that table only for the import and revokes it
 on both completion and error. Job 153966269281 passed the archive
 comparison. The subsequent staging fix keeps the extracted tree private
-and supplies the dump on standard input. Retest it on the runner.
+and supplies the dump on standard input. Job 153971320850 passed the
+same comparison with private staging.
 Account comparison alone does not prove client continuity.
 
 ## All bearer acceptance
@@ -719,6 +730,7 @@ the PID namespace has no service manager (job 153837053956 reported bus
 errors). Both LoRa jobs passed on 5304e0e. Job 153949035999 found a
 local hostname outside the Erlang loopback binding after WAN removal.
 The isolated runners now mount a private hosts file for the lab.
+Run 49950148497 passed both the workload and WAN jobs on fresh runners.
 
 The separate mesh probe is moved to the
 Ubuntu 24.04 runner and loads the actual module if already available.
