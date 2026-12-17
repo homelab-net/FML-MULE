@@ -267,7 +267,8 @@ def check_node(side: str, stable_primary: bool) -> None:
         expected.add(ANCHOR)
         require_anchor(
             subprocess.check_output(
-                ["batctl", "meshif", "bat0", "originators"], text=True  # noqa: S607
+                ["batctl", "meshif", "bat0", "originators"],  # noqa: S607
+                text=True,
             ).split("\n", 1)[0]
         )
     check_isolation(expected)
