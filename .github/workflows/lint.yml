@@ -108,7 +108,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [WAN-independent FTX data flow, Offline FTX workload, Offline FTX history]
+        scenario:
+          - WAN-independent FTX data flow
+          - Offline FTX workload
+          - Offline FTX history
+          - FTX stable primary diagnostic
     needs: [rapid, browser-ui]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
@@ -236,6 +240,19 @@ jobs:
         with:
           name: ftx-wan-data-flow
           path: /tmp/ftx-wan-data-flow.json
+          if-no-files-found: warn
+      - name: Compare the peerless primary in a fresh isolated lab
+        if: matrix.scenario == 'FTX stable primary diagnostic'
+        run: |
+          sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
+            /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/wan_data_flow.py \
+            --stable-primary --out /tmp/ftx-stable-primary.json \
+            --browser-python /opt/ftx-browser-test/bin/python
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.scenario == 'FTX stable primary diagnostic'
+        with:
+          name: ftx-stable-primary
+          path: /tmp/ftx-stable-primary.json
           if-no-files-found: warn
 
   secrets:
