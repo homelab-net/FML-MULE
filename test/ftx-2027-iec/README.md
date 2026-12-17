@@ -336,7 +336,10 @@ both flags. After the ordinary smoke, `history_smoke.py` checks group
 and direct history over HTTPS, a peer, a late joiner, sender and receiver
 group removal and the existing
 session of a deactivated account. The other jobs keep the defaults.
-These API checks do not exercise the actual handset or stream lifecycle.
+The job also requires a live browser event stream to receive a control
+message, emit revocation and close after OUT removal. A separate stream
+checks account deactivation. The HTTPS login check runs after bootstrap.
+Native sessions, handset behavior and startup races remain separate.
 
 Only on the disposable lab, enable FTX_BROWSER_HISTORY_ENABLED alongside
 the existing browser chat flag. Start with synthetic ordinary accounts
