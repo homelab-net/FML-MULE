@@ -344,8 +344,12 @@ If the staged map configuration uses a distinct verified local map HTTPS
 origin, supply it using the optional maps-origin argument. The browser
 uses real login, socket and snapshot responses, not an injected login
 flag or fake map API. It exercises portrait, landscape and desktop layouts
-with synthetic location permission denial. Canceling the share prompt
-leaves the location provider untouched. Confirming once exercises the
+with synthetic location permission denial. First, the real default-off
+server returns no sharing permission. The test requires no prompt and no
+location read. Only for the two consent cases, the browser intercepts two
+access reads and supplies a synthetic check-in permission. Actual posting
+remains prohibited. Canceling the share prompt leaves the provider untouched.
+Confirming once exercises the
 denial message and retry control without reading a real position. It tests
 native details tools, focus restoration and fullscreen
 or its unsupported fallback. It blocks unexpected external HTTP

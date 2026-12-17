@@ -543,6 +543,10 @@ fails, use native TAK or ask the administrator. The list reports permissions
 at the time shown. It does not establish service health, message delivery
 or access to an individual recipient. Each action checks access again.
 Keep browser publication and chat off outside the disposable lab.
+Share one location checks current permission before prompting. If that
+check fails, the browser requests no fix. Canceling also requests no fix.
+The server checks the account again before accepting a submitted point.
+Local centering is a separate control.
 
 Select Fullscreen in the participant view
 to request complete browser screen fill where supported; select Exit

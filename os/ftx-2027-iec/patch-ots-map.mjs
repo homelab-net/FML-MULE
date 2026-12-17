@@ -198,6 +198,23 @@ function toolPanel(label: string, name: string) {
     return {wrapper, panel};
 }
 
+const browserTasks = new globalThis.Map<string, string>([
+    ['check-in', 'Location · Share one location with consent'],
+    ['send', 'Chat · Send to an authorized group'],
+    ['receive', 'Chat · Connect to receive live messages'],
+    ['history', 'Chat · Refresh recent authorized history']
+]);
+
+async function browserActions(signal: AbortSignal): Promise<string[]> {
+    const {data} = await axios.get('/api/ftx/browser/access', {
+        withCredentials: true, signal, timeout: 10000
+    });
+    if (!Array.isArray(data?.actions) ||
+        !data.actions.every((key: unknown) => typeof key === 'string' && browserTasks.has(key)))
+        throw new Error('Unknown actions');
+    return data.actions;
+}
+
 function accessPanel() {
     const {wrapper, panel} = toolPanel('Access', 'access');
     const note = document.createElement('div');
@@ -207,12 +224,6 @@ function accessPanel() {
     refresh.type = 'button';
     refresh.textContent = 'Check again';
     panel.append(note, list, refresh);
-    const tasks = new globalThis.Map<string, string>([
-        ['check-in', 'Location · Share one location with consent'],
-        ['send', 'Chat · Send to an authorized group'],
-        ['receive', 'Chat · Connect to receive live messages'],
-        ['history', 'Chat · Refresh recent authorized history']
-    ]);
     let controller: AbortController | undefined;
     function clear() {
         controller?.abort();
@@ -226,15 +237,10 @@ function accessPanel() {
         const {signal} = controller;
         note.textContent = 'Checking account permissions…';
         try {
-            const {data} = await axios.get('/api/ftx/browser/access', {
-                withCredentials: true, signal, timeout: 10000
-            });
+            const actions = await browserActions(signal);
             if (signal.aborted || !wrapper.open) return;
-            if (!Array.isArray(data?.actions) ||
-                !data.actions.every((key: unknown) => typeof key === 'string' && tasks.has(key)))
-                throw new Error('Unknown actions');
-            for (const [key, label] of tasks) {
-                if (!data.actions.includes(key)) continue;
+            for (const [key, label] of browserTasks) {
+                if (!actions.includes(key)) continue;
                 const row = document.createElement('li');
                 row.textContent = label;
                 list.append(row);
@@ -403,13 +409,34 @@ function BrowserCheckIn() {
             button.textContent = 'Share one location';
             const status = document.createElement('div');
             status.setAttribute('role', 'status');
-            status.textContent = 'Lab feature, disabled by default. Shares one fix if enabled.';
+            status.textContent = 'Check access first. Sharing one fix requires confirmation.';
             panel.append(button, status);
             button.disabled = !window.isSecureContext || !navigator.geolocation;
             if (button.disabled) status.textContent = 'Verified HTTPS and location required.';
-            button.onclick = () => {
+            button.onclick = async () => {
                 if (disposed || button.disabled) return;
-                if (!window.confirm('Share your current location once with the exercise network?')) return;
+                button.disabled = true;
+                status.textContent = 'Checking access…';
+                let permitted = false;
+                try {
+                    const actions = await browserActions(controller.signal);
+                    permitted = actions.includes('check-in');
+                } catch {
+                    if (disposed) return;
+                    status.textContent = 'Access unknown. No location requested.';
+                    button.disabled = false;
+                    return;
+                }
+                if (disposed) return;
+                button.disabled = false;
+                if (!permitted || !wrapper.open || !socket.connected) {
+                    status.textContent = 'Sharing unavailable. No location requested.';
+                    return;
+                }
+                if (!window.confirm('Share your current location once with the exercise network?')) {
+                    status.textContent = 'Canceled. No location requested.';
+                    return;
+                }
                 button.disabled = true;
                 status.textContent = 'Requesting location';
                 navigator.geolocation.getCurrentPosition(async position => {

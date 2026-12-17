@@ -249,7 +249,7 @@ test("recent history is bounded, read-only and cleared on disconnect", () => {
 
 test("access refresh removes old permissions and ignores a delayed reply after disconnect", async () => {
   const result = patchMap(source);
-  const start = result.indexOf("function accessPanel(");
+  const start = result.indexOf("const browserTasks =");
   assert.ok(start >= 0);
   const access = result.slice(start, result.indexOf("function ParticipantTools()", start));
   const events = {};
@@ -297,4 +297,48 @@ test("access refresh removes old permissions and ignores a delayed reply after d
   assert.equal(list.children.length, 0);
   control.dispose();
   assert.equal(events.disconnect, undefined);
+});
+
+test("location requires current access before consent, then at most one fix", async () => {
+  const result = patchMap(source);
+  const src = result.slice(result.indexOf("const browserTasks ="), result.indexOf("function accessPanel(")) +
+    result.slice(result.indexOf("function BrowserCheckIn()"),
+    result.indexOf("// Browser fallback with optional bounded"));
+  let calls = 0, dialogs = 0, allowed = true, reply = [], button, message, cleanup;
+  const wrapper = { open: true };
+  const context = {
+    AbortController, socket: { connected: true },
+    useMap: () => ({}),
+    useEffect: effect => { cleanup = effect(); },
+    L: { Control: class { addTo() { this.onAdd(); } remove() {} } },
+    toolPanel: () => ({ wrapper, panel: {append(b, s) { button = b; message = s; }} }),
+    document: { createElement: () => ({setAttribute() {}}) },
+    window: { isSecureContext: true, confirm() { dialogs++; return allowed; } },
+    navigator: { geolocation: { getCurrentPosition(ok, deny) { calls++; deny(); } } },
+    axios: { get: async path => {
+      assert.equal(path, "/api/ftx/browser/access");
+      if (reply === null) throw new Error("offline");
+      return {data: {actions: reply}};
+    } }
+  };
+  vm.runInNewContext(stripTypeScriptTypes(src) + "\nBrowserCheckIn()", context);
+  for (reply of [[], null, ["send"], "check-in", ["check-in", 1]]) {
+    await button.onclick();
+    assert.equal(dialogs, 0);
+    assert.equal(calls, 0);
+    assert.equal(button.disabled, false);
+  }
+  reply = ["check-in"];
+  allowed = false;
+  await button.onclick();
+  assert.equal(dialogs, 1);
+  assert.equal(calls, 0);
+  allowed = true;
+  await button.onclick();
+  assert.equal(calls, 1);
+  assert.match(message.textContent, /permission denied/);
+  const pending = button.onclick();
+  cleanup();
+  await pending;
+  assert.equal(calls, 1);
 });
