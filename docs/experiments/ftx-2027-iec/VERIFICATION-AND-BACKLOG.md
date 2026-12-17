@@ -384,10 +384,40 @@ This covers setup input recovery only. The installer changes services
 and credentials. After leaving setup mode, an interrupted install
 requires inspection. The wizard refuses requests during that interval.
 
-The simulated reset discards guest memory. It does not model a dying
-bank, card controller, actual nginx reload, database recovery or an
-interrupted promotion. Keep O-11 open. Installed settings, snapshots, uploads
-and multi-file updates still require interruption trials.
+The simulated reset discards guest memory. Keep O-11 open for actual
+power banks and cards, installed services and multi-file recovery.
+
+#### Battery interruption during promotion
+
+SIMULATED, 2026-12-17. In the same guest design use a synthetic host
+archive with one changed upload and a changed account blocklist. Run
+`promote` with real file restore and stand-ins for SQL, ownership
+changes and installer commands. Reset immediately after restore, before
+the takeover number write, on entry to configuration or after promotion
+returns. Read the files on the next boot. Compare orderly shutdown.
+
+At 875f6c0 both later cuts retained the host role and new takeover
+number with an empty upload. The filesystem checks passed. The earlier
+cuts retained the previous upload and account list. After flushing
+restored files and directories, all five boots retained the new upload
+and account list. Both earlier cuts returned as standby with the old
+number. Both later cuts and orderly shutdown returned as host with the
+next number. These are observations, not a guarantee that role and
+number change together. The earlier baseline restore cut also produced
+a filesystem clock warning.
+
+In a separate fault injection, force guest writeback with `os.sync()`
+at entry to `write_epoch` and reset before it writes. The revised
+restore retained both files but the role was authority with the previous
+number. The installer had not run. This shows a possible mixed state,
+not the frequency of that outcome or which services start on a Pi.
+Keep O-22 open and isolate any inconsistent node.
+
+`test_ftx_replica.py` injects flush errors on the upload, CA, settings,
+blocklist, registry and upload directory. Each stops before changing
+the role or number. Restore may already have changed files and SQL.
+Repeat with the installed stack, checking interrupted role changes,
+actual authorization and the contents of each restored file.
 
 #### Battery interruption during a standby pull
 

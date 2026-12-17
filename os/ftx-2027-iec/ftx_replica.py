@@ -459,6 +459,24 @@ def local_db_uri(conf: Path = CONF) -> str:
     return uri
 
 
+def _sync_restored(path: Path) -> None:
+    """Flush a restored tree from leaves up before publishing the host role."""
+    # FML-ADR-071, O-11: syncing the epoch alone left an empty upload.
+    # Link names belong to their directories. Never traverse their targets.
+    if path.is_symlink():
+        return
+    if path.is_dir():
+        for child in path.iterdir():
+            _sync_restored(child)
+        sync_directory(path)
+        return
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def restore(
     replica: Path = REPLICA,
     ots_home: Path = OTS_HOME,
@@ -525,6 +543,7 @@ def restore(
         finally:
             run([*sql, END_SRS_COPY], True)
         run([*pg, "psql", "-q", "-d", "ots", "-c", RESTORE_CHECK], True)
+        restored: list[Path] = []
         for name in OTS_PATHS:
             src, dst = tmp / "ots" / name, ots_home / name
             if not src.exists():
@@ -534,6 +553,7 @@ def restore(
             elif dst.exists():
                 dst.unlink()
             shutil.move(str(src), str(dst))
+            restored.append(dst)
         cfg_path = ots_home / "config.yml"
         if cfg_path.exists():
             cfg = yaml.safe_load(cfg_path.read_text("utf-8")) or {}
@@ -554,14 +574,23 @@ def restore(
             src = tmp / "conf" / name
             if src.exists():
                 shutil.copyfile(src, conf / name)
+                restored.append(conf / name)
         for name in STATE_FILES:
             src = tmp / "state" / name
             if src.exists():
                 (state / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, state / name)
+                restored.append(state / name)
     for name in ("secrets.env", "ots-admin.env"):
         if (conf / name).exists():
             (conf / name).chmod(0o600)
+    for path in restored:
+        _sync_restored(path)
+    # The registry lives one directory below state. Persist its entry
+    # before the enclosing directory, including a newly created setup/.
+    for parent in {path.parent for path in restored}:
+        sync_directory(parent)
+    sync_directory(state)
     return manifest
 
 
