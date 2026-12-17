@@ -453,11 +453,15 @@ messaging remains disabled by default. No new runtime service or protocol.
 | Increment | Implementation | Evidence / outstanding work |
 | --- | --- | --- |
 | Epic 0 | CI speed and retry changes merged | Measure actual timings; retain all gates. |
-| 1.1 | Smoke failure reporting merged | Earlier Python CI passed; rerun full current suite. |
-| 1.2 | Shared synthetic clients merged | Earlier Python CI passed; live scenario pending. |
-| 1.3 | Isolated single-node runner merged | Correct lint in follow-on; live namespace run pending. |
-| 1.4 | Native-client workload on follow-on branch | Unit cases written; CI and live run pending. |
-| 1.5 | Private archives and allowlisted summaries added | Local isolated function tests passed; full CI and live export pending. |
+| 1.1 | Smoke failure reporting merged | See the acceptance register for the latest smoke. |
+| 1.2 | Shared synthetic clients merged | Synthetic enrollment and delivery passed in job 153949036027. |
+| 1.3 | Isolated single-node runner merged | 38 checks passed inside the isolated lab. |
+| 1.4 | Native-client workload on follow-on branch | 894 of 894 expected deliveries across the three client populations. |
+| 1.5 | Private archives and allowlisted summaries added | All four allowlisted summaries matched the tested checkout. |
+
+See the [acceptance register](VERIFICATION-AND-BACKLOG.md#current-acceptance-register)
+for revision, scope and results. The separate WAN job failed at broker
+startup on the same revision. Earlier continuation notes are historical.
 
 No new hardware qualification is claimed. See the laboratory README and
 VERIFICATION-AND-BACKLOG.md for procedures and evidence boundaries.

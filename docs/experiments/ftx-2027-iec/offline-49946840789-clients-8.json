@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "tier": "SIMULATED",
+  "source_commit": "7c87c695108cd11890df48b91d687854cc463062",
+  "scenario": "native-workload",
+  "clients": 8,
+  "rounds": 3,
+  "window_seconds": 10.0,
+  "results": [
+    {
+      "expected": 56,
+      "delivered": 56,
+      "missing": 0,
+      "duplicates": 0,
+      "closed_streams": 0,
+      "elapsed_seconds": 10.108
+    },
+    {
+      "expected": 56,
+      "delivered": 56,
+      "missing": 0,
+      "duplicates": 0,
+      "closed_streams": 0,
+      "elapsed_seconds": 10.101
+    },
+    {
+      "expected": 56,
+      "delivered": 56,
+      "missing": 0,
+      "duplicates": 0,
+      "closed_streams": 0,
+      "elapsed_seconds": 10.096
+    }
+  ],
+  "ok": true
+}
