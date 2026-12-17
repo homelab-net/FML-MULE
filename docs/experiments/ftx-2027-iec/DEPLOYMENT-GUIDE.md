@@ -236,6 +236,14 @@ The HaLow kernel and driver have not run on a Pi or a card. Every step is in
    open `http://status.<domain>/` from a phone on each node's Wi-Fi.
    `batctl meshif bat0 neighbors` lists the other node on `wlan1`.
 
+The setup page also recognizes an `mt76x2u` interface as a Wi-Fi mesh
+candidate (B-24). Check the installed adapter against the bench inventory.
+Setup validates each candidate against the region profile independently.
+An undecided `wifi.mesh_channel` leaves that link out. Multiple candidates
+for one bearer require manual review. Neither a detected driver nor a
+configured link proves a working path. Remove the provisioning cable
+before the independent radio tests in [bearer acceptance](BEARER-ACCEPTANCE.md).
+
 The Ethernet cable used to join a node may stay in once HaLow is up: it is a
 second batman-adv path between the two nodes, not a loop, and carries the
 traffic if HaLow drops (`FML-ADR-056`; `mesh-hwsim-2026-12-15.json`).
