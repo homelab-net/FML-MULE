@@ -127,6 +127,14 @@ def snapshot_order(manifest: dict[str, Any]) -> tuple[int, int]:
     return number, created
 
 
+def snapshot_epoch(replica: Path) -> int | None:
+    """Read the takeover number using the same validation as restore."""
+    try:
+        return snapshot_order(json.loads((replica / MANIFEST).read_text()))[0]
+    except (OSError, ValueError):
+        return None
+
+
 def write_epoch(value: int, state: Path = STATE) -> None:
     """Record the takeover number, readable by the LoRa gateway, which sends it."""
     state.mkdir(parents=True, exist_ok=True)
@@ -549,6 +557,8 @@ def promote(
     state: Path = STATE,
     configure: Callable[[], None] | None = None,
     restore_fn: Callable[[], dict[str, Any]] | None = None,
+    *,
+    expected_epoch: int | None = None,
 ) -> int:
     """Make this standby the host; return the new epoch.
 
@@ -559,7 +569,14 @@ def promote(
     import yaml
 
     with _replica_lock(replica):
-        manifest = (restore_fn or restore)()
+        # A pull can publish between the timer decision and this lock.
+        if expected_epoch is not None and snapshot_epoch(replica) != expected_epoch:
+            raise SystemExit("snapshot takeover number changed; retry failover check")
+        manifest = (
+            restore_fn()
+            if restore_fn
+            else restore(replica=replica, conf=conf, state=state)
+        )
         deployment = yaml.safe_load((conf / "deployment.yml").read_text())
         own = yaml.safe_load((conf / "node.yml").read_text())
         (conf / "node.yml").write_text(

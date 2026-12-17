@@ -24,6 +24,7 @@ No combined software or physical acceptance follows from them.
 
 [stop-timeout]: https://github.com/homelab-net/FML-MULE/actions/runs/50028075822/job/154225688608
 [primary-test]: ../../../test/ftx-2027-iec/README.md#compare-primary-interface-selection
+[recovery]: DEPLOYMENT-GUIDE.md#when-the-tak-host-is-lost-simulated-only-backlog-b-26
 [mesh-repair]: https://github.com/homelab-net/FML-MULE/actions/runs/49961795088/job/154000583129
 [stream-check]: https://github.com/homelab-net/FML-MULE/actions/runs/49962070249/job/154002074113
 [workload-check]: https://github.com/homelab-net/FML-MULE/actions/runs/49961487315/job/153998061554
@@ -276,6 +277,10 @@ tags.
   stepping down. The public CA is kept for this purpose. Check the
   designated standby and earlier grants before the drill. Filtering
   future joins cannot withdraw an already copied token.
+- For O-22, exercise both handover and silence with a mismatched
+  takeover number in an isolated lab. Expect the timer to wait.
+  Repeat with a matching copy. Check for one active host and test
+  permitted and blocked users separately. See the [recovery steps][recovery].
 - The [standby test][standby-check] intentionally used a copy taken
   before revocation. The rollback check rejects earlier takeover numbers
   before database changes. It does not establish that the latest account

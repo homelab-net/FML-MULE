@@ -1216,6 +1216,10 @@ def test_only_a_well_formed_heartbeat_on_our_channel_counts() -> None:
         b"FTXHB1 not json",
         b"FTXHB1 " + b'{"e":1,"s":"takeover"}',
         b"FTXHB1 " + b'{"e":-1,"s":"up"}',
+        gw.HEARTBEAT_MAGIC + b'{"e":true,"s":"up"}',
+        gw.HEARTBEAT_MAGIC + b'{"e":"1","s":"handover"}',
+        gw.HEARTBEAT_MAGIC + b'{"e":1.5,"s":"up"}',
+        gw.HEARTBEAT_MAGIC + b'{"e":1e999,"s":"up"}',
         b"OTHER " + b'{"e":1,"s":"up"}',
         b"FTXHB1 " + b"x" * 200,
     ):

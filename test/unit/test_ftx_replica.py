@@ -325,14 +325,17 @@ def test_restore_refuses_a_copy_that_changed_on_disk(tmp_path: Path) -> None:
 def test_promote_makes_the_standby_the_host_at_the_hosts_address(
     tmp_path: Path,
 ) -> None:
-    replica, _ots, conf, state = _standby(tmp_path)
+    replica, ots, conf, state = _standby(tmp_path)
     configured: list[bool] = []
     new = rp.promote(
         replica,
         conf,
         state,
         configure=lambda: configured.append(True),
-        restore_fn=lambda: {"epoch": 0},
+        restore_fn=lambda: rp.restore(
+            replica, ots, conf, state, run=lambda _cmd, _check: None
+        ),
+        expected_epoch=rp.epoch(state),
     )
     node = yaml.safe_load((conf / "node.yml").read_text())
     assert (node["role"], node["index"], node["address"]) == (
@@ -677,3 +680,21 @@ def test_unreadable_retained_order_cannot_be_ignored(tmp_path: Path) -> None:
     (local / rp.MANIFEST).write_text("null")
     assert rp.pull("u", TOKEN, local, files.__getitem__).startswith("refused")
     assert not (local / rp.SNAPSHOT).exists()
+
+
+def test_number_rechecked_before_restore(tmp_path: Path) -> None:
+    replica, _, conf, state = _standby(tmp_path)
+    expected = rp.epoch(state)
+    (replica / rp.MANIFEST).write_text(
+        json.dumps({"epoch": expected + 1, "created": 0})
+    )
+    with pytest.raises(SystemExit, match="takeover number"):
+        rp.promote(
+            replica,
+            conf,
+            state,
+            lambda: pytest.fail("configure"),
+            lambda: pytest.fail("restore"),
+            expected_epoch=expected,
+        )
+    assert rp.epoch(state) == expected

@@ -849,6 +849,14 @@ the locally recorded takeover number. Investigate a refusal using the
 replica pull and failover logs. Check the active host and its clock, then
 obtain a new export. Do not reset the takeover number to force recovery.
 
+For automatic takeover, the recorded host heartbeat and the standby
+copy need the same takeover number. An older number than the local
+record is refused. This applies to both a planned handover and silence
+on both paths. If the timer reports a mismatch, keep the standby
+isolated from participants. Identify the active host, confirm its
+heartbeat and fetch a matching copy before retrying. Manual promotion
+does not compare a heartbeat. Do not use it to bypass a mismatch.
+
 After a host steps down, verify a new successful pull before testing
 handover back. The installer keeps the host's CA for this check. If a
 previous deployment gave the replica token to other nodes, treat the
@@ -862,7 +870,8 @@ before accepting shared service. If uncertain, keep the trial isolated
 with synthetic accounts and use the independent communications plan.
 
 - **The host is gone** (no answer over IP and no heartbeat on LoRa for 3
-  minutes): node 2 restores the copy, takes the host's address and restarts as
+  minutes): with a matching copy, node 2 restores it, takes the host's
+  address and restarts as
   the host, about a minute more. Phones reconnect by themselves with the
   certificates they have; phones that were on the old host's Wi-Fi do so once
   they are in range of node 2's. Anything newer than the last copy is lost.
