@@ -90,6 +90,9 @@ def main() -> int:
         )
     (sides["standby"].state / "replica" / rp.SNAPSHOT).write_bytes(b"copy")
 
+    manifest = sides["standby"].state / "replica" / rp.MANIFEST
+    original = json.dumps({"epoch": rp.epoch(sides["host"].state), "created": 0})
+    manifest.write_text(original)
     radios: dict[str, Any] = {}
 
     def on_recv(packet: dict | None = None, interface: object = None) -> None:
@@ -111,9 +114,9 @@ def main() -> int:
     stepped: list[dict] = []
 
     def decide(name: str, node: dict, now: float, halow_ok: bool) -> dict:
-        def promote() -> int:
+        def promote(number: int) -> int:
             promoted.append(1)
-            new = rp.epoch(sides[name].state) + 1
+            new = number + 1
             rp.write_epoch(new, sides[name].state)
             return new
 
@@ -190,6 +193,15 @@ def main() -> int:
         "local clock before handover receipt: no promotion",
         got["action"] == "wait" and not promoted,
     )
+    manifest.write_text(
+        json.dumps({"epoch": rp.epoch(sides["host"].state) + 1, "created": 0})
+    )
+    got = decide("standby", standby_node, time.time(), True)
+    check(
+        "handover from a different takeover number waits",
+        got["action"] == "wait" and not promoted,
+    )
+    manifest.write_text(original)
     got = decide("standby", standby_node, time.time(), True)
     check(
         "a handover heartbeat: the standby takes over at once",

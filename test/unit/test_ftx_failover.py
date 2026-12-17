@@ -7,6 +7,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
     "ftx_failover", ROOT / "os" / "ftx-2027-iec" / "ftx_failover.py"
@@ -94,6 +96,9 @@ def _standby_files(tmp: Path, copy: bool = True) -> Path:
     (state / "replica").mkdir(parents=True)
     if copy:
         (state / "replica" / rp.SNAPSHOT).write_bytes(b"x")
+        (state / "replica" / rp.MANIFEST).write_text(
+            json.dumps({"epoch": rp.epoch(state), "created": 0})
+        )
     return state
 
 
@@ -114,7 +119,7 @@ def test_the_standby_promotes_after_three_silent_minutes(tmp_path: Path) -> None
             DEP,
             probe=lambda _addr: False,
             rp=rp,
-            promote=lambda: promoted.append(1) or 1,
+            promote=lambda _number: promoted.append(1) or 1,
             step_down=lambda _hb: None,
             state=state,
             heartbeat_file=beat,
@@ -140,7 +145,7 @@ def test_halow_coming_back_resets_the_wait(tmp_path: Path) -> None:
             DEP,
             probe=lambda _a: next(answers),
             rp=rp,
-            promote=lambda: 1,
+            promote=lambda _number: 1,
             step_down=lambda _hb: None,
             state=state,
             heartbeat_file=beat,
@@ -160,7 +165,7 @@ def test_only_the_standby_takes_over(tmp_path: Path) -> None:
         DEP,
         probe=lambda _a: False,
         rp=rp,
-        promote=lambda: 1 / 0,
+        promote=lambda _number: 1 / 0,
         step_down=lambda _hb: None,
         state=state,
         heartbeat_file=tmp_path / "none.json",
@@ -180,7 +185,7 @@ def test_the_old_host_steps_down_when_it_hears_a_newer_one(tmp_path: Path) -> No
         DEP,
         probe=lambda _a: True,
         rp=rp,
-        promote=lambda: 1 / 0,
+        promote=lambda _number: 1 / 0,
         step_down=stepped.append,
         state=state,
         heartbeat_file=beat,
@@ -208,3 +213,89 @@ def test_missing_or_nonfinite_heartbeat_time_cannot_establish_silence() -> None:
 def test_future_receipt_does_not_demote_the_current_host() -> None:
     assert fo.decide_host(NOW, hb(-S, epoch=2), 1)[0] == "serve"
     assert fo.decide_standby(NOW, NOW + S, hb(S), True, 0)[0] == "wait"
+
+
+@pytest.mark.parametrize("bad", [False, True, None, -1, 1.5, "2"])
+def test_bad_takeover_number_cannot_change_roles(bad: object) -> None:
+    beat = {**hb(0, state="handover"), "epoch": bad}
+    assert fo.decide_standby(NOW, None, beat, True, 0)[0] == "wait"
+    beat.update(state="up")
+    assert fo.decide_host(NOW, beat, 0)[0] == "serve"
+
+
+def test_previous_host_silence_cannot_trigger_a_new_takeover() -> None:
+    assert fo.decide_standby(NOW, NOW - S, hb(S), True, 1)[0] == "wait"
+    assert (
+        fo.decide_standby(NOW, NOW - S, {**hb(S), "state": "unknown"}, True, 0)[0]
+        == "wait"
+    )
+
+
+@pytest.mark.parametrize("planned", [True, False])
+def test_wait_for_copy_from_heard_host(tmp_path: Path, planned: bool) -> None:
+    state = _standby_files(tmp_path)
+    beat = tmp_path / "hb.json"
+    number = rp.epoch(state) + 1
+    beat.write_text(json.dumps(hb(0, number, "handover" if planned else "up")))
+    calls = []
+
+    def run(now: float) -> str:
+        return fo.step(
+            now,
+            STANDBY,
+            DEP,
+            lambda _: planned,
+            rp,
+            lambda *args: calls.append(args) or number + 1,
+            lambda _: pytest.fail("step down"),
+            state,
+            beat,
+        )["action"]
+
+    manifest = state / "replica" / rp.MANIFEST
+    manifest.unlink()
+    if not planned:
+        assert run(NOW) == "wait"
+    now = NOW if planned else NOW + S
+    for text in (
+        None,
+        "{",
+        "null",
+        json.dumps({"epoch": number - 1, "created": 0}),
+        json.dumps({"epoch": number + 1, "created": 0}),
+    ):
+        if text is not None:
+            manifest.write_text(text)
+        assert run(now) == "wait"
+        assert not calls
+    manifest.write_text(json.dumps({"epoch": number, "created": 0}))
+    assert run(now) == "promote"
+    assert calls == [(number,)]
+
+
+def test_heartbeat_during_failed_probe_cancels_takeover(tmp_path: Path) -> None:
+    state = _standby_files(tmp_path)
+    beat = tmp_path / "hb.json"
+    beat.write_text(json.dumps(hb(S)))
+    (state / fo.FAILOVER_STATE.name).write_text(
+        json.dumps({"halow_down_since": NOW - S})
+    )
+
+    def probe(_: str) -> bool:
+        beat.write_text(json.dumps(hb(0)))
+        return False
+
+    assert (
+        fo.step(
+            NOW,
+            STANDBY,
+            DEP,
+            probe,
+            rp,
+            lambda _: pytest.fail("fresh heartbeat"),
+            lambda _: pytest.fail("step down"),
+            state,
+            beat,
+        )["action"]
+        == "wait"
+    )

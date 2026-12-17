@@ -476,10 +476,14 @@ def read_heartbeat(packet: dict[str, Any], channel: int) -> dict[str, Any] | Non
         return None
     try:
         body = json.loads(raw[len(HEARTBEAT_MAGIC) :])
-        epoch, state = int(body["e"]), str(body["s"])
+        epoch, state = body["e"], body["s"]
     except (ValueError, KeyError, TypeError):
         return None
-    if state not in ("up", "handover") or not 0 <= epoch < 1 << 31:
+    if (
+        type(epoch) is not int
+        or state not in ("up", "handover")
+        or not 0 <= epoch < 1 << 31
+    ):
         return None
     return {"from": packet.get("fromId") or "", "epoch": epoch, "state": state}
 

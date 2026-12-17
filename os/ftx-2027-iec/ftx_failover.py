@@ -12,6 +12,8 @@ during a partition (TBR-HA-01), for this exercise.
 Runs as root every 15 s (ftx-failover.timer) on the host and the standby.
 
 On the standby (ftx_render.STANDBY_INDEX):
+  - automatic promotion requires the copy and heartbeat to agree on a
+    takeover number at least as new as the local record;
   - it promotes at once when the host's LoRa heartbeat says "handover";
   - it promotes when the host has answered neither on HaLow (its TAK port) nor
     on LoRa (its heartbeat) for SILENCE_S;
@@ -83,6 +85,16 @@ def elapsed(now: float, observed: object) -> float | None:
     return age if math.isfinite(age) and age >= 0 else None
 
 
+def valid_heartbeat(heartbeat: dict[str, Any]) -> bool:
+    """Match the gateway's read_heartbeat number range and states."""
+    number = heartbeat.get("epoch")
+    return (
+        type(number) is int
+        and 0 <= number < 1 << 31
+        and heartbeat.get("state") in ("up", "handover")
+    )
+
+
 def decide_standby(
     now: float,
     halow_down_since: float | None,
@@ -103,14 +115,12 @@ def decide_standby(
             "the host has never been heard on LoRa, so a dead host cannot be "
             "told from a broken HaLow link"
         )
+    if not valid_heartbeat(heartbeat) or heartbeat["epoch"] < own_epoch:
+        return "wait", "invalid or older host heartbeat"
     silent_lora = elapsed(now, heartbeat.get("heard_at"))
     if silent_lora is None:
         return "wait", "unusable local heartbeat receipt time"
-    if (
-        heartbeat.get("epoch", -1) >= own_epoch
-        and silent_lora < SILENCE_S
-        and heartbeat.get("state") == "handover"
-    ):
+    if silent_lora < SILENCE_S and heartbeat.get("state") == "handover":
         return "promote", "the host handed over"
     if halow_down_since is None:
         return "wait", "the host answers over IP"
@@ -131,7 +141,7 @@ def decide_host(
     now: float, heartbeat: dict[str, Any] | None, own_epoch: int
 ) -> tuple[str, str]:
     """Return ("step_down" or "serve", why) for a node that is the host."""
-    if heartbeat is None:
+    if heartbeat is None or not valid_heartbeat(heartbeat):
         return "serve", "no other host heard"
     age = elapsed(now, heartbeat.get("heard_at"))
     if age is None or age >= SILENCE_S:
@@ -170,7 +180,8 @@ def tak_port_answers(address: str) -> bool:
 def read_json(path: Path) -> dict[str, Any] | None:
     """Read a small JSON file; missing or broken is None."""
     try:
-        return json.loads(path.read_text("utf-8"))
+        value = json.loads(path.read_text("utf-8"))
+        return value if isinstance(value, dict) else None
     except (OSError, ValueError):
         return None
 
@@ -181,16 +192,16 @@ def step(
     deployment: dict[str, Any],
     probe: Callable[[str], bool],
     rp: Any,  # noqa: ANN401 - ftx_replica, loaded by path
-    promote: Callable[[], int],
+    promote: Callable[[int], int],
     step_down: Callable[[dict[str, Any]], None],
     state: Path = STATE,
     heartbeat_file: Path = HEARTBEAT_FILE,
 ) -> dict[str, Any]:
     """Run one check and act on it; return what was decided."""
-    heartbeat = read_json(heartbeat_file)
     own = rp.epoch(state)
     record = read_json(state / FAILOVER_STATE.name) or {}
     if node.get("role") == "authority":
+        heartbeat = read_json(heartbeat_file)
         action, why = decide_host(now, heartbeat, own)
         if action == "step_down":
             step_down(heartbeat or {})
@@ -203,12 +214,24 @@ def step(
     elif record.get("halow_down_since") is None:
         record["halow_down_since"] = now
     (state / FAILOVER_STATE.name).write_text(json.dumps(record) + "\n")
+    # A heartbeat can arrive while the IP probe waits for a timeout.
+    heartbeat = read_json(heartbeat_file)
     have_copy = (state / "replica" / rp.SNAPSHOT).exists()
     action, why = decide_standby(
         now, record.get("halow_down_since"), heartbeat, have_copy, own
     )
     if action == "promote":
-        why += f"; takeover number {promote()}"
+        if (
+            heartbeat is None
+            or rp.snapshot_epoch(state / "replica") != heartbeat["epoch"]
+        ):
+            action, why = (
+                "wait",
+                "check the active host and fetch a matching standby copy",
+            )
+        else:
+            new = promote(heartbeat["epoch"])
+            why += f"; takeover number {new}"
     return {"role": "standby", "action": action, "why": why}
 
 
@@ -242,7 +265,13 @@ def main(argv: list[str] | None = None) -> int:
         rp._run(["/opt/fml-ftx/repo/os/ftx-2027-iec/install.sh", "--configure"])
 
     got = step(
-        time.time(), node, deployment, tak_port_answers, rp, rp.promote, step_down
+        time.time(),
+        node,
+        deployment,
+        tak_port_answers,
+        rp,
+        lambda number: rp.promote(expected_epoch=number),
+        step_down,
     )
     print(json.dumps({"ev": "failover check", **got}))
     return 0

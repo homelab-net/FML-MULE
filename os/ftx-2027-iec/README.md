@@ -25,7 +25,7 @@ change any production decision. Every place it departs from one is listed in
 | `examples/` | An example deployment and two example nodes in `examples/nodes/`, with fake values only. |
 | `ftx_radio.py` | Sets a Meshtastic radio plugged in by USB to the exercise's channel, region and settings, and writes the channel as the Meshtastic apps' share link for the setup page's QR code. Runs as root in the LoRa gateway's environment. Before each gateway start it finds the node's radio, or sets up a replacement plugged in its place. |
 | `ftx_replica.py` | Keeps a standby copy of the TAK host on node 2 (accounts, the CA, settings, uploads and refused radios), applies radio refusals during fallback and restores the copy when node 2 takes over (backlog B-26). |
-| `ftx_failover.py` | Decides from the HaLow link and the host's LoRa heartbeat when node 2 takes over as TAK host, and when a returning old host steps down (backlog B-26). |
+| `ftx_failover.py` | Checks host reachability over IP and LoRa, requires a matching standby takeover number for automatic promotion and decides when a returning old host steps down (backlog B-26). |
 | `ftx_teardown.py` | After the exercise, stops writers, clears exercise files and keys, checks for residual files and returns to setup mode with software and maps retained (DEPLOYMENT-GUIDE.md section 13). |
 | `ftx_collect.py` | After an owner test: one command that gathers the node's version, settings, service states, logs and network and mesh state into one file to send back, with secrets and callsigns taken out. |
 | `halow-hat/` | Optional: Wi-Fi HaLow on the node itself with a Heltec HT-HC01P HAT, by a Morse-patched kernel bundle and a bench test. Not used by `install.sh`. |
