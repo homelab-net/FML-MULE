@@ -925,7 +925,16 @@ sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_teardown.py plan      # what 
 sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_teardown.py run --yes
 ```
 
-It stops the services and deletes the TAK database (accounts, positions, chat,
+The plan previews files at that moment. The confirmed run stops the
+services, including nginx, before listing files again. It includes a
+standby or split archive created during shutdown and clears the old
+portal status report and temporary status file. It checks the file
+inventory and log sizes again before starting setup. If a required
+cleanup tool is missing or files remain, keep the node out of service,
+resolve the failure and rerun the plan before retrying. A clean file
+check alone does not prove that an old credential is refused.
+
+The run deletes the TAK database (accounts, positions, chat,
 markers, device details), the CA and every certificate it issued, OpenTAKServer's
 settings, uploads and logs, RabbitMQ's queued messages, the node's deployment
 and secrets (Wi-Fi passphrase, radio channel key, administrator password), the
@@ -943,7 +952,10 @@ participant's radio still on the old channel cannot reach the next exercise,
 whose key is new.
 
 *Lab-tested* (`teardown-lab-2026-12-15.json`): on a used host in a container,
-16 of 16 checks, including a new CA, the exercise's phone certificate refused
+16 of 16 checks on the earlier procedure, including a new CA, the exercise's phone certificate refused
 on 8089, no accounts or device records left, the old administrator password
 refused and the map file kept. Not tested: the systemd stop, the journal
-vacuum, the restart, an access node and a Pi.
+vacuum, the restart, an access node and a Pi. Repeat the updated
+procedure in the disposable lab and on each node role. Confirm the new
+setup name, absence of old copies and old status, refusal of the previous
+credentials and retention of the intended map files.

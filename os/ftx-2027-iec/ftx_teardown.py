@@ -16,8 +16,9 @@ markers, device details), OpenTAKServer's data folder (the CA and every
 certificate it issued, its settings, uploads and logs), RabbitMQ's queued
 messages, the node's deployment and secrets (Wi-Fi passphrase, radio channel
 key, administrator password, replica token, the setup Wi-Fi), the standby copy
-and split files, the radios heard, the web server's logs, the DHCP leases and
-the system journal. It keeps the installed software, the map files and
+and split files, the previous status report, the radios heard, the web
+server's logs, the DHCP leases and the system journal. It keeps the
+installed software, the map files and
 ots.env, which holds only the database login and the CA key's password for the
 next CA (the old CA key is deleted with the CA).
 
@@ -34,6 +35,7 @@ the host before running this (DEPLOYMENT-GUIDE.md section 13).
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -58,7 +60,7 @@ NGINX_LOGS = Path("/var/log/nginx")
 #: Every unit that writes what is deleted. systemctl(1): "patterns are
 #: matched against the primary names of units currently in memory", so the
 #: ftx-* pattern stops the node's own units and timers that are loaded.
-UNITS = ("ftx-*", "opentakserver", "cot_parser", "eud_handler_ssl", "dnsmasq")
+UNITS = ("nginx", "ftx-*", "opentakserver", "cot_parser", "eud_handler_ssl", "dnsmasq")
 INSTALL = Path(__file__).resolve().parent / "install.sh"
 
 Run = Callable[[list[str]], None]
@@ -70,6 +72,7 @@ class Plan:
 
     delete: tuple[Path, ...]
     truncate: tuple[Path, ...]
+    ots_installed: bool
 
 
 def _children(folder: Path, keep: Iterable[str], hidden: bool = True) -> list[Path]:
@@ -95,20 +98,41 @@ def plan(
     OpenTAKServer's home keeps its shell dot-files (the ots user's skeleton);
     everything else there is the server's data folder.
     """
+    for root in (conf, state, ots_home, nginx_logs):
+        if root.is_symlink():
+            raise RuntimeError("refusing a linked cleanup directory")
     delete = [
         *_children(conf, KEEP_CONF),
         *_children(state, KEEP_STATE),
         *_children(ots_home, (), hidden=False),
     ]
+    # ftx_status.write publishes via a temporary file. Neither report
+    # belongs to the next exercise, even when the map files are kept.
+    pages = state / "www"
+    if pages.is_symlink():
+        raise RuntimeError("refusing a linked portal directory")
+    for name in ("status.json", ".status.json.tmp"):
+        report = pages / name
+        if report.is_symlink() or report.exists():
+            delete.append(report)
     if leases.exists():
         delete.append(leases)
     truncate: list[Path] = []
     if nginx_logs.is_dir():
         for p in sorted(nginx_logs.iterdir()):
-            # Rotated copies go; the live files are emptied, because nginx
-            # keeps them open and reopens them only on a signal.
-            (truncate if p.suffix == ".log" else delete).append(p)
-    return Plan(tuple(delete), tuple(truncate))
+            # Keep regular log files empty. Unlink a symlink itself.
+            if (
+                p.suffix == ".log"
+                and not p.is_symlink()
+                and p.is_file()
+                and p.stat().st_nlink == 1
+            ):
+                truncate.append(p)
+            else:
+                delete.append(p)
+    # install.sh writes ots.env on a standard install, including a standby.
+    installed = (conf / "ots.env").is_file() or (ots_home / "config.yml").is_file()
+    return Plan(tuple(delete), tuple(truncate), installed)
 
 
 def _remove(path: Path) -> None:
@@ -123,7 +147,9 @@ def run_cmd(cmd: list[str]) -> None:
     subprocess.run(cmd, check=True)  # noqa: S603 (fixed argument lists)
 
 
-def teardown(p: Plan, run: Run = run_cmd, lab: bool = False) -> None:
+def teardown(
+    build_plan: Callable[[], Plan], run: Run = run_cmd, lab: bool = False
+) -> None:
     """Stop the services, clear what they recorded, return to setup mode.
 
     The order matters: the services stop first so nothing writes while it is
@@ -131,11 +157,19 @@ def teardown(p: Plan, run: Run = run_cmd, lab: bool = False) -> None:
     """
     if not lab:
         run(["systemctl", "stop", *UNITS])
-    if shutil.which("dropdb"):
+    # Writers may create one last archive or lease as they stop.
+    p = build_plan()
+    required = ["dropdb", "rabbitmqctl"] if p.ots_installed else []
+    if not lab:
+        required.append("journalctl")
+    for command in required:
+        if not shutil.which(command):
+            raise RuntimeError(f"missing cleanup command: {command}")
+    if p.ots_installed or shutil.which("dropdb"):
         # dropdb(1): "--if-exists Do not throw an error if the database does
         # not exist." install.sh creates it again, empty, with PostGIS.
         run(["runuser", "-u", "postgres", "--", "dropdb", "--if-exists", "ots"])
-    if shutil.which("rabbitmqctl"):
+    if p.ots_installed or shutil.which("rabbitmqctl"):
         # rabbitmqctl(8), reset: "Returns a RabbitMQ node to its virgin state
         # ... deletes all persistent messages." OpenTAKServer keeps messages
         # for a phone that is away for up to a day (OTS_RABBITMQ_TTL).
@@ -145,14 +179,24 @@ def teardown(p: Plan, run: Run = run_cmd, lab: bool = False) -> None:
     for path in p.delete:
         _remove(path)
     for path in p.truncate:
-        path.write_bytes(b"")
-    if not lab and shutil.which("journalctl"):
+        # Never follow a replaced log link or recreate a vanished log.
+        fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW)
+        try:
+            if os.fstat(fd).st_nlink != 1:
+                raise RuntimeError("log link count changed during teardown")
+            os.ftruncate(fd, 0)
+        finally:
+            os.close(fd)
+    if not lab:
         # journalctl(1): "--vacuum-time= ... Removes the oldest archived
         # journal files until ... the specified ... time" is reached; "--rotate
         # ... marks the currently active journal files as archived", so the
         # vacuum reaches what was just written too.
         run(["journalctl", "--rotate"])
         run(["journalctl", "--vacuum-time=1s"])
+    remaining = build_plan()
+    if remaining.delete or any(path.stat().st_size for path in remaining.truncate):
+        raise RuntimeError("residual exercise files remain; setup not restarted")
     args = [str(INSTALL), "--standard", "--configure"]
     run([*args, "--lab"] if lab else args)
 
@@ -163,11 +207,15 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("plan", help="list what would be deleted")
     r = sub.add_parser("run", help="delete it and restart in setup mode")
-    r.add_argument("--yes", action="store_true", help="confirm: nothing is kept")
+    r.add_argument(
+        "--yes",
+        action="store_true",
+        help="confirm removal of exercise records and keys",
+    )
     r.add_argument("--lab", action="store_true", help="no systemd, no restart")
     a = ap.parse_args(argv)
-    p = plan()
     if a.cmd == "plan":
+        p = plan()
         for path in p.delete:
             print(f"delete   {path}")
         for path in p.truncate:
@@ -176,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     if not a.yes:
         print("ftx_teardown: nothing done; add --yes to delete", file=sys.stderr)
         return 2
-    teardown(p, lab=a.lab)
+    teardown(plan, lab=a.lab)
     return 0
 
 

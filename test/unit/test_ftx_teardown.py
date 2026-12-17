@@ -18,6 +18,12 @@ sys.modules["ftx_teardown"] = td
 spec.loader.exec_module(td)
 
 
+@pytest.fixture(autouse=True)
+def installed_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simulate installed commands for the recording runner."""
+    monkeypatch.setattr(td.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+
 def node_tree(tmp: Path) -> dict[str, Path]:
     """Make a used host's folders with what an exercise leaves behind."""
     conf, state, ots = tmp / "conf", tmp / "state", tmp / "ots"
@@ -92,12 +98,8 @@ def test_plan_on_a_node_never_set_up(tmp_path: Path) -> None:
     assert p.delete == () and p.truncate == ()
 
 
-def test_teardown_clears_in_order_and_returns_to_setup_mode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_teardown_clears_in_order_and_returns_to_setup_mode(tmp_path: Path) -> None:
     t = node_tree(tmp_path)
-    p = td.plan(**t)
-    monkeypatch.setattr(td.shutil, "which", lambda name: f"/usr/bin/{name}")
     seen: list[list[str]] = []
     state_when: dict[str, bool] = {}
 
@@ -107,7 +109,7 @@ def test_teardown_clears_in_order_and_returns_to_setup_mode(
             # The database goes while the files that name it are still there.
             state_when["ca_at_dropdb"] = (t["ots_home"] / "ca").exists()
 
-    td.teardown(p, run=run)
+    td.teardown(lambda: td.plan(**t), run=run)
     names = [c[0] if c[0] != "runuser" else c[4] for c in seen]
     assert names[0] == "systemctl" and seen[0][1] == "stop"
     assert names.index("dropdb") < names.index("journalctl")
@@ -124,13 +126,10 @@ def test_teardown_clears_in_order_and_returns_to_setup_mode(
     assert (t["nginx_logs"] / "access.log").read_text() == ""
 
 
-def test_lab_teardown_leaves_systemd_and_the_journal_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_lab_teardown_leaves_systemd_and_the_journal_alone(tmp_path: Path) -> None:
     t = node_tree(tmp_path)
-    monkeypatch.setattr(td.shutil, "which", lambda name: f"/usr/bin/{name}")
     seen: list[list[str]] = []
-    td.teardown(td.plan(**t), run=seen.append, lab=True)
+    td.teardown(lambda: td.plan(**t), run=seen.append, lab=True)
     assert not any(c[0] in ("systemctl", "journalctl") for c in seen)
     assert seen[-1][-1] == "--lab"
 
@@ -147,3 +146,109 @@ def test_install_returns_to_setup_mode_without_touching_a_radio() -> None:
     # The new setup Wi-Fi is printed before the restart, not after it.
     printed = install.index("sed -n 's/^SETUP_/  /p'")
     assert printed < install.index("systemctl reboot")
+
+
+def test_stop_collects_final_split_and_status(tmp_path: Path) -> None:
+    t = node_tree(tmp_path)
+    final = t["state"] / "split-final"
+    status = t["state"] / "www" / "status.json"
+    temp = status.with_name(".status.json.tmp")
+    status.write_text("old checks")
+    commands = []
+
+    def run(cmd: list[str]) -> None:
+        commands.append(cmd)
+        if cmd[:2] == ["systemctl", "stop"]:
+            final.mkdir()
+            (final / "snapshot.tar").write_bytes(b"synthetic")
+            temp.write_text("partial")
+
+    td.teardown(lambda: td.plan(**t), run=run)
+    assert not final.exists()
+    assert not status.exists() and not temp.exists()
+    assert "nginx" in commands[0]
+    assert (t["state"] / "maps" / "area.mbtiles").read_bytes() == b"tiles"
+
+
+def test_plan_targets_status_but_preserves_map_pages(tmp_path: Path) -> None:
+    t = node_tree(tmp_path)
+    public = t["state"] / "www"
+    old = public / "status.json"
+    old.write_text("old")
+    p = td.plan(**t)
+    assert old in p.delete and old.read_text() == "old"
+    assert public / "index.html" not in p.delete
+
+
+def test_residual_copy_prevents_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    t = node_tree(tmp_path)
+    original = td._remove
+
+    def remove(path: Path) -> None:
+        original(path)
+        if path == t["state"] / "replica":
+            (t["state"] / "split-late").mkdir()
+
+    monkeypatch.setattr(td, "_remove", remove)
+    seen = []
+    with pytest.raises(RuntimeError, match="residual"):
+        td.teardown(lambda: td.plan(**t), run=seen.append)
+    assert all("--configure" not in cmd for cmd in seen)
+
+
+def test_symlinked_log_never_truncates_its_target(tmp_path: Path) -> None:
+    t = node_tree(tmp_path)
+    retained = t["state"] / "maps" / "area.mbtiles"
+    link = t["nginx_logs"] / "other.log"
+    link.symlink_to(retained)
+    td.teardown(lambda: td.plan(**t), run=[].append, lab=True)
+    assert retained.read_bytes() == b"tiles"
+    assert not link.is_symlink()
+
+
+@pytest.mark.parametrize("missing", ["dropdb", "rabbitmqctl", "journalctl"])
+def test_missing_cleanup_command_preserves_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    t = node_tree(tmp_path)
+    monkeypatch.setattr(
+        td.shutil, "which", lambda name: None if name == missing else f"/usr/bin/{name}"
+    )
+    seen = []
+    with pytest.raises(RuntimeError, match=missing):
+        td.teardown(lambda: td.plan(**t), run=seen.append)
+    assert (t["state"] / "replica" / "snapshot.tar").is_file()
+    assert not any("--configure" in cmd or "dropdb" in cmd for cmd in seen)
+
+
+def test_linked_log_root_is_refused(tmp_path: Path) -> None:
+    t = node_tree(tmp_path)
+    alias = tmp_path / "alias"
+    alias.symlink_to(t["nginx_logs"], target_is_directory=True)
+    t["nginx_logs"] = alias
+    with pytest.raises(RuntimeError, match="linked"):
+        td.plan(**t)
+
+
+def test_linked_log_preserves_other_file(tmp_path: Path) -> None:
+    t = node_tree(tmp_path)
+    retained = t["state"] / "maps" / "area.mbtiles"
+    (t["nginx_logs"] / "other.log").hardlink_to(retained)
+    td.teardown(lambda: td.plan(**t), run=[].append, lab=True)
+    assert retained.read_bytes() == b"tiles"
+
+
+def test_log_reopened_during_journal_cleanup_prevents_setup(tmp_path: Path) -> None:
+    t = node_tree(tmp_path)
+    seen = []
+
+    def run(cmd: list[str]) -> None:
+        seen.append(cmd)
+        if cmd[0] == "journalctl":
+            (t["nginx_logs"] / "access.log").write_text("late record")
+
+    with pytest.raises(RuntimeError, match="residual"):
+        td.teardown(lambda: td.plan(**t), run=run)
+    assert all("--configure" not in cmd for cmd in seen)
