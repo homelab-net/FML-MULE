@@ -84,11 +84,21 @@ GPS, real radios or physical reboot. Those remain separate scenarios.
 
 ## Bootstrap and account revocation (Epic 2.5)
 
-The isolated workload job also enrolls two test users and checks the
-Marti roster over 8443 using their original certificates. After the
-blocklist changes, one request should receive 403 and the control 200.
-This checks fresh requests only. Existing native streams require a
-separate disconnect and reconnection demonstration.
+The isolated workload job checks the Marti roster over 8443. It enrolls
+two synthetic devices on one account, keeps both key pairs in separate
+temporary directories and records whether the first still works after
+the second enrollment. This observation grants no revocation credit.
+After the account block and nginx reload, require 403 for both devices.
+Enroll a replacement under a separate synthetic account. Require 200
+for the replacement and the unaffected control, and 403 again for both
+previous devices. This checks fresh requests only. Existing native
+streams require a separate disconnect and reconnection demonstration.
+
+The same job verifies each original chain with OpenSSL against only
+the lab CA. It checks the current time and then a verification instant
+one second past the leaf's encoded expiry. An issuer error alone does
+not count as a client expiry refusal. This offline check changes no
+clock and does not demonstrate handset or live listener expiry behavior.
 
 The authority's nginx unit depends on the existing administrator bootstrap.
 The lab startup script runs bootstrap before starting nginx. Bootstrap
