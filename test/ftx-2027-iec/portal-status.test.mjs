@@ -17,8 +17,16 @@ const snapshot = {
   checks: [{label: "Example service", state: "ok"}]
 };
 
-async function view() {
-  let clock = now, refresh, expiry, delay, result = snapshot;
+async function view(at = now) {
+  let clock = at, result = snapshot;
+  const timers = new Map();
+  function schedule(fn, ms) {
+    timers.set(fn, ms);
+    return fn;
+  }
+  function timer(name) {
+    return [...timers].find(([fn]) => fn.name === name);
+  }
   const el = {
     children: [], textContent: "",
     replaceChildren(...children) { this.children = children; this.textContent = ""; },
@@ -27,16 +35,20 @@ async function view() {
   vm.runInNewContext(script, {
     document: { getElementById: () => el, createElement: () => ({}) },
     Date: class extends Date { static now() { return clock; } },
-    setInterval(fn, ms) { refresh = fn; assert.equal(ms, interval); },
-    setTimeout(fn, ms) { expiry = fn; delay = ms; },
-    clearTimeout() { expiry = undefined; },
+    setInterval: schedule, setTimeout: schedule,
+    clearTimeout(id) { timers.delete(id); },
     fetch: async () => ({ok: true, json: async () => result})
   });
   await new Promise(resolve => setImmediate(resolve));
   return {
     el,
-    async update(value, at = now) { clock = at; result = value; await refresh(); },
-    expire() { assert.equal(delay, interval + accuracy); expiry(); }
+    async update(value, at = now) { clock = at; result = value; await timer("load")[0](); },
+    nextDelay() { return timer("load")[1]; },
+    expire() {
+      const [expire, delay] = timer("stale");
+      assert.equal(delay, interval + accuracy);
+      expire();
+    }
   };
 }
 
@@ -74,5 +86,18 @@ test("missing, invalid and future times or malformed checks clear prior results"
     await v.update({...snapshot, ...change});
     assert.equal(v.el.children.length, 0);
     assert.match(v.el.textContent, /unknown/i);
+  }
+});
+
+test("a mid-cycle visit fetches the next healthy sample before expiry", async () => {
+  const offset = interval * 2 / 3;
+  const v = await view(now + offset);
+  let at = now + offset;
+  for (let cycle = 1; cycle <= 3; cycle++) {
+    const produced = now + cycle * interval;
+    at += v.nextDelay();
+    assert.ok(at >= produced && at < produced + accuracy);
+    await v.update({...snapshot, checked_at: new Date(produced).toISOString()}, at);
+    assert.equal(v.el.children[0].className, "ok");
   }
 });

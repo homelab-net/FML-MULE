@@ -20,7 +20,7 @@ radio, 911, or any emergency communications plan.</p>
 
 <h2>Service status</h2>
 <p>These node checks do not confirm account access or message delivery.</p>
-<div class="box" id="status" role="status">Status not loaded yet. It refreshes every 30 seconds.</div>
+<div class="box" id="status" role="status">Status not loaded yet. It refreshes automatically.</div>
 
 <h2>1. Choose how to participate</h2>
 <p>Use a compatible native TAK app whenever available. The browser is a
@@ -118,10 +118,12 @@ after the exercise.</p>
 <script>
 // Match OnUnitActiveSec and AccuracySec in units/ftx-status.timer.
 // A poll does not extend the lifetime of an old observation.
-const pollMs = 30000;
-const observationWindowMs = pollMs + 5000;
+const producerMs = 30000;
+const accuracyMs = 5000;
+const observationWindowMs = producerMs + accuracyMs;
 const panel = document.getElementById("status");
 let expiry;
+let refresh;
 let generation = 0;
 
 function unknown(reason) {
@@ -136,6 +138,9 @@ function stale() {
 }
 
 async function load() {
+  // Keep a retry even if the network hangs. Expiry is independent.
+  clearTimeout(refresh);
+  refresh = setTimeout(load, producerMs);
   const request = ++generation;
   try {
     const response = await fetch("/status.json", { cache: "no-store" });
@@ -166,12 +171,16 @@ async function load() {
     panel.className = "box";
     clearTimeout(expiry);
     expiry = setTimeout(stale, observationWindowMs - age);
+    // Aim for the middle of the scheduler allowance after the next
+    // update. Retry late producers without looping on a frozen file.
+    clearTimeout(refresh);
+    const untilUpdate = producerMs + accuracyMs / 2 - age;
+    refresh = setTimeout(load, Math.max(accuracyMs / 4, untilUpdate));
   } catch {
     if (request === generation) unknown("Could not read the node checks. Verify Wi-Fi and retry.");
   }
 }
 load();
-setInterval(load, pollMs);
 </script>
 </body>
 </html>
