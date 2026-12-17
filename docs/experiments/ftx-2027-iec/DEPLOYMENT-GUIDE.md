@@ -782,6 +782,13 @@ with internet downloads the same area itself, and one without copies it from
 the host over HaLow (the Program Owner's rule, 2026-12-14). What it does not do
 yet is in backlog item B-16.
 
+If the wizard reports **Administrator sign-in unavailable**, wait for
+the local TAK service to recover. Select **Return to sign-in** and try
+once. Repeated attempts still count toward the sign-in limit. Keep the
+existing administrator password. A setup or role transition can also
+keep the wizard unavailable. Follow the recovery checks before returning
+the node to service.
+
 On a phone, tap the map to fill the centre field. Confirm the coordinates
 before choosing **Show the area and its size**. If tiles are missing,
 enter a known position instead. The map scales with the available width.
