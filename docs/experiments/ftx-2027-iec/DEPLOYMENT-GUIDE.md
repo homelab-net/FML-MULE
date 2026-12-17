@@ -240,10 +240,9 @@ The Ethernet cable used to join a node may stay in once HaLow is up: it is a
 second batman-adv path between the two nodes, not a loop, and carries the
 traffic if HaLow drops (`FML-ADR-056`; `mesh-hwsim-2026-12-15.json`).
 
-Owner test O-15 is the go or no-go for all of this. If it fails, the nodes
-still talk over the LoRa fallback (positions and chat only, section 7); the
-5 GHz link on the ALFA adapters (backlog B-24) is the other option, at shorter
-range.
+O-15 gates the HaLow path. The exercise also requires the Alfa path
+and independent LoRa operation. If any path fails, record the failure
+and seek owner approval before rehearsing a reduced exercise.
 
 ### Three or more nodes (*untested*)
 
@@ -343,13 +342,13 @@ traffic; it needs no MULE and no phone. From the 2.7.26 firmware source:
 ### LoRa fallback between the nodes (*simulated only*)
 
 With a radio on each node, the two nodes keep exchanging positions and All
-Chat over LoRa when HaLow between them drops (`INITIAL-CAPABILITY.md`
+Chat over LoRa when both IP links fail (`INITIAL-CAPABILITY.md`
 section 5). Nothing extra to set up beyond the radio and `lora_device` in the
 access node's file; the installer configures both gateways.
 
-- **HaLow up:** node B's gateway stands by and relays nothing. Phones on both
+- **IP service available** node B's gateway stands by and relays nothing. Phones on both
   nodes use OpenTAKServer as usual.
-- **HaLow down:** after about 30 s node B's gateway starts relaying between
+- **Both IP paths down** after about 30 s node B's gateway starts relaying between
   LoRa and ATAK's mesh multicast on node B's Wi-Fi. ATAK phones on node B see
   node A's people and All Chat, at most one position per person every 120 s.
   Direct chats cross both ways: node B's gateway gives node A's people its
@@ -357,7 +356,7 @@ access node's file; the installer configures both gateways.
   direct chat goes to the gateway and over LoRa, and a direct chat for one
   node B phone goes to that phone only. Markers, files and maps do not cross
   this way.
-- **HaLow back:** about 60 s later node B's gateway stands by again and phones
+- **IP service restored** about 60 s later node B's gateway stands by again and phones
   reconnect to the server on their own. A message may show twice around a
   switch.
 - **Check it:** `journalctl -u ftx-lora-gw` on node B shows `"failover"` lines
@@ -744,27 +743,25 @@ met hardware.
   as red for an hour afterwards.
 - **The whole node hangs:** the board's hardware watchdog reboots it after 15
   seconds. Owner test O-21 checks the board has one.
-- **A HaLow link drops:** the status page shows "Link to mule-2" (or "Link to
-  TAK host" on a client) as red, with the time it went down. The 802.11s mesh
-  should rejoin by itself when the peer is heard again (untested); nothing restarts the HaLow
-  link if its driver stops (`dmesg | grep -i morse`; restarting the node is the
-  fix today).
+- **One mesh path drops.** The other path may keep the node reachable.
+  Confirm service and path counters separately. An interface presence
+  check alone cannot show a working association.
 
 ### When the TAK host is lost (*simulated only*; backlog B-26)
 
 The first client node (node 2) is the standby. Every 5 minutes it fetches a
-copy of the host over HaLow: accounts, the CA, settings and uploads. Both nodes
+copy of the host over IP: accounts, the CA, settings and uploads. Both nodes
 need their Meshtastic radio for the takeover to be automatic, because the
 host's heartbeat on LoRa is how the standby tells a dead host from a broken
 HaLow link.
 
-- **The host is gone** (no answer on HaLow and no heartbeat on LoRa for 3
+- **The host is gone** (no answer over IP and no heartbeat on LoRa for 3
   minutes): node 2 restores the copy, takes the host's address and restarts as
   the host, about a minute more. Phones reconnect by themselves with the
   certificates they have; phones that were on the old host's Wi-Fi do so once
   they are in range of node 2's. Anything newer than the last copy is lost.
-- **HaLow is down but the host is heard on LoRa:** no takeover. The LoRa
-  fallback carries positions and chat until HaLow comes back.
+- **IP is down but the host is heard on LoRa:** no takeover. The LoRa
+  fallback carries positions and chat until IP service returns.
 - **A planned shutdown of the host:** run `sudo python3
   /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py handover` on it and wait a
   minute before powering it off; node 2 takes over at once.

@@ -176,6 +176,11 @@ references, is in `VERIFICATION-AND-BACKLOG.md` section 2.
 
 ## 5. LoRa fallback between the nodes (built, SIMULATED)
 
+The original scenario below had a single IP radio path. With Alfa and
+HaLow available, loss of one path leaves the other carrying IP. Exercise
+fallback with both paths interrupted and no provisioning cable. Follow
+the [three-path acceptance procedure](BEARER-ACCEPTANCE.md).
+
 The Program Owner asked on 2026-12-13 that the two nodes stay connected over
 Meshtastic when HaLow between them drops, with plain relay radios extending the
 separation. This follows the production design: LoRa is a separate non-IP
