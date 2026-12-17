@@ -16,6 +16,12 @@ if __name__ == "__main__":
         or home == Path("/var/lib/ots")
     ):
         raise RuntimeError("requires disposable unprivileged standby")
+
+    def safe_failure(kind: type, _error: object, _trace: object) -> None:
+        with os.fdopen(int(sys.argv[1]), "w") as signal:
+            print(kind.__name__, file=signal)
+
+    sys.excepthook = safe_failure
     app = create_app(cli=False)
     if app.config["SQLALCHEMY_DATABASE_URI"] != os.environ["SQLALCHEMY_DATABASE_URI"]:
         raise RuntimeError("unexpected restored database")

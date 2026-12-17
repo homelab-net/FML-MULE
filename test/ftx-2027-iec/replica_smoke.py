@@ -119,7 +119,10 @@ def check_web(
                 raise RuntimeError("standby API startup timed out")
             port = ready.readline().strip()
             if not port.isdecimal():
-                raise RuntimeError("standby API failed to start")
+                reason = (
+                    port if re.fullmatch(r"[A-Za-z]+Error", port) else "no ready signal"
+                )
+                raise RuntimeError(f"standby API failed to start ({reason})")
             api = boot.Api(f"https://ots.ftx.lan:{port}")
             api.opener = urllib.request.build_opener(
                 urllib.request.ProxyHandler({}),
@@ -185,9 +188,12 @@ def check_restore() -> None:
         replica.restore(copy, ots, conf, state, run=run)
         if not expected or account_rows(target) != expected:
             raise RuntimeError("restored account rows differ")
-        for name in ("ca.pem", "ftx-browser/server.pem", "ftx-browser/server.key"):
-            restored = ots / "ca" / name
-            if restored.read_bytes() != (replica.OTS_HOME / "ca" / name).read_bytes():
+        for relative in ("ca.pem", "ftx-browser/server.pem", "ftx-browser/server.key"):
+            restored = ots / "ca" / relative
+            if (
+                restored.read_bytes()
+                != (replica.OTS_HOME / "ca" / relative).read_bytes()
+            ):
                 raise RuntimeError("restored TLS material differs")
         if (ots / "ca/ftx-browser/server.key").stat().st_mode & 0o077:
             raise RuntimeError("restored key is not private")
@@ -196,7 +202,9 @@ def check_restore() -> None:
         ).read_bytes():
             raise RuntimeError("restored administrator file differs")
         print("PASS  restored account rows, TLS material and administrator file")
-        status, _ = admin.post("/api/user/deactivate", {"username": name})
-        if status != 200 or smoke.ots_bootstrap.Api(admin.base).login(name, password):
+        status, result = admin.post("/api/user/deactivate", {"username": name})
+        if status != 200 or result.get("success") is not True:
+            raise RuntimeError(f"source deactivation failed (HTTP {status})")
+        if smoke.ots_bootstrap.Api(admin.base).login(name, password):
             raise RuntimeError("source account still active after snapshot")
         check_web(ots, target, name, password, context)
