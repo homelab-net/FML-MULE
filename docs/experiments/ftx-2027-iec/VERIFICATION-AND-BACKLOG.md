@@ -21,16 +21,23 @@ All four exported summaries match it. Evidence tier: `SIMULATED`.
 | 2.1–2.3 | PASS in part | The portal served, created an ordinary account and enrolled it. Handset certificate trust and location remain open. |
 | 2.4–2.5 | PASS in part | Anonymous denial, role separation, administrator bootstrap, fresh and existing HTTP session denial, reactivation and login passed in the [job log][load-job]. Active stream revocation and startup exposure remain open. |
 | 2.6 | NOT RUN end to end | Restore the actual OTS database and verify existing credentials and blocked accounts. |
-| 3 | FAIL | [Job 153940492980][map-job] failed the compiled participant map checks on all three viewports. Repeat with corrected layout and test history authorization separately. |
+| 3 | PASS in part | [Browser and native recovery][browser-job] passed before and after interruption. [History][history-job] passed group, direct, peer exclusion, late joiner and HTTP deactivation checks. The stream and concurrent permission changes need separate evidence. |
 | 4 | NOT RUN on devices | Confirm the reported inventory against the installed equipment. |
-| 5 | FAIL in part | [Mesh shutdown][map-job] failed with the primary down. [LoRa simulation][lora-job] passed. Rehearsal and owner demonstration remain open. |
+| 5 | PASS in part | [All 24 checks](wan-49949748263.json) passed with simulated media, including both single-link losses, partition and recovery. [LoRa simulation][lora-job] passed separately. [Administrative shutdown][map-job] failed. Owner demonstration remains open. |
 
 [load-job]: https://github.com/homelab-net/FML-MULE/actions/runs/49946840789/job/153949036027
+[browser-job]: https://github.com/homelab-net/FML-MULE/actions/runs/49949748263/job/153959269524
+[history-job]: https://github.com/homelab-net/FML-MULE/actions/runs/49952194446/job/153967069983
 [map-job]: https://github.com/homelab-net/FML-MULE/actions/runs/49943759599/job/153940492980
 [lora-job]: https://github.com/homelab-net/FML-MULE/actions/runs/49943759602/job/153938147583
 
-The separate WAN data-flow job on that same revision failed during
-RabbitMQ startup. Repeat on a fresh runner after the hosts-file fix.
+The separate WAN job on the original workload revision failed during
+broker startup. After isolating host resolution and fixing the HTTPS
+proxy, the [repeat run](https://github.com/homelab-net/FML-MULE/actions/runs/49950148497)
+passed both jobs. WAN evidence below uses checkout
+`3c4f45ffb2a3149f2b12e81115bb82e86455907b`. The distinct history run
+used `aa3119991d0fdb2d8f65e8a0691d9e02f9b97840`.
+
 Keep all 18 original audit findings and V-01 through V-18 open pending
 the original revision 4 list. Return to roadmap prioritization after
 software acceptance. Physical acceptance stays with the owner.

@@ -646,7 +646,7 @@ through separate node-side network segments, fetch local data, and
 recover after the inter-node link is cut. Check actual location-free
 GeoChat persistence and no external interfaces or default routes
 before and after the data flow. The access-node bridge is a wired
-surrogate, not a second fully installed MULE. CI success is pending;
+surrogate, not a second fully installed MULE. See the register for results;
 do not claim actual bearer, handset or field qualification.
 
 The gate additionally exercises native direct messages in both
@@ -662,12 +662,14 @@ failure in the backlog. The browser ran and failed at the map on all
 three viewport sizes. A local Chromium replay with synthetic endpoints
 and the compiled UI from run 49943759599 reproduced a 16 px map inset
 and a location panel obscuring Chat. With the participant CSS correction,
-the map filled each test viewport and Chat and Escape worked. Recheck
-against the live isolated authority before accepting the browser.
+the map filled each test viewport and Chat and Escape worked.
 Job 153953123621 passed synthetic traffic on each remaining IP path,
 the partition and native reconnection. Socket.IO returned HTTP 400 on
 each viewport. The proxy now supplies the external scheme and host for
-Engine.IO origin checks. Repeat both browser passes.
+Engine.IO origin checks. Job 153959269524 subsequently passed all
+three viewports before interruption and after recovery. Job 153967069983
+also passed the separate group and direct history exercise with late
+joiner exclusion and HTTP account deactivation.
 Chromium and its dependencies are staged before isolation and
 are test-host-only. The historical-access scenario remains separate.
 

@@ -6,6 +6,7 @@ Usage: unshare --mount --net --pid --fork --mount-proc --kill-child
 
 from __future__ import annotations
 
+import http.cookiejar
 import json
 import os
 import secrets
@@ -13,6 +14,7 @@ import ssl
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -64,6 +66,10 @@ def history(client: ots_bootstrap.Api) -> dict[str, str]:
         raise RuntimeError("unexpected history field")
     if len({row["id"] for row in rows}) != len(rows):
         raise RuntimeError("duplicate history row")
+    # Each synthetic send carries a unique token. Mapping by text alone
+    # would hide a repeated delivery carrying a different database ID.
+    if len({row["text"] for row in rows}) != len(rows):
+        raise RuntimeError("duplicate synthetic delivery")
     return {row["text"]: row["kind"] for row in rows}
 
 
@@ -107,7 +113,6 @@ def main() -> int:
             )
         client = ots_bootstrap.Api(ORIGIN)
         context = ssl.create_default_context(cafile="/var/lib/ots/ca/ca.pem")
-        import http.cookiejar
 
         client.opener = urllib.request.build_opener(
             urllib.request.HTTPSHandler(context=context),
@@ -118,9 +123,9 @@ def main() -> int:
         request(client, CHAT + "chat/connect", "POST", {})
         return name, client
 
-    _, sender = join("sender")
+    author, sender = join("sender")
     recipient, receiver = join("receiver")
-    _, peer = join("peer")
+    member, peer = join("peer")
     contacts = request(sender, CHAT + "chat/contacts")["contacts"]
     (target,) = [
         row["uid"] for row in contacts if row["callsign"] == "browser-" + recipient
@@ -146,6 +151,19 @@ def main() -> int:
     _, late = join("late")
     if history(late):
         raise RuntimeError("late joiner received prior history")
+    # Use the stock administrator API for these synthetic memberships.
+    for name, direction in ((member, "OUT"), (author, "IN")):
+        query = urllib.parse.urlencode(
+            {"username": name, "group_name": group, "direction": direction}
+        )
+        request(admin, "/api/groups/members?" + query, "DELETE")
+        if direction == "OUT":
+            request(peer, CHAT + "chat/history", expected=403)
+            if history(receiver) != expected:
+                raise RuntimeError("unrelated recipient lost history")
+        elif history(receiver):
+            raise RuntimeError("history remained after sender permission removal")
+        print(f"PASS  {direction} membership removal")
     request(admin, "/api/user/deactivate", "POST", {"username": recipient})
     try:
         request(receiver, CHAT + "chat/history", expected=(401, 403))
