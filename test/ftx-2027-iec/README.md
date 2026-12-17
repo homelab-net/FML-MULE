@@ -312,6 +312,12 @@ has not yet been executed against a staged compiled application.
 
 ### Recent history (Epic 3 closeout)
 
+The separate Offline FTX history job opts its disposable authority into
+both flags. After the ordinary smoke, `history_smoke.py` checks group
+and direct history over HTTPS, a peer, a late joiner and the existing
+session of a deactivated account. The other jobs keep the defaults.
+These API checks do not exercise the actual handset or stream lifecycle.
+
 Only on the disposable lab, enable FTX_BROWSER_HISTORY_ENABLED alongside
 the existing browser chat flag. Start with synthetic ordinary accounts
 and explicit groups. Verify messages sent while an authorized browser
