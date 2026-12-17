@@ -127,9 +127,7 @@ def check_web(
             )
             if not api.login(name, password):
                 raise RuntimeError("restored API rejected pre-export credentials")
-            print(
-                "PASS  restored OTS API accepted pre-export account and client TLS"
-            )
+            print("PASS  restored OTS API accepted pre-export account and client TLS")
         finally:
             child.terminate()
             try:
