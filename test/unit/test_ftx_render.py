@@ -97,7 +97,11 @@ def test_the_gateway_finds_its_radio_before_each_start_and_is_watched(
     fr_src = (ROOT / "os" / "ftx-2027-iec" / "ftx_radio.py").read_text()
     assert f'RADIO_LINK = Path("{r.RADIO_LINK}")' in fr_src
     assert f"--dev {r.RADIO_LINK} " in unit
-    pre = next(x for x in unit.splitlines() if x.startswith("ExecStartPre="))
+    (pre,) = [
+        x
+        for x in unit.splitlines()
+        if x.startswith("ExecStartPre=") and "ftx_radio.py" in x
+    ]
     assert (
         pre.startswith("ExecStartPre=+")
         and f"ensure --conf /etc/fml-ftx --link {r.RADIO_LINK}" in pre
@@ -147,6 +151,10 @@ def test_only_the_standby_fetches_the_hosts_copy(tmp_path: Path) -> None:
         assert (units / "ftx-replica-pull.timer").exists() == pull, name
         unit = (units / "ftx-lora-gw.service").read_text()
         assert ("--refused-radios" in unit) == (export or pull)
+        recovery = "ftx_replica.py recover"
+        assert (recovery in unit) == pull
+        if pull:
+            assert unit.index(recovery) < unit.index("ftx_radio.py ensure")
 
 
 def test_the_installed_copy_holds_what_the_setup_page_configure_reads() -> None:

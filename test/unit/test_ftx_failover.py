@@ -106,8 +106,19 @@ DEP = {"lan": {"prefix": "10.77.0.0/16", "authority_address": "10.77.0.1"}}
 STANDBY = {"role": "access", "index": 2}
 
 
-def test_the_standby_promotes_after_three_silent_minutes(tmp_path: Path) -> None:
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_the_standby_promotes_after_three_silent_minutes(
+    tmp_path: Path, interrupted: bool
+) -> None:
     state = _standby_files(tmp_path)
+    if interrupted:
+        directory = state / "replica"
+        archive = directory / rp.SNAPSHOT
+        manifest = directory / rp.MANIFEST
+        metadata = json.loads(manifest.read_text())
+        metadata["sha256"] = rp.sha256(archive)
+        manifest.write_text(json.dumps(metadata))
+        archive.rename(directory / rp.PENDING)
     beat = tmp_path / "hb.json"
     beat.write_text(json.dumps(hb(0)))
     promoted: list[int] = []

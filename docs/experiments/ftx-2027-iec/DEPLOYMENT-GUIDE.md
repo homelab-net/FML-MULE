@@ -896,7 +896,7 @@ DNS subject alternative name on the host. The legacy `opentakserver`
 certificate or a common name alone cannot satisfy this check. If TLS
 verification fails, keep the trial isolated. Check both clocks, local DNS
 and the served certificate against **Local CA trust** in section 8.
-Confirm a new transfer before relying on the copy. A failed pull leaves
+Confirm a new transfer before relying on the copy. A rejected download leaves
 the last copy in place. It does not disable automatic takeover or make
 that copy current. The initial cable join remains a separate trust gap.
 
@@ -907,6 +907,18 @@ again. Before replacing the database, restore also refuses a copy older than
 the locally recorded takeover number. Investigate a refusal using the
 replica pull and failover logs. Check the active host and its clock, then
 obtain a new export. Do not reset the takeover number to force recovery.
+
+After a battery cut during local publication, node 2 checks its retained
+copy before starting the LoRa gateway. The last committed manifest
+selects the archive by checksum. If no matching, readable copy is
+available or its takeover number is older than the local one, startup
+waits. Keep independent communications available. This can delay host
+heartbeats and automatic takeover. Restore the IP link to the verified
+host so the standby can pull a valid copy. Check the active host and
+confirm the latest refusals before use. Do not remove the transfer
+marker to force startup. Seek maintenance if the local manifest is
+unreadable. The check applies only to interrupted publication. A normal
+gateway start gives no assurance of backup health.
 
 For automatic takeover, the recorded host heartbeat and the standby
 copy need the same takeover number. An older number than the local

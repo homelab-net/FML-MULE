@@ -216,7 +216,12 @@ def step(
     (state / FAILOVER_STATE.name).write_text(json.dumps(record) + "\n")
     # A heartbeat can arrive while the IP probe waits for a timeout.
     heartbeat = read_json(heartbeat_file)
-    have_copy = (state / "replica" / rp.SNAPSHOT).exists()
+    # The first transfer can be interrupted after committing its manifest.
+    # Promotion finishes the verified rename under the replica lock.
+    replica = state / "replica"
+    have_copy = (replica / rp.SNAPSHOT).exists() or (
+        (replica / rp.PENDING).is_file() and (replica / rp.MANIFEST).is_file()
+    )
     action, why = decide_standby(
         now, record.get("halow_down_since"), heartbeat, have_copy, own
     )
