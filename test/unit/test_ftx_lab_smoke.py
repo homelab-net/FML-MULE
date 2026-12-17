@@ -284,3 +284,88 @@ def test_login_denial_requires_an_account_error(fields: dict, expected: bool) ->
     client = MagicMock()
     client.post.return_value = (400, {"response": {"field_errors": fields}})
     assert smoke.login_denied(client, "example", "synthetic") is expected
+
+
+def test_marti_expiry_requires_leaf_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject a wrong chain or issuer-only failure as client expiry evidence."""
+    import subprocess
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    import marti_smoke as marti
+
+    now = datetime.now(UTC)
+    issuer = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "example-root")])
+    device = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "example-phone")])
+    root = Ed25519PrivateKey.generate()
+    pem = serialization.Encoding.PEM
+    for is_ca, dest in ((True, "root"), (False, "client")):
+        subject = issuer if is_ca else device
+        key = root if is_ca else Ed25519PrivateKey.generate()
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(issuer)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=1))
+            .add_extension(
+                x509.BasicConstraints(ca=is_ca, path_length=None), critical=True
+            )
+            .sign(root, None)
+        )
+        (tmp_path / dest).write_bytes(cert.public_bytes(pem))
+    monkeypatch.setattr(marti.smoke, "CA", tmp_path / "root")
+    marti.verify_expiry(tmp_path / "client")
+    for result in (
+        subprocess.CompletedProcess([], 0, "", ""),
+        subprocess.CompletedProcess(
+            [], 2, "", "error 10 at 1 depth lookup: certificate has expired"
+        ),
+        subprocess.CompletedProcess(
+            [],
+            2,
+            "",
+            "error 20 at 0 depth lookup: unable to get local issuer certificate",
+        ),
+    ):
+        calls = MagicMock(
+            side_effect=[subprocess.CompletedProcess([], 0, "", ""), result]
+        )
+        monkeypatch.setattr(marti.subprocess, "run", calls)
+        with pytest.raises(RuntimeError):
+            marti.verify_expiry(tmp_path / "client")
+
+
+def test_marti_denial_requires_each_old_certificate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    import marti_smoke as marti
+
+    pairs = [(Path("first"), Path("key-a")), (Path("second"), Path("key-b"))]
+    with pytest.raises(RuntimeError):
+        marti.require_denial("example.invalid", [])
+    denied = MagicMock(return_value=403)
+    monkeypatch.setattr(marti, "status", denied)
+    marti.require_denial("example.invalid", pairs)
+    assert [c.args[1] for c in denied.call_args_list] == pairs
+    for stale in pairs:
+
+        def partial(
+            _host: str, pair: tuple[Path, Path], allowed: tuple[Path, Path] = stale
+        ) -> int:
+            return 200 if pair == allowed else 403
+
+        monkeypatch.setattr(marti, "status", partial)
+        clock = iter((0, float("inf")))
+        monkeypatch.setattr(marti, "monotonic", clock.__next__)
+        with pytest.raises(RuntimeError):
+            marti.require_denial("example.invalid", pairs)

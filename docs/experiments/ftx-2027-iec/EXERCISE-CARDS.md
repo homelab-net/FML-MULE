@@ -154,6 +154,10 @@ Changing versions does not invalidate previously issued credentials.
   everyone now** interrupts all users. Verify denial and peer reconnection.
   Their radio still reaches the mesh until the channel key changes
   (`DEPLOYMENT-GUIDE.md` section 7).
+- **Replace a lost phone:** keep the old account blocked. Verify the
+  participant and issue a separate exercise account. Confirm the new
+  device and an unaffected user can exchange fresh messages. Record
+  whether the old credentials were actually tested.
 - **Planned host shutdown:** on the host run
   `sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py handover`,
   wait a minute, then power it off. Node 2 takes over.

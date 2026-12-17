@@ -528,6 +528,16 @@ Confirm the administrator can issue that name and the participant
 can enroll. Repeat on the standby after takeover. Review existing accounts
 before reuse. Updating the wizard does not revoke earlier credentials.
 
+**Lost or replaced phone.** Treat every certificate on the old account
+as potentially usable. Follow the account block procedure below and
+check access on both the native stream and data service. Re-enrollment
+alone is not a revocation check. For the exercise trial, verify the
+participant again, issue a separate synthetic account for the replacement
+and keep the old account blocked. Verify fresh traffic on the replacement
+and an unaffected phone. Record old-device denial separately. If the
+lost device is unavailable, mark its result unverified. Never unblock
+the old name to fix replacement access.
+
 Account name authenticates a participant. A certificate authenticates the
 native connection through its common name; the device CoT UID identifies
 an EUD, and its callsign is the unique human-readable label. Do not treat
