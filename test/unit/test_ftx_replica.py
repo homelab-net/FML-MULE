@@ -1212,3 +1212,51 @@ def test_unknown_bridge_never_confirms_an_address(
 
     monkeypatch.setattr(rp.subprocess, "check_output", unavailable)
     assert rp._bridge_addresses() is None
+
+
+def test_refreshed_lab_promotion_uses_disposable_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sys.path.insert(0, str(ROOT / "test/ftx-2027-iec"))
+    import replica_smoke as lab
+
+    replica, ots, conf, state = _standby(tmp_path)
+    source = tmp_path / "host" / "conf"
+    deployment = yaml.safe_load((source / "deployment.yml").read_text())
+    deployment["lan"]["prefix"] = "10.77.0.0/16"
+    (source / "deployment.yml").write_text(yaml.safe_dump(deployment))
+    host = rp.host_node(yaml.safe_load((conf / "node.yml").read_text()), deployment)
+    (source / "node.yml").write_text(yaml.safe_dump(host))
+    (source / "node.json").write_text(
+        json.dumps(
+            dict(
+                node=host["name"],
+                role=host["role"],
+                address=host["address"],
+                authority=deployment["lan"]["authority_address"],
+            )
+        )
+    )
+    monkeypatch.setattr(lab.replica, "CONF", source)
+    monkeypatch.setattr(lab.replica, "_bridge_addresses", lambda: {host["address"]})
+    prior = {p.name: p.read_bytes() for p in source.iterdir() if p.is_file()}
+
+    def restore() -> dict:
+        assert (conf / rp.ROLE_PENDING).exists()
+        return rp.restore(replica, ots, conf, state, run=lambda *_: None)
+
+    number = rp.snapshot_epoch(replica)
+    lab.promote_refreshed(replica, conf, state, number, restore)
+    assert rp.epoch(state) == number + 1
+    assert not (conf / rp.ROLE_PENDING).exists()
+    assert prior == {p.name: p.read_bytes() for p in source.iterdir() if p.is_file()}
+
+
+def test_promotion_lab_refuses_an_installed_destination(tmp_path: Path) -> None:
+    sys.path.insert(0, str(ROOT / "test/ftx-2027-iec"))
+    import replica_smoke as lab
+
+    with pytest.raises(RuntimeError, match="disposable"):
+        lab.promote_refreshed(
+            tmp_path, lab.replica.CONF, tmp_path, 0, lambda: pytest.fail("restore")
+        )

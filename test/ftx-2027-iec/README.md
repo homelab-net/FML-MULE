@@ -198,7 +198,12 @@ Both fail fresh login at the source. The first restore denies the first
 and accepts the second, demonstrating a missing change. Never promote
 this deliberately stale fixture. Export again under the same takeover
 number, pull into the retained directory, then restore into a second
-fresh database. Require denial for both blocked participants and fresh
+fresh database through the promotion path. In private directories use
+the installed host as the source of the standby shape and final manifest.
+Require a hold on the installation boot. Simulate a new boot identifier
+and check the real isolated bridge before starting the restored web test.
+The installer and machine restart are omitted. Require denial for both
+blocked participants and fresh
 login for the unaffected third participant. Each login uses its own
 session and participant certificate. An outage or unexpected error
 does not count as a successful denial. No check here establishes how

@@ -21,7 +21,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -282,8 +282,53 @@ def check_join_poll(client: http.client.HTTPConnection) -> None:
             raise RuntimeError(f"unexpected node poll outcome (HTTP {response.status})")
 
 
+def promote_refreshed(
+    copy: Path, conf: Path, state: Path, number: int, restore: Callable[[], dict]
+) -> None:
+    """Run promotion only against the private copy and redirected SQL runner."""
+    from unittest.mock import patch
+
+    from ftx_failover import standby_node
+    from ftx_render import STANDBY_INDEX
+
+    installed = replica.CONF
+    if any(
+        path.resolve().is_relative_to(root.resolve())
+        for root in (installed, replica.STATE, replica.OTS_HOME)
+        for path in (copy, conf, state)
+    ):
+        raise RuntimeError("promotion trial requires a disposable destination")
+    host = yaml.safe_load((installed / "node.yml").read_text())
+    deployment = yaml.safe_load((installed / "deployment.yml").read_text())
+    standby = standby_node(host, deployment, STANDBY_INDEX)
+    (conf / "node.yml").write_text(yaml.safe_dump(standby))
+
+    def configure() -> None:
+        # The disposable node returns to the installed lab host's role.
+        # Never invoke the node installer or reboot the runner.
+        shutil.copyfile(installed / "node.json", conf / "node.json")
+        replica.check_role(conf, state, installed=True)
+        try:
+            replica.check_role(conf, state)
+        except SystemExit as exc:
+            if "reboot" not in str(exc):
+                raise
+        else:
+            raise RuntimeError("host admitted on the installation boot")
+
+    new = replica.promote(copy, conf, state, configure, restore, expected_epoch=number)
+    if new != number + 1 or not (conf / replica.ROLE_PENDING).is_file():
+        raise RuntimeError("missing takeover number or startup hold")
+    # Only the boot identity is simulated. Read the real isolated br0 via ip.
+    with patch.object(replica, "_boot_id", return_value="simulated-next-boot"):
+        replica.check_role(conf, state)
+    if (conf / replica.ROLE_PENDING).exists():
+        raise RuntimeError("startup hold did not clear")
+    print("PASS  refreshed promotion held until simulated reboot and live bridge check")
+
+
 def check_restore() -> None:
-    """Verify archive, SQL and TLS continuity without promotion."""
+    """Verify archive, SQL and TLS continuity through disposable promotion."""
     if os.getpid() != 1:
         raise RuntimeError("requires the isolated workload runner")
     context = replica.host_context()
@@ -370,11 +415,24 @@ def check_restore() -> None:
             raise RuntimeError("prior authority archive accepted")
         print("PASS  prior authority archive refused before database changes")
 
-        def restore_copy(ots: Path, expected: bytes) -> str:
+        def restore_copy(
+            ots: Path, expected: bytes, *, promote_epoch: int | None = None
+        ) -> str:
             target = "ftx_restore_" + secrets.token_hex(8)
-            replica.restore(
-                copy, ots, conf, state, run=lambda cmd, check: run(target, cmd, check)
-            )
+
+            def restore() -> dict:
+                return replica.restore(
+                    copy,
+                    ots,
+                    conf,
+                    state,
+                    run=lambda cmd, check: run(target, cmd, check),
+                )
+
+            if promote_epoch is None:
+                restore()
+            else:
+                promote_refreshed(copy, conf, state, promote_epoch, restore)
             if not expected or account_rows(target) != expected:
                 raise RuntimeError("restored account rows differ")
             for relative in (
@@ -411,7 +469,13 @@ def check_restore() -> None:
             raise RuntimeError("expected a later export from the same authority")
         fresh = root / "refreshed"
         fresh.mkdir(mode=0o700)
-        check_web(fresh, restore_copy(fresh, expected), retained, before, after)
+        check_web(
+            fresh,
+            restore_copy(fresh, expected, promote_epoch=refreshed["epoch"]),
+            retained,
+            before,
+            after,
+        )
         print(
             "PASS  refreshed copy denies both blocks and permits the unaffected account"
         )
