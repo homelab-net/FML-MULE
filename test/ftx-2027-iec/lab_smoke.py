@@ -272,8 +272,8 @@ def tile_check(host: str, map_id: str, results: Results) -> None:
 
 
 def check_join(host: str, form: bytes, results: Results) -> bool:
-    """Record the join outcome even when the server returns an unexpected page."""
-    detail = ""
+    """Only explicit retirement passes. An outage proves nothing."""
+    retired = False
     try:
         direct = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
@@ -281,15 +281,15 @@ def check_join(host: str, form: bytes, results: Results) -> bool:
         )
         request = urllib.request.Request(f"https://{host}/join/", data=form)
         with direct.open(request, timeout=20) as response:
-            joined = (
-                response.status == 200 and b"You have an account" in response.read()
-            )
             detail = f"HTTP {response.status}"
+    except urllib.error.HTTPError as error:
+        retired = error.code == 410
+        detail = f"HTTP {error.code}"
+        error.close()
     except OSError as error:
-        joined = False
         detail = type(error).__name__
-    results.add("open join page makes an account", joined, detail)
-    return joined
+    results.add("public account creation retired", retired, detail)
+    return retired
 
 
 def required_maps(directory: Path, results: Results) -> list[Path]:
@@ -457,16 +457,30 @@ def main(argv: list[str]) -> int:
     _, _, bad = enroll(a.host, f"alpha{run}", "wrong-password", tmp)
     res.add("enrollment with a wrong password refused", bad == 401, f"HTTP {bad}")
 
-    # The open join page (ftx_setup.py): a newcomer makes their own account,
-    # then enrolls with it exactly as an administrator-made account does.
+    # Reuse the same name to detect creation even on an error response.
     joiner, join_pw = f"join{run}", secrets.token_urlsafe(12)
     form = urllib.parse.urlencode(
         {"username": joiner, "password": join_pw, "password2": join_pw}
     ).encode()
-    if check_join(a.host, form, res):
+    check_join(a.host, form, res)
+    status, _ = api.post(
+        "/api/user/add",
+        {
+            "username": joiner,
+            "password": join_pw,
+            "confirm_password": join_pw,
+            "roles": ["user"],
+        },
+    )
+    res.add("administrator issues participant account", status == 200, f"HTTP {status}")
+    if status == 200:
         check_web_access(api, joiner, join_pw, res)
         _, _, status = enroll(a.host, joiner, join_pw, tmp)
-        res.add("a joined account enrolls over 8446", status == 200, f"HTTP {status}")
+        res.add(
+            "an administrator-issued account enrolls over 8446",
+            status == 200,
+            f"HTTP {status}",
+        )
         check_account_revocation(api, joiner, join_pw, res)
 
     try:

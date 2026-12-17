@@ -9,8 +9,9 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   administrator password replacement, enrollment over 8446, mutual-TLS CoT on
   8089, chat between two clients, tile and offline-map delivery. Stage at
   least one MBTiles file before running; an empty map store is a failed
-  prerequisite, not a passing smoke test. An unexpected self-enrollment
-  page also records a failure even if it returns HTTP 200. The unit tests
+  prerequisite, not a passing smoke test. Only HTTP 410 passes the retired
+  signup check. Issue the same account through the administrator API
+  before testing login, enrollment and revocation. The unit tests
   in `test/unit/test_ftx_lab_smoke.py` exercise these reporting paths.
   Future scenarios reuse `enroll_clients`, `sa`, `geochat`, `cot_connect`
   and `EventReader`; keep one reader per stream across observation windows.

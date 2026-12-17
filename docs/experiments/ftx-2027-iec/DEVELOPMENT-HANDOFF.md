@@ -81,7 +81,7 @@ matched the committed Git blob hashes. Full renderer and pinned CI tests
 remain pending. Reproduce with
 `node --test test/ftx-2027-iec/browser-check.test.mjs`.
 Execute the handset matrix in section 8 of the deployment guide; browser
-warning bypass, secure-context status and actual location fix must be
+warning presence, secure-context status and actual location fix must be
 recorded separately. Check the existing certificate's name and validity
 on the node. No real handset or certificate result is asserted. Proceed
 to Epic 2.2 using the observed trust results; do not make an untested
@@ -122,7 +122,10 @@ Keep the remaining identity and enrollment work in Epic 2.3–2.6.
 ## Epic 2.3 continuation
 
 The portal now exposes browser, ATAK, iTAK and personal Meshtastic paths.
-The existing join form takes an allowlisted guidance choice and uses the
+The December 16 goal retires public signup. Use the administrator workflow
+in deployment guide section 8. Stop at certificate warnings.
+
+Historical tests follow. The former join form took an allowlisted guidance choice and used the
 same OTS account API and throttle. Existing accounts skip registration;
 radio-only participants do not create a TAK account. No public radio key,
 new role, identity database or separate enrollment service is introduced.

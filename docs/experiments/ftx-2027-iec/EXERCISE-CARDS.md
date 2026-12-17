@@ -33,9 +33,10 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
 1. Join the exercise Wi-Fi. Android: turn mobile data off, or accept "stay
    connected" when it warns there is no internet. iPhone: allow ATAK or iTAK
    "Local Network" access when asked.
-2. Open `http://enroll.ftx.lan/` for these steps and the map files. No account
-   yet? Make one at `https://ots.ftx.lan/join/` (accept the certificate
-   warning), or ask the administrator.
+2. Ask the administrator for your account and confirm the server address.
+   Use `http://enroll.ftx.lan/` for instructions and maps only. Never enter
+   a password there. **Stop at a certificate warning.** Ask the administrator
+   to check the address, device time and trust setup before you sign in.
 3. Add the server:
    - **ATAK:** Settings, Network Preferences, TAK Servers, Add. Address
      `ots.ftx.lan`, port `8089`, SSL, tick "Use authentication" and "Enroll

@@ -96,13 +96,10 @@ MAX_FAILED_LOGINS = 10
 LOCKOUT_S = 15 * 60
 #: A wizard session lasts an exercise day.
 SESSION_S = 12 * 3600
-#: The open join page: account creations allowed per phone address per window.
+#: Limit pending node requests per source address.
 JOIN_LIMIT = 5
 JOIN_WINDOW_S = 10 * 60
-#: Shortest password the join page accepts. OpenTAKServer 1.8.4 sets no minimum
-#: of its own (defaultconfig.py); this is a floor, not a policy.
-MIN_JOIN_PASSWORD = 8
-#: Where nginx forwards the wizard and the join page (nginx-ots.conf).
+#: Where nginx forwards the administrator wizard.
 SETUP_PREFIX = "/setup/"
 JOIN_PREFIX = "/join/"
 #: Where the internet check connects: the map source itself.
@@ -270,6 +267,8 @@ def parse_usernames(text: str) -> list[str]:
         name = line.strip()
         if not name:
             continue
+        if name.lower() == "administrator" or name.lower().startswith("gw_"):
+            raise SetupError("that user name is reserved; pick another")
         (names if USERNAME_PATTERN.fullmatch(name) else bad).append(name)
     if bad:
         raise SetupError(
@@ -451,7 +450,7 @@ def admin_verifier(api: Callable[[], OtsApi]) -> Callable[[str], bool]:
 
 
 class Throttle:
-    """At most `limit` uses per key in `window` seconds (the open join page)."""
+    """At most `limit` uses per key in `window` seconds (node requests)."""
 
     def __init__(
         self, limit: int, window: float, clock: Callable[[], float] = time.time
@@ -1526,39 +1525,6 @@ class NodeRegistry:
         }
 
 
-# --- the open join page -------------------------------------------------------
-
-
-def join(
-    form: dict[str, str],
-    admin_password: str,
-    api: OtsApi,
-) -> str:
-    """Create the account a newcomer asked for; return what to tell them.
-
-    The Program Owner chose on 2026-12-14 that anyone who gets onto the network
-    can join: the Wi-Fi passphrase is the only gate, as recorded in
-    INITIAL-CAPABILITY.md section 3.
-    """
-    names = parse_usernames(form.get("username", ""))
-    if len(names) != 1:
-        raise SetupError("type one user name")
-    # These names are already reserved by the existing service account convention.
-    if names[0].lower() == "administrator" or names[0].lower().startswith("gw_"):
-        raise SetupError("that user name is reserved; pick another")
-    pw, again = form.get("password", ""), form.get("password2", "")
-    if len(pw) < MIN_JOIN_PASSWORD or pw != again:
-        raise SetupError(
-            f"the two passwords must match and be at least {MIN_JOIN_PASSWORD} "
-            "characters"
-        )
-    rows = add_users(names, admin_password, api, token=lambda: pw)
-    _name, _pw, outcome = rows[0]
-    if outcome != "created":
-        raise SetupError(f"that user name {outcome}; pick another")
-    return names[0]
-
-
 # --- the pages ----------------------------------------------------------------
 
 STYLE = (
@@ -1927,10 +1893,8 @@ class Wizard:
         )
         parts.append(
             "<h2>2. Users</h2>"
-            "<p>Anyone on the Wi-Fi can make their own account at "
-            "<code>https://ots.&lt;domain&gt;/join/</code>. To make accounts for "
-            "others, type one user name a line; each gets a random password, shown "
-            "once.</p>"
+            "<p>Check each participant's identity. Enter one user name per line. "
+            "Give the generated password privately to its owner. It appears once.</p>"
             "<form method=post action=users>"
             f"<input type=hidden name=csrf value={csrf}>"
             "<textarea name=names rows=5 cols=30></textarea><br>"
@@ -2254,59 +2218,6 @@ class Wizard:
         )
         return page("New users", body)
 
-    def join_page(self, note: str = "", done: str = "", client: str = "") -> bytes:
-        """Keep one account flow; the client choice only changes guidance."""
-        choices = {
-            "": "ATAK or iTAK",
-            "atak": "ATAK (Android)",
-            "itak": "iTAK (iPhone)",
-            "browser": "Browser (experimental)",
-        }
-        if client not in choices:
-            client = ""
-        if done:
-            guidance = (
-                '<p><a href="/browser-check.html">Run the browser compatibility '
-                'check</a>. <a href="/login">Sign in to OpenTAKServer</a> '
-                "with your new account, then select Map. Confirm the local-map "
-                "build is staged. Browser chat and position sharing are not "
-                "yet ready.</p>"
-                if client == "browser"
-                else '<p><a href="/join/portal">Return to the local portal</a> for '
-                "the selected TAK app's server settings and map files. Use "
-                "this account and a unique "
-                "device callsign.</p>"
-            )
-            return page(
-                "You have an account",
-                f"<p>User name <b>{html.escape(done)}</b>, with the password you "
-                "chose. Keep this account for your other devices.</p>" + guidance,
-            )
-        msg = f"<p class=bad>{html.escape(note)}</p>" if note else ""
-        options = "".join(
-            f'<option value="{key}"'
-            + (" selected" if key == client else "")
-            + f">{label}</option>"
-            for key, label in choices.items()
-        )
-        return page(
-            "Join the exercise network",
-            msg + "<p>Already have an exercise account? Do not make another. "
-            '<a href="/join/portal">Return to the local portal</a> for your client '
-            "instructions.</p>"
-            "<p>Only submit credentials after verifying the server certificate. "
-            "Personal Meshtastic radios use the administrator's channel "
-            "onboarding, not this account form.</p>"
-            "<form method=post action=./>"
-            f"<p>Client instructions<br><select name=client>{options}</select></p>"
-            "<p>User name (letters, digits, underscores)<br>"
-            "<input name=username size=24 required></p>"
-            f"<p>Password, at least {MIN_JOIN_PASSWORD} characters<br>"
-            "<input name=password type=password size=24 required><br>"
-            "<input name=password2 type=password size=24 required> again</p>"
-            "<button>Make my account</button></form>",
-        )
-
 
 def make_handler(wiz: Wizard) -> type:
     """Build the request handler class bound to one Wizard."""
@@ -2387,9 +2298,9 @@ def make_handler(wiz: Wizard) -> type:
 
         def do_GET(self) -> None:
             if self.path.startswith(JOIN_PREFIX):
-                query = urllib.parse.urlsplit(self.path).query
-                client = urllib.parse.parse_qs(query).get("client", [""])[0]
-                return self._send(wiz.join_page(client=client))
+                return self._send(
+                    b"Ask the exercise administrator for an account.", 410
+                )
             if wiz.in_setup_mode():
                 if not on_setup_wifi(self._client()):
                     return self._not_setup_wifi()
@@ -2445,19 +2356,9 @@ def make_handler(wiz: Wizard) -> type:
                     return self._json(429, {"error": "too many requests"})
                 return self._json(200, wiz.node_request(origin))
             if self.path.startswith(JOIN_PREFIX):
-                client = form.get("client", "")
-                if not wiz.join_throttle.allow(self._client()):
-                    return self._send(
-                        wiz.join_page(
-                            "Too many tries. Wait ten minutes.", client=client
-                        ),
-                        429,
-                    )
-                try:
-                    name = join(form, wiz.admin_password(), wiz.api())
-                except SetupError as e:
-                    return self._send(wiz.join_page(str(e), client=client), 400)
-                return self._send(wiz.join_page(done=name, client=client))
+                return self._send(
+                    b"Ask the exercise administrator for an account.", 410
+                )
             action = self.path.rstrip("/").rsplit("/", 1)[-1]
             if action == "login":
                 sid = wiz.gate.login(form.get("password", ""))

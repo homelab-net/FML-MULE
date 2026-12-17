@@ -214,23 +214,6 @@ def test_the_join_throttle_counts_per_address() -> None:
     assert t.allow("a")
 
 
-def test_joining_makes_the_account_the_newcomer_asked_for() -> None:
-    api = FakeApi()
-    form = {"username": "delta", "password": "long-enough", "password2": "long-enough"}
-    assert su.join(form, "right", api) == "delta"
-    assert api.users["delta"] == "long-enough"
-    with pytest.raises(su.SetupError, match="pick another"):
-        su.join(form, "right", api)
-    with pytest.raises(su.SetupError, match="match"):
-        su.join({**form, "username": "echo", "password2": "different"}, "right", api)
-    with pytest.raises(su.SetupError, match="match"):
-        su.join(
-            {"username": "echo", "password": "short", "password2": "short"},
-            "right",
-            api,
-        )
-
-
 # --- pulling --------------------------------------------------------------------
 
 
@@ -604,11 +587,11 @@ def test_setup_needs_the_admin_password_and_a_form_token(
         "HttpOnly" in headers["Set-Cookie"]
         and "SameSite=Strict" in headers["Set-Cookie"]
     )
-    _req(
-        port,
-        "POST",
-        "/join/",
-        {"username": "kilo", "password": "long-enough", "password2": "long-enough"},
+    home = _req(port, "GET", "/setup/", cookie=cookie)[2]
+    csrf = home.split("name=csrf value=")[1].split(">")[0]
+    assert (
+        _req(port, "POST", "/setup/users", {"names": "kilo", "csrf": csrf}, cookie)[0]
+        == 200
     )
     status, _h, body = _req(port, "GET", "/setup/", cookie=cookie)
     assert "Area of operations" in body
@@ -617,19 +600,28 @@ def test_setup_needs_the_admin_password_and_a_form_token(
     assert refused[0] == 403
 
 
-def test_the_join_page_is_open_and_throttled(server: tuple[int, FakeApi]) -> None:
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/join/",
+        "/join/?client=atak",
+        "/join/?client=itak",
+        "/join/?client=browser",
+        "/join/portal",
+    ],
+)
+def test_public_signup_retired(server: tuple[int, FakeApi], path: str) -> None:
     port, api = server
-    assert "Make my account" in _req(port, "GET", "/join/")[2]
     form = {
         "username": "foxtrot",
         "password": "long-enough",
         "password2": "long-enough",
     }
-    status, _h, body = _req(port, "POST", "/join/", form)
-    assert status == 200 and "foxtrot" in body and api.users["foxtrot"] == "long-enough"
-    assert _req(port, "POST", "/join/", {**form, "username": "golf"})[0] == 200
-    assert _req(port, "POST", "/join/", {**form, "username": "hotel"})[0] == 429
-    assert "hotel" not in api.users
+    for method in ("POST", "GET"):
+        status, _, body = _req(port, method, path, form if method == "POST" else None)
+        assert status == 410
+        assert "<form" not in body and "long-enough" not in body
+    assert not api.users and not api.logged_in
 
 
 # --- blocking ---------------------------------------------------------------------
@@ -1275,51 +1267,12 @@ def test_the_host_page_takes_both_halow_numbers_or_neither() -> None:
         su.host_config("Example", "EXAMPLE", "x" * 12, halow=("27", ""))
 
 
-@pytest.mark.parametrize("client", ["atak", "itak", "browser"])
-def test_join_client_choice_is_guidance_only(
-    server: tuple[int, FakeApi], client: str
-) -> None:
-    port, api = server
-    status, _, body = _req(port, "GET", f"/join/?client={client}")
-    assert status == 200
-    assert f'<option value="{client}" selected>' in body
-    form = {
-        "username": "participant",
-        "password": "long-enough",
-        "password2": "long-enough",
-        "client": client,
-    }
-    status, _, body = _req(port, "POST", "/join/", form)
-    assert status == 200 and "You have an account" in body
-    assert api.users["participant"] == "long-enough"
-    assert "long-enough" not in body
-    assert ('href="/login"' in body) == (client == "browser")
-    assert _req(port, "POST", "/join/", form)[0] == 400
-
-
-def test_join_client_choice_is_not_reflected_or_a_radio_admission(
-    server: tuple[int, FakeApi],
-) -> None:
-    port, _ = server
-    query = urllib.parse.urlencode({"client": "<script>unknown</script>"})
-    status, _, body = _req(port, "GET", f"/join/?{query}")
-    assert status == 200
-    assert "<script>unknown</script>" not in body
-    assert '<option value="" selected>' in body
-    assert "not this account form" in body
-    assert 'value="radio"' not in body
-
-
 @pytest.mark.parametrize(
     "name", ["administrator", "Administrator", "gw_test", "GW_test"]
 )
-def test_open_join_reserves_existing_service_names(name: str) -> None:
-    api = FakeApi()
-    form = {"username": name, "password": "long-enough", "password2": "long-enough"}
+def test_admin_issuance_reserves_existing_service_names(name: str) -> None:
     with pytest.raises(su.SetupError, match="reserved"):
-        su.join(form, "right", api)
-    assert not api.users
-    assert not api.logged_in
+        su.parse_usernames("ordinary\n" + name)
 
 
 def test_mesh_candidates_preserve_approved_path(
