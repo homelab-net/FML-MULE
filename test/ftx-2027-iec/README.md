@@ -146,6 +146,13 @@ blocked-account map. Database commands are substituted; these tests do not
 establish a real SQL restore, service startup, handset trust, or distributed
 revocation. The above live test remains required.
 
+## Status freshness
+
+Run `node --test test/ftx-2027-iec/portal-status.test.mjs` to exercise the
+portal script with a fake clock. The timer unit supplies the expected
+poll period and scheduling allowance. These cases do not measure node
+latency or demonstrate message delivery.
+
 ## Experimental browser check-in (Epic 3.3)
 
 The browser UI overlay adds a single-fix sharing control. It is not a

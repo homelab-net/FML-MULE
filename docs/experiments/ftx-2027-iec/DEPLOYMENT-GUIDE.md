@@ -282,6 +282,16 @@ sudo chronyc settime "2027-01-23 07:00:00"   # local time, now
 chronyc tracking
 ```
 
+The status panel expires a sample after one refresh interval plus timer
+accuracy, using the values in `templates/units/ftx-status.timer`. A missing
+or future timestamp gives unknown status. Check the handset and node clocks.
+A green port check alone does not confirm login or message delivery.
+
+In the isolated lab, stop the status timer after a fresh sample. Leave the
+last file served. Confirm the open page and a new visit both lose green
+results after the sample expires. Restart the timer and verify a fresh
+timestamp before continuing. Record the result on each phone.
+
 The status page shows a clock warning while the time is before December 2026.
 An optional DS3231 RTC module keeps time across power cuts.
 

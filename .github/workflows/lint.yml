@@ -301,7 +301,9 @@ jobs:
         run: markdownlint-cli2 "**/*.md"
 
       - name: Browser diagnostic tests (Node 22)
-        run: node --test test/ftx-2027-iec/browser-check.test.mjs
+        run: |
+          node --test test/ftx-2027-iec/browser-check.test.mjs \
+            test/ftx-2027-iec/portal-status.test.mjs
 
       - name: Test offline map overlay
         run: node --test test/ftx-2027-iec/patch-ots-map.test.mjs
