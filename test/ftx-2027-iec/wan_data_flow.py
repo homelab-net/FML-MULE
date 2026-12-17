@@ -266,7 +266,9 @@ def main() -> int:
     check_isolation({"lo"})
     ip("link", "set", "lo", "up")
     subprocess.run(  # noqa: S603
-        ["/usr/bin/bash", str(HERE / "lab-up.sh")], check=True
+        ["/usr/bin/bash", str(HERE / "lab-up.sh")],
+        env={**os.environ, "FTX_PRIVATE_HOSTS": "1"},
+        check=True,
     )
     build_topology()
     isolation()

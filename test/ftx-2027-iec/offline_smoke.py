@@ -60,6 +60,7 @@ def main(argv: list[str]) -> int:
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)  # noqa: S607
     subprocess.run(  # noqa: S603
         ["bash", str(HERE / "lab-up.sh"), args.address, args.domain],  # noqa: S607
+        env={**os.environ, "FTX_PRIVATE_HOSTS": "1"},
         check=True,
     )
     check_isolation({"lo", "br0"})

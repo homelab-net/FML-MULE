@@ -697,7 +697,9 @@ reached both APIs but received no text. Check the first API before bringing
 up the second. A listening daemon alone did not prove host reachability
 in job 153836365659. The isolated lab starts PostgreSQL directly because
 the PID namespace has no service manager (job 153837053956 reported bus
-errors). Recheck both paths in hosted CI before claiming a pass.
+errors). Both LoRa jobs passed on 5304e0e. Job 153949035999 found a
+local hostname outside the Erlang loopback binding after WAN removal.
+The isolated runners now mount a private hosts file for the lab.
 
 The separate mesh probe is moved to the
 Ubuntu 24.04 runner and loads the actual module if already available.
