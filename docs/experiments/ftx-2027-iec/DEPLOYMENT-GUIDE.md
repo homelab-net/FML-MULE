@@ -277,7 +277,12 @@ The supplicant startup check and timer compare the module with the
 rendered manifest. An unknown or wrong module skips these actions.
 Re-render and reinstall the configuration after a change. Check for
 obsolete interface files and existing memberships before restarting.
-These guards do not evict an already attached device or authenticate it.
+When the device disappears, systemd stops its supplicant. Treat a
+replacement as a new start. Check the adapter before restarting the
+service during setup. Confirm a peer and
+fresh traffic on the returned path alone. Record this as assisted
+recovery. A driver match neither authenticates a device nor removes
+an existing networkd membership.
 
 O-15 gates the HaLow path. The exercise also requires the Alfa path
 and independent LoRa operation. If any path fails, record the failure

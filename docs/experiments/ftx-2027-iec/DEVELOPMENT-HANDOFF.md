@@ -721,6 +721,9 @@ driver mapping. A legacy manifest reports unknown driver status until
 configuration is rendered again. Install the matching networkd files
 and supplicant drop-ins together. A legacy manifest lacks the module
 mapping required for startup by the new guard and for timer repair.
+The FTX drop-in binds the supplicant instance to the device. On removal
+the service stops. A replacement requires a new checked start. See the
+[systemd and radio comparisons](VERIFICATION-AND-BACKLOG.md#open).
 Failed enumeration reports unknown. A driver module
 name can identify a HaLow candidate but does not prove a usable radio
 or select a channel. Synthetic sysfs and status tests cover this

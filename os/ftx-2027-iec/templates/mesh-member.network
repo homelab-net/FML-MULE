@@ -1,11 +1,10 @@
 # FTX 2027 experimental node ${node_name}: radio mesh link ${interface}
-# (${bearer}) joins the mesh as a batman-adv hard interface, once
-# wpa_supplicant has joined its 802.11s mesh.
+# (${bearer}) is a candidate batman-adv hard interface. Membership
+# can precede the supplicant joining its 802.11s mesh (B-13).
 # Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
 #
-# ConfigureWithoutCarrier= is left unset on purpose (default false): a mesh
-# point has no carrier until it has joined, so networkd waits for the join
-# before adding it to bat0 (os/config/networkd.conf.template).
+# Keep the default carrier policy from os/config/networkd.conf.template.
+# Check the mesh peer and traffic independently of interface state.
 [Match]
 Name=${interface}
 # systemd.network(5), Driver=: "matching the driver currently bound to

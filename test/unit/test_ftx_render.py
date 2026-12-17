@@ -581,10 +581,14 @@ def test_dual_radio_mesh_and_absent_bearers_render(tmp_path: Path) -> None:
                     .splitlines()
                 )
                 assert f"Name={interface}" in match and f"Driver={driver}" in match
-                assert (
-                    "ExecCondition=" in condition.read_text()
-                    and "--check-driver %I" in condition.read_text()
-                )
+                # An old process surviving unplug never runs ExecCondition
+                # for the replacement. Check the device dependency as well.
+                unit, service = condition.read_text().split("[Service]")
+                directives = unit.split("[Unit]")[1].splitlines()
+                device = "sys-subsystem-net-devices-%i.device"
+                assert f"BindsTo={device}" in directives
+                assert f"After={device}" in directives
+                assert "ExecCondition=" in service and "--check-driver %I" in service
         assert (out / "etc/systemd/network/13-ftx-bat0.netdev").is_file()
 
 

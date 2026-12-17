@@ -75,7 +75,11 @@ O-10, O-15 through O-22 continue to apply.
   install compare the rendered networkd driver with the bound driver
   and the manifest module with sysfs. For O-15 confirm both the proposed
   SPI driver (`morse_spi`) and module (`morse`) on the HAT. After a swap
-  inspect membership and the supplicant journal before accepting traffic.
+  verify the old supplicant has stopped. Check that a wrong driver leaves
+  the instance inactive even after a start request. Record whether a
+  compatible replacement requires intervention. Verify an established
+  peer and fresh traffic over that link alone. A successful start request
+  can still mean systemd skipped the service.
 - Disconnect the Internet uplink and EUD cellular data after
   provisioning. Verify both IPv4 and IPv6 paths; no default route to
   WAN and no alternative uplink. Use local console access if needed.

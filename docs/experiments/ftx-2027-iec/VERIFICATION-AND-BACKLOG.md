@@ -282,9 +282,33 @@ tags.
   A's mesh interface left the host reachable. Deleting the veth pair
   then cut traffic and recreating it restored delivery. Removal and
   administrative shutdown are distinct faults.
-  Repeat with both radio stand-ins, reversed failures, rejoin and
-  replacement before proposing changes. Keep the guarded timer and
-  installed topology unchanged during qualification (`FML-ADR-059`).
+  Keep the guarded timer and installed topology unchanged during
+  qualification (`FML-ADR-059`).
+- B-24, December 17, `SIMULATED`. The [hosted failure][guard-fault]
+  after stopping HaLow still counts. In a [separate paired run][guard-pair]
+  both fresh runners passed the same 48 checks with WAN denied, using
+  the direct repair function. This comparison does not qualify networkd
+  alone. In a separate two-mesh hwsim comparison with the phone pinned
+  to B and no Ethernet, isolate each simulated radio by setting its
+  hwsim group to zero, then restore its original group. Both topologies
+  recovered from frame loss and respected an administrative stop.
+  With A's first radio stopped only the ordered peerless comparison
+  maintained traffic on the survivor and recovered after its isolation.
+  Explicit supplicant disconnect and reconnect restored a returned path
+  on opposite nodes in separate trials. Count that as assisted recovery.
+- B-28, December 17, `SIMULATED`. In a disposable QEMU guest with
+  systemd 255 as PID 1 and udev, start the distribution supplicant
+  instance with the FTX drop-in on a synthetic hwsim interface.
+  Delete that interface, substitute a same-name veth, then replace it
+  with a different hwsim radio. With the startup check alone the
+  original process survived deletion. With the device binding it
+  stopped, the veth start was skipped and a fresh explicit start on
+  the compatible radio completed. An explicit stop survived a link
+  down/up cycle. This tests service lifetime only. Confirm D7 and
+  actual USB replacement on the owner bench.
+
+[guard-fault]: https://github.com/homelab-net/FML-MULE/actions/runs/50083279582/job/154410368658
+[guard-pair]: https://github.com/homelab-net/FML-MULE/actions/runs/50086684299
 
 - The initial shutdown failure in job 153940492980 and the first
   repair attempt in job 153995654611 preceded the passing simulated
