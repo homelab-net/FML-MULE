@@ -39,3 +39,41 @@ def test_refuses_to_run_on_ordinary_host(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(offline.os, "getpid", lambda: 42)
     with pytest.raises(RuntimeError, match="dedicated PID"):
         offline.main(["--secrets", "unused", "--out", "unused"])
+
+
+@pytest.mark.parametrize("fail_at", [None, 0, 2, 8, 16])
+def test_workloads_follow_successful_smoke_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fail_at: int | None
+) -> None:
+    import json
+    import subprocess
+
+    calls = []
+    out = tmp_path / "smoke.json"
+    workloads = tmp_path / "loads"
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+        if "--out" in command:
+            target = Path(command[command.index("--out") + 1])
+            clients = (
+                int(command[command.index("--clients") + 1])
+                if "--clients" in command
+                else 0
+            )
+            calls.append(clients)
+            target.write_text(json.dumps({"results": []}))
+            if clients == fail_at:
+                return subprocess.CompletedProcess(command, 1)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(offline.os, "getpid", lambda: 1)
+    monkeypatch.setattr(offline, "check_isolation", lambda allowed: None)
+    monkeypatch.setattr(offline.subprocess, "run", run)
+    status = offline.main(
+        ["--secrets", "unused", "--out", str(out), "--workload-dir", str(workloads)]
+    )
+    expected = [0, 2, 8, 16]
+    if fail_at is not None:
+        expected = expected[: expected.index(fail_at) + 1]
+    assert calls == expected
+    assert bool(status) == (fail_at is not None)

@@ -504,6 +504,9 @@ treat that as a failed run, not a passing empty report.
    raw identities, credentials, coordinates or traffic.
 4. Add position, map and resource characterization incrementally;
    distributed and browser cases follow their available interfaces.
+   The Offline FTX workload job runs the smoke and native client ladder on
+   a separate disposable runner. Check its exit status and all four
+   summaries against the checkout before recording acceptance.
 5. Verify Epic 1.5 against the committed tests and actual synthetic smoke
    and workload JSON. Confirm restrictive creation permissions, collision
    refusal, invalid-input rejection and no free-text leakage. Verify that
