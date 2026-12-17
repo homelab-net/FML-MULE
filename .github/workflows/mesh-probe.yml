@@ -45,6 +45,12 @@ name: Mesh probe
 
 "on":
   workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/mesh-probe.yml"
+      - "os/ftx-2027-iec/**"
+      - "test/ftx-2027-iec/**"
+      - "os/config/batman-adv.conf.template"
   push:
     paths:
       - ".github/workflows/mesh-probe.yml"
@@ -58,7 +64,7 @@ permissions:
 jobs:
   batman:
     name: Mesh
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 
@@ -70,9 +76,12 @@ jobs:
           # linux-modules-extra, and without this modprobe fails with "not
           # found in directory /lib/modules/<kernel>". Dropping this line is
           # what broke probe run 3.
-          sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)"
+          if ! sudo modprobe batman-adv; then
+            sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)"
+            sudo modprobe batman-adv
+          fi
           batctl -v
-          ls "/lib/modules/$(uname -r)/kernel/net/batman-adv/"
+          modinfo batman-adv
 
       - name: Record whether a wireless stack exists on this runner
         run: |

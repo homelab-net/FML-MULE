@@ -671,7 +671,8 @@ REQ
   # probe still reads the pins but no longer re-runs when they change.
   target="$SANDBOX/.github/workflows/lora-probe.yml"
   grep -qF '. tools/toolchain-versions.sh' "$target"
-  sed -i '/^      - tools\/toolchain-versions.sh$/d' "$target"
+  # Both push and pull_request list the pin, with different YAML quoting.
+  sed -Ei '/^[[:space:]]*-[[:space:]]*"?tools\/toolchain-versions\.sh"?[[:space:]]*$/d' "$target"
 
   run sh -c "sh '$SANDBOX/tools/validate-docs.sh' '$SANDBOX' 2>&1"
   [ "$status" -ne 0 ]

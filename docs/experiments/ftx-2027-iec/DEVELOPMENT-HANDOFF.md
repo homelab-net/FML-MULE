@@ -416,6 +416,38 @@ pending. Source regression cases include direct addressing by UID and
 callsign, negative recipients, wildcard/anonymous rejection, and the
 shared rate limiter. No new runtime services or dependencies.
 
+## Epic 3.7 participant recovery and stale-state handling
+
+Stacked on PR #256 to preserve its verification. The pinned map overlay
+now refreshes the participant snapshot on socket connection, visible-tab
+resume and a bounded 30-second interval. Requests have a ten-second
+timeout; disconnect and unmount abort them. Concurrent live participant
+updates take precedence over an in-flight snapshot. Participant markers
+use the native point device UID and the source point timestamp, not
+the arrival or fetch time. No fake coordinates for identities without
+a fix. Last-known, stale and unknown-age positions are visibly distinct.
+The initial lab age heuristic is 120 seconds with 30 seconds of tolerated
+future skew. It is not a native CoT stale-time or clock-policy decision.
+
+The map reports socket connectivity separately from snapshot state.
+Explicit HTTP 401/403 clears rendered map data and stops live handlers.
+Nonparticipant overlays retain their existing live behavior; their
+complete reconciliation on reconnect is not part of this increment.
+
+The existing opt-in chat session receives authenticated heartbeat and
+renewal events. Failed receive connections use five bounded backoff
+attempts (1, 2, 4, 8, 16 seconds); a 15-second silence watchdog detects
+stalled streams. Revocation or authorization denial stops recovery and
+clears the chat/contact display. Recovery never resends messages or
+publishes location. The normal 25-second subscription renewal still has
+a possible delivery gap; no history or replay is introduced.
+
+Regression tests cover source timestamp age/order, retry limits, source
+overlay anchors, and listener cleanup. Live network interruption, clock
+skew, tab suspension, authority change, authorization races, resource
+use and native-client interoperability remain unverified. Browser
+messaging remains disabled by default. No new runtime service or protocol.
+
 ## Implementation state
 
 | Increment | Implementation | Evidence / outstanding work |
@@ -486,3 +518,185 @@ integrated exercise characterization. Preserve all 18 audit findings
 and V-01 through V-18 as open until supported by evidence. No mandatory
 WAN after provisioning; no new production trust or authority service,
 trade closure, release tag or promotion without the applicable gates.
+
+## Epic 3 closeout continuation
+
+PR #256 was merged to the FTX integration branch at `362c5df`.
+PR #257 passed its complete Lint and Topology workflows but was merged
+into its original stacked branch at `fbc4fdb`, not the FTX target.
+The integration merge tree matches the previous messaging head.
+The follow-on branch retains the recovery tree with both parents and
+targets the FTX integration branch explicitly.
+
+Add decorative, labelled participant tool icons, keyboard Escape
+dismissal with focus restoration, visible focus outlines, safe-area
+offsets and short-viewport bounds. Retain native details controls,
+visible warnings, standard view, fullscreen and existing service
+interfaces. Source-level regression cases cover the added markup;
+actual compiled browser rendering and interaction remain unverified.
+This is not completion of the full iTAK toolbar or mobile qualification.
+
+Location-free durable messaging and authorized history, complete
+overlay reconciliation, browser automation and disposable lab
+verification remain open. No publication defaults, production trade
+or native protocol changes.
+
+## Epic 3 map reconciliation
+
+Refresh markers, range/bearing lines and casevac overlays from every
+successful authorized snapshot. Maintain kind-qualified layer identities
+and preserve live changes that arrive after a request begins. Remove
+absent objects and replace prior layers before applying updates, rather
+than accumulating duplicate layers or stale click handlers. Keep spot
+circles within the existing marker layer group. Source-level tests cover
+the reconciliation plan and pinned source anchors. Compiled browser
+interaction, malformed upstream object handling and live OTS evidence
+remain necessary before claiming qualification.
+
+## Epic 3 location-free GeoChat persistence
+
+The pinned GeoChat model requires a point while the parser returns no
+point for the zero sentinel. The installer now extends the existing
+pinned Alembic graph with a local PostgreSQL migration and patches the
+existing ORM model and serializer to accept an absent point. No new
+message store or fabricated location. The migration refuses downgrade
+with location-free records rather than deleting or rewriting them.
+Re-provision both nodes at the same revision before restoring a replica;
+verify schema version and data after restoration. Exercise fresh install,
+upgrade, repeated install, safe downgrade and replica restoration on
+disposable data. Source assertions alone do not demonstrate these.
+
+Historical authorization remains separate: the upstream record does
+not preserve a sufficient routing-time audience, and current group
+membership alone cannot authorize old messages. No history endpoint
+is enabled until that gap is resolved and tested.
+
+## Epic 3 compiled browser acceptance runner
+
+Added an optional Playwright Chromium smoke against the staged compiled
+application in the existing isolated disposable lab. It uses real
+synthetic-account login, socket and snapshot responses at three viewport
+sizes; checks native details tools, focus, touch bounds, fullscreen
+and standard-view restoration; and rejects external requests or
+unsolicited publication. Test-host dependencies only. The runner has
+not been executed against a live staged application; no browser
+acceptance or integrated lab pass is claimed.
+
+## Epic 3 historical authorization foundation
+
+A second local migration adds private nullable routing audience metadata
+to the existing GeoChat row. The pinned parser overlay captures an
+explicit group or uniquely addressed direct route immediately before
+its existing publish, then records the grant against the exact CoT and
+GeoChat row after the publish returns. No changes to native destinations,
+no second message store, no historical backfill, no delivery assertion.
+Capture is bounded and optional, with account and group incarnation
+keys and a conservative intersection with explicit IN/OUT memberships.
+A duplicate message with a different CoT row cannot change an old grant.
+Legacy, anonymous, mission, ambiguous and unsupported messages receive
+no grant. Capture failure does not stop native routing.
+
+A pure authorization predicate checks both routing-time eligibility and
+current sender and recipient group access, including the direct target.
+Historical API and client replay are not yet enabled. Verify migration,
+parser context handling, actual route/record alignment, membership
+changes, duplicate events and replica restore in a disposable lab.
+This is a partial implementation, not a historical delivery claim.
+
+## Epic 3 bounded history read path
+
+The optional history API requires both the existing browser chat flag
+and a separate FTX_BROWSER_HISTORY_ENABLED flag. It projects at most
+64 authorized received messages from the most recent 128 captured
+records; it never returns raw grants, CoT or coordinates. Both the
+original route grant and current account, device and group access must
+match. It refuses old rows without grants and rechecks receiver access
+before replying. The live transcript and recent history remain distinct
+in the same chat tool. On opt-in live connection and reconnect the
+browser requests the recent history and clears history on disconnect.
+No automatic publication or browser persistence is introduced.
+
+History remains disabled by default. This is bounded recent retrieval,
+not complete archival search, a delivery receipt or an atomic
+revocation guarantee. Real database queries, both message classes,
+negative access tests, migration/restore and compiled browser behavior
+remain unverified; do not enable field use.
+
+The earlier rapid Python gate flagged the migration's interpolated
+source string as SQL construction, then flagged concatenation with a
+SQL-containing literal. Revision metadata and static migration body
+are now separately assigned before assembly. No SQL input or validator
+exception is introduced. Full CI on the corrected history increment
+remains required.
+
+## WAN-independent regression gate
+
+Add a dedicated hosted CI job after the rapid Python and compiled UI
+build checks. Provision the real pinned authority and synthetic map,
+stop provision-time services, then start the real stack in an isolated
+namespace. Verify both EUDs can enroll, exchange position and chat
+through separate node-side network segments, fetch local data, and
+recover after the inter-node link is cut. Check actual location-free
+GeoChat persistence and no external interfaces or default routes
+before and after the data flow. The access-node bridge is a wired
+surrogate, not a second fully installed MULE. CI success is pending;
+do not claim actual bearer, handset or field qualification.
+
+The gate additionally exercises native direct messages in both
+directions and runs the compiled browser UI smoke from EUD B
+before interruption and after restoration, with a verified local TLS
+leaf and public CA. Job 153934610921 passed synthetic enrollment, position,
+group and direct delivery, location-free persistence, maps and status.
+The first single-link ping failed before browser execution. Job
+153940492980 then showed an inactive primary with the second member
+still active. The single-medium test now drops all frames in both
+directions on one link. Administrative shutdown remains a separate
+failure in the backlog. The browser ran and failed at the map on all
+three viewport sizes. A local Chromium replay with synthetic endpoints
+and the compiled UI from run 49943759599 reproduced a 16 px map inset
+and a location panel obscuring Chat. With the participant CSS correction,
+the map filled each test viewport and Chat and Escape worked. Recheck
+against the live isolated authority before accepting the browser.
+Job 153953123621 passed synthetic traffic on each remaining IP path,
+the partition and native reconnection. Socket.IO returned HTTP 400 on
+each viewport. The proxy now supplies the external scheme and host for
+Engine.IO origin checks. Repeat both browser passes.
+Chromium and its dependencies are staged before isolation and
+are test-host-only. The historical-access scenario remains separate.
+
+## All bearer acceptance
+
+The Program Owner directs nominal operation across all available
+bearers before deliberate degradation. The WAN-independent CI now
+uses actual BATMAN_IV over two independent virtual hard interfaces
+standing in for HaLow and Alfa Wi-Fi. It verifies each independently
+after nominal data flow passes, then disconnects both and restores.
+Existing mesh and LoRa probes run for relevant PRs. Renderer
+regressions cover both radio profiles, either profile alone and
+neither. No regional RF decision is made by these synthetic tests.
+
+Physical acceptance and absent-hardware scenarios are enumerated in
+[BEARER-ACCEPTANCE.md](BEARER-ACCEPTANCE.md). B-24 and B-28 remain
+open: conventional Wi-Fi mesh is renderable but full setup detection,
+channel decision and hardware qualification are not yet demonstrated.
+No physical pass is claimed.
+
+The LoRa probe now uses an internal Docker segment, checks nominal
+text flow in both directions, then exercises the existing FTX gateway
+direct-message and failover twins against the pinned simulated daemons.
+The host test client is not itself a WAN-denied MULE; the internal
+radio segment is isolated. The runner uses loopback-only socat listeners
+to reach the two bridge addresses. Each simulator shares a persistent
+internal namespace with a route to its multicast group. Job 153933986858
+reached both APIs but received no text. Check the first API before bringing
+up the second. A listening daemon alone did not prove host reachability
+in job 153836365659. The isolated lab starts PostgreSQL directly because
+the PID namespace has no service manager (job 153837053956 reported bus
+errors). Both LoRa jobs passed on 5304e0e. Job 153949035999 found a
+local hostname outside the Erlang loopback binding after WAN removal.
+The isolated runners now mount a private hosts file for the lab.
+
+The separate mesh probe is moved to the
+Ubuntu 24.04 runner and loads the actual module if already available.
+A prior Ubuntu latest runner lacked a matching modules-extra package;
+the check still fails if the real module cannot be loaded.

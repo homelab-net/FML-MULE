@@ -19,6 +19,19 @@ IP=${ADDR%/*}
 LOG=/var/log/fml-ftx-lab
 mkdir -p "$LOG"
 
+# The two isolated runners start us from PID 1 in a private mount
+# namespace. The runner host name can already resolve to an address
+# outside the lab. Match install.sh's loopback-only Erlang bindings.
+if [ "${FTX_PRIVATE_HOSTS:-}" = 1 ]; then
+  [ "$PPID" = 1 ] || exit 1
+  hosts=$(mktemp)
+  printf '127.0.0.1 localhost\n127.0.0.1 %s %s\n::1 localhost\n' \
+    "$(hostname)" "$(hostname -s)" >"$hosts"
+  chmod 0644 "$hosts"
+  mount --bind "$hosts" /etc/hosts
+  rm -f "$hosts"
+fi
+
 if ! ip link show br0 >/dev/null 2>&1; then
   # A bridge, as on the node; a dummy device is not available in every kernel.
   ip link add br0 type bridge
@@ -29,14 +42,35 @@ for name in ots enroll maps status; do
   grep -q " $name.$DOMAIN\$" /etc/hosts || printf '%s %s.%s\n' "$IP" "$name" "$DOMAIN" >>/etc/hosts
 done
 
-pg_lsclusters -h | grep -q online || pg_ctlcluster "$(pg_lsclusters -h | awk '{print $1; exit}')" main start
+# pg_ctlcluster(1), --skip-systemctl-redirect: "When running as root,
+# pg_ctlcluster redirects actions to systemctl so running clusters are
+# properly supervised by systemd." Without this option the isolated PID
+# namespace sees the host's /run/systemd but has no usable service manager.
+pg_lsclusters -h | grep -q online || pg_ctlcluster --skip-systemctl-redirect "$(pg_lsclusters -h | awk '{print $1; exit}')" main start
 # As its own user, the way the distribution unit runs it; started as root in the
 # first laboratory run it kept no log and its channels failed with 541.
+
 pgrep -x beam.smp >/dev/null || runuser -u rabbitmq -- rabbitmq-server -detached
+broker_ready=false
 for _ in $(seq 1 30); do
-  rabbitmqctl -q status >/dev/null 2>&1 && break
+  if rabbitmqctl -q status >/dev/null 2>&1; then
+    broker_ready=true
+    break
+  fi
   sleep 2
 done
+if [ "$broker_ready" != true ]; then
+  echo "RabbitMQ did not become ready inside the lab namespace" >&2
+  for port in 4369 5672 25672; do
+    if ss -Hntl "sport = :$port" | grep -q .; then
+      echo "Local listener on $port" >&2
+    fi
+  done
+  if ! getent ahostsv4 "$(hostname -s)" | grep -q '^127\.0\.0\.1 '; then
+    echo "Local Erlang name does not resolve to the configured loopback" >&2
+  fi
+  exit 1
+fi
 
 ots() {
   # $1 log name, rest: the command the rendered unit's ExecStart runs
@@ -48,10 +82,18 @@ ots() {
     >>"$LOG/$name.log" 2>&1 &)
 }
 ots opentakserver opentakserver
+api_ready=false
 for _ in $(seq 1 60); do
-  curl -s -o /dev/null http://127.0.0.1:8081/api/health && break
+  if curl -s -o /dev/null http://127.0.0.1:8081/api/health; then
+    api_ready=true
+    break
+  fi
   sleep 2
 done
+if [ "$api_ready" != true ]; then
+  echo "OpenTAKServer did not answer after RabbitMQ startup" >&2
+  exit 1
+fi
 ots cot_parser cot_parser
 ots eud_handler_ssl eud_handler --ssl
 

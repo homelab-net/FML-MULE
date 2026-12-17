@@ -82,6 +82,11 @@ view with dismissible controls and real socket connection indication.
 The iTAK recording is the owner UX reference. Native TAK is primary;
 mobile/desktop qualification and complete icon toolbar remain outstanding. The original
 PR's verification gates are not waived.
+Epic 3.7 adds bounded participant snapshot refresh, source timestamp age
+indication, connection and snapshot status, and opt-in chat recovery.
+The stale-age threshold is a lab heuristic, not native CoT semantics.
+Nonparticipant overlay reconciliation, live recovery, clock skew, session
+revocation, authority change and resource usage remain unverified.
 The 3.2 alignment revision shares the native XYZ ingress, permits future
 logical source catalogs and runtime node-local HTTPS selection, and
 separates requestable zoom from installed coverage. Node-local HTTPS
@@ -175,6 +180,16 @@ tags.
 | Medium | The secret scan flagged a template placeholder (`hostapd.conf`) and the PEM armour text in the lab smoke test; neither holds a credential | Two narrow `.gitleaks.toml` allowlist entries, approved by the Program Owner on 2026-12-13. A literal passphrase or a certificate anywhere else still fails the scan (checked) |
 
 ### Open
+
+- Job 153940492980, simulated IP mesh: administrative shutdown of the
+  first member left Wi-Fi active but the authority reported the mesh
+  disabled. All 30 ping attempts failed. Reproduce device removal and
+  recovery separately from medium loss before accepting either as
+  automatic recovery. The three browser viewport checks also failed
+  at the participant map after successful login. Job 153953123621 passed
+  symmetric frame loss on each link, partition and native recovery,
+  but the browser socket returned HTTP 400 before and after recovery.
+  Verify the forwarded HTTPS origin with the compiled browser job.
 
 | Severity | Defect or limit | Effect | Next step |
 | --- | --- | --- | --- |

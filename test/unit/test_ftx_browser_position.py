@@ -255,3 +255,95 @@ def test_send_rate_limit_is_bounded() -> None:
     assert not position.allow_chat_send(attempts, 2000, 1)
     assert position.allow_chat_send(attempts, 2000, 2)
     assert attempts == {2000: 2}
+
+
+def test_geochat_optional_point_model() -> None:
+    source = (
+        'point_id: Mapped[int] = mapped_column(Integer, ForeignKey("points.id"))\n'
+        '"point": self.point.to_json() or None,\n'
+    )
+    result = patch.patch_geochat(source)
+    assert "Mapped[int | None]" in result
+    assert "nullable=True" in result
+    assert "if self.point is not None else None" in result
+    assert patch.patch_geochat(result) == result
+    with pytest.raises(ValueError):
+        patch.patch_geochat("unexpected model")
+
+
+def test_geochat_migration_has_guarded_downgrade() -> None:
+    source = patch.migration_source("123456789abc")
+    compile(source, "migration.py", "exec")
+    assert 'down_revision = "123456789abc"' in source
+    assert "nullable=True" in source
+    assert "nullable=False" in source
+    assert "LOCK TABLE geochat IN ACCESS EXCLUSIVE MODE" in source
+    assert "WHERE point_id IS NULL" in source
+    assert source.index("WHERE point_id IS NULL") < source.index("nullable=False")
+    with pytest.raises(ValueError):
+        patch.migration_source("unexpected")
+
+
+def test_history_grant_requires_original_audience_and_current_access() -> None:
+    grant = {
+        "sender": "sender-key",
+        "kind": "group",
+        "audience": [{"account": "receiver", "groups": ["g"], "target": None}],
+    }
+    allows = position.history_grant_allows
+    assert allows(grant, "receiver", "sender-key", {"g"}, {"g"}, "browser")
+    assert not allows(grant, "new-member", "sender-key", {"g"}, {"g"}, "browser")
+    assert not allows(grant, "receiver", "new-sender", {"g"}, {"g"}, "browser")
+    assert not allows(grant, "receiver", "sender-key", set(), {"g"}, "browser")
+    assert not allows(grant, "receiver", "sender-key", {"g"}, set(), "browser")
+    assert not allows(grant, "receiver", "sender-key", {"new"}, {"new"}, "browser")
+    assert not allows(None, "receiver", "sender-key", {"g"}, {"g"}, "browser")
+    grant["kind"] = "direct"
+    grant["audience"][0]["target"] = "target"
+    assert allows(grant, "receiver", "sender-key", {"g"}, {"g"}, "target")
+    assert not allows(grant, "receiver", "sender-key", {"g"}, {"g"}, "other")
+
+
+def test_history_model_metadata_not_serialized() -> None:
+    source = (
+        "from sqlalchemy import DateTime, ForeignKey, Integer, String\n"
+        '    cot_id: Mapped[int] = mapped_column(Integer, ForeignKey("cot.id"))\n'
+    )
+    result = patch.patch_audience_model(source)
+    assert "JSON(none_as_null=True)" in result
+    assert patch.patch_audience_model(result) == result
+    compile(patch.AUDIENCE_MIGRATION, "audience-migration.py", "exec")
+    with pytest.raises(ValueError):
+        patch.patch_audience_model("unexpected")
+
+
+def test_parser_history_capture_is_scoped_and_drift_checked() -> None:
+    source = (
+        "class CoTController:\n"
+        "    def route_cot(self, event, uid: str, user_id: int):\n"
+        + "        self.rabbit_channel.basic_publish(exchange='groups')\n"
+        * 5
+        + "    def on_message(self):\n"
+        '                self.route_cot(event, uid, body.get("user_id"))\n'
+    )
+    result = patch.patch_parser(source)
+    compile(result, "synthetic-parser.py", "exec")
+    assert result.count("self.rabbit_channel.basic_publish(") == 1
+    assert result.count("publish(exchange='groups')") == 5
+    assert patch.patch_parser(result) == result
+    with pytest.raises(ValueError):
+        patch.patch_parser(source.replace("basic_publish", "unexpected", 1))
+
+
+def test_history_grant_rejects_malformed_metadata() -> None:
+    allows = position.history_grant_allows
+    for grant in (
+        {"sender": "s", "kind": [], "audience": []},
+        {
+            "sender": "s",
+            "kind": "group",
+            "audience": [{"account": "r", "groups": [{}]}],
+        },
+        {"sender": "s", "kind": "group", "audience": "r"},
+    ):
+        assert not allows(grant, "r", "s", {"g"}, {"g"}, "b")

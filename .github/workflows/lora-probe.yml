@@ -46,6 +46,15 @@
 name: LoRa probe
 
 on:
+  pull_request:
+    paths:
+      - ".github/workflows/lora-probe.yml"
+      - "os/ftx-2027-iec/**"
+      - "test/ftx-2027-iec/**"
+      - "test/bench/fml-lora-gw.py"
+      - "tools/requirements-lora.txt"
+      - "tools/toolchain-versions.sh"
+  workflow_dispatch:
   push:
     paths:
       - .github/workflows/lora-probe.yml
@@ -94,9 +103,13 @@ jobs:
           docker run --rm --entrypoint meshtasticd "$MESHTASTICD_IMAGE" --version ||
             echo "(--version not supported; not fatal, the daemon is exercised below)"
 
-      - name: Install the Meshtastic client
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install the pinned Meshtastic client
         run: |
-          python3 -m pip install --quiet --upgrade meshtastic
+          python3 -m pip install --quiet -r tools/requirements-lora.txt
           # importlib.metadata, not meshtastic.__version__. The package does not
           # define that attribute and run 1 died here, on a line that printed a
           # version rather than testing anything.
@@ -220,7 +233,30 @@ jobs:
           # A user-defined bridge rather than the default one: the default
           # bridge does not carry the broadcast traffic this depends on
           # reliably, and being explicit is cheaper than diagnosing it.
-          docker network create --driver bridge lora-seg
+          # Avoid relying on port publishing on an internal bridge. Keep the
+          # clients on loopback and connect directly from the Linux runner
+          # to each bridge address. No second network on either simulator.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq socat
+          # Preserve the multicast route across daemon restarts. Each
+          # namespace holder has only the internal bridge. The pinned
+          # simulator logs "UDP Listening on IP: 224.0.0.69:4403".
+          cat > /tmp/lora-api.sh <<'SH'
+          set -eu
+          docker run -d --name "$1-net" --network lora-seg --entrypoint tail \
+            "$MESHTASTICD_IMAGE" -f /dev/null >/dev/null
+          pid=$(docker inspect -f '{{.State.Pid}}' "$1-net")
+          sudo nsenter -t "$pid" -n ip route replace 224.0.0.69/32 dev eth0
+          sudo nsenter -t "$pid" -n ip route get 224.0.0.69
+          test -z "$(sudo nsenter -t "$pid" -n ip route show default)"
+          format='{{(index .NetworkSettings.Networks "lora-seg").IPAddress}}'
+          address=$(docker inspect -f "$format" "$1-net")
+          test -n "$address"
+          socat "TCP4-LISTEN:$2,bind=127.0.0.1,reuseaddr,fork" "TCP4:$address:4403" \
+            </dev/null >"/tmp/$1-api.log" 2>&1 &
+          SH
+          docker network create --driver bridge --internal lora-seg
+          test "$(docker network inspect lora-seg --format '{{.Internal}}')" = true
 
           # A node identity comes from its MAC. Two simulated nodes on one
           # segment with the same identity are one node, and the message would
@@ -255,8 +291,8 @@ jobs:
           # Both nodes exited during the configuration step and the send had
           # nothing to talk to. A real node needs a supervisor for the same
           # reason; see docs/ROADMAP-DEV.md item 1.2.
-          docker run -d --name lora1 --network lora-seg --restart unless-stopped \
-            -p 127.0.0.1:4403:4403 \
+          sh /tmp/lora-api.sh lora1 4403
+          docker run -d --name lora1 --network container:lora1-net --restart unless-stopped \
             -v "$PWD/cfg1/config.yaml:/etc/meshtasticd/config.yaml:ro" \
             "$MESHTASTICD_IMAGE" >/dev/null
           sleep 10
@@ -275,8 +311,8 @@ jobs:
 
       - name: Start node 2
         run: |
-          docker run -d --name lora2 --network lora-seg --restart unless-stopped \
-            -p 127.0.0.1:4404:4403 \
+          sh /tmp/lora-api.sh lora2 4404
+          docker run -d --name lora2 --network container:lora2-net --restart unless-stopped \
             -v "$PWD/cfg2/config.yaml:/etc/meshtasticd/config.yaml:ro" \
             "$MESHTASTICD_IMAGE" >/dev/null
           sh /tmp/wait-api.sh 4404 120 || {
@@ -344,6 +380,28 @@ jobs:
           } | tee /tmp/lora-result.txt
           exit "$rc"
 
+      - name: Nominal reverse LoRa data flow
+        run: |
+          python3 /tmp/mtctl.py listen 4403 "${MARKER}-reverse" 90 >/tmp/reverse.out 2>&1 &
+          listener=$!
+          sleep 8
+          meshtastic --host 127.0.0.1:4404 --sendtext "${MARKER}-reverse"
+          wait "$listener"
+          cat /tmp/reverse.out
+
+      - name: FTX gateway direct-message and failover twins
+        run: |
+          OUT=/tmp/ftx-dm-twin.json python3 test/ftx-2027-iec/dm-twin.py
+          OUT=/tmp/ftx-failover-twin.json python3 test/ftx-2027-iec/failover-twin.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ftx-lora-twin-evidence
+          path: |
+            /tmp/ftx-dm-twin.json
+            /tmp/ftx-failover-twin.json
+          if-no-files-found: warn
+
       - name: Diagnostics on failure
         if: failure()
         run: |
@@ -352,7 +410,8 @@ jobs:
           # daemon's own tables could not.
           for c in lora1 lora2; do
             echo "=== $c log ==="
-            docker logs "$c" 2>&1 | tail -60
+            tail -10 "/tmp/$c-api.log" || true
+            docker logs "$c" 2>&1 | tail -60 || true
           done
           echo "=== network ==="
           docker network inspect lora-seg || true

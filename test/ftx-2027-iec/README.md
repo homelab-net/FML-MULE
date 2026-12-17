@@ -43,7 +43,11 @@ run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.
 Use a disposable Linux VM, not a field node or a shared development host.
 Install the lab software and stage at least one map before the test. Stop
 any existing lab services (including PostgreSQL, RabbitMQ and nginx) in the
-VM before entering the isolated lab; the new PID namespace does not see
+VM before entering the isolated lab. The lab checks RabbitMQ and the
+OTS listener separately. The local hostname needs to resolve to the
+same loopback address as the Erlang services. Both isolated runners
+bind a private hosts file in the mount namespace for this reason.
+The new PID namespace does not see
 processes in the parent namespace. The test uses the VM's installed files,
 database and configuration, so take a snapshot first.
 
@@ -185,6 +189,23 @@ Exercise the shared process-local limiter and ensure rejection is not
 reported as delivery. Check actual native receipt and persistence
 separately from broker acceptance; no historical replay is implemented.
 
+### Browser recovery (Epic 3.7)
+
+On a disposable WAN-denied lab with synthetic participants, open the
+participant map and opt in to live chat. Interrupt the local network,
+then restore it. Verify socket and snapshot indicators independently,
+refresh of the latest participant positions, stale/unknown labels,
+and no automatic message or location retransmission. Exercise delayed
+and out-of-order points, undated and future timestamps, and removal
+of a participant from the snapshot. Confirm the map never invents a fix.
+
+Test heartbeat silence, normal subscription renewal, broker failure,
+exhausted retries, manual disconnect, tab suspension and resume.
+Deactivate the account or remove group membership during recovery and
+verify reception stops; test explicit HTTP map denial and cleanup.
+Measure message gaps, resource use and restoration time with native
+and browser clients. These are test cases, not demonstrated results.
+
 ## Native client workload (Epic 1.4)
 
 After the functional smoke scenario passes on a disposable, provisioned lab
@@ -247,3 +268,97 @@ inconsistent workload verdicts cause rejection. Export success means the
 summary is valid, not that the underlying test passed. Review the summary
 and its supporting provenance before any repository publication; this is
 not a general-purpose anonymizer or a substitute for evidence requirements.
+
+## Compiled participant UI smoke (Epic 3 closeout)
+
+On a disposable provisioned lab, stage the exact reviewed compiled UI
+artifact and install the verified local CA into the browser's trust store.
+Preinstall Playwright and its Chromium browser on the test host before
+isolating it; neither is installed on a MULE. Use a synthetic ordinary
+account and the existing isolated namespace with only lo and br0, no
+IPv4 or IPv6 default route. Set the two browser test environment variables
+privately, then run:
+
+```sh
+python test/ftx-2027-iec/browser_ui_smoke.py \
+  --origin https://ots.ftx.lan --disposable-lab
+```
+
+If the staged map configuration uses a distinct verified local map HTTPS
+origin, supply it using the optional maps-origin argument. The browser
+uses real login, socket and snapshot responses, not an injected login
+flag or fake map API. It exercises portrait, landscape and desktop
+layouts, native details tools, focus restoration and fullscreen
+or its unsupported fallback. It blocks unexpected external HTTP
+requests and unsolicited position/chat publication and fails the
+scenario if any are attempted. Namespace checks bracket the run.
+A failing case records only the viewport, stage and exception type;
+do not publish browser traces or credentials.
+
+This is a browser smoke, not a handset, chat delivery, overlay race,
+session revocation or distributed recovery qualification. The runner
+has not yet been executed against a staged compiled application.
+
+### Recent history (Epic 3 closeout)
+
+Only on the disposable lab, enable FTX_BROWSER_HISTORY_ENABLED alongside
+the existing browser chat flag. Start with synthetic ordinary accounts
+and explicit groups. Verify messages sent while an authorized browser
+is disconnected appear after reconnect, with native group and direct
+messages tested separately. The direct recipient must be the enrolled
+browser identity. Confirm a newly added member cannot retrieve earlier
+messages, and a removed member or replaced account cannot retrieve
+previously granted records. Revoke sender IN and receiver OUT access
+separately. Try ambiguous direct aliases, anonymous routes, duplicate
+message identifiers and legacy records without captured grants. None
+may bypass authorization. Verify the 64-message output bound, no raw
+grants or location data, and history clearing on disconnect.
+
+Run against the real pinned OTS parser, database and broker after both
+local schema migrations; check duplicate row handling and standby
+restoration. Reset flags and restore the lab snapshot afterwards.
+The history window is bounded across recent captured rows, not a
+guarantee that every missed message can be retrieved.
+
+## WAN-independent data-flow CI
+
+The Lint workflow now provisions the pinned FTX stack and the compiled
+UI artifact while WAN is available, stops provision-time services, then
+cold-starts the stack in a fresh PID, mount and network namespace with
+no host uplink. A separate access-node bridge and two EUD namespaces
+attach through two independent batman-adv hard links and two access
+links; none has a default route. Native TLS
+enrollment and bidirectional position, group chat and direct chat use
+the actual OTS process, and PostgreSQL must retain the location-free
+chat rows.
+The remote EUD also reads actual map bytes, tiles and node status.
+Nominal traffic must pass with both IP links present before testing each
+surrogate in isolation, then both down. Single-link loss uses netem on
+both ends of one virtual link. Both devices remain administratively up.
+This models a lost medium. Administrative shutdown of the primary member
+failed separately in job 153940492980 and remains open. Restoring the IP
+links must permit
+the existing certificate to reconnect and receive new data.
+
+The required check is **WAN-independent FTX data flow**. The access
+bridge is a wired surrogate, not a second installed MULE operating
+system or a radio simulation. This gate does not prove HaLow, LoRa,
+Wi-Fi association, native handset behavior, B-local map serving,
+distributed failover or historical access. The same check now stages a
+test-only Chromium installation and the public exercise CA before
+isolation, then runs the compiled browser smoke from EUD B.
+The test uses the existing native enrollment trust behavior (CA
+verification without hostname verification). Physical and browser
+qualification remain separate. CI artifacts contain aggregate
+synthetic results only; no raw service logs or credentials.
+
+## Bearer qualification and degraded operation
+
+Follow [the bearer acceptance matrix][bearer-acceptance] for the
+physical Pi 4, Heltec HaLow, RAK Meshtastic and Alfa Wi-Fi hardware.
+The hosted gate exercises two actual batman-adv hard interfaces
+with veth stand-ins, and the existing mesh and LoRa probes also
+run on relevant PRs. They are not interchangeable with RF evidence.
+Do not inject faults before the nominal functional checks pass.
+
+[bearer-acceptance]: ../../docs/experiments/ftx-2027-iec/BEARER-ACCEPTANCE.md

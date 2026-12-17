@@ -151,10 +151,30 @@ function participantMode(): boolean {
     return new URLSearchParams(window.location.search).get('participant') === '1';
 }
 
+// Icons are decorative; visible labels remain the accessible control names.
+function toolLabel(element: HTMLElement, label: string, path: string) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.setAttribute('class', 'ftx-tool-icon');
+    const outline = document.createElementNS(svg.namespaceURI, 'path');
+    outline.setAttribute('d', path);
+    svg.append(outline);
+    const caption = document.createElement('span');
+    caption.textContent = label;
+    element.replaceChildren(svg, caption);
+}
+
 function toolPanel(label: string, name: string) {
     const wrapper = L.DomUtil.create('details', 'leaflet-bar ftx-tool ftx-' + name) as HTMLDetailsElement;
     const summary = document.createElement('summary');
-    summary.textContent = label;
+    if (participantMode()) {
+        const icon = name === 'chat'
+            ? 'M4 4h16v12H9l-5 4V4z M8 8h8 M8 12h6'
+            : 'M12 3v4 M12 17v4 M3 12h4 M17 12h4 M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10';
+        toolLabel(summary, label, icon);
+    } else summary.textContent = label;
     const panel = L.DomUtil.create('div', 'ftx-tool-panel', wrapper);
     wrapper.prepend(summary);
     wrapper.open = !participantMode();
@@ -163,6 +183,13 @@ function toolPanel(label: string, name: string) {
         document.querySelectorAll<HTMLDetailsElement>('.ftx-tool[open]').forEach(other => {
             if (other !== wrapper) other.open = false;
         });
+    });
+    wrapper.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !participantMode() || !wrapper.open) return;
+        event.preventDefault();
+        event.stopPropagation();
+        wrapper.open = false;
+        summary.focus();
     });
     L.DomEvent.disableClickPropagation(wrapper);
     L.DomEvent.disableScrollPropagation(wrapper);
@@ -177,7 +204,8 @@ function ParticipantTools() {
         const statusControl = new L.Control({position: 'topleft'});
         let status: HTMLDivElement;
         const update = () => {
-            status.textContent = socket.connected ? 'TAK socket connected' : 'TAK socket disconnected';
+            const socketText = socket.connected ? 'TAK socket connected' : 'TAK socket disconnected';
+            status.textContent = socketText + ' · ' + (map.getContainer().dataset.ftxMapState || 'Map: awaiting snapshot');
             status.dataset.connected = String(socket.connected);
         };
         statusControl.onAdd = () => {
@@ -189,6 +217,7 @@ function ParticipantTools() {
         statusControl.addTo(map);
         socket.on('connect', update);
         socket.on('disconnect', update);
+        map.on('ftxmapstate', update);
         const tools = new L.Control({position: 'topright'});
         let disposed = false;
         let localFix: L.Circle | undefined;
@@ -199,7 +228,8 @@ function ParticipantTools() {
             L.DomEvent.disableClickPropagation(panel);
             const center = document.createElement('button');
             center.type = 'button';
-            center.textContent = 'My location';
+            toolLabel(center, 'My location',
+                'M12 3v4 M12 17v4 M3 12h4 M17 12h4 M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10');
             center.disabled = !window.isSecureContext || !navigator.geolocation;
             const note = document.createElement('div');
             note.setAttribute('role', 'status');
@@ -225,7 +255,7 @@ function ParticipantTools() {
             };
             const exit = document.createElement('a');
             exit.href = '/map';
-            exit.textContent = 'Standard view';
+            toolLabel(exit, 'Standard view', 'M4 4h16v16H4z M9 4v16');
             const fullscreen = document.createElement('button');
             fullscreen.type = 'button';
             fullscreen.className = 'ftx-kiosk-toggle';
@@ -235,7 +265,9 @@ function ParticipantTools() {
                 && typeof document.documentElement.requestFullscreen === 'function';
             const updateFullscreen = () => {
                 const active = Boolean(document.fullscreenElement);
-                fullscreen.textContent = active ? 'Exit fullscreen' : 'Fullscreen';
+                toolLabel(fullscreen, active ? 'Exit fullscreen' : 'Fullscreen', active
+                    ? 'M4 9h5V4 M20 9h-5V4 M4 15h5v5 M20 15h-5v5'
+                    : 'M9 4H4v5 M15 4h5v5 M4 15v5h5 M20 15v5h-5');
                 fullscreen.setAttribute('aria-pressed', String(active));
                 fullscreen.disabled = !canFullscreen && !active;
                 if (!active) ownsFullscreen = false;
@@ -279,6 +311,7 @@ function ParticipantTools() {
             window.cancelAnimationFrame(frame);
             socket.off('connect', update);
             socket.off('disconnect', update);
+            map.off('ftxmapstate', update);
             removeFullscreenListener();
             if (ownsFullscreen && document.fullscreenElement)
                 void document.exitFullscreen().catch(() => {});
@@ -345,7 +378,7 @@ function BrowserCheckIn() {
     return null;
 }
 
-// Live-only browser fallback. No browser-side chat persistence or history API.
+// Browser fallback with optional bounded server-authorized recent history.
 function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearContacts: () => void) {
     const receive = document.createElement('button');
     receive.type = 'button';
@@ -355,21 +388,51 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearCont
     status.setAttribute('role', 'status');
     status.textContent = receive.disabled
         ? 'Live reception unavailable on this browser.'
-        : 'Live messages only. Missed messages are not replayed.';
+        : 'Missed messages are not replayed in the live stream.';
     const list = document.createElement('div');
     list.setAttribute('role', 'log');
     list.setAttribute('aria-label', 'Received chat messages');
     list.style.maxHeight = '180px';
     list.style.overflowY = 'auto';
     list.style.overflowWrap = 'anywhere';
+    const historyStatus = document.createElement('div');
+    historyStatus.setAttribute('role', 'status');
+    historyStatus.textContent = 'Recent history requires server authorization.';
+    const history = document.createElement('div');
+    history.setAttribute('role', 'log');
+    history.setAttribute('aria-label', 'Recent authorized history');
+    history.style.maxHeight = '160px';
+    history.style.overflowY = 'auto';
+    const historyButton = document.createElement('button');
+    historyButton.type = 'button';
+    historyButton.textContent = 'Refresh recent history';
+    historyButton.disabled = true;
     const seen = new Set<string>();
     let stream: EventSource | undefined;
     let ready = false;
+    let wanted = false;
+    let attempt = 0;
+    let generation = 0;
+    let retryTimer: number | undefined;
+    let lastActivity = 0;
+    const capable = !receive.disabled;
 
-    function disconnect(clear: boolean) {
+    function closeStream() {
         stream?.close();
         stream = undefined;
         ready = false;
+        lastActivity = 0;
+        historyButton.disabled = true;
+        history.replaceChildren();
+        historyStatus.textContent = 'Recent history unavailable while disconnected.';
+        if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+        retryTimer = undefined;
+    }
+
+    function disconnect(clear: boolean) {
+        wanted = false;
+        generation++;
+        closeStream();
         receive.textContent = 'Connect live chat';
         if (clear) {
             seen.clear();
@@ -378,36 +441,106 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearCont
         }
     }
 
-    receive.onclick = async () => {
-        if (signal.aborted || receive.disabled) return;
-        if (stream) {
+    function retry(renew = false) {
+        if (!wanted || signal.aborted) return;
+        generation++;
+        closeStream();
+        clearContacts();
+        const delay = renew ? 500 : chatRetryDelay(attempt++);
+        if (delay === null) {
             disconnect(true);
-            status.textContent = 'Disconnected.';
+            status.textContent = 'Chat recovery exhausted. Connect manually.';
             return;
         }
+        status.textContent = renew
+            ? 'Renewing live chat; checking recent history on reconnect.'
+            : 'Chat reconnecting; checking recent history on reconnect.';
+        retryTimer = window.setTimeout(() => {
+            retryTimer = undefined;
+            void connect();
+        }, delay);
+    }
+
+    async function loadHistory() {
+        const current = generation;
+        if (!ready || !wanted || signal.aborted) return;
+        historyButton.disabled = true;
+        historyStatus.textContent = 'Checking recent authorized history…';
+        try {
+            const response = await axios.get('/api/ftx/browser/chat/history', {
+                withCredentials: true, signal, timeout: 10000
+            });
+            if (!ready || signal.aborted || current !== generation) return;
+            history.replaceChildren();
+            if (!Array.isArray(response.data?.messages)) throw new Error('Invalid history');
+            const ids = new Set<string>();
+            for (const item of response.data.messages.slice(0, 64)) {
+                if (!item || typeof item.id !== 'string' || !item.id
+                    || item.id.length > 255 || ids.has(item.id)
+                    || typeof item.sender !== 'string' || item.sender.length > 255
+                    || typeof item.text !== 'string' || item.text.length > 255
+                    || (item.kind !== 'group' && item.kind !== 'direct')) continue;
+                const row = document.createElement('p');
+                row.textContent = (item.kind === 'direct' ? '[Direct] ' : '[Group] ')
+                    + item.sender + ': ' + item.text;
+                ids.add(item.id);
+                history.append(row);
+            }
+            historyStatus.textContent = 'Recent authorized history; not a complete archive.';
+            history.scrollTop = history.scrollHeight;
+        } catch (error) {
+            if (!ready || signal.aborted || current !== generation) return;
+            history.replaceChildren();
+            if (axios.isAxiosError(error) && [401, 403].includes(error.response?.status ?? 0)) {
+                disconnect(true);
+                status.textContent = 'Chat access changed; reception stopped.';
+                return;
+            }
+            historyStatus.textContent = 'Recent history unavailable or disabled.';
+        } finally {
+            if (ready && !signal.aborted && current === generation)
+                historyButton.disabled = false;
+        }
+    }
+    historyButton.onclick = () => void loadHistory();
+
+    async function connect() {
+        if (!wanted || signal.aborted) return;
+        const current = ++generation;
         status.textContent = 'Connecting to authorized chat…';
-        receive.disabled = true;
         try {
             await axios.post('/api/ftx/browser/chat/connect', {}, {
                 withCredentials: true, withXSRFToken: true, signal, timeout: 10000
             });
-        } catch {
-            if (!signal.aborted) status.textContent = 'Chat not enabled or not authorized.';
+        } catch (error) {
+            if (!wanted || signal.aborted || current !== generation) return;
+            if (axios.isAxiosError(error) && [401, 403, 409, 503].includes(error.response?.status ?? 0)) {
+                disconnect(true);
+                status.textContent = 'Chat not enabled, authorized or available. Connect manually.';
+            } else retry();
             return;
-        } finally {
-            if (!signal.aborted) receive.disabled = false;
         }
-        if (signal.aborted) return;
+        if (!wanted || signal.aborted || current !== generation) return;
         const source = new EventSource('/api/ftx/browser/group-chat/stream');
         stream = source;
-        receive.textContent = 'Disconnect chat';
+        lastActivity = performance.now();
         source.addEventListener('ready', () => {
             if (signal.aborted || stream !== source) return;
             ready = true;
-            status.textContent = 'Live group and direct reception connected; no replay.';
+            attempt = 0;
+            lastActivity = performance.now();
+            status.textContent = 'Live group and direct reception connected.';
+            void loadHistory();
+        });
+        source.addEventListener('heartbeat', () => {
+            if (stream === source && ready) lastActivity = performance.now();
+        });
+        source.addEventListener('renew', () => {
+            if (stream === source) retry(true);
         });
         source.addEventListener('chat', event => {
             if (!ready || signal.aborted || stream !== source) return;
+            lastActivity = performance.now();
             try {
                 const item = JSON.parse((event as MessageEvent).data);
                 if (!item || typeof item.id !== 'string' || !item.id
@@ -438,23 +571,36 @@ function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearCont
             status.textContent = 'Group access changed; reception stopped.';
         });
         source.addEventListener('unavailable', () => {
-            if (stream !== source) return;
-            disconnect(true);
-            status.textContent = 'Chat service unavailable. Reconnect manually.';
+            if (stream === source) retry();
         });
         source.onerror = () => {
-            if (stream !== source || signal.aborted) return;
-            if (!ready || source.readyState === EventSource.CLOSED) {
-                disconnect(true);
-                status.textContent = 'Reception unavailable or not authorized.';
-            } else {
-                ready = false;
-                status.textContent = 'Reconnecting; messages may be missed.';
-            }
+            if (stream === source && !signal.aborted) retry();
         };
+    }
+
+    receive.onclick = () => {
+        if (signal.aborted || !capable) return;
+        if (wanted) {
+            disconnect(true);
+            status.textContent = 'Disconnected.';
+            return;
+        }
+        wanted = true;
+        attempt = 0;
+        receive.textContent = 'Disconnect chat';
+        void connect();
     };
-    signal.addEventListener('abort', () => disconnect(true), {once: true});
-    panel.append(receive, status, list);
+    const watchdog = () => {
+        if (wanted && stream && performance.now() - lastActivity >= 15000) retry();
+    };
+    const timer = window.setInterval(watchdog, 1000);
+    document.addEventListener('visibilitychange', watchdog);
+    signal.addEventListener('abort', () => {
+        window.clearInterval(timer);
+        document.removeEventListener('visibilitychange', watchdog);
+        disconnect(true);
+    }, {once: true});
+    panel.append(receive, status, list, historyButton, historyStatus, history);
 }
 
 function BrowserGroupChat() {
@@ -580,6 +726,374 @@ function BrowserGroupChat() {
 
 `;
 
+
+// Position age is a display heuristic, not a native CoT stale-time guarantee.
+export function positionStamp(value) {
+    if (typeof value !== "string" || !/(Z|[+-]\d\d:\d\d)$/.test(value)) return null;
+    const stamp = Date.parse(value);
+    return Number.isFinite(stamp) ? stamp : null;
+}
+
+export function positionAge(stamp, now, connected) {
+    if (stamp === null || stamp > now + 30000) return "Unknown age";
+    if (now - stamp >= 120000) return "Stale";
+    return connected ? "Recent position" : "Last known";
+}
+
+export function acceptPosition(previous, incoming) {
+    return previous === null || (incoming !== null && incoming >= previous);
+}
+
+export function chatRetryDelay(attempt) {
+    return Number.isInteger(attempt) && attempt >= 0 && attempt < 5
+        ? 1000 * 2 ** attempt : null;
+}
+
+// A snapshot can replace or remove only objects untouched since it began.
+export function overlayPlan(known, touched, incoming, started) {
+    const present = new Set(incoming);
+    return {
+        update: [...present].filter(key => (touched.get(key) ?? 0) <= started),
+        remove: [...known].filter(key => !present.has(key) && (touched.get(key) ?? 0) <= started),
+    };
+}
+
+export function patchRecovery(source) {
+    const replace = (old, next) => {
+        if (!source.includes(old)) throw new Error("Pinned OTS recovery anchor differs");
+        source = source.replace(old, () => next);
+    };
+    const section = (start, end, next) => {
+        const a = source.indexOf(start);
+        const b = source.indexOf(end, a);
+        if (a < 0 || b < 0) throw new Error("Pinned OTS recovery section differs");
+        source = source.slice(0, a) + next + source.slice(b);
+    };
+    const helpers = positionStamp.toString().replace("export ", "")
+        .replace("positionStamp(value)", "positionStamp(value: unknown): number | null")
+        + "\n" + positionAge.toString().replace("export ", "")
+        .replace("positionAge(stamp, now, connected)",
+            "positionAge(stamp: number | null, now: number, connected: boolean): string")
+        + "\n" + acceptPosition.toString().replace("export ", "")
+        .replace("acceptPosition(previous, incoming)",
+            "acceptPosition(previous: number | null, incoming: number | null): boolean")
+        + "\n" + chatRetryDelay.toString().replace("export ", "")
+        .replace("chatRetryDelay(attempt)", "chatRetryDelay(attempt: number): number | null");
+    const overlayHelper = overlayPlan.toString().replace("export ", "")
+        .replace("overlayPlan(known, touched, incoming, started)",
+            "overlayPlan(known: Iterable<string>, touched: globalThis.Map<string, number>, incoming: string[], started: number)");
+    replace("export default function Map() {", helpers + "\n" + overlayHelper + "\nexport default function Map() {");
+    replace("    const [haveMapState, setHaveMapState] = useState(false);", `
+    const [participantMarkers] = useState(() => new globalThis.Map<string, L.Marker>());
+    const [participantInfo] = useState(() => new globalThis.Map<string, any>());
+    const [participantTimes] = useState(() => new globalThis.Map<string, number | null>());
+    const [snapshotState] = useState(() => ({denied: false}));
+`);
+    for (const name of ["eudsLayer", "rbLinesLayer", "markersLayer", "fovsLayer"])
+        replace("    const " + name + " = new L.LayerGroup();",
+            "    const [" + name + "] = useState(() => new L.LayerGroup());");
+    section("    function addEud(eud:any) {", "    function MapContext() {", `
+    function renderParticipant(uid: string) {
+        const marker = participantMarkers.get(uid);
+        const eud = participantInfo.get(uid);
+        if (!marker || !eud) return;
+        const age = positionAge(participantTimes.get(uid) ?? null, Date.now(),
+            socket.connected && eud.last_status !== 'Disconnected');
+        marker.setOpacity(age === 'Recent position' ? 1 : 0.45);
+        const tooltip = document.createElement('span');
+        tooltip.textContent = (eud.callsign || uid) + ' — ' + age;
+        marker.setTooltipContent(tooltip);
+        if (age !== 'Recent position' && Object.hasOwn(fovs, uid)) {
+            fovsLayer.removeLayer(fovs[uid]);
+            delete fovs[uid];
+        }
+    }
+
+    function addEud(eud:any) {
+        if (!eud || typeof eud.uid !== 'string' || !eud.uid) return;
+        const uid = eud.uid;
+        const previous = participantInfo.get(uid);
+        const fix = eud.last_point;
+        const valid = fix && typeof fix.latitude === 'number'
+            && typeof fix.longitude === 'number' && Number.isFinite(fix.latitude)
+            && Number.isFinite(fix.longitude) && Math.abs(fix.latitude) <= 90
+            && Math.abs(fix.longitude) <= 180;
+        const stamp = positionStamp(fix?.timestamp);
+        const incoming = stamp !== null && stamp <= Date.now() + 30000 ? stamp : null;
+        const useFix = valid && acceptPosition(participantTimes.get(uid) ?? null, incoming);
+        const data = {...previous, ...eud, last_point: useFix ? fix : previous?.last_point ?? null};
+        participantInfo.set(uid, data);
+        if (!data.last_point) return; // No synthetic coordinates for an identity without a fix.
+        const className = data.last_status === 'Connected' ? classes.connected : classes.disconnected;
+        let icon = L.divIcon({
+            html: renderToString(<Arrow fillColor={data.team_color} className={className} />),
+            iconSize: [40, 40], iconAnchor: [12, 24], popupAnchor: [7, -20],
+            tooltipAnchor: [-4, -20], className,
+        });
+        if (data.last_point.type === 'b-m-p-s-p-loc') {
+            icon = L.divIcon({html: renderToString(<Video />), iconSize: [40, 40],
+                iconAnchor: [12, 24], popupAnchor: [7, -20],
+                tooltipAnchor: [-4, -20], className});
+        }
+        let marker = participantMarkers.get(uid);
+        if (!marker) {
+            marker = L.marker([data.last_point.latitude, data.last_point.longitude],
+                {icon, rotationOrigin: 'center center'});
+            marker.bindTooltip(document.createElement('span'), {
+                opacity: 0.9, permanent: true, direction: 'bottom', offset: [12, 35],
+            });
+            marker.on('click', () => {
+                const current = participantInfo.get(uid);
+                if (!current) return;
+                setDrawerTitle(current.callsign || uid);
+                formatDrawer(current, null);
+                open();
+            });
+            eudsLayer.addLayer(marker);
+            participantMarkers.set(uid, marker);
+        } else {
+            marker.setIcon(icon);
+        }
+        if (useFix) {
+            participantTimes.set(uid, incoming);
+            marker.setLatLng([fix.latitude, fix.longitude]);
+            if (Number.isFinite(fix.azimuth)) marker.setRotationAngle(fix.azimuth - 90);
+            else if (Number.isFinite(fix.course)) marker.setRotationAngle(fix.course);
+            if (data.last_status === 'Connected' && fix.fov != null
+                && Number.isFinite(fix.azimuth) && Number.isFinite(fix.fov))
+                handleFov({...fix, device_uid: uid});
+        }
+        renderParticipant(uid);
+    }
+
+`);
+    section("            function onPointEvent(point: any) {", "            function onCaseEvac", `
+            let disposed = false;
+            let pending: AbortController | undefined;
+            let serial = 0;
+            const touched = new globalThis.Map<string, number>();
+            const overlayTouched = new globalThis.Map<string, number>();
+            const overlayKnown = new Set<string>([
+                ...Object.keys(markers), ...Object.keys(circles), ...Object.keys(rbLines),
+            ]);
+
+            function removeOverlay(key: string) {
+                if (Object.hasOwn(markers, key)) {
+                    markersLayer.removeLayer(markers[key]);
+                    markers[key].remove();
+                    delete markers[key];
+                }
+                if (Object.hasOwn(circles, key)) {
+                    markersLayer.removeLayer(circles[key]);
+                    circles[key].remove();
+                    delete circles[key];
+                }
+                if (Object.hasOwn(rbLines, key)) {
+                    rbLinesLayer.removeLayer(rbLines[key]);
+                    rbLines[key].remove();
+                    delete rbLines[key];
+                }
+                overlayKnown.delete(key);
+            }
+
+            function overlayKey(kind: string, value: any): string | null {
+                if (!value || typeof value.uid !== 'string' || !value.uid) return null;
+                return kind + ':' + value.uid;
+            }
+
+            function validOverlay(value: any): boolean {
+                const p = value?.point;
+                return !!p && Number.isFinite(p.latitude) && Number.isFinite(p.longitude)
+                    && Math.abs(p.latitude) <= 90 && Math.abs(p.longitude) <= 180;
+            }
+            let lastSnapshot: number | null = null;
+            let denied = snapshotState.denied;
+            let snapshotFailed = false;
+
+            function status(value: string) {
+                map.getContainer().dataset.ftxMapState = value;
+                map.fire('ftxmapstate');
+            }
+            function ageAll() {
+                participantMarkers.forEach((_marker, uid) => renderParticipant(uid));
+                if (!socket.connected) status('Map: disconnected; last known only');
+                else if (denied) status('Map: access denied');
+                else if (pending) status('Map: refreshing snapshot');
+                else if (snapshotFailed) status('Map: snapshot unavailable; last known only');
+                else if (lastSnapshot === null) status('Map: awaiting snapshot');
+                else if (Date.now() - lastSnapshot >= 60000) status('Map: snapshot stale');
+            }
+
+            function onPointEvent(point: any) {
+                const uid = point?.device_uid;
+                if (typeof uid !== 'string') return;
+                const current = participantInfo.get(uid);
+                if (!current) return; // Next bounded snapshot supplies the identity.
+                touched.set(uid, ++serial);
+                addEud({...current, last_point: point});
+            }
+
+`);
+    section("            function onEud(value: any) {", "            socket.on('point', onPointEvent);", `
+            function onEud(value: any) {
+                if (!value || typeof value.uid !== 'string') return;
+                touched.set(value.uid, ++serial);
+                addEud(value);
+            }
+
+            async function refreshSnapshot() {
+                if (disposed || pending || !socket.connected || denied) return;
+                const request = new AbortController();
+                pending = request;
+                const started = serial;
+                status('Map: refreshing snapshot');
+                try {
+                    const response = await axios.get(apiRoutes.mapState, {
+                        signal: request.signal, timeout: 10000, withCredentials: true
+                    });
+                    if (disposed || request.signal.aborted || !socket.connected) return;
+                    const data = response.data;
+                    if (response.status !== 200 || !Array.isArray(data?.euds)
+                        || !Array.isArray(data.markers) || !Array.isArray(data.rb_lines)
+                        || !Array.isArray(data.casevacs))
+                        throw new Error('Invalid map snapshot');
+                    const present = new Set<string>();
+                    for (const eud of data.euds) {
+                        if (!eud || typeof eud.uid !== 'string') continue;
+                        present.add(eud.uid);
+                        if ((touched.get(eud.uid) ?? 0) <= started) addEud(eud);
+                    }
+                    for (const uid of participantInfo.keys()) {
+                        if (present.has(uid) || (touched.get(uid) ?? 0) > started) continue;
+                        const marker = participantMarkers.get(uid);
+                        if (marker) eudsLayer.removeLayer(marker);
+                        participantMarkers.delete(uid);
+                        participantInfo.delete(uid);
+                        participantTimes.delete(uid);
+                        touched.delete(uid);
+                        if (Object.hasOwn(fovs, uid)) {
+                            fovsLayer.removeLayer(fovs[uid]);
+                            delete fovs[uid];
+                        }
+                    }
+                    const incoming = new globalThis.Map<string, () => void>();
+                    for (const [kind, rows, apply] of [
+                        ['marker', data.markers, onMarker],
+                        ['line', data.rb_lines, onRBLine],
+                        ['casevac', data.casevacs, onCaseEvac],
+                    ] as const) {
+                        for (const value of rows) {
+                            const key = overlayKey(kind, value);
+                            if (key) incoming.set(key, () => apply(value, true));
+                        }
+                    }
+                    const plan = overlayPlan(overlayKnown, overlayTouched, [...incoming.keys()], started);
+                    for (const key of plan.remove) {
+                        removeOverlay(key);
+                        overlayTouched.delete(key);
+                    }
+                    for (const key of plan.update) incoming.get(key)?.();
+                    lastSnapshot = Date.now();
+                    snapshotFailed = false;
+                    status('Map: snapshot current');
+                    participantMarkers.forEach((_marker, uid) => renderParticipant(uid));
+                } catch (error) {
+                    if (disposed || request.signal.aborted) return;
+                    if (axios.isAxiosError(error) && [401, 403].includes(error.response?.status ?? 0)) {
+                        denied = true;
+                        snapshotState.denied = true;
+                        participantMarkers.clear();
+                        participantInfo.clear();
+                        participantTimes.clear();
+                        touched.clear();
+                        eudsLayer.clearLayers();
+                        rbLinesLayer.clearLayers();
+                        markersLayer.clearLayers();
+                        fovsLayer.clearLayers();
+                        for (const store of [markers, circles, rbLines, fovs]) {
+                            for (const key of Object.keys(store)) {
+                                store[key].remove();
+                                delete store[key];
+                            }
+                        }
+                        overlayKnown.clear();
+                        overlayTouched.clear();
+                        status('Map: access denied');
+                        close();
+                        setDetailRows([]);
+                        setPositionRows([]);
+                    } else {
+                        snapshotFailed = true;
+                        status('Map: snapshot unavailable; last known only');
+                    }
+                } finally {
+                    if (pending === request) pending = undefined;
+                }
+            }
+
+            function connected() {
+                denied = false;
+                snapshotState.denied = false;
+                snapshotFailed = false;
+                lastSnapshot = null;
+                void refreshSnapshot();
+                ageAll();
+            }
+            function disconnected() {
+                pending?.abort();
+                pending = undefined;
+                lastSnapshot = null;
+                ageAll();
+            }
+            function visible() {
+                if (document.visibilityState === 'visible') {
+                    ageAll();
+                    void refreshSnapshot();
+                }
+            }
+            socket.on('connect', connected);
+            socket.on('disconnect', disconnected);
+            document.addEventListener('visibilitychange', visible);
+            const refreshTimer = window.setInterval(refreshSnapshot, 30000);
+            const ageTimer = window.setInterval(ageAll, 5000);
+            if (socket.connected) {
+                void refreshSnapshot();
+                ageAll();
+            } else disconnected();
+
+`);
+    replace("                socket.off('point', onPointEvent);", `
+                disposed = true;
+                pending?.abort();
+                window.clearInterval(refreshTimer);
+                window.clearInterval(ageTimer);
+                socket.off('connect', connected);
+                socket.off('disconnect', disconnected);
+                document.removeEventListener('visibilitychange', visible);
+                for (const layer of [eudsLayer, rbLinesLayer, markersLayer, fovsLayer])
+                    map.removeLayer(layer);
+                socket.off('point', onPointEvent);
+`);
+    // Stop the live handlers after explicit authorization denial.
+    for (const [name, arg] of [["onPointEvent", "point"], ["onEud", "value"]])
+        replace("            function " + name + "(" + arg + ": any) {",
+            "            function " + name + "(" + arg + ": any) {\n                if (denied) return;");
+    for (const [name, kind] of [["onMarker", "marker"], ["onCaseEvac", "casevac"], ["onRBLine", "line"]]) {
+        const anchor = "            function " + name + "(value: any) {\n                const { uid } = value;";
+        replace(anchor, "            function " + name + "(value: any, snapshot = false) {\n"
+            + "                if (denied) return;\n"
+            + "                const uid = overlayKey('" + kind + "', value);\n"
+            + "                if (!uid || !validOverlay(value)) return;\n"
+            + (kind === "line" ? "                if (!Number.isFinite(value.end_latitude) || !Number.isFinite(value.end_longitude)"
+                + " || Math.abs(value.end_latitude) > 90 || Math.abs(value.end_longitude) > 180) return;\n" : "")
+            + "                if (!snapshot) overlayTouched.set(uid, ++serial);\n"
+            + "                removeOverlay(uid);\n"
+            + "                overlayKnown.add(uid);");
+    }
+    replace("circle.addTo(map);", "circle.addTo(markersLayer);");
+    return source;
+}
+
 export function patchMap(source) {
     const first = '                    <LayersControl>\n                        <LayersControl.BaseLayer name="OSM" checked>';
     const last = '                    <FullscreenControl />';
@@ -608,7 +1122,7 @@ export function patchMap(source) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     if (process.argv.length !== 3) throw new Error("usage: node patch-ots-map.mjs UPSTREAM_CHECKOUT");
     const file = resolve(process.argv[2], "src/pages/Map/Map.tsx");
-    writeFileSync(file, patchMap(readFileSync(file, "utf8")));
+    writeFileSync(file, patchRecovery(patchMap(readFileSync(file, "utf8"))));
     const css = new URL("./ftx-participant.css", import.meta.url);
     writeFileSync(resolve(process.argv[2], "src/pages/Map/ftx-participant.css"),
         readFileSync(css, "utf8"));

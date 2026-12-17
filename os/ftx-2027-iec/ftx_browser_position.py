@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -287,6 +288,205 @@ def received_group_message(
         return None
 
 
+HISTORY_LIMIT = 128
+
+
+def history_account_key(user: object) -> str | None:
+    """Bind a grant to an active ordinary account, not a reusable username."""
+    if (
+        user is None
+        or not user.active
+        or not user.has_role("user")
+        or user.has_role("administrator")
+        or not user.fs_uniquifier
+        or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", user.username or "")
+        or user.username.lower().startswith("gw_")
+    ):
+        return None
+    return hashlib.sha256(user.fs_uniquifier.encode()).hexdigest()
+
+
+def history_group_key(group: object) -> str:
+    """Bind a grant to a group incarnation rather than a reusable label."""
+    identity = json.dumps([group.id, group.name, group.created.isoformat()])
+    return hashlib.sha256(identity.encode()).hexdigest()
+
+
+def history_groups(user_id: int, direction: str) -> dict[str, str]:
+    """Return only bounded explicit enabled native group memberships."""
+    from opentakserver.extensions import db
+    from opentakserver.models.Group import Group
+    from opentakserver.models.GroupUser import GroupUser
+    from sqlalchemy import select
+
+    query = (
+        select(Group)
+        .join(GroupUser, GroupUser.group_id == Group.id)
+        .where(
+            GroupUser.user_id == user_id,
+            GroupUser.direction == direction,
+            GroupUser.enabled.is_(True),
+        )
+        .limit(HISTORY_LIMIT + 1)
+    )
+    rows = db.session.execute(query).scalars().all()
+    if len(rows) > HISTORY_LIMIT:
+        return {}
+    return {
+        group.name + ".OUT": history_group_key(group)
+        for group in rows
+        if group.name + ".OUT" in group_keys([group.name])
+    }
+
+
+def capture_history_route(
+    exchange: str, routing_key: str, body: str, uid: str, user_id: int
+) -> dict | None:
+    """Snapshot eligible accounts before an actual native publish; fail closed."""
+    from opentakserver.extensions import db
+    from opentakserver.models.EUD import EUD
+    from opentakserver.models.Group import Group
+    from opentakserver.models.GroupUser import GroupUser
+    from opentakserver.models.user import User
+    from sqlalchemy import or_, select
+
+    if exchange not in {"groups", "dms"} or not uid or not user_id:
+        return None
+    sender = db.session.execute(
+        select(EUD).where(EUD.uid == uid, EUD.user_id == user_id)
+    ).scalar_one_or_none()
+    sender_key = history_account_key(sender.user) if sender else None
+    if not sender_key:
+        return None
+    send_groups = history_groups(user_id, Group.IN)
+    if not send_groups:
+        return None
+    audience = []
+    if exchange == "groups":
+        message = received_group_message(body.encode())
+        group_key = send_groups.get(routing_key)
+        if message is None or group_key is None:
+            return None
+        query = (
+            select(User, Group)
+            .select_from(User)
+            .join(GroupUser, GroupUser.user_id == User.id)
+            .join(Group, Group.id == GroupUser.group_id)
+            .where(
+                Group.name == routing_key[:-4],
+                GroupUser.direction == Group.OUT,
+                GroupUser.enabled.is_(True),
+                User.active.is_(True),
+            )
+            .limit(HISTORY_LIMIT + 1)
+        )
+        rows = db.session.execute(query).all()
+        if len(rows) > HISTORY_LIMIT:
+            return None
+        for account, group in rows:
+            key = history_account_key(account)
+            if key and history_group_key(group) == group_key:
+                audience.append({"account": key, "groups": [group_key], "target": None})
+    else:
+        if not valid_route_key(routing_key):
+            return None
+        targets = (
+            db.session.execute(
+                select(EUD)
+                .where(or_(EUD.uid == routing_key, EUD.callsign == routing_key))
+                .limit(2)
+            )
+            .scalars()
+            .all()
+        )
+        if len(targets) != 1:
+            return None
+        target = targets[0]
+        if not target.callsign or not target.user_id or target.user_id == user_id:
+            return None
+        message = received_group_message(body.encode(), (target.uid, target.callsign))
+        key = history_account_key(target.user)
+        receive_groups = history_groups(target.user_id, Group.OUT)
+        common = sorted(set(send_groups.values()) & set(receive_groups.values()))
+        if message is None or key is None or not common:
+            return None
+        audience.append({"account": key, "groups": common, "target": target.uid})
+    if message["sender_uid"] != uid or not audience:
+        return None
+    return {
+        "id": message["id"],
+        "sender_uid": uid,
+        "sender": sender_key,
+        "kind": "group" if exchange == "groups" else "direct",
+        "audience": audience,
+    }
+
+
+def persist_history_route(cot_id: int, grant: dict) -> None:
+    """Attach a grant to this exact native GeoChat row after publish returns."""
+    from opentakserver.extensions import db
+    from opentakserver.models.GeoChat import GeoChat
+    from sqlalchemy import select
+
+    try:
+        row = db.session.execute(
+            select(GeoChat)
+            .where(
+                GeoChat.uid == grant["id"],
+                GeoChat.sender_uid == grant["sender_uid"],
+                GeoChat.cot_id == cot_id,
+            )
+            .with_for_update()
+        ).scalar_one_or_none()
+        if row is None:
+            return
+        existing = row.ftx_audience or []
+        if not isinstance(existing, list) or len(existing) >= HISTORY_LIMIT:
+            return
+        row.ftx_audience = [*existing, grant]
+        db.session.commit()
+    finally:
+        db.session.rollback()
+
+
+def history_grant_allows(
+    grant: object,
+    account_key: str,
+    sender_key: str,
+    receive_groups: set[str],
+    send_groups: set[str],
+    browser_uid: str,
+) -> bool:
+    """Require routing-time eligibility and matching current access."""
+    if not sender_key or not account_key:
+        return False
+    if not isinstance(grant, dict) or grant.get("sender") != sender_key:
+        return False
+    kind = grant.get("kind")
+    audience = grant.get("audience")
+    if kind not in ("group", "direct") or not isinstance(audience, list):
+        return False
+    if len(audience) > HISTORY_LIMIT:
+        return False
+    for entry in audience:
+        if not isinstance(entry, dict) or entry.get("account") != account_key:
+            continue
+        groups = entry.get("groups")
+        if (
+            not isinstance(groups, list)
+            or len(groups) > HISTORY_LIMIT
+            or not all(isinstance(key, str) for key in groups)
+        ):
+            continue
+        if kind == "group" and entry.get("target") is not None:
+            continue
+        if kind == "direct" and entry.get("target") != browser_uid:
+            continue
+        if set(groups) & receive_groups & send_groups:
+            return True
+    return False
+
+
 def register_position_route(blueprint: object) -> None:
     """Register before upstream registers its API blueprint."""
     import pika
@@ -295,6 +495,7 @@ def register_position_route(blueprint: object) -> None:
     from opentakserver.blueprints.ots_api.api import get_blocking_rabbitmq_channel
     from opentakserver.extensions import db, socketio
     from opentakserver.models.EUD import EUD
+    from opentakserver.models.GeoChat import GeoChat
     from opentakserver.models.Group import Group
     from opentakserver.models.GroupUser import GroupUser
     from opentakserver.models.user import User
@@ -477,6 +678,91 @@ def register_position_route(blueprint: object) -> None:
         response.headers["Cache-Control"] = "no-store"
         return response, 200
 
+    @blueprint.route("/api/ftx/browser/chat/history", methods=["GET"])
+    @auth_required()
+    def browser_chat_history() -> tuple[Response, int]:
+        """Return bounded recent native messages with original and current access."""
+        if (
+            current_app.config.get("FTX_BROWSER_GROUP_CHAT_ENABLED") is not True
+            or current_app.config.get("FTX_BROWSER_HISTORY_ENABLED") is not True
+        ):
+            return jsonify({"success": False, "error": "Not enabled"}), 503
+        origin = request.headers.get("Origin")
+        if origin is not None:
+            same_origin = same_https_origin(origin, request.host)
+        else:
+            same_origin = request.headers.get("Sec-Fetch-Site") == "same-origin"
+        if not same_origin:
+            return jsonify({"success": False, "error": "Invalid origin"}), 403
+        user_id = current_user.id
+        if not active_participant(user_id):
+            return jsonify({"success": False, "error": "Not permitted"}), 403
+        identity = browser_identity(user_id)
+        account_key = history_account_key(current_user)
+        groups = set(history_groups(user_id, Group.OUT).values())
+        if identity is None or not account_key or not groups:
+            return jsonify({"success": False, "error": "Receive group required"}), 403
+
+        # Bound the candidate window before projecting rows; this is recent
+        # received history, not an exhaustive archive or delivery guarantee.
+        query = (
+            select(GeoChat, EUD)
+            .select_from(GeoChat)
+            .join(EUD, EUD.uid == GeoChat.sender_uid)
+            .where(GeoChat.ftx_audience.is_not(None))
+            .order_by(GeoChat.cot_id.desc())
+            .limit(HISTORY_LIMIT)
+        )
+        rows = db.session.execute(query).all()
+        messages = []
+        for row, sender in rows:
+            grants = row.ftx_audience
+            if not isinstance(grants, list) or len(grants) > HISTORY_LIMIT:
+                continue
+            if not sender.user_id:
+                continue
+            sender_key = history_account_key(sender.user)
+            if not sender_key:
+                continue
+            send_groups = set(history_groups(sender.user_id, Group.IN).values())
+            for grant in grants:
+                if (
+                    not isinstance(grant, dict)
+                    or grant.get("id") != row.uid
+                    or grant.get("sender_uid") != row.sender_uid
+                    or not history_grant_allows(
+                        grant, account_key, sender_key, groups, send_groups, identity[0]
+                    )
+                ):
+                    continue
+                try:
+                    text = chat_text({"text": row.remarks})
+                except (ValueError, UnicodeError):
+                    continue
+                messages.append(
+                    {
+                        "id": row.uid,
+                        "sender": sender.callsign or sender.uid,
+                        "text": text,
+                        "kind": grant["kind"],
+                    }
+                )
+                break
+            if len(messages) >= 64:
+                break
+        # Do not return a transcript if receiver access changed during the read.
+        db.session.expire_all()
+        if (
+            not active_participant(user_id)
+            or history_account_key(current_user) != account_key
+            or browser_identity(user_id) != identity
+            or set(history_groups(user_id, Group.OUT).values()) != groups
+        ):
+            return jsonify({"success": False, "error": "Access changed"}), 403
+        response = jsonify({"messages": list(reversed(messages)), "bounded": True})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 200
+
     @blueprint.route("/api/ftx/browser/group-chat/stream", methods=["GET"])
     @auth_required()
     def browser_group_stream() -> Response | tuple[Response, int]:
@@ -513,6 +799,7 @@ def register_position_route(blueprint: object) -> None:
                     channel.queue_bind(queue=queue, exchange="dms", routing_key=key)
                 yield "event: ready\ndata: {}\n\n"
                 deadline = monotonic() + 25
+                next_heartbeat = monotonic() + 5
                 for method, _properties, body in channel.consume(
                     queue, auto_ack=True, inactivity_timeout=1
                 ):
@@ -521,10 +808,14 @@ def register_position_route(blueprint: object) -> None:
                     if receive_state(user_id) != (keys, identity):
                         yield "event: revoked\ndata: {}\n\n"
                         return
-                    if monotonic() >= deadline:
+                    now = monotonic()
+                    if now >= deadline:
+                        yield "event: renew\ndata: {}\n\n"
                         return
+                    if now >= next_heartbeat:
+                        yield "event: heartbeat\ndata: {}\n\n"
+                        next_heartbeat = now + 5
                     if method is None:
-                        yield ": heartbeat\n\n"
                         continue
                     direct = method.exchange == "dms"
                     if direct:
