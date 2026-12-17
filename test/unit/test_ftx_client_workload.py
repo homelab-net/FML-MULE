@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -68,3 +70,53 @@ def test_positions_require_this_round_and_distinct_peers() -> None:
     old = ET.fromstring(workload.smoke.sa("two", "B", 0.0, 0.0))  # noqa: S314 (local synthetic fixture)
     assert workload.positions([current, current, old, chat("one")], peers, 1.0) == 1
     assert workload.positions([current], {"two"}, 1.0) == 0
+
+
+def test_failed_round_prints_only_aggregate_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A failed ladder stops before the summary artifact gets uploaded."""
+    smoke = workload.smoke
+    monkeypatch.setattr(smoke.ots_bootstrap, "Api", MagicMock())
+    monkeypatch.setattr(smoke.ots_bootstrap, "read_secret", MagicMock())
+    monkeypatch.setattr(
+        smoke,
+        "enroll_clients",
+        lambda api, host, roles, *args: dict.fromkeys(roles, ()),
+    )
+    monkeypatch.setattr(smoke, "cot_connect", MagicMock())
+    reader = MagicMock(closed=True)
+    reader.read.return_value = [chat("private-fixture")]
+    monkeypatch.setattr(smoke, "EventReader", MagicMock(return_value=reader))
+    monkeypatch.setattr(smoke, "required_maps", lambda *args: [])
+    out = tmp_path / "report.json"
+    clients = 2
+    rc = workload.main(
+        [
+            "--clients",
+            str(clients),
+            "--rounds",
+            "1",
+            "--host",
+            "example.invalid",
+            "--secrets",
+            "unused",
+            "--out",
+            str(out),
+        ]
+    )
+    assert rc != 0
+    (row,) = json.loads(out.read_text())["results"]
+    assert row["missing"] == row["closed_streams"] == clients
+    output = capsys.readouterr().out
+    assert "private-fixture" not in output
+    for key in (
+        "expected",
+        "positions",
+        "delivered",
+        "missing",
+        "duplicates",
+        "closed_streams",
+        "maps_ok",
+    ):
+        assert f"{key}={row[key]}" in output

@@ -292,7 +292,13 @@ checks isolation before and after each workload and stops on failure.
 CI provisions a separate runner for this progression and exports only
 the collector summaries for the smoke and the three workloads. The
 source revision is the checked-out commit, including a PR test merge.
-A failed run cannot qualify the ladder. Lab startup resolves the local
+A failed run cannot qualify the ladder. Each round prints the client count,
+expected peer deliveries, position and chat counts, missing and duplicate
+chats, closed streams and the map verdict. Read these totals in the job
+log when a failed step stops the run before summary export. A missing
+delivery alone does not identify its cause.
+
+Lab startup resolves the local
 Erlang node offline and stops at the first failed RabbitMQ or OTS
 readiness check. Inspect service logs only inside the disposable lab.
 
