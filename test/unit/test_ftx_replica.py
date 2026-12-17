@@ -503,3 +503,155 @@ def test_standby_refuses_source_and_remote_database() -> None:
     ):
         with pytest.raises(ValueError):
             lab.target_uri(uri, name)
+
+
+def test_radio_refusals_survive_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "os" / "ftx-2027-iec"))
+    import ftx_setup as setup
+
+    replica, ots, conf, state = _standby(tmp_path)
+    source = tmp_path / "host"
+    setup.write_refused(source / "conf", ["!0000beef"])
+    rp.export(
+        replica,
+        source / "ots",
+        source / "conf",
+        source / "state",
+        dump=lambda: b"PGDMP-example",
+    )
+    rp.restore(replica, ots, conf, state, run=lambda *_: None)
+    assert setup.refused_radios(conf) == setup.refused_radios(source / "conf")
+
+
+def test_standby_filters_radio_before_takeover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Feed the actual wizard output through export, pull and the gateway."""
+    import os
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(ROOT / "os" / "ftx-2027-iec"))
+    import ftx_setup as setup
+
+    spec = importlib.util.spec_from_file_location(
+        "radio_trial", ROOT / "test/bench/fml-lora-gw.py"
+    )
+    assert spec and spec.loader
+    gw = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, gw)
+    spec.loader.exec_module(gw)
+    ots, conf, state = host_tree(tmp_path / "host")
+    remote, local, dest = tmp_path / "remote", tmp_path / "local", tmp_path / "dest"
+    dest.mkdir()
+    room = "EXAMPLE"
+    blocked, allowed = "!0000beef", "!0000feed"
+    gateway = gw.Gateway(
+        SimpleNamespace(
+            uid="example",
+            room=[room],
+            lora_format="tak",
+            pli_interval=60.0,
+            refused_radios=str(dest / setup.REFUSED_RADIOS),
+        )
+    )
+
+    def fetch(name: str) -> bytes:
+        return (remote / name).read_bytes()
+
+    def send(node: str) -> object:
+        gateway.load_refused()
+        (action,) = gateway.tr.from_lora(
+            gw.LoraIn("chat", node, "EXAMPLE", to=room, text=node)
+        )
+        return action
+
+    setup.write_refused(conf, [blocked])
+    rp.export(remote, ots, conf, state, dump=lambda: b"PGDMP-example", now=lambda: 1)
+    assert rp.pull("u", TOKEN, local, fetch, conf=dest).startswith("pulled")
+    assert isinstance(send(blocked), gw.Refused)
+    assert isinstance(send(allowed), gw.TakOut)
+    policy = dest / setup.REFUSED_RADIOS
+    policy.unlink()
+    assert isinstance(send(blocked), gw.Refused)
+    assert rp.pull("u", TOKEN, local, fetch, conf=dest) == "unchanged"
+    assert setup.refused_radios(dest) == {blocked}
+    original = policy.stat()
+    gateway.load_refused()
+    setup.write_refused(conf, [])
+    rp.export(remote, ots, conf, state, dump=lambda: b"PGDMP-example", now=lambda: 2)
+    intact = fetch(rp.SNAPSHOT)
+    (remote / rp.SNAPSHOT).write_bytes(intact + b"!")
+    assert rp.pull("u", TOKEN, local, fetch, conf=dest).startswith("refused")
+    assert isinstance(send(blocked), gw.Refused)
+    (remote / rp.SNAPSHOT).write_bytes(intact)
+    assert rp.pull("u", TOKEN, local, fetch, conf=dest).startswith("pulled")
+    # A quick replacement can share the old timestamp.
+    os.utime(policy, ns=(original.st_atime_ns, original.st_mtime_ns))
+    assert isinstance(send(blocked), gw.TakOut)
+
+
+@pytest.mark.parametrize("fault", ["invalid", "link", "older", "legacy", "during_pull"])
+def test_bad_radio_update_keeps_existing_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "os" / "ftx-2027-iec"))
+    import ftx_setup as setup
+
+    ots, conf, state = host_tree(tmp_path / "host")
+    remote, dest = tmp_path / "remote", tmp_path / "dest"
+    local = tmp_path / "local" / "replica"
+    dest.mkdir()
+    setup.write_refused(dest, ["!0000beef"])
+    old = (dest / setup.REFUSED_RADIOS).read_bytes()
+    policy = conf / setup.REFUSED_RADIOS
+    if fault == "invalid":
+        policy.write_text("unreadable entry")
+    elif fault == "link":
+        policy.symlink_to("secrets.env")
+    elif fault != "legacy":
+        setup.write_refused(conf, [])
+    rp.export(remote, ots, conf, state, dump=lambda: b"PGDMP-example")
+    if fault == "older":
+        rp.write_epoch(1, local.parent)
+
+    def fetch(name: str) -> bytes:
+        if fault == "during_pull" and name == rp.SNAPSHOT:
+            rp.write_epoch(1, local.parent)
+        return (remote / name).read_bytes()
+
+    got = rp.pull("u", TOKEN, local, fetch, conf=dest)
+    if fault == "legacy":
+        assert got.startswith("pulled")
+    else:
+        assert got.startswith("refused")
+        assert not (local / rp.MANIFEST).exists()
+    assert (dest / setup.REFUSED_RADIOS).read_bytes() == old
+
+
+def test_promotion_excludes_concurrent_replica_publication(tmp_path: Path) -> None:
+    import fcntl
+    import os
+
+    replica, _, conf, state = _standby(tmp_path)
+
+    def restore() -> dict[str, int]:
+        fd = os.open(replica, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+        return {"epoch": rp.epoch(state)}
+
+    rp.promote(replica, conf, state, lambda: None, restore)
+
+
+def test_unreadable_retained_order_cannot_be_ignored(tmp_path: Path) -> None:
+    files = _served(tmp_path)
+    local = tmp_path / "local"
+    local.mkdir()
+    (local / rp.MANIFEST).write_text("null")
+    assert rp.pull("u", TOKEN, local, files.__getitem__).startswith("refused")
+    assert not (local / rp.SNAPSHOT).exists()

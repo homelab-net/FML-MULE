@@ -98,6 +98,11 @@ bound to the recipient. It carries each sender's own uid in
 `Contact.device_callsign`, so a user is one identity whether reached over IP or
 LoRa, and it refuses a carried uid that already belongs to a local client.
 
+With `--refused-radios`, the gateway tracks atomically replaced files even
+if the timestamp stays the same. A running gateway keeps the last loaded
+refusals if the file disappears. Publish an explicit empty list to clear it.
+A fresh process has no remembered list. See FTX backlog B-18.
+
 With `--standby-while-reachable HOST:PORT` it relays nothing while it can reach
 that server and takes over after about 30 s without it; with `--tak multicast`
 its TAK side is ATAK's default mesh multicast on one interface instead of a

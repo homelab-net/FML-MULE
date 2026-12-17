@@ -568,6 +568,11 @@ def values_for(
             f"--allow-primary --pli-interval {LORA_PLI_INTERVAL_S}"
             + (" --relay-node-positions" if lora.get("relay_node_positions") else "")
         )
+        if n.role == "authority" or n.index == STANDBY_INDEX:
+            # fml-lora-gw.py --refused-radios: "file of radio node ids
+            # (!xxxxxxxx) whose traffic is dropped". Omission disables the
+            # file check. Only the host and its standby share the list (B-18).
+            common += " --refused-radios /etc/fml-ftx/refused-radios.txt"
         if n.role == "authority":
             # Relays between OpenTAKServer and LoRa all the time.
             # Radios refused from the setup wizard, and the TAK users it heard
@@ -575,7 +580,7 @@ def values_for(
             gw_args = (
                 f"--host ots.{domain} {common} --cert /etc/fml-ftx/gw/gw.pem "
                 "--key /etc/fml-ftx/gw/gw.key --ca /etc/fml-ftx/gw/ca.pem "
-                "--no-hostname-check --refused-radios /etc/fml-ftx/refused-radios.txt "
+                "--no-hostname-check "
                 "--heard /var/lib/fml-ftx/gw/heard.json "
                 # Says on LoRa that this node is the TAK host, so the standby
                 # can tell it from a broken HaLow link (B-26).

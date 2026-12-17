@@ -145,6 +145,8 @@ def test_only_the_standby_fetches_the_hosts_copy(tmp_path: Path) -> None:
         units = out / "etc/systemd/system"
         assert (units / "ftx-replica-export.timer").exists() == export, name
         assert (units / "ftx-replica-pull.timer").exists() == pull, name
+        unit = (units / "ftx-lora-gw.service").read_text()
+        assert ("--refused-radios" in unit) == (export or pull)
 
 
 def test_the_installed_copy_holds_what_the_setup_page_configure_reads() -> None:

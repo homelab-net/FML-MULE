@@ -1341,7 +1341,7 @@ class Gateway:
         standby = getattr(a, "standby_while_reachable", None)
         self.failover = Failover(active=standby is None)
         self.mc: dict[tuple[str, int], socket.socket] = {}
-        self.refused_mtime: float | None = None
+        self.refused_version: tuple[int, int, int] | None = None
         # Pins on port 257 (B-20): reassembly, and packets waiting to go out.
         self.forwarder = atak_forwarder.Receiver()
         self.forwarder_out: asyncio.Queue[bytes] = asyncio.Queue()
@@ -1805,20 +1805,23 @@ class Gateway:
         if not path:
             return
         try:
-            mtime = os.stat(path).st_mtime
-        except OSError:
-            mtime = None
-        if mtime == self.refused_mtime:
+            info = os.stat(path)
+        except FileNotFoundError:
+            # Keep existing refusals until an explicit replacement arrives.
             return
-        self.refused_mtime = mtime
+        # B-18: the wizard replaces the file atomically. Two versions can
+        # have the same timestamp, including after a standby pull.
+        version = info.st_dev, info.st_ino, info.st_mtime_ns
+        if version == self.refused_version:
+            return
         nodes = set()
-        if mtime is not None:
-            with open(path, encoding="utf-8") as f:
-                for line in f:
-                    word = line.split("#", 1)[0].strip()
-                    if NODE_ID.fullmatch(word):
-                        nodes.add(word)
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                word = line.split("#", 1)[0].strip()
+                if NODE_ID.fullmatch(word):
+                    nodes.add(word)
         self.tr.refused_nodes = frozenset(nodes)
+        self.refused_version = version
         log("refused radios", count=len(nodes))
 
     def write_heard(self, now: float | None = None) -> None:
