@@ -19,7 +19,8 @@ internet. This system is an exercise prototype. It does <b>not</b> replace your
 radio, 911, or any emergency communications plan.</p>
 
 <h2>Service status</h2>
-<div class="box" id="status">Status not loaded yet. It refreshes every 30 seconds.</div>
+<p>These node checks do not confirm account access or message delivery.</p>
+<div class="box" id="status" role="status">Status not loaded yet. It refreshes every 30 seconds.</div>
 
 <h2>1. Choose how to participate</h2>
 <p>Use a compatible native TAK app whenever available. The browser is a
@@ -115,21 +116,62 @@ exercise. Positions and messages are kept on the exercise server and deleted
 after the exercise.</p>
 
 <script>
+// Match OnUnitActiveSec and AccuracySec in units/ftx-status.timer.
+// A poll does not extend the lifetime of an old observation.
+const pollMs = 30000;
+const observationWindowMs = pollMs + 5000;
+const panel = document.getElementById("status");
+let expiry;
+let generation = 0;
+
+function unknown(reason) {
+  clearTimeout(expiry);
+  panel.replaceChildren();
+  panel.className = "box unknown";
+  panel.textContent = "Status unknown. " + reason;
+}
+
+function stale() {
+  unknown("Checks are stale. Ask the administrator to check the node clock and status timer.");
+}
+
 async function load() {
-  const el = document.getElementById("status");
+  const request = ++generation;
   try {
-    const r = await fetch("/status.json", { cache: "no-store" });
-    const s = await r.json();
-    const rows = s.checks.map(c =>
-      "<div class='" + c.state + "'>" + c.label + ": " + c.state +
-      (c.note ? ", " + c.note : "") + "</div>");
-    rows.push("<small>Checked " + s.age_note + " by node " + s.node + "</small>");
-    el.innerHTML = rows.join("");
-  } catch (e) {
-    el.innerHTML = "<span class='unknown'>The status page could not be read.</span>";
+    const response = await fetch("/status.json", { cache: "no-store" });
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (request !== generation) return;
+    const stamp = data.checked_at;
+    const age = Date.now() - Date.parse(stamp);
+    if (typeof stamp !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$$/.test(stamp) ||
+        !Number.isFinite(age) || age < 0) {
+      unknown("Check the time on this device and the node.");
+      return;
+    }
+    if (age >= observationWindowMs) return stale();
+    if (!Array.isArray(data.checks) || !data.checks.length) throw new Error();
+    const rows = data.checks.map(check => {
+      if (!["ok", "bad", "unknown"].includes(check.state) ||
+          typeof check.label !== "string" || !check.label.trim()) throw new Error();
+      const row = document.createElement("div");
+      row.className = check.state;
+      row.textContent = check.label + ": " + check.state +
+        (check.note ? ", " + check.note : "");
+      return row;
+    });
+    const time = document.createElement("small");
+    time.textContent = "Checked " + new Date(stamp).toLocaleString() + " (your local time)";
+    panel.replaceChildren(...rows, time);
+    panel.className = "box";
+    clearTimeout(expiry);
+    expiry = setTimeout(stale, observationWindowMs - age);
+  } catch {
+    if (request === generation) unknown("Could not read the node checks. Verify Wi-Fi and retry.");
   }
 }
-load(); setInterval(load, 30000);
+load();
+setInterval(load, pollMs);
 </script>
 </body>
 </html>
