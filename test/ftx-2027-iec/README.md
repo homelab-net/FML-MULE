@@ -5,6 +5,11 @@ The end to end check of an FTX node on an ordinary Linux machine, after
 
 - `lab-up.sh` starts the installed services by hand, for a machine without
   systemd as PID 1, on a bridge holding the node address.
+- `setup_layout.py` renders the initial and administrator setup forms
+  with synthetic inputs in offline Chromium. It checks for horizontal
+  overflow and maps taps on three displayed tiles back to their pixels
+  at 320, 390 and 768 CSS pixels wide. No map download or real phone is
+  involved. The installed login check runs separately.
 - `lab_smoke.py` drives the node the way a phone does, with synthetic clients:
   administrator password replacement, enrollment over 8446, mutual-TLS CoT on
   8089, chat between two clients, tile and offline-map delivery. Stage at
