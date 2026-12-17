@@ -347,6 +347,16 @@ def test_promote_makes_the_standby_the_host_at_the_hosts_address(
     assert "authority" not in node
     assert new == 1 and rp.epoch(state) == 1
     assert configured == [True]
+    # A retry after losing the first response cannot overwrite the new host.
+    with pytest.raises(SystemExit, match="standby"):
+        rp.promote(
+            replica,
+            conf,
+            state,
+            lambda: pytest.fail("second configuration"),
+            lambda: pytest.fail("second restore"),
+        )
+    assert rp.epoch(state) == new
 
 
 def test_each_takeover_raises_the_epoch(tmp_path: Path) -> None:
@@ -1026,7 +1036,10 @@ def test_gateway_waits_for_repair_after_failed_refusal_write(
     assert setup.refused_radios(dest) == {blocked}
 
 
-def test_transfer_gate_is_rechecked_under_the_promotion_lock(tmp_path: Path) -> None:
+@pytest.mark.parametrize("automatic", [True, False])
+def test_transfer_gate_is_rechecked_under_the_promotion_lock(
+    tmp_path: Path, automatic: bool
+) -> None:
     replica, _, conf, state = _standby(tmp_path)
     (replica / rp.INTERRUPTED).touch()
     with pytest.raises(SystemExit, match="transfer"):
@@ -1036,5 +1049,38 @@ def test_transfer_gate_is_rechecked_under_the_promotion_lock(tmp_path: Path) -> 
             state,
             lambda: pytest.fail("configure"),
             lambda: pytest.fail("restore"),
-            expected_epoch=rp.epoch(state),
+            expected_epoch=rp.epoch(state) if automatic else None,
         )
+    assert (replica / rp.INTERRUPTED).exists()
+
+
+@pytest.mark.parametrize("automatic", [True, False])
+@pytest.mark.parametrize("role", ["authority", "other access", "missing", "fractional"])
+def test_only_current_standby_can_begin_restore(
+    tmp_path: Path, automatic: bool, role: str
+) -> None:
+    replica, _, conf, state = _standby(tmp_path)
+    path = conf / "node.yml"
+    node = yaml.safe_load(path.read_text())
+    if role == "authority":
+        node = rp.host_node(node, yaml.safe_load((conf / "deployment.yml").read_text()))
+    elif role == "other access":
+        node["index"] += 1
+    elif role == "fractional":
+        node["index"] = float(node["index"])
+    else:
+        node = None
+    path.write_text(yaml.safe_dump(node))
+    original = path.read_bytes()
+    number = rp.epoch(state)
+    with pytest.raises(SystemExit, match="standby"):
+        rp.promote(
+            replica,
+            conf,
+            state,
+            lambda: pytest.fail("configured wrong node"),
+            lambda: pytest.fail("restored over wrong node"),
+            expected_epoch=number if automatic else None,
+        )
+    assert path.read_bytes() == original
+    assert rp.epoch(state) == number

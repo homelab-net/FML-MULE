@@ -622,6 +622,22 @@ def host_node(own: dict[str, Any], deployment: dict[str, Any]) -> dict[str, Any]
     return node
 
 
+def _standby_node(conf: Path) -> dict[str, Any]:
+    """Only the designated access node can take over (FML-ADR-049)."""
+    import yaml
+    from ftx_render import STANDBY_INDEX
+
+    node = yaml.safe_load((conf / "node.yml").read_text())
+    if (
+        not isinstance(node, dict)
+        or node.get("role") != "access"
+        or type(node.get("index")) is not int
+        or node["index"] != STANDBY_INDEX
+    ):
+        raise SystemExit("not the configured standby")
+    return node
+
+
 def promote(
     replica: Path = REPLICA,
     conf: Path = CONF,
@@ -640,21 +656,19 @@ def promote(
     import yaml
 
     with _replica_lock(replica):
-        # A pull can publish between the timer decision and this lock.
-        if expected_epoch is not None:
-            if (replica / INTERRUPTED).exists():
-                raise SystemExit("standby transfer interrupted; retry failover check")
-            if snapshot_epoch(replica) != expected_epoch:
-                raise SystemExit(
-                    "snapshot takeover number changed; retry failover check"
-                )
+        # A pull or another promotion can finish while this caller waits.
+        # Check both manual and timer requests before touching the database.
+        own = _standby_node(conf)
+        if (replica / INTERRUPTED).exists():
+            raise SystemExit("standby transfer interrupted; verify the copy first")
+        if expected_epoch is not None and snapshot_epoch(replica) != expected_epoch:
+            raise SystemExit("snapshot takeover number changed; retry failover check")
         manifest = (
             restore_fn()
             if restore_fn
             else restore(replica=replica, conf=conf, state=state)
         )
         deployment = yaml.safe_load((conf / "deployment.yml").read_text())
-        own = yaml.safe_load((conf / "node.yml").read_text())
         (conf / "node.yml").write_text(
             yaml.safe_dump(host_node(own, deployment), sort_keys=False)
         )
@@ -687,11 +701,7 @@ def main(argv: list[str] | None = None) -> int:
     elif a.action == "recover":
         if not (REPLICA / INTERRUPTED).exists():
             return 0
-        from ftx_render import STANDBY_INDEX
-
-        node = yaml.safe_load((CONF / "node.yml").read_text())
-        if node.get("role") != "access" or node.get("index") != STANDBY_INDEX:
-            raise ValueError("not the configured standby")
+        _standby_node(CONF)
         recover_gateway(REPLICA, CONF)
     elif a.action == "pull":
         node = yaml.safe_load((CONF / "node.yml").read_text())
