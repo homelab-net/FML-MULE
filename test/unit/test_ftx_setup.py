@@ -669,6 +669,91 @@ def test_blocking_deactivates_and_unblocking_restores() -> None:
         su.set_blocked("alpha", True, "wrong", api)
 
 
+@pytest.mark.parametrize("name", ["Administrator", "GW_test", "gw_radio"])
+def test_service_accounts_cannot_be_changed_by_participant_form(name: str) -> None:
+    api = FakeUserApi(users=(name,))
+    with pytest.raises(su.SetupError):
+        su.set_blocked(name, True, "right", api)
+    assert api.active[name] and not api.logged_in
+
+
+@pytest.mark.parametrize("value", [None, "", "yes", "false"])
+def test_incomplete_request_never_reactivates_an_account(
+    tmp_path: Path, value: str | None
+) -> None:
+    api = FakeUserApi(users=("example",))
+    api.active["example"] = False
+    wizard = _wizard(tmp_path, tmp_path / "conf", [].append)
+    wizard.api = lambda: api
+    form = {"name": "example"}
+    if value is not None:
+        form["blocked"] = value
+    with pytest.raises(su.SetupError):
+        wizard.block(form)
+    assert not api.active["example"]
+
+
+@pytest.mark.parametrize("reported", [True, None, "false", 0])
+def test_block_requires_matching_boolean_readback(
+    tmp_path: Path, reported: object
+) -> None:
+    api = FakeUserApi(users=("example",))
+    wizard = _wizard(tmp_path, tmp_path / "conf", [].append)
+    wizard.api = lambda: api
+
+    def stale(url: str, timeout: float = 10) -> io.BytesIO:
+        return io.BytesIO(
+            json.dumps(
+                [
+                    {"username": "administrator", "active": True},
+                    {"username": "example", "active": reported},
+                ]
+            ).encode()
+        )
+
+    api.open = stale
+    with pytest.raises(su.SetupError):
+        wizard.block({"name": "example", "blocked": "1"})
+
+
+def test_missing_roster_does_not_clear_local_blocks(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    su.write_blocked(conf, ["example"], lambda: None)
+    asked: list[dict] = []
+    wizard = _wizard(tmp_path, conf, asked.append)
+    api = FakeUserApi()
+    api.open = lambda *args, **kwargs: io.BytesIO(b"null")
+    wizard.api = lambda: api
+    assert "could not be read" in wizard._accounts_html("token")
+    assert asked == []
+
+
+def test_omitted_account_does_not_erase_a_certificate_block(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    su.write_blocked(conf, ["example"], lambda: None)
+    asked: list[dict] = []
+    wizard = _wizard(tmp_path, conf, asked.append)
+    wizard.sync_blocked([("other", True)])
+    assert asked == []
+    wizard.sync_blocked([("other", False)])
+    assert asked == [{"blocklist": ["example", "other"]}]
+    wizard.sync_blocked([("example", True), ("other", False)])
+    assert asked[-1] == {"blocklist": ["other"]}
+
+
+def test_block_confirms_only_local_account_state(tmp_path: Path) -> None:
+    api = FakeUserApi(users=("example",))
+    asked: list[dict] = []
+    wizard = _wizard(tmp_path, tmp_path / "conf", asked.append)
+    wizard.api = lambda: api
+    message = wizard.block({"name": "example", "blocked": "1"})
+    assert "blocked" in message and "existing connections" in message
+    assert asked == [{"blocklist": ["example"]}]
+    assert "unblocked" in wizard.block({"name": "example", "blocked": "0"})
+
+
 def test_disconnect_everyone_asks_the_root_step(tmp_path: Path) -> None:
     asked: list[dict] = []
     wiz = su.Wizard(

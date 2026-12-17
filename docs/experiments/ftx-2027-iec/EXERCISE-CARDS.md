@@ -134,7 +134,9 @@ sets no retention period beyond the teardown.
 
 - Watch node reachability and individual interface presence separately.
   A working alternate path can hide a failed radio.
-- **Remove someone:** setup page, **Block**, then **Disconnect everyone now**.
+- **Remove someone:** confirm the account and select **Block** for all its
+  devices. Verify the result and wait for the blocklist update. **Disconnect
+  everyone now** interrupts all users. Verify denial and peer reconnection.
   Their radio still reaches the mesh until the channel key changes
   (`DEPLOYMENT-GUIDE.md` section 7).
 - **Planned host shutdown:** on the host run

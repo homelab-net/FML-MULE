@@ -260,6 +260,11 @@ def aor_bbox(
 # --- users --------------------------------------------------------------------
 
 
+def reserved_account(name: str) -> bool:
+    """Keep service identities outside participant administration."""
+    return name.lower() == "administrator" or name.lower().startswith("gw_")
+
+
 def parse_usernames(text: str) -> list[str]:
     """One user name a line; refuse what OpenTAKServer would refuse."""
     names, bad = [], []
@@ -267,7 +272,7 @@ def parse_usernames(text: str) -> list[str]:
         name = line.strip()
         if not name:
             continue
-        if name.lower() == "administrator" or name.lower().startswith("gw_"):
+        if reserved_account(name):
             raise SetupError("that user name is reserved; pick another")
         (names if USERNAME_PATTERN.fullmatch(name) else bad).append(name)
     if bad:
@@ -317,12 +322,29 @@ def ots_get(api: OtsApi, path: str) -> list | dict | None:
 def list_users(admin_password: str, api: OtsApi) -> list[tuple[str, bool]]:
     """Every account as (name, active), the administrator and gateways left out."""
     admin_login(admin_password, api)
+    # OTS 1.8.4 user_api.get_all_users returns every User.serialize()
+    # including the signed-in administrator. A failed read is not an empty list.
+    roster = ots_get(api, "/api/users/all")
+    if not isinstance(roster, list):
+        raise SetupError("Account list unavailable.")
     rows = []
-    for u in ots_get(api, "/api/users/all") or []:
-        name = str(u.get("username", ""))
-        if name == "administrator" or name.startswith("gw_"):
-            continue
-        rows.append((name, bool(u.get("active"))))
+    seen: set[str] = set()
+    for user in roster:
+        if not isinstance(user, dict):
+            raise SetupError("Invalid account record.")
+        name, active = user.get("username"), user.get("active")
+        if (
+            not isinstance(name, str)
+            or not USERNAME_PATTERN.fullmatch(name)
+            or not isinstance(active, bool)
+            or name.lower() in seen
+        ):
+            raise SetupError("Invalid account record.")
+        seen.add(name.lower())
+        if not reserved_account(name):
+            rows.append((name, active))
+    if "administrator" not in seen:
+        raise SetupError("Incomplete account list.")
     return sorted(rows)
 
 
@@ -336,7 +358,7 @@ def set_blocked(name: str, blocked: bool, admin_password: str, api: OtsApi) -> N
     reaching others when its phone next connects; an open connection carries
     on until then, which disconnect_all() ends.
     """
-    if not USERNAME_PATTERN.fullmatch(name) or name == "administrator":
+    if not USERNAME_PATTERN.fullmatch(name) or reserved_account(name):
         raise SetupError("that account cannot be blocked here")
     admin_login(admin_password, api)
     path = "/api/user/deactivate" if blocked else "/api/user/activate"
@@ -2025,10 +2047,11 @@ class Wizard:
                 f"<button>{verb}</button></form></td></tr>"
             )
         return (
-            "<h3>Accounts</h3><p>Block a lost phone or someone who should leave. "
-            "Their certificate stops working the next time their phone connects; "
-            "<b>Disconnect everyone now</b> makes that happen at once (every phone "
-            "reconnects by itself within about a minute).</p>"
+            "<h3>Accounts</h3><p>Check the user name first. Block affects every "
+            "device on that account. Existing connections may continue. "
+            "Wait for the blocklist update before requesting "
+            "<b>Disconnect everyone now</b>. This interrupts all users. "
+            "Verify the blocked device loses access and other users reconnect.</p>"
             f"<table><tr><th>User</th><th>State</th><th></th></tr>{''.join(rows)}"
             "</table><form method=post action=disconnect>"
             f"<input type=hidden name=csrf value={csrf}>"
@@ -2037,10 +2060,23 @@ class Wizard:
 
     def block(self, form: dict[str, str]) -> str:
         """Block or unblock the named account."""
-        name, blocked = form.get("name", ""), form.get("blocked") == "1"
-        set_blocked(name, blocked, self.admin_password(), self.api())
-        self.sync_blocked(list_users(self.admin_password(), self.api()))
-        return f"{name} is {'blocked' if blocked else 'unblocked'}."
+        name, action = form.get("name", ""), form.get("blocked")
+        if action not in ("0", "1"):
+            raise SetupError("Select Block or Unblock for a participant.")
+        blocked = action == "1"
+        try:
+            set_blocked(name, blocked, self.admin_password(), self.api())
+            accounts = list_users(self.admin_password(), self.api())
+        except (OSError, ValueError) as error:
+            raise SetupError(
+                "Account change unconfirmed. Refresh the account list."
+            ) from error
+        if (name, not blocked) not in accounts:
+            raise SetupError("Account change unconfirmed. Refresh the account list.")
+        self.sync_blocked(accounts)
+        if blocked:
+            return f"{name} is blocked in TAK. Check existing connections."
+        return f"{name} is unblocked in TAK. Verify access on the device."
 
     def sync_blocked(self, accounts: list[tuple[str, bool]]) -> None:
         """Ask the root step to refuse blocked accounts on 8443 too.
@@ -2053,21 +2089,25 @@ class Wizard:
         """
         if not self.conf:
             return
-        inactive = {name for name, active in accounts if not active}
+        # A partial roster or deleted identity cannot release an issued
+        # certificate. Only explicit active rows clear a previous refusal.
+        installed = blocked_names(self.conf)
+        active_names = {name for name, active in accounts if active}
+        inactive = installed.union(name for name, active in accounts if not active)
         waiting = self.staging / "request.json"
         try:
             pending = json.loads(waiting.read_text()) if waiting.exists() else None
         except (OSError, ValueError):
             pending = {}
-        if (
-            pending is None
-            and inactive == blocked_names(self.conf)
-            and not (self.conf / RELOAD_PENDING).exists()
-        ):
-            return
-        if pending is not None and set(pending) != {"blocklist"}:
-            return
-        if pending is not None and set(pending["blocklist"]) == inactive:
+        if pending is not None:
+            if set(pending) != {"blocklist"}:
+                return
+            inactive.update(pending["blocklist"])
+        inactive.difference_update(active_names)
+        if pending is None:
+            if inactive == installed and not (self.conf / RELOAD_PENDING).exists():
+                return
+        elif set(pending["blocklist"]) == inactive:
             return
         self.request({"blocklist": sorted(inactive)})
 
