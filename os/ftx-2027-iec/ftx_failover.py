@@ -209,14 +209,27 @@ def step(
     if node.get("index") != _load("ftx_render").STANDBY_INDEX:
         return {"role": "access", "action": "none", "why": "not the standby"}
     authority = deployment["lan"]["authority_address"]
-    if probe(authority):
+    replica = state / "replica"
+    # A paused gateway cannot distinguish host silence from its own outage.
+    interrupted = (replica / rp.INTERRUPTED).exists()
+    if interrupted or probe(authority):
         record["halow_down_since"] = None
     elif record.get("halow_down_since") is None:
         record["halow_down_since"] = now
     (state / FAILOVER_STATE.name).write_text(json.dumps(record) + "\n")
+    if interrupted:
+        return {
+            "role": "standby",
+            "action": "wait",
+            "why": "verify the interrupted standby transfer before takeover",
+        }
     # A heartbeat can arrive while the IP probe waits for a timeout.
     heartbeat = read_json(heartbeat_file)
-    have_copy = (state / "replica" / rp.SNAPSHOT).exists()
+    # The first transfer can be interrupted after committing its manifest.
+    # Promotion finishes the verified rename under the replica lock.
+    have_copy = (replica / rp.SNAPSHOT).exists() or (
+        (replica / rp.PENDING).is_file() and (replica / rp.MANIFEST).is_file()
+    )
     action, why = decide_standby(
         now, record.get("halow_down_since"), heartbeat, have_copy, own
     )

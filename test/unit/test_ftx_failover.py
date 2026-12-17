@@ -106,8 +106,19 @@ DEP = {"lan": {"prefix": "10.77.0.0/16", "authority_address": "10.77.0.1"}}
 STANDBY = {"role": "access", "index": 2}
 
 
-def test_the_standby_promotes_after_three_silent_minutes(tmp_path: Path) -> None:
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_the_standby_promotes_after_three_silent_minutes(
+    tmp_path: Path, interrupted: bool
+) -> None:
     state = _standby_files(tmp_path)
+    if interrupted:
+        directory = state / "replica"
+        archive = directory / rp.SNAPSHOT
+        manifest = directory / rp.MANIFEST
+        metadata = json.loads(manifest.read_text())
+        metadata["sha256"] = rp.sha256(archive)
+        manifest.write_text(json.dumps(metadata))
+        archive.rename(directory / rp.PENDING)
     beat = tmp_path / "hb.json"
     beat.write_text(json.dumps(hb(0)))
     promoted: list[int] = []
@@ -299,3 +310,41 @@ def test_heartbeat_during_failed_probe_cancels_takeover(tmp_path: Path) -> None:
         )["action"]
         == "wait"
     )
+
+
+@pytest.mark.parametrize("planned", [True, False])
+def test_interrupted_transfer_cannot_count_as_host_silence(
+    tmp_path: Path, planned: bool
+) -> None:
+    state = _standby_files(tmp_path)
+    marker = state / "replica" / rp.INTERRUPTED
+    beat = tmp_path / "hb.json"
+    calls = []
+
+    def run(now: float) -> str:
+        return fo.step(
+            now,
+            STANDBY,
+            DEP,
+            lambda _: False,
+            rp,
+            lambda n: calls.append(n) or n + 1,
+            lambda _: pytest.fail("step down"),
+            state,
+            beat,
+        )["action"]
+
+    beat.write_text(json.dumps(hb(0)))
+    assert run(NOW) == "wait"
+    marker.touch()
+    later = NOW + S + 1
+    if planned:
+        beat.write_text(json.dumps({**hb(0, state="handover"), "heard_at": later}))
+    assert run(later) == "wait"
+    assert not calls
+    marker.unlink()
+    if not planned:
+        assert run(later) == "wait"
+        later += S + 1
+    assert run(later) == "promote"
+    assert calls == [rp.epoch(state)]

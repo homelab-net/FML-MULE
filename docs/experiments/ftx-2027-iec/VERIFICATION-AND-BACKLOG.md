@@ -361,6 +361,31 @@ bank, card controller, actual nginx reload, database recovery or an
 interrupted promotion. Keep O-11 open. Installed settings, snapshots, uploads
 and multi-file updates still require interruption trials.
 
+#### Battery interruption during a standby pull
+
+B-18 and B-26, 2026-12-17, SIMULATED. An ext4 guest with synthetic
+archives reproduced a new archive paired with the old manifest after a
+cut between replacements. A first repair reconciled the archive but
+could leave the fallback radio list one update behind. The revised
+standby persists a pending archive before the manifest. Promotion and
+publication use the same lock. The manifest digest selects the bytes
+to retain after interruption. No older manifest is substituted.
+
+In separate reset trials, a cut before the manifest commit recovered
+the first archive and its single refusal. Cuts after the manifest and
+after archive replacement recovered the second archive and both refusals.
+The acknowledged transfer survived an immediate reset. In Debian
+systemd 257 the rendered standby pre-start command permitted an ordinary
+start despite unrelated backup damage, stopped startup on an interrupted
+damaged copy and allowed a verified repair. The main service was a
+stand-in. The Program Owner chose to pause standby gateway startup only
+for unresolved interruptions. Timer tests reproduced both silence and
+planned takeover during an unresolved transfer before the guard. The
+timer now waits, clears the observed IP outage and rechecks the marker
+under the promotion lock. Verify radio startup, heartbeat return,
+freshness and access on physical nodes. An offline copy can still lack
+changes made at the host.
+
 ## 4. Upstream compatibility limits
 
 - Positions and GeoChat only over LoRa (2.7.x `TAKPacket` V1). Markers, routes,

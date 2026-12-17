@@ -642,6 +642,12 @@ def values_for(
         "map_rows": map_rows,
         "deployment_name": deployment.get("name", "exercise"),
         "gw_args": gw_args,
+        "recover_gateway": (
+            "ExecStartPre=+/usr/bin/python3 /opt/fml-ftx/repo/"
+            "os/ftx-2027-iec/ftx_replica.py recover"
+            if n.role == "access" and n.index == STANDBY_INDEX
+            else ""
+        ),
         "lora_device": n.lora_device or "",
         "gw_user": gw_user,
         "bootstrap_args": f"--create-user {gw_user}" if n.lora_device else "",

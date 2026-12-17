@@ -871,3 +871,170 @@ def test_export_interval_is_not_a_recovery_bound() -> None:
             ) and bound.search(" ".join(block.replace("\n# ", " ").split())):
                 offenders.append(path.name)
     assert not offenders
+
+
+@pytest.mark.parametrize("after_manifest", [False, True])
+def test_cut_during_standby_replacement_keeps_a_verified_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, after_manifest: bool
+) -> None:
+    replica, ots, conf, state = _standby(tmp_path)
+    original = (replica / rp.SNAPSHOT).read_bytes()
+    previous = json.loads((replica / rp.MANIFEST).read_text())
+    remote = tmp_path / "later"
+    next_manifest = rp.export(
+        remote,
+        ots,
+        conf,
+        state,
+        dump=lambda: b"PGDMP-second",
+        now=lambda: previous["created"] + 1,
+    )
+    replacement = (remote / rp.SNAPSHOT).read_bytes()
+    assert original != replacement
+    replace = rp.os.replace
+
+    def interrupt(src: Path, dst: Path) -> None:
+        if dst == replica / rp.MANIFEST and not after_manifest:
+            raise SystemExit("before manifest")
+        replace(src, dst)
+        if dst == replica / rp.MANIFEST:
+            raise SystemExit("after manifest")
+
+    with monkeypatch.context() as cut:
+        cut.setattr(rp.os, "replace", interrupt)
+        with pytest.raises(SystemExit, match="manifest"):
+            rp.pull("u", TOKEN, replica, lambda name: (remote / name).read_bytes())
+    assert (replica / rp.SNAPSHOT).read_bytes() == original
+    expected = next_manifest if after_manifest else previous
+
+    def check_copy() -> dict:
+        assert (replica / rp.SNAPSHOT).read_bytes() == (
+            replacement if after_manifest else original
+        )
+        assert rp.sha256(replica / rp.SNAPSHOT) == expected["sha256"]
+        assert json.loads((replica / rp.MANIFEST).read_text()) == expected
+        raise SystemExit("verified pair")
+
+    with pytest.raises(SystemExit, match="verified pair"):
+        rp.promote(replica, conf, state, lambda: None, check_copy)
+
+
+def test_standby_storage_failure_does_not_acknowledge_or_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = _served(tmp_path)
+    out = tmp_path / "copy"
+    rp.pull("u", TOKEN, out, files.__getitem__)
+    original = (out / rp.SNAPSHOT).read_bytes()
+    before = (out / rp.MANIFEST).read_bytes()
+    next_copy = json.loads(before)
+    next_copy["created"] += 1
+    files[rp.SNAPSHOT] += b"synthetic change"
+    next_copy["sha256"] = hashlib.sha256(files[rp.SNAPSHOT]).hexdigest()
+    files[rp.MANIFEST] = json.dumps(next_copy).encode()
+
+    def fail(fd: int) -> None:
+        raise OSError("media error")
+
+    monkeypatch.setattr(rp.os, "fsync", fail)
+    with pytest.raises(OSError, match="media error"):
+        rp.pull("u", TOKEN, out, files.__getitem__)
+    assert (out / rp.SNAPSHOT).read_bytes() == original
+    assert (out / rp.MANIFEST).read_bytes() == before
+
+
+@pytest.mark.parametrize("fault", ["before", "after", "corrupt", "older", "legacy"])
+def test_gateway_reconciles_only_a_committed_local_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    import ftx_setup as setup
+
+    ots, source, state = host_tree(tmp_path / "host")
+    remote, local = tmp_path / "remote", tmp_path / "standby"
+    dest = tmp_path / "conf"
+    dest.mkdir()
+    from ftx_render import STANDBY_INDEX
+
+    (dest / "node.yml").write_text(
+        yaml.safe_dump({"role": "access", "index": STANDBY_INDEX})
+    )
+    old, new = "!0000beef", "!0000cafe"
+    setup.write_refused(dest, [old])
+    if fault != "legacy":
+        setup.write_refused(source, [new])
+    rp.export(remote, ots, source, state, dump=lambda: b"PGDMP-example")
+    local.mkdir()
+    (local / rp.INTERRUPTED).touch()
+    candidate = local / rp.PENDING
+    candidate.write_bytes((remote / rp.SNAPSHOT).read_bytes())
+    if fault != "before":
+        (local / rp.MANIFEST).write_bytes((remote / rp.MANIFEST).read_bytes())
+    if fault == "corrupt":
+        candidate.write_bytes(b"damaged")
+    if fault == "older":
+        rp.write_epoch(1, local.parent)
+    monkeypatch.setattr(rp, "REPLICA", local)
+    monkeypatch.setattr(rp, "CONF", dest)
+    if fault in {"corrupt", "older", "before"}:
+        for _ in range(2):
+            with pytest.raises(ValueError, match="standby"):
+                rp.main(["recover"])
+        assert (local / rp.INTERRUPTED).exists()
+    else:
+        assert rp.main(["recover"]) == 0
+        assert rp.main(["recover"]) == 0
+        assert not (local / rp.INTERRUPTED).exists()
+    assert setup.refused_radios(dest) == ({new} if fault == "after" else {old})
+
+
+def test_unrelated_damage_does_not_gate_an_ordinary_boot(tmp_path: Path) -> None:
+    replica, _, conf, _ = _standby(tmp_path)
+    (replica / rp.SNAPSHOT).write_bytes(b"unrelated damage")
+    rp.recover_gateway(replica, conf)
+
+
+def test_gateway_waits_for_repair_after_failed_refusal_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ftx_setup as setup
+
+    ots, source, state = host_tree(tmp_path / "host")
+    remote, local = tmp_path / "remote", tmp_path / "standby"
+    dest = tmp_path / "conf"
+    dest.mkdir()
+    blocked = "!0000cafe"
+    setup.write_refused(source, [blocked])
+    rp.export(remote, ots, source, state, dump=lambda: b"PGDMP-example")
+
+    def fail(*args: object) -> None:
+        raise OSError("media error")
+
+    def fetch(name: str) -> bytes:
+        return (remote / name).read_bytes()
+
+    with monkeypatch.context() as bad:
+        bad.setattr(setup, "write_refused", fail)
+        with pytest.raises(OSError, match="media error"):
+            rp.pull("u", TOKEN, local, fetch, conf=dest)
+    assert (local / rp.INTERRUPTED).exists()
+    (local / rp.SNAPSHOT).write_bytes(b"damaged")
+    with pytest.raises(ValueError, match="standby"):
+        rp.recover_gateway(local, dest)
+    assert (local / rp.INTERRUPTED).exists()
+    assert rp.pull("u", TOKEN, local, fetch, conf=dest).startswith("pulled")
+    assert not (local / rp.INTERRUPTED).exists()
+    assert setup.refused_radios(dest) == {blocked}
+
+
+def test_transfer_gate_is_rechecked_under_the_promotion_lock(tmp_path: Path) -> None:
+    replica, _, conf, state = _standby(tmp_path)
+    (replica / rp.INTERRUPTED).touch()
+    with pytest.raises(SystemExit, match="transfer"):
+        rp.promote(
+            replica,
+            conf,
+            state,
+            lambda: pytest.fail("configure"),
+            lambda: pytest.fail("restore"),
+            expected_epoch=rp.epoch(state),
+        )

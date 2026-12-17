@@ -222,6 +222,23 @@ blocked-account map. Database commands are substituted; these tests do not
 establish a real SQL restore, service startup, handset trust, or distributed
 revocation. The above live test remains required.
 
+## Standby transfer interruption (O-11)
+
+Use synthetic copies with distinct export times, data and refused radios.
+On a disposable standby, interrupt local publication before and after
+the manifest change and again after the archive rename. Check the
+recovered checksum against the committed manifest, then check the actual
+radio refusal file. A verified older copy is expected only before the
+new manifest commits. Repeat after a successful pull and orderly shutdown.
+
+With an interrupted transfer pending, damage the only matching copy.
+The standby gateway pre-start command should fail repeatedly until a
+verified copy is available. Confirm startup and refusal enforcement
+after repair. Repeat without an interruption marker to show that
+unrelated backup damage does not stop ordinary gateway startup.
+Re-render the standby unit first. Exercise host and other access roles
+separately to verify they have no standby pre-start step.
+
 ## Status freshness
 
 Run `node --test test/ftx-2027-iec/portal-status.test.mjs` to exercise the

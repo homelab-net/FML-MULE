@@ -15,6 +15,8 @@ node's own files that make it the host. Deciding when to promote is separate.
   pull      on the standby, as root (ftx-replica-pull.timer): fetch the newest
             snapshot from https://ots.<domain>/setup/replica/, checked against
             the host's CA, service name and the snapshot's own SHA-256.
+  recover   before starting the standby gateway: reconcile the local
+            archive and radio refusals without contacting the host.
   promote   on the standby, as root: restore the newest snapshot over this
             node's TAK server, make this node the host at the host's address,
             and run install.sh --configure, which restarts it.
@@ -54,6 +56,8 @@ STATE = Path("/var/lib/fml-ftx")
 OTS_HOME = Path("/var/lib/ots")
 REPLICA = STATE / "replica"
 SNAPSHOT, MANIFEST = "snapshot.tar", "snapshot.json"
+PENDING = SNAPSHOT + ".pending"
+INTERRUPTED = "transfer.pending"
 #: The header the standby presents; its value is REPLICA_TOKEN from the
 #: host's secrets. New wizard joins issue it only to the standby.
 TOKEN_HEADER = "X-FTX-Replica"  # noqa: S105 (a header name, not a secret)
@@ -255,6 +259,27 @@ def host_context(conf: Path = CONF) -> ssl.SSLContext:
     return ctx
 
 
+def _finish_transfer(folder: Path) -> None:
+    """Under the standby lock, finish only a manifest-committed replacement."""
+    pending = folder / PENDING
+    if not pending.exists():
+        return
+    if pending.is_symlink() or not pending.is_file():
+        raise ValueError("unexpected standby staging file")
+    have = folder / MANIFEST
+    if have.exists():
+        stored = json.loads(have.read_text())
+        snapshot_order(stored)
+        if stored.get("sha256") == sha256(pending):
+            os.replace(pending, folder / SNAPSHOT)
+            sync_directory(folder)
+            return
+    # The old manifest remains authoritative until publication. Restore
+    # independently verifies the selected archive before touching SQL.
+    pending.unlink()
+    sync_directory(folder)
+
+
 @contextmanager
 def _replica_lock(folder: Path) -> Iterator[None]:
     """Serialize publication with promotion, never with a network fetch."""
@@ -263,6 +288,7 @@ def _replica_lock(folder: Path) -> Iterator[None]:
     fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
+        _finish_transfer(folder)
         yield
     finally:
         os.close(fd)
@@ -287,6 +313,37 @@ def _radio_list(tar: tarfile.TarFile) -> list[str] | None:
     if any(name and not NODE_ID.fullmatch(name) for name in names):
         raise ValueError("invalid radio refusal entry")
     return [name for name in names if name]
+
+
+def recover_gateway(replica: Path, conf: Path) -> None:
+    """Reconcile local fallback policy before the standby opens the radio."""
+    marker = replica / INTERRUPTED
+    if not marker.exists():
+        return
+    with _replica_lock(replica):
+        if not marker.exists():
+            return
+        path = replica / SNAPSHOT
+        have = replica / MANIFEST
+        if not have.is_file() or not path.is_file() or path.is_symlink():
+            raise ValueError("incomplete standby copy")
+        manifest = json.loads(have.read_text())
+        if snapshot_order(manifest)[0] < epoch(replica.parent):
+            raise ValueError("standby copy predates local takeover")
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != manifest.get(
+                "sha256"
+            ):
+                raise ValueError("damaged standby archive")
+            stream.seek(0)
+            with tarfile.open(fileobj=stream) as tar:
+                radios = _radio_list(tar)
+        if radios is not None:
+            from ftx_setup import write_refused
+
+            write_refused(conf, radios)
+        marker.unlink()
+        sync_directory(replica)
 
 
 def pull(
@@ -341,7 +398,9 @@ def pull(
     data = None if retained else fetch(SNAPSHOT)
     if data is not None and hashlib.sha256(data).hexdigest() != digest:
         return "refused: the snapshot does not match its manifest"
-    out.mkdir(parents=True, exist_ok=True)
+    if not out.exists():
+        out.mkdir(parents=True, exist_ok=True)
+        sync_directory(out.parent)
     out.chmod(0o700)
     with _replica_lock(out):
         if conf is not None and incoming[0] < epoch(out.parent):
@@ -363,19 +422,30 @@ def pull(
             except (ValueError, tarfile.TarError):
                 return "refused: invalid radio refusal data"
         if data is not None:
-            tmp = out / (SNAPSHOT + ".new")
-            tmp.touch(mode=0o600)
-            tmp.write_bytes(data)
-            os.replace(tmp, archive)
-            mtmp = out / (MANIFEST + ".new")
-            mtmp.write_text(json.dumps(manifest) + "\n")
-            mtmp.chmod(0o600)
-            os.replace(mtmp, have)
+            # Keep the last archive until the replacement bytes and the
+            # manifest naming their digest are durable. The directory lock
+            # excludes both promotion and a second publisher.
+            if conf is not None:
+                # Only installed transfers change the fallback gateway.
+                publish_record(out / INTERRUPTED, "")
+            pending = out / PENDING
+            fd = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            sync_directory(out)
+            publish_record(have, json.dumps(manifest) + "\n")
+            os.replace(pending, archive)
+            sync_directory(out)
         # Retry publication on an unchanged pull after an interrupted write.
         if conf is not None and radios is not None:
             from ftx_setup import write_refused
 
             write_refused(conf, radios)
+        if conf is not None and (out / INTERRUPTED).exists():
+            (out / INTERRUPTED).unlink()
+            sync_directory(out)
     if data is None:
         return "unchanged"
     return f"pulled {manifest.get('size', len(data))} bytes"
@@ -571,8 +641,13 @@ def promote(
 
     with _replica_lock(replica):
         # A pull can publish between the timer decision and this lock.
-        if expected_epoch is not None and snapshot_epoch(replica) != expected_epoch:
-            raise SystemExit("snapshot takeover number changed; retry failover check")
+        if expected_epoch is not None:
+            if (replica / INTERRUPTED).exists():
+                raise SystemExit("standby transfer interrupted; retry failover check")
+            if snapshot_epoch(replica) != expected_epoch:
+                raise SystemExit(
+                    "snapshot takeover number changed; retry failover check"
+                )
         manifest = (
             restore_fn()
             if restore_fn
@@ -595,11 +670,11 @@ def promote(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Command line: export, pull or promote."""
+    """Export, pull, recover the gateway or promote."""
     import yaml
 
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("action", choices=["export", "pull", "promote"])
+    p.add_argument("action", choices=["export", "pull", "recover", "promote"])
     p.add_argument(
         "--lab",
         action="store_true",
@@ -609,6 +684,15 @@ def main(argv: list[str] | None = None) -> int:
     if a.action == "export":
         m = export()
         print(json.dumps({"ev": "replica exported", **m}))
+    elif a.action == "recover":
+        if not (REPLICA / INTERRUPTED).exists():
+            return 0
+        from ftx_render import STANDBY_INDEX
+
+        node = yaml.safe_load((CONF / "node.yml").read_text())
+        if node.get("role") != "access" or node.get("index") != STANDBY_INDEX:
+            raise ValueError("not the configured standby")
+        recover_gateway(REPLICA, CONF)
     elif a.action == "pull":
         node = yaml.safe_load((CONF / "node.yml").read_text())
         if node.get("role") == "authority":
