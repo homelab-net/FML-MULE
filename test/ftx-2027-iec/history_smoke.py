@@ -195,8 +195,8 @@ def main() -> int:
         if history(peer) != {k: v for k, v in expected.items() if v == "group"}:
             raise RuntimeError("peer history audience mismatch")
         print(f"PASS  {kind} history and peer visibility")
-        if kind == "group":
-            time.sleep(3)
+        # Both sends share CHAT_INTERVAL, including the later stream control.
+        time.sleep(3)
     _, late = join("late")
     if history(late):
         raise RuntimeError("late joiner received prior history")
