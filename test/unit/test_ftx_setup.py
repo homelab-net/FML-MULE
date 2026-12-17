@@ -1224,7 +1224,12 @@ def test_usb_check_and_replacement_are_distinct(
     assert not requests
     home = _req(port, "GET", "/setup/", cookie=cookie)[2]
     form["csrf"] = home.split("name=csrf value=")[1].split(">")[0]
-    assert _req(port, "POST", "/setup/radio", form, cookie)[0] == 200
+    status, headers, _ = _req(port, "POST", "/setup/radio", form, cookie)
+    assert status == 303
+    route, section = headers["Location"].split("#")
+    for _ in range(2):
+        page = _req(port, "GET", route, cookie=cookie)[2]
+        assert f'id="{section}"' in page
     assert requests == [{"check_radio": dev}]
 
     staging = state / "staging"
@@ -1252,7 +1257,8 @@ def test_usb_check_and_replacement_are_distinct(
     assert "gateway" in apply({"check_radio": gateway})
     assert "gateway" in apply({"radio": gateway, "replace": True})
     assert not executed
-    wiz.radio({"dev": dev, "action": "configure", "replace": "yes"})
+    form.update(action="configure", replace="yes")
+    assert _req(port, "POST", "/setup/radio", form, cookie)[0] == 303
     apply(requests[-1])
     assert len(executed) == 1 and executed[0][2:5] == ["configure", "--dev", dev]
 

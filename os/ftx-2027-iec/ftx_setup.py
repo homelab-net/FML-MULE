@@ -2156,12 +2156,14 @@ class Wizard:
                 "<p>No channel yet: this node was not set up from this page.</p>"
             )
         out.append(self._heard_html(csrf))
-        out.append("<h3>USB radios</h3>")
+        out.append('<h3 id="usb-radios">USB radios</h3>')
         result = self.staging / RADIO_RESULT
         if result.exists():
             out.append(
                 f"<p><b>Last request</b> {html.escape(result.read_text().strip())}</p>"
             )
+        else:
+            out.append("<p>After a request, reload this page for the result.</p>")
         devices = self.radios()
         gateway = gateway_radio(self.conf)
         if gateway is None:
@@ -2245,8 +2247,8 @@ class Wizard:
         self.request({"refuse_radios": sorted(nodes)})
         return f"Radio {node} will be {'refused' if node in nodes else 'relayed'}."
 
-    def radio(self, form: dict[str, str]) -> str:
-        """Ask the root step to set up a plugged-in radio."""
+    def radio(self, form: dict[str, str]) -> None:
+        """Ask the root step to check or configure a participant radio."""
         dev = form.get("dev", "")
         if dev not in self.radios():
             raise SetupError("that radio is not plugged in")
@@ -2255,15 +2257,12 @@ class Wizard:
             raise SetupError("Gateway reserved or unknown. Check node setup.")
         if form.get("action") == "check":
             request = {"check_radio": dev}
-            note = "Checking USB response. Reload for the result."
         elif form.get("action") == "configure" and form.get("replace") == "yes":
             request = {"radio": dev, "replace": True}
-            note = "Setting up the radio. Reload in a minute."
         else:
             raise SetupError("Confirm channel replacement first.")
         (self.staging / RADIO_RESULT).unlink(missing_ok=True)
         self.request(request)
-        return note
 
     def _accounts_html(self, csrf: str) -> str:
         try:
@@ -2534,9 +2533,9 @@ def make_handler(wiz: Wizard) -> type:
             self.end_headers()
             self.wfile.write(body)
 
-        def _redirect(self, cookie: str = "") -> None:
+        def _redirect(self, cookie: str = "", *, fragment: str = "") -> None:
             self.send_response(303)
-            self.send_header("Location", SETUP_PREFIX)
+            self.send_header("Location", SETUP_PREFIX + fragment)
             if cookie:
                 self.send_header("Set-Cookie", cookie)
             self.end_headers()
@@ -2707,7 +2706,9 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "refuse":
                     return self._send(wiz.home(csrf, html.escape(wiz.refuse(form))))
                 if action == "radio":
-                    return self._send(wiz.home(csrf, html.escape(wiz.radio(form))))
+                    wiz.radio(form)
+                    # Reloading a result must never repeat channel replacement.
+                    return self._redirect(fragment="#usb-radios")
             except (SetupError, ValueError) as e:
                 return self._send(
                     wiz.home(csrf, f"<b class=bad>{html.escape(str(e))}</b>")
