@@ -667,6 +667,72 @@ def test_bad_radio_update_keeps_existing_refusal(
     assert (dest / setup.REFUSED_RADIOS).read_bytes() == old
 
 
+def test_promotion_retains_radio_replaced_during_restore(tmp_path: Path) -> None:
+    import ftx_radio
+
+    replica, _, conf, state = _standby(tmp_path)
+    record = conf / "node.yml"
+    old = str(tmp_path / "first")
+    new = str(tmp_path / "second")
+    ftx_radio.set_lora_device(conf, old)
+    own = yaml.safe_load(record.read_text())
+    dep = yaml.safe_load((conf / "deployment.yml").read_text())
+
+    def restore() -> dict[str, int]:
+        ftx_radio.set_lora_device(conf, new)
+        return {"epoch": rp.epoch(state)}
+
+    rp.promote(replica, conf, state, lambda: None, restore)
+    expected = rp.host_node(own, dep)
+    assert yaml.safe_load(record.read_text()) == {**expected, "lora_device": new}
+    assert (conf / rp.ROLE_PENDING).exists()
+
+
+@pytest.mark.parametrize("writer", ["role", "radio"])
+def test_node_writers_exclude_each_other_before_read_and_through_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writer: str
+) -> None:
+    import fcntl
+    import os
+
+    import ftx_radio
+
+    _, _, conf, state = _standby(tmp_path)
+    record = conf / "node.yml"
+    target = yaml.safe_load(record.read_text())
+    original_read = Path.read_text
+    original_replace = os.replace
+    checks = []
+
+    def locked(step: str) -> None:
+        fd = os.open(conf, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            checks.append(step)
+        finally:
+            os.close(fd)
+
+    def read(path: Path) -> str:
+        if path == record:
+            locked("read")
+        return original_read(path)
+
+    def replace(src: Path, dest: Path) -> None:
+        if dest == record:
+            locked("replace")
+        original_replace(src, dest)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(os, "replace", replace)
+    if writer == "role":
+        rp.begin_role(conf)
+        rp.stage_role(conf, state, target, rp.epoch(state))
+    else:
+        ftx_radio.set_lora_device(conf, str(tmp_path / "replacement"))
+    assert checks == ["read", "replace"]
+
+
 def test_promotion_excludes_concurrent_replica_publication(tmp_path: Path) -> None:
     import fcntl
     import os

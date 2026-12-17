@@ -49,7 +49,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ftx_durable import publish_record, sync_directory
+from ftx_durable import directory_lock, publish_record, sync_directory
 
 CONF = Path("/etc/fml-ftx")
 STATE = Path("/var/lib/fml-ftx")
@@ -281,22 +281,9 @@ def _finish_transfer(folder: Path) -> None:
 
 
 @contextmanager
-def _directory_lock(folder: Path) -> Iterator[None]:
-    """Serialize local state changes across processes."""
-    import fcntl
-
-    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(fd)
-
-
-@contextmanager
 def _replica_lock(folder: Path) -> Iterator[None]:
     """Serialize publication with promotion, never with a network fetch."""
-    with _directory_lock(folder):
+    with directory_lock(folder):
         _finish_transfer(folder)
         yield
 
@@ -663,7 +650,7 @@ ROLE_PENDING = "role.pending"
 
 def begin_role(conf: Path) -> None:
     """Hold host startup and further promotion before mutating either role."""
-    with _directory_lock(conf):
+    with directory_lock(conf):
         if (conf / ROLE_PENDING).exists():
             raise SystemExit("standby or host role change unresolved")
         publish_record(conf / ROLE_PENDING, "{}\n")
@@ -673,9 +660,14 @@ def stage_role(conf: Path, state: Path, node: dict[str, Any], number: int) -> No
     """Keep the hold until both writes and subsequent installation succeed."""
     import yaml
 
-    publish_record(
-        conf / "node.yml", yaml.safe_dump(node, sort_keys=False), public=True
-    )
+    # A gateway swap can finish while the database is being restored.
+    # Keep its selection, even when the earlier role snapshot had no radio.
+    path = conf / "node.yml"
+    with directory_lock(conf):
+        current = yaml.safe_load(path.read_text())
+        if "lora_device" in current:
+            node = {**node, "lora_device": current["lora_device"]}
+        publish_record(path, yaml.safe_dump(node, sort_keys=False), public=True)
     write_epoch(number, state)
     target = {"role": node["role"], "epoch": number, "address": node["address"]}
     publish_record(conf / ROLE_PENDING, json.dumps(target) + "\n")
@@ -707,7 +699,7 @@ def _boot_id() -> str | None:
 
 def check_role(conf: Path, state: Path, *, installed: bool = False) -> None:
     """Serialize startup checks so a late reader cannot clear a newer hold."""
-    with _directory_lock(conf):
+    with directory_lock(conf):
         _check_role(conf, state, installed)
 
 

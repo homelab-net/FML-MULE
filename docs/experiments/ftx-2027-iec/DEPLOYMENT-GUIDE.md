@@ -964,6 +964,10 @@ A completed install can release the hold on a subsequent boot only if
 the role, index, number, rendered settings and live bridge address agree.
 This local check cannot establish that the other host stopped.
 
+If a gateway radio was replaced during restore, verify the new radio on
+the returning node. The role update keeps the latest saved radio name.
+A saved name alone does not confirm that the radio responds.
+
 If the hold persists, keep participants off the node. Use independent
 communications to identify the current host. Preserve the split copy,
 check for missing access changes and inspect the installation and service

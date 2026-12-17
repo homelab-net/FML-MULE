@@ -425,6 +425,13 @@ O-11 and O-22, Program Owner decision on 2026-12-17. Hold automatic
 takeover and host service until the role, number and running configuration
 are reconciled. This is separate from standby radio transfer recovery.
 
+B-22 and B-26 share the node record. In the SIMULATED promotion test in
+`test/unit/test_ftx_replica.py`, replacing the gateway radio during restore
+lost its new name when the earlier standby record became the host.
+Both writers now lock the configuration directory for the record update.
+The role writer reads the current selection under that lock. Test the
+same overlap during O-21 and O-22 and check delivery after the role change.
+
 SIMULATED on systemd 257, kernel 6.8.0-155-generic, one ext4 virtual
 disk, three boots. With the startup drop-in on host and timer service
 stand-ins, force a reset with the host role and old number. Both starts
