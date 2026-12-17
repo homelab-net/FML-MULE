@@ -691,7 +691,9 @@ checks the wizard shows "Internet for a map pull: yes".
 phone's certificate stops working the next time it connects to port 8089:
 OpenTAKServer looks the account up by the certificate's name and closes the
 connection of a blocked one. A connection already open carries on until then;
-**Disconnect everyone now** ends every open connection, and the other phones
+let the blocklist update finish before requesting **Disconnect everyone now**.
+Check the service restart and verify the blocked phone loses access. Confirm
+that the other phones
 reconnect by themselves. **Unblock** restores the account.
 
 The same certificate is also refused on port 8443, where phones fetch data

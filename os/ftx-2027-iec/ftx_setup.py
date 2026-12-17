@@ -1254,6 +1254,7 @@ def configure(conf: Path, req: dict[str, Any]) -> None:
 #: signature, and /Marti/api/clientEndPoints checks nothing (lab, 2026-12-14).
 #: Written by the root step, read by templates/nginx-ots.conf.
 BLOCKED_MAP = "blocked-users.map"
+RELOAD_PENDING = BLOCKED_MAP + ".pending"
 
 
 def blocked_map(names: list[str]) -> str:
@@ -1284,13 +1285,16 @@ def write_blocked(conf: Path, names: list[str], reload: Callable[[], object]) ->
     """As root: write the map and reload nginx if it changed; return whether."""
     text = blocked_map(names)
     path = conf / BLOCKED_MAP
-    if path.exists() and path.read_text() == text:
+    marker = conf / RELOAD_PENDING
+    if path.exists() and path.read_text() == text and not marker.exists():
         return False
+    marker.touch()
     tmp = path.with_suffix(".new")
     tmp.write_text(text)
     tmp.chmod(0o644)
     os.replace(tmp, path)
     reload()
+    marker.unlink()
     return True
 
 
@@ -2082,7 +2086,11 @@ class Wizard:
             pending = json.loads(waiting.read_text()) if waiting.exists() else None
         except (OSError, ValueError):
             pending = {}
-        if pending is None and inactive == blocked_names(self.conf):
+        if (
+            pending is None
+            and inactive == blocked_names(self.conf)
+            and not (self.conf / RELOAD_PENDING).exists()
+        ):
             return
         if pending is not None and set(pending) != {"blocklist"}:
             return
@@ -2092,8 +2100,12 @@ class Wizard:
 
     def disconnect(self) -> str:
         """Ask the root step to restart the CoT service, dropping every phone."""
+        if (self.staging / "request.json").exists():
+            raise SetupError(
+                "A setup action is pending. Retry disconnect after it finishes."
+            )
         self.request({"disconnect": True})
-        return "Disconnecting everyone; phones reconnect by themselves."
+        return "Disconnect requested. Verify service restart and client reconnection."
 
     def _pull_html(self, csrf: str) -> str:
         if not self.pull:
@@ -2556,7 +2568,7 @@ def main(argv: list[str]) -> int:
                 a.conf,
                 [str(n) for n in body["blocklist"]],
                 lambda: subprocess.run(
-                    ["/usr/bin/systemctl", "reload", "nginx.service"], check=False
+                    ["/usr/bin/systemctl", "reload", "nginx.service"], check=True
                 ),
             )
             print("8443 blocklist", "updated" if changed else "unchanged")
@@ -2579,9 +2591,9 @@ def main(argv: list[str]) -> int:
             req.unlink()
             subprocess.run(
                 ["/usr/bin/systemctl", "restart", "eud_handler_ssl.service"],
-                check=False,
+                check=True,
             )
-            print("CoT service restarted: every phone reconnects")
+            print("CoT service restarted. Check client reconnection.")
             return 0
         render = _load("ftx_render", HERE / "ftx_render.py")
         try:

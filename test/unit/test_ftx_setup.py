@@ -1283,3 +1283,40 @@ def test_open_join_reserves_existing_service_names(name: str) -> None:
         su.join(form, "right", api)
     assert not api.users
     assert not api.logged_in
+
+
+def test_failed_reload_retries_same_map(tmp_path: Path) -> None:
+    def refused() -> None:
+        raise OSError("reload failed")
+
+    names = ["alpha"]
+    with pytest.raises(OSError):
+        su.write_blocked(tmp_path, names, refused)
+    calls = []
+    assert su.write_blocked(tmp_path, names, lambda: calls.append(True))
+    assert calls
+    assert not su.write_blocked(tmp_path, names, refused)
+
+
+def test_failed_disconnect_is_not_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(cmd: list[str], check: bool) -> object:
+        if check:
+            raise su.subprocess.CalledProcessError(1, cmd)
+        return su.subprocess.CompletedProcess(cmd, 1)
+
+    su.request_apply(tmp_path / "staging")({"disconnect": True})
+    monkeypatch.setattr(su.subprocess, "run", refused)
+    with pytest.raises(su.subprocess.CalledProcessError):
+        su.main(["apply", "--state", str(tmp_path)])
+
+
+def test_disconnect_preserves_pending_blocklist(tmp_path: Path) -> None:
+    ask = su.request_apply(tmp_path / "st")
+    wiz = _wizard(tmp_path, tmp_path / "conf", ask)
+    pending = {"blocklist": ["alpha"]}
+    ask(pending)
+    with pytest.raises(su.SetupError):
+        wiz.disconnect()
+    assert json.loads((tmp_path / "st/request.json").read_text()) == pending
