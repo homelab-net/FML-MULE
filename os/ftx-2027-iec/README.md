@@ -16,6 +16,9 @@ change any production decision. Every place it departs from one is listed in
 | `install.sh` | Installs one node from a checkout: pinned OpenTAKServer, Martin, the gateway, the rendered configuration. `--standard` installs every node the same way and puts it in setup mode; `--configure` applies what the setup page chose, offline; `--lab` leaves the host network alone. |
 | `ftx_render.py` | Turns the shared deployment file and one node file into that node's configuration, and refuses inputs that would field a broken or non-compliant node. |
 | `ftx_status.py` | Writes the status page participants and the administrator read, including each HaLow link to the other nodes and when it went down. |
+| `ftx_clock.py` | On the TAK host, sets its clock from the phones' own clocks (three that agree, read from their TAK positions by the LoRa gateway) or from the administrator's phone on the setup page, only while it has no network time; otherwise changes nothing. |
+| `ftx_freeze.py` | At the freeze, makes the offline rebuild kit (pinned packages, release files, Debian packages, a repository bundle) and each node's CycloneDX package list. |
+| `requirements-ots.in`, `requirements-ots.txt`, `requirements-ots-build.txt` | The TAK host's Python packages, and the tools to build its four source-only ones, pinned by version and hash; generated, not hand-edited. |
 | `ftx_heal.py` | On the TAK host, restarts an OpenTAKServer process that is running but has stopped answering on its port. |
 | `ftx_mesh.py` | On both nodes the status timer also requests a separate check of configured mesh radio membership. A down member can be detached when another has carrier. A returned, unassigned radio with carrier can rejoin. Interface presence alone does not prove connectivity. |
 | `ots_config.py` | Sets the few OpenTAKServer options an offline node needs. |
@@ -27,6 +30,7 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_durable.py` | Serializes radio selection and role updates to node.yml. Publishes each rendered networkd definition through a synced replacement. Flushes setup inputs and recovery records, the private node registry, public account map, gateway radio selection in node.yml, radio refusal list and takeover number before reporting a completed replacement. See O-11 for power-loss checks. |
 | `ftx_replica.py` | Keeps a standby copy of the TAK host on node 2 (accounts, the CA, settings, uploads and refused radios), finishes interrupted transfers under the promotion lock, reconciles radio refusals before a standby gateway restart after interruption and checks the standby role and interruption marker before manual or automatic restore. Flushes restored files and reconciles interrupted role changes before service startup (backlog B-26). |
 | `ftx_failover.py` | Times IP and LoRa silence on this boot’s monotonic clock, requires a matching standby takeover number for automatic promotion and decides when a returning old host steps down (backlog B-26). |
+| `ftx_record.py` | At ENDEX on the host, writes the readable exercise record (positions and chat as CSV, tracks as KML, positions as GeoJSON) into a root-only folder in `/root`, which the host's teardown deletes on day 30 (DEPLOYMENT-GUIDE.md section 13). |
 | `ftx_teardown.py` | After the exercise, stops writers, clears exercise files and keys, checks for residual files and returns to setup mode with software and maps retained (DEPLOYMENT-GUIDE.md section 13). |
 | `ftx_collect.py` | After an owner test: one command that gathers the node's version, settings, service states, logs and network and mesh state into one file to send back, with secrets and callsigns taken out. |
 | `halow-hat/` | Optional: Wi-Fi HaLow on the node itself with a Heltec HT-HC01P HAT, by a Morse-patched kernel bundle and a bench test. Not used by `install.sh`. |
@@ -52,6 +56,7 @@ change any production decision. Every place it departs from one is listed in
 
 `test/unit/test_ftx_render.py`, `test_ftx_status.py`, `test_ftx_heal.py`,
 `test_ftx_radio.py`, `test_ftx_mbtiles.py`, `test_ftx_replica.py`,
-`test_ftx_failover.py`, `test_ftx_teardown.py`, `test_ftx_collect.py`, `test_ftx_halow_hat.py` and
+`test_ftx_failover.py`, `test_ftx_teardown.py`, `test_ftx_record.py`, `test_ftx_clock.py`, `test_ftx_freeze.py`,
+`test_ftx_collect.py`, `test_ftx_halow_hat.py` and
 the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`. The end
 to end laboratory run is `test/ftx-2027-iec/`.

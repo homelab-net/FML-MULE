@@ -541,6 +541,9 @@ def plan(
             # Restarts a TAK process that runs but stopped answering (B-22).
             "etc/systemd/system/ftx-heal.service": "units/ftx-heal.service",
             "etc/systemd/system/ftx-heal.timer": "units/ftx-heal.timer",
+            # The host's clock from the phones' when it has no source.
+            "etc/systemd/system/ftx-clock.service": "units/ftx-clock.service",
+            "etc/systemd/system/ftx-clock.timer": "units/ftx-clock.timer",
             # Steps down if a newer host took over (B-26).
             "etc/systemd/system/ftx-failover.service": "units/ftx-failover.service",
             "etc/systemd/system/ftx-failover.timer": "units/ftx-failover.timer",
@@ -666,6 +669,9 @@ def values_for(
                 "--key /etc/fml-ftx/gw/gw.key --ca /etc/fml-ftx/gw/ca.pem "
                 "--no-hostname-check "
                 "--heard /var/lib/fml-ftx/gw/heard.json "
+                # The phones' clock offsets, which ftx_clock.py may set the
+                # host's clock from (Program Owner, 2026-12-18).
+                "--clock-samples /var/lib/fml-ftx/gw/clock-samples.json "
                 # Says on LoRa that this node is the TAK host, so the standby
                 # can tell it from a broken HaLow link (B-26).
                 f"--heartbeat-send --epoch-file {EPOCH_FILE} "

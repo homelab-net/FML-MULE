@@ -242,6 +242,47 @@ server every change otherwise failed after saving the new password (found in
 the lab on 2026-12-14, fixed). Do not join phones to the network until
 `systemctl status ftx-ots-bootstrap` shows it finished.
 
+### At the freeze: the offline rebuild kit and package list
+
+Program Owner, 2026-12-18: pinned TAK packages, an offline rebuild kit and a
+package list (SBOM) at the freeze, 2027-01-19. The TAK host's Python packages
+are already pinned by version and hash in
+`os/ftx-2027-iec/requirements-ots.txt`: they are the versions the lab results
+ran on, and `install.sh` refuses a file whose hash does not match.
+
+**Make the kit** on a Pi already installed, with internet, as root:
+
+```sh
+sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_freeze.py kit --out /root/ftx-kit --debs
+```
+
+It holds the Python packages for the Pis (checked against their hashes), the
+LoRa gateway's packages, Martin and the TAK web interface (checked against
+`install.sh`'s SHA-256), the Debian packages, a git bundle of the repository
+and `SHA256SUMS`; about 140 MB before the Debian packages. No keys, passwords
+or exercise data. Copy it to a USB drive.
+
+**Write the package list** on each node:
+
+```sh
+sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_freeze.py sbom --out /root/ftx-sbom.json
+```
+
+**Rebuild a node with no internet**, from a fresh card:
+
+```sh
+cd /media/usb/ftx-kit && sha256sum -c SHA256SUMS
+sudo apt-get install -y ./debs/*.deb
+git clone ftx.bundle /opt/fml-ftx/src
+sudo FML_FTX_KIT=/media/usb/ftx-kit /opt/fml-ftx/src/os/ftx-2027-iec/install.sh --standard
+```
+
+Tested: the kit made on the cloud lab machine for x86, and the TAK host's and
+gateway's Python packages installed from it with the network cut off, giving
+exactly the lab's versions; the Pi kit's downloads (*simulated*). Not tested:
+the Debian packages, and a whole rebuild on a Pi. The HaLow HAT's driver build
+(`halow-hat/`) is not in the kit.
+
 ## 5. Connect the HaLow link (*untested on HaLow; the mesh is simulated*)
 
 Each node carries a Heltec HT-HC01P HAT with an HC01P V2 card (Morse Micro
@@ -331,15 +372,33 @@ backlog B-21). Extenders pair to it by pressing the Mode button on each unit
 
 ## 6. Set the clock (each exercise day)
 
-A Pi has no clock of its own. The authority is the deployment's time source;
-access nodes follow it. Before phones join, set the authority from a watch or
-phone and check:
+A Pi has no clock of its own. The TAK host is the deployment's time source;
+the other nodes follow it over the mesh. Program Owner, 2026-12-18: "For time
+we should have a mesh sync or leverage the accurate clocks on EUDs", so no
+clock module is bought. The host takes its time from, in this order:
+
+1. **Network time**, when it has internet.
+2. **Your phone**: on the setup page, under **Clock**, press **Set the clock
+   from this phone**. Do this each exercise day before phones join.
+3. **Three phones that agree**: with neither of the above, once three TAK
+   phones are connected and their clocks agree within 2 seconds, the host sets
+   itself to them (`ftx_clock.py`, once a minute). One or two phones, or phones
+   that disagree, change nothing. This needs the LoRa gateway running on the
+   host, because it is the part that reads the phones' positions.
+
+Once one of these has set it, the host leaves the clock to chrony until the
+next boot. If none has, the clock stays where it was, the status page shows
+**Clock confirmed** in red, and you set it by hand:
 
 ```sh
 sudo chronyc manual on
 sudo chronyc settime "2027-01-23 07:00:00"   # local time, now
 chronyc tracking
 ```
+
+The decision and the setup page's button have been tested against fakes, and
+`chronyc settime` against chrony 4 on the cloud lab machine (*simulated*). No
+phone has set a host's clock yet: owner test on the bench.
 
 The status panel expires a sample after one refresh interval plus timer
 accuracy, using the values in `templates/units/ftx-status.timer`. A missing
@@ -352,7 +411,6 @@ results after the sample expires. Restart the timer and verify a fresh
 timestamp before continuing. Record the result on each phone.
 
 The status page shows a clock warning while the time is before December 2026.
-An optional DS3231 RTC module keeps time across power cuts.
 
 ## 7. Meshtastic radios
 
@@ -570,6 +628,18 @@ after restore. In OTS 1.8.4 enabling email also enables registration.
 Confirm the administrator can issue that name and the participant
 can enroll. Repeat on the standby after takeover. Review existing accounts
 before reuse. Updating the wizard does not revoke earlier credentials.
+
+**How long a certificate lasts.** The host page asks when the TAK host is
+set up: 3 days, 7 days, 1 month (preselected), 3 months, 6 months, 1 year, or
+no expiration (Program Owner, 2026-12-18). It applies to every participant's
+certificate issued after that; the exercise CA, the server's own certificate
+and the gateways' keep OpenTAKServer's 10 years, since a participant's
+certificate cannot outlast the CA. "No expiration" therefore means 10 years.
+When a certificate expires the phone stops connecting and the participant
+enrolls again with the same account. A short lifetime needs the node's clock
+and the phone's clock right: a node whose clock is days off issues
+certificates that start or end at the wrong time. To change the lifetime later,
+set the host up again (section 4).
 
 **Lost or replaced phone.** Treat every certificate on the old account
 as potentially usable. Follow the account block procedure below and
@@ -1141,20 +1211,34 @@ Print the participant card, the recording notice and the administrator card
 from [EXERCISE-CARDS.md](EXERCISE-CARDS.md) before the exercise; the drills
 are there too.
 
-**Keep the exercise record, if you want one.** The teardown deletes it. On the
-host, before the teardown, as root:
+**The record stays on the host for 30 days.** Program Owner, 2026-12-18:
+"Keep alive / stored on primary host for 30 days after endex". For the
+2027-01-23 exercise that is until 2027-02-22. Keep the host powered and out
+of use until then; nothing in this build deletes the record by itself.
+
+**At ENDEX, write the readable record** on the host, as root:
 
 ```sh
-runuser -u postgres -- pg_dump -Fc ots > /root/ftx-record.dump   # positions, chat, accounts
-tar -cf /root/ftx-uploads.tar -C /var/lib/ots uploads             # shared files
+sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_record.py
 ```
 
-Copy both off the node to storage the exercise's record-keeping rules allow,
-and tell participants it was kept (the recording notice says so). The dump holds
-everyone's positions and chat: it is sensitive, and it never goes in this
-repository. Leave out the `ca/` folder: it holds the CA's private key.
+It reads the TAK database without changing it and writes a new folder
+`/root/ftx-record-<date>-<time>/` that only root can read, holding
+`positions.csv` and `chat.csv` (open in a spreadsheet), `tracks.kml` (one
+track per callsign, opens in Google Earth or ATAK), `positions.geojson` (opens
+in QGIS or any web map) and a `README.txt`. It does not copy accounts,
+certificates or the CA. It has been run against a lab database of
+synthetic positions, not an exercise one (*simulated*).
 
-**Then clear every node** (host, standby and every other node):
+The record holds everyone's positions and chat: it is sensitive, it never goes
+in this repository, and it is copied off the host only to storage the
+exercise's record-keeping rules allow. The recording notice tells participants
+it is kept.
+
+**Clear the nodes:** every node except the host when the exercise ends, the
+host on day 30. The host's teardown also deletes the record folders in
+`/root` (`ftx-record-*`, and `ftx-record.dump` and `ftx-uploads.tar` from
+earlier builds of this guide), so copy anything the rules let you keep first.
 
 ```sh
 sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_teardown.py plan      # what it deletes
@@ -1170,7 +1254,7 @@ cleanup tool is missing or files remain, keep the node out of service,
 resolve the failure and rerun the plan before retrying. A clean file
 check alone does not prove that an old credential is refused.
 
-The run deletes the TAK database (accounts, positions, chat,
+The run deletes the exercise record in `/root`, the TAK database (accounts, positions, chat,
 markers, device details), the CA and every certificate it issued, OpenTAKServer's
 settings, uploads and logs, RabbitMQ's queued messages, the node's deployment
 and secrets (Wi-Fi passphrase, radio channel key, administrator password), the

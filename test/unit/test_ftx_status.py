@@ -206,3 +206,21 @@ def test_malformed_driver_expectation_cannot_pass(tmp_path: Path) -> None:
             {"mesh_links": [name], "mesh_drivers": drivers}, tmp_path
         )
         assert [row["state"] for row in rows] == ["ok", "unknown"]
+
+
+def test_the_host_shows_whether_its_clock_was_confirmed(tmp_path: Path) -> None:
+    state = tmp_path / "clock.json"
+    assert st.clock_confirmed(state)() == "unknown"
+    for source, want in (
+        ("network", "ok"),
+        ("phones", "ok"),
+        ("administrator", "ok"),
+        ("none", "bad"),
+    ):
+        state.write_text(json.dumps({"source": source}))
+        assert st.clock_confirmed(state)() == want
+    names = [n for n, _ in st.checks_for({"role": "authority"}, "10.77.0.1")]
+    assert "Clock confirmed" in names
+    assert "Clock confirmed" not in [
+        n for n, _ in st.checks_for({"role": "access"}, "10.77.0.1")
+    ]

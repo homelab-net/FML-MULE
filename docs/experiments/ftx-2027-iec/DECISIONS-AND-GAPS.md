@@ -18,11 +18,11 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | Exercise record | "Keep alive / stored on primary host for 30 days after endex" | Kept on the TAK host until 2027-02-22, then deleted by the teardown; the backup node's copy goes at the end of the exercise, reading "on primary host" as the host only; the recording notice says so |
 | Signed heartbeats on a nodes-only channel | "Heartbeat: yes" | Built 2026-12-18: the heartbeat goes on the nodes' own channel with a keyed hash and a counter; a forged, altered or replayed heartbeat is dropped (unit tests and the LoRa twin, `SIMULATED`). Before, one forged LoRa heartbeat could make the host step down |
 | A third, USB copy of the host | "Good idea, scope creep for FTX" | Post-FTX backlog |
-| Pinned TAK server packages, offline rebuild kit, package list at the freeze | "Yes" | To build by the freeze |
-| Certificate lifetime | "In setup wizard, we should give the admin the ability to set certificate life" | A setup page choice: 3 days, 7 days, 1 month, 3 months, 6 months, 1 year or no expiration. To build |
-| Readable after-action export | "Y" | Positions and chat as files a laptop opens. To build |
+| Pinned TAK server packages, offline rebuild kit, package list at the freeze | "Yes" | Built: 206 TAK host packages pinned by version and hash at the lab's versions; `ftx_freeze.py` makes the kit and a CycloneDX package list (guide section 4). An offline install from the x86 kit matched the lab exactly (*simulated*). Left for the freeze: make the kit on a Pi with its Debian packages and rebuild one node from it |
+| Certificate lifetime | "In setup wizard, we should give the admin the ability to set certificate life" | Built 2026-12-18: a choice on the host page, 1 month preselected; the CA, server and gateways keep 10 years, so "no expiration" means 10 years (guide section 8) |
+| Readable after-action export | "Y" | Built: `ftx_record.py` writes positions and chat as CSV, tracks as KML and positions as GeoJSON into a root-only folder on the host, which the host's day-30 teardown deletes. Run on a lab database of synthetic data only (*simulated*) |
 | ALFA link channel | "Small settings: y" | Channel 36 (5180 MHz), in `owner-decisions.yml` |
-| Clock | "For time we should have a mesh sync or leverage the accurate clocks on EUDs" | No clock modules bought; time from the mesh and from phones and GPS radios, with a safe fallback. To design and build |
+| Clock | "For time we should have a mesh sync or leverage the accurate clocks on EUDs" | No clock modules bought. Built: the other nodes already follow the host over the mesh; the host now takes network time, else the administrator's phone from the setup page, else three TAK phones whose clocks agree within 2 s (`ftx_clock.py`). Otherwise nothing changes and the status page shows the clock unconfirmed. Tested against fakes and real chrony (*simulated*); no phone has set a host's clock yet |
 
 ## 2. Decisions still open
 
@@ -41,7 +41,7 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | HaLow on the owned Heltec HATs, no HaLowLink 2 (2026-12-14), permitted on the Program Owner's call (2026-12-18) | The Morse kernel and driver have never run; SPI start-up failures are reported on Pi 4s; the audit read the FCC grant as naming another model | O-15 first, with serious testing before the ALFA plus LoRa fallback |
 | Automatic TAK host takeover, 3 minute defaults (2026-12-15) | Changes since the last copy are lost; a stale copy can restore revoked access; timers cannot stop two hosts during a split | Check the copy time on the setup page; reconcile access after a takeover (section 4 below) |
 | Administrator-issued accounts with one shared Wi-Fi passphrase (2026-12-16) | Anyone with the passphrase reaches the portal and maps | Rotate the passphrase at teardown; keep it off shared screens |
-| OpenTAKServer certificates last 10 years (its default) until the setup page choice is built | Blocking an account does not revoke its certificate; a connected phone can keep receiving | The certificate lifetime choice (section 1); teardown rotates the CA; block, then restart the listener (B-9) |
+| Blocking an account does not revoke its certificate | A connected phone can keep receiving until its certificate expires | A short lifetime on the host page (section 1); teardown rotates the CA; block, then restart the listener (B-9) |
 | Maps pulled at setup over WAN (2026-12-14) | A node set up with no internet has no maps until it copies them | Set both nodes up where there is internet |
 | Tag only after the Pi tests (2026-12-15) | The one-line install follows the moving branch until then | Record the commit on each node (bench checklist step 2) |
 | Programs run directly on the Pi, the gateway from `test/` | Weaker isolation than the production design | Recorded departures in INITIAL-CAPABILITY section 3 |
@@ -59,7 +59,7 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | Real ATAK and iTAK phones (O-4, O-5) | Enrollment, maps and chat are proven only with synthetic clients and a browser | O-4 and O-5; phones' mobile data off |
 | LoRa fallback and direct messages over LoRa (O-16 to O-19) | Unproven with real radios and apps | Owner tests after N4 |
 | Two devices with one callsign | OpenTAKServer silently drops the second | Unique callsigns by procedure |
-| After-action record | Only a raw database dump (`pg_dump`) until the readable export is built | Being built (section 1); keep the record on the host 30 days after the exercise |
+| After-action record | The readable export has not been run on an exercise database or on a Pi; chat export is untested against real messages because the lab database holds no chat | Run `ftx_record.py` on the bench host after a short exercise with chat (bench week) |
 | Teardown | Tested in a container on one host only | Run it on both Pis at the bench |
 | Three or more nodes, any node as host (B-10, B-27) | Not built; moved past the FTX by revision 4 | Two-node exercise |
 

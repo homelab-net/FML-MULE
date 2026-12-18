@@ -117,6 +117,28 @@ def clock_plausible(now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> 
     return lambda: "ok" if now() >= EARLIEST_PLAUSIBLE else "bad"
 
 
+#: What ftx_clock.py decided last on the TAK host (Program Owner, 2026-12-18:
+#: the host's time from the phones' clocks, no clock modules).
+CLOCK_STATE = Path("/run/fml-ftx/clock.json")
+
+
+def clock_confirmed(path: Path = CLOCK_STATE) -> Check:
+    """Check that network time, three phones or the administrator set the clock.
+
+    Unknown until ftx_clock.py has run once since boot; bad while nothing has
+    confirmed the time, which is when the guide's manual step is needed.
+    """
+
+    def run() -> str:
+        try:
+            source = json.loads(path.read_text("utf-8")).get("source")
+        except (OSError, ValueError, AttributeError):
+            return "unknown"
+        return "ok" if source in {"network", "phones", "administrator"} else "bad"
+
+    return run
+
+
 def disk_free(path: str) -> Check:
     """At least MIN_FREE_BYTES free where the stores live."""
 
@@ -213,6 +235,7 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
     if node.get("role") == "authority":
         out.insert(2, ("TAK server process", unit_active("opentakserver.service")))
         out.append(("No TAK restarts in the last hour", no_recent_restarts()))
+        out.append(("Clock confirmed", clock_confirmed()))
     if node.get("lora"):
         out.append(("Meshtastic gateway", unit_active("ftx-lora-gw.service")))
     return out

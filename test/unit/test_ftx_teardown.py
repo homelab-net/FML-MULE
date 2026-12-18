@@ -57,12 +57,20 @@ def node_tree(tmp: Path) -> dict[str, Path]:
     nginx.mkdir()
     (nginx / "access.log").write_text("10.77.1.20 GET /")
     (nginx / "access.log.1.gz").write_bytes(b"old")
+    root = tmp / "root"
+    (root / "ftx-record-20270123-1800").mkdir(parents=True)
+    (root / "ftx-record-20270123-1800" / "chat.csv").write_text("synthetic")
+    (root / "ftx-record.dump").write_bytes(b"dump")
+    (root / "ftx-uploads.tar").write_bytes(b"tar")
+    (root / ".bashrc").write_text("skeleton")
+    (root / "notes.txt").write_text("not the exercise record")
     return {
         "conf": conf,
         "state": state,
         "ots_home": ots,
         "leases": leases,
         "nginx_logs": nginx,
+        "records": root,
     }
 
 
@@ -93,8 +101,22 @@ def test_plan_keeps_software_maps_and_the_database_login(tmp_path: Path) -> None
     assert [x.name for x in p.truncate] == ["access.log"]
 
 
+def test_plan_deletes_the_exercise_record_and_nothing_else_in_root(
+    tmp_path: Path,
+) -> None:
+    # The record is kept on the host 30 days after ENDEX (Program Owner,
+    # 2026-12-18); the day-30 teardown is what removes it.
+    t = node_tree(tmp_path)
+    deleted = {x.relative_to(tmp_path).as_posix() for x in td.plan(**t).delete}
+    assert "root/ftx-record-20270123-1800" in deleted
+    assert "root/ftx-record.dump" in deleted
+    assert "root/ftx-uploads.tar" in deleted
+    assert "root/.bashrc" not in deleted
+    assert "root/notes.txt" not in deleted
+
+
 def test_plan_on_a_node_never_set_up(tmp_path: Path) -> None:
-    p = td.plan(*(tmp_path / n for n in ("c", "s", "o", "l", "n")))
+    p = td.plan(*(tmp_path / n for n in ("c", "s", "o", "l", "n", "r")))
     assert p.delete == () and p.truncate == ()
 
 

@@ -1,0 +1,11 @@
+# FTX 2027 experimental TAK host ${node_name}: check the clock once a minute.
+[Unit]
+Description=Check the TAK host's clock against the phones (FTX experimental)
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
