@@ -28,6 +28,8 @@ change any production decision. Every place it departs from one is listed in
 | `templates/` | The configuration files the renderer fills: network, access point, DNS and DHCP, nginx, Martin, and the systemd units in `templates/units/`. |
 | `examples/` | An example deployment and two example nodes in `examples/nodes/`, with fake values only. |
 | `ftx_radio.py` | Checks for a local Meshtastic response without changing settings. Separately sets a Meshtastic radio plugged in by USB to the exercise's channel, region and settings (and, on a node's own gateway radio, the nodes' channel for the TAK host's heartbeat), and writes the channel as the Meshtastic apps' share link for the setup page's QR code. Runs as root in the LoRa gateway's environment. Before each gateway start it finds the node's radio, or sets up a replacement plugged in its place. |
+| `ftx_ap.py` | The access point's password: a new node is open until it is set on the setup page; the administrator can change it there later, and the other nodes take the change from the host once a minute. |
+| `ftx_usb_power.py` | Cuts a Raspberry Pi 4's USB power for 10 s to revive a hung radio, by hand only, through `ftx_radio.py power-cycle`. |
 | `ftx_durable.py` | Serializes radio selection and role updates to node.yml. Publishes each rendered networkd definition through a synced replacement. Flushes setup inputs and recovery records, the private node registry, public account map, gateway radio selection in node.yml, radio refusal list and takeover number before reporting a completed replacement. See O-11 for power-loss checks. |
 | `ftx_replica.py` | Keeps a standby copy of the TAK host on node 2 (accounts, the CA, settings, uploads and refused radios), finishes interrupted transfers under the promotion lock, reconciles radio refusals before a standby gateway restart after interruption and checks the standby role and interruption marker before manual or automatic restore. Flushes restored files and reconciles interrupted role changes before service startup (backlog B-26). |
 | `ftx_failover.py` | Times IP and LoRa silence on this boot’s monotonic clock, requires a matching standby takeover number for automatic promotion and decides when a returning old host steps down (backlog B-26). |
@@ -59,6 +61,7 @@ change any production decision. Every place it departs from one is listed in
 `test_ftx_radio.py`, `test_ftx_mbtiles.py`, `test_ftx_replica.py`,
 `test_ftx_failover.py`, `test_ftx_teardown.py`, `test_ftx_record.py`,
 `test_ftx_clock.py`, `test_ftx_freeze.py`, `test_ftx_callsign.py`,
-`test_ftx_collect.py`, `test_ftx_halow_hat.py` and
+`test_ftx_collect.py`, `test_ftx_halow_hat.py`, `test_ftx_ap.py`,
+`test_ftx_usb_power.py` and
 the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`. The end
 to end laboratory run is `test/ftx-2027-iec/`.

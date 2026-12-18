@@ -1116,6 +1116,16 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
 
 
 sys.path.insert(0, str(HERE))
+from ftx_ap import (  # noqa: E402
+    AP_OPEN,
+    MAX_PASSWORD,
+    MIN_PASSWORD,
+    PasswordError,
+    check_password,
+)
+from ftx_ap import apply_request as apply_password  # noqa: E402
+from ftx_ap import read_env as read_env_file  # noqa: E402
+from ftx_ap import serve as serve_password  # noqa: E402
 from ftx_durable import publish_record, sync_directory  # noqa: E402
 
 sys.path.insert(0, str(HERE.parents[1]))
@@ -1362,7 +1372,8 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
 
     The node is a host on its own: its uplink port is left out of the bridge
     (an interface name that matches nothing), so nodes in setup mode never meet
-    each other's DHCP. Its Wi-Fi is the setup Wi-Fi printed by the installer.
+    each other's DHCP. Its Wi-Fi is open until the person provisioning it sets
+    the password on the setup page (ftx_ap.py; Program Owner, 2026-12-18).
     """
     if any(
         (conf / name).exists()
@@ -1374,11 +1385,11 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
     wifi = conf / "setup-wifi.txt"
     if (conf / SETUP_MARKER).exists() and wifi.exists():
         # Installing again (bootstrap.sh run twice) keeps the setup Wi-Fi the
-        # deployer already has on the label or the screen.
+        # deployer knows, and its password if one is set.
         kept = dict(
             line.split("=", 1) for line in wifi.read_text().splitlines() if "=" in line
         )
-        return {"ssid": kept["SETUP_SSID"], "passphrase": kept["SETUP_PASSPHRASE"]}
+        return {"ssid": kept["SETUP_SSID"]}
     suffix = rand(2).hex().upper()
     ssid = f"FTX-SETUP-{suffix}"
     deployment, node, env = host_config("FTX setup", ssid, rand(16).hex(), rand)
@@ -1387,16 +1398,29 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
     deployment["lan"] = {"prefix": SETUP_LAN, "authority_address": SETUP_ADDRESS}
     node["address"] = SETUP_ADDRESS
     node["uplink_interface"] = "setupnone0"
+    env = {k: v for k, v in env.items() if k != "WIFI_PSK"}
     conf.mkdir(parents=True, exist_ok=True)
     publish_record(conf / SETUP_MARKER, "")
-    write_conf(conf, deployment, node, env)
-    publish_record(wifi, f"SETUP_SSID={ssid}\nSETUP_PASSPHRASE={env['WIFI_PSK']}\n")
-    return {"ssid": ssid, "passphrase": env["WIFI_PSK"]}
+    publish_record(conf / AP_OPEN, "")
+    write_conf(conf, deployment, node, {**env, "SETUP_OPEN_AP": "1"})
+    publish_record(wifi, f"SETUP_SSID={ssid}\n")
+    return {"ssid": ssid}
 
 
 def configure(conf: Path, req: dict[str, Any]) -> None:
-    """As root: write the wizard's chosen configuration and leave setup mode."""
-    write_conf(conf, req["deployment"], req["node"], req["secrets"])
+    """As root: write the wizard's chosen configuration and leave setup mode.
+
+    A host keeps the Wi-Fi password set when it was provisioned, which the
+    unprivileged page cannot read; a client brings the host's.
+    """
+    secrets_env = dict(req["secrets"])
+    if not secrets_env.get("WIFI_PSK"):
+        psk = read_env_file(conf / "secrets.env").get("WIFI_PSK")
+        if not psk:
+            raise SetupError("set the Wi-Fi password first")
+        secrets_env = {"WIFI_PSK": psk, **secrets_env}
+    write_conf(conf, req["deployment"], req["node"], secrets_env)
+    (conf / AP_OPEN).unlink(missing_ok=True)
     (conf / SETUP_MARKER).unlink(missing_ok=True)
     sync_directory(conf)
 
@@ -1792,6 +1816,14 @@ class NodeRegistry:
 
 # --- the pages ----------------------------------------------------------------
 
+#: The two password boxes of the Wi-Fi password form.
+AP_PASSWORD_FIELDS = (
+    f"<p>Wi-Fi password, {MIN_PASSWORD} to {MAX_PASSWORD} characters<br>"
+    "<input name=password type=password size=30 autocomplete=new-password required>"
+    "<br><input name=password2 type=password size=30 autocomplete=new-password "
+    "required> again</p>"
+)
+
 STYLE = (
     "body{font-family:sans-serif;max-width:46em;margin:1em auto;padding:0 1em;"
     "overflow-wrap:anywhere}"
@@ -1991,8 +2023,61 @@ class Wizard:
         """Whether this node has not been set up yet."""
         return bool(self.conf and (self.conf / SETUP_MARKER).exists())
 
+    def ap_open(self) -> bool:
+        """Whether this new node's Wi-Fi still has no password."""
+        return bool(
+            self.conf and self.in_setup_mode() and (self.conf / AP_OPEN).exists()
+        )
+
+    def wifi_name(self) -> str:
+        """Return the Wi-Fi this node broadcasts."""
+        import yaml
+
+        if self.conf is None:
+            return ""
+        dep = yaml.safe_load((self.conf / "deployment.yml").read_text())
+        return str(dep["wifi"]["ssid"])
+
+    def ap_password_page(self, note: str = "") -> bytes:
+        """Ask for the one thing an open node accepts: its Wi-Fi password."""
+        msg = f"<p class=bad>{html.escape(note)}</p>" if note else ""
+        return page(
+            "Set the Wi-Fi password",
+            msg + f"<p>This node is new and its Wi-Fi <b>"
+            f"{html.escape(self.wifi_name())}</b> is open. Set a password now; the "
+            "rest of the setup comes after it.</p>"
+            f"<form method=post action=ap-password>{AP_PASSWORD_FIELDS}"
+            "<button>Set the Wi-Fi password</button></form>",
+        )
+
+    def set_ap_password(self, form: dict[str, str]) -> bytes:
+        """Ask the root step to set or change the Wi-Fi password."""
+        try:
+            pw = check_password(form.get("password", ""), form.get("password2", ""))
+        except PasswordError as e:
+            raise SetupError(str(e)) from e
+        first = self.in_setup_mode()
+        name = html.escape(self.wifi_name())
+        self.request({"ap_password": pw})
+        return page(
+            "Wi-Fi password saved",
+            "<p>The Wi-Fi restarts now, so this phone or laptop drops off. Join "
+            f"<b>{name}</b> again with the new password, then open "
+            '<a href="./">this page</a> again.</p>'
+            + (
+                ""
+                if first
+                else "<p>Every participant has to enter the new password. The other "
+                "nodes take it from this host within a few minutes, if they can "
+                "reach it and <b>Local CA trust</b> in the guide was done; until "
+                "then they keep the old one.</p>"
+            ),
+        )
+
     def setup_home(self, note: str = "") -> bytes:
         """Choose TAK host or client, or show a client's join in progress."""
+        if self.ap_open():
+            return self.ap_password_page(note)
         if self.joining:
             return self.setup_client_poll()
         msg = f"<p class=bad>{html.escape(note)}</p>" if note else ""
@@ -2001,7 +2086,8 @@ class Wizard:
             msg + "<p>Every node is the same. Pick what this one is.</p>"
             "<h2>TAK host</h2><p>The first node of an exercise: it runs the TAK "
             "server and the maps. You choose the names and the administrator "
-            "password; the Wi-Fi passphrase and radio key are made for you.</p>"
+            "password. It keeps the Wi-Fi password you set; the radio key is made "
+            "for you.</p>"
             "<form method=post action=host>"
             "<p>Exercise name<br><input name=exercise size=30 required></p>"
             "<p>Wi-Fi name participants will see<br><input name=ssid size=30 "
@@ -2023,7 +2109,8 @@ class Wizard:
             )
             + "</select></p>"
             "<button>Make this the TAK host</button></form>"
-            "<h2>Client</h2><p>Any other node. Join it to the host with an "
+            "<h2>Client</h2><p>Any other node. It takes the host's Wi-Fi name and "
+            "password in place of its own. Join it to the host with an "
             "Ethernet cable between the two, then press the button: the host's "
             "setup page asks you to approve it. The cable is not a loop, but "
             "do not count on it as a backup path until the bench has shown it "
@@ -2047,6 +2134,8 @@ class Wizard:
         node, note = with_mesh_links(
             deployment, node, detect_mesh_links(self.sys_net), self.render()
         )
+        # The root step adds the Wi-Fi password this node already has.
+        env = {k: v for k, v in env.items() if k != "WIFI_PSK"}
         self.request(
             {"configure": {"deployment": deployment, "node": node, "secrets": env}}
         )
@@ -2063,9 +2152,9 @@ class Wizard:
             f"<b>https://ots.{html.escape(deployment['domain'])}/setup/</b>, signed "
             "in with your administrator password, to pick the area and approve "
             "other nodes.</p>"
-            f"<p>Wi-Fi <b>{html.escape(deployment['wifi']['ssid'])}</b>, passphrase "
-            f"<b><code>{html.escape(env['WIFI_PSK'])}</code></b>. Note it now: "
-            "it is shown once here and later on the host's setup page.</p>" + halow,
+            f"<p>Wi-Fi <b>{html.escape(deployment['wifi']['ssid'])}</b>, with the "
+            "Wi-Fi password this node already has. You can change it later on "
+            "this setup page.</p>" + halow,
         )
 
     def render(self) -> ModuleType:
@@ -2254,6 +2343,13 @@ class Wizard:
             f"<input type=hidden name=csrf value={csrf}>"
             "<input type=hidden name=phone_ms value=''>"
             "<button>Set the clock from this phone</button></form>"
+        )
+        parts.append(
+            "<h2>Wi-Fi password</h2>"
+            "<p>Changing it drops everyone off the Wi-Fi until they enter the new "
+            "one.</p><form method=post action=ap-password>"
+            f"<input type=hidden name=csrf value={csrf}>{AP_PASSWORD_FIELDS}"
+            "<button>Change the Wi-Fi password</button></form>"
         )
         parts.append(self._nodes_html(csrf))
         parts.append(self._backup_html())
@@ -2861,6 +2957,14 @@ def make_handler(wiz: Wizard) -> type:
                     return self._json(403, None)
                 status, body = wiz.node_status(grant.group(1))
                 return self._json(status, body)
+            if self.path == SETUP_PREFIX + "node/ap-password":
+                grant = re.fullmatch(
+                    r"Bearer ([0-9a-f]{64})", self.headers.get("Authorization") or ""
+                )
+                pw = serve_password(wiz.conf, grant[1]) if grant and wiz.conf else None
+                if pw is None:
+                    return self._json(403, None)
+                return self._json(200, {"password": pw})
             if self.path.startswith(SETUP_PREFIX + "node/"):
                 return self._json(410, None)
             if self.path.startswith(SETUP_PREFIX + "replica/"):
@@ -2894,6 +2998,10 @@ def make_handler(wiz: Wizard) -> type:
                 if not on_setup_wifi(self._client()):
                     return self._not_setup_wifi()
                 try:
+                    if wiz.ap_open():
+                        if action == "ap-password":
+                            return self._send(wiz.set_ap_password(form))
+                        return self._send(wiz.setup_home(), 409)
                     if action == "host":
                         return self._send(wiz.setup_host(form))
                     if action == "client":
@@ -2960,6 +3068,8 @@ def make_handler(wiz: Wizard) -> type:
                         raise SetupError(pending)
                     review = wiz.gate.review_disconnect(self._sid() or "")
                     return self._send(disconnect_page(csrf, review))
+                if action == "ap-password":
+                    return self._send(wiz.set_ap_password(form))
                 if action == "clock":
                     return self._send(wiz.home(csrf, html.escape(wiz.set_clock(form))))
                 if action == "disconnect":
@@ -3040,6 +3150,26 @@ def main(argv: list[str]) -> int:
             return 0
         if body.get("configure"):
             return apply_configuration(a.conf, req, body["configure"])
+        if "ap_password" in body:
+            req.unlink()
+            try:
+                apply_password(a.conf, str(body["ap_password"]), SETUP_MARKER)
+            except (PasswordError, OSError, subprocess.CalledProcessError) as e:
+                print(f"Wi-Fi password not changed: {e}", file=sys.stderr)
+                return 1
+            print("Wi-Fi password changed")
+            if Path(REPLICA_EXPORT_UNIT).exists():
+                # The standby's copy of this host holds the password too.
+                subprocess.run(
+                    [
+                        "/usr/bin/systemctl",
+                        "start",
+                        "--no-block",
+                        "ftx-replica-export.service",
+                    ],
+                    check=False,
+                )
+            return 0
         if "refuse_radios" in body:
             req.unlink()
             write_refused(a.conf, [str(n) for n in body["refuse_radios"]])
