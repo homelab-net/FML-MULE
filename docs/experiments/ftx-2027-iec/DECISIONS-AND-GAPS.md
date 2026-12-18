@@ -20,7 +20,7 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | A third, USB copy of the host | "Good idea, scope creep for FTX" | Post-FTX backlog |
 | Pinned TAK server packages, offline rebuild kit, package list at the freeze | "Yes" | To build by the freeze |
 | Certificate lifetime | "In setup wizard, we should give the admin the ability to set certificate life" | Built 2026-12-18: a choice on the host page, 1 month preselected; the CA, server and gateways keep 10 years, so "no expiration" means 10 years (guide section 8) |
-| Readable after-action export | "Y" | Positions and chat as files a laptop opens. To build |
+| Readable after-action export | "Y" | Built: `ftx_record.py` writes positions and chat as CSV, tracks as KML and positions as GeoJSON into a root-only folder on the host, which the host's day-30 teardown deletes. Run on a lab database of synthetic data only (*simulated*) |
 | ALFA link channel | "Small settings: y" | Channel 36 (5180 MHz), in `owner-decisions.yml` |
 | Clock | "For time we should have a mesh sync or leverage the accurate clocks on EUDs" | No clock modules bought; time from the mesh and from phones and GPS radios, with a safe fallback. To design and build |
 
@@ -59,7 +59,7 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | Real ATAK and iTAK phones (O-4, O-5) | Enrollment, maps and chat are proven only with synthetic clients and a browser | O-4 and O-5; phones' mobile data off |
 | LoRa fallback and direct messages over LoRa (O-16 to O-19) | Unproven with real radios and apps | Owner tests after N4 |
 | Two devices with one callsign | OpenTAKServer silently drops the second | Unique callsigns by procedure |
-| After-action record | Only a raw database dump (`pg_dump`) until the readable export is built | Being built (section 1); keep the record on the host 30 days after the exercise |
+| After-action record | The readable export has not been run on an exercise database or on a Pi; chat export is untested against real messages because the lab database holds no chat | Run `ftx_record.py` on the bench host after a short exercise with chat (bench week) |
 | Teardown | Tested in a container on one host only | Run it on both Pis at the bench |
 | Three or more nodes, any node as host (B-10, B-27) | Not built; moved past the FTX by revision 4 | Two-node exercise |
 

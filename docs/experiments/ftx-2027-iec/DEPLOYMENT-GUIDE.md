@@ -1153,20 +1153,34 @@ Print the participant card, the recording notice and the administrator card
 from [EXERCISE-CARDS.md](EXERCISE-CARDS.md) before the exercise; the drills
 are there too.
 
-**Keep the exercise record, if you want one.** The teardown deletes it. On the
-host, before the teardown, as root:
+**The record stays on the host for 30 days.** Program Owner, 2026-12-18:
+"Keep alive / stored on primary host for 30 days after endex". For the
+2027-01-23 exercise that is until 2027-02-22. Keep the host powered and out
+of use until then; nothing in this build deletes the record by itself.
+
+**At ENDEX, write the readable record** on the host, as root:
 
 ```sh
-runuser -u postgres -- pg_dump -Fc ots > /root/ftx-record.dump   # positions, chat, accounts
-tar -cf /root/ftx-uploads.tar -C /var/lib/ots uploads             # shared files
+sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_record.py
 ```
 
-Copy both off the node to storage the exercise's record-keeping rules allow,
-and tell participants it was kept (the recording notice says so). The dump holds
-everyone's positions and chat: it is sensitive, and it never goes in this
-repository. Leave out the `ca/` folder: it holds the CA's private key.
+It reads the TAK database without changing it and writes a new folder
+`/root/ftx-record-<date>-<time>/` that only root can read, holding
+`positions.csv` and `chat.csv` (open in a spreadsheet), `tracks.kml` (one
+track per callsign, opens in Google Earth or ATAK), `positions.geojson` (opens
+in QGIS or any web map) and a `README.txt`. It does not copy accounts,
+certificates or the CA. It has been run against a lab database of
+synthetic positions, not an exercise one (*simulated*).
 
-**Then clear every node** (host, standby and every other node):
+The record holds everyone's positions and chat: it is sensitive, it never goes
+in this repository, and it is copied off the host only to storage the
+exercise's record-keeping rules allow. The recording notice tells participants
+it is kept.
+
+**Clear the nodes:** every node except the host when the exercise ends, the
+host on day 30. The host's teardown also deletes the record folders in
+`/root` (`ftx-record-*`, and `ftx-record.dump` and `ftx-uploads.tar` from
+earlier builds of this guide), so copy anything the rules let you keep first.
 
 ```sh
 sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_teardown.py plan      # what it deletes
@@ -1182,7 +1196,7 @@ cleanup tool is missing or files remain, keep the node out of service,
 resolve the failure and rerun the plan before retrying. A clean file
 check alone does not prove that an old credential is refused.
 
-The run deletes the TAK database (accounts, positions, chat,
+The run deletes the exercise record in `/root`, the TAK database (accounts, positions, chat,
 markers, device details), the CA and every certificate it issued, OpenTAKServer's
 settings, uploads and logs, RabbitMQ's queued messages, the node's deployment
 and secrets (Wi-Fi passphrase, radio channel key, administrator password), the
