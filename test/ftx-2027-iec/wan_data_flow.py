@@ -200,10 +200,26 @@ def reconcile_radios(side: str) -> None:
 
     with tempfile.TemporaryDirectory() as directory:
         manifest = Path(directory) / "node.json"
+        names = [f"halow-{side}", f"wifi-{side}"]
         manifest.write_text(
-            json.dumps({"mesh_links": [f"halow-{side}", f"wifi-{side}"]})
+            json.dumps(
+                {"mesh_links": names, "mesh_drivers": dict.fromkeys(names, "veth")}
+            )
         )
-        ftx_mesh.reconcile(manifest)
+
+        # Virtual pairs lack a device/driver/module link. Read their actual
+        # link kind from netlink in the current node's network namespace.
+        def kinds() -> dict[str, str | None]:
+            rows = json.loads(
+                subprocess.check_output(  # noqa: S603
+                    [ftx_mesh.IP, "-j", "-d", "link", "show"]
+                )
+            )
+            return {
+                row["ifname"]: row.get("linkinfo", {}).get("info_kind") for row in rows
+            }
+
+        ftx_mesh.reconcile(manifest, read_modules=kinds)
 
 
 def assert_member(name: str, attached: bool) -> None:

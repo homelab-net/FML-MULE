@@ -56,6 +56,10 @@ ROLES = ("authority", "access")
 # See docs/evidence/TBR-RF-01/2026-10-10-awus036acm-one-hop-mesh-card.md
 # and halow-hat/README.md. The HAT module still awaits O-15 confirmation.
 MESH_DRIVERS = {"halow": "morse", "wifi": "mt76x2u"}
+# networkd matches the bound driver reported by ethtool, not its module.
+# MorseMicro/morse_driver 7a636e45 spi.c: .name = "morse_spi".
+# Linux net/wireless/ethtool.c uses pdev->driver->name.
+MESH_NET_DRIVERS = {**MESH_DRIVERS, "halow": "morse_spi"}
 MESH_BEARERS = tuple(MESH_DRIVERS)
 #: secrets.env key for every mesh link's SAE passphrase.
 MESH_SECRET = "MESH_SAE"  # noqa: S105 (a key name, not a secret)
@@ -725,12 +729,16 @@ def render(
         lv = {
             "node_name": n.name,
             "mesh_id": mesh_id(deployment),
+            "net_driver": MESH_NET_DRIVERS[link["bearer"]],
             "sae": secrets.get(MESH_SECRET, ""),
             **link,
         }
         iface = link["interface"]
         files = {
             f"etc/systemd/network/15-ftx-mesh-{iface}.network": "mesh-member.network",
+            f"etc/systemd/system/wpa_supplicant@{iface}.service.d/ftx-driver.conf": (
+                "wpa-driver.conf"
+            ),
             f"etc/wpa_supplicant/wpa_supplicant-{iface}.conf": (
                 "mesh-halow.conf" if link["bearer"] == "halow" else "mesh-wifi.conf"
             ),

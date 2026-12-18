@@ -19,7 +19,7 @@
 # a static address in node B's DHCP slice.
 #
 # WHAT A PASS SHOWS: networkd builds bat0 with BATMAN_IV and bridge loop
-# avoidance off, adds the mesh member only after wpa_supplicant has joined,
+# avoidance off, has an active mesh member after the supplicant joins,
 # bridges bat0 with the access point; a phone on node B's Wi-Fi reaches node
 # A's address across the mesh and back; with an Ethernet cable between the
 # nodes as a second batman-adv path, nothing loops, and the phone keeps its
@@ -104,6 +104,11 @@ chmod 600 "$WORK/secrets.env"
 for n in a b; do
   python3 "$WORK/os/ftx-2027-iec/ftx_render.py" render --deployment "$WORK/deployment.yml" \
     --node "$WORK/node-$n.yml" --secrets "$WORK/secrets.env" --out "$WORK/$n/root" >/dev/null
+  # Only this isolated VM uses simulated radios. Preserve the name and
+  # driver match and substitute the lab driver in the disposable copy.
+  member="$WORK/$n/root/etc/systemd/network/15-ftx-mesh-mesh0.network"
+  grep -qx 'Driver=mt76x2u' "$member" || fail "missing FTX Wi-Fi driver match"
+  sed -i 's/^Driver=mt76x2u$/Driver=mac80211_hwsim/' "$member"
 done
 
 # --- radios and namespaces -------------------------------------------------------
@@ -165,6 +170,23 @@ check "bridge loop avoidance is off" in_node a sh -c 'batctl meshif bat0 bridge_
 before_join=$(in_node a batctl meshif bat0 interface 2>&1 | tr '\n' ' ')
 
 for n in a b; do
+  # Check the real sysfs reading before changing the synthetic manifest.
+  in_node "$n" python3 - "$SRC" "$WORK/$n/root/etc/fml-ftx/node.json" <<'PYTHON'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, f"{sys.argv[1]}/os/ftx-2027-iec")
+import ftx_mesh
+manifest = Path(sys.argv[2])
+args = ["--check-driver", "mesh0"]
+if ftx_mesh.main(args, manifest) != 1:
+    sys.exit("unexpected driver accepted")
+node = json.loads(manifest.read_text())
+node["mesh_drivers"]["mesh0"] = "mac80211_hwsim"
+manifest.write_text(json.dumps(node))
+if ftx_mesh.main(args, manifest):
+    sys.exit("lab driver not detected")
+print("PASS  driver condition refused substitute and accepted lab module")
+PYTHON
   in_node "$n" wpa_supplicant -B -D nl80211 -i mesh0 \
     -c "$WORK/$n/root/etc/wpa_supplicant/wpa_supplicant-mesh0.conf" -f "$WORK/$n/wpa.log"
   in_node "$n" sh -c "sed 's/^interface=.*/interface=ap0/' $WORK/$n/root/etc/hostapd/ftx.conf >$WORK/$n/hostapd.conf"
@@ -185,6 +207,18 @@ network={
 EOF
 ssid=$(sed -n 's/^ssid=//p' "$WORK/b/hostapd.conf")
 sed -i "s/FTX-EXAMPLE/$ssid/" "$WORK/phone.conf"
+# /usr/share/doc/wpasupplicant/examples/wpa_supplicant.conf:
+# "bssid: BSSID (optional); if set, this network block is used only when
+# associating with the AP using the configured BSSID"
+# The default allows either AP on this SSID, including the host itself.
+b_ap=$(in_node b cat /sys/class/net/ap0/address)
+a_ap=$(in_node a cat /sys/class/net/ap0/address)
+[ -n "$b_ap" ] || fail "missing B address"
+[ "$b_ap" != "$a_ap" ] || fail "indistinct AP addresses"
+sed -i "/ssid=/a bssid=$b_ap" "$WORK/phone.conf"
+on_b() {
+  ip netns exec ftxphone iw dev wlan0 link | grep -Fq "Connected to $b_ap "
+}
 ip netns exec ftxphone ip link set lo up
 ip netns exec ftxphone wpa_supplicant -B -D nl80211 -i wlan0 -c "$WORK/phone.conf" -f "$WORK/phone-wpa.log"
 sleep 8
@@ -200,7 +234,7 @@ PY
 )
 ip netns exec ftxphone ip addr add "$phone_ip" dev wlan0
 host_ip=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["lan"]["authority_address"])' "$WORK/deployment.yml")
-check "the phone associates with node B's access point" ip netns exec ftxphone sh -c 'iw dev wlan0 link | grep -q Connected'
+check "the phone associates with node B's access point" on_b
 check "the phone on node B reaches the host on node A across the mesh" ip netns exec ftxphone ping -c 3 -W 3 "$host_ip"
 check "the host reaches the phone back" in_node a ping -c 3 -W 3 "${phone_ip%/*}"
 
@@ -216,6 +250,13 @@ check "no loop: br0 on node A sees almost no traffic while idle" test "$((after 
 check "with the cable in, the phone still reaches the host" ip netns exec ftxphone ping -c 3 -W 3 "$host_ip"
 in_node a ip link set mesh0 down
 sleep 8
+on_b || fail "phone left node B"
+in_node a ip -j link show dev mesh0 | python3 -c '
+import json, sys
+link, = json.load(sys.stdin)
+if "UP" in link["flags"]:
+    sys.exit("mesh radio came back up")
+'
 check "with the radio mesh down, the phone still reaches the host over the cable" ip netns exec ftxphone ping -c 3 -W 3 "$host_ip"
 
 for n in a b; do

@@ -535,7 +535,9 @@ def test_a_wifi_mesh_link_takes_its_frequency_from_the_region_profile(
     )
     text = (out / "etc/wpa_supplicant/wpa_supplicant-wlan2.conf").read_text()
     assert "frequency=5180" in text
-    assert not (out / "etc/systemd/system/wpa_supplicant@wlan2.service.d").exists()
+    assert not (
+        out / "etc/systemd/system/wpa_supplicant@wlan2.service.d/ftx-s1g.conf"
+    ).exists()
 
 
 @pytest.mark.parametrize(
@@ -571,6 +573,30 @@ def test_dual_radio_mesh_and_absent_bearers_render(tmp_path: Path) -> None:
             interface = link["interface"]
             profile = out / "etc/wpa_supplicant" / f"wpa_supplicant-{interface}.conf"
             assert profile.exists() == (link in configured)
+            condition = (
+                out
+                / f"etc/systemd/system/wpa_supplicant@{interface}.service.d"
+                / "ftx-driver.conf"
+            )
+            assert condition.exists() == (link in configured)
+            if link in configured:
+                member = out / f"etc/systemd/network/15-ftx-mesh-{interface}.network"
+                driver = r.MESH_NET_DRIVERS[link["bearer"]]
+                match = (
+                    member.read_text()
+                    .split("[Match]")[-1]
+                    .split("[Link]")[0]
+                    .splitlines()
+                )
+                assert f"Name={interface}" in match and f"Driver={driver}" in match
+                # An old process surviving unplug never runs ExecCondition
+                # for the replacement. Check the device dependency as well.
+                unit, service = condition.read_text().split("[Service]")
+                directives = unit.split("[Unit]")[1].splitlines()
+                device = "sys-subsystem-net-devices-%i.device"
+                assert f"BindsTo={device}" in directives
+                assert f"After={device}" in directives
+                assert "ExecCondition=" in service and "--check-driver %I" in service
         assert (out / "etc/systemd/network/13-ftx-bat0.netdev").is_file()
 
 

@@ -162,9 +162,9 @@ over real HaLow (backlog B-16).
 
 **Known gap:** a client in setup mode asks the host over its Ethernet port
 (`eth0`) only, speaking batman-adv on it because the host's port is a mesh
-link. Join each client over a short Ethernet cable between the two Pis. The
-cable may stay in afterwards: batman-adv treats it as a second path, not a
-loop. Joining over HaLow with no cable is the rest of backlog B-13.
+link. Join each client over a short Ethernet cable between the two Pis. Remove
+the cable before testing each radio independently. Joining over HaLow
+without a cable remains open under B-13.
 
 Join and backup requests go directly to the configured host. They do
 not follow redirects. If a request fails, check the cable, the node
@@ -287,9 +287,21 @@ for one bearer require manual review. Neither a detected driver nor a
 configured link proves a working path. Remove the provisioning cable
 before the independent radio tests in [bearer acceptance](BEARER-ACCEPTANCE.md).
 
-The Ethernet cable used to join a node may stay in once HaLow is up: it is a
-second batman-adv path between the two nodes, not a loop, and carries the
-traffic if HaLow drops (`FML-ADR-056`; `mesh-hwsim-2026-12-15.json`).
+Do not count the setup cable as a reliable fallback. The B-13 repeat
+on December 17 lost connectivity after radio shutdown with Ethernet still
+attached (see [open tests](VERIFICATION-AND-BACKLOG.md#open)).
+
+On a fresh installation networkd matches both name and bound driver.
+The supplicant startup check and timer compare the module with the
+rendered manifest. An unknown or wrong module skips these actions.
+Re-render and reinstall the configuration after a change. Check for
+obsolete interface files and existing memberships before restarting.
+When the device disappears, systemd stops its supplicant. Treat a
+replacement as a new start. Check the adapter before restarting the
+service during setup. Confirm a peer and
+fresh traffic on the returned path alone. Record this as assisted
+recovery. A driver match neither authenticates a device nor removes
+an existing networkd membership.
 
 O-15 gates the HaLow path. The exercise also requires the Alfa path
 and independent LoRa operation. If any path fails, record the failure

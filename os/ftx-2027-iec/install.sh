@@ -541,8 +541,8 @@ if [ "$ROLE" = authority ]; then
 fi
 [ -n "$LORA" ] && units="$units ftx-lora-gw"
 # Each radio mesh link's association, by the distribution's own template unit
-# (os/config/systemd-units.template); networkd adds the link to bat0 once it
-# has joined (B-13).
+# (os/config/systemd-units.template). Check peering separately from
+# networkd membership in bat0 (B-13).
 for m in $(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1])).get("mesh_links", [])))' "$CONF/node.json"); do
   units="$units wpa_supplicant@$m"
 done

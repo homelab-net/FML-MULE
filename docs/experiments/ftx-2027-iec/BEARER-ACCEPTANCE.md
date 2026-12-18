@@ -71,7 +71,15 @@ O-10, O-15 through O-22 continue to apply.
   replacement can reuse the same Linux interface name. For B-24 compare
   against the [adapter card][alfa-card] and check mesh point support
   under supported interface modes. A frame-type listing is insufficient.
-  Resolve absent or unknown readings before counting N1.
+  Resolve absent or unknown readings before counting N1. On a clean
+  install compare the rendered networkd driver with the bound driver
+  and the manifest module with sysfs. For O-15 confirm both the proposed
+  SPI driver (`morse_spi`) and module (`morse`) on the HAT. After a swap
+  verify the old supplicant has stopped. Check that a wrong driver leaves
+  the instance inactive even after a start request. Record whether a
+  compatible replacement requires intervention. Verify an established
+  peer and fresh traffic over that link alone. A successful start request
+  can still mean systemd skipped the service.
 - Disconnect the Internet uplink and EUD cellular data after
   provisioning. Verify both IPv4 and IPv6 paths; no default route to
   WAN and no alternative uplink. Use local console access if needed.
