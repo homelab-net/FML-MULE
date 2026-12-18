@@ -159,9 +159,11 @@ jobs:
         run: |
           sudo apt-get install -y -qq libnss3-tools
           sudo python3 -m venv /opt/ftx-browser-test
-          # Decode the test viewport in memory. No runtime dependency on the Pi.
+          # The wizard reads node.yml to reserve its gateway. Match the
+          # PyYAML pin in tools/requirements-dev.txt inside this venv.
+          # The viewport decoder is only used on the test host.
           sudo /opt/ftx-browser-test/bin/pip install playwright==1.51.0 \
-            pillow==13.0.0 zxing-cpp==3.2.2
+            pillow==13.0.0 zxing-cpp==3.2.2 PyYAML==6.0.3
           sudo /opt/ftx-browser-test/bin/playwright install --with-deps chromium
           sudo bash -c '
             set -eu

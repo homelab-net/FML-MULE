@@ -151,6 +151,34 @@ def test_the_channel_comes_from_the_setup_page_configuration(tmp_path: Path) -> 
         fr.wanted(conf)
 
 
+@pytest.mark.parametrize("response", ["complete", "missing info", "timeout"])
+def test_usb_check_closes_without_configuring(
+    monkeypatch: pytest.MonkeyPatch, response: str
+) -> None:
+    import meshtastic.serial_interface as serial
+
+    dev = "/dev/serial/by-id/synthetic"
+    closed = []
+
+    def connect() -> None:
+        if response == "timeout":
+            raise TimeoutError
+
+    def interface(device: str, **options: bool) -> types.SimpleNamespace:
+        assert device == dev and options["noNodes"] and not options["connectNow"]
+        return types.SimpleNamespace(
+            connect=connect,
+            close=lambda: closed.append(device),
+            isConnected=types.SimpleNamespace(is_set=lambda: True),
+            myInfo=object() if response == "complete" else None,
+        )
+
+    monkeypatch.setattr(serial, "SerialInterface", interface)
+    monkeypatch.setattr(fr, "configure", lambda *a, **kw: pytest.fail("radio write"))
+    assert (fr.main(["check", "--dev", dev]) == 0) == (response == "complete")
+    assert closed == [dev]
+
+
 def test_detect_takes_the_first_radio_and_names_it_the_gateway(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

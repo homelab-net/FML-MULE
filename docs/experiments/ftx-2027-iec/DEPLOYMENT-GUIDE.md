@@ -360,10 +360,16 @@ simulated 2.7.26 radio exposed as a USB serial port; no real radio yet):
 
 - **Each node's own radio:** plugged in by USB before the setup button is
   pressed, it is found, set up and used as that node's gateway radio.
-- **Participants' radios:** plug one into the host by USB; it appears under
-  **3. Meshtastic radios** on the setup page. Press **Set up this radio**,
-  wait about a minute for the result line, unplug it, plug in the next. It
-  overwrites the radio's own primary channel.
+- **Participants' radios:** connect one to the host with a data cable.
+  Open **3. Meshtastic radios** on the administrator setup page. Leave the
+  reserved gateway connected. Identify the participant's device by plugging
+  it in and reloading. A USB name alone cannot identify the model.
+  Choose **Check USB response** and reload for the last request result.
+  This checks a local Meshtastic session without changing radio settings.
+  If unconfirmed, check the data cable, firmware and other connected apps.
+  To enroll the radio, open **Change radio settings**, confirm replacement
+  of its primary channel and select **Set up this radio**. Reload to check
+  the result before unplugging. Verify delivery with a second radio.
 - **Phones with their own radio:** the same section shows the channel as a QR
   code. Scan it inside the Meshtastic app and accept the channel. A phone's
   camera app would open the link on the Meshtastic website instead; the key
