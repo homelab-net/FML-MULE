@@ -387,6 +387,28 @@ requires inspection. The wizard refuses requests during that interval.
 The simulated reset discards guest memory. Keep O-11 open for actual
 power banks and cards, installed services and multi-file recovery.
 
+#### Network definitions during installation
+
+SIMULATED, 2026-12-17. The renderer test runs the installer copy loop in
+a temporary root. Rejecting nonempty file writes at c4b5012 left the
+previous bat0 device and link definitions empty in separate trials.
+The installer now flushes each replacement before renaming it and syncs
+the directory. Check that a failed write preserves the previous file
+and a retry installs the revision. This covers individual networkd
+definitions. A failure after rename can leave durability uncertain.
+It does not cover a complete configuration change, other installed files
+or card behavior during a battery swap. Keep O-11 open.
+
+In three disposable QEMU guests, mount a separate ext4 disk for the
+network directory. Seed both rendered bat0 files, sync, then use the
+same installer loop with a comment added to each file. Reset the guest
+without shutdown at the first replacement. Before rename and just
+after rename, both previous files returned on remount in these trials.
+After the directory sync, one file had changed and the other retained
+its previous contents. Each file matched a complete version. Repeating
+the loop installed both revisions on all three disks. No network daemon,
+real radio or physical storage was under test.
+
 #### Battery interruption during promotion
 
 SIMULATED, 2026-12-17. In the same guest design use a synthetic host

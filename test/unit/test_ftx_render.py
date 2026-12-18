@@ -815,3 +815,54 @@ def test_install_preserves_guards_and_flushes_before_reconciliation() -> None:
         < install.index("systemctl reboot", completed)
     )
     assert "check-role" in (EX.parent / "templates/units/ftx-role.conf").read_text()
+
+
+@pytest.mark.parametrize("template", ["13-ftx-bat0.netdev", "14-ftx-bat0.network"])
+def test_network_install_preserves_previous_file_on_write_failure(
+    tmp_path: Path, template: str
+) -> None:
+    import subprocess
+
+    # Exercise the installer's copy loop alone, redirected into a disposable root.
+    script = (EX.parent / "install.sh").read_text()
+    loop = script[script.index('(cd "$render" && find . -type f -print)') :]
+    loop = loop[: loop.index('\nrm -rf "$render"')]
+    target = '"/${f#./}"'
+    assert target in loop
+    loop = loop.replace(target, '"$root/${f#./}"')
+    root = tmp_path / "node"
+    staged = tmp_path / "staged"
+    source = staged / "etc/systemd/network" / template
+    source.parent.mkdir(parents=True)
+    live = root / source.relative_to(staged)
+
+    def apply(limit: str = "") -> int:
+        return subprocess.run(  # noqa: S603 - repository installer loop, isolated target
+            [
+                "/bin/bash",
+                "-euc",
+                "HERE=$1; render=$2; root=$3\n" + limit + loop,
+                "test-install",
+                EX.parent,
+                staged,
+                root,
+            ],
+            check=False,
+        ).returncode
+
+    rendered = tmp_path / "rendered"
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), rendered)
+    reference = rendered / source.relative_to(staged)
+    previous = reference.read_bytes()
+    source.write_bytes(previous)
+    assert apply() == 0
+    assert live.read_bytes() == previous
+    mode = live.stat().st_mode
+    updated = b"# revised configuration\n" + previous
+    source.write_bytes(updated)
+    # Reject every nonempty regular-file write in the child only.
+    assert apply("ulimit -c 0; ulimit -f 0\n") != 0
+    assert live.read_bytes() == previous
+    assert apply() == 0
+    assert live.read_bytes() == updated
+    assert live.stat().st_mode == mode
