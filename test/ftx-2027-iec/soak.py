@@ -104,11 +104,22 @@ def unseen(log: Log, phones: list[str], after: float) -> list[str]:
     ]
 
 
-def recovery(log: Log, phones: list[str], fault_at: float) -> float | None:
+def settle_s(fault: str) -> float:
+    """Seconds after a fault before a position proves recovery.
+
+    Cut phones notice within a second and reconnect RECONNECT_S later; until
+    then the old connections still carry positions, which prove nothing.
+    """
+    return RECONNECT_S + 1.0 if fault == "phones" else 0.0
+
+
+def recovery(
+    log: Log, phones: list[str], fault_at: float, settle: float = 0.0
+) -> float | None:
     """Seconds after fault_at until every phone saw every other one, or None."""
     first: dict[tuple[str, str], float] = {}
     for receiver, sender, at in log.positions:
-        if at > fault_at and (receiver, sender) not in first:
+        if at > fault_at + settle and (receiver, sender) not in first:
             first[(receiver, sender)] = at
     pairs = [(r, s) for r in phones for s in phones if r != s]
     if any(p not in first for p in pairs):
@@ -121,7 +132,7 @@ def analyse(log: Log, phones: list[str], end: float) -> dict[str, Any]:
     faults = []
     windows = []
     for name, at in sorted(log.faults, key=lambda f: f[1]):
-        took = recovery(log, phones, at)
+        took = recovery(log, phones, at, settle_s(name))
         faults.append(
             {
                 "fault": name,
