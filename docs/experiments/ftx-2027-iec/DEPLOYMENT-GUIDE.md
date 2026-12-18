@@ -34,8 +34,9 @@ started by hand, both per section 5, until backlog B-13 puts it on the setup
 page.
 
 *Lab-tested:* the line ran twice in a clean Ubuntu 24.04 container (`--lab`,
-no restart), and the second run kept the setup Wi-Fi. Not tested on a Pi or
-on Debian 13 (owner test O-1).
+no restart), and the second run kept the setup Wi-Fi. On 2026-12-18 it ran on
+one Raspberry Pi 4 with Debian 13, on a card already in use, and restarted into
+setup mode; a fresh image and the steps after that are owner test O-1.
 
 ## 1. What you need
 
@@ -113,16 +114,22 @@ Every node gets the same install, with no file to write: the one line in the
 Quick start, which runs `os/ftx-2027-iec/install.sh --standard` from its copy
 of the branch. It installs the software for either role and puts the node in
 setup mode. The
-last lines it prints are the node's setup Wi-Fi, `FTX-SETUP-` and four letters,
-with its passphrase (also kept in `/etc/fml-ftx/setup-wifi.txt`, mode 0600).
-Join that Wi-Fi from a phone or laptop and open `https://ots.ftx.lan/setup/`.
+last lines it prints name the node's setup Wi-Fi, `FTX-SETUP-` and four letters.
+**That Wi-Fi is open** (Program Owner, 2026-12-18). Join it from a phone or
+laptop, open `https://ots.ftx.lan/setup/`, accept the certificate warning, and
+set the Wi-Fi password (12 to 63 characters). The page offers nothing else until
+that is done. The Wi-Fi restarts locked: join again with the password and open
+the page again. Do this at once, with the node in front of you: until then
+anyone in range can set the password before you. If the node refuses your
+password or is already locked when you arrive, someone else set it; install
+that node again from a fresh image.
 In setup mode the page answers only on that setup Wi-Fi, never on the HaLow
-side. It offers two buttons:
+side. Once the Wi-Fi has its password, it offers two buttons:
 
 1. **Make this the TAK host**, on the first node: type the exercise name, the
    Wi-Fi name participants will see, and the administrator password twice.
-   The Wi-Fi passphrase is made for you and shown on the next page; a
-   Meshtastic channel key is made too, and radios are set to it (section 7).
+   The Wi-Fi keeps the password you set. A Meshtastic channel key is made for
+   you, and radios are set to it (section 7).
    The node configures itself with no internet
    and restarts. The administrator password is also the TAK administrator's
    (step 8).
@@ -154,11 +161,28 @@ side. It offers two buttons:
    If the client returns to setup, check the host clock and choose **Join a
    TAK host** again. Use the new code. This does not revoke an approved node.
 
+**Over the cable instead:** an administrator with SSH access can do this step
+without the open Wi-Fi. While a node is in setup mode its Ethernet port is an
+ordinary network port, so `ssh -L 9443:10.78.0.1:443 USER@NODE` from a laptop on
+the same network opens the page at `https://localhost:9443/setup/`. Once the node
+is a host or client that port becomes the node-to-node link and this stops
+working; use the node's Wi-Fi.
+
+**Changing the Wi-Fi password later:** sign in to the host's setup page and use
+**Wi-Fi password**. Everyone drops off until they enter the new one. Each other
+node asks the host for it once a minute over HTTPS and then restarts its own
+Wi-Fi; this needs **Local CA trust** (section 8) done on the host, and a node
+out of the host's reach keeps the old password until it is back
+(*simulated only*).
+
 What is tested: the host's configure step ran offline on the lab node and the
 administrator password changed to the chosen one; the host and client pages
-and a two-node join run end to end in unit tests. Not tested: the setup Wi-Fi,
-`--standard` from a fresh image, the restart, and a client reaching the host
-over real HaLow (backlog B-16).
+and a two-node join run end to end in unit tests. On one Pi 4 the install, the
+restart, the setup Wi-Fi and its page (read on the node and over the cable)
+worked on 2026-12-18, with the generated passphrase used before the open Wi-Fi.
+Not tested: the open Wi-Fi and setting its password on a node, a phone,
+`--standard` from a fresh image, and a client reaching the host over real HaLow
+(backlog B-16).
 
 **Known gap:** a client in setup mode asks the host over its Ethernet port
 (`eth0`) only, speaking batman-adv on it because the host's port is a mesh
@@ -589,7 +613,7 @@ participant is out of Wi-Fi range.
    to its owner when shown. Reserve `administrator` and the `gw_` prefix
    for service use. Confirm the service name independently with each
    participant. Never enter credentials on the HTTP portal.
-3. Each participant joins the Wi-Fi (the passphrase from `secrets.env`), opens
+3. Each participant joins the Wi-Fi (with the Wi-Fi password the administrator set), opens
    `http://enroll.<domain>/` for the instructions and the map files, then in
    their TAK app adds a server:
    - **ATAK:** Settings, Network Preferences, TAK Servers, Add. Address
@@ -1222,6 +1246,7 @@ keep it out of public places and out of this repository.
 | Markers about 3 km off | Channel position precision is not 32. |
 | Maps blank | The map's `id`, format and zooms must match `deployment.yml`; `ftx-mbtiles.py validate`. |
 | Nodes cannot reach each other | `iw dev wlan1 station dump` on each node lists the other; `batctl meshif bat0 interface` shows `wlan1: active`; `batctl meshif bat0 neighbors` lists the other node; `bridge link` shows `bat0` in `br0`; `journalctl -u wpa_supplicant@wlan1`; `dmesg \| grep -i morse` for driver errors. |
+| A radio is plugged in but does not answer | On a Raspberry Pi 4, `sudo /opt/fml-ftx/gw-venv/bin/python /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_radio.py power-cycle` says what it would do; add `--yes` to cut USB power for 10 s. Every USB device drops, so a USB mesh link goes down for up to a minute, and an ALFA adapter can come back at USB 2 speed until the next restart. It does not help a radio with its own battery. |
 | The LoRa gateway keeps restarting | `journalctl -u ftx-lora-gw`: "no Meshtastic radio plugged in" means no radio answered on USB. |
 | "No TAK restarts in the last hour" is red | `journalctl -u ftx-heal` names the process restarted; `/var/lib/fml-ftx/heal.json` keeps the last 20. |
 
@@ -1280,9 +1305,9 @@ settings, uploads and logs, RabbitMQ's queued messages, the node's deployment
 and secrets (Wi-Fi passphrase, radio channel key, administrator password), the
 standby copy and any split files, the web server's logs, the DHCP leases and the
 system journal. It keeps the installed software and the map files. The node
-then prints a **new setup Wi-Fi** and restarts in setup mode; note the new one,
+then names a **new, open setup Wi-Fi** and restarts in setup mode; note the name,
 because the old label no longer applies. The next exercise's setup page makes
-a new CA, Wi-Fi passphrase, radio channel key and administrator password, so
+a new CA, radio channel key, Wi-Fi password and administrator password, so
 nothing from this exercise opens the next one.
 
 **What the teardown cannot reach:** participants' phones and radios keep what

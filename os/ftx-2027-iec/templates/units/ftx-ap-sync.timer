@@ -1,0 +1,11 @@
+# FTX 2027 experimental access node ${node_name}: check the host's Wi-Fi
+# password once a minute, one small request. Rendered by ftx_render.py.
+[Unit]
+Description=Check the FTX host's Wi-Fi password every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target

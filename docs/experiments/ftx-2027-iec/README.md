@@ -20,5 +20,7 @@ life-safety communications.
 | [VERIFICATION-AND-BACKLOG.md](VERIFICATION-AND-BACKLOG.md) | What was tested and how, unresolved defects, hardware requirements, owner-executed tests, the backlog and the continuation prompt. |
 
 `lab-smoke-2026-12-14.json` is the recorded result of the final laboratory
-run. Every result in this directory is `SIMULATED` unless it says otherwise:
-nothing here has met a Raspberry Pi, a HaLow radio or a phone.
+run. Every result in this directory is `SIMULATED` unless it says otherwise.
+The install first ran on a Raspberry Pi on 2026-12-18
+([what was seen](VERIFICATION-AND-BACKLOG.md#first-run-on-a-raspberry-pi-2026-12-18));
+nothing here has met a HaLow radio or a phone.

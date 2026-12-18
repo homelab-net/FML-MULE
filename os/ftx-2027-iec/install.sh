@@ -10,8 +10,8 @@
 #
 #   --standard    the same install on every node, with no file to write: all
 #                 the software for either role, then setup mode, in which the
-#                 node broadcasts a setup Wi-Fi printed at the end and the setup
-#                 wizard picks TAK host or client (backlog B-16, in progress).
+#                 node broadcasts an open setup Wi-Fi, named at the end; the setup
+#                 wizard first sets its password, then picks TAK host or client (backlog B-16, in progress).
 #   --configure   apply the files the setup wizard wrote in /etc/fml-ftx. Needs
 #                 no internet: it downloads nothing, so --standard comes first.
 #                 With --standard as well: back into setup mode with no
@@ -592,7 +592,7 @@ units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.t
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer"
 else
-  units="$units ftx-map-sync.timer"
+  units="$units ftx-map-sync.timer ftx-ap-sync.timer"
   # The standby node keeps a copy of the host (ftx_render.STANDBY_INDEX, B-26).
   if [ -f /etc/systemd/system/ftx-replica-pull.timer ]; then
     units="$units ftx-replica-pull.timer ftx-failover.timer"
@@ -601,6 +601,7 @@ fi
 if [ "$ROLE" = authority ]; then
   # A standby that took over as host stops fetching a copy of itself.
   systemctl disable ftx-replica-pull.timer 2>/dev/null || true
+  systemctl disable ftx-ap-sync.timer 2>/dev/null || true
 fi
 [ -n "$LORA" ] && units="$units ftx-lora-gw"
 # Each radio mesh link's association, by the distribution's own template unit
@@ -622,6 +623,8 @@ systemctl enable $units
 if [ "$STANDARD" -eq 1 ]; then
   say "installed in setup mode"
   printf 'After a reboot, join the Wi-Fi below and open https://ots.ftx.lan/setup/\n'
+  [ ! -e "$CONF/ap-open" ] ||
+    printf 'It is OPEN until you set its password there: do that first, at once.\n'
   sed -n 's/^SETUP_/  /p' "$CONF/setup-wifi.txt"
 fi
 if [ "$OFFLINE" -eq 1 ]; then

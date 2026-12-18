@@ -436,6 +436,23 @@ def check(deployment: dict[str, Any], node: dict[str, Any], root: Path = REPO) -
     return n
 
 
+#: The uplink of a node in setup mode: an interface that does not exist, so it
+#: is on no other node's network (ftx_setup.setup_mode).
+SETUP_UPLINK = "setupnone0"
+
+
+def wifi_security(psk: str) -> str:
+    """Return hostapd's WPA2 lines, or none for a new node's open setup Wi-Fi.
+
+    hostapd.conf: "Enable WPA. Setting this variable configures the AP to
+    require WPA". Without it the access point is open (Program Owner,
+    2026-12-18: open until the password is set on the setup page).
+    """
+    if not psk:
+        return "# Open: no password set yet (setup mode)."
+    return _fill("hostapd-wpa2.conf", {"wifi_psk": psk}).rstrip("\n")
+
+
 def join_secrets(index: int, values: dict[str, str]) -> dict[str, str]:
     """B-26, TBR-SEC-01: issue replica access only to the designated standby."""
     allowed = {
@@ -451,6 +468,10 @@ def join_secrets(index: int, values: dict[str, str]) -> dict[str, str]:
 
 
 def _check_secrets(node: Node, values: dict[str, str]) -> None:
+    if not values.get("WIFI_PSK") and node.uplink_interface != SETUP_UPLINK:
+        raise DeploymentError(
+            "no WIFI_PSK: only a node in setup mode may have an open access point"
+        )
     if node.role == "access" and values != join_secrets(node.index, values):
         raise DeploymentError(
             "credentials exceed this node's role. Use the approved join "
@@ -471,6 +492,8 @@ def read_secrets(path: Path) -> dict[str, str]:
         k, _, v = line.partition("=")
         out[k.strip()] = v.strip()
     psk = out.get("WIFI_PSK", "")
+    if not psk and out.get("SETUP_OPEN_AP") == "1":
+        return out  # a new node; _check_secrets refuses it outside setup mode
     if not 8 <= len(psk) <= 63:
         raise DeploymentError("WIFI_PSK must be 8 to 63 characters")
     return out
@@ -560,6 +583,9 @@ def plan(
         files |= {
             "etc/systemd/system/ftx-map-sync.service": "units/ftx-map-sync.service",
             "etc/systemd/system/ftx-map-sync.timer": "units/ftx-map-sync.timer",
+            # The host's Wi-Fi password, when the administrator changes it.
+            "etc/systemd/system/ftx-ap-sync.service": "units/ftx-ap-sync.service",
+            "etc/systemd/system/ftx-ap-sync.timer": "units/ftx-ap-sync.timer",
         }
         if n.index == STANDBY_INDEX:
             # The node that takes over as host keeps a copy of it (B-26).
@@ -702,7 +728,7 @@ def values_for(
         "ap_interface": n.ap_interface,
         "uplink_interface": n.uplink_interface,
         "ssid": deployment["wifi"]["ssid"],
-        "wifi_psk": secrets.get("WIFI_PSK", ""),
+        "wifi_security": wifi_security(secrets.get("WIFI_PSK", "")),
         "country": ap["country"],
         "channel": ap["channel"],
         "hw_mode": ap["hw_mode"],

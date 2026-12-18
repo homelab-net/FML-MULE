@@ -286,3 +286,35 @@ def test_ensure_keeps_a_plugged_in_radio_and_takes_up_a_replacement(
         monkeypatch.setattr(fr, "serial_devices", list)
         sys.exit(fr.main(["ensure", "--conf", str(conf), "--link", str(link)]))
     assert e.value.code == 1
+
+
+def test_power_cycle_finds_the_radio_by_the_name_that_survives(tmp_path: Path) -> None:
+    tty = tmp_path / "ttyACM0"
+    tty.touch()
+    by_id = tmp_path / "usb-RAK"
+    by_id.symlink_to(tty)
+    devices = [str(by_id)]
+    assert fr.stable_name(str(tty), tmp_path, devices) == str(by_id)
+    assert fr.stable_name(None, tmp_path, devices) == str(by_id)
+    # A number the radio no longer has; a by-id name may be gone while it hangs.
+    with pytest.raises(fr.ftx_usb_power.PowerError, match="usb-RAK"):
+        fr.stable_name("/dev/ttyACM9", tmp_path, devices)
+    gone = "/dev/serial/by-id/usb-gone"
+    assert fr.stable_name(gone, tmp_path, devices) == gone
+    with pytest.raises(fr.ftx_usb_power.PowerError, match="--dev"):
+        fr.stable_name(None, tmp_path, [*devices, "/dev/other"])
+    (tmp_path / "node.yml").write_text("lora_device: /dev/serial/by-id/mine\n")
+    assert fr.stable_name(None, tmp_path, devices) == "/dev/serial/by-id/mine"
+
+
+def test_power_cycle_needs_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(fr, "serial_devices", lambda: ["/dev/ttyACM0"])
+    monkeypatch.setattr(fr.ftx_usb_power, "check_board", lambda _r: None)
+    monkeypatch.setattr(
+        fr.ftx_usb_power, "power_cycle", lambda *_a: pytest.fail("cut the power")
+    )
+    args = ["power-cycle", "--dev", "/dev/ttyACM0", "--conf", str(tmp_path)]
+    assert fr.main(args) == 2
+    assert "--yes" in capsys.readouterr().out

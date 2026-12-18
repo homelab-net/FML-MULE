@@ -23,7 +23,7 @@ ots.env, which holds only the database login and the CA key's password for the
 next CA (the old CA key is deleted with the CA).
 
 It then runs install.sh --standard --configure: the node restarts in setup
-mode, with a new setup Wi-Fi printed before the restart and kept in
+mode, with a new setup Wi-Fi, open until its password is set, named in
 /etc/fml-ftx/setup-wifi.txt. The next exercise's setup page makes a new CA,
 Wi-Fi passphrase, radio channel key and administrator password. Participants'
 own radios and phones keep what they hold until they are reset by hand.

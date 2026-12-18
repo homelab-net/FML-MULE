@@ -112,7 +112,10 @@ def wizard(root: Path, gate: setup.Gate) -> setup.Wizard:
 def pages(root: Path) -> dict[str, bytes]:
     """Every setup page, rendered from the real code with synthetic inputs."""
     w = wizard(root / "pages", setup.Gate(lambda _: False))
+    # JSON is YAML; the longest Wi-Fi name allowed is 32 bytes.
+    (root / "pages/deployment.yml").write_text(json.dumps({"wifi": {"ssid": "W" * 32}}))
     return {
+        "first Wi-Fi password": w.ap_password_page("the two passwords differ"),
         "setup mode": w.setup_home(),
         "host": w.home("example"),
         "new users": w.users({"names": "alpha_team_lead\nbravo\ncharlie_long_name"}),

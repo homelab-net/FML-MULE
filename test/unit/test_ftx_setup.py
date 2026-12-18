@@ -1005,7 +1005,8 @@ def test_join_requests_expire_and_a_deployment_stops_at_nine(tmp_path: Path) -> 
 def test_setup_mode_is_a_lone_host_on_its_own_subnet(tmp_path: Path) -> None:
     conf = tmp_path / "conf"
     wifi = su.setup_mode(conf)
-    assert wifi["ssid"].startswith("FTX-SETUP-") and len(wifi["passphrase"]) == 20
+    assert wifi["ssid"].startswith("FTX-SETUP-")
+    assert (conf / su.AP_OPEN).exists()
     assert (conf / su.SETUP_MARKER).exists()
     assert oct((conf / "setup-wifi.txt").stat().st_mode & 0o777) == "0o600"
     assert oct((conf / "secrets.env").stat().st_mode & 0o777) == "0o600"
@@ -1066,6 +1067,22 @@ def _serve(wiz: su.Wizard) -> int:
     return srv.server_address[1]
 
 
+#: Fake, as a person would type it.
+AP_PASSWORD = "example ap password"  # noqa: S105
+
+
+def _provision(conf: Path) -> Path:
+    """Put a new node in setup mode and give it its Wi-Fi password."""
+    import ftx_ap
+
+    su.setup_mode(conf)
+    root = conf.parent / f"{conf.name}-root"
+    ftx_ap.set_password(
+        conf, AP_PASSWORD, root, lambda *_a, **_k: None, lambda _s: None
+    )
+    return root
+
+
 def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> None:
     # The host, already set up, holding the shared secrets a client receives.
     hconf = tmp_path / "hconf"
@@ -1092,7 +1109,7 @@ def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> No
 
     # A fresh node in setup mode: the page needs no sign-in yet.
     cconf = tmp_path / "cconf"
-    su.setup_mode(cconf)
+    _provision(cconf)
     client_asked: list[dict] = []
     client = _wizard(tmp_path / "c", cconf, client_asked.append, host=call)
     cport = _serve(client)
@@ -1163,7 +1180,7 @@ def test_the_root_step_configures_only_a_node_in_setup_mode(tmp_path: Path) -> N
 
 def test_the_host_page_asks_for_the_configuration(tmp_path: Path) -> None:
     conf = tmp_path / "conf"
-    su.setup_mode(conf)
+    _provision(conf)
     asked: list[dict] = []
     port = _serve(_wizard(tmp_path, conf, asked.append))
     form = {
@@ -1177,7 +1194,10 @@ def test_the_host_page_asks_for_the_configuration(tmp_path: Path) -> None:
     cfg = asked[0]["configure"]
     assert cfg["node"]["role"] == "authority"
     assert cfg["secrets"]["OTS_ADMIN_PASSWORD"] == "a-long-admin-pw"  # noqa: S105
-    assert cfg["secrets"]["WIFI_PSK"] in body and "WINTER" in body
+    # The page cannot read the Wi-Fi password; the root step adds it.
+    assert "WIFI_PSK" not in cfg["secrets"] and "WINTER" in body
+    su.configure(conf, cfg)
+    assert f"WIFI_PSK={AP_PASSWORD}\n" in (conf / "secrets.env").read_text()
 
 
 # --- Meshtastic radios (backlog B-16) ------------------------------------------
