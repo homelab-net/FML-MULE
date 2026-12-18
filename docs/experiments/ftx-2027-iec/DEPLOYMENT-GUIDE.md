@@ -164,7 +164,7 @@ over real HaLow (backlog B-16).
 (`eth0`) only, speaking batman-adv on it because the host's port is a mesh
 link. Join each client over a short Ethernet cable between the two Pis. The
 cable is not a loop for batman-adv, but do not count on it as a backup path
-until the bench has shown it carries traffic when HaLow drops (see section 4).
+until the bench has shown it carries traffic when HaLow drops (see section 5).
 Joining over HaLow with no cable is the rest of backlog B-13.
 
 Join and backup requests go directly to the configured host. They do
