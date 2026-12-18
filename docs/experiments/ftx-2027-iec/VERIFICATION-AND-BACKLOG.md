@@ -419,6 +419,31 @@ the role or number. Restore may already have changed files and SQL.
 Repeat with the installed stack, checking interrupted role changes,
 actual authorization and the contents of each restored file.
 
+#### Database permission during interrupted promotion
+
+B-26, O-11 and O-22. The old import committed a temporary grant on
+`public.spatial_ref_sys` before loading the database. An abrupt exit
+could skip cleanup. Restore now stages the generated SQL in a private
+temporary file. One transaction grants INSERT, imports as `ots`, resets
+the role and revokes the grant. Allow space for the expanded SQL in
+addition to the extracted backup. Database recreation remains outside
+this transaction. A failed restore can leave an empty database. Keep
+the role hold and reconcile before service starts.
+
+Repeat on a disposable database with an application row and a custom
+coordinate system. Check that the application role lacks INSERT on
+the spatial reference table. Pause after the grant, after the import
+and after revocation, each before commit. Verify the permission from
+a second session, stop the disposable server immediately and restart
+it. Expect neither the temporary permission nor either new row. Repeat
+with a SQL error. On success verify both rows, application ownership
+and no remaining INSERT permission. Check that a failed script export
+never starts the import in `test_ftx_replica.py`.
+
+These checks cover database interruption only. Repeat the battery
+trial with the installed stack, realistic data volume and recovery
+timing before accepting O-22.
+
 #### Role reconciliation before service starts
 
 O-11 and O-22, Program Owner decision on 2026-12-17. Hold automatic

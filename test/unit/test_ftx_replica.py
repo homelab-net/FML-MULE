@@ -280,9 +280,62 @@ def test_restore_brings_the_host_back_on_the_standbys_database(tmp_path: Path) -
     assert any("dropdb --if-exists ots" in c for c in commands)
     assert any("pg_restore --no-owner --role=ots -d ots" in c for c in commands)
     assert any(rp.RESTORE_CHECK in c for c in commands)
-    restore = next(i for i, cmd in enumerate(ran) if "pg_restore" in cmd)
-    assert ran[restore - 1][-1] == rp.ALLOW_SRS_COPY
-    assert ran[restore + 1][-1] == rp.END_SRS_COPY
+    assert not any(rp.ALLOW_SRS_COPY in cmd for cmd in ran)
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_import_grant_is_never_committed_separately(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed: bool
+) -> None:
+    target = "ftx_restore_fixture"
+    dump = tmp_path / "archive"
+    dump.write_bytes(b"private dump")
+    script = b"SET ROLE ots;\n"
+    calls = []
+
+    def invoke(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        calls.append(cmd)
+        assert kwargs["check"]
+        if "pg_restore" in cmd:
+            assert kwargs["stdin"].read() == dump.read_bytes()
+            if "--list" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"")
+            assert "-d" not in cmd
+            assert "--role=ots" in cmd and "--no-owner" in cmd
+            kwargs["stdout"].write(script)
+            if failed:
+                raise subprocess.CalledProcessError(1, cmd)
+        else:
+            assert "psql" in cmd
+            assert cmd[cmd.index("-d") + 1] == target
+            assert "--single-transaction" in cmd and "ON_ERROR_STOP=1" in cmd
+            assert (
+                cmd.index(rp.ALLOW_SRS_COPY) < cmd.index("-f") < cmd.index("RESET ROLE")
+            )
+            assert cmd.index("RESET ROLE") < cmd.index(rp.END_SRS_COPY)
+            assert kwargs["stdin"].read() == script
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(rp.shutil, "chown", lambda *a, **kw: None)
+    monkeypatch.setattr(rp.subprocess, "run", invoke)
+    cmd = [
+        "/usr/sbin/runuser",
+        "-u",
+        "postgres",
+        "--",
+        "pg_restore",
+        "--no-owner",
+        "--role=ots",
+        "-d",
+        target,
+        str(dump),
+    ]
+    if failed:
+        with pytest.raises(subprocess.CalledProcessError):
+            rp._run(cmd)
+    else:
+        rp._run(cmd)
+    assert sum("psql" in c for c in calls) == int(not failed)
 
 
 def test_restore_refuses_sql_errors_before_replacing_files(tmp_path: Path) -> None:
@@ -303,7 +356,7 @@ def test_restore_refuses_sql_errors_before_replacing_files(tmp_path: Path) -> No
     with pytest.raises(subprocess.CalledProcessError):
         rp.restore(replica, ots, conf, state, run=fail_sql)
     assert (ots / "ca/ca.pem").read_bytes() == original
-    assert attempted[-1][-1] == rp.END_SRS_COPY
+    assert "pg_restore" in attempted[-1]
 
 
 def test_restore_preserves_application_comments() -> None:
