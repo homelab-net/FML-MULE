@@ -39,6 +39,7 @@ import argparse
 import importlib.util
 import json
 import math
+import os
 import socket
 import sys
 import time
@@ -179,6 +180,19 @@ def tak_port_answers(address: str) -> bool:
         return False
 
 
+#: What the last takeover found about the blocklist, for the status page.
+TAKEOVER = "takeover.json"
+
+
+def write_takeover(state: Path, number: int, blocks: str) -> None:
+    """Record whether the copy taken over had the old host's latest blocks."""
+    out = state / TAKEOVER
+    tmp = out.with_suffix(".new")
+    tmp.write_text(json.dumps({"epoch": number, "blocked_list": blocks}) + "\n")
+    os.replace(tmp, out)
+    out.chmod(0o644)
+
+
 def read_json(path: Path) -> dict[str, Any] | None:
     """Read a small JSON file; missing or broken is None."""
     try:
@@ -247,8 +261,22 @@ def step(
                 "check the active host and fetch a matching standby copy",
             )
         else:
+            # A copy made before the host's latest block lets that person
+            # back in. The heartbeat names the host's blocklist by digest
+            # (Program Owner, 2026-12-18): take over regardless, since the
+            # host is gone, but say so on the status page.
+            copy = rp.snapshot_blocked(state / "replica")
+            heard = heartbeat.get("blocked")
+            blocks = (
+                "unknown"
+                if heard is None or copy is None
+                else "current"
+                if heard == copy
+                else "older"
+            )
             new = promote(heartbeat["epoch"])
-            why += f"; takeover number {new}"
+            write_takeover(state, new, blocks)
+            why += f"; takeover number {new}; blocked list {blocks}"
     return {"role": "standby", "action": action, "why": why}
 
 

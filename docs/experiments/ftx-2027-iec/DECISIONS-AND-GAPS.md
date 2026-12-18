@@ -68,12 +68,16 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 **Partly covered.** What is built and tested, all `SIMULATED` except the
 last item:
 
-- The host exports a copy every 5 minutes and node 2 pulls it:
+- The host exports a copy every 5 minutes, and at once after a block or
+  unblock; node 2 checks for a new one every 30 seconds and pulls it:
   the database, the CA with its key, OpenTAKServer's settings, uploads,
   the account blocklist and refused radios (`os/ftx-2027-iec/ftx_replica.py`
   `export`, `pull`, `restore`, `promote`).
 - Node 2 takes over automatically after 3 minutes of silence on both IP
   and LoRa, or by hand (`ftx_failover.py`, B-26).
+- A takeover from a copy older than the host's latest block shows red on
+  the new host's status page, because each heartbeat names the host's
+  blocklist (2026-12-18).
 - Tests: `test/unit/test_ftx_replica.py` in every hosted lint run;
   `replica-takeover-lab-2026-12-15.json` (two containers, 5 of 5);
   the [standby check][standby] (#267), in which a second OpenTAKServer

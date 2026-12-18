@@ -139,6 +139,28 @@ def clock_confirmed(path: Path = CLOCK_STATE) -> Check:
     return run
 
 
+#: Written by ftx_failover.py when this node took over as the TAK host.
+TAKEOVER = Path("/var/lib/fml-ftx/takeover.json")
+
+
+def takeover_blocks(path: Path = TAKEOVER) -> Check:
+    """Check that the copy this host took over from had the old host's blocks.
+
+    Bad when the old host's heartbeat named a newer blocklist than the copy:
+    someone blocked after the copy was made can sign in again until the
+    administrator blocks them here (DEPLOYMENT-GUIDE.md, host loss).
+    """
+
+    def run() -> str:
+        try:
+            value = json.loads(path.read_text("utf-8")).get("blocked_list")
+        except (OSError, ValueError, AttributeError):
+            return "unknown"
+        return {"current": "ok", "older": "bad"}.get(value, "unknown")
+
+    return run
+
+
 def disk_free(path: str) -> Check:
     """At least MIN_FREE_BYTES free where the stores live."""
 
@@ -236,6 +258,8 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
         out.insert(2, ("TAK server process", unit_active("opentakserver.service")))
         out.append(("No TAK restarts in the last hour", no_recent_restarts()))
         out.append(("Clock confirmed", clock_confirmed()))
+        if TAKEOVER.exists():
+            out.append(("Blocked list current after takeover", takeover_blocks()))
     if node.get("lora"):
         out.append(("Meshtastic gateway", unit_active("ftx-lora-gw.service")))
     return out

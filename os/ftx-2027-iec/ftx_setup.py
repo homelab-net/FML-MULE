@@ -1469,6 +1469,8 @@ def write_blocked(conf: Path, names: list[str], reload: Callable[[], object]) ->
 REFUSED_RADIOS = "refused-radios.txt"
 #: The gateway's list of TAK users heard on LoRa in the last hour (--heard).
 HEARD_FILE = Path("/var/lib/fml-ftx/gw/heard.json")
+#: Present only on the TAK host, which exports the standby's copy.
+REPLICA_EXPORT_UNIT = "/etc/systemd/system/ftx-replica-export.service"
 #: What ftx_clock.py decided last about the host's clock (Program Owner,
 #: 2026-12-18: time from the phones' clocks, no clock modules).
 CLOCK_STATE = Path("/run/fml-ftx/clock.json")
@@ -1506,12 +1508,14 @@ def write_refused(conf: Path, nodes: list[str]) -> None:
     if bad:
         raise SetupError(f"not a radio node id: {bad[0]!r}")
     path = conf / REFUSED_RADIOS
-    publish_record(
-        path,
-        "# Written by ftx_setup.py: radios refused in the setup wizard.\n"
-        + "".join(f"{n}\n" for n in sorted(set(nodes))),
-        public=True,
+    text = "# Written by ftx_setup.py: radios refused in the setup wizard.\n" + "".join(
+        f"{n}\n" for n in sorted(set(nodes))
     )
+    # The standby checks the host's copy every 30 s; rewriting an unchanged
+    # file each time would only wear the SD card.
+    if path.is_file() and path.read_text() == text:
+        return
+    publish_record(path, text, public=True)
 
 
 def heard_radios(path: Path = HEARD_FILE) -> list[dict[str, Any]]:
@@ -2977,6 +2981,20 @@ def main(argv: list[str]) -> int:
                 ),
             )
             print("8443 blocklist", "updated" if changed else "unchanged")
+            if changed and Path(REPLICA_EXPORT_UNIT).exists():
+                # Give the standby the new block now, not at the next export
+                # (Program Owner, 2026-12-18). systemctl(1): "--no-block Do
+                # not synchronously wait for the requested operation to
+                # finish."
+                subprocess.run(
+                    [
+                        "/usr/bin/systemctl",
+                        "start",
+                        "--no-block",
+                        "ftx-replica-export.service",
+                    ],
+                    check=False,
+                )
             return 0
         if "radio" in body or "check_radio" in body:
             req.unlink()

@@ -991,9 +991,20 @@ heartbeat and one active authority before continuing O-22. The local
 timestamp check does not protect against forward clock jumps or
 guarantee that the standby copy contains the latest account changes.
 
-The first client node (node 2) is the standby. Every 5 minutes it requests a
-copy of the host over IP including accounts, the CA, settings, uploads
-and radio refusals. Both nodes
+The first client node (node 2) is the standby. Every 30 seconds it asks the
+host whether its copy changed, and fetches it when it has: accounts, the
+CA, settings, uploads and radio refusals. The host writes a new copy every 5
+minutes, and at once whenever a participant is blocked or unblocked, so a
+standby that can still reach the host has the block at its next check
+(Program Owner, 2026-12-18).
+
+**A block the copy does not have.** If the host dies after a block and
+before node 2 has fetched the copy with it, the blocked person could sign in
+to node 2. Each host heartbeat names the host's blocklist, so node 2 knows
+when its copy is older: it still takes over, because the host is gone, and
+its status page shows **Blocked list current after takeover** in red. When
+it does, open the new host's setup page and block that person again
+(*simulated only*). Both nodes
 need their Meshtastic radio for the takeover to be automatic, because the
 host's heartbeat on LoRa is how the standby tells a dead host from a broken
 HaLow link. The heartbeat goes on the nodes' own LoRa channel (channel 1,

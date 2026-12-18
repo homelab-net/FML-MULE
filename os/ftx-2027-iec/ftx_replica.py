@@ -90,6 +90,29 @@ END_SRS_COPY = "REVOKE INSERT ON public.spatial_ref_sys FROM ots"
 RESTORE_CHECK = 'SELECT 1/(SELECT count(*) FROM "user")::int;'
 
 
+#: The 8443 blocklist the setup wizard's root step writes (ftx_setup.BLOCKED_MAP).
+BLOCKED_MAP = "blocked-users.map"
+#: Hex digits kept of its SHA-256: the same rule as the LoRa gateway's
+#: blocked_digest, whose heartbeat carries it (BLOCKED_DIGEST_HEX there).
+BLOCKED_DIGEST_HEX = 12
+
+
+def blocked_digest(conf: Path = CONF) -> str:
+    """Return the short digest of this host's blocklist; a missing one is empty."""
+    path = conf / BLOCKED_MAP
+    data = path.read_bytes() if path.exists() else b""
+    return hashlib.sha256(data).hexdigest()[:BLOCKED_DIGEST_HEX]
+
+
+def snapshot_blocked(replica: Path = REPLICA) -> str | None:
+    """Return the blocklist digest the retained copy was made with, or None."""
+    try:
+        value = json.loads((replica / MANIFEST).read_text()).get("blocked")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, str) else None
+
+
 def sha256(path: Path) -> str:
     """Return a file's SHA-256 in hex."""
     h = hashlib.sha256()
@@ -192,6 +215,8 @@ def export(
         "sha256": sha256(tmp),
         "size": tmp.stat().st_size,
         "epoch": epoch(state),
+        # The standby compares this with the host's heartbeat at takeover.
+        "blocked": blocked_digest(conf),
     }
     os.replace(tmp, out / SNAPSHOT)
     mtmp = out / (MANIFEST + ".new")

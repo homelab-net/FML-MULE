@@ -257,6 +257,11 @@ HEARTBEAT_S = 60.0
 #: A host handing over sends three heartbeats this far apart, then stops.
 HANDOVER_REPEAT_S = 10.0
 HEARTBEAT_MAX = 120
+#: Hex digits of the SHA-256 of the host's blocked-users.map that a heartbeat
+#: carries, so a standby can tell whether its copy has the host's latest
+#: blocks (Program Owner, 2026-12-18). The same rule as
+#: ftx_replica.blocked_digest; 48 bits keeps the heartbeat under HEARTBEAT_MAX.
+BLOCKED_DIGEST_HEX = 12
 #: The endpoint a TAK server contact carries ("streaming", via the server).
 SERVER_ENDPOINT = "*:-1:stcp"
 #: Bounds on what a phone may send the direct port in one connection.
@@ -476,14 +481,35 @@ def _heartbeat_tag(key: bytes, body: bytes) -> bytes:
     return base64.urlsafe_b64encode(digest[:HEARTBEAT_TAG_BYTES]).rstrip(b"=")
 
 
+def blocked_digest(path: str | None) -> str | None:
+    """Return the short digest of the host's blocked-users.map, or None.
+
+    A missing map is the empty list, so it has a digest too.
+    """
+    if not path:
+        return None
+    try:
+        data = Path(path).read_bytes()
+    except FileNotFoundError:
+        data = b""
+    except OSError:
+        return None
+    return hashlib.sha256(data).hexdigest()[:BLOCKED_DIGEST_HEX]
+
+
 def heartbeat_payload(
-    epoch: int, state: str, key: bytes, sender: str, seq: int
+    epoch: int,
+    state: str,
+    key: bytes,
+    sender: str,
+    seq: int,
+    blocked: str | None = None,
 ) -> bytes:
     """Return the host heartbeat: takeover number, state, sender, counter, tag."""
-    body = json.dumps(
-        {"e": int(epoch), "s": state, "f": sender, "n": int(seq)},
-        separators=(",", ":"),
-    ).encode()
+    fields: dict[str, Any] = {"e": int(epoch), "s": state, "f": sender, "n": int(seq)}
+    if blocked is not None:
+        fields["b"] = blocked
+    body = json.dumps(fields, separators=(",", ":")).encode()
     return HEARTBEAT_MAGIC + body + b" " + _heartbeat_tag(key, body)
 
 
@@ -524,8 +550,18 @@ def read_heartbeat(
         or seq <= seen.get(sender, 0)
     ):
         return None
+    blocked = fields.get("b")
+    if blocked is not None and not (
+        isinstance(blocked, str)
+        and len(blocked) == BLOCKED_DIGEST_HEX
+        and all(c in "0123456789abcdef" for c in blocked)
+    ):
+        return None
     seen[sender] = seq
-    return {"from": sender, "epoch": epoch, "state": state}
+    out = {"from": sender, "epoch": epoch, "state": state}
+    if blocked is not None:
+        out["blocked"] = blocked
+    return out
 
 
 def parse_endpoint(endpoint: str) -> tuple[str, int] | None:
@@ -2056,7 +2092,12 @@ class Gateway:
             return
         self.iface.sendData(
             heartbeat_payload(
-                self.own_epoch(), state, self.hb_key, self.me, self.next_heartbeat_seq()
+                self.own_epoch(),
+                state,
+                self.hb_key,
+                self.me,
+                self.next_heartbeat_seq(),
+                blocked_digest(getattr(self.a, "blocked_map", None)),
             ),
             destinationId="^all",
             portNum=HEARTBEAT_PORT,
@@ -2177,6 +2218,11 @@ def main() -> None:
         help="as the TAK host, send a heartbeat on LoRa once a minute (B-26)",
     )
     p.add_argument("--heartbeat-file", help="where to record host heartbeats heard")
+    p.add_argument(
+        "--blocked-map",
+        help="as the TAK host, the blocked-users.map whose digest each "
+        "heartbeat carries, so the standby can tell its copy is current",
+    )
     p.add_argument(
         "--nodes-channel",
         help="the nodes' own channel, which carries the heartbeat (B-26)",

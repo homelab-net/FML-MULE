@@ -2298,3 +2298,29 @@ def test_the_root_step_hands_the_clock_offset_to_ftx_clock(
     assert su.main(["apply", "--state", str(tmp_path)]) == 0
     assert ran[0][1].endswith("ftx_clock.py") and ran[0][2:] == ["set-offset", "-12.5"]
     assert not (tmp_path / "staging" / "request.json").exists()
+
+
+def test_a_changed_blocklist_sends_the_standby_a_new_copy_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran: list[list[str]] = []
+
+    def run(cmd: list[str], check: bool) -> object:
+        ran.append(cmd)
+        return su.subprocess.CompletedProcess(cmd, 0)
+
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    unit = tmp_path / "ftx-replica-export.service"
+    monkeypatch.setattr(su, "REPLICA_EXPORT_UNIT", str(unit))
+    monkeypatch.setattr(su.subprocess, "run", run)
+    for host, name in ((False, "alpha"), (True, "bravo"), (True, "bravo")):
+        if host:
+            unit.write_text("")
+        su.request_apply(tmp_path / "staging")({"blocklist": [name]})
+        assert su.main(["apply", "--state", str(tmp_path), "--conf", str(conf)]) == 0
+    exports = [c for c in ran if "ftx-replica-export.service" in c]
+    # Only on the host, and only when the list changed.
+    assert exports == [
+        ["/usr/bin/systemctl", "start", "--no-block", "ftx-replica-export.service"]
+    ]
