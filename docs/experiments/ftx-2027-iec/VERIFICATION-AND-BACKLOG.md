@@ -254,6 +254,9 @@ tags.
 
 | Severity | Defect | Fix |
 | --- | --- | --- |
+| High | Wrong administrator passwords sent at the same moment were all checked before the first failure was counted, so parallel guessing passed the 10-try limit (setup page security review, 2026-12-18) | A guess still being checked counts against the limit. Unit test: 30 parallel guesses, 10 reach the TAK check. `SIMULATED` |
+| Medium | A form posted with a negative length held a setup page worker until the sender closed the connection, and a length that was not a number got no answer at all (security review, 2026-12-18) | The length is read as 0 to 64 KiB. Tests on the HTTP server with the connection left open. `SIMULATED` |
+| Low | The setup pages carried no content security policy (security review, 2026-12-18) | `Content-Security-Policy` on every page: nothing loaded from another site, forms post only to the node, no framing. Unit test. Not tested in a browser yet: the phone-size browser pass is next |
 | Medium | Participants' TAK certificates lasted OpenTAKServer's default of 10 years, so a blocked account's certificate stayed valid (audit, 2026-12-14 and 2026-12-18) | The host page offers 3 days to no expiration (Program Owner, 2026-12-18), 1 month preselected; `ots_config.py` sets it only after the CA, server and gateway certificates are issued, because OpenTAKServer uses one option for all of them. Unit tests. `SIMULATED`: no phone has enrolled under it |
 | High | The TAK host's LoRa heartbeat carried no authentication and went on the participants' channel: anyone with that channel could forge one and make the host step down, or the standby take over (independent audit, 2026-12-18) | The heartbeat goes on the nodes' own channel (`ftx-nodes`, index 1, only on gateway radios) with a 128-bit keyed hash over its fields, the sender and a counter that only grows; the key is derived from `NODES_KEY`, made on the host and handed over with each approved join. Unit tests and the LoRa twin. `SIMULATED` |
 | High | When the first radio added to `bat0` dropped, the node took a new batman-adv originator address and its peer kept routing to the old one for up to 200 s. The WAN-independent test failed intermittently at `halow stopped` (#296, #312, #315) and the cable fallback in `mesh-hwsim.sh` in 1 of 3 runs (2026-12-18) | `bat0anchor`, a dummy interface that networkd adds to `bat0` alone; `ftx_mesh.py` adds the cable and radios after it, every 10 s, and puts the anchor back first if it ever is not. `mesh-hwsim-2026-12-18.json`, 5 of 5. `SIMULATED` |
@@ -278,6 +281,19 @@ tags.
 | Medium | The secret scan flagged a template placeholder (`hostapd.conf`) and the PEM armour text in the lab smoke test; neither holds a credential | Two narrow `.gitleaks.toml` allowlist entries, approved by the Program Owner on 2026-12-13. A literal passphrase or a certificate anywhere else still fails the scan (checked) |
 
 ### Open
+
+- Setup page security review, 2026-12-18. Checked and left as they
+  are: sessions, the form token and the cookie (HttpOnly, Secure,
+  SameSite=Strict); every page value from TAK, a radio or a request is
+  escaped, and account names and radio numbers are checked against a
+  fixed pattern first; replica downloads take only two file names and a
+  constant-time token. Open, for the Program Owner: the sign-in limit
+  is for the whole node, so anyone on the participant Wi-Fi can lock the
+  administrator out for 15 minutes with 10 wrong passwords; the page
+  has no sign-out, so a shared phone stays signed in for 12 hours; in
+  setup mode the unprotected setup page is plain HTTP, so a website open
+  on the same phone could submit its form (the setup Wi-Fi limits who
+  can reach it). No hardware test.
 
 - B-9 and B-16, December 17, `SIMULATED`. The setup HTTP tests cover
   administrator sign-in, session-bound review, cancellation, replay,
