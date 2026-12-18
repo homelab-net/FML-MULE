@@ -87,6 +87,8 @@ def test_the_authority_gateway_relays_through_the_tak_server(tmp_path: Path) -> 
     assert "--heard /var/lib/fml-ftx/gw/heard.json" in unit
     # The phones' clock offsets for ftx_clock.py (Program Owner, 2026-12-18).
     assert "--clock-samples /var/lib/fml-ftx/gw/clock-samples.json" in unit
+    # Each heartbeat names the blocklist for the standby (2026-12-18).
+    assert "--blocked-map /etc/fml-ftx/blocked-users.map" in unit
     clock = ROOT / "os" / "ftx-2027-iec" / "ftx_clock.py"
     assert "/var/lib/fml-ftx/gw/clock-samples.json" in clock.read_text()
 

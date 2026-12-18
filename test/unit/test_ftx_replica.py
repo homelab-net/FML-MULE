@@ -1379,3 +1379,24 @@ def test_promotion_lab_refuses_an_installed_destination(tmp_path: Path) -> None:
         lab.promote_refreshed(
             tmp_path, lab.replica.CONF, tmp_path, 0, lambda: pytest.fail("restore")
         )
+
+
+def test_the_copy_names_the_blocklist_it_was_made_with(tmp_path: Path) -> None:
+    """The standby compares this with the host's heartbeat (2026-12-18)."""
+    import hashlib
+
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    out = tmp_path / "replica"
+    empty = hashlib.sha256(b"").hexdigest()[: rp.BLOCKED_DIGEST_HEX]
+    manifest = rp.export(
+        out=out, ots_home=tmp_path / "ots", conf=conf, state=tmp_path, dump=lambda: b""
+    )
+    assert manifest["blocked"] == empty == rp.snapshot_blocked(out)
+    (conf / rp.BLOCKED_MAP).write_text('"alpha" 1;\n')
+    manifest = rp.export(
+        out=out, ots_home=tmp_path / "ots", conf=conf, state=tmp_path, dump=lambda: b""
+    )
+    want = hashlib.sha256(b'"alpha" 1;\n').hexdigest()[: rp.BLOCKED_DIGEST_HEX]
+    assert manifest["blocked"] == want == rp.snapshot_blocked(out)
+    assert rp.snapshot_blocked(tmp_path / "nowhere") is None

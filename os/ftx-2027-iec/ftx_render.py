@@ -674,6 +674,9 @@ def values_for(
                 "--clock-samples /var/lib/fml-ftx/gw/clock-samples.json "
                 # Says on LoRa that this node is the TAK host, so the standby
                 # can tell it from a broken HaLow link (B-26).
+                # Each heartbeat names the blocklist, so the standby can tell
+                # whether its copy has the latest blocks (2026-12-18).
+                "--blocked-map /etc/fml-ftx/blocked-users.map "
                 f"--heartbeat-send --epoch-file {EPOCH_FILE} "
                 f"--handover-file {HANDOVER_FILE} --heartbeat-file {HEARTBEAT_FILE}"
             )

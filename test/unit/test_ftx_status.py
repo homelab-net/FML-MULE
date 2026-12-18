@@ -224,3 +224,13 @@ def test_the_host_shows_whether_its_clock_was_confirmed(tmp_path: Path) -> None:
     assert "Clock confirmed" not in [
         n for n, _ in st.checks_for({"role": "access"}, "10.77.0.1")
     ]
+
+
+def test_a_host_that_took_over_shows_whether_its_blocklist_was_current(
+    tmp_path: Path,
+) -> None:
+    record = tmp_path / "takeover.json"
+    assert st.takeover_blocks(record)() == "unknown"
+    for value, want in (("current", "ok"), ("older", "bad"), ("unknown", "unknown")):
+        record.write_text(json.dumps({"epoch": 2, "blocked_list": value}))
+        assert st.takeover_blocks(record)() == want

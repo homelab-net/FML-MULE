@@ -1437,3 +1437,39 @@ def test_the_gateway_writes_phone_offsets_and_skips_its_own_events(
     )
     quiet.note_clock(_phone_position("ANDROID-b", now), now)
     assert quiet.clock == {}
+
+
+def test_the_heartbeat_names_the_hosts_blocklist_as_the_copy_does(
+    tmp_path: Path,
+) -> None:
+    """Same digest rule in the gateway and in ftx_replica (2026-12-18)."""
+    spec = importlib.util.spec_from_file_location(
+        "ftx_replica_for_gw", _TOOL.parents[2] / "os/ftx-2027-iec/ftx_replica.py"
+    )
+    assert spec is not None and spec.loader is not None
+    rp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rp)
+    blocked = tmp_path / rp.BLOCKED_MAP
+    assert gw.blocked_digest(str(blocked)) == rp.blocked_digest(tmp_path)
+    blocked.write_text('"alpha" 1;\n"bravo" 1;\n')
+    digest = gw.blocked_digest(str(blocked))
+    assert digest == rp.blocked_digest(tmp_path)
+    assert gw.BLOCKED_DIGEST_HEX == rp.BLOCKED_DIGEST_HEX
+    assert gw.blocked_digest(None) is None
+    # The largest counter and a long sender still fit, and the digest arrives.
+    raw = gw.heartbeat_payload(
+        (1 << 31) - 1, "handover", HB_KEY, "!ffffffff", (1 << 53) - 1, digest
+    )
+    assert len(raw) <= gw.HEARTBEAT_MAX
+    got = gw.read_heartbeat(_hb_packet(raw, frm="!ffffffff"), 1, HB_KEY, {})
+    assert got is not None and got["blocked"] == digest
+
+
+def test_a_heartbeat_with_a_malformed_blocklist_digest_is_dropped() -> None:
+    for bad in ("short", "0123456789AB", 12, "0123456789az"):
+        body = json.dumps(
+            {"e": 1, "s": "up", "f": "!host0001", "n": 5, "b": bad},
+            separators=(",", ":"),
+        ).encode()
+        raw = gw.HEARTBEAT_MAGIC + body + b" " + gw._heartbeat_tag(HB_KEY, body)
+        assert gw.read_heartbeat(_hb_packet(raw), 1, HB_KEY, {}) is None, bad

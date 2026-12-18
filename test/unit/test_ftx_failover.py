@@ -474,3 +474,47 @@ def test_returning_host_stops_before_export_and_holds_after_cut(
         with pytest.raises(SystemExit, match="unresolved"):
             fo.main([action])
     assert steps == ["stop", "export"]
+
+
+# A takeover from a copy older than the host's latest block (2026-12-18) -------
+
+
+@pytest.mark.parametrize(
+    ("heard", "copy", "want"),
+    [
+        ("0123456789ab", "0123456789ab", "current"),
+        ("0123456789ab", "ba9876543210", "older"),
+        (None, "0123456789ab", "unknown"),
+        ("0123456789ab", None, "unknown"),
+    ],
+)
+def test_a_takeover_records_whether_the_copy_had_the_hosts_blocks(
+    tmp_path: Path, heard: str | None, copy: str | None, want: str
+) -> None:
+    state = _standby_files(tmp_path)
+    manifest = state / "replica" / rp.MANIFEST
+    meta = json.loads(manifest.read_text())
+    if copy is not None:
+        meta["blocked"] = copy
+    manifest.write_text(json.dumps(meta))
+    beat = tmp_path / "hb.json"
+    heartbeat = hb(0, state="handover")
+    if heard is not None:
+        heartbeat["blocked"] = heard
+    beat.write_text(json.dumps(heartbeat))
+    got = fo.step(
+        NOW,
+        STANDBY,
+        DEP,
+        probe=lambda _addr: False,
+        rp=rp,
+        promote=lambda _number: 4,
+        step_down=lambda _hb: None,
+        state=state,
+        outage_file=state / fo.FAILOVER_STATE.name,
+        heartbeat_file=beat,
+    )
+    # The host is gone: the takeover happens whatever the blocklist says.
+    assert got["action"] == "promote" and f"blocked list {want}" in got["why"]
+    record = json.loads((state / fo.TAKEOVER).read_text())
+    assert record == {"epoch": 4, "blocked_list": want}
