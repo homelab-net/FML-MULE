@@ -1126,7 +1126,9 @@ CERT_LIFETIMES = {
     "90": "3 months",
     "180": "6 months",
     "365": "1 year",
-    "none": "No expiration (lasts as long as the exercise CA, 10 years)",
+    # Short: a select is as wide as its longest option, and a longer one
+    # overflowed a 320 px screen (setup_layout.py, 2026-12-18).
+    "none": "No expiration (10 years)",
 }
 #: Preselected on the host page: covers a rehearsal a week before the exercise
 #: and the exercise itself, and stops working within a month.
@@ -1724,7 +1726,7 @@ STYLE = (
     "body{font-family:sans-serif;max-width:46em;margin:1em auto;padding:0 1em;"
     "overflow-wrap:anywhere}"
     "table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3em .6em}"
-    "input,textarea{box-sizing:border-box;max-width:100%;font-size:1em}"
+    "input,textarea,select{box-sizing:border-box;max-width:100%;font-size:1em}"
     "fieldset{min-width:0;margin:.6em 0}summary,fieldset button{padding:.65em}"
     ".channel{background:#fff;width:min(280px,100% - 16px);padding:8px}"
     ".bad{color:#b00}.ok{color:#070}"
