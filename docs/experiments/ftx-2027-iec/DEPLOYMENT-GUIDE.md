@@ -1230,6 +1230,7 @@ keep it out of public places and out of this repository.
 | Nodes cannot reach each other | `iw dev wlan1 station dump` on each node lists the other; `batctl meshif bat0 interface` shows `wlan1: active`; `batctl meshif bat0 neighbors` lists the other node; `bridge link` shows `bat0` in `br0`; `journalctl -u wpa_supplicant@wlan1`; `dmesg \| grep -i morse` for driver errors. |
 | The LoRa gateway keeps restarting | `journalctl -u ftx-lora-gw`: "no Meshtastic radio plugged in" means no radio answered on USB. |
 | "No TAK restarts in the last hour" is red | `journalctl -u ftx-heal` names the process restarted; `/var/lib/fml-ftx/heal.json` keeps the last 20. |
+| Phones show connected to TAK but nothing new arrives, after RabbitMQ restarted | OpenTAKServer's connection handler does not reconnect to RabbitMQ. Within 30 s `ftx-heal` restarts OpenTAKServer and its two helpers, and the phones reconnect by themselves; the status page then shows "TAK services, after RabbitMQ restarted" as a restart (*simulated only*). If it does not, `sudo systemctl restart opentakserver.service`. |
 
 ## 13. After the exercise (*lab-tested on one node*)
 

@@ -31,7 +31,9 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   seconds and take turns at All Chat. Six faults are spread through it: the
   TAK connection service, the CoT parser, OpenTAKServer, RabbitMQ and
   PostgreSQL each killed outright, and every phone's connection cut at once.
-  `lab-up.sh`, re-run 10 seconds later, stands in for systemd's `Restart=`.
+  `lab-up.sh`, re-run 10 seconds later, stands in for systemd's `Restart=`,
+  and 30 seconds after that the soak applies `ftx_heal.py`'s RabbitMQ rule
+  as its timer would.
   It fails if any fault takes more than 180 seconds until every phone again
   sees every other phone, if any chat sent outside a fault and its recovery
   is lost, or if a service stops when no fault is running. Memory, database

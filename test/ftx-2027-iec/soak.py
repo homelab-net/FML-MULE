@@ -39,10 +39,14 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
+OS_DIR = HERE.parents[1] / "os" / "ftx-2027-iec"
 
 #: The units' RestartSec (templates/units/*.service: 5s) plus the time
 #: lab-up.sh takes to notice; a node's systemd would restart sooner.
 RESTART_S = 10
+#: ftx-heal.timer's interval on the TAK host; the stand-in waits this long,
+#: the worst case, before doing what ftx_heal.py would.
+HEAL_INTERVAL_S = 30
 #: Seconds a phone waits before reconnecting.
 RECONNECT_S = 5
 #: A fault not recovered within this many seconds fails the run. Chosen so a
@@ -423,6 +427,37 @@ def diagnose() -> None:
             print(f"--- {log}", *lines, sep="\n")
 
 
+def up_for(pattern: str) -> float | None:
+    """Seconds the oldest matching process has run, as systemd's active time."""
+    ticks = os.sysconf("SC_CLK_TCK")
+    uptime = float(Path("/proc/uptime").read_text().split()[0])
+    ages = []
+    for pid in pids(pattern):
+        with suppress(OSError, IndexError, ValueError):
+            stat = Path(f"/proc/{pid}/stat").read_text()
+            # proc(5): field 22, starttime, in clock ticks after boot; the
+            # fields after the command name in parentheses start at 3.
+            start = int(stat.rsplit(")", 1)[1].split()[19]) / ticks
+            ages.append(uptime - start)
+    return max(ages) if ages else None
+
+
+def heal_stand_in(address: str, domain: str) -> bool:
+    """Do what ftx_heal.py's broker rule does on a node, with processes."""
+    sys.path.insert(0, str(OS_DIR))
+    import ftx_heal
+
+    if not ftx_heal.broker_restarted(
+        up_for(SERVICES["rabbitmq"]), up_for(SERVICES["opentakserver"])
+    ):
+        return False
+    # systemctl restart opentakserver.service; PartOf= carries it to these.
+    for name in ("opentakserver", "eud_handler", "cot_parser"):
+        inject(name, [])
+    time.sleep(RESTART_S)
+    return restart(address, domain)
+
+
 def restart(address: str, domain: str, tries: int = 3, wait: float = 30) -> bool:
     """Re-run lab-up.sh as systemd would keep restarting; False if it never ran."""
     for attempt in range(tries):
@@ -489,6 +524,9 @@ def main(argv: list[str]) -> int:
                     if not restart(a.address, a.domain):
                         with run.lock:
                             run.log.restart_failed.add(name)
+                    time.sleep(HEAL_INTERVAL_S)
+                    if heal_stand_in(a.address, a.domain):
+                        print(f"{run.clock():7.1f}s heal: restarted TAK services")
             if now >= next_chat:
                 turn.choice(phones).chats.append(str(uuid.uuid4()))
                 next_chat = now + a.chat_seconds
