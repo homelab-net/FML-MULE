@@ -1,0 +1,12 @@
+# FTX 2027 experimental node ${node_name}: the anchor joins bat0 as soon as
+# bat0 exists, before any radio or cable (anchor.netdev).
+# Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
+[Match]
+Name=bat0anchor
+
+[Network]
+BatmanAdvanced=bat0
+# A bat0 member carries no address of its own. systemd.network(5),
+# LinkLocalAddressing=: "Defaults to no when KeepMaster= or Bridge= is set
+# ..., or ipv6 otherwise."
+LinkLocalAddressing=no

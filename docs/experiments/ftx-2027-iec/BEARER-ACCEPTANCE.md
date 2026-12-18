@@ -111,11 +111,14 @@ Proceed only once Phase 1 is demonstrated for the available hardware.
 | D6 | Increasing separation | Record per-bearer measured loss and application behavior, no inferred threshold |
 | D7 | Restore each missing link | Observe rejoin, reconnect, no duplicate relay, and status recovery |
 | D8 | Authority loss | Existing O-22 takeover and credential-continuity procedure |
+| D9 | HaLow interrupted with the join cable left in | The cable carries native TAK and maps; `sudo batctl meshif bat0 originators \| head -1` still names `bat0anchor` as `MainIF` on both nodes |
 
 A LoRa-only interval does not imply access to remote tiles, files,
 web login, or new certificate enrollment. Local pre-staged maps may
 remain available. A missing radio must not cause false health or
-unsafe automatic authority promotion.
+unsafe automatic authority promotion. In D1, D2 and D9, check `MainIF`
+on both nodes before and after: it stays `bat0anchor` whichever link
+drops (`os/ftx-2027-iec/ftx_mesh.py`).
 
 ## Evidence and closure
 

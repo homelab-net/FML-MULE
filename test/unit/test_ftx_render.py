@@ -461,8 +461,26 @@ def test_every_node_joins_the_mesh_by_batman_adv_not_by_bridging_its_port(
     assert "Bridge=br0" in (net / "14-ftx-bat0.network").read_text()
     uplink = (net / "12-ftx-uplink.network").read_text()
     # FML-ADR-056: a wired field link is a hard interface, never a bridge port.
-    assert "BatmanAdvanced=bat0" in uplink
-    assert "Bridge=" not in uplink.split("[Network]")[1]
+    # ftx_mesh.py adds it to bat0 after the anchor; networkd keeps its hands off.
+    assert "KeepMaster=yes" in uplink
+    assert "\nBatmanAdvanced=" not in uplink and "\nBridge=" not in uplink
+    manifest = json.loads((out / "etc/fml-ftx/node.json").read_text())
+    assert manifest["uplink_interface"] == "eth0"
+    # Only the anchor is a networkd member of bat0, so it is always the first.
+    anchor = (net / "13-ftx-anchor.netdev").read_text()
+    assert "Kind=dummy" in anchor and "Name=bat0anchor" in anchor
+    assert "MTUBytes=1560" in anchor
+    members = [
+        f.name for f in net.iterdir() if "\nBatmanAdvanced=bat0" in f.read_text()
+    ]
+    assert members == ["14-ftx-anchor.network"]
+    macs = {
+        f: [
+            x for x in (net / f).read_text().splitlines() if x.startswith("MACAddress=")
+        ]
+        for f in ("10-ftx-br0.netdev", "13-ftx-bat0.netdev", "13-ftx-anchor.netdev")
+    }
+    assert len({m[0] for m in macs.values()}) == 3, macs
 
 
 def test_a_halow_link_renders_its_mesh_profile_and_the_s1g_supplicant(
@@ -484,7 +502,7 @@ def test_a_halow_link_renders_its_mesh_profile_and_the_s1g_supplicant(
     dropin = out / "etc/systemd/system/wpa_supplicant@wlan1.service.d/ftx-s1g.conf"
     assert "wpa_supplicant_s1g" in dropin.read_text()
     member = (out / "etc/systemd/network/15-ftx-mesh-wlan1.network").read_text()
-    assert "BatmanAdvanced=bat0" in member
+    assert "KeepMaster=yes" in member and "\nBatmanAdvanced=" not in member
     assert "ConfigureWithoutCarrier" not in member.split("[Match]")[1]
     manifest = (out / "etc/fml-ftx/node.json").read_text()
     assert '"wlan1"' in manifest

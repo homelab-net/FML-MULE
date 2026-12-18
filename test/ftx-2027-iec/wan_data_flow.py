@@ -45,7 +45,8 @@ NAMESPACES = ("ftxb", "ftxeuda", "ftxeudb")
 # Preserve the existing lab window. Job 154007840638 saw ping return
 # after three unreachable errors in two seconds, before the mesh converged.
 MESH_WINDOW_S = 30
-ANCHOR = "anchor0"
+# The installed peerless first member of bat0 (ftx_mesh.ANCHOR, B-13).
+ANCHOR = "bat0anchor"
 PING = ["/usr/bin/ping", "-c", "1", "-w", "1", "10.77.0.1"]
 
 
@@ -107,17 +108,18 @@ def batctl(*args: str) -> None:
 
 
 def attach_mesh(
-    interfaces: tuple[str, str], mac: str, *, stable_primary: bool = False
+    interfaces: tuple[str, str], mac: str, *, stable_primary: bool = True
 ) -> None:
-    """Use the FTX BATMAN_IV configuration on both radio stand-ins."""
+    """Use the installed FTX BATMAN_IV configuration on both radio stand-ins."""
     batctl("routing_algo", "BATMAN_IV")
     if stable_primary:
-        # Diagnostic only. ip-link(8) "dummy - Dummy network interface".
-        # Linux v7.0 net/batman-adv/hard-interface.c selects the first
-        # active member: "if (!primary_if)" then
-        # "batadv_primary_if_select(bat_priv, hard_iface);".
-        # By default the first radio is primary. Compare a peerless member
-        # with the same test MTU and a distinct synthetic address.
+        # As installed: templates/anchor.netdev is bat0's first member and
+        # ftx_mesh.py adds the radios after it. ip-link(8) "dummy - Dummy
+        # network interface". Linux net/batman-adv/hard-interface.c selects
+        # the first active member: "if (!primary_if)" then
+        # "batadv_primary_if_select(bat_priv, hard_iface);". Without it
+        # (--unanchored) the first radio is primary, and stopping it changes
+        # the node's originator address (ftx_mesh.py gives the effect).
         ip("link", "add", ANCHOR, "type", "dummy")
         ip("link", "set", ANCHOR, "address", mac[:-2] + "03", "mtu", "1560", "up")
         batctl("meshif", "bat0", "interface", "add", ANCHOR)
@@ -130,7 +132,7 @@ def attach_mesh(
     ip("link", "set", "bat0", "up")
 
 
-def build_topology(*, stable_primary: bool = False) -> None:
+def build_topology(*, stable_primary: bool = True) -> None:
     """Connect A and B over two independent batman-adv hard links."""
     for name in NAMESPACES:
         ip("netns", "add", name)
@@ -274,7 +276,7 @@ def check_node(side: str, stable_primary: bool) -> None:
     check_isolation(expected)
 
 
-def isolation(*, stable_primary: bool = False) -> None:
+def isolation(*, stable_primary: bool = True) -> None:
     """Fail if any participant or node has an uplink or default route."""
     check_node("a", stable_primary)
     with netns("ftxb"):
@@ -394,11 +396,12 @@ def main() -> int:
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--browser-python", type=Path)
     parser.add_argument(
-        "--stable-primary",
+        "--unanchored",
         action="store_true",
-        help="Compare a peerless mesh primary in this isolated lab only",
+        help="Leave out the installed bat0 anchor, to reproduce the radio primary",
     )
     args = parser.parse_args()
+    stable = not args.unanchored
     if os.getpid() != 1:
         raise RuntimeError("requires isolated PID and network namespaces")
     args.out.unlink(missing_ok=True)
@@ -411,9 +414,9 @@ def main() -> int:
         check=True,
     )
     timings: dict[str, float] = {}
-    print(f"Mesh diagnostic stable_primary={args.stable_primary}", flush=True)
-    build_topology(stable_primary=args.stable_primary)
-    isolation(stable_primary=args.stable_primary)
+    print(f"Mesh diagnostic stable_primary={stable}", flush=True)
+    build_topology(stable_primary=stable)
+    isolation(stable_primary=stable)
     results.add("WAN absent before data flow", True)
     # Wait for the real mesh to learn both translation tables.
     with netns("ftxeudb"):
@@ -558,12 +561,12 @@ def main() -> int:
         finally:
             alpha.close()
             bravo.close()
-    isolation(stable_primary=args.stable_primary)
+    isolation(stable_primary=stable)
     results.add("WAN absent after data flow", True)
     evidence = {
         "tier": "SIMULATED",
         "topology": "real OTS, BATMAN_IV, two IP radio surrogates, two native EUDs",
-        "stable_primary": args.stable_primary,
+        "stable_primary": stable,
         "icmp_wait_s": timings,
         "wan_denied": True,
         "results": results.rows,

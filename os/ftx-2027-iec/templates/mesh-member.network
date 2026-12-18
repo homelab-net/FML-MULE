@@ -1,11 +1,9 @@
 # FTX 2027 experimental node ${node_name}: radio mesh link ${interface}
-# (${bearer}) joins the mesh as a batman-adv hard interface, once
-# wpa_supplicant has joined its 802.11s mesh.
+# (${bearer}). wpa_supplicant joins its 802.11s mesh; ftx_mesh.py then adds
+# it to bat0 as a batman-adv hard interface, once it has carrier and after
+# the anchor (anchor.netdev). networkd sets only the MTU: a member networkd
+# added itself could come before the anchor and take the originator address.
 # Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
-#
-# ConfigureWithoutCarrier= is left unset on purpose (default false): a mesh
-# point has no carrier until it has joined, so networkd waits for the join
-# before adding it to bat0 (os/config/networkd.conf.template).
 [Match]
 Name=${interface}
 
@@ -13,4 +11,11 @@ Name=${interface}
 MTUBytes=1560
 
 [Network]
-BatmanAdvanced=bat0
+# ftx_mesh.py owns this link's place in bat0. systemd.network(5),
+# KeepMaster=: "When enabled, the current master interface index will not be
+# changed, and BatmanAdvanced=, Bond=, Bridge=, and VRF= settings are
+# ignored." "Defaults to false." It also turns off link-local addressing:
+# LinkLocalAddressing= "Defaults to no when KeepMaster= or Bridge= is set".
+# ActivationPolicy= is left at "up" ("the default"): networkd "will set the
+# link up ... when the interface is (re)configured".
+KeepMaster=yes

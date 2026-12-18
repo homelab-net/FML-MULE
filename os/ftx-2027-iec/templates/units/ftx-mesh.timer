@@ -1,0 +1,13 @@
+# FTX 2027 experimental node ${node_name}: add the cable and radio mesh links
+# to bat0 once they have carrier, after the anchor (ftx_mesh.py). A link that
+# comes back joins within about 10 s.
+[Unit]
+Description=Keep the FTX mesh members in order
+
+[Timer]
+OnBootSec=5s
+OnUnitActiveSec=10s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
