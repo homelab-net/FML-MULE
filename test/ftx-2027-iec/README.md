@@ -43,9 +43,11 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   refusal without relaying the second, then relays after **Allow**.
   This tests neither the download transport nor physical radios.
 - `failover-twin.py` sends the TAK host's heartbeat between two simulated
-  radios and lets the takeover check decide: no takeover while the host is
-  heard on LoRa, a takeover after 3 minutes of simulated monotonic silence, the old host stepping down
-  (backlog B-26).
+  radios on the nodes' channel, with its keyed hash, and lets the takeover
+  check decide: a heartbeat made with another key and one with an old
+  counter are not recorded; no takeover while the host is heard on LoRa, a
+  takeover after 3 minutes of simulated monotonic silence, the old host
+  stepping down (backlog B-26).
 
 - `mesh-hwsim.sh`, on a Linux VM or machine with `mac80211_hwsim` (not CI):
   two nodes from the renderer's own files, linked by batman-adv over an 802.11s

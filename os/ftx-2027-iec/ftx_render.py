@@ -59,6 +59,13 @@ MESH_DRIVERS = {"halow": "morse", "wifi": "mt76x2u"}
 MESH_BEARERS = tuple(MESH_DRIVERS)
 #: secrets.env key for every mesh link's SAE passphrase.
 MESH_SECRET = "MESH_SAE"  # noqa: S105 (a key name, not a secret)
+#: The nodes' shared secret: the nodes' LoRa channel key and the TAK host's
+#: heartbeat key are derived from it (ftx_radio.py, fml-lora-gw.py; B-26).
+NODES_SECRET = "NODES_KEY"  # noqa: S105 (a key name, not a secret)
+#: Where the node keeps it for the gateway's LoadCredential=, root-only.
+NODES_KEY_FILE = "/etc/fml-ftx/nodes.key"
+#: The nodes' channel name on a gateway radio (ftx_radio.NODES_CHANNEL).
+NODES_CHANNEL = "ftx-nodes"
 
 #: Keys that would put a secret into a file meant to be copied between nodes.
 #: The check is by key name, which is the mistake that actually happens.
@@ -431,7 +438,13 @@ def check(deployment: dict[str, Any], node: dict[str, Any], root: Path = REPO) -
 
 def join_secrets(index: int, values: dict[str, str]) -> dict[str, str]:
     """B-26, TBR-SEC-01: issue replica access only to the designated standby."""
-    allowed = {"WIFI_PSK", "MESHTASTIC_PSK", MESH_SECRET, "HOST_CA_PEM_B64"}
+    allowed = {
+        "WIFI_PSK",
+        "MESHTASTIC_PSK",
+        MESH_SECRET,
+        NODES_SECRET,
+        "HOST_CA_PEM_B64",
+    }
     if index == STANDBY_INDEX:
         allowed.add("REPLICA_TOKEN")
     return {key: value for key, value in values.items() if key in allowed}
@@ -633,6 +646,17 @@ def values_for(
             # (!xxxxxxxx) whose traffic is dropped". Omission disables the
             # file check. Only the host and its standby share the list (B-18).
             common += " --refused-radios /etc/fml-ftx/refused-radios.txt"
+        # The TAK host's heartbeat rides the nodes' own channel with a keyed
+        # hash (B-26; Program Owner, 2026-12-18). Without NODES_KEY, as on a
+        # node joined before it existed, no heartbeat is sent or accepted, so
+        # nothing takes over by itself until the node joins again.
+        if secrets.get(NODES_SECRET):
+            common += (
+                f" --nodes-channel {NODES_CHANNEL}"
+                " --heartbeat-key-file %d/nodes-key"
+                " --heartbeat-seq /var/lib/fml-ftx/gw/heartbeat-seq"
+                " --heartbeat-seen /var/lib/fml-ftx/gw/heartbeat-seen.json"
+            )
         if n.role == "authority":
             # Relays between OpenTAKServer and LoRa all the time.
             # Radios refused from the setup wizard, and the TAK users it heard
@@ -683,6 +707,16 @@ def values_for(
         "map_rows": map_rows,
         "deployment_name": deployment.get("name", "exercise"),
         "gw_args": gw_args,
+        # systemd.exec(5), LoadCredential=: "The data is only accessible to the
+        # user associated with the unit, via the User=/DynamicUser= settings
+        # (as well as the superuser)", at $CREDENTIALS_DIRECTORY, which the
+        # gateway's arguments name as %d (systemd.unit(5): "Credentials
+        # directory"). The file itself stays root-only, mode 0600.
+        "gw_credentials": (
+            f"LoadCredential=nodes-key:{NODES_KEY_FILE}"
+            if n.lora_device and secrets.get(NODES_SECRET)
+            else "# No nodes' key: no heartbeat (B-26)."
+        ),
         "recover_gateway": (
             "ExecStartPre=+/usr/bin/python3 /opt/fml-ftx/repo/"
             "os/ftx-2027-iec/ftx_replica.py recover"
@@ -772,6 +806,14 @@ def render(
             if rel.startswith("etc/wpa_supplicant/"):
                 p.chmod(0o600)  # carries the mesh passphrase
             written.append(p)
+    if n.lora_device and secrets.get(NODES_SECRET):
+        # The gateway's heartbeat key source (B-26), root-only; the unit
+        # passes it with LoadCredential=.
+        p = out / NODES_KEY_FILE.lstrip("/")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(secrets[NODES_SECRET] + "\n", "utf-8")
+        p.chmod(0o600)
+        written.append(p)
     for m in maps:
         p = out / "var/lib/fml-ftx/www/sources" / f"{m['id']}.xml"
         p.parent.mkdir(parents=True, exist_ok=True)
