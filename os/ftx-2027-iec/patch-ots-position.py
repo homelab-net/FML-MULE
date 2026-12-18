@@ -236,6 +236,28 @@ def install_geochat_migration(site: Path) -> None:
     model.write_text(patched, "utf-8")
 
 
+EUD_ANCHOR = """                try:
+                    db.session.add(eud)
+                    db.session.commit()
+                except sqlalchemy.exc.IntegrityError:
+                    db.session.rollback()
+"""
+EUD_MARKER = """                    # FTX: report a callsign another device holds.
+                    from opentakserver.ftx_callsign import note_conflict
+
+                    note_conflict(db.session, EUD, eud.uid, self.callsign)
+"""
+
+
+def patch_eud_handler(source: str) -> str:
+    """Report, without changing, OTS 1.8.4's drop of a reused callsign."""
+    if EUD_MARKER in source:
+        return source
+    if source.count(EUD_ANCHOR) != 1:
+        raise ValueError("pinned OTS EUD handler source differs")
+    return source.replace(EUD_ANCHOR, EUD_ANCHOR + EUD_MARKER, 1)
+
+
 def main() -> None:
     """Patch the installed, version-checked API module."""
     if len(sys.argv) != 2 or version("opentakserver") != "1.8.4":
@@ -246,6 +268,10 @@ def main() -> None:
     compile(parser_source, str(parser), "exec")
     install_geochat_migration(site)
     parser.write_text(parser_source, "utf-8")
+    handler = site / "eud_handler/EudHandler.py"
+    handler_source = patch_eud_handler(handler.read_text("utf-8"))
+    compile(handler_source, str(handler), "exec")
+    handler.write_text(handler_source, "utf-8")
     api = site / "blueprints/ots_api/api.py"
     patched = patch_source(api.read_text("utf-8"))
     compile(patched, str(api), "exec")

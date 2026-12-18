@@ -234,3 +234,16 @@ def test_a_host_that_took_over_shows_whether_its_blocklist_was_current(
     for value, want in (("current", "ok"), ("older", "bad"), ("unknown", "unknown")):
         record.write_text(json.dumps({"epoch": 2, "blocked_list": value}))
         assert st.takeover_blocks(record)() == want
+
+
+def test_the_host_shows_a_callsign_two_devices_tried(tmp_path: Path) -> None:
+    report = tmp_path / "callsign-conflicts.json"
+    now = 1_800_000_000.0
+    assert st.callsigns_unique(report, lambda: now)() == "ok"
+    report.write_text(json.dumps([{"callsign": "BRAVO-1", "at": now - 60}]))
+    assert st.callsigns_unique(report, lambda: now)() == "bad"
+    assert st.callsigns_unique(report, lambda: now + 3600)() == "ok"
+    report.write_text("not json")
+    assert st.callsigns_unique(report, lambda: now)() == "unknown"
+    names = [n for n, _ in st.checks_for({"role": "authority"}, "10.77.0.1")]
+    assert "No callsign used by two devices" in names

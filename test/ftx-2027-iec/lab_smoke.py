@@ -625,6 +625,17 @@ def main(argv: list[str]) -> int:
             "known OTS 1.8.4 defect: reused callsign on a new device is dropped",
             not any(e.get("uid") == uc for e in seen),
         )
+        # The drop is reported for the administrator (ftx_callsign.py,
+        # Program Owner 2026-12-18), which is what makes it no longer silent.
+        report = Path("/var/lib/fml-ftx/ots-reports/callsign-conflicts.json")
+        try:
+            clashes = json.loads(report.read_text())
+        except (OSError, ValueError):
+            clashes = []
+        res.add(
+            "the reused callsign is reported for the administrator",
+            any(e.get("callsign") == cb and e.get("uid") == uc for e in clashes),
+        )
         dup.close()
         sb.close()
 

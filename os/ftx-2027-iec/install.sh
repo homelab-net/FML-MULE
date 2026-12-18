@@ -348,6 +348,10 @@ if [ "$SOFT_ROLE" = authority ]; then
   site=$("$PREFIX/ots-venv/bin/python" -c 'import opentakserver,os; print(os.path.dirname(opentakserver.__file__))')
   # Narrow opt-in adapter; installed locally, no extra service or dependency.
   install -m 0644 "$HERE/ftx_browser_position.py" "$site/ftx_browser_position.py"
+  # Reports a callsign a second device tries to use, which OTS 1.8.4 drops
+  # silently (Program Owner, 2026-12-18); the status and setup pages read it.
+  install -m 0644 "$HERE/ftx_callsign.py" "$site/ftx_callsign.py"
+  install -d -m 0750 -o ots -g ftx-setup "$STATE/ots-reports"
   "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-position.py" "$site"
   ots_flask() {
     # The secrets reach flask through the environment file the units use, read

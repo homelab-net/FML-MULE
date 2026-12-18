@@ -139,6 +139,37 @@ def clock_confirmed(path: Path = CLOCK_STATE) -> Check:
     return run
 
 
+#: Written by OpenTAKServer's patched EUD handler (ftx_callsign.py) when a
+#: second device tries a callsign another device holds; OTS 1.8.4 drops it.
+CALLSIGN_REPORT = Path("/var/lib/fml-ftx/ots-reports/callsign-conflicts.json")
+#: How far back the status page looks for a clash.
+CALLSIGN_WINDOW_S = 3600
+
+
+def callsigns_unique(
+    path: Path = CALLSIGN_REPORT, now: Callable[[], float] = time.time
+) -> Check:
+    """Check that no second device tried a callsign in use in the last hour."""
+
+    def run() -> str:
+        try:
+            entries = json.loads(path.read_text("utf-8"))
+        except FileNotFoundError:
+            return "ok"
+        except (OSError, ValueError):
+            return "unknown"
+        if not isinstance(entries, list):
+            return "unknown"
+        recent = [
+            e
+            for e in entries
+            if isinstance(e, dict) and now() - float(e.get("at", 0)) < CALLSIGN_WINDOW_S
+        ]
+        return "bad" if recent else "ok"
+
+    return run
+
+
 #: Written by ftx_failover.py when this node took over as the TAK host.
 TAKEOVER = Path("/var/lib/fml-ftx/takeover.json")
 
@@ -258,6 +289,7 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
         out.insert(2, ("TAK server process", unit_active("opentakserver.service")))
         out.append(("No TAK restarts in the last hour", no_recent_restarts()))
         out.append(("Clock confirmed", clock_confirmed()))
+        out.append(("No callsign used by two devices", callsigns_unique()))
         if TAKEOVER.exists():
             out.append(("Blocked list current after takeover", takeover_blocks()))
     if node.get("lora"):
