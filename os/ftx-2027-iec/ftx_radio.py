@@ -9,6 +9,10 @@ package, pinned in tools/requirements-lora.txt).
 Usage:
   ftx_radio.py check --dev PATH
       Open and close a local Meshtastic session without changing settings.
+  ftx_radio.py power-cycle --yes [--dev PATH]
+      By hand, for a radio that stopped answering: cut USB power for 10 s and
+      check it answers (ftx_usb_power.py). Raspberry Pi 4 only. Every USB device
+      loses power, so a USB mesh link drops too. Settings do not change.
   ftx_radio.py configure --conf /etc/fml-ftx (--dev PATH | --tcp HOST[:PORT])
   ftx_radio.py detect --conf /etc/fml-ftx
       Find this node's own radio among the USB serial devices, set it up, and
@@ -37,6 +41,7 @@ import hashlib
 import hmac
 import logging
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -47,6 +52,7 @@ from typing import Any
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ftx_usb_power
 from ftx_durable import directory_lock, publish_record
 
 #: Deployment region profile -> the Meshtastic firmware's RegionCode name.
@@ -396,18 +402,82 @@ def ensure(conf: Path, link: Path, devices: list[str]) -> str | None:
     return found
 
 
+def stable_name(dev: str | None, conf: Path, devices: list[str]) -> str:
+    """Return the radio's by-id name, which survives unplugging.
+
+    ttyACM0 can come back as ttyACM1 (bench, 2026-12-18). With no --dev, the
+    node's own radio, else the only device plugged in.
+    """
+    if dev:
+        same = [d for d in devices if Path(d).resolve() == Path(dev).resolve()]
+        if not same and not dev.startswith(str(SERIAL_BY_ID)):
+            have = ", ".join(devices) or "no USB serial device"
+            raise ftx_usb_power.PowerError(f"{dev} is not plugged in; found {have}")
+        return same[0] if same else dev
+    path = conf / "node.yml"
+    node = yaml.safe_load(path.read_text()) if path.exists() else {}
+    if named := (node or {}).get("lora_device"):
+        return str(named)
+    if len(devices) == 1:
+        return devices[0]
+    raise ftx_usb_power.PowerError("name the radio with --dev")
+
+
+def wait_for_answer(dev: str, seconds: float = READBACK_S) -> None:
+    """Wait until the radio is back on USB and answers."""
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        if Path(dev).exists():
+            iface = try_connect(dev, None, CONNECT_TIMEOUT_S + 5)
+            if iface is not None:
+                iface.close()
+                return
+        time.sleep(2)
+    raise ftx_usb_power.PowerError(
+        f"{dev} still does not answer. A radio with its own battery keeps running "
+        "through this: restart it by its button"
+    )
+
+
+def power_cycle(dev: str | None, conf: Path, confirmed: bool) -> int:
+    """Cut and restore USB power for a radio that stopped answering."""
+    try:
+        radio = stable_name(dev, conf, serial_devices())
+        ftx_usb_power.check_board(Path("/"))
+        if not confirmed:
+            print(
+                f"would cut power to every USB device on this node to revive {radio}; "
+                "a USB mesh link drops for up to a minute. Add --yes to do it."
+            )
+            return 2
+        print(f"cutting USB power for {ftx_usb_power.OFF_S:g} s", flush=True)
+        ftx_usb_power.ignore_disconnects()
+        ftx_usb_power.power_cycle(Path("/"), lambda: wait_for_answer(radio))
+    except (ftx_usb_power.PowerError, OSError, subprocess.SubprocessError) as e:
+        print(f"power cycle: {e}", file=sys.stderr)
+        return 1
+    print(f"{radio} answers")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     """Command-line entry point."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("command", choices=["check", "configure", "detect", "ensure", "url"])
+    p.add_argument(
+        "command",
+        choices=["check", "configure", "detect", "ensure", "power-cycle", "url"],
+    )
     p.add_argument("--conf", type=Path, default=Path("/etc/fml-ftx"))
     p.add_argument("--dev")
+    p.add_argument("--yes", action="store_true", help="power-cycle: do it")
     p.add_argument("--tcp", help="a simulated radio's HOST[:PORT], for the lab")
     p.add_argument("--link", type=Path, default=RADIO_LINK)
     a = p.parse_args(argv)
     # The library logs a traceback each time a radio drops the link to reboot,
     # which configure() expects; its own message says what went wrong.
     logging.getLogger("meshtastic").setLevel(logging.CRITICAL)
+    if a.command == "power-cycle":
+        return power_cycle(a.dev, a.conf, a.yes)
     if a.command == "url":
         print(channel_url(wanted(a.conf)))
     elif a.command == "check":
