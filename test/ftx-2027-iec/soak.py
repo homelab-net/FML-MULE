@@ -376,6 +376,13 @@ def inject(name: str, phones: list[Phone]) -> None:
     for pid in pids(SERVICES[name]):
         with suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)
+        # This run is PID 1 of its namespace, so a daemon that detached
+        # (RabbitMQ's beam.smp) is its child once killed, and stays a zombie
+        # until reaped. lab-up.sh's `pgrep -x beam.smp` then still finds it
+        # and never starts RabbitMQ again (first CI run, 2026-12-18). On a
+        # node, systemd is PID 1 and reaps. Not our child: nothing to do.
+        with suppress(ChildProcessError):
+            os.waitpid(pid, 0)
 
 
 def lab_up(address: str, domain: str, first: bool) -> bool:
