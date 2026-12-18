@@ -2345,3 +2345,73 @@ def test_the_host_page_names_a_callsign_two_devices_use(
     assert "Callsign used by two devices: &lt;b&gt;BRAVO-1&lt;/b&gt;" in body
     wiz.clock = lambda: now + 3600
     assert "Callsign used by two devices" not in wiz.home("tok").decode()
+
+
+# --- security review, 2026-12-18 ---------------------------------------------
+
+
+def test_parallel_wrong_passwords_cannot_pass_the_attempt_limit() -> None:
+    release = threading.Event()
+    lock = threading.Lock()
+    checked: list[str] = []
+    refused: list[None] = []
+
+    def slow_verify(password: str) -> bool:
+        with lock:
+            checked.append(password)
+        release.wait(5)
+        return False
+
+    gate = su.Gate(slow_verify)
+    tries = 3 * su.MAX_FAILED_LOGINS
+
+    def guess() -> None:
+        if gate.login("wrong") is None:
+            with lock:
+                refused.append(None)
+
+    threads = [threading.Thread(target=guess) for _ in range(tries)]
+    for t in threads:
+        t.start()
+    # Every guess either reaches the TAK check or is turned away at once.
+    for _ in range(500):
+        with lock:
+            if len(checked) + len(refused) >= tries:
+                break
+        threading.Event().wait(0.01)
+    release.set()
+    for t in threads:
+        t.join(5)
+    assert len(checked) == su.MAX_FAILED_LOGINS
+    assert len(refused) == tries
+    assert gate.locked()
+
+
+@pytest.mark.parametrize("length", ["-1", "lots"])
+def test_a_bad_form_length_is_answered_not_read_to_the_end(
+    server: tuple[int, FakeApi], length: str
+) -> None:
+    import socket
+
+    port, _ = server
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+        s.sendall(
+            b"POST /setup/login HTTP/1.1\r\nHost: x\r\n"
+            b"Content-Type: application/x-www-form-urlencoded\r\n"
+            b"Content-Length: " + length.encode() + b"\r\n\r\npassword=wrong"
+        )
+        # The connection stays open, as an attacker's would.
+        answer = s.recv(200)
+    assert answer.startswith(b"HTTP/1.0 200") or answer.startswith(b"HTTP/1.0 401")
+
+
+def test_every_page_carries_the_content_security_policy(
+    server: tuple[int, FakeApi],
+) -> None:
+    port, _ = server
+    _, headers, _ = _req(port, "GET", "/setup/")
+    policy = headers["Content-Security-Policy"]
+    assert policy == su.PAGE_CSP
+    for directive in ("frame-ancestors 'none'", "form-action 'self'"):
+        assert directive in policy
+    assert "default-src 'none'" in policy

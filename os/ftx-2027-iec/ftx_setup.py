@@ -99,6 +99,24 @@ MAX_FAILED_LOGINS = 10
 LOCKOUT_S = 15 * 60
 #: A wizard session lasts an exercise day.
 SESSION_S = 12 * 3600
+#: The largest form body read. The biggest form is the user list.
+MAX_FORM_BYTES = 65536
+#: Content-Security-Policy for every page (security review, 2026-12-18). MDN:
+#: default-src "Serves as a fallback for the other fetch directives", but not
+#: for form-action, frame-ancestors or base-uri, so those are named. img-src
+#: "Specifies valid sources of images and favicons": the area picker's tiles
+#: come from this page's own basemap/ path. 'unsafe-inline' allows inline
+#: <script> and <style>, which the area picker and STYLE are; nothing is
+#: loaded from anywhere else. form-action "Restricts the URLs which can be used
+#: as the target of a form submissions"; frame-ancestors "Specifies valid
+#: parents that may embed a page" (X-Frame-Options DENY stays for older
+#: browsers); base-uri "Restricts the URLs which can be used in a document's
+#: <base> element". Without this header a browser applies no policy at all.
+PAGE_CSP = (
+    "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; "
+    "script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; "
+    "base-uri 'none'"
+)
 #: Limit pending node requests per source address.
 JOIN_LIMIT = 5
 JOIN_WINDOW_S = 10 * 60
@@ -434,6 +452,7 @@ class Gate:
         self.failures: list[float] = []
         self.sessions: dict[str, tuple[float, str]] = {}
         self.disconnect_reviews: dict[str, str] = {}
+        self.checking = 0
         self.lock = threading.Lock()
 
     def locked(self) -> bool:
@@ -445,9 +464,19 @@ class Gate:
     def login(self, password: str) -> str | None:
         """Return a session or None for a refusal. Report outages separately."""
         with self.lock:
-            if self.locked():
+            # Count guesses still being checked as failures, or parallel
+            # requests all pass this test before the first failure is noted
+            # (security review, 2026-12-18).
+            if self.locked() or (
+                len(self.failures) + self.checking >= MAX_FAILED_LOGINS
+            ):
                 return None
-        ok = bool(password) and self.verify(password)
+            self.checking += 1
+        try:
+            ok = bool(password) and self.verify(password)
+        finally:
+            with self.lock:
+                self.checking -= 1
         with self.lock:
             if not ok:
                 self.failures.append(self.clock())
@@ -1767,7 +1796,11 @@ STYLE = (
     "body{font-family:sans-serif;max-width:46em;margin:1em auto;padding:0 1em;"
     "overflow-wrap:anywhere}"
     "table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3em .6em}"
-    "input,textarea,select{box-sizing:border-box;max-width:100%;font-size:1em}"
+    "input,textarea,select{box-sizing:border-box;max-width:100%;font-size:1em;"
+    "padding:.3em}"
+    # WCAG 2.2 2.5.8: targets "at least 24 by 24 CSS pixels" (setup_layout.py).
+    "button{font:inherit;padding:.4em .8em}input[type=checkbox]{width:1.5em;"
+    "height:1.5em;vertical-align:middle}"
     "fieldset{min-width:0;margin:.6em 0}summary,fieldset button{padding:.65em}"
     ".channel{background:#fff;width:min(280px,100% - 16px);padding:8px}"
     ".bad{color:#b00}.ok{color:#070}"
@@ -2733,6 +2766,7 @@ def make_handler(wiz: Wizard) -> type:
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", PAGE_CSP)
             if cookie:
                 self.send_header("Set-Cookie", cookie)
             self.end_headers()
@@ -2762,7 +2796,13 @@ def make_handler(wiz: Wizard) -> type:
             )
 
         def _form(self) -> dict[str, str]:
-            length = min(int(self.headers.get("Content-Length") or 0), 65536)
+            # A negative length would read until the client closes, and text
+            # would raise before any answer (security review, 2026-12-18).
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            length = max(0, min(length, MAX_FORM_BYTES))
             return {
                 k: v[0]
                 for k, v in urllib.parse.parse_qs(
