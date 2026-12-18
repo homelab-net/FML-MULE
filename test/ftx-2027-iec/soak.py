@@ -96,6 +96,14 @@ class Log:
     restart_failed: set[str] = field(default_factory=set)
 
 
+def unseen(log: Log, phones: list[str], after: float) -> list[str]:
+    """Pairs, as "receiver<-sender", with no position after the given time."""
+    seen = {(r, s) for r, s, at in log.positions if at > after}
+    return [
+        f"{r}<-{s}" for r in phones for s in phones if r != s and (r, s) not in seen
+    ]
+
+
 def recovery(log: Log, phones: list[str], fault_at: float) -> float | None:
     """Seconds after fault_at until every phone saw every other one, or None."""
     first: dict[tuple[str, str], float] = {}
@@ -120,6 +128,7 @@ def analyse(log: Log, phones: list[str], end: float) -> dict[str, Any]:
                 "at_s": round(at, 1),
                 "recovered_s": None if took is None else round(took, 1),
                 "restarted": name not in log.restart_failed,
+                "unseen_pairs": [] if took is not None else unseen(log, phones, at),
                 "ok": took is not None
                 and took <= RECOVERY_LIMIT_S
                 and name not in log.restart_failed,
@@ -478,6 +487,11 @@ def main(argv: list[str]) -> int:
     p.add_argument("--minutes", type=float, default=30)
     p.add_argument("--position-seconds", type=float, default=10)
     p.add_argument("--chat-seconds", type=float, default=15)
+    p.add_argument(
+        "--faults",
+        default=",".join(FAULTS),
+        help="comma-separated subset of " + ",".join(FAULTS),
+    )
     p.add_argument("--address", default="10.77.0.1/16")
     p.add_argument("--domain", default="ftx.lan")
     a = p.parse_args(argv)
@@ -506,7 +520,10 @@ def main(argv: list[str]) -> int:
         run.uids = {ph.uid: ph.name for ph in phones}
         for ph in phones:
             ph.start()
-        plan = list(zip(schedule(a.minutes), FAULTS, strict=True))
+        faults = tuple(f for f in a.faults.split(",") if f)
+        if not set(faults) <= set(FAULTS):
+            p.error(f"--faults takes {','.join(FAULTS)}")
+        plan = list(zip(schedule(a.minutes, faults), faults, strict=True))
         samples = [sample(run)]
         next_sample = 60.0
         next_chat = 30.0
@@ -559,7 +576,10 @@ def main(argv: list[str]) -> int:
     for f in verdict["faults"]:
         state = "PASS" if f["ok"] else "FAIL"
         print(f"{state}  {f['fault']} at {f['at_s']}s, recovered {f['recovered_s']}s")
+        if f["unseen_pairs"]:
+            print("      never again saw:", " ".join(f["unseen_pairs"][:20]))
     print(json.dumps(verdict["chat"]))
+    print("reconnects:", json.dumps(record["reconnects"]))
     if verdict["stopped_outside_faults"]:
         print("FAIL  stopped outside a fault:", verdict["stopped_outside_faults"])
     return 0 if verdict["ok"] else 1

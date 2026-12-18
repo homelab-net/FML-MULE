@@ -50,6 +50,7 @@ def test_chat_lost_outside_a_fault_fails_the_run_and_inside_does_not() -> None:
             "at_s": 100,
             "recovered_s": 30,
             "restarted": True,
+            "unseen_pairs": [],
             "ok": True,
         }
     ]
@@ -125,3 +126,11 @@ def test_a_fault_the_supervisor_could_not_restart_fails_even_if_traffic_resumed(
     verdict = soak.analyse(log, PHONES, 400)
     assert verdict["faults"][0]["restarted"] is False
     assert not verdict["ok"]
+
+
+def test_an_unrecovered_fault_names_the_pairs_that_never_met_again() -> None:
+    log = soak.Log()
+    log.faults.append(("eud_handler", 100))
+    log.positions += [("a", "b", 120), ("b", "a", 120)]
+    fault = soak.analyse(log, PHONES, 400)["faults"][0]
+    assert fault["unseen_pairs"] == ["a<-c", "b<-c", "c<-a", "c<-b"]
