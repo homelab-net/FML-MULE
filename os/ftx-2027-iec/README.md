@@ -17,6 +17,8 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_render.py` | Turns the shared deployment file and one node file into that node's configuration, and refuses inputs that would field a broken or non-compliant node. |
 | `ftx_status.py` | Writes the status page participants and the administrator read, including each HaLow link to the other nodes and when it went down. |
 | `ftx_clock.py` | On the TAK host, sets its clock from the phones' own clocks (three that agree, read from their TAK positions by the LoRa gateway) or from the administrator's phone on the setup page, only while it has no network time; otherwise changes nothing. |
+| `ftx_freeze.py` | At the freeze, makes the offline rebuild kit (pinned packages, release files, Debian packages, a repository bundle) and each node's CycloneDX package list. |
+| `requirements-ots.in`, `requirements-ots.txt`, `requirements-ots-build.txt` | The TAK host's Python packages, and the tools to build its four source-only ones, pinned by version and hash; generated, not hand-edited. |
 | `ftx_heal.py` | On the TAK host, restarts an OpenTAKServer process that is running but has stopped answering on its port. |
 | `ftx_mesh.py` | On both nodes the status timer also requests a separate check of configured mesh radio membership. A down member can be detached when another has carrier. A returned, unassigned radio with carrier can rejoin. Interface presence alone does not prove connectivity. |
 | `ots_config.py` | Sets the few OpenTAKServer options an offline node needs. |
@@ -54,7 +56,7 @@ change any production decision. Every place it departs from one is listed in
 
 `test/unit/test_ftx_render.py`, `test_ftx_status.py`, `test_ftx_heal.py`,
 `test_ftx_radio.py`, `test_ftx_mbtiles.py`, `test_ftx_replica.py`,
-`test_ftx_failover.py`, `test_ftx_teardown.py`, `test_ftx_record.py`, `test_ftx_clock.py`,
+`test_ftx_failover.py`, `test_ftx_teardown.py`, `test_ftx_record.py`, `test_ftx_clock.py`, `test_ftx_freeze.py`,
 `test_ftx_collect.py`, `test_ftx_halow_hat.py` and
 the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`. The end
 to end laboratory run is `test/ftx-2027-iec/`.

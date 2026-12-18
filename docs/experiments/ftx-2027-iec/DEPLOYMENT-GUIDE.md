@@ -242,6 +242,47 @@ server every change otherwise failed after saving the new password (found in
 the lab on 2026-12-14, fixed). Do not join phones to the network until
 `systemctl status ftx-ots-bootstrap` shows it finished.
 
+### At the freeze: the offline rebuild kit and package list
+
+Program Owner, 2026-12-18: pinned TAK packages, an offline rebuild kit and a
+package list (SBOM) at the freeze, 2027-01-19. The TAK host's Python packages
+are already pinned by version and hash in
+`os/ftx-2027-iec/requirements-ots.txt`: they are the versions the lab results
+ran on, and `install.sh` refuses a file whose hash does not match.
+
+**Make the kit** on a Pi already installed, with internet, as root:
+
+```sh
+sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_freeze.py kit --out /root/ftx-kit --debs
+```
+
+It holds the Python packages for the Pis (checked against their hashes), the
+LoRa gateway's packages, Martin and the TAK web interface (checked against
+`install.sh`'s SHA-256), the Debian packages, a git bundle of the repository
+and `SHA256SUMS`; about 140 MB before the Debian packages. No keys, passwords
+or exercise data. Copy it to a USB drive.
+
+**Write the package list** on each node:
+
+```sh
+sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_freeze.py sbom --out /root/ftx-sbom.json
+```
+
+**Rebuild a node with no internet**, from a fresh card:
+
+```sh
+cd /media/usb/ftx-kit && sha256sum -c SHA256SUMS
+sudo apt-get install -y ./debs/*.deb
+git clone ftx.bundle /opt/fml-ftx/src
+sudo FML_FTX_KIT=/media/usb/ftx-kit /opt/fml-ftx/src/os/ftx-2027-iec/install.sh --standard
+```
+
+Tested: the kit made on the cloud lab machine for x86, and the TAK host's and
+gateway's Python packages installed from it with the network cut off, giving
+exactly the lab's versions; the Pi kit's downloads (*simulated*). Not tested:
+the Debian packages, and a whole rebuild on a Pi. The HaLow HAT's driver build
+(`halow-hat/`) is not in the kit.
+
 ## 5. Connect the HaLow link (*untested on HaLow; the mesh is simulated*)
 
 Each node carries a Heltec HT-HC01P HAT with an HC01P V2 card (Morse Micro

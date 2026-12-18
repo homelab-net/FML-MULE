@@ -1,0 +1,99 @@
+"""Tests for the freeze kit and SBOM (os/ftx-2027-iec/ftx_freeze.py)."""
+
+from __future__ import annotations
+
+import importlib.util
+import re
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FTX = ROOT / "os" / "ftx-2027-iec"
+spec = importlib.util.spec_from_file_location("ftx_freeze", FTX / "ftx_freeze.py")
+assert spec is not None and spec.loader is not None
+fz = importlib.util.module_from_spec(spec)
+sys.modules["ftx_freeze"] = fz
+spec.loader.exec_module(fz)
+
+INSTALL = (FTX / "install.sh").read_text()
+
+
+def test_the_package_list_is_read_from_the_install_scripts() -> None:
+    names = fz.apt_packages(fz.scripts(), pg="17")
+    for wanted in ("chrony", "git", "rabbitmq-server", "postgresql-17-postgis-3"):
+        assert wanted in names
+    assert not [n for n in names if n.startswith("-") or "$" in n or "\\" in n]
+    # A package added to an install line is in the kit without editing this.
+    extra = "apt-get install -y -q hostapd \\\n    newpkg\n"
+    assert "newpkg" in fz.apt_packages(extra)
+
+
+def test_the_tak_host_installs_a_lock_with_every_package_hash_pinned() -> None:
+    entries = fz.lock_requirements(fz.OTS_LOCK.read_text())
+    assert len(entries) > 100
+    assert all("==" in e and "--hash=sha256:" in e for e in entries)
+    version = re.search(r"^OTS_VERSION=(\S+)$", INSTALL, re.M).group(1)
+    assert any(e.lower().startswith(f"opentakserver=={version} ") for e in entries)
+    assert '-r "$HERE/requirements-ots.txt"' in INSTALL
+    assert 'install -q "opentakserver==' not in INSTALL
+    for e in fz.lock_requirements(fz.BUILD_LOCK.read_text()):
+        assert "--hash=sha256:" in e
+
+
+def test_the_kit_holds_what_install_sh_reads_from_it() -> None:
+    for arch in ("aarch64", "x86_64"):
+        files = fz.release_files(INSTALL, arch)
+        names = [name for name, _url, _digest in files]
+        for name, url, digest in files:
+            assert url.startswith("https://github.com/") and url.endswith(name)
+            assert re.fullmatch(r"[0-9a-f]{64}", digest) and digest in INSTALL
+        assert f"martin-{arch}-unknown-linux-gnu.tar.gz" in names
+    assert '"$KIT/martin-$ARCH-unknown-linux-gnu.tar.gz"' in INSTALL
+    assert '"$KIT/OpenTAKServer-UI-v$OTS_UI_VERSION.zip"' in INSTALL
+    assert '--find-links "$KIT/wheels"' in INSTALL
+    assert '--find-links "$KIT/wheels-lora"' in INSTALL
+
+
+def test_packages_for_other_operating_systems_are_not_downloaded(
+    tmp_path: Path,
+) -> None:
+    req = "pywin32-ctypes==0.2.3 ; sys_platform == 'win32' --hash=sha256:" + "0" * 64
+    assert fz.download_one(req, tmp_path, "aarch64") == "other platform"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_sums_cover_every_file_in_sha256sums_format(tmp_path: Path) -> None:
+    (tmp_path / "wheels").mkdir()
+    (tmp_path / "wheels" / "a.whl").write_bytes(b"a")
+    (tmp_path / "README.txt").write_text("r")
+    lines = fz.write_sums(tmp_path).read_text().splitlines()
+    assert lines == [
+        f"{fz.sha256(tmp_path / 'README.txt')}  README.txt",
+        f"{fz.sha256(tmp_path / 'wheels' / 'a.whl')}  wheels/a.whl",
+    ]
+
+
+def test_the_sbom_lists_python_and_debian_packages(tmp_path: Path) -> None:
+    dist = tmp_path / "venv/lib/python3.13/site-packages/Flask_Login-0.6.3.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: Flask-Login\nVersion: 0.6.3\n\nlong text\n"
+    )
+    status = tmp_path / "status"
+    status.write_text(
+        "Package: chrony\nStatus: install ok installed\nVersion: 4.6.1-3\n"
+        "Architecture: arm64\nDescription: x\n continued\n\n"
+        "Package: gone\nStatus: deinstall ok config-files\nVersion: 1\n"
+    )
+    doc = fz.sbom(
+        [tmp_path / "venv"], status, "abc123", datetime(2027, 1, 19, tzinfo=UTC)
+    )
+    assert doc["bomFormat"] == "CycloneDX" and doc["specVersion"] == "1.5"
+    assert doc["metadata"]["component"]["version"] == "abc123"
+    assert doc["metadata"]["timestamp"] == "2027-01-19T00:00:00Z"
+    purls = [c["purl"] for c in doc["components"]]
+    assert purls == [
+        "pkg:pypi/flask-login@0.6.3",
+        "pkg:deb/debian/chrony@4.6.1-3?arch=arm64",
+    ]

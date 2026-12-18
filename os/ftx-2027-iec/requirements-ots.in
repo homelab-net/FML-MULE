@@ -1,0 +1,3 @@
+# The one direct requirement of the TAK host's OpenTAKServer environment.
+# requirements-ots.txt is generated from this; see its header.
+opentakserver==1.8.4
