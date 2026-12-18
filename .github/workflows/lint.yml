@@ -61,6 +61,7 @@ jobs:
           pytest -q test/unit/test_ftx_lab_smoke.py \
             test/unit/test_ftx_offline_smoke.py \
             test/unit/test_ftx_client_workload.py \
+            test/unit/test_ftx_soak.py \
             test/unit/test_ftx_collect.py \
             test/unit/test_ftx_render.py \
             test/unit/test_ftx_setup.py \
@@ -129,11 +130,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [WAN-independent FTX data flow, Offline FTX workload, Offline FTX history]
+        scenario:
+          - WAN-independent FTX data flow
+          - Offline FTX workload
+          - Offline FTX history
+          - Exercise-day soak
     needs: [rapid, browser-ui]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The soak runs for 30 minutes after the same provisioning.
+    timeout-minutes: ${{ matrix.scenario == 'Exercise-day soak' && 80 || 45 }}
     steps:
       - name: Require prerequisites
         if: ${{ needs.rapid.result != 'success' || needs.browser-ui.result != 'success' }}
@@ -245,6 +251,19 @@ jobs:
           name: ftx-workload-summaries
           path: /tmp/ftx-summaries/*.json
           if-no-files-found: error
+      - name: Run a compressed exercise day with injected faults
+        if: matrix.scenario == 'Exercise-day soak'
+        run: |
+          sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
+            /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/soak.py \
+            --secrets /etc/fml-ftx/ots-admin.env --out /tmp/ftx-soak.json \
+            --minutes 30
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.scenario == 'Exercise-day soak'
+        with:
+          name: ftx-soak
+          path: /tmp/ftx-soak.json
+          if-no-files-found: warn
       - name: Cold start and exercise data flow without WAN
         if: matrix.scenario == 'WAN-independent FTX data flow'
         run: |
