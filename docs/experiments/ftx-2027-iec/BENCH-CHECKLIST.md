@@ -9,9 +9,11 @@ ask. Use fake names, callsigns and synthetic traffic only.
 
 ## Before the session
 
-- [ ] Two Pi 4s with fresh Raspberry Pi OS Lite (64-bit, trixie) cards,
-  internet for the install, a keyboard and screen or serial console.
-- [ ] Both Heltec HaLow HATs, both Meshtastic radios (node A's and the
+- [ ] Two Pi 4s, internet for the install, a keyboard and screen or serial
+  console. The current cards are fine for the bench (Program Owner,
+  2026-12-18); O-1 in full needs a fresh Raspberry Pi OS Lite (64-bit,
+  trixie) card.
+- [ ] Both Heltec HaLow HATs (not fitted as of 2026-12-18), both Meshtastic radios (node A's and the
   RAK4631), both ALFA adapters, two phones (one ATAK, one iTAK).
 - [ ] Both Meshtastic radios flashed to firmware 2.7.26
   ([guide section 7](DEPLOYMENT-GUIDE.md#7-meshtastic-radios)).
@@ -24,8 +26,10 @@ ask. Use fake names, callsigns and synthetic traffic only.
 ## The session, in order
 
 1. [ ] **O-1, install:** the one-line install on each Pi
-   ([guide quick start](DEPLOYMENT-GUIDE.md#quick-start)); one host, one
-   client; reboot with no internet; status page all green.
+   ([guide quick start](DEPLOYMENT-GUIDE.md#quick-start)). On each, with a
+   phone: join the open `FTX-SETUP-` Wi-Fi; the page offers only the Wi-Fi
+   password; set it; the Wi-Fi comes back locked; join again. Then one host,
+   one client; reboot with no internet; status page all green.
 2. [ ] **Record the build:** `cat /opt/fml-ftx/repo/COMMIT` on each node.
 3. [ ] **O-3, radios:** one radio through TAK_TRACKER then CLIENT role,
    watched by the other; the gateway finds its radio.
@@ -44,6 +48,14 @@ ask. Use fake names, callsigns and synthetic traffic only.
    check that nothing short of a phone can answer.
 7. [ ] **Added 2026-12-18**, while both phones are enrolled (none of
    these has run on a Pi or with a phone):
+   - **Wi-Fi password change:** with **Local CA trust** done on the host,
+     change the password on its setup page. Both phones drop; within a few
+     minutes the new one works on both nodes and the old one on neither
+     ([guide section 4](DEPLOYMENT-GUIDE.md#4-install-each-node-with-internet-before-the-exercise)).
+   - **Radio after a restart:** restart each node three times without
+     touching its radio and note whether, and after how long, the gateway
+     hears it. If one stays silent, try `ftx_radio.py power-cycle`
+     ([guide section 12](DEPLOYMENT-GUIDE.md#12-troubleshooting)).
    - **Clock:** with internet off, press **Set the clock from this phone**
      on the setup page; the status page shows **Clock confirmed** green,
      and `chronyc tracking` on node 2 follows the host

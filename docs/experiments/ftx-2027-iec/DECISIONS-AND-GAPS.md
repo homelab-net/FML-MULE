@@ -23,6 +23,8 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | Readable after-action export | "Y" | Built: `ftx_record.py` writes positions and chat as CSV, tracks as KML and positions as GeoJSON into a root-only folder on the host, which the host's day-30 teardown deletes. Run on a lab database of synthetic data only (*simulated*) |
 | ALFA link channel | "Small settings: y" | Channel 36 (5180 MHz), in `owner-decisions.yml` |
 | Clock | "For time we should have a mesh sync or leverage the accurate clocks on EUDs" | No clock modules bought. Built: the other nodes already follow the host over the mesh; the host now takes network time, else the administrator's phone from the setup page, else three TAK phones whose clocks agree within 2 s (`ftx_clock.py`). Otherwise nothing changes and the status page shows the clock unconfirmed. Tested against fakes and real chrony (*simulated*); no phone has set a host's clock yet |
+| Cards for the bench | "Install on the current cards" | The bench installs on the Pis' current cards; O-1 from a fresh image stays open |
+| Reviving a hung radio | Asked for "the manual radio power-cycle command" | Built 2026-12-18: `ftx_radio.py power-cycle`, by hand only; nothing cuts USB power on its own |
 | Setup Wi-Fi and its password | "On first providing / pull the AP comes up open. Admin joins and sets password" and "they should be able to change the password" | Built 2026-12-18: a new node's access point is open and its page takes only a Wi-Fi password; once set, setup goes on over WPA2 and the administrator can change it on the host's setup page. Replaces the passphrase the installer generated |
 
 ## 2. Decisions still open
@@ -52,8 +54,9 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 
 | Gap | How it hurts the exercise | Mitigation |
 | --- | --- | --- |
-| Nothing in the FTX build has run on a Pi (O-1) | Boot, services and radios on real hardware are unknown | The bench session ([BENCH-CHECKLIST](BENCH-CHECKLIST.md)) |
-| HaLow driver and boot path never run (O-15, B-13) | HaLow may not form, or not come back after a restart | O-15; the fallback decision above |
+| O-1 is only partly done: one Pi installed and restarted into setup mode on 2026-12-18, before the open setup Wi-Fi was built; no node has been made host or client | Services under a real role, and the open Wi-Fi with a phone, are unknown on hardware | The bench session ([BENCH-CHECKLIST](BENCH-CHECKLIST.md)) |
+| A RAK4631 gateway radio went silent on USB after the Pi restarted (2026-12-18, firmware 2.7.15; after the update to 2.7.26 it answered only after restarting itself) | A node could lose LoRa after any restart | `ftx_radio.py power-cycle`, by hand; repeat restarts on 2.7.26 at the bench (O-21) |
+| HaLow driver and boot path never run (O-15, B-13); the HATs are not fitted yet (2026-12-18) | HaLow may not form, or not come back after a restart | O-15; the fallback decision above |
 | A client joins only over a cable (B-13 step 4) | Each node joins the host over a short Ethernet cable | Join both nodes before deployment |
 | The join cable as a second path: fixed in simulation on 2026-12-18 (#316) | Unproven on hardware | Bearer acceptance D9 |
 | The ALFA 5 GHz path (B-24) | Built in simulation; shutdown timeouts still open; no channel set | Channel decision above, then N3 and D2 |

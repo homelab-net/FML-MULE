@@ -34,8 +34,9 @@ started by hand, both per section 5, until backlog B-13 puts it on the setup
 page.
 
 *Lab-tested:* the line ran twice in a clean Ubuntu 24.04 container (`--lab`,
-no restart), and the second run kept the setup Wi-Fi. Not tested on a Pi or
-on Debian 13 (owner test O-1).
+no restart), and the second run kept the setup Wi-Fi. On 2026-12-18 it ran on
+one Raspberry Pi 4 with Debian 13, on a card already in use, and restarted into
+setup mode; a fresh image and the steps after that are owner test O-1.
 
 ## 1. What you need
 
@@ -160,6 +161,13 @@ side. Once the Wi-Fi has its password, it offers two buttons:
    If the client returns to setup, check the host clock and choose **Join a
    TAK host** again. Use the new code. This does not revoke an approved node.
 
+**Over the cable instead:** an administrator with SSH access can do this step
+without the open Wi-Fi. While a node is in setup mode its Ethernet port is an
+ordinary network port, so `ssh -L 9443:10.78.0.1:443 USER@NODE` from a laptop on
+the same network opens the page at `https://localhost:9443/setup/`. Once the node
+is a host or client that port becomes the node-to-node link and this stops
+working; use the node's Wi-Fi.
+
 **Changing the Wi-Fi password later:** sign in to the host's setup page and use
 **Wi-Fi password**. Everyone drops off until they enter the new one. Each other
 node asks the host for it once a minute over HTTPS and then restarts its own
@@ -169,9 +177,12 @@ out of the host's reach keeps the old password until it is back
 
 What is tested: the host's configure step ran offline on the lab node and the
 administrator password changed to the chosen one; the host and client pages
-and a two-node join run end to end in unit tests. Not tested: the setup Wi-Fi,
-`--standard` from a fresh image, the restart, and a client reaching the host
-over real HaLow (backlog B-16).
+and a two-node join run end to end in unit tests. On one Pi 4 the install, the
+restart, the setup Wi-Fi and its page (read on the node and over the cable)
+worked on 2026-12-18, with the generated passphrase used before the open Wi-Fi.
+Not tested: the open Wi-Fi and setting its password on a node, a phone,
+`--standard` from a fresh image, and a client reaching the host over real HaLow
+(backlog B-16).
 
 **Known gap:** a client in setup mode asks the host over its Ethernet port
 (`eth0`) only, speaking batman-adv on it because the host's port is a mesh
@@ -602,7 +613,7 @@ participant is out of Wi-Fi range.
    to its owner when shown. Reserve `administrator` and the `gw_` prefix
    for service use. Confirm the service name independently with each
    participant. Never enter credentials on the HTTP portal.
-3. Each participant joins the Wi-Fi (the passphrase from `secrets.env`), opens
+3. Each participant joins the Wi-Fi (with the Wi-Fi password the administrator set), opens
    `http://enroll.<domain>/` for the instructions and the map files, then in
    their TAK app adds a server:
    - **ATAK:** Settings, Network Preferences, TAK Servers, Add. Address
@@ -1296,7 +1307,7 @@ standby copy and any split files, the web server's logs, the DHCP leases and the
 system journal. It keeps the installed software and the map files. The node
 then names a **new, open setup Wi-Fi** and restarts in setup mode; note the name,
 because the old label no longer applies. The next exercise's setup page makes
-a new CA, Wi-Fi passphrase, radio channel key and administrator password, so
+a new CA, radio channel key, Wi-Fi password and administrator password, so
 nothing from this exercise opens the next one.
 
 **What the teardown cannot reach:** participants' phones and radios keep what
