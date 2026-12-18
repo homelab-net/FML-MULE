@@ -380,6 +380,15 @@ the inputs also survived an immediate reset. In a separate systemd 257
 guest, starting the path unit with a pending record and no wizard
 request launched the apply unit and reached the stand-in once.
 
+In a separate loopback-only QEMU guest, start the rendered authority
+wizard as its service user with the role guard. With the local TAK API
+offline, c4b5012 blamed the password. The revised wizard returned HTTP
+503 without a session. A synthetic API rejection returned 401. Acceptance
+redirected to setup with a secure session cookie. Pending, installing and
+failed setup markers each refused GET and POST. An unresolved role
+prevented startup in a second guest. These SIMULATED checks cover local
+HTTP handling. They do not demonstrate phone access during a network loss.
+
 This covers setup input recovery only. The installer changes services
 and credentials. After leaving setup mode, an interrupted install
 requires inspection. The wizard refuses requests during that interval.
