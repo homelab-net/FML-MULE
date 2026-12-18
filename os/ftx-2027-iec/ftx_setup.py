@@ -1469,6 +1469,10 @@ def write_blocked(conf: Path, names: list[str], reload: Callable[[], object]) ->
 REFUSED_RADIOS = "refused-radios.txt"
 #: The gateway's list of TAK users heard on LoRa in the last hour (--heard).
 HEARD_FILE = Path("/var/lib/fml-ftx/gw/heard.json")
+#: Written by OpenTAKServer's patched EUD handler (ftx_callsign.py).
+CALLSIGN_REPORT = Path("/var/lib/fml-ftx/ots-reports/callsign-conflicts.json")
+#: How far back the page looks for a clash, as the status page does.
+CALLSIGN_WINDOW_S = 3600
 #: Present only on the TAK host, which exports the standby's copy.
 REPLICA_EXPORT_UNIT = "/etc/systemd/system/ftx-replica-export.service"
 #: What ftx_clock.py decided last about the host's clock (Program Owner,
@@ -1930,9 +1934,11 @@ class Wizard:
         sys_net: Path = SYS_NET,
         clock: Callable[[], float] = time.time,
         clock_state: Path = CLOCK_STATE,
+        callsign_report: Path = CALLSIGN_REPORT,
     ) -> None:
         """Hold everything a request needs."""
         self.clock, self.clock_state = clock, clock_state
+        self.callsign_report = callsign_report
         self.conf, self.host, self.radios, self.heard = conf, host, radios, heard
         self.sys_net = sys_net
         self.replica_dir = replica_dir
@@ -2235,6 +2241,7 @@ class Wizard:
             f"<input name=topo_max value={TOPO_MAX_ZOOM} size=2></p>"
             "<button>Show the area and its size</button></form>"
         )
+        parts.append(self._callsign_html())
         parts.append(
             "<h2>2. Users</h2>"
             "<p>Check each participant's identity. Enter one user name per line. "
@@ -2488,6 +2495,33 @@ class Wizard:
         if (self.staging / "request.json").exists():
             return "A setup action is pending. Wait for it to finish."
         return ""
+
+    def _callsign_html(self) -> str:
+        """Warn about a callsign two devices use, which OTS drops silently."""
+        try:
+            entries = json.loads(self.callsign_report.read_text("utf-8"))
+        except (OSError, ValueError):
+            return ""
+        now = self.clock()
+        if not isinstance(entries, list):
+            return ""
+        names = sorted(
+            {
+                e["callsign"]
+                for e in entries
+                if isinstance(e, dict)
+                and isinstance(e.get("callsign"), str)
+                and now - float(e.get("at", 0)) < CALLSIGN_WINDOW_S
+            }
+        )
+        if not names:
+            return ""
+        return (
+            "<p class=bad>Callsign used by two devices: "
+            + html.escape(", ".join(names))
+            + ". TAK shows only the first device. Ask the other person to pick "
+            "another callsign in their app.</p>"
+        )
 
     def set_clock(self, form: dict[str, str]) -> str:
         """Ask the root step to set the host's clock from this phone's clock."""

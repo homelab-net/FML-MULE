@@ -1217,7 +1217,7 @@ keep it out of public places and out of this repository.
 | Phone gets no address | `journalctl -u dnsmasq -u ftx-hostapd` on that node; `ip link show br0`. |
 | Phone joins but `ots.<domain>` does not resolve | The phone is using cellular DNS: turn mobile data off. |
 | Enrollment fails with 401 | User name or password; hyphens are not allowed in user names. |
-| A device never appears | Duplicate callsign; the clock (positions dated before the server's time look stale). |
+| A device never appears | Duplicate callsign: the host's status page shows **No callsign used by two devices** in red and its setup page names the callsign; ask the second person to pick another. Otherwise the clock (positions dated before the server's time look stale). |
 | No LoRa traffic in TAK | `journalctl -u ftx-lora-gw`; channel name and key; firmware 2.7.26; CLIENT role. |
 | Markers about 3 km off | Channel position precision is not 32. |
 | Maps blank | The map's `id`, format and zooms must match `deployment.yml`; `ftx-mbtiles.py validate`. |

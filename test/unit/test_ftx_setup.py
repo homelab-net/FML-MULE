@@ -2324,3 +2324,24 @@ def test_a_changed_blocklist_sends_the_standby_a_new_copy_at_once(
     assert exports == [
         ["/usr/bin/systemctl", "start", "--no-block", "ftx-replica-export.service"]
     ]
+
+
+def test_the_host_page_names_a_callsign_two_devices_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)
+    wiz = _wizard(tmp_path, conf, lambda _r: None)
+    now = 1_800_000_000.0
+    wiz.clock = lambda: now
+    wiz.callsign_report = tmp_path / "callsign-conflicts.json"
+    monkeypatch.setattr(su, "list_users", lambda *_a: [])
+    assert "Callsign used by two devices" not in wiz.home("tok").decode()
+    wiz.callsign_report.write_text(
+        json.dumps([{"callsign": "<b>BRAVO-1</b>", "at": now - 60}])
+    )
+    body = wiz.home("tok").decode()
+    assert "Callsign used by two devices: &lt;b&gt;BRAVO-1&lt;/b&gt;" in body
+    wiz.clock = lambda: now + 3600
+    assert "Callsign used by two devices" not in wiz.home("tok").decode()
