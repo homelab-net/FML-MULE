@@ -61,6 +61,24 @@ def test_primary_comparison_keeps_both_radio_members(
     assert any("dummy" in cmd for cmd in commands) == candidate
 
 
+def test_the_lab_anchor_is_the_installed_one() -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "os/ftx-2027-iec"))
+    import ftx_mesh
+
+    assert lab.ANCHOR == ftx_mesh.ANCHOR
+
+
+def test_the_lab_builds_the_installed_anchor_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commands = []
+    monkeypatch.setattr(lab, "ip", lambda *args: commands.append(args))
+    monkeypatch.setattr(lab, "batctl", lambda *args: commands.append(args))
+    lab.attach_mesh(("first", "second"), "02:77:00:00:01:02")
+    members = [cmd[-1] for cmd in commands if cmd[2:4] == ("interface", "add")]
+    assert members == [lab.ANCHOR, "first", "second"]
+
+
 def test_wrong_or_missing_primary_is_not_a_valid_comparison() -> None:
     for header in ("", "MainIF/MAC: halow-a/test", "MainIF/MAC: anchor01/test"):
         with pytest.raises(RuntimeError):

@@ -1,5 +1,8 @@
+# FTX 2027 experimental node ${node_name}: bat0's members, anchor first.
 [Unit]
-Description=Recover FTX radio membership on both node roles
+Description=Keep the FTX mesh members in order on both node roles
+# The anchor and bat0 come from networkd; nothing is changed before them.
+After=systemd-networkd.service
 
 [Service]
 Type=oneshot
