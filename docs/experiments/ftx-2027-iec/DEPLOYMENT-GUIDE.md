@@ -277,11 +277,17 @@ git clone ftx.bundle /opt/fml-ftx/src
 sudo FML_FTX_KIT=/media/usb/ftx-kit /opt/fml-ftx/src/os/ftx-2027-iec/install.sh --standard
 ```
 
-Tested: the kit made on the cloud lab machine for x86, and the TAK host's and
-gateway's Python packages installed from it with the network cut off, giving
-exactly the lab's versions; the Pi kit's downloads (*simulated*). Not tested:
-the Debian packages, and a whole rebuild on a Pi. The HaLow HAT's driver build
-(`halow-hat/`) is not in the kit.
+Tested (*simulated*): the kit made on the cloud lab machine for x86, and the
+TAK host's and gateway's Python packages installed from it with the network
+cut off, giving exactly the lab's versions. Since 2026-12-18 the Pis'
+processor and system too: on Debian 13 arm64 in a container on GitHub's arm64
+runner, the kit was made with `--debs`, a TAK host installed and passed the
+smoke test, then a fresh container with no network installed the kit's Debian
+packages, cloned the bundle, installed with `FML_FTX_KIT` and got the same
+Python packages and the same smoke result (CI job "FTX host on Debian 13
+arm64"). That used `install.sh --lab`, not `--standard`. Not tested: a Pi, its
+kernel, systemd starting the services, and the rebuild above on a card. The
+HaLow HAT's driver build (`halow-hat/`) is not in the kit.
 
 ## 5. Connect the HaLow link (*untested on HaLow; the mesh is simulated*)
 

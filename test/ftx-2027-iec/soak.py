@@ -88,6 +88,8 @@ class Log:
     faults: list[tuple[str, float]] = field(default_factory=list)
     #: (service, time) for each service found stopped at a sample.
     stopped: list[tuple[str, float]] = field(default_factory=list)
+    #: Faults after which lab-up.sh could not start everything again.
+    restart_failed: set[str] = field(default_factory=set)
 
 
 def recovery(log: Log, phones: list[str], fault_at: float) -> float | None:
@@ -113,7 +115,10 @@ def analyse(log: Log, phones: list[str], end: float) -> dict[str, Any]:
                 "fault": name,
                 "at_s": round(at, 1),
                 "recovered_s": None if took is None else round(took, 1),
-                "ok": took is not None and took <= RECOVERY_LIMIT_S,
+                "restarted": name not in log.restart_failed,
+                "ok": took is not None
+                and took <= RECOVERY_LIMIT_S
+                and name not in log.restart_failed,
             }
         )
         windows.append((at, at + (took if took is not None else end)))
@@ -373,19 +378,53 @@ def inject(name: str, phones: list[Phone]) -> None:
             os.kill(pid, signal.SIGKILL)
 
 
-def lab_up(address: str, domain: str, first: bool) -> None:
+def lab_up(address: str, domain: str, first: bool) -> bool:
     """Start what is missing; the first run also makes the private names."""
     env = {**os.environ, "FTX_MANAGED_LISTENER": "0"}
     if first:
         env["FTX_PRIVATE_HOSTS"] = "1"
     else:
         env.pop("FTX_PRIVATE_HOSTS", None)
-    subprocess.run(  # noqa: S603
-        ["bash", str(HERE / "lab-up.sh"), address, domain],  # noqa: S607
-        env=env,
-        check=True,
-        stdout=subprocess.DEVNULL,
+    return (
+        subprocess.run(  # noqa: S603
+            ["bash", str(HERE / "lab-up.sh"), address, domain],  # noqa: S607
+            env=env,
+            check=first,
+            stdout=subprocess.DEVNULL,
+        ).returncode
+        == 0
     )
+
+
+#: Logs shown when a restart fails, so the CI record says why.
+DIAGNOSTIC_LOGS = ("/var/log/rabbitmq", "/var/log/fml-ftx-lab", "/var/log/postgresql")
+
+
+def diagnose() -> None:
+    """Print the processes and the end of each service log."""
+    ps = subprocess.run(
+        ["ps", "-eo", "pid,stat,args"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    keep = ("beam", "epmd", "erl_child", "postgres", "ots-venv", "rabbit")
+    print("\n".join(line for line in ps.splitlines() if any(k in line for k in keep)))
+    for directory in DIAGNOSTIC_LOGS:
+        for log in sorted(Path(directory).glob("*.log")):
+            lines = log.read_text("utf-8", "replace").splitlines()[-15:]
+            print(f"--- {log}", *lines, sep="\n")
+
+
+def restart(address: str, domain: str, tries: int = 3, wait: float = 30) -> bool:
+    """Re-run lab-up.sh as systemd would keep restarting; False if it never ran."""
+    for attempt in range(tries):
+        if lab_up(address, domain, first=False):
+            return True
+        print(f"lab-up.sh failed, attempt {attempt + 1} of {tries}", flush=True)
+        diagnose()
+        time.sleep(wait)
+    return False
 
 
 def main(argv: list[str]) -> int:
@@ -440,7 +479,9 @@ def main(argv: list[str]) -> int:
                 inject(name, phones)
                 if name != "phones":
                     time.sleep(RESTART_S)
-                    lab_up(a.address, a.domain, first=False)
+                    if not restart(a.address, a.domain):
+                        with run.lock:
+                            run.log.restart_failed.add(name)
             if now >= next_chat:
                 turn.choice(phones).chats.append(str(uuid.uuid4()))
                 next_chat = now + a.chat_seconds

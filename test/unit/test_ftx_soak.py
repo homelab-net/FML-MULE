@@ -45,7 +45,13 @@ def test_chat_lost_outside_a_fault_fails_the_run_and_inside_does_not() -> None:
     log.chats_got = [("b", "after"), ("c", "after")]
     verdict = soak.analyse(log, PHONES, 300)
     assert verdict["faults"] == [
-        {"fault": "eud_handler", "at_s": 100, "recovered_s": 30, "ok": True}
+        {
+            "fault": "eud_handler",
+            "at_s": 100,
+            "recovered_s": 30,
+            "restarted": True,
+            "ok": True,
+        }
     ]
     assert verdict["chat"]["sent_outside_faults"] == 1
     assert verdict["ok"]
@@ -104,3 +110,18 @@ def test_faults_are_spread_with_a_quiet_start_and_end() -> None:
     times = soak.schedule(28, ("x", "y", "z"))
     assert times == [420, 840, 1260]
     assert len(soak.schedule(30)) == len(soak.FAULTS)
+
+
+def test_a_fault_the_supervisor_could_not_restart_fails_even_if_traffic_resumed() -> (
+    None
+):
+    log = soak.Log()
+    log.faults.append(("rabbitmq", 100))
+    everyone_sees_everyone(log, 120)
+    log.chats_sent = {"m": ("a", 300)}
+    log.chats_got = [("b", "m"), ("c", "m")]
+    assert soak.analyse(log, PHONES, 400)["ok"]
+    log.restart_failed.add("rabbitmq")
+    verdict = soak.analyse(log, PHONES, 400)
+    assert verdict["faults"][0]["restarted"] is False
+    assert not verdict["ok"]
