@@ -7,6 +7,13 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   systemd as PID 1, on a bridge holding the node address. In the isolated
   replica trial, Python starts the native listener in its own session
   so the test can stop the listener and its forked workers together.
+- `pi-arch.sh` installs a TAK host on Debian 13 arm64, the Pis' system, in
+  a container on GitHub's arm64 runner: it makes the offline kit, installs
+  every Debian package the install scripts name, runs `install.sh --lab` and
+  the WAN-denied smoke test, then rebuilds the host from the kit in a fresh
+  container with no network and checks the same Python packages and the
+  same smoke result. The Pis' processor and system, not a Pi: no Pi kernel,
+  radio, Wi-Fi or systemd as PID 1.
 - `setup_layout.py` renders every setup page (setup mode, the host page
   with 24 accounts, six radios heard, three nodes waiting and a callsign
   warning, new users, the map plan and the disconnect review) from the real
@@ -17,7 +24,8 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   to their pixels. It then signs in through the real page server on
   loopback, so the page carries its real content security policy, and
   repeats the map taps under it. Its own CI job, inside a network namespace
-  with only loopback. No map download or real phone is involved.
+  with only loopback. No map download or real phone is involved. The installed login check
+  runs separately.
 - `soak.py` runs a compressed exercise day on the lab host: eight
   synthetic phones stay connected for 30 minutes, send a position every 10
   seconds and take turns at All Chat. Six faults are spread through it: the

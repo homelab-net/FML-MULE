@@ -115,6 +115,21 @@ ots cot_parser cot_parser
 # All other startup paths keep the ordinary listener.
 if [ "${FTX_MANAGED_LISTENER:-}" != 1 ] || [ "$PPID" != 1 ] || [ "${FTX_PRIVATE_HOSTS:-}" != 1 ]; then
   ots eud_handler_ssl eud_handler --ssl
+  # The smoke test connects to 8089 at once; on 2026-12-18 one CI run
+  # (#297, Offline FTX history) reached it before the listener had bound
+  # and failed with "Connection refused". Wait for it, as for the API above.
+  listener_ready=false
+  for _ in $(seq 1 60); do
+    if (exec 3<>/dev/tcp/127.0.0.1/8089) 2>/dev/null; then
+      listener_ready=true
+      break
+    fi
+    sleep 1
+  done
+  if [ "$listener_ready" != true ]; then
+    echo "The TAK CoT listener did not open 8089" >&2
+    exit 1
+  fi
 fi
 
 pgrep -f "/opt/fml-ftx/bin/martin" >/dev/null ||
