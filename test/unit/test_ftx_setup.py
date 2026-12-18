@@ -2145,3 +2145,16 @@ def test_installer_failure_stays_out_of_setup(
     assert not (conf / su.SETUP_MARKER).exists()
     with pytest.raises(su.SetupError):
         su.setup_mode(conf)
+
+
+def test_the_host_page_offers_certificate_lifetimes_and_records_the_choice() -> None:
+    """Program Owner, 2026-12-18: 3 days, 7 days, 1 month, 3, 6 months, 1 year, none."""
+    assert list(su.CERT_LIFETIMES) == ["3", "7", "30", "90", "180", "365", "none"]
+    dep, _node, _env = su.host_config("Ex", "EX", "a-long-admin-pw", cert_days="7")
+    assert dep["tak"]["certificate_days"] == 7
+    dep, _node, _env = su.host_config("Ex", "EX", "a-long-admin-pw", cert_days="none")
+    assert dep["tak"]["certificate_days"] == "none"
+    dep, _node, _env = su.host_config("Ex", "EX", "a-long-admin-pw")
+    assert dep["tak"]["certificate_days"] == int(su.DEFAULT_CERT_LIFETIME)
+    with pytest.raises(su.SetupError, match="certificates last"):
+        su.host_config("Ex", "EX", "a-long-admin-pw", cert_days="60")

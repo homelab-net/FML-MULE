@@ -331,6 +331,35 @@ def test_the_map_source_is_served_as_a_download(tmp_path: Path) -> None:
     assert "add_header Content-Disposition attachment;" in block[: block.index("}")]
 
 
+def test_participant_certificates_take_the_host_pages_lifetime(tmp_path: Path) -> None:
+    """Program Owner, 2026-12-18: certificate life is the administrator's choice."""
+    conf = tmp_path / "config.yml"
+    conf.write_text("OTS_CA_EXPIRATION_TIME: 3650\n")
+    # Infrastructure phase: the CA, server and gateways keep 10 years.
+    assert cfg.apply(conf)["OTS_CA_EXPIRATION_TIME"] == 3650
+    for chosen, days in ((3, 3), (7, 7), (30, 30), (90, 90), (180, 180), (365, 365)):
+        assert (
+            cfg.apply(conf, cfg.certificate_days(chosen))["OTS_CA_EXPIRATION_TIME"]
+            == days
+        )
+    assert cfg.certificate_days("none") == cfg.INFRASTRUCTURE_DAYS
+    for bad in (0, 1, 60, "30", 30.0, True, -7):
+        with pytest.raises(SystemExit):
+            cfg.certificate_days(bad)
+    # The installer sets the participants' lifetime only after the CA, the
+    # server certificate and the gateway's certificate are issued.
+    install = (ROOT / "os/ftx-2027-iec/install.sh").read_text()
+    create_ca = install.index("ots_flask ots create-ca")
+    gateway = install.index('ots_flask ots issue-certificate "$gwname"')
+    lifetime = install.index('ots_config.py" "$OTS_HOME/config.yml" --certificate-days')
+    assert install.index('ots_config.py" "$OTS_HOME/config.yml"\n') < create_ca
+    assert create_ca < gateway < lifetime
+    # The host page's choices and ots_config.py's agree.
+    su = _load("ftx_setup_cert", ROOT / "os/ftx-2027-iec/ftx_setup.py")
+    offered = {int(k) for k in su.CERT_LIFETIMES if k != "none"}
+    assert offered == cfg.PARTICIPANT_DAYS and "none" in su.CERT_LIFETIMES
+
+
 def test_ots_config_turns_off_what_needs_the_internet(tmp_path: Path) -> None:
     p = tmp_path / "config.yml"
     p.write_text(

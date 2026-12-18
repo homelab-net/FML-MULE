@@ -391,6 +391,13 @@ if [ "$SOFT_ROLE" = authority ]; then
       [ -s "$OTS_HOME/ca/certs/$gwname/$f" ] || die "gateway certificate $f was not issued"
     done
   fi
+  # Only now, after the CA, the server and the gateway have their 10 years:
+  # the participants' certificate lifetime the host page chose (ots_config.py).
+  days=none
+  if [ -n "$DEPLOYMENT" ] && [ -f "$DEPLOYMENT" ]; then
+    days=$(python3 -c 'import sys,yaml; print((yaml.safe_load(open(sys.argv[1])).get("tak") or {}).get("certificate_days", "none"))' "$DEPLOYMENT")
+  fi
+  python3 "$HERE/ots_config.py" "$OTS_HOME/config.yml" --certificate-days "$days"
 fi
 
 # --- LoRa gateway ------------------------------------------------------------

@@ -571,6 +571,18 @@ Confirm the administrator can issue that name and the participant
 can enroll. Repeat on the standby after takeover. Review existing accounts
 before reuse. Updating the wizard does not revoke earlier credentials.
 
+**How long a certificate lasts.** The host page asks when the TAK host is
+set up: 3 days, 7 days, 1 month (preselected), 3 months, 6 months, 1 year, or
+no expiration (Program Owner, 2026-12-18). It applies to every participant's
+certificate issued after that; the exercise CA, the server's own certificate
+and the gateways' keep OpenTAKServer's 10 years, since a participant's
+certificate cannot outlast the CA. "No expiration" therefore means 10 years.
+When a certificate expires the phone stops connecting and the participant
+enrolls again with the same account. A short lifetime needs the node's clock
+and the phone's clock right: a node whose clock is days off issues
+certificates that start or end at the wrong time. To change the lifetime later,
+set the host up again (section 4).
+
 **Lost or replaced phone.** Treat every certificate on the old account
 as potentially usable. Follow the account block procedure below and
 check access on both the native stream and data service. Re-enrollment

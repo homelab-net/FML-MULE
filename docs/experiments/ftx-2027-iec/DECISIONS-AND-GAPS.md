@@ -19,7 +19,7 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | Signed heartbeats on a nodes-only channel | "Heartbeat: yes" | Built 2026-12-18: the heartbeat goes on the nodes' own channel with a keyed hash and a counter; a forged, altered or replayed heartbeat is dropped (unit tests and the LoRa twin, `SIMULATED`). Before, one forged LoRa heartbeat could make the host step down |
 | A third, USB copy of the host | "Good idea, scope creep for FTX" | Post-FTX backlog |
 | Pinned TAK server packages, offline rebuild kit, package list at the freeze | "Yes" | To build by the freeze |
-| Certificate lifetime | "In setup wizard, we should give the admin the ability to set certificate life" | A setup page choice: 3 days, 7 days, 1 month, 3 months, 6 months, 1 year or no expiration. To build |
+| Certificate lifetime | "In setup wizard, we should give the admin the ability to set certificate life" | Built 2026-12-18: a choice on the host page, 1 month preselected; the CA, server and gateways keep 10 years, so "no expiration" means 10 years (guide section 8) |
 | Readable after-action export | "Y" | Positions and chat as files a laptop opens. To build |
 | ALFA link channel | "Small settings: y" | Channel 36 (5180 MHz), in `owner-decisions.yml` |
 | Clock | "For time we should have a mesh sync or leverage the accurate clocks on EUDs" | No clock modules bought; time from the mesh and from phones and GPS radios, with a safe fallback. To design and build |
@@ -41,7 +41,7 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | HaLow on the owned Heltec HATs, no HaLowLink 2 (2026-12-14), permitted on the Program Owner's call (2026-12-18) | The Morse kernel and driver have never run; SPI start-up failures are reported on Pi 4s; the audit read the FCC grant as naming another model | O-15 first, with serious testing before the ALFA plus LoRa fallback |
 | Automatic TAK host takeover, 3 minute defaults (2026-12-15) | Changes since the last copy are lost; a stale copy can restore revoked access; timers cannot stop two hosts during a split | Check the copy time on the setup page; reconcile access after a takeover (section 4 below) |
 | Administrator-issued accounts with one shared Wi-Fi passphrase (2026-12-16) | Anyone with the passphrase reaches the portal and maps | Rotate the passphrase at teardown; keep it off shared screens |
-| OpenTAKServer certificates last 10 years (its default) until the setup page choice is built | Blocking an account does not revoke its certificate; a connected phone can keep receiving | The certificate lifetime choice (section 1); teardown rotates the CA; block, then restart the listener (B-9) |
+| Blocking an account does not revoke its certificate | A connected phone can keep receiving until its certificate expires | A short lifetime on the host page (section 1); teardown rotates the CA; block, then restart the listener (B-9) |
 | Maps pulled at setup over WAN (2026-12-14) | A node set up with no internet has no maps until it copies them | Set both nodes up where there is internet |
 | Tag only after the Pi tests (2026-12-15) | The one-line install follows the moving branch until then | Record the commit on each node (bench checklist step 2) |
 | Programs run directly on the Pi, the gateway from `test/` | Weaker isolation than the production design | Recorded departures in INITIAL-CAPABILITY section 3 |

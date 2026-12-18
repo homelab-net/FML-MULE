@@ -1115,12 +1115,31 @@ def with_mesh_links(
     return ({**node, "mesh_links": selected} if selected else node), " ".join(notes)
 
 
+#: How long a participant's TAK certificate lasts, as the host page offers it
+#: (Program Owner, 2026-12-18: "the ability to set certificate life
+#: (incremental windows of 3 days, 7 days, 1 month, 3 month, 6 month, 1 year,
+#: no expiration)"). Value: days, or "none". A month is 30 days.
+CERT_LIFETIMES = {
+    "3": "3 days",
+    "7": "7 days",
+    "30": "1 month",
+    "90": "3 months",
+    "180": "6 months",
+    "365": "1 year",
+    "none": "No expiration (lasts as long as the exercise CA, 10 years)",
+}
+#: Preselected on the host page: covers a rehearsal a week before the exercise
+#: and the exercise itself, and stops working within a month.
+DEFAULT_CERT_LIFETIME = "30"
+
+
 def host_config(
     exercise: str,
     ssid: str,
     admin_password: str,
     rand: Callable[[int], bytes] = os.urandom,
     halow: tuple[str, str] = ("", ""),
+    cert_days: str = DEFAULT_CERT_LIFETIME,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
     """Make a new deployment from the host page: deployment, node, secrets.
 
@@ -1137,6 +1156,8 @@ def host_config(
             f"the administrator password must be at least {MIN_ADMIN_PASSWORD} "
             "characters"
         )
+    if cert_days not in CERT_LIFETIMES:
+        raise SetupError("pick how long participants' certificates last")
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
     psk = "".join(alphabet[b % len(alphabet)] for b in rand(WIFI_PSK_LENGTH))
     channel = re.sub(r"[^A-Za-z0-9]", "", exercise.upper())[:11] or "FTX"
@@ -1151,6 +1172,11 @@ def host_config(
         "wifi": {"ssid": ssid, "channel": DEFAULT_WIFI_CHANNEL},
         "meshtastic": {"channel_name": channel, "relay_node_positions": True},
         "maps": [],
+        # ots_config.py --certificate-days: participants' certificates only;
+        # the CA, the server and the gateways keep OpenTAKServer's 10 years.
+        "tak": {
+            "certificate_days": cert_days if cert_days == "none" else int(cert_days)
+        },
     }
     channel, op_class = (x.strip() for x in halow)
     if channel or op_class:
@@ -1886,11 +1912,21 @@ class Wizard:
             "HAT and the bench test chose them (leave empty otherwise)<br>"
             "<input name=halow_channel size=5> channel "
             "<input name=halow_op_class size=5> operating class</p>"
+            "<p>How long a participant's TAK certificate lasts before they "
+            "enroll again. A short one needs the node's clock right.<br>"
+            "<select name=cert_days>"
+            + "".join(
+                f"<option value={k}{' selected' if k == DEFAULT_CERT_LIFETIME else ''}>"
+                f"{html.escape(v)}</option>"
+                for k, v in CERT_LIFETIMES.items()
+            )
+            + "</select></p>"
             "<button>Make this the TAK host</button></form>"
             "<h2>Client</h2><p>Any other node. Join it to the host with an "
             "Ethernet cable between the two, then press the button: the host's "
-            "setup page asks you to approve it. The cable may stay in once HaLow "
-            "is up: it is a second path between the nodes, not a loop.</p>"
+            "setup page asks you to approve it. The cable is not a loop, but "
+            "do not count on it as a backup path until the bench has shown it "
+            "carries traffic when HaLow drops.</p>"
             "<form method=post action=client>"
             "<button>Join a TAK host</button></form>",
         )
@@ -1905,6 +1941,7 @@ class Wizard:
             form.get("ssid", ""),
             pw,
             halow=(form.get("halow_channel", ""), form.get("halow_op_class", "")),
+            cert_days=form.get("cert_days", DEFAULT_CERT_LIFETIME),
         )
         node, note = with_mesh_links(
             deployment, node, detect_mesh_links(self.sys_net), self.render()
