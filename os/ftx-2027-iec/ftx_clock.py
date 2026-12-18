@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Set the TAK host's clock from the phones' clocks when nothing better has.
+
+Usage: ftx_clock.py run [--samples PATH] [--state PATH]
+       ftx_clock.py set-offset SECONDS [--state PATH]
+
+FTX 2027 only. Program Owner, 2026-12-18: "For time we should have a mesh
+sync or leverage the accurate clocks on EUDs", in place of buying clock
+modules. The mesh sync already exists: every other node follows the host with
+chrony over the mesh (templates/chrony-access.conf). What the host lacked was a
+true time of its own once it has no internet, because a Pi 4 has no
+battery-backed clock and boots at its last saved time.
+
+Two sources set it, and nothing else:
+
+- ``run`` (a timer, every minute): the TAK clients' own positions. ATAK and
+  iTAK stamp each position with the phone's clock, which the phone keeps from
+  the cellular network or GPS. The LoRa gateway, a TAK client on the host,
+  records each phone's offset from the host's clock as the position arrives
+  (``--clock-samples``). This acts only while the host has no network time and
+  its clock has not been set since boot, and only when at least
+  ``MIN_PHONES`` phones agree within ``AGREE_S``.
+- ``set-offset`` (the setup page's "Set the clock from this phone", run by the
+  root step): one signed-in administrator's phone. Deliberate, so one source is
+  enough.
+
+The safe fallback is to change nothing: with no network time, fewer than three
+agreeing phones and no administrator step, the clock stays where it is, the
+status page says it is not confirmed, and the guide's manual step (section 6)
+still works. It never acts on a time before this software existed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import statistics
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+#: Written by the LoRa gateway on the host: {uid: {"offset": s, "at": epoch}}.
+SAMPLES = Path("/var/lib/fml-ftx/gw/clock-samples.json")
+#: What this decided last, for the status page. In /run, so a reboot forgets
+#: that the clock was set: a Pi 4 boots at its last saved time again.
+STATE = Path("/run/fml-ftx/clock.json")
+CHRONYC = "/usr/bin/chronyc"
+
+#: Phones that must agree before their time is used. One phone with a wrong
+#: clock, or one participant who sets theirs wrong on purpose, cannot move the
+#: host's clock; two could outvote a third, so three agree out of any number.
+MIN_PHONES = 3
+#: How close the phones must be to their median. Phone clocks from the network
+#: or GPS agree to well under a second; positions reach the host over Wi-Fi in
+#: well under one more. Larger, and a phone set by hand could pass.
+AGREE_S = 2.0
+#: Below this the host is left to chrony. chronyc(1) on settime: times "are
+#: parsed by getdate", which is precise to one second, so a smaller step is
+#: noise.
+STEP_S = 2.0
+#: A sample older than this was taken against a clock that may since have
+#: moved, so it is not used.
+SAMPLE_AGE_S = 600
+#: The same floor the status page uses (ftx_status.EARLIEST_PLAUSIBLE).
+EARLIEST_PLAUSIBLE = datetime(2026, 12, 1, tzinfo=UTC).timestamp()
+#: chronyc(1), tracking: "If the reference ID is 7F7F0101 and there is no name
+#: or IP address, it means the computer is not synchronised to any external
+#: source and that you have the local mode operating". The host runs local mode
+#: (templates/chrony-authority.conf). 00000000 is chrony before any source.
+LOCAL_REFIDS = frozenset({"7F7F0101", "00000000"})
+
+
+@dataclass(frozen=True)
+class Decision:
+    """What to do with the host's clock, and why, in words for the status page."""
+
+    action: str  # "keep", "confirm" (right already) or "step"
+    reason: str
+    offset: float | None = None
+    phones: int = 0
+
+
+def decide(
+    samples: dict[str, dict[str, float]],
+    now: float,
+    network: bool | None,
+    already_set: bool,
+) -> Decision:
+    """Decide from the phones' offsets whether to step the host's clock."""
+    if network:
+        return Decision("keep", "network time")
+    if already_set:
+        return Decision("keep", "set since this boot")
+    fresh = [
+        float(s["offset"])
+        for s in samples.values()
+        if 0 <= now - float(s.get("at", 0)) <= SAMPLE_AGE_S
+    ]
+    if len(fresh) < MIN_PHONES:
+        return Decision(
+            "keep", f"not confirmed: {len(fresh)} of {MIN_PHONES} phones heard", None
+        )
+    middle = statistics.median(fresh)
+    agree = [o for o in fresh if abs(o - middle) <= AGREE_S]
+    if len(agree) < MIN_PHONES:
+        return Decision(
+            "keep", f"not confirmed: phones disagree ({len(agree)} agree)", None
+        )
+    offset = statistics.median(agree)
+    if now + offset < EARLIEST_PLAUSIBLE:
+        return Decision("keep", "not confirmed: phones' time is implausible", None)
+    if abs(offset) < STEP_S:
+        return Decision("confirm", "matches the phones", offset, len(agree))
+    return Decision("step", "set from the phones", offset, len(agree))
+
+
+def network_time(tracking_csv: str) -> bool | None:
+    """Whether chrony follows a real time source, from ``chronyc -c tracking``.
+
+    chronyc(1): "-c This option enables printing of reports in a
+    comma-separated values (CSV) format." The first field is the reference ID
+    and the 14th the leap status, "which can be Normal, Insert second, Delete
+    second or Not synchronised". None when the output cannot be read.
+    """
+    fields = tracking_csv.strip().split(",")
+    if len(fields) < 14:
+        return None
+    if fields[0].upper() in LOCAL_REFIDS:
+        return False
+    return fields[13] != "Not synchronised"
+
+
+def settime_command(target: float) -> list[str]:
+    """Build the chronyc command that sets the clock to ``target`` (epoch s).
+
+    chronyc(1): "The settime command allows the current time to be entered
+    manually, if this option has been configured into chronyd. (It can be
+    configured either with the manual directive in the configuration file, or
+    with the manual command of chronyc.)" The host's chrony.conf has
+    ``manual``. Local time, as the guide's own manual step uses.
+    """
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(round(target)))
+    return [CHRONYC, "settime", stamp]
+
+
+def read_json(path: Path) -> dict:
+    """Read a JSON object from ``path``; empty when missing or unreadable."""
+    try:
+        value = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def write_state(path: Path, decision: Decision, source: str, now: float) -> None:
+    """Record what was decided, for the status page and the next run."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = asdict(decision) | {"source": source, "checked_at": int(now)}
+    tmp = path.with_suffix(".new")
+    tmp.write_text(json.dumps(body), "utf-8")
+    os.replace(tmp, path)
+
+
+def run(
+    samples: Path,
+    state: Path,
+    tracking: Callable[[], str],
+    execute: Callable[[list[str]], int],
+    now: Callable[[], float] = time.time,
+) -> Decision:
+    """One timer run: read, decide, step if decided, record."""
+    previous = read_json(state)
+    # A clock that network time, phones or the administrator set this boot is
+    # left to chrony: the phones only fill in when nothing has set it.
+    already = previous.get("source") in {"network", "phones", "administrator"}
+    d = decide(read_json(samples), now(), network_time(tracking()), already)
+    if d.action == "step" and d.offset is not None:
+        if execute(settime_command(now() + d.offset)) != 0:
+            d = Decision("keep", "not confirmed: chrony refused the time", None)
+    if d.action in {"step", "confirm"}:
+        source = "phones"
+    elif d.reason == "network time":
+        source = "network"
+    else:
+        source = str(previous.get("source", "none")) if already else "none"
+    write_state(state, d, source, now())
+    return d
+
+
+def set_offset(
+    offset: float,
+    state: Path,
+    execute: Callable[[list[str]], int],
+    now: Callable[[], float] = time.time,
+) -> Decision:
+    """Set the clock from the administrator's phone (the setup page)."""
+    if now() + offset < EARLIEST_PLAUSIBLE:
+        d = Decision("keep", "refused: that phone's time is implausible", None)
+        write_state(state, d, str(read_json(state).get("source", "none")), now())
+        return d
+    if execute(settime_command(now() + offset)) != 0:
+        d = Decision("keep", "not set: chrony refused the time", None)
+        write_state(state, d, str(read_json(state).get("source", "none")), now())
+        return d
+    d = Decision("step", "set by the administrator", offset, 1)
+    write_state(state, d, "administrator", now())
+    return d
+
+
+def _execute(cmd: list[str]) -> int:
+    return subprocess.run(cmd, check=False, timeout=30).returncode  # noqa: S603
+
+
+def _tracking() -> str:
+    r = subprocess.run(  # noqa: S603 - fixed program
+        [CHRONYC, "-c", "tracking"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    return r.stdout if r.returncode == 0 else ""
+
+
+def main(argv: list[str]) -> int:
+    """Command-line entry point."""
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("command", choices=["run", "set-offset"])
+    p.add_argument("offset", nargs="?", type=float)
+    p.add_argument("--samples", type=Path, default=SAMPLES)
+    p.add_argument("--state", type=Path, default=STATE)
+    a = p.parse_args(argv)
+    if a.command == "set-offset":
+        if a.offset is None:
+            p.error("set-offset needs SECONDS")
+        d = set_offset(a.offset, a.state, _execute)
+    else:
+        d = run(a.samples, a.state, _tracking, _execute)
+    print(f"clock: {d.reason}")
+    return 0 if d.action != "keep" or not d.reason.startswith("refused") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

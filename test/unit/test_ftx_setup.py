@@ -2240,3 +2240,61 @@ def test_installer_failure_stays_out_of_setup(
     assert not (conf / su.SETUP_MARKER).exists()
     with pytest.raises(su.SetupError):
         su.setup_mode(conf)
+
+
+def test_the_host_page_offers_certificate_lifetimes_and_records_the_choice() -> None:
+    """Program Owner, 2026-12-18: 3 days, 7 days, 1 month, 3, 6 months, 1 year, none."""
+    assert list(su.CERT_LIFETIMES) == ["3", "7", "30", "90", "180", "365", "none"]
+    dep, _node, _env = su.host_config("Ex", "EX", "a-long-admin-pw", cert_days="7")
+    assert dep["tak"]["certificate_days"] == 7
+    dep, _node, _env = su.host_config("Ex", "EX", "a-long-admin-pw", cert_days="none")
+    assert dep["tak"]["certificate_days"] == "none"
+    dep, _node, _env = su.host_config("Ex", "EX", "a-long-admin-pw")
+    assert dep["tak"]["certificate_days"] == int(su.DEFAULT_CERT_LIFETIME)
+    with pytest.raises(su.SetupError, match="certificates last"):
+        su.host_config("Ex", "EX", "a-long-admin-pw", cert_days="60")
+
+
+# --- the host's clock from the administrator's phone (Program Owner, 2026-12-18)
+
+
+def test_the_host_page_sets_the_clock_from_the_administrators_phone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    now = 1_800_000_000.0
+    wiz.clock = lambda: now
+    wiz.clock_state = tmp_path / "clock.json"
+    monkeypatch.setattr(su, "list_users", lambda *_a: [])
+    body = wiz.home("tok").decode()
+    assert "Set the clock from this phone" in body
+    assert "Date.now()" in body and "not checked yet" in body
+    wiz.clock_state.write_text(json.dumps({"reason": "set from the phones"}))
+    assert "set from the phones" in wiz.home("tok").decode()
+
+    wiz.set_clock({"phone_ms": str((now + 90.25) * 1000)})
+    assert asked == [{"clock_offset": 90.25}]
+    for bad in ({}, {"phone_ms": "soon"}, {"phone_ms": "0"}, {"phone_ms": "nan"}):
+        with pytest.raises(su.SetupError):
+            wiz.set_clock(bad)
+    assert len(asked) == 1
+
+
+def test_the_root_step_hands_the_clock_offset_to_ftx_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran: list[list[str]] = []
+
+    def run(cmd: list[str], check: bool) -> object:
+        ran.append(cmd)
+        return su.subprocess.CompletedProcess(cmd, 0)
+
+    su.request_apply(tmp_path / "staging")({"clock_offset": -12.5})
+    monkeypatch.setattr(su.subprocess, "run", run)
+    assert su.main(["apply", "--state", str(tmp_path)]) == 0
+    assert ran[0][1].endswith("ftx_clock.py") and ran[0][2:] == ["set-offset", "-12.5"]
+    assert not (tmp_path / "staging" / "request.json").exists()

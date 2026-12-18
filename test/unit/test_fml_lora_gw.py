@@ -1376,3 +1376,64 @@ def test_the_host_sends_its_takeover_number_and_hands_over(tmp_path: Path) -> No
         gw.read_heartbeat(_hb_packet(p), 1, HB_KEY, seen)["state"] for p, _ in sent
     ]
     assert states == ["handover"] * 3
+
+
+# The host's clock from the phones' clocks (FTX, Program Owner 2026-12-18) ---
+
+
+def _phone_position(uid: str, at: float, takv: bool = True) -> bytes:
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(at)) + ".500Z"
+    version = '<takv platform="ATAK-CIV" version="5.2"/>' if takv else ""
+    return (
+        f'<event version="2.0" uid="{uid}" type="a-f-G-U-C" how="m-g" '
+        f'time="{stamp}" start="{stamp}" stale="{stamp}">'
+        '<point lat="1" lon="2" hae="0" ce="9" le="9"/>'
+        f'<detail>{version}<contact callsign="ALPHA"/></detail></event>'
+    ).encode()
+
+
+def test_a_phones_position_gives_its_clock_offset() -> None:
+    now = 1_800_000_000.0
+    uid, offset = gw.clock_sample(_phone_position("ANDROID-a", now + 90), now)
+    assert uid == "ANDROID-a"
+    assert abs(offset - 90.5) < 1e-6
+
+
+def test_only_a_tak_clients_own_position_gives_a_clock_offset() -> None:
+    now = 1_800_000_000.0
+    assert gw.clock_sample(_phone_position("m", now, takv=False), now) is None
+    marker = _phone_position("ANDROID-a", now).replace(b"a-f-G-U-C", b"a-h-G")
+    assert gw.clock_sample(marker, now) is None
+    assert gw.clock_sample(b"<event", now) is None
+    naive = _phone_position("ANDROID-a", now).replace(b".500Z", b"")
+    assert gw.clock_sample(naive, now) is None
+
+
+def test_the_gateway_writes_phone_offsets_and_skips_its_own_events(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace as NS
+
+    out = tmp_path / "clock-samples.json"
+    args = NS(
+        uid=GW_UID,
+        room=[ROOM],
+        lora_format="text",
+        pli_interval=60.0,
+        clock_samples=str(out),
+    )
+    g = gw.Gateway(args)
+    now = 1_800_000_000.0
+    own = g.tr.mesh_uid(NODE, "BRAVO")
+    g.note_clock(_phone_position(own, now + 500), now)
+    assert not out.exists()
+    g.note_clock(_phone_position("ANDROID-a", now - 3), now)
+    assert json.loads(out.read_text()) == {
+        "ANDROID-a": {"offset": -2.5, "at": int(now)}
+    }
+    # Without the option, nothing is written.
+    quiet = gw.Gateway(
+        NS(uid=GW_UID, room=[ROOM], lora_format="text", pli_interval=60.0)
+    )
+    quiet.note_clock(_phone_position("ANDROID-b", now), now)
+    assert quiet.clock == {}

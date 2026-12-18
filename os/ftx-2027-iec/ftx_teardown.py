@@ -28,8 +28,10 @@ mode, with a new setup Wi-Fi printed before the restart and kept in
 Wi-Fi passphrase, radio channel key and administrator password. Participants'
 own radios and phones keep what they hold until they are reset by hand.
 
-Nothing here can be undone. To keep the exercise record first, copy it off
-the host before running this (DEPLOYMENT-GUIDE.md section 13).
+Nothing here can be undone. It also deletes the exercise record that
+ftx_record.py and section 13 leave in /root, which is kept on the host for 30
+days after the exercise (Program Owner, 2026-12-18): run it on the host on
+day 30, on other nodes when the exercise ends (DEPLOYMENT-GUIDE.md section 13).
 """
 
 from __future__ import annotations
@@ -57,6 +59,12 @@ KEEP_STATE = frozenset({"maps", "www"})
 #: templates/dnsmasq.conf does not set another.
 LEASES = Path("/var/lib/misc/dnsmasq.leases")
 NGINX_LOGS = Path("/var/log/nginx")
+#: Where ftx_record.py and the guide's section 13 commands leave the exercise
+#: record (ftx-record-<time>/, ftx-record.dump, ftx-uploads.tar). It is kept
+#: on the host 30 days after the exercise (Program Owner, 2026-12-18), and the
+#: host's teardown on day 30 deletes it.
+RECORDS = Path("/root")
+RECORD_NAMES = ("ftx-record", "ftx-uploads.tar")
 #: Every unit that writes what is deleted. systemctl(1): "patterns are
 #: matched against the primary names of units currently in memory", so the
 #: ftx-* pattern stops the node's own units and timers that are loaded.
@@ -92,6 +100,7 @@ def plan(
     ots_home: Path = OTS_HOME,
     leases: Path = LEASES,
     nginx_logs: Path = NGINX_LOGS,
+    records: Path = RECORDS,
 ) -> Plan:
     """Return the paths a teardown deletes and the logs it empties.
 
@@ -117,6 +126,10 @@ def plan(
             delete.append(report)
     if leases.exists():
         delete.append(leases)
+    if records.is_dir() and not records.is_symlink():
+        delete.extend(
+            p for p in sorted(records.iterdir()) if p.name.startswith(RECORD_NAMES)
+        )
     truncate: list[Path] = []
     if nginx_logs.is_dir():
         for p in sorted(nginx_logs.iterdir()):

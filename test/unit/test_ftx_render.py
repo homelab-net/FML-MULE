@@ -85,6 +85,10 @@ def test_the_authority_gateway_relays_through_the_tak_server(tmp_path: Path) -> 
     # The setup wizard's refused radios and heard list (backlog B-18).
     assert "--refused-radios /etc/fml-ftx/refused-radios.txt" in unit
     assert "--heard /var/lib/fml-ftx/gw/heard.json" in unit
+    # The phones' clock offsets for ftx_clock.py (Program Owner, 2026-12-18).
+    assert "--clock-samples /var/lib/fml-ftx/gw/clock-samples.json" in unit
+    clock = ROOT / "os" / "ftx-2027-iec" / "ftx_clock.py"
+    assert "/var/lib/fml-ftx/gw/clock-samples.json" in clock.read_text()
 
 
 @pytest.mark.parametrize("name", ["mule-a", "mule-b"])
@@ -132,8 +136,22 @@ def test_only_the_tak_host_runs_the_tak_health_check(tmp_path: Path) -> None:
         assert timer.exists() == wanted
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
     assert 'install -m 0755 "$HERE/ftx_heal.py"' in install
-    host_units = "ftx-heal.timer ftx-replica-export.timer ftx-failover.timer"
+    host_units = (
+        "ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer"
+    )
     assert f'ftx-setup {host_units}"' in install
+
+
+def test_only_the_tak_host_sets_its_clock_from_phones(tmp_path: Path) -> None:
+    for name, wanted in (("mule-a", True), ("mule-b", False)):
+        out = tmp_path / name
+        r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+        assert (out / "etc/systemd/system/ftx-clock.timer").exists() == wanted
+        service = out / "etc/systemd/system/ftx-clock.service"
+        if wanted:
+            assert "/opt/fml-ftx/ftx_clock.py run" in service.read_text()
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert 'install -m 0755 "$HERE/ftx_clock.py"' in install
 
 
 def test_only_the_standby_fetches_the_hosts_copy(tmp_path: Path) -> None:
@@ -329,6 +347,35 @@ def test_the_map_source_is_served_as_a_download(tmp_path: Path) -> None:
     conf = (tmp_path / "etc/nginx/sites-available/ftx-portal").read_text()
     block = conf[conf.index("location /sources/ {") :]
     assert "add_header Content-Disposition attachment;" in block[: block.index("}")]
+
+
+def test_participant_certificates_take_the_host_pages_lifetime(tmp_path: Path) -> None:
+    """Program Owner, 2026-12-18: certificate life is the administrator's choice."""
+    conf = tmp_path / "config.yml"
+    conf.write_text("OTS_CA_EXPIRATION_TIME: 3650\n")
+    # Infrastructure phase: the CA, server and gateways keep 10 years.
+    assert cfg.apply(conf)["OTS_CA_EXPIRATION_TIME"] == 3650
+    for chosen, days in ((3, 3), (7, 7), (30, 30), (90, 90), (180, 180), (365, 365)):
+        assert (
+            cfg.apply(conf, cfg.certificate_days(chosen))["OTS_CA_EXPIRATION_TIME"]
+            == days
+        )
+    assert cfg.certificate_days("none") == cfg.INFRASTRUCTURE_DAYS
+    for bad in (0, 1, 60, "30", 30.0, True, -7):
+        with pytest.raises(SystemExit):
+            cfg.certificate_days(bad)
+    # The installer sets the participants' lifetime only after the CA, the
+    # server certificate and the gateway's certificate are issued.
+    install = (ROOT / "os/ftx-2027-iec/install.sh").read_text()
+    create_ca = install.index("ots_flask ots create-ca")
+    gateway = install.index('ots_flask ots issue-certificate "$gwname"')
+    lifetime = install.index('ots_config.py" "$OTS_HOME/config.yml" --certificate-days')
+    assert install.index('ots_config.py" "$OTS_HOME/config.yml"\n') < create_ca
+    assert create_ca < gateway < lifetime
+    # The host page's choices and ots_config.py's agree.
+    su = _load("ftx_setup_cert", ROOT / "os/ftx-2027-iec/ftx_setup.py")
+    offered = {int(k) for k in su.CERT_LIFETIMES if k != "none"}
+    assert offered == cfg.PARTICIPANT_DAYS and "none" in su.CERT_LIFETIMES
 
 
 def test_ots_config_turns_off_what_needs_the_internet(tmp_path: Path) -> None:

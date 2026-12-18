@@ -119,7 +119,9 @@ Program Owner, 2026-12-18: "Keep alive / stored on primary host for 30 days
 after endex", so the record for the 2027-01-23 exercise is kept on the host
 until 2027-02-22. This build does not delete it by itself: run the teardown
 (DEPLOYMENT-GUIDE.md section 13) on the host on that day, and on the backup
-node when the exercise ends.
+node when the exercise ends. The readable copy that `ftx_record.py` writes at
+ENDEX (`/root/ftx-record-<date>-<time>/`) holds positions and chat only, and
+the host's teardown deletes it with the rest.
 
 Before a node join, check both nodes run the same exercise build.
 Earlier builds put approval tokens in request paths. Keep old proxy
@@ -132,8 +134,9 @@ Changing versions does not invalidate previously issued credentials.
 
 1. Power the TAK host first, then node 2 and any others. Plug each node's
    Meshtastic radio in before power.
-2. Set the host's clock (`DEPLOYMENT-GUIDE.md` section 6) unless it has an RTC
-   module.
+2. Set the host's clock from your phone on the setup page (**Clock**, "Set the
+   clock from this phone"), unless the host has internet
+   (`DEPLOYMENT-GUIDE.md` section 6).
 3. Disconnect the provisioning cable. Demonstrate HaLow, Alfa and LoRa
    using [nominal cases N1–N9](BEARER-ACCEPTANCE.md).
 4. `http://status.ftx.lan/` on each node: every line green, clock plausible.
@@ -182,9 +185,10 @@ Check a fresh position and chat. Record any repair or missing change.
 
 ### After
 
-1. The exercise record stays on the TAK host for 30 days after the
-   exercise (Program Owner, 2026-12-18). Run teardown on the backup node now
-   and on the host on day 30 (`DEPLOYMENT-GUIDE.md` section 13).
+1. Write the readable record on the host with `ftx_record.py`. The
+   record stays on the TAK host for 30 days after the exercise (Program
+   Owner, 2026-12-18). Run teardown on the backup node now and on the host
+   on day 30 (`DEPLOYMENT-GUIDE.md` section 13).
 2. Preview and run teardown on each node when its day comes (section 13). Keep a node out
    of service if cleanup fails. Confirm the new setup network and check
    that the previous credentials fail before reuse.

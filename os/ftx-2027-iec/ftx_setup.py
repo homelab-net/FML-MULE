@@ -1148,12 +1148,33 @@ def with_mesh_links(
     return ({**node, "mesh_links": selected} if selected else node), " ".join(notes)
 
 
+#: How long a participant's TAK certificate lasts, as the host page offers it
+#: (Program Owner, 2026-12-18: "the ability to set certificate life
+#: (incremental windows of 3 days, 7 days, 1 month, 3 month, 6 month, 1 year,
+#: no expiration)"). Value: days, or "none". A month is 30 days.
+CERT_LIFETIMES = {
+    "3": "3 days",
+    "7": "7 days",
+    "30": "1 month",
+    "90": "3 months",
+    "180": "6 months",
+    "365": "1 year",
+    # Short: a select is as wide as its longest option, and a longer one
+    # overflowed a 320 px screen (setup_layout.py, 2026-12-18).
+    "none": "No expiration (10 years)",
+}
+#: Preselected on the host page: covers a rehearsal a week before the exercise
+#: and the exercise itself, and stops working within a month.
+DEFAULT_CERT_LIFETIME = "30"
+
+
 def host_config(
     exercise: str,
     ssid: str,
     admin_password: str,
     rand: Callable[[int], bytes] = os.urandom,
     halow: tuple[str, str] = ("", ""),
+    cert_days: str = DEFAULT_CERT_LIFETIME,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
     """Make a new deployment from the host page: deployment, node, secrets.
 
@@ -1170,6 +1191,8 @@ def host_config(
             f"the administrator password must be at least {MIN_ADMIN_PASSWORD} "
             "characters"
         )
+    if cert_days not in CERT_LIFETIMES:
+        raise SetupError("pick how long participants' certificates last")
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
     psk = "".join(alphabet[b % len(alphabet)] for b in rand(WIFI_PSK_LENGTH))
     channel = re.sub(r"[^A-Za-z0-9]", "", exercise.upper())[:11] or "FTX"
@@ -1184,6 +1207,11 @@ def host_config(
         "wifi": {"ssid": ssid, "channel": DEFAULT_WIFI_CHANNEL},
         "meshtastic": {"channel_name": channel, "relay_node_positions": True},
         "maps": [],
+        # ots_config.py --certificate-days: participants' certificates only;
+        # the CA, the server and the gateways keep OpenTAKServer's 10 years.
+        "tak": {
+            "certificate_days": cert_days if cert_days == "none" else int(cert_days)
+        },
     }
     channel, op_class = (x.strip() for x in halow)
     if channel or op_class:
@@ -1441,6 +1469,24 @@ def write_blocked(conf: Path, names: list[str], reload: Callable[[], object]) ->
 REFUSED_RADIOS = "refused-radios.txt"
 #: The gateway's list of TAK users heard on LoRa in the last hour (--heard).
 HEARD_FILE = Path("/var/lib/fml-ftx/gw/heard.json")
+#: What ftx_clock.py decided last about the host's clock (Program Owner,
+#: 2026-12-18: time from the phones' clocks, no clock modules).
+CLOCK_STATE = Path("/run/fml-ftx/clock.json")
+#: An administrator's phone further out than this is refused as a typo or a
+#: phone with no time at all, not a clock to follow.
+CLOCK_LIMIT_S = 10 * 365 * 86400
+
+
+def clock_summary(path: Path = CLOCK_STATE) -> str:
+    """Say in words where the host's clock came from, for the setup page."""
+    try:
+        state = json.loads(path.read_text("utf-8"))
+        reason = str(state.get("reason") or "")
+    except (OSError, ValueError, AttributeError):
+        reason = ""
+    return reason or "not checked yet"
+
+
 #: A Meshtastic node id, as the gateway writes it (test/bench/fml-lora-gw.py).
 NODE_ID = re.compile(r"![0-9a-f]{8}")
 
@@ -1713,7 +1759,7 @@ STYLE = (
     "body{font-family:sans-serif;max-width:46em;margin:1em auto;padding:0 1em;"
     "overflow-wrap:anywhere}"
     "table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3em .6em}"
-    "input,textarea{box-sizing:border-box;max-width:100%;font-size:1em}"
+    "input,textarea,select{box-sizing:border-box;max-width:100%;font-size:1em}"
     "fieldset{min-width:0;margin:.6em 0}summary,fieldset button{padding:.65em}"
     ".channel{background:#fff;width:min(280px,100% - 16px);padding:8px}"
     ".bad{color:#b00}.ok{color:#070}"
@@ -1878,8 +1924,11 @@ class Wizard:
         heard: Callable[[], list[dict[str, Any]]] = heard_radios,
         replica_dir: Path = Path("/var/lib/fml-ftx/replica"),
         sys_net: Path = SYS_NET,
+        clock: Callable[[], float] = time.time,
+        clock_state: Path = CLOCK_STATE,
     ) -> None:
         """Hold everything a request needs."""
+        self.clock, self.clock_state = clock, clock_state
         self.conf, self.host, self.radios, self.heard = conf, host, radios, heard
         self.sys_net = sys_net
         self.replica_dir = replica_dir
@@ -1921,11 +1970,21 @@ class Wizard:
             "HAT and the bench test chose them (leave empty otherwise)<br>"
             "<input name=halow_channel size=5> channel "
             "<input name=halow_op_class size=5> operating class</p>"
+            "<p>How long a participant's TAK certificate lasts before they "
+            "enroll again. A short one needs the node's clock right.<br>"
+            "<select name=cert_days>"
+            + "".join(
+                f"<option value={k}{' selected' if k == DEFAULT_CERT_LIFETIME else ''}>"
+                f"{html.escape(v)}</option>"
+                for k, v in CERT_LIFETIMES.items()
+            )
+            + "</select></p>"
             "<button>Make this the TAK host</button></form>"
             "<h2>Client</h2><p>Any other node. Join it to the host with an "
             "Ethernet cable between the two, then press the button: the host's "
-            "setup page asks you to approve it. The cable may stay in once HaLow "
-            "is up: it is a second path between the nodes, not a loop.</p>"
+            "setup page asks you to approve it. The cable is not a loop, but "
+            "do not count on it as a backup path until the bench has shown it "
+            "carries traffic when HaLow drops.</p>"
             "<form method=post action=client>"
             "<button>Join a TAK host</button></form>",
         )
@@ -1940,6 +1999,7 @@ class Wizard:
             form.get("ssid", ""),
             pw,
             halow=(form.get("halow_channel", ""), form.get("halow_op_class", "")),
+            cert_days=form.get("cert_days", DEFAULT_CERT_LIFETIME),
         )
         node, note = with_mesh_links(
             deployment, node, detect_mesh_links(self.sys_net), self.render()
@@ -2140,6 +2200,17 @@ class Wizard:
             f"<li>Maps on this node: {html.escape(', '.join(maps) or 'none')}</li>"
             f"<li>Free space: {shutil.disk_usage(self.maps_dir).free / 1024**3:.1f} GB"
             "</li></ul>"
+        )
+        parts.append(
+            "<h2>Clock</h2>"
+            f"<p>Host clock: {html.escape(clock_summary(self.clock_state))}. "
+            "With no internet, this host takes its time from three phones that "
+            "agree, or from yours here. The other nodes follow this host.</p>"
+            "<form method=post action=clock "
+            'onsubmit="this.phone_ms.value=Date.now()">'
+            f"<input type=hidden name=csrf value={csrf}>"
+            "<input type=hidden name=phone_ms value=''>"
+            "<button>Set the clock from this phone</button></form>"
         )
         parts.append(self._nodes_html(csrf))
         parts.append(self._backup_html())
@@ -2413,6 +2484,20 @@ class Wizard:
         if (self.staging / "request.json").exists():
             return "A setup action is pending. Wait for it to finish."
         return ""
+
+    def set_clock(self, form: dict[str, str]) -> str:
+        """Ask the root step to set the host's clock from this phone's clock."""
+        now = self.clock()
+        try:
+            offset = float(form.get("phone_ms", "")) / 1000 - now
+        except ValueError:
+            raise SetupError("This phone did not send its time.") from None
+        if not math.isfinite(offset) or abs(offset) > CLOCK_LIMIT_S:
+            raise SetupError("This phone's time is not usable. Check its clock.")
+        if (self.staging / "request.json").exists():
+            raise SetupError("A setup action is pending. Retry after it finishes.")
+        self.request({"clock_offset": round(offset, 3)})
+        return f"Clock change requested ({offset:+.0f} s). Reload to see the result."
 
     def disconnect(self) -> str:
         """Ask the root step to restart the CoT service, dropping every phone."""
@@ -2797,6 +2882,8 @@ def make_handler(wiz: Wizard) -> type:
                         raise SetupError(pending)
                     review = wiz.gate.review_disconnect(self._sid() or "")
                     return self._send(disconnect_page(csrf, review))
+                if action == "clock":
+                    return self._send(wiz.home(csrf, html.escape(wiz.set_clock(form))))
                 if action == "disconnect":
                     if not wiz.gate.consume_disconnect(
                         self._sid() or "", form.get("review", "")
@@ -2916,6 +3003,19 @@ def main(argv: list[str]) -> int:
                 check_only=check_only,
             )
             return 0
+        if "clock_offset" in body:
+            req.unlink()
+            # ftx_clock.py set-offset: the administrator's phone, one source.
+            r = subprocess.run(  # noqa: S603 - fixed program
+                [
+                    sys.executable,
+                    str(HERE / "ftx_clock.py"),
+                    "set-offset",
+                    str(float(body["clock_offset"])),
+                ],
+                check=False,
+            )
+            return r.returncode
         if "disconnect" in body:
             req.unlink()
             if body["disconnect"] is not True or (a.conf / RELOAD_PENDING).exists():

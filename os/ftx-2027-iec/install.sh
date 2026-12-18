@@ -45,6 +45,10 @@ MARTIN_VERSION=2.1.0
 MARTIN_SHA256_X86_64=180a590355aae41814fdac53e352a99127c5828fd6ca587089b9a3cfcf3e1744
 MARTIN_SHA256_AARCH64=bdef9aeada6fe20965e3dc2007265e18bca81761c2147dc391c6fd46f7fd1007
 PYTAK_VERSION=7.6.1
+# An offline rebuild kit (ftx_freeze.py kit; Program Owner, 2026-12-18): when
+# set, every download above comes from the kit instead of the internet, still
+# checked against the same versions and hashes.
+KIT=${FML_FTX_KIT:-}
 
 PREFIX=/opt/fml-ftx
 CONF=/etc/fml-ftx
@@ -114,7 +118,9 @@ case "$ARCH" in
 esac
 
 if [ "$OFFLINE" -eq 0 ]; then
-  apt-get update -q
+  # With a kit, the packages were installed from its debs/ and apt has no
+  # network to update from; installing what is installed needs none.
+  [ -n "$KIT" ] || apt-get update -q
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3 python3-yaml \
     python3-venv python3-qrcode curl ca-certificates openssl unzip nginx
 fi
@@ -250,8 +256,12 @@ install -d "$PREFIX/bin" "$STATE/maps" "$STATE/www"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 if ! "$PREFIX/bin/martin" --version 2>/dev/null | grep -q "$MARTIN_VERSION"; then
-  curl -fsSL -o "$tmp/martin.tgz" \
-    "https://github.com/maplibre/martin/releases/download/martin-v$MARTIN_VERSION/martin-$ARCH-unknown-linux-gnu.tar.gz"
+  if [ -n "$KIT" ]; then
+    cp "$KIT/martin-$ARCH-unknown-linux-gnu.tar.gz" "$tmp/martin.tgz"
+  else
+    curl -fsSL -o "$tmp/martin.tgz" \
+      "https://github.com/maplibre/martin/releases/download/martin-v$MARTIN_VERSION/martin-$ARCH-unknown-linux-gnu.tar.gz"
+  fi
   echo "$MARTIN_SHA256  $tmp/martin.tgz" | sha256sum -c -
   tar -xzf "$tmp/martin.tgz" -C "$tmp" martin
   install -m 0755 "$tmp/martin" "$PREFIX/bin/martin"
@@ -278,8 +288,17 @@ if [ "$SOFT_ROLE" = authority ]; then
     --shell /usr/sbin/nologin ots
   if [ "$OFFLINE" -eq 0 ]; then
     python3 -m venv "$PREFIX/ots-venv"
-    "$PREFIX/ots-venv/bin/pip" install -q --upgrade pip
-    "$PREFIX/ots-venv/bin/pip" install -q "opentakserver==$OTS_VERSION"
+    # Every package pinned by version and hash (requirements-ots.txt; Program
+    # Owner, 2026-12-18), so each node gets the code the lab ran. pip install
+    # --help: "--no-index  Ignore package index (only looking at --find-links
+    # URLs instead)."
+    if [ -n "$KIT" ]; then
+      "$PREFIX/ots-venv/bin/pip" install -q --no-index --find-links "$KIT/wheels" \
+        -r "$HERE/requirements-ots.txt"
+    else
+      "$PREFIX/ots-venv/bin/pip" install -q --upgrade pip
+      "$PREFIX/ots-venv/bin/pip" install -q -r "$HERE/requirements-ots.txt"
+    fi
   fi
 
   if [ ! -f "$CONF/ots.env" ]; then
@@ -368,8 +387,12 @@ if [ "$SOFT_ROLE" = authority ]; then
     mv "$stage" /var/www/html/opentakserver
   elif [ "$(cat /var/www/html/opentakserver/.fml-ui-version 2>/dev/null)" != "$OTS_UI_VERSION" ]; then
     [ "$OFFLINE" -eq 0 ] || die "UI not staged; provision before offline configure"
-    curl -fsSL -o "$tmp/ui.zip" \
-      "https://github.com/brian7704/OpenTAKServer-UI/releases/download/v$OTS_UI_VERSION/OpenTAKServer-UI-v$OTS_UI_VERSION.zip"
+    if [ -n "$KIT" ]; then
+      cp "$KIT/OpenTAKServer-UI-v$OTS_UI_VERSION.zip" "$tmp/ui.zip"
+    else
+      curl -fsSL -o "$tmp/ui.zip" \
+        "https://github.com/brian7704/OpenTAKServer-UI/releases/download/v$OTS_UI_VERSION/OpenTAKServer-UI-v$OTS_UI_VERSION.zip"
+    fi
     echo "$OTS_UI_SHA256  $tmp/ui.zip" | sha256sum -c -
     rm -rf /var/www/html/opentakserver
     unzip -q "$tmp/ui.zip" -d /var/www/html/
@@ -391,6 +414,13 @@ if [ "$SOFT_ROLE" = authority ]; then
       [ -s "$OTS_HOME/ca/certs/$gwname/$f" ] || die "gateway certificate $f was not issued"
     done
   fi
+  # Only now, after the CA, the server and the gateway have their 10 years:
+  # the participants' certificate lifetime the host page chose (ots_config.py).
+  days=none
+  if [ -n "$DEPLOYMENT" ] && [ -f "$DEPLOYMENT" ]; then
+    days=$(python3 -c 'import sys,yaml; print((yaml.safe_load(open(sys.argv[1])).get("tak") or {}).get("certificate_days", "none"))' "$DEPLOYMENT")
+  fi
+  python3 "$HERE/ots_config.py" "$OTS_HOME/config.yml" --certificate-days "$days"
 fi
 
 # --- LoRa gateway ------------------------------------------------------------
@@ -401,8 +431,13 @@ if [ -n "$LORA" ] || [ "$STANDARD" -eq 1 ]; then
   if [ "$OFFLINE" -eq 0 ]; then
     python3 -m venv "$PREFIX/gw-venv"
     # The same version-pinned lock the LoRa bench installs (tools/install-deps.sh).
-    "$PREFIX/gw-venv/bin/pip" install -q -r "$REPO/tools/requirements-lora.txt"
-    "$PREFIX/gw-venv/bin/pip" install -q "pytak==$PYTAK_VERSION"
+    if [ -n "$KIT" ]; then
+      "$PREFIX/gw-venv/bin/pip" install -q --no-index --find-links "$KIT/wheels-lora" \
+        -r "$REPO/tools/requirements-lora.txt" "pytak==$PYTAK_VERSION"
+    else
+      "$PREFIX/gw-venv/bin/pip" install -q -r "$REPO/tools/requirements-lora.txt"
+      "$PREFIX/gw-venv/bin/pip" install -q "pytak==$PYTAK_VERSION"
+    fi
   fi
   install -d -m 0750 -o root -g ftx-gw "$CONF/gw"
   # The gateway's own state on every node: the heartbeat counters (B-26), and
@@ -444,6 +479,7 @@ if [ "$REPO" != "$(realpath "$PREFIX/repo" 2>/dev/null || true)" ]; then
 fi
 install -m 0755 "$HERE/ftx_status.py" "$PREFIX/ftx_status.py"
 install -m 0755 "$HERE/ftx_heal.py" "$PREFIX/ftx_heal.py"
+install -m 0755 "$HERE/ftx_clock.py" "$PREFIX/ftx_clock.py"
 git -C "$REPO" rev-parse HEAD >"$PREFIX/repo/COMMIT" 2>/dev/null || echo unknown >"$PREFIX/repo/COMMIT"
 
 # --- render and apply ---------------------------------------------------------
@@ -550,7 +586,7 @@ systemctl daemon-reexec
 systemctl daemon-reload
 units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-mesh.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
-  units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-replica-export.timer ftx-failover.timer"
+  units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer"
 else
   units="$units ftx-map-sync.timer"
   # The standby node keeps a copy of the host (ftx_render.STANDBY_INDEX, B-26).
@@ -572,7 +608,7 @@ done
 if [ "$ROLE" != authority ]; then
   # A node that ran as host before (setup mode, or a changed role) stops the
   # TAK server and the wizard: only the host runs them.
-  for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-replica-export.timer; do
+  for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer; do
     systemctl disable "$u" 2>/dev/null || true
   done
 fi
