@@ -4,35 +4,49 @@ State on 2026-12-18 at `ftx-2027-iec` after #316. A summary of what the
 other documents hold, for the Program Owner; each row names its source.
 Nothing in the FTX build has run on a Pi, a real radio or a phone. The
 one December run on real Pis was #315's database restore test.
+Updated with the Program Owner's decisions of 2026-12-18.
 
-## 1. Decisions still open
+## 1. Decided by the Program Owner on 2026-12-18
+
+On the independent audit of 2026-12-18 (the "FTX recommendations audit").
+
+| Decision | His words | What it sets |
+| --- | --- | --- |
+| Exercise date | "23 Jan" | Exercise 2027-01-23; rehearsal 2027-01-16 (seven days before); configuration freeze 2027-01-19 (four days before) |
+| Fallback if HaLow fails | "Fine, but we should put serious testing in before failure" | The 5 GHz ALFA link plus LoRa, only after a full O-15 and N2 effort on the HATs |
+| HaLow FCC coverage | "Disagree. They are approved." | HaLow permitted for the FTX in `os/ftx-2027-iec/owner-decisions.yml`; the production profile stays `TBD` |
+| Exercise record | "Keep alive / stored on primary host for 30 days after endex" | Kept on the TAK host until 2027-02-22, then deleted by the teardown; the backup node's copy goes at the end of the exercise, reading "on primary host" as the host only; the recording notice says so |
+| Signed heartbeats on a nodes-only channel | "Heartbeat: yes" | To build: today one forged LoRa heartbeat could make the host step down (the audit's reading of the code) |
+| A third, USB copy of the host | "Good idea, scope creep for FTX" | Post-FTX backlog |
+| Pinned TAK server packages, offline rebuild kit, package list at the freeze | "Yes" | To build by the freeze |
+| Certificate lifetime | "In setup wizard, we should give the admin the ability to set certificate life" | A setup page choice: 3 days, 7 days, 1 month, 3 months, 6 months, 1 year or no expiration. To build |
+| Readable after-action export | "Y" | Positions and chat as files a laptop opens. To build |
+| ALFA link channel | "Small settings: y" | Channel 36 (5180 MHz), in `owner-decisions.yml` |
+| Clock | "For time we should have a mesh sync or leverage the accurate clocks on EUDs" | No clock modules bought; time from the mesh and from phones and GPS radios, with a safe fallback. To design and build |
+
+## 2. Decisions still open
 
 | Decision | Options | What it changes for January | When |
 | --- | --- | --- | --- |
-| HaLow path if the HATs fail O-15 | Six options in [VERIFICATION section 5](VERIFICATION-AND-BACKLOG.md#if-the-hats-fail-o-15-options-for-the-program-owner): LoRa only between nodes, the 5 GHz ALFA link, one node only, the HATs as separate bridges, fix forward, HaLowLink 2 | Whether node B's phones reach TAK, maps and enrollment at all, or only positions and chat over LoRa | Right after O-15 on the bench |
-| Turn HaLow on in the region profile | `halow.permitted`, band and channel stay `TBD` in `regions/us-915/profile.yml` until someone confirms them; the FCC grant 2A2GJ-HT-HC01 names model HT-HC01, not HC01P V2 | Until set, HaLow never starts at boot and is started by hand after each restart | Before the rehearsal |
-| 5 GHz mesh channel and power for the ALFA path (B-24) | `wifi.mesh_channel` and `mesh_max_eirp_dbm` are `TBD` (TBR-RF-01) | The ALFA link, which the exercise requires (2026-12-16), is left out of the render until a channel is set | Before bench case D2 |
-| A reduced exercise if a path fails acceptance | Approve a two-path or one-node exercise, or hold the date ([BEARER-ACCEPTANCE](BEARER-ACCEPTANCE.md)) | All three paths are required; any failure needs your recorded approval | At the freeze, four days before the exercise |
-| Keep the exercise record | Keep it (where, how long, who reads it) or not ([EXERCISE-CARDS section 2](EXERCISE-CARDS.md)) | The recording notice participants read must say which | Before the first person enrolls |
-| A clock module for the host | Buy a DS3231, or set the time by hand each day ([guide section 6](DEPLOYMENT-GUIDE.md#6-set-the-clock-each-exercise-day)) | Without one, positions look stale after a power cut until someone sets the time | Before the rehearsal |
-| Power | Wall power, or the USB-C power bank routine, which is unverified (O-11) | Runtime and recovery after a swap are unknown; low-battery handover (B-26) needs a battery that reports charge | Before the rehearsal |
+| HaLow channel and operating class | From Morse's channel table, typed on the host's setup page after O-15 | HaLow does not start at boot until they are set | After O-15 |
+| A reduced exercise if a path fails acceptance | Approve the ALFA plus LoRa fallback above, a one-node exercise, or hold the date ([BEARER-ACCEPTANCE](BEARER-ACCEPTANCE.md)) | All three paths are required; any failure needs your recorded approval | By the freeze, 2027-01-19 |
+| Power | Wall power, or the USB-C power bank routine, which is unverified (O-11) | Runtime and recovery after a swap are unknown; low-battery handover (B-26) needs a battery that reports charge | By the rehearsal, 2027-01-16 |
 | Revision 4 findings | V-01 to V-18 and the 18 revision 4 findings are kept open until the original list is available | Unknown items may still be open | When you can share the list |
-| The exercise date | Fixes the rehearsal (seven days before) and the freeze (four days before) | Every "by when" above | Now |
 
-## 2. Decisions made that carry risk
+## 3. Decisions made that carry risk
 
 | Decision | Risk | Mitigation |
 | --- | --- | --- |
 | All three paths required (2026-12-16) | Any one failing on the bench blocks the full exercise | Decide the fallback options above before the bench |
-| HaLow on the owned Heltec HATs, no HaLowLink 2 (2026-12-14) | The Morse kernel and driver have never run; SPI start-up failures are reported on Pi 4s; FCC coverage unclear | O-15 first; the fallback options |
+| HaLow on the owned Heltec HATs, no HaLowLink 2 (2026-12-14), permitted on the Program Owner's call (2026-12-18) | The Morse kernel and driver have never run; SPI start-up failures are reported on Pi 4s; the audit read the FCC grant as naming another model | O-15 first, with serious testing before the ALFA plus LoRa fallback |
 | Automatic TAK host takeover, 3 minute defaults (2026-12-15) | Changes since the last copy are lost; a stale copy can restore revoked access; timers cannot stop two hosts during a split | Check the copy time on the setup page; reconcile access after a takeover (section 4 below) |
 | Administrator-issued accounts with one shared Wi-Fi passphrase (2026-12-16) | Anyone with the passphrase reaches the portal and maps | Rotate the passphrase at teardown; keep it off shared screens |
-| OpenTAKServer certificates last 10 years (its default) | Blocking an account does not revoke its certificate; a connected phone can keep receiving | Teardown rotates the CA; block, then restart the listener (B-9) |
+| OpenTAKServer certificates last 10 years (its default) until the setup page choice is built | Blocking an account does not revoke its certificate; a connected phone can keep receiving | The certificate lifetime choice (section 1); teardown rotates the CA; block, then restart the listener (B-9) |
 | Maps pulled at setup over WAN (2026-12-14) | A node set up with no internet has no maps until it copies them | Set both nodes up where there is internet |
 | Tag only after the Pi tests (2026-12-15) | The one-line install follows the moving branch until then | Record the commit on each node (bench checklist step 2) |
 | Programs run directly on the Pi, the gateway from `test/` | Weaker isolation than the production design | Recorded departures in INITIAL-CAPABILITY section 3 |
 
-## 3. Gaps
+## 4. Gaps
 
 | Gap | How it hurts the exercise | Mitigation |
 | --- | --- | --- |
@@ -45,11 +59,11 @@ one December run on real Pis was #315's database restore test.
 | Real ATAK and iTAK phones (O-4, O-5) | Enrollment, maps and chat are proven only with synthetic clients and a browser | O-4 and O-5; phones' mobile data off |
 | LoRa fallback and direct messages over LoRa (O-16 to O-19) | Unproven with real radios and apps | Owner tests after N4 |
 | Two devices with one callsign | OpenTAKServer silently drops the second | Unique callsigns by procedure |
-| After-action record | Only a raw database dump (`pg_dump`), not a readable positions and chat export | Take the dump before teardown; a readable export is not built |
+| After-action record | Only a raw database dump (`pg_dump`) until the readable export is built | Being built (section 1); keep the record on the host 30 days after the exercise |
 | Teardown | Tested in a container on one host only | Run it on both Pis at the bench |
 | Three or more nodes, any node as host (B-10, B-27) | Not built; moved past the FTX by revision 4 | Two-node exercise |
 
-## 4. TAK host backup and restore (audit gap 1)
+## 5. TAK host backup and restore (audit gap 1)
 
 **Partly covered.** What is built and tested, all `SIMULATED` except the
 last item:
@@ -70,7 +84,8 @@ last item:
 What is not covered:
 
 - **One copy, on node 2 only.** Lose both nodes, or node 2's card, and
-  there is no other copy. Nothing writes a copy to USB or a laptop.
+  there is no other copy. Nothing writes a copy to USB or a laptop; the
+  Program Owner put that on the post-FTX backlog on 2026-12-18.
   Mitigation: before the exercise, take the database dump and a copy of
   `/var/lib/ots/ca` to encrypted storage ([guide section 13](DEPLOYMENT-GUIDE.md#13-after-the-exercise-lab-tested-on-one-node)
   has the dump command).

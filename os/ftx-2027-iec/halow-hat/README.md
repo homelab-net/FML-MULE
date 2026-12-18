@@ -98,6 +98,7 @@ with the file `sudo python3 os/ftx-2027-iec/ftx_collect.py` prints on each node.
    and reboot.
 
 If steps 1 to 7 pass, steps 5 and 6 start at boot by themselves once
-`halow.permitted` is true in the region profile and the host's setup page has
+HaLow is permitted (the Program Owner's FTX decision in
+`os/ftx-2027-iec/owner-decisions.yml`) and the host's setup page has
 the channel and operating class (backlog B-13; built and simulated, not run on
 a HAT).

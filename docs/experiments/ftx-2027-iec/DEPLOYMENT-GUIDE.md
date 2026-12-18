@@ -268,13 +268,13 @@ The HaLow kernel and driver have not run on a Pi or a card. Every step is in
 3. **Bench test it by hand** (owner test O-15), which also settles the channel
    and operating class: away from the Meshtastic radios' frequency, both being
    in 902-928 MHz. Mount the HaLow and LoRa antennas as far apart as the case
-   allows. Check the card's label for an FCC ID before the first
-   transmission: Heltec's grant names model HT-HC01, and coverage of the HC01P
-   V2 card is not confirmed.
-4. **Mark HaLow permitted** in the region profile (`halow.permitted: true` in
-   `regions/us-915/profile.yml`) once the FCC check is done. Until then no node
-   starts HaLow by itself: the renderer refuses a HaLow link the profile does
-   not permit.
+   allows.
+4. **HaLow is permitted for this exercise** by the Program Owner's decision
+   of 2026-12-18 ("They are approved"), recorded in
+   `os/ftx-2027-iec/owner-decisions.yml`, which the renderer lays over the
+   region profile. The production profile `regions/us-915/profile.yml` still
+   leaves it `TBD`. The audit's reading of Heltec's grant (it names model
+   HT-HC01) is in the verification record, section 5.
 5. **At boot from then on** (*simulated only*, on `mac80211_hwsim` with a
    Wi-Fi mesh standing in for HaLow): on the host's setup page, type the
    channel and operating class from O-15 in the two HaLow boxes. Any node with
@@ -290,7 +290,9 @@ The HaLow kernel and driver have not run on a Pi or a card. Every step is in
 The setup page also recognizes an `mt76x2u` interface as a Wi-Fi mesh
 candidate (B-24). Check the installed adapter against the bench inventory.
 Setup validates each candidate against the region profile independently.
-An undecided `wifi.mesh_channel` leaves that link out. Multiple candidates
+The ALFA link uses channel 36 (5180 MHz), the Program Owner's choice of
+2026-12-18 in `os/ftx-2027-iec/owner-decisions.yml`; the access point stays
+on 149. Multiple candidates
 for one bearer require manual review. Neither a detected driver nor a
 configured link proves a working path. Remove the provisioning cable
 before the independent radio tests in [bearer acceptance](BEARER-ACCEPTANCE.md).
