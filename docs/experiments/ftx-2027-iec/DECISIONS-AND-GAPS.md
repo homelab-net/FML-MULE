@@ -16,7 +16,7 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | Fallback if HaLow fails | "Fine, but we should put serious testing in before failure" | The 5 GHz ALFA link plus LoRa, only after a full O-15 and N2 effort on the HATs |
 | HaLow FCC coverage | "Disagree. They are approved." | HaLow permitted for the FTX in `os/ftx-2027-iec/owner-decisions.yml`; the production profile stays `TBD` |
 | Exercise record | "Keep alive / stored on primary host for 30 days after endex" | Kept on the TAK host until 2027-02-22, then deleted by the teardown; the backup node's copy goes at the end of the exercise, reading "on primary host" as the host only; the recording notice says so |
-| Signed heartbeats on a nodes-only channel | "Heartbeat: yes" | To build: today one forged LoRa heartbeat could make the host step down (the audit's reading of the code) |
+| Signed heartbeats on a nodes-only channel | "Heartbeat: yes" | Built 2026-12-18: the heartbeat goes on the nodes' own channel with a keyed hash and a counter; a forged, altered or replayed heartbeat is dropped (unit tests and the LoRa twin, `SIMULATED`). Before, one forged LoRa heartbeat could make the host step down |
 | A third, USB copy of the host | "Good idea, scope creep for FTX" | Post-FTX backlog |
 | Pinned TAK server packages, offline rebuild kit, package list at the freeze | "Yes" | To build by the freeze |
 | Certificate lifetime | "In setup wizard, we should give the admin the ability to set certificate life" | A setup page choice: 3 days, 7 days, 1 month, 3 months, 6 months, 1 year or no expiration. To build |

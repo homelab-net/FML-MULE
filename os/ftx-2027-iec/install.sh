@@ -155,6 +155,11 @@ if [ "$ROLE" = authority ] && ! grep -q '^MESH_SAE=' "$CONF/secrets.env"; then
   printf 'MESH_SAE=%s\n' "$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 16)" \
     >>"$CONF/secrets.env"
 fi
+# The nodes' shared secret: their own LoRa channel and the TAK host's heartbeat
+# key (B-26), made once on the host and shared through join-secrets.env.
+if [ "$ROLE" = authority ] && ! grep -q '^NODES_KEY=' "$CONF/secrets.env"; then
+  printf 'NODES_KEY=%s\n' "$(openssl rand -base64 32)" >>"$CONF/secrets.env"
+fi
 chmod 0600 "$CONF/secrets.env"
 if [ "$ROLE" = authority ]; then
   # A password in secrets.env is a new one: the setup wizard's host page put it
@@ -197,7 +202,7 @@ if [ "$ROLE" = authority ]; then
   # Host inputs for the wizard. NodeRegistry.bundle in ftx_setup.py
   # filters by assigned index before sending any join response.
   install -m 0640 -g ftx-setup /dev/null "$CONF/join-secrets.env"
-  grep -E '^(WIFI_PSK|MESHTASTIC_PSK|MESH_SAE|REPLICA_TOKEN)=' "$CONF/secrets.env" >"$CONF/join-secrets.env" || true
+  grep -E '^(WIFI_PSK|MESHTASTIC_PSK|MESH_SAE|NODES_KEY|REPLICA_TOKEN)=' "$CONF/secrets.env" >"$CONF/join-secrets.env" || true
   # Accounts refused on the Marti API (templates/nginx-ots.conf includes it);
   # kept across reinstalls, rewritten by the wizard's root step.
   [ -e "$CONF/blocked-users.map" ] || install -m 0644 /dev/null "$CONF/blocked-users.map"
@@ -400,11 +405,13 @@ if [ -n "$LORA" ] || [ "$STANDARD" -eq 1 ]; then
     "$PREFIX/gw-venv/bin/pip" install -q "pytak==$PYTAK_VERSION"
   fi
   install -d -m 0750 -o root -g ftx-gw "$CONF/gw"
+  # The gateway's own state on every node: the heartbeat counters (B-26), and
+  # on the host the TAK users heard on LoRa.
+  install -d -m 0755 -o ftx-gw -g ftx-gw /var/lib/fml-ftx/gw
   if [ "$ROLE" = authority ]; then
     # Radios refused from the setup wizard, and the gateway's list of TAK users
     # heard on LoRa that the wizard shows (backlog B-18).
     [ -e "$CONF/refused-radios.txt" ] || install -m 0644 /dev/null "$CONF/refused-radios.txt"
-    install -d -m 0755 -o ftx-gw -g ftx-gw /var/lib/fml-ftx/gw
   fi
   if [ "$ROLE" = authority ] && [ -n "$LORA" ]; then
     # The certificate exists only when a radio does (issued above). The
@@ -463,7 +470,7 @@ fi
 # unreadable to every non-root user in the first laboratory run (2026-12-13).
 (cd "$render" && find . -type f -print) | while IFS= read -r f; do
   mode=0644
-  case "$f" in ./etc/hostapd/ftx.conf | ./etc/wpa_supplicant/*) mode=0600 ;; esac
+  case "$f" in ./etc/hostapd/ftx.conf | ./etc/wpa_supplicant/* | ./etc/fml-ftx/nodes.key) mode=0600 ;; esac
   case "$f" in
     ./etc/systemd/network/*.netdev | ./etc/systemd/network/*.network)
       # O-11: an interrupted install -D can leave networkd an empty file.

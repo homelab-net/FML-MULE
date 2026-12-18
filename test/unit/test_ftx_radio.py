@@ -50,7 +50,8 @@ class FakeNode:
     def __init__(self) -> None:
         """Start as a radio straight from the factory."""
         self.localConfig = localonly_pb2.LocalConfig()
-        self.channels = [channel_pb2.Channel(index=0)]
+        # The firmware keeps eight channel slots, all DISABLED from the factory.
+        self.channels = [channel_pb2.Channel(index=i) for i in range(8)]
         self.calls: list[str] = []
 
     def ensureSessionKey(self) -> None:
@@ -119,6 +120,47 @@ def test_each_wrong_setting_is_named_and_the_key_is_not_shown() -> None:
         "channel key: (key differs)",
         "position precision: 13",
     ]
+
+
+NODES_PSK = bytes(range(32, 64))
+
+
+def test_a_gateway_radio_also_gets_the_nodes_channel_and_a_participant_never_does() -> (
+    None
+):
+    """Program Owner, 2026-12-18: the heartbeat rides a nodes-only channel."""
+    gateway = fr.Wanted("WINTER", KEY, "US", NODES_PSK)
+    node = FakeNode()
+    fr.apply(node, gateway)
+    assert node.calls[-3:] == ["channel:0", "channel:1", "commit"]
+    nodes = node.channels[1]
+    assert nodes.role == channel_pb2.Channel.Role.SECONDARY
+    assert (nodes.settings.name, nodes.settings.psk) == ("ftx-nodes", NODES_PSK)
+    assert fr.mismatches(node, gateway) == []
+    participant = FakeNode()
+    fr.apply(participant, want())
+    assert "channel:1" not in participant.calls
+    assert participant.channels[1].role == channel_pb2.Channel.Role.DISABLED
+    # A gateway radio set up before the nodes' channel existed is told apart.
+    assert fr.mismatches(participant, gateway) == [
+        "nodes channel: ''",
+        "nodes channel role: 'DISABLED'",
+        "nodes channel key: (key differs)",
+    ]
+
+
+def test_the_nodes_channel_key_comes_from_nodes_key(tmp_path: Path) -> None:
+    import hashlib
+    import hmac
+
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Winter 27", "WINTER", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)
+    secret = base64.b64decode(sec["NODES_KEY"])
+    expected = hmac.new(secret, b"ftx-nodes-channel", hashlib.sha256).digest()
+    assert fr.wanted(conf, gateway=True).nodes_psk == expected
+    assert fr.wanted(conf).nodes_psk is None  # a participant radio
+    assert expected not in (secret, base64.b64decode(sec["MESHTASTIC_PSK"]))
 
 
 def test_the_share_link_carries_the_channel_and_region() -> None:

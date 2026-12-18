@@ -917,7 +917,15 @@ copy of the host over IP including accounts, the CA, settings, uploads
 and radio refusals. Both nodes
 need their Meshtastic radio for the takeover to be automatic, because the
 host's heartbeat on LoRa is how the standby tells a dead host from a broken
-HaLow link.
+HaLow link. The heartbeat goes on the nodes' own LoRa channel (channel 1,
+`ftx-nodes`), which only the nodes' gateway radios carry, and with a keyed
+hash and a counter, so a participant's radio cannot forge or replay it
+(Program Owner, 2026-12-18). The key, `NODES_KEY`, is made on the host and
+handed to each node it approves. A node joined before 2026-12-18 has no key,
+sends and accepts no heartbeat, and so never takes over by itself: set it up
+again from the host's page. A relay radio in between still repeats the
+heartbeat unless it is a ROUTER left at its default rebroadcast mode
+(section 7).
 
 On the host, sign in to **Setup** and find **Standby backup**. Refresh
 the page to read the local export time in UTC. If unavailable, check

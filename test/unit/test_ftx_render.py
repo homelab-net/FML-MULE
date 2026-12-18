@@ -204,6 +204,39 @@ def test_gateway_relays_positions_no_faster_than_the_airtime_budget(
     assert r.LORA_PLI_INTERVAL_S > gw.Translator.pli_interval_s  # slower than default
 
 
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_the_heartbeat_rides_the_nodes_channel_with_a_root_only_key(
+    tmp_path: Path, name: str
+) -> None:
+    """B-26; Program Owner, 2026-12-18: signed heartbeats on a nodes-only channel."""
+    s = secrets_file(tmp_path)
+    s.write_text(s.read_text() + "NODES_KEY=" + "A" * 43 + "=\n")
+    out = tmp_path / "root"
+    r.render(dep(), node(name), r.read_secrets(s), out)
+    unit = (out / "etc/systemd/system/ftx-lora-gw.service").read_text()
+    assert f"LoadCredential=nodes-key:{r.NODES_KEY_FILE}" in unit
+    assert "--nodes-channel ftx-nodes --heartbeat-key-file %d/nodes-key" in unit
+    assert "--heartbeat-seen /var/lib/fml-ftx/gw/heartbeat-seen.json" in unit
+    key = out / r.NODES_KEY_FILE.lstrip("/")
+    assert key.read_text().strip() == "A" * 43 + "="
+    assert key.stat().st_mode & 0o077 == 0
+    # The gateway's own argument names agree with the renderer's.
+    gw = _load("fml_lora_gw_hb", ROOT / "test" / "bench" / "fml-lora-gw.py")
+    fr = _load("ftx_radio_hb", ROOT / "os/ftx-2027-iec/ftx_radio.py")
+    assert r.NODES_CHANNEL == fr.NODES_CHANNEL and r.NODES_SECRET == fr.NODES_SECRET
+    assert "--heartbeat-key-file" in Path(gw.__file__).read_text()
+    # Every approved node receives the secret; only the standby the replica token.
+    assert "NODES_KEY" in r.join_secrets(3, {"NODES_KEY": "x", "REPLICA_TOKEN": "y"})
+
+
+def test_without_the_nodes_key_no_heartbeat_is_sent_or_accepted(tmp_path: Path) -> None:
+    out = tmp_path / "root"
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), out)
+    unit = (out / "etc/systemd/system/ftx-lora-gw.service").read_text()
+    assert "LoadCredential" not in unit and "--nodes-channel" not in unit
+    assert not (out / r.NODES_KEY_FILE.lstrip("/")).exists()
+
+
 def test_access_point_channel_and_country_come_from_the_region_profile() -> None:
     d = dep()
     region = r.load_region("us-915")

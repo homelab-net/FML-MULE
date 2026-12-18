@@ -1167,6 +1167,8 @@ def host_config(
         "MESHTASTIC_PSK": base64.b64encode(rand(MESHTASTIC_PSK_BYTES)).decode(),
         # The mesh links' SAE passphrase (backlog B-13), shared with every node.
         "MESH_SAE": "".join(alphabet[b % len(alphabet)] for b in rand(MESH_SAE_LENGTH)),
+        # The nodes' LoRa channel and heartbeat key (B-26), shared with every node.
+        "NODES_KEY": base64.b64encode(rand(MESHTASTIC_PSK_BYTES)).decode(),
         "OTS_ADMIN_PASSWORD": admin_password,
     }
     return deployment, node_for(1), secrets_env
