@@ -70,7 +70,9 @@ jobs:
 
   setup-pages:
     name: Setup pages on phone screens
-    runs-on: ubuntu-latest
+    # Playwright 1.51 has no Chromium for ubuntu-latest (26.04): pin the
+    # release the other browser jobs use.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
