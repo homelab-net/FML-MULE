@@ -902,12 +902,21 @@ check the account name and the result in the wizard. A confirmed TAK
 account change covers all its devices. If the result is unconfirmed,
 refresh the list before retrying. The account state alone does not prove
 that the data service or an existing connection has stopped. Let the
-blocklist update finish before requesting **Disconnect everyone now**.
+blocklist update finish. If the page reports a pending action or an
+unconfirmed reload, choose **Refresh accounts** after the update.
 An unreadable account list does not confirm a change. Omitted accounts
 keep earlier certificate blocks. Verify identity before reusing a name.
-Check the service restart and verify the blocked phone loses access. Confirm
-that the other phones
-reconnect by themselves. **Unblock** restores the account.
+
+To end existing native connections, select **Review disconnection**.
+Verify the account state and warn participants over the independent
+fallback. **Cancel** leaves the connections alone. **Disconnect everyone
+now** requests a restart of the native TAK connection service for everyone
+on this host, including the gateway. A review is valid once in the same
+administrator session. If refused or expired, check Accounts again.
+Verify the service restarted, the blocked phone loses access and an
+allowed participant reconnects and receives a fresh message. Check
+browser and personal radio access separately. **Unblock** restores
+the account.
 
 The same certificate is also refused on port 8443, where phones fetch data
 packages, missions and the list of who is on the network. OpenTAKServer itself

@@ -802,6 +802,101 @@ def test_block_confirms_only_local_account_state(tmp_path: Path) -> None:
     assert "unblocked" in wizard.block({"name": "example", "blocked": "0"})
 
 
+def test_disconnect_needs_a_single_use_review(tmp_path: Path) -> None:
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, tmp_path / "conf", asked.append)
+    api = FakeUserApi(users=("alpha",))
+    wiz.api = lambda: api
+    port = _serve(wiz)
+
+    def login() -> tuple[str, str]:
+        _, headers, _ = _req(port, "POST", "/setup/login", {"password": "right"})
+        cookie = headers["Set-Cookie"].split(";")[0]
+        home = _req(port, "GET", "/setup/", cookie=cookie)[2]
+        assert "action=review-disconnect" in home and "action=disconnect>" not in home
+        return cookie, home.split("name=csrf value=")[1].split(">")[0]
+
+    cookie, csrf = login()
+
+    def review() -> dict[str, str]:
+        status, headers, body = _req(
+            port, "POST", "/setup/review-disconnect", {"csrf": csrf}, cookie
+        )
+        assert status == 200 and headers["Cache-Control"] == "no-store"
+        assert "Cancel" in body and "Disconnect everyone now" in body
+        token = body.split("name=review value=")[1].split(">")[0]
+        return {"csrf": csrf, "review": token, "decision": "confirm"}
+
+    path = "/setup/disconnect"
+    _req(port, "POST", path, {"csrf": csrf}, cookie)
+    assert not asked
+    form = review()
+    assert _req(port, "POST", path, form)[0] != 303
+    assert _req(port, "POST", path, {**form, "csrf": "bad"}, cookie)[0] == 403
+    other, other_csrf = login()
+    _req(port, "POST", path, {**form, "csrf": other_csrf}, other)
+    _req(port, "POST", path, {**form, "decision": "cancel"}, cookie)
+    _req(port, "POST", path, form, cookie)
+    assert not asked
+    missing = review()
+    del missing["decision"]
+    _req(port, "POST", path, missing, cookie)
+    assert not asked
+    queued = review()
+    wiz.staging.mkdir(exist_ok=True)
+    pending = wiz.staging / "request.json"
+    pending.write_text(json.dumps({"add": []}))
+    response = _req(port, "POST", path, queued, cookie)[2]
+    assert "pending" in response and "action=review-disconnect" not in response
+    assert not asked
+    pending.unlink()
+    _req(port, "POST", path, queued, cookie)
+    assert not asked
+    stale, form = review(), review()
+    _req(port, "POST", path, stale, cookie)
+    assert not asked
+    assert "Disconnect requested" in _req(port, "POST", path, form, cookie)[2]
+    _req(port, "POST", path, form, cookie)
+    assert asked == [{"disconnect": True}]
+    form = review()
+    now = wiz.gate.clock()
+    wiz.gate.clock = lambda: now + su.SESSION_S + 1
+    _req(port, "POST", path, form, cookie)
+    assert asked == [{"disconnect": True}]
+
+
+def test_disconnect_checks_reload_before_and_after_queueing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    (conf / su.RELOAD_PENDING).touch()
+    with pytest.raises(su.SetupError, match="blocklist"):
+        wiz.disconnect()
+    assert not asked
+    calls = []
+    monkeypatch.setattr(su.subprocess, "run", lambda *a, **kw: calls.append(a))
+    su.request_apply(tmp_path / "staging")({"disconnect": True})
+    assert su.main(["apply", "--state", str(tmp_path), "--conf", str(conf)]) != 0
+    assert not calls and not (tmp_path / "staging/request.json").exists()
+    assert (conf / su.RELOAD_PENDING).exists()
+    (conf / su.RELOAD_PENDING).unlink()
+    su.request_apply(tmp_path / "staging")({"disconnect": True})
+    assert su.main(["apply", "--state", str(tmp_path), "--conf", str(conf)]) == 0
+    assert len(calls) == 1 and calls[0][0][-1] == "eud_handler_ssl.service"
+
+
+def test_disconnect_writer_cannot_replace_a_waiting_action(tmp_path: Path) -> None:
+    ask = su.request_apply(tmp_path)
+    pending = {"blocklist": ["alpha"]}
+    ask(pending)
+    with pytest.raises(su.SetupError):
+        ask({"disconnect": True})
+    assert json.loads((tmp_path / "request.json").read_text()) == pending
+
+
 def test_disconnect_everyone_asks_the_root_step(tmp_path: Path) -> None:
     asked: list[dict] = []
     wiz = su.Wizard(

@@ -7,11 +7,12 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   systemd as PID 1, on a bridge holding the node address. In the isolated
   replica trial, Python starts the native listener in its own session
   so the test can stop the listener and its forked workers together.
-- `setup_layout.py` renders the initial and administrator setup forms
-  with synthetic inputs in offline Chromium. It checks for horizontal
-  overflow with the radio controls expanded, checks channel replacement
-  confirmation and maps taps on three displayed tiles back to their pixels
-  at 320, 390 and 768 CSS pixels wide. No map download or real phone is
+- `setup_layout.py` renders the initial, administrator and disconnect
+  review forms with synthetic inputs in offline Chromium. It checks
+  for horizontal overflow with the radio controls expanded, visible
+  cancel and confirmation controls on the disconnect review, channel
+  replacement confirmation and maps taps on three displayed tiles back
+  to their pixels at 320, 390 and 768 CSS pixels wide. No map download or real phone is
   involved. The installed login check runs separately.
 - `lab_smoke.py` drives the node the way a phone does, with synthetic clients:
   administrator password replacement, enrollment over 8446, mutual-TLS CoT on
