@@ -120,6 +120,16 @@ def platform_args(arch: str) -> list[str]:
 OTHER_PLATFORMS = re.compile(r"sys_platform == '(darwin|win32|emscripten|cygwin)'")
 
 
+def pip_python(venv: Path = VENVS[0]) -> str:
+    """Return a Python that has pip: the installed TAK host's, else this one.
+
+    Debian's own python3 ships without pip (python3-pip is a separate
+    package), and an installed node always has the TAK host's environment.
+    """
+    candidate = venv / "bin" / "python"
+    return str(candidate) if candidate.exists() else sys.executable
+
+
 def download_one(requirement: str, dest: Path, arch: str) -> str:
     """Fetch one hash-pinned requirement: a wheel for ``arch``, else its source.
 
@@ -134,7 +144,7 @@ def download_one(requirement: str, dest: Path, arch: str) -> str:
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
         f.write(requirement + "\n")
         one = f.name
-    base = [sys.executable, "-m", "pip", "download", "-q", "--no-deps"]
+    base = [pip_python(), "-m", "pip", "download", "-q", "--no-deps"]
     base += ["--require-hashes", "-r", one, "-d", str(dest)]
     wheel = subprocess.run(  # noqa: S603 - this interpreter's pip
         [*base, "--only-binary=:all:", *platform_args(arch)],
@@ -183,6 +193,27 @@ def fetch_checked(url: str, dest: Path, digest: str) -> None:
         tmp.unlink()
         raise SystemExit(f"{dest.name} does not match install.sh's SHA-256")
     tmp.replace(dest)
+
+
+def deb_download_command(debs: Path, packages: list[str]) -> list[str]:
+    """Prepare ``debs`` and return the apt command that fills it.
+
+    With the machine's own package list, apt downloads only what is not
+    installed yet, which on a used node is almost nothing. An empty list
+    makes it fetch each package and everything it depends on. apt.conf(5):
+    "status is the name of the dpkg(1) status file", and Dir::Cache::archives
+    is "the location to place downloaded archives". Without the first, the
+    kit misses every package already installed.
+    """
+    (debs / "partial").mkdir(parents=True)
+    empty = debs / "partial" / "status"
+    empty.write_text("")
+    return [
+        *("/usr/bin/apt-get", "-q", "-y", "install", "--download-only"),
+        *("-o", f"Dir::State::status={empty}"),
+        *("-o", f"Dir::Cache::archives={debs}"),
+        *packages,
+    ]
 
 
 def sha256(path: Path) -> str:
@@ -237,7 +268,7 @@ def kit(out: Path, arch: str, debs: bool) -> dict[str, int]:
     extra = [f"pytak=={pytak.group(1)}"] if pytak else []
     subprocess.run(  # noqa: S603 - this interpreter's pip
         [
-            *(sys.executable, "-m", "pip", "download", "-q", "-d", str(lora)),
+            *(pip_python(), "-m", "pip", "download", "-q", "-d", str(lora)),
             *("-r", str(LORA_LOCK), *extra, "--only-binary=:all:"),
             *platform_args(arch),
         ],
@@ -255,14 +286,8 @@ def kit(out: Path, arch: str, debs: bool) -> dict[str, int]:
         check=True,
     )
     if debs:
-        (out / "debs").mkdir()
         subprocess.run(  # noqa: S603 - fixed program
-            [
-                *("/usr/bin/apt-get", "-q", "-y", "install", "--download-only"),
-                *("-o", f"Dir::Cache::archives={out / 'debs'}"),
-                *apt_packages(scripts()),
-            ],
-            check=True,
+            deb_download_command(out / "debs", apt_packages(scripts())), check=True
         )
         for leftover in (out / "debs").glob("*"):
             if not leftover.name.endswith(".deb"):

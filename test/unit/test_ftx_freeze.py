@@ -97,3 +97,19 @@ def test_the_sbom_lists_python_and_debian_packages(tmp_path: Path) -> None:
         "pkg:pypi/flask-login@0.6.3",
         "pkg:deb/debian/chrony@4.6.1-3?arch=arm64",
     ]
+
+
+def test_the_kit_downloads_debian_packages_even_when_installed(tmp_path: Path) -> None:
+    cmd = fz.deb_download_command(tmp_path / "debs", ["chrony"])
+    status = tmp_path / "debs" / "partial" / "status"
+    assert status.read_text() == ""
+    assert f"Dir::State::status={status}" in cmd
+    assert f"Dir::Cache::archives={tmp_path / 'debs'}" in cmd
+    assert cmd[-1] == "chrony" and "--download-only" in cmd
+
+
+def test_the_kit_uses_the_tak_hosts_pip_when_installed(tmp_path: Path) -> None:
+    assert fz.pip_python(tmp_path / "none") == sys.executable
+    (tmp_path / "venv" / "bin").mkdir(parents=True)
+    (tmp_path / "venv" / "bin" / "python").write_text("")
+    assert fz.pip_python(tmp_path / "venv") == str(tmp_path / "venv/bin/python")
