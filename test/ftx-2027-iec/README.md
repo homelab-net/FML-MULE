@@ -7,6 +7,13 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   systemd as PID 1, on a bridge holding the node address. In the isolated
   replica trial, Python starts the native listener in its own session
   so the test can stop the listener and its forked workers together.
+- `pi-arch.sh` installs a TAK host on Debian 13 arm64, the Pis' system, in
+  a container on GitHub's arm64 runner: it makes the offline kit, installs
+  every Debian package the install scripts name, runs `install.sh --lab` and
+  the WAN-denied smoke test, then rebuilds the host from the kit in a fresh
+  container with no network and checks the same Python packages and the
+  same smoke result. The Pis' processor and system, not a Pi: no Pi kernel,
+  radio, Wi-Fi or systemd as PID 1.
 - `setup_layout.py` renders the initial, administrator and disconnect
   review forms with synthetic inputs in offline Chromium. It checks
   for horizontal overflow with the radio controls expanded, visible
