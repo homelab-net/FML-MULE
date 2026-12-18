@@ -134,8 +134,9 @@ Changing versions does not invalidate previously issued credentials.
 
 1. Power the TAK host first, then node 2 and any others. Plug each node's
    Meshtastic radio in before power.
-2. Set the host's clock (`DEPLOYMENT-GUIDE.md` section 6) unless it has an RTC
-   module.
+2. Set the host's clock from your phone on the setup page (**Clock**, "Set the
+   clock from this phone"), unless the host has internet
+   (`DEPLOYMENT-GUIDE.md` section 6).
 3. Disconnect the provisioning cable. Demonstrate HaLow, Alfa and LoRa
    using [nominal cases N1–N9](BEARER-ACCEPTANCE.md).
 4. `http://status.ftx.lan/` on each node: every line green, clock plausible.

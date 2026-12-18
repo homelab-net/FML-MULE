@@ -451,6 +451,7 @@ if [ "$REPO" != "$(realpath "$PREFIX/repo" 2>/dev/null || true)" ]; then
 fi
 install -m 0755 "$HERE/ftx_status.py" "$PREFIX/ftx_status.py"
 install -m 0755 "$HERE/ftx_heal.py" "$PREFIX/ftx_heal.py"
+install -m 0755 "$HERE/ftx_clock.py" "$PREFIX/ftx_clock.py"
 git -C "$REPO" rev-parse HEAD >"$PREFIX/repo/COMMIT" 2>/dev/null || echo unknown >"$PREFIX/repo/COMMIT"
 
 # --- render and apply ---------------------------------------------------------
@@ -557,7 +558,7 @@ systemctl daemon-reexec
 systemctl daemon-reload
 units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-mesh.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
-  units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-replica-export.timer ftx-failover.timer"
+  units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer"
 else
   units="$units ftx-map-sync.timer"
   # The standby node keeps a copy of the host (ftx_render.STANDBY_INDEX, B-26).
@@ -579,7 +580,7 @@ done
 if [ "$ROLE" != authority ]; then
   # A node that ran as host before (setup mode, or a changed role) stops the
   # TAK server and the wizard: only the host runs them.
-  for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-replica-export.timer; do
+  for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer; do
     systemctl disable "$u" 2>/dev/null || true
   done
 fi

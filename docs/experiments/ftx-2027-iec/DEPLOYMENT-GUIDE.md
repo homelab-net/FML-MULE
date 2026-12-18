@@ -331,15 +331,33 @@ backlog B-21). Extenders pair to it by pressing the Mode button on each unit
 
 ## 6. Set the clock (each exercise day)
 
-A Pi has no clock of its own. The authority is the deployment's time source;
-access nodes follow it. Before phones join, set the authority from a watch or
-phone and check:
+A Pi has no clock of its own. The TAK host is the deployment's time source;
+the other nodes follow it over the mesh. Program Owner, 2026-12-18: "For time
+we should have a mesh sync or leverage the accurate clocks on EUDs", so no
+clock module is bought. The host takes its time from, in this order:
+
+1. **Network time**, when it has internet.
+2. **Your phone**: on the setup page, under **Clock**, press **Set the clock
+   from this phone**. Do this each exercise day before phones join.
+3. **Three phones that agree**: with neither of the above, once three TAK
+   phones are connected and their clocks agree within 2 seconds, the host sets
+   itself to them (`ftx_clock.py`, once a minute). One or two phones, or phones
+   that disagree, change nothing. This needs the LoRa gateway running on the
+   host, because it is the part that reads the phones' positions.
+
+Once one of these has set it, the host leaves the clock to chrony until the
+next boot. If none has, the clock stays where it was, the status page shows
+**Clock confirmed** in red, and you set it by hand:
 
 ```sh
 sudo chronyc manual on
 sudo chronyc settime "2027-01-23 07:00:00"   # local time, now
 chronyc tracking
 ```
+
+The decision and the setup page's button have been tested against fakes, and
+`chronyc settime` against chrony 4 on the cloud lab machine (*simulated*). No
+phone has set a host's clock yet: owner test on the bench.
 
 The status panel expires a sample after one refresh interval plus timer
 accuracy, using the values in `templates/units/ftx-status.timer`. A missing
@@ -352,7 +370,6 @@ results after the sample expires. Restart the timer and verify a fresh
 timestamp before continuing. Record the result on each phone.
 
 The status page shows a clock warning while the time is before December 2026.
-An optional DS3231 RTC module keeps time across power cuts.
 
 ## 7. Meshtastic radios
 

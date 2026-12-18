@@ -1137,6 +1137,41 @@ def is_person(det: ET.Element) -> bool:
     )
 
 
+# How often the phones' clock offsets are written for ftx_clock.py, at most.
+CLOCK_WRITE_S = 30
+
+
+def clock_sample(xml: bytes, now: float) -> tuple[str, float] | None:
+    """Read a TAK client's own position as (uid, its clock minus this node's).
+
+    FTX 2027 (Program Owner, 2026-12-18): the host's clock may come from the
+    phones' clocks. ATAK and iTAK stamp each position event's ``time`` with the
+    phone's clock, which the phone keeps from the network or GPS; this reads
+    that stock field and records nothing else. Only events with ``takv``, which
+    only a TAK client sends about itself, count; the gateway's own events for
+    LoRa users are left out by the caller (``Translator.is_echo``). None for
+    anything else.
+    """
+    try:
+        ev = ET.fromstring(xml)  # noqa: S314 (expat; see from_tak)
+    except ET.ParseError:
+        return None
+    det = ev.find("detail")
+    if (
+        not ev.get("type", "").startswith("a-f-")
+        or det is None
+        or det.find("takv") is None
+    ):
+        return None
+    try:
+        stamp = datetime.fromisoformat(ev.get("time", "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        return None
+    return ev.get("uid", ""), stamp.timestamp() - now
+
+
 def is_pin_type(typ: str) -> bool:
     """Whether a CoT type is one the gateway relays as a pin (B-20)."""
     return typ.startswith(PIN_TYPE_PREFIXES)
@@ -1389,6 +1424,9 @@ class Gateway:
         # Pins on port 257 (B-20): reassembly, and packets waiting to go out.
         self.forwarder = atak_forwarder.Receiver()
         self.forwarder_out: asyncio.Queue[bytes] = asyncio.Queue()
+        # The phones' clock offsets, for ftx_clock.py on the TAK host.
+        self.clock: dict[str, dict[str, float]] = {}
+        self.clock_written = 0.0
 
     def relaying(self) -> bool:
         """Whether this gateway relays now (always, unless it is a standby)."""
@@ -1706,6 +1744,8 @@ class Gateway:
             except asyncio.IncompleteReadError:
                 raise ConnectionError("server closed") from None
             start = frame.find(b"<event")
+            if start >= 0:
+                self.note_clock(frame[start:], time.time())
             if start >= 0 and self.relaying():
                 self.apply(self.tr.from_tak(frame[start:], time.time()), "tak")
 
@@ -1971,6 +2011,22 @@ class Gateway:
         except OSError as e:
             log("heartbeat state not written", err=str(e)[:120])
 
+    def note_clock(self, xml: bytes, now: float) -> None:
+        """Record a phone's clock offset and write them now and then."""
+        path = getattr(self.a, "clock_samples", None)
+        if not path:
+            return
+        sample = clock_sample(xml, now)
+        if sample is None or not sample[0] or self.tr.is_echo(sample[0]):
+            return
+        self.clock[sample[0]] = {"offset": round(sample[1], 3), "at": int(now)}
+        if now - self.clock_written >= CLOCK_WRITE_S:
+            self.clock_written = now
+            self.clock = {
+                uid: s for uid, s in self.clock.items() if now - s["at"] < 3600
+            }
+            self._write_json(path, self.clock)
+
     def heard_heartbeat(self, hb: dict[str, Any]) -> None:
         """Record the newest host heartbeat for ftx_failover.py to read."""
         path = getattr(self.a, "heartbeat_file", None)
@@ -2110,6 +2166,11 @@ def main() -> None:
         help="file of radio node ids (!xxxxxxxx) whose traffic is dropped",
     )
     p.add_argument("--heard", help="where to write the TAK users heard on LoRa")
+    p.add_argument(
+        "--clock-samples",
+        help="as the TAK host, where to write the phones' clock offsets "
+        "(os/ftx-2027-iec/ftx_clock.py)",
+    )
     p.add_argument(
         "--heartbeat-send",
         action="store_true",

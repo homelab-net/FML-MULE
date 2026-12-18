@@ -22,7 +22,7 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | Certificate lifetime | "In setup wizard, we should give the admin the ability to set certificate life" | Built 2026-12-18: a choice on the host page, 1 month preselected; the CA, server and gateways keep 10 years, so "no expiration" means 10 years (guide section 8) |
 | Readable after-action export | "Y" | Built: `ftx_record.py` writes positions and chat as CSV, tracks as KML and positions as GeoJSON into a root-only folder on the host, which the host's day-30 teardown deletes. Run on a lab database of synthetic data only (*simulated*) |
 | ALFA link channel | "Small settings: y" | Channel 36 (5180 MHz), in `owner-decisions.yml` |
-| Clock | "For time we should have a mesh sync or leverage the accurate clocks on EUDs" | No clock modules bought; time from the mesh and from phones and GPS radios, with a safe fallback. To design and build |
+| Clock | "For time we should have a mesh sync or leverage the accurate clocks on EUDs" | No clock modules bought. Built: the other nodes already follow the host over the mesh; the host now takes network time, else the administrator's phone from the setup page, else three TAK phones whose clocks agree within 2 s (`ftx_clock.py`). Otherwise nothing changes and the status page shows the clock unconfirmed. Tested against fakes and real chrony (*simulated*); no phone has set a host's clock yet |
 
 ## 2. Decisions still open
 

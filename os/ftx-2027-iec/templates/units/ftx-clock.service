@@ -1,0 +1,11 @@
+# FTX 2027 experimental TAK host ${node_name}: set this host's clock from the
+# phones' clocks while nothing better has (ftx_clock.py; Program Owner,
+# 2026-12-18: "leverage the accurate clocks on EUDs"). The other nodes follow
+# this clock over the mesh (chrony-access.conf).
+[Unit]
+Description=Set the TAK host's clock from phones when it has no time source (FTX experimental)
+After=chrony.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/fml-ftx/ftx_clock.py run

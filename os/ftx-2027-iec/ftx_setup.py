@@ -1434,6 +1434,24 @@ def write_blocked(conf: Path, names: list[str], reload: Callable[[], object]) ->
 REFUSED_RADIOS = "refused-radios.txt"
 #: The gateway's list of TAK users heard on LoRa in the last hour (--heard).
 HEARD_FILE = Path("/var/lib/fml-ftx/gw/heard.json")
+#: What ftx_clock.py decided last about the host's clock (Program Owner,
+#: 2026-12-18: time from the phones' clocks, no clock modules).
+CLOCK_STATE = Path("/run/fml-ftx/clock.json")
+#: An administrator's phone further out than this is refused as a typo or a
+#: phone with no time at all, not a clock to follow.
+CLOCK_LIMIT_S = 10 * 365 * 86400
+
+
+def clock_summary(path: Path = CLOCK_STATE) -> str:
+    """Say in words where the host's clock came from, for the setup page."""
+    try:
+        state = json.loads(path.read_text("utf-8"))
+        reason = str(state.get("reason") or "")
+    except (OSError, ValueError, AttributeError):
+        reason = ""
+    return reason or "not checked yet"
+
+
 #: A Meshtastic node id, as the gateway writes it (test/bench/fml-lora-gw.py).
 NODE_ID = re.compile(r"![0-9a-f]{8}")
 
@@ -1869,8 +1887,11 @@ class Wizard:
         heard: Callable[[], list[dict[str, Any]]] = heard_radios,
         replica_dir: Path = Path("/var/lib/fml-ftx/replica"),
         sys_net: Path = SYS_NET,
+        clock: Callable[[], float] = time.time,
+        clock_state: Path = CLOCK_STATE,
     ) -> None:
         """Hold everything a request needs."""
+        self.clock, self.clock_state = clock, clock_state
         self.conf, self.host, self.radios, self.heard = conf, host, radios, heard
         self.sys_net = sys_net
         self.replica_dir = replica_dir
@@ -2143,6 +2164,17 @@ class Wizard:
             f"<li>Free space: {shutil.disk_usage(self.maps_dir).free / 1024**3:.1f} GB"
             "</li></ul>"
         )
+        parts.append(
+            "<h2>Clock</h2>"
+            f"<p>Host clock: {html.escape(clock_summary(self.clock_state))}. "
+            "With no internet, this host takes its time from three phones that "
+            "agree, or from yours here. The other nodes follow this host.</p>"
+            "<form method=post action=clock "
+            'onsubmit="this.phone_ms.value=Date.now()">'
+            f"<input type=hidden name=csrf value={csrf}>"
+            "<input type=hidden name=phone_ms value=''>"
+            "<button>Set the clock from this phone</button></form>"
+        )
         parts.append(self._nodes_html(csrf))
         parts.append(self._backup_html())
         parts.append(self._pull_html(csrf))
@@ -2398,6 +2430,20 @@ class Wizard:
         elif set(pending["blocklist"]) == inactive:
             return
         self.request({"blocklist": sorted(inactive)})
+
+    def set_clock(self, form: dict[str, str]) -> str:
+        """Ask the root step to set the host's clock from this phone's clock."""
+        now = self.clock()
+        try:
+            offset = float(form.get("phone_ms", "")) / 1000 - now
+        except ValueError:
+            raise SetupError("This phone did not send its time.") from None
+        if not math.isfinite(offset) or abs(offset) > CLOCK_LIMIT_S:
+            raise SetupError("This phone's time is not usable. Check its clock.")
+        if (self.staging / "request.json").exists():
+            raise SetupError("A setup action is pending. Retry after it finishes.")
+        self.request({"clock_offset": round(offset, 3)})
+        return f"Clock change requested ({offset:+.0f} s). Reload to see the result."
 
     def disconnect(self) -> str:
         """Ask the root step to restart the CoT service, dropping every phone."""
@@ -2760,6 +2806,8 @@ def make_handler(wiz: Wizard) -> type:
                     return self._send(wiz.users(form))
                 if action == "block":
                     return self._send(wiz.home(csrf, html.escape(wiz.block(form))))
+                if action == "clock":
+                    return self._send(wiz.home(csrf, html.escape(wiz.set_clock(form))))
                 if action == "disconnect":
                     return self._send(wiz.home(csrf, html.escape(wiz.disconnect())))
                 if action == "approve":
@@ -2870,6 +2918,19 @@ def main(argv: list[str]) -> int:
                 check_only=check_only,
             )
             return 0
+        if "clock_offset" in body:
+            req.unlink()
+            # ftx_clock.py set-offset: the administrator's phone, one source.
+            r = subprocess.run(  # noqa: S603 - fixed program
+                [
+                    sys.executable,
+                    str(HERE / "ftx_clock.py"),
+                    "set-offset",
+                    str(float(body["clock_offset"])),
+                ],
+                check=False,
+            )
+            return r.returncode
         if body.get("disconnect"):
             req.unlink()
             subprocess.run(
