@@ -1201,10 +1201,10 @@ def test_setting_up_a_radio_runs_the_radio_tool_on_that_device_only(
     def hangs(cmd: list[str]) -> su.subprocess.CompletedProcess[str]:
         raise su.subprocess.TimeoutExpired(cmd, 300)
 
-    assert "not set up: no radio answered" in su.set_up_radio(
+    assert "setup not confirmed" in su.set_up_radio(
         conf, staging, "/dev/serial/by-id/theirs", plugged, fails
     )
-    assert "not set up: no answer in time" in su.set_up_radio(
+    assert "no answer in time" in su.set_up_radio(
         conf, staging, "/dev/serial/by-id/theirs", plugged, hangs
     )
 
@@ -1231,8 +1231,120 @@ def test_the_wizard_shows_the_channel_code_and_sets_up_plugged_radios(
     with pytest.raises(su.SetupError):
         wiz.radio({"dev": "/dev/ttyS0"})
     assert asked == []
-    wiz.radio({"dev": "/dev/serial/by-id/usb-radio-if00"})
-    assert asked == [{"radio": "/dev/serial/by-id/usb-radio-if00"}]
+    wiz.radio(
+        {
+            "dev": "/dev/serial/by-id/usb-radio-if00",
+            "replace": "yes",
+            "action": "configure",
+        }
+    )
+    assert asked == [{"radio": "/dev/serial/by-id/usb-radio-if00", "replace": True}]
+
+
+def test_usb_check_and_replacement_are_distinct(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    gateway, dev = "/dev/serial/by-id/own", "/dev/serial/by-id/test"
+    node["lora_device"] = gateway
+    su.write_conf(conf, dep, node, sec)
+    requests = []
+    wiz = _wizard(tmp_path, conf, requests.append)
+    wiz.radios = lambda: [gateway, dev]
+    page = wiz._radios_html("token")
+    assert "Check USB response" in page and "Gateway reserved" in page
+    assert gateway not in page and page.count("Set up this radio") == 1
+    for form in (
+        {"dev": dev},
+        {"dev": gateway, "action": "check"},
+        {"dev": gateway, "action": "configure", "replace": "yes"},
+    ):
+        with pytest.raises(su.SetupError):
+            wiz.radio(form)
+    assert not requests
+    port = _serve(wiz)
+    form = {"dev": dev, "action": "check"}
+    _req(port, "POST", "/setup/radio", form)
+    _, headers, _ = _req(port, "POST", "/setup/login", {"password": "right"})
+    cookie = headers["Set-Cookie"].split(";")[0]
+    assert _req(port, "POST", "/setup/radio", form, cookie)[0] == 403
+    assert not requests
+    home = _req(port, "GET", "/setup/", cookie=cookie)[2]
+    form["csrf"] = home.split("name=csrf value=")[1].split(">")[0]
+    status, headers, _ = _req(port, "POST", "/setup/radio", form, cookie)
+    assert status == 303
+    route, section = headers["Location"].split("#")
+    for _ in range(2):
+        page = _req(port, "GET", route, cookie=cookie)[2]
+        assert f'id="{section}"' in page
+    assert requests == [{"check_radio": dev}]
+
+    staging = state / "staging"
+    staging.mkdir(parents=True)
+    args = ["apply", "--state", str(state), "--conf", str(conf)]
+    monkeypatch.setattr(su, "radio_devices", wiz.radios)
+    executed = []
+
+    def run(cmd: list[str], **kwargs: object) -> su.subprocess.CompletedProcess[str]:
+        executed.append(cmd)
+        return su.subprocess.CompletedProcess(cmd, 0, "private output", "")
+
+    monkeypatch.setattr(su.subprocess, "run", run)
+
+    def apply(body: dict) -> str:
+        (staging / "request.json").write_text(json.dumps(body))
+        su.main(args)
+        return (staging / su.RADIO_RESULT).read_text()
+
+    answer = apply(requests[0])
+    assert "Meshtastic answered" in answer and "private output" not in answer
+    assert len(executed) == 1 and executed[0][2:5] == ["check", "--dev", dev]
+    executed.clear()
+    assert "confirm" in apply({"radio": dev}).lower()
+    assert "gateway" in apply({"check_radio": gateway})
+    assert "gateway" in apply({"radio": gateway, "replace": True})
+    assert not executed
+    form.update(action="configure", replace="yes")
+    assert _req(port, "POST", "/setup/radio", form, cookie)[0] == 303
+    apply(requests[-1])
+    assert len(executed) == 1 and executed[0][2:5] == ["configure", "--dev", dev]
+
+
+def test_radio_alias_and_unreadable_assignment_are_protected(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    tty = tmp_path / "tty"
+    tty.touch()
+    alias = tmp_path / "by-id"
+    alias.symlink_to(tty)
+    node["lora_device"] = str(tty)
+    su.write_conf(conf, dep, node, sec)
+    wiz = _wizard(tmp_path, conf, lambda _: pytest.fail("unexpected request"))
+    wiz.radios = lambda: [str(alias)]
+    for _ in range(2):
+        assert "Check USB response" not in wiz._radios_html("token")
+        with pytest.raises(su.SetupError):
+            wiz.radio({"dev": str(alias), "action": "check"})
+        (conf / "node.yml").write_text("[")
+
+
+def test_usb_check_does_not_expose_errors_or_claim_silence_is_absence(
+    tmp_path: Path,
+) -> None:
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)
+    dev = "/dev/serial/by-id/radio"
+
+    def silent(cmd: list[str]) -> su.subprocess.CompletedProcess[str]:
+        return su.subprocess.CompletedProcess(cmd, 1, "", "private error")
+
+    result = su.set_up_radio(conf, tmp_path, dev, [dev], silent, check_only=True)
+    assert "USB detected" in result and "private error" not in result
+    assert "no longer plugged in" in su.set_up_radio(
+        conf, tmp_path, dev, [], silent, check_only=True
+    )
 
 
 def test_the_qr_code_is_drawn_when_the_library_is_there() -> None:

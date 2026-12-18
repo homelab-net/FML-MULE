@@ -7,6 +7,8 @@ Runs as root in the LoRa gateway's environment (it needs the ``meshtastic``
 package, pinned in tools/requirements-lora.txt).
 
 Usage:
+  ftx_radio.py check --dev PATH
+      Open and close a local Meshtastic session without changing settings.
   ftx_radio.py configure --conf /etc/fml-ftx (--dev PATH | --tcp HOST[:PORT])
   ftx_radio.py detect --conf /etc/fml-ftx
       Find this node's own radio among the USB serial devices, set it up, and
@@ -326,7 +328,7 @@ def ensure(conf: Path, link: Path, devices: list[str]) -> str | None:
 def main(argv: list[str]) -> int:
     """Command-line entry point."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("command", choices=["configure", "detect", "ensure", "url"])
+    p.add_argument("command", choices=["check", "configure", "detect", "ensure", "url"])
     p.add_argument("--conf", type=Path, default=Path("/etc/fml-ftx"))
     p.add_argument("--dev")
     p.add_argument("--tcp", help="a simulated radio's HOST[:PORT], for the lab")
@@ -337,6 +339,23 @@ def main(argv: list[str]) -> int:
     logging.getLogger("meshtastic").setLevel(logging.CRITICAL)
     if a.command == "url":
         print(channel_url(wanted(a.conf)))
+    elif a.command == "check":
+        if not a.dev or a.tcp:
+            p.error("check needs a USB device")
+        from meshtastic.serial_interface import SerialInterface
+
+        # Meshtastic 2.7.11 mesh_interface.py: "NODELESS_WANT_CONFIG_ID if
+        # noNodes else None". By default the client asks for the peer list.
+        # StreamInterface.__init__ calls "self.waitForConfig()" on automatic
+        # connect, which also waits for "nodes". Connect explicitly instead.
+        iface = SerialInterface(a.dev, connectNow=False, noNodes=True)
+        try:
+            iface.connect()
+            return 0 if iface.isConnected.is_set() and iface.myInfo is not None else 1
+        except Exception:
+            return 1
+        finally:
+            iface.close()
     elif a.command == "configure":
         if not (a.dev or a.tcp):
             p.error("configure needs --dev or --tcp")

@@ -134,8 +134,11 @@ Changing versions does not invalidate previously issued credentials.
    using [nominal cases N1–N9](BEARER-ACCEPTANCE.md).
 4. `http://status.ftx.lan/` on each node: every line green, clock plausible.
 5. Two test phones on different nodes see each other and exchange a chat.
-6. Set up participants' radios: plug each into the host, **Set up this radio**
-   on the setup page (`https://ots.ftx.lan/setup/`, section 3), unplug.
+6. Connect one participant radio at a time to the host. Leave the gateway
+   connected. In section 3 of `https://ots.ftx.lan/setup/`, select **Check
+   USB response** and reload. For an approved replacement, open **Change
+   radio settings**, confirm and press **Set up this radio**. Check the
+   result before unplugging. Confirm delivery separately.
 
 ### After power loss or a battery swap
 

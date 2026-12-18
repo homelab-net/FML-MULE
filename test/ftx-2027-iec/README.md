@@ -9,7 +9,8 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   so the test can stop the listener and its forked workers together.
 - `setup_layout.py` renders the initial and administrator setup forms
   with synthetic inputs in offline Chromium. It checks for horizontal
-  overflow and maps taps on three displayed tiles back to their pixels
+  overflow with the radio controls expanded, checks channel replacement
+  confirmation and maps taps on three displayed tiles back to their pixels
   at 320, 390 and 768 CSS pixels wide. No map download or real phone is
   involved. The installed login check runs separately.
 - `lab_smoke.py` drives the node the way a phone does, with synthetic clients:
@@ -455,7 +456,8 @@ not a general-purpose anonymizer or a substitute for evidence requirements.
 On a disposable provisioned lab, stage the exact reviewed compiled UI
 artifact and install the verified local CA into the browser's trust store.
 Before isolation, use the Chromium staging step in the Lint workflow
-to install Playwright, Chromium, Pillow and zxing-cpp on the test host.
+to install Playwright, Chromium, Pillow, zxing-cpp and PyYAML on the test
+host. The layout check reads the synthetic node file with PyYAML.
 The decoder and browser are test tools only. Use a synthetic ordinary
 account and the existing isolated namespace with only lo and br0, no
 IPv4 or IPv6 default route. Set the two browser test environment variables
