@@ -536,7 +536,7 @@ def test_sync_refuses_a_file_that_does_not_match_the_manifest(tmp_path: Path) ->
 def server(tmp_path: Path) -> Iterator[tuple[int, FakeApi]]:
     api = FakeUserApi(admin="right")
     wiz = su.Wizard(
-        su.Gate(lambda pw: pw == "right"),
+        su.Gate(su.admin_verifier(lambda: api)),
         mb,
         tmp_path / "st",
         tmp_path / "maps",
@@ -571,6 +571,54 @@ def _req(
     c.request(method, path, body if method == "POST" else None, headers)
     r = c.getresponse()
     return r.status, dict(r.getheaders()), r.read().decode()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [ConnectionRefusedError, ValueError, http.client.IncompleteRead, 429, 503],
+)
+def test_setup_outage_does_not_blame_password_or_grant_access(
+    server: tuple[int, FakeApi],
+    monkeypatch: pytest.MonkeyPatch,
+    failure: type[Exception] | int,
+) -> None:
+    port, api = server
+    original = api.post
+
+    def unavailable(path: str, body: dict) -> tuple[int, dict]:
+        if isinstance(failure, int):
+            return failure, {"error": "private detail"}
+        if failure is http.client.IncompleteRead:
+            raise failure(b"private detail")
+        raise failure("private detail")
+
+    monkeypatch.setattr(api, "post", unavailable)
+    login = {"password": "right"}
+    status, headers, body = _req(port, "POST", "/setup/login", login)
+    assert status == http.client.SERVICE_UNAVAILABLE
+    assert "Set-Cookie" not in headers and "Location" not in headers
+    assert headers["Cache-Control"] == "no-store"
+    assert "unavailable" in body and "wait" in body.lower()
+    assert "private detail" not in body and login["password"] not in body
+    assert "type=password" not in body
+    monkeypatch.setattr(api, "post", original)
+    assert _req(port, "POST", "/setup/login", login)[0] == http.client.SEE_OTHER
+
+
+def test_unavailable_sign_in_keeps_attempt_limit() -> None:
+    clock = Clock()
+    api = FakeApi(admin="right")
+    gate = su.Gate(su.admin_verifier(lambda: api), clock)
+    for _ in range(su.MAX_FAILED_LOGINS - 1):
+        assert gate.login("wrong") is None
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(api, "post", lambda *_: (503, {}))
+        with pytest.raises(su.SignInUnavailable):
+            gate.login("right")
+    assert gate.locked() and not gate.sessions
+    assert gate.login("right") is None
+    clock.t += su.LOCKOUT_S + 1
+    assert gate.login("right")
 
 
 def test_setup_needs_the_admin_password_and_a_form_token(
@@ -1135,6 +1183,66 @@ def test_the_host_page_asks_for_the_configuration(tmp_path: Path) -> None:
 # --- Meshtastic radios (backlog B-16) ------------------------------------------
 
 
+def test_radio_swap_keeps_a_private_node_record_private(tmp_path: Path) -> None:
+    import stat
+
+    radio = _load("ftx_radio_for_setup", FTX / "ftx_radio.py")
+    record = tmp_path / "node.yml"
+    record.write_text(yaml.safe_dump({"role": "access"}))
+    record.chmod(stat.S_IRUSR | stat.S_IWUSR)
+    radio.set_lora_device(tmp_path, str(tmp_path / "new"))
+    assert not record.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO)
+
+
+@pytest.mark.parametrize("cut", [None, "file", "directory"])
+def test_radio_swap_preserves_node_record_across_sync_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: str | None
+) -> None:
+    """Exercise the gateway pre-start path without the optional radio package."""
+    import os
+    import stat
+
+    radio = _load("ftx_radio_for_setup", FTX / "ftx_radio.py")
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    node["lora_device"] = str(tmp_path / "missing")
+    su.write_conf(conf, dep, node, sec)
+    record = conf / "node.yml"
+    old = record.read_bytes()
+    mode = stat.S_IMODE(record.stat().st_mode)
+    dev = tmp_path / "replacement"
+    dev.touch()
+    link = tmp_path / "gateway"
+    monkeypatch.setattr(radio, "try_connect", lambda *_: object())
+    monkeypatch.setattr(radio, "configure", lambda *args, **kwargs: None)
+    calls = []
+    sync = os.fsync
+
+    def interrupt(fd: int) -> None:
+        step = "directory" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file"
+        calls.append(step)
+        if step == cut:
+            raise OSError("simulated loss")
+        sync(fd)
+
+    with record.open("rb") as reader, monkeypatch.context() as fault:
+        fault.setattr(os, "fsync", interrupt)
+        if cut:
+            with pytest.raises(OSError, match="simulated loss"):
+                radio.ensure(conf, link, [str(dev)])
+            assert not link.is_symlink()
+        else:
+            assert radio.ensure(conf, link, [str(dev)]) == str(dev)
+        assert reader.read() == old
+    assert calls == (["file"] if cut == "file" else ["file", "directory"])
+    updated = {**node, "lora_device": str(dev)}
+    assert yaml.safe_load(record.read_text()) == (node if cut == "file" else updated)
+    assert stat.S_IMODE(record.stat().st_mode) == mode
+    assert radio.ensure(conf, link, [str(dev)]) == str(dev)
+    assert link.resolve() == dev
+    assert yaml.safe_load(record.read_text()) == updated
+
+
 def test_radios_are_listed_by_their_stable_name(tmp_path: Path) -> None:
     by_id = tmp_path / "by-id"
     assert su.radio_devices(by_id) == []
@@ -1188,10 +1296,10 @@ def test_setting_up_a_radio_runs_the_radio_tool_on_that_device_only(
     def hangs(cmd: list[str]) -> su.subprocess.CompletedProcess[str]:
         raise su.subprocess.TimeoutExpired(cmd, 300)
 
-    assert "not set up: no radio answered" in su.set_up_radio(
+    assert "setup not confirmed" in su.set_up_radio(
         conf, staging, "/dev/serial/by-id/theirs", plugged, fails
     )
-    assert "not set up: no answer in time" in su.set_up_radio(
+    assert "no answer in time" in su.set_up_radio(
         conf, staging, "/dev/serial/by-id/theirs", plugged, hangs
     )
 
@@ -1218,8 +1326,120 @@ def test_the_wizard_shows_the_channel_code_and_sets_up_plugged_radios(
     with pytest.raises(su.SetupError):
         wiz.radio({"dev": "/dev/ttyS0"})
     assert asked == []
-    wiz.radio({"dev": "/dev/serial/by-id/usb-radio-if00"})
-    assert asked == [{"radio": "/dev/serial/by-id/usb-radio-if00"}]
+    wiz.radio(
+        {
+            "dev": "/dev/serial/by-id/usb-radio-if00",
+            "replace": "yes",
+            "action": "configure",
+        }
+    )
+    assert asked == [{"radio": "/dev/serial/by-id/usb-radio-if00", "replace": True}]
+
+
+def test_usb_check_and_replacement_are_distinct(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    gateway, dev = "/dev/serial/by-id/own", "/dev/serial/by-id/test"
+    node["lora_device"] = gateway
+    su.write_conf(conf, dep, node, sec)
+    requests = []
+    wiz = _wizard(tmp_path, conf, requests.append)
+    wiz.radios = lambda: [gateway, dev]
+    page = wiz._radios_html("token")
+    assert "Check USB response" in page and "Gateway reserved" in page
+    assert gateway not in page and page.count("Set up this radio") == 1
+    for form in (
+        {"dev": dev},
+        {"dev": gateway, "action": "check"},
+        {"dev": gateway, "action": "configure", "replace": "yes"},
+    ):
+        with pytest.raises(su.SetupError):
+            wiz.radio(form)
+    assert not requests
+    port = _serve(wiz)
+    form = {"dev": dev, "action": "check"}
+    _req(port, "POST", "/setup/radio", form)
+    _, headers, _ = _req(port, "POST", "/setup/login", {"password": "right"})
+    cookie = headers["Set-Cookie"].split(";")[0]
+    assert _req(port, "POST", "/setup/radio", form, cookie)[0] == 403
+    assert not requests
+    home = _req(port, "GET", "/setup/", cookie=cookie)[2]
+    form["csrf"] = home.split("name=csrf value=")[1].split(">")[0]
+    status, headers, _ = _req(port, "POST", "/setup/radio", form, cookie)
+    assert status == 303
+    route, section = headers["Location"].split("#")
+    for _ in range(2):
+        page = _req(port, "GET", route, cookie=cookie)[2]
+        assert f'id="{section}"' in page
+    assert requests == [{"check_radio": dev}]
+
+    staging = state / "staging"
+    staging.mkdir(parents=True)
+    args = ["apply", "--state", str(state), "--conf", str(conf)]
+    monkeypatch.setattr(su, "radio_devices", wiz.radios)
+    executed = []
+
+    def run(cmd: list[str], **kwargs: object) -> su.subprocess.CompletedProcess[str]:
+        executed.append(cmd)
+        return su.subprocess.CompletedProcess(cmd, 0, "private output", "")
+
+    monkeypatch.setattr(su.subprocess, "run", run)
+
+    def apply(body: dict) -> str:
+        (staging / "request.json").write_text(json.dumps(body))
+        su.main(args)
+        return (staging / su.RADIO_RESULT).read_text()
+
+    answer = apply(requests[0])
+    assert "Meshtastic answered" in answer and "private output" not in answer
+    assert len(executed) == 1 and executed[0][2:5] == ["check", "--dev", dev]
+    executed.clear()
+    assert "confirm" in apply({"radio": dev}).lower()
+    assert "gateway" in apply({"check_radio": gateway})
+    assert "gateway" in apply({"radio": gateway, "replace": True})
+    assert not executed
+    form.update(action="configure", replace="yes")
+    assert _req(port, "POST", "/setup/radio", form, cookie)[0] == 303
+    apply(requests[-1])
+    assert len(executed) == 1 and executed[0][2:5] == ["configure", "--dev", dev]
+
+
+def test_radio_alias_and_unreadable_assignment_are_protected(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    tty = tmp_path / "tty"
+    tty.touch()
+    alias = tmp_path / "by-id"
+    alias.symlink_to(tty)
+    node["lora_device"] = str(tty)
+    su.write_conf(conf, dep, node, sec)
+    wiz = _wizard(tmp_path, conf, lambda _: pytest.fail("unexpected request"))
+    wiz.radios = lambda: [str(alias)]
+    for _ in range(2):
+        assert "Check USB response" not in wiz._radios_html("token")
+        with pytest.raises(su.SetupError):
+            wiz.radio({"dev": str(alias), "action": "check"})
+        (conf / "node.yml").write_text("[")
+
+
+def test_usb_check_does_not_expose_errors_or_claim_silence_is_absence(
+    tmp_path: Path,
+) -> None:
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)
+    dev = "/dev/serial/by-id/radio"
+
+    def silent(cmd: list[str]) -> su.subprocess.CompletedProcess[str]:
+        return su.subprocess.CompletedProcess(cmd, 1, "", "private error")
+
+    result = su.set_up_radio(conf, tmp_path, dev, [dev], silent, check_only=True)
+    assert "USB detected" in result and "private error" not in result
+    assert "no longer plugged in" in su.set_up_radio(
+        conf, tmp_path, dev, [], silent, check_only=True
+    )
 
 
 def test_the_qr_code_is_drawn_when_the_library_is_there() -> None:
@@ -1485,6 +1705,7 @@ def test_mesh_candidates_preserve_approved_path(
     region = render.load_region(dep["region"])
     monkeypatch.setattr(render, "load_region", lambda *_: region)
     region["halow"]["permitted"] = True
+    region["wifi"]["mesh_channel"] = "TBD"  # owner-decisions.yml sets 36
     kept, note = su.with_mesh_links(dep, node, links, render)
     assert kept["mesh_links"] == links[:1] and "Wi-Fi" in note
     region["wifi"]["mesh_channel"] = 36
@@ -1804,3 +2025,218 @@ def test_export_view_refuses_unusable_local_evidence(tmp_path: Path) -> None:
     (tmp_path / "epoch").write_text("0")
     wiz.gate.clock = lambda: float("nan")
     unavailable()
+
+
+@pytest.mark.parametrize("record", ["account", "radio", "epoch"])
+def test_power_cut_publish_order(
+    record: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import stat
+
+    replica = _load("power_replica", FTX / "ftx_replica.py")
+    events = []
+    replace = os.replace
+    sync = os.fsync
+
+    def flush(fd: int) -> None:
+        events.append("directory" if stat.S_ISDIR(os.fstat(fd).st_mode) else "data")
+        sync(fd)
+
+    def publish(source: Path, dest: Path) -> None:
+        assert source.parent == dest.parent == tmp_path
+        events.append("publish")
+        replace(source, dest)
+
+    monkeypatch.setattr(os, "fsync", flush)
+    monkeypatch.setattr(os, "replace", publish)
+    if record == "account":
+        su.write_blocked(tmp_path, ["example"], lambda: events.append("reload"))
+    elif record == "radio":
+        su.write_refused(tmp_path, ["!0000beef"])
+    else:
+        replica.write_epoch(replica.epoch(tmp_path) + 1, tmp_path)
+    expected = ["data", "publish", "directory"]
+    if record == "account":
+        expected.extend(["reload", "directory"])
+    assert events == expected
+
+
+def test_power_cut_write_error_keeps_previous_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    old = ["example"]
+    su.write_blocked(tmp_path, old, lambda: None)
+
+    def fail(fd: int) -> None:
+        raise OSError("synthetic storage failure")
+
+    monkeypatch.setattr(os, "fsync", fail)
+    with pytest.raises(OSError, match="synthetic storage failure"):
+        su.write_blocked(tmp_path, [], lambda: pytest.fail("premature reload"))
+    assert su.blocked_names(tmp_path) == set(old)
+    assert (tmp_path / su.RELOAD_PENDING).exists()
+
+
+@pytest.mark.parametrize("failure", ["file", "directory", None])
+def test_approved_bundle_waits_for_registry_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None
+) -> None:
+    import os
+    import stat
+
+    path = tmp_path / "nodes.json"
+    clock = Clock()
+    registry = su.NodeRegistry(path, clock)
+    dep, _, env = su.host_config("Ex", "W", "example-long-admin")
+    token, code = registry.request()
+    seen = []
+    sync = os.fsync
+
+    def check(fd: int) -> None:
+        stage = "directory" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file"
+        assert registry.bundle(token, dep, env) is None
+        seen.append(stage)
+        if stage == failure:
+            raise OSError("synthetic storage failure")
+        sync(fd)
+
+    monkeypatch.setattr(os, "fsync", check)
+    if failure:
+        with pytest.raises(OSError, match="synthetic storage failure"):
+            registry.approve(code)
+        assert registry.bundle(token, dep, env) is None
+        if failure == "file":
+            assert su.NodeRegistry(path, clock).bundle(token, dep, env) is None
+    else:
+        assigned = registry.approve(code)
+        assert seen == ["file", "directory"]
+        assert not path.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO)
+        recovered = su.NodeRegistry(path, clock).bundle(token, dep, env)
+        assert recovered == registry.bundle(token, dep, env)
+        assert recovered["node"]["index"] == assigned
+
+
+def test_failed_request_preserves_previous_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    reg = su.NodeRegistry(tmp_path / "nodes.json", Clock())
+    token, _ = reg.request()
+
+    def refuse(fd: int) -> None:
+        raise OSError("storage")
+
+    monkeypatch.setattr(os, "fsync", refuse)
+    with pytest.raises(OSError, match="storage"):
+        reg.request()
+    assert reg.known(token)
+
+
+@pytest.mark.parametrize("index", [1, 2])
+@pytest.mark.parametrize("stop", ["deployment.yml", "node.yml", "secrets.env"])
+def test_recover_setup_after_interrupted_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: str, index: int
+) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    su.setup_mode(conf)
+    dep, node, env = su.host_config("Example", "EXAMPLE", "example-only-password")
+    if index != node["index"]:
+        from ftx_render import join_secrets
+
+        node = su.node_for(index, dep["lan"]["prefix"])
+        env = join_secrets(index, env)
+    args = ["apply", "--conf", str(conf), "--state", str(state)]
+    ask = su.request_apply(state / "staging")
+    ask({"configure": {"deployment": dep, "node": node, "secrets": env}})
+    publish = su.publish_record
+
+    def interrupt(path: Path, text: str, *, public: bool = False) -> None:
+        publish(path, text, public=public)
+        if path.name == stop:
+            raise SystemExit("simulated interruption")
+
+    installs = []
+
+    def install(cmd: list[str], **kwargs: object) -> None:
+        assert not (conf / su.SETUP_MARKER).exists()
+        assert yaml.safe_load((conf / "deployment.yml").read_text()) == dep
+        assert yaml.safe_load((conf / "node.yml").read_text()) == node
+        assert (
+            dict(
+                line.split("=", 1)
+                for line in (conf / "secrets.env").read_text().splitlines()
+            )
+            == env
+        )
+        assert (conf / "secrets.env").stat().st_mode & 0o077 == 0
+        installs.append(cmd)
+
+    monkeypatch.setattr(su.subprocess, "run", install)
+    with monkeypatch.context() as cut:
+        cut.setattr(su, "publish_record", interrupt)
+        with pytest.raises(SystemExit, match="simulated interruption"):
+            su.main(args)
+    assert not installs
+    with pytest.raises(su.SetupError):
+        su.setup_mode(conf)
+    pending = conf / su.CONFIG_PENDING
+    assert pending.stat().st_mode & 0o077 == 0
+    assert (conf / su.SETUP_MARKER).exists()
+    assert not (state / "staging/request.json").exists()
+    port = _serve(_wizard(tmp_path, conf, lambda req: pytest.fail("second request")))
+    for method in ("GET", "POST"):
+        assert _req(port, method, "/setup/host")[0] == 503
+    if stop == "node.yml":
+        ask({"configure": {"deployment": {}, "node": {}, "secrets": {}}})
+    assert su.main(args) == 0
+    assert not pending.exists()
+    assert not (state / "staging/request.json").exists()
+    assert len(installs) == 1 and "--configure" in installs[0]
+
+
+def test_failed_configuration_is_not_replayed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    su.setup_mode(conf)
+    dep, node, env = su.host_config("Example", "EXAMPLE", "example-only-password")
+    ask = su.request_apply(state / "staging")
+    ask({"configure": {"deployment": dep, "node": node, "secrets": env}})
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise OSError("synthetic media failure")
+
+    monkeypatch.setattr(su, "write_conf", fail)
+    assert su.main(["apply", "--conf", str(conf), "--state", str(state)]) == 1
+    assert (conf / su.CONFIG_FAILED).read_bytes() == b""
+    assert not (conf / su.CONFIG_PENDING).exists()
+    assert not (state / "staging/request.json").exists()
+    assert _req(_serve(_wizard(tmp_path, conf, ask)), "GET", "/setup/")[0] == 503
+
+
+def test_installer_failure_stays_out_of_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    su.setup_mode(conf)
+    dep, node, env = su.host_config("Example", "EXAMPLE", "example-only-password")
+    ask = su.request_apply(state / "staging")
+    ask({"configure": {"deployment": dep, "node": node, "secrets": env}})
+
+    def refuse(cmd: list[str], *, check: bool) -> None:
+        assert check
+        assert (conf / su.CONFIG_INSTALLING).exists()
+        assert not (conf / su.CONFIG_PENDING).exists()
+        raise su.subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(su.subprocess, "run", refuse)
+    assert su.main(["apply", "--conf", str(conf), "--state", str(state)]) == 1
+    assert (conf / su.CONFIG_FAILED).read_bytes() == b""
+    assert not (conf / su.CONFIG_PENDING).exists()
+    assert not (conf / su.SETUP_MARKER).exists()
+    with pytest.raises(su.SetupError):
+        su.setup_mode(conf)

@@ -145,6 +145,10 @@ side. It offers two buttons:
    client sends its approval token in the authorization header. The host
    rejects the older URL form. Do not retry with an older client or put a
    token in a browser. Treat earlier setup and proxy logs as sensitive.
+   The host saves the assignment before exposing the approved bundle.
+   If saving reports a storage error, stop enrollment. Check the current
+   assignment after storage recovery before retrying. A failed directory
+   flush can leave the replacement visible on disk despite the error.
    The host discards waiting codes it sees outside the approval window
    (`JOIN_REQUEST_S` in `ftx_setup.py`), including requests dated in its future.
    If the client returns to setup, check the host clock and choose **Join a
@@ -159,8 +163,9 @@ over real HaLow (backlog B-16).
 **Known gap:** a client in setup mode asks the host over its Ethernet port
 (`eth0`) only, speaking batman-adv on it because the host's port is a mesh
 link. Join each client over a short Ethernet cable between the two Pis. The
-cable may stay in afterwards: batman-adv treats it as a second path, not a
-loop. Joining over HaLow with no cable is the rest of backlog B-13.
+cable is not a loop for batman-adv, but do not count on it as a backup path
+until the bench has shown it carries traffic when HaLow drops (see section 5).
+Joining over HaLow with no cable is the rest of backlog B-13.
 
 Join and backup requests go directly to the configured host. They do
 not follow redirects. If a request fails, check the cable, the node
@@ -172,6 +177,21 @@ yet. The code typed on the host is what stops a stranger's node joining: a
 request someone else made carries a code only their screen shows. Anyone who
 could put a fake host on that cable during setup could hand a client a wrong
 configuration, so set nodes up on a cable you control.
+
+### If power fails during setup
+
+Use the same updated build on both nodes. Reinstall the rendered units
+before testing recovery. With the new path watcher, a node still in setup
+mode can finish writing its configuration on boot. Wait for the chosen
+Wi-Fi and confirm the node role and address before admitting participants.
+Do not submit a second configuration during recovery.
+
+If setup reports failure or stays unavailable after a restart, isolate the
+node. Keep the other node available for independent checks. A maintainer
+checks storage, the setup service and the last confirmed role before
+restoring a known-good image. Do not delete markers to force a retry.
+An interruption during installation can leave services partly configured.
+Do not copy the pending file into a report. It contains setup secrets.
 
 ### Alternative: install from files
 
@@ -199,6 +219,13 @@ Martin 2.1.0), checks their SHA-256 sums, writes the configuration, and enables
 every service at boot. Running it again is safe. After the reboot the node needs
 no internet. Installing with `--lab` on a laptop or cloud machine sets up the
 services without touching the network (*lab-tested*, seven runs).
+
+After an interrupted installation, check the complete network configuration
+before returning the node to service. The installer replaces each networkd
+definition separately. A previously installed file can outlive a failed
+write, but the directory can contain files from different installations.
+Keep local console access available for recovery. See O-11 in
+[verification and backlog](VERIFICATION-AND-BACKLOG.md).
 
 What runs at boot (*untested under systemd boot*): `systemd-networkd` (bridge
 `br0`), `ftx-hostapd`, `dnsmasq`, `nginx`, `chrony`, `ftx-martin`,
@@ -241,13 +268,13 @@ The HaLow kernel and driver have not run on a Pi or a card. Every step is in
 3. **Bench test it by hand** (owner test O-15), which also settles the channel
    and operating class: away from the Meshtastic radios' frequency, both being
    in 902-928 MHz. Mount the HaLow and LoRa antennas as far apart as the case
-   allows. Check the card's label for an FCC ID before the first
-   transmission: Heltec's grant names model HT-HC01, and coverage of the HC01P
-   V2 card is not confirmed.
-4. **Mark HaLow permitted** in the region profile (`halow.permitted: true` in
-   `regions/us-915/profile.yml`) once the FCC check is done. Until then no node
-   starts HaLow by itself: the renderer refuses a HaLow link the profile does
-   not permit.
+   allows.
+4. **HaLow is permitted for this exercise** by the Program Owner's decision
+   of 2026-12-18 ("They are approved"), recorded in
+   `os/ftx-2027-iec/owner-decisions.yml`, which the renderer lays over the
+   region profile. The production profile `regions/us-915/profile.yml` still
+   leaves it `TBD`. The audit's reading of Heltec's grant (it names model
+   HT-HC01) is in the verification record, section 5.
 5. **At boot from then on** (*simulated only*, on `mac80211_hwsim` with a
    Wi-Fi mesh standing in for HaLow): on the host's setup page, type the
    channel and operating class from O-15 in the two HaLow boxes. Any node with
@@ -263,14 +290,22 @@ The HaLow kernel and driver have not run on a Pi or a card. Every step is in
 The setup page also recognizes an `mt76x2u` interface as a Wi-Fi mesh
 candidate (B-24). Check the installed adapter against the bench inventory.
 Setup validates each candidate against the region profile independently.
-An undecided `wifi.mesh_channel` leaves that link out. Multiple candidates
+The ALFA link uses channel 36 (5180 MHz), the Program Owner's choice of
+2026-12-18 in `os/ftx-2027-iec/owner-decisions.yml`; the access point stays
+on 149. Multiple candidates
 for one bearer require manual review. Neither a detected driver nor a
 configured link proves a working path. Remove the provisioning cable
 before the independent radio tests in [bearer acceptance](BEARER-ACCEPTANCE.md).
 
-The Ethernet cable used to join a node may stay in once HaLow is up: it is a
-second batman-adv path between the two nodes, not a loop, and carries the
-traffic if HaLow drops (`FML-ADR-056`; `mesh-hwsim-2026-12-15.json`).
+The Ethernet cable used to join a node is a second batman-adv path between
+the two nodes, not a loop (`FML-ADR-056`). Do not rely on it as a backup yet.
+Before December 18 it failed to carry traffic after the radio dropped in about
+one test run in three: the node's mesh address changed with its first radio,
+and the other node kept the old one for up to 200 seconds. Each node now keeps
+a fixed mesh address on a dummy interface (`templates/anchor.netdev`,
+`ftx_mesh.py`), and the cable then carried the traffic in 5 of 5 runs in a test
+machine (`mesh-hwsim-2026-12-18.json`, `SIMULATED`). Confirm it on the bench
+([bearer acceptance](BEARER-ACCEPTANCE.md) case D9) before you count on it.
 
 O-15 gates the HaLow path. The exercise also requires the Alfa path
 and independent LoRa operation. If any path fails, record the failure
@@ -327,10 +362,16 @@ simulated 2.7.26 radio exposed as a USB serial port; no real radio yet):
 
 - **Each node's own radio:** plugged in by USB before the setup button is
   pressed, it is found, set up and used as that node's gateway radio.
-- **Participants' radios:** plug one into the host by USB; it appears under
-  **3. Meshtastic radios** on the setup page. Press **Set up this radio**,
-  wait about a minute for the result line, unplug it, plug in the next. It
-  overwrites the radio's own primary channel.
+- **Participants' radios:** connect one to the host with a data cable.
+  Open **3. Meshtastic radios** on the administrator setup page. Leave the
+  reserved gateway connected. Identify the participant's device by plugging
+  it in and reloading. A USB name alone cannot identify the model.
+  Choose **Check USB response** and reload for the last request result.
+  This checks a local Meshtastic session without changing radio settings.
+  If unconfirmed, check the data cable, firmware and other connected apps.
+  To enroll the radio, open **Change radio settings**, confirm replacement
+  of its primary channel and select **Set up this radio**. Reload to check
+  the result before unplugging. Verify delivery with a second radio.
 - **Phones with their own radio:** the same section shows the channel as a QR
   code. Scan it inside the Meshtastic app and accept the channel. A phone's
   camera app would open the link on the Meshtastic website instead; the key
@@ -504,7 +545,9 @@ participant is out of Wi-Fi range.
    **Optional iTAK trial.** On a separate trusted screen, sign in to the
    verified OTS site and select **iTAK QR Code**. Show the code in person.
    Compare the proposed host, SSL and port with the printed card before
-   proceeding. Use the participant's own account and stop at any certificate
+   proceeding. Keep the entire code and its white margin visible. With
+   an older UI that clips it, use a larger trusted display or manual entry.
+   Use the participant's own account and stop at any certificate
    warning. OTS 1.8.4 `api.py` returns only connection settings from
    `/api/itak_qr_string`. Record whether the phone imports the settings
    and exchanges a test message. Do not retain the code. Use manual entry
@@ -527,6 +570,16 @@ after restore. In OTS 1.8.4 enabling email also enables registration.
 Confirm the administrator can issue that name and the participant
 can enroll. Repeat on the standby after takeover. Review existing accounts
 before reuse. Updating the wizard does not revoke earlier credentials.
+
+**Lost or replaced phone.** Treat every certificate on the old account
+as potentially usable. Follow the account block procedure below and
+check access on both the native stream and data service. Re-enrollment
+alone is not a revocation check. For the exercise trial, verify the
+participant again, issue a separate synthetic account for the replacement
+and keep the old account blocked. Verify fresh traffic on the replacement
+and an unaffected phone. Record old-device denial separately. If the
+lost device is unavailable, mark its result unverified. Never unblock
+the old name to fix replacement access.
 
 Account name authenticates a participant. A certificate authenticates the
 native connection through its common name; the device CoT UID identifies
@@ -590,7 +643,7 @@ data disabled; browser sign-in requires verified HTTPS.
 
 **Offline browser basemaps (Epic 3.2; build and integration pending).**
 The Lint workflow's Offline OTS UI build checks out the pinned UI commit,
-applies the map-only source overlay, installs its immutable Yarn lockfile
+applies the map and iTAK layout changes, installs its immutable Yarn lockfile
 and runs the upstream build. Download the successful run's
 `ftx-browser-ui` artifact from the trusted repository and verify its
 archive against the accompanying SHA-256. Stage the same reviewed artifact
@@ -751,6 +804,13 @@ with internet downloads the same area itself, and one without copies it from
 the host over HaLow (the Program Owner's rule, 2026-12-14). What it does not do
 yet is in backlog item B-16.
 
+If the wizard reports **Administrator sign-in unavailable**, wait for
+the local TAK service to recover. Select **Return to sign-in** and try
+once. Repeated attempts still count toward the sign-in limit. Keep the
+existing administrator password. A setup or role transition can also
+keep the wizard unavailable. Follow the recovery checks before returning
+the node to service.
+
 On a phone, tap the map to fill the centre field. Confirm the coordinates
 before choosing **Show the area and its size**. If tiles are missing,
 enter a known position instead. The map scales with the available width.
@@ -829,7 +889,12 @@ met hardware.
 - **The Meshtastic radio is unplugged or dies:** the gateway stops and tries
   again every 10 seconds. Plug in the same radio or any other one; a different
   radio is set up to the exercise's channel by itself, in about 12 seconds in
-  the lab, and becomes the node's radio. Nothing to do on the setup page.
+  the lab, and becomes the node's radio. Before switching the gateway link,
+  the replacement step saves the new radio name and the rest of `node.yml`
+  together. After a power cut, leave the replacement connected and check
+  the gateway on the status page. A listed USB device alone does not show
+  that Meshtastic answered. Check replacement in O-21 and test delivery
+  with a second radio before relying on the link.
 - **The gateway hangs:** it stops telling systemd it is alive, and systemd
   restarts it within 3 minutes.
 - **The TAK server hangs but keeps running:** the host checks its connection
@@ -861,7 +926,15 @@ copy of the host over IP including accounts, the CA, settings, uploads
 and radio refusals. Both nodes
 need their Meshtastic radio for the takeover to be automatic, because the
 host's heartbeat on LoRa is how the standby tells a dead host from a broken
-HaLow link.
+HaLow link. The heartbeat goes on the nodes' own LoRa channel (channel 1,
+`ftx-nodes`), which only the nodes' gateway radios carry, and with a keyed
+hash and a counter, so a participant's radio cannot forge or replay it
+(Program Owner, 2026-12-18). The key, `NODES_KEY`, is made on the host and
+handed to each node it approves. A node joined before 2026-12-18 has no key,
+sends and accepts no heartbeat, and so never takes over by itself: set it up
+again from the host's page. A relay radio in between still repeats the
+heartbeat unless it is a ROUTER left at its default rebroadcast mode
+(section 7).
 
 On the host, sign in to **Setup** and find **Standby backup**. Refresh
 the page to read the local export time in UTC. If unavailable, check
@@ -876,7 +949,7 @@ DNS subject alternative name on the host. The legacy `opentakserver`
 certificate or a common name alone cannot satisfy this check. If TLS
 verification fails, keep the trial isolated. Check both clocks, local DNS
 and the served certificate against **Local CA trust** in section 8.
-Confirm a new transfer before relying on the copy. A failed pull leaves
+Confirm a new transfer before relying on the copy. A rejected download leaves
 the last copy in place. It does not disable automatic takeover or make
 that copy current. The initial cable join remains a separate trust gap.
 
@@ -888,6 +961,28 @@ the locally recorded takeover number. Investigate a refusal using the
 replica pull and failover logs. Check the active host and its clock, then
 obtain a new export. Do not reset the takeover number to force recovery.
 
+After a battery cut during local publication, node 2 checks its retained
+copy before starting the LoRa gateway. The last committed manifest
+selects the archive by checksum. If no matching, readable copy is
+available or its takeover number is older than the local one, startup
+waits. Keep independent communications available. This can delay host
+heartbeats. Automatic takeover waits during recovery, including a planned
+handover. A timer check that sees the interruption resets the IP silence
+interval. Confirm a fresh heartbeat after recovery. Restore the IP link to the verified
+host so the standby can pull a valid copy. Check the active host and
+confirm the latest refusals before use. Do not remove the transfer
+marker to force startup. Seek maintenance if the local manifest is
+unreadable. The check applies only to interrupted publication. A normal
+gateway start gives no assurance of backup health.
+
+Update the gateway and takeover timer together. After reboot or upgrade,
+confirm a new host heartbeat before relying on automatic takeover. The
+timer ignores older wall-clock receipts. Both local elapsed times use a
+monotonic clock. The IP outage record in `/run/fml-ftx-failover.json`
+starts afresh each boot. The report's `state/failover.json` now shows
+seconds on that local clock, unsuitable for comparing different nodes.
+Check the calendar clock separately before trusting credentials.
+
 For automatic takeover, the recorded host heartbeat and the standby
 copy need the same takeover number. An older number than the local
 record is refused. This applies to both a planned handover and silence
@@ -895,6 +990,38 @@ on both paths. If the timer reports a mismatch, keep the standby
 isolated from participants. Identify the active host, confirm its
 heartbeat and fetch a matching copy before retrying. Manual promotion
 does not compare a heartbeat. Do not use it to bypass a mismatch.
+
+Both paths check the local role and index under the replica lock before
+restore. Only the designated standby can proceed. An interrupted transfer
+holds both paths until recovery verifies the copy. If a promotion response
+is lost, check the role, takeover number and running services before any
+retry. A host refuses another promotion. That refusal does not establish
+that the preceding restore and service restart finished. A reset can
+leave the host role paired with its earlier takeover number. Isolate
+that node, use independent communications and reconcile both nodes
+before allowing service. Do not edit the counter to force agreement.
+
+**Interrupted role change.** Install the updated units on both nodes
+before exercising promotion or return. A node changing roles records
+`/etc/fml-ftx/role.pending` before restore or step-down. A returning host
+stops its TAK services and host gateway before saving its split copy.
+Host startup and automatic takeover stay on hold while unresolved.
+A completed install can release the hold on a subsequent boot only if
+the role, index, number, rendered settings and live bridge address agree.
+This local check cannot establish that the other host stopped.
+
+If a gateway radio was replaced during restore, verify the new radio on
+the returning node. The role update keeps the latest saved radio name.
+A saved name alone does not confirm that the radio responds.
+
+If the hold persists, keep participants off the node. Use independent
+communications to identify the current host. Preserve the split copy,
+check for missing access changes and inspect the installation and service
+logs. A partial restore or unknown role requires maintenance from a
+verified recovery source. Do not delete the marker, edit the counter,
+force a handover or use a lab install to release it. Check every service
+after recovery. Earlier startup attempts can have failed before the
+bridge was ready. Record any manual repair as an acceptance failure.
 
 After a host steps down, verify a new successful pull before testing
 handover back. The installer keeps the host's CA for this check. If a
@@ -926,28 +1053,66 @@ with synthetic accounts and use the independent communications plan.
 - **Check it:** `journalctl -u ftx-failover` on node 2 says each 15 s why it
   waits or takes over; `cat /var/lib/fml-ftx/epoch` is the takeover number.
 
-### Power cuts and the SD card (*untested*)
+### Power cuts and the SD card (O-11)
 
-A node is a Raspberry Pi running from an SD card, and a power cut while it is
-writing is the most likely way to lose data or a card.
+The proposed field routine is plug in the USB-C power bank to boot,
+unplug to stop and plug in a charged bank to resume. Physical recovery
+is **UNVERIFIED**. Until accepted, use an orderly shutdown when possible.
+Keep a tested spare image and an independent communications fallback.
+Do not pull power on a live deployment to qualify a card.
 
-- **Use a high-endurance or A2-rated card from a known brand**, and carry a
-  spare card already installed with the standard install. A card that fails is
-  replaced faster than it is repaired.
-- **Shut down with `sudo poweroff`, over SSH or with a keyboard, when you
-  can.** Pulling power is survivable but is the case most likely to damage a
-  card.
-- **What survives a cut:** the configuration (`/etc/fml-ftx`), the maps, the
-  accounts and enrolled certificates, and the TAK server's database. This
-  install leaves PostgreSQL's `fsync` and `synchronous_commit` at their
-  defaults, both on, so a write the server confirmed is on the card.
-- **What is lost:** whatever was in flight in the last seconds, and the clock
-  on a Pi with no RTC module (section 6).
+#### Battery swap trial
+
+1. Use disposable, recoverable copies on both Pi 4s with synthetic data.
+   Record image, card type, bank and cable models, peripherals and RTC
+   presence. Check that no PoE or other supply masks a cut. Start with
+   a normal shutdown and cold start as the control. Confirm the node
+   starts from USB-C without a login, network uplink or terminal.
+2. Record the last confirmed configuration, node role and takeover
+   number, approved node assignments, latest successful replica,
+   enrolled and blocked access,
+   refused radio, maps and persisted TAK records. Keep a separate list
+   of operations in flight. Use synthetic labels and counts only.
+3. Exercise unplug, bank replacement and normal bank exhaustion separately.
+   First try idle, then interrupt an active update and repeat immediately
+   after confirmation. Test the access node first, then the host with
+   takeover inhibited by isolation, then a controlled takeover and
+   former-host return. Include a simultaneous cold start. Use the approved
+   radio configuration only. Record any intervention and time to usable
+   service, including time to acquire a credible clock.
+4. Compare against the baseline after every boot. Check for reset loops,
+   power warnings, storage or database errors, read-only mounts, missing
+   devices, incomplete settings and unexpected setup mode. Verify a single
+   authority before reconnecting participants. If time or authority is
+   uncertain, keep access isolated and investigate. With an RTC, verify
+   retained time independently. Without one, check recovery after time sync.
+5. Verify old devices remain denied, permitted devices reconnect without
+   re-enrollment and fresh position and chat pass on Android and iOS.
+   Check HaLow, Alfa 5 GHz and LoRa independently with alternate paths
+   excluded. Confirm map and sensor freshness. Reconcile interrupted
+   operations against the last confirmed state before retrying.
+
+Stop acceptance on unexplained loss, silent rollback, duplicate actions,
+reopened access, competing hosts, manual repair or unresolved power and
+storage errors. Live sockets are re-established. A pending write may be
+absent, but partially applied or falsely acknowledged changes fail.
+After takeover compare against the last transferred copy as well as the
+original host. Flag every missing confirmed change for owner disposition.
+
+The local file flushes in `ftx_durable.py` cover setup inputs, the node registry,
+individual access records and the takeover number. Restore also flushes the
+copied files and their directories before publishing the host role. Check
+upload contents and access records after reboot even if the filesystem
+check passes. A flush error stops promotion. Keep that node isolated
+until the database and files have been reconciled.
+These steps do not make a database update, proxy reload,
+configuration bundle or replication atomic as a group. See the
+[simulated reset](VERIFICATION-AND-BACKLOG.md#power-interruption-o-11).
+
 - **TAK history is not deleted on a timer.** OpenTAKServer's Delete Old Data
   job is off until an administrator turns it on in its Scheduled Jobs page; if
   turned on, it deletes markers, positions and messages older than one week by
   default (`OTS_DELETE_OLD_DATA_WEEKS`, OpenTAKServer documentation).
-- Owner test O-11 pulls power from one node and checks it comes back.
 
 ## 11. Adding a node
 

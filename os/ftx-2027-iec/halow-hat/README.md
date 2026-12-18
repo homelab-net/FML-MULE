@@ -88,8 +88,9 @@ with the file `sudo python3 os/ftx-2027-iec/ftx_collect.py` prints on each node.
    Go if the peer appears and the ping loses nothing.
 6. **Mesh.** On each node: `sudo ip addr flush dev wlan1; sudo ip link set wlan1
    master bat0`. A node installed by `install.sh` has `bat0` in `br0` already,
-   with the Ethernet port as a second path, so a cable between the nodes may
-   stay in.
+   with `bat0anchor` as its primary; `sudo batctl meshif bat0 originators |
+   head -1` should name it as `MainIF`. Remove any cable between the nodes for
+   this step, so the ping proves HaLow alone.
    Go if a phone on node B's Wi-Fi gets an address, opens
    `http://status.<domain>/` on node A, and enrolls with OpenTAKServer.
 7. **Soak.** Leave positions and chat running for one hour. Go if nothing drops.
@@ -97,6 +98,7 @@ with the file `sudo python3 os/ftx-2027-iec/ftx_collect.py` prints on each node.
    and reboot.
 
 If steps 1 to 7 pass, steps 5 and 6 start at boot by themselves once
-`halow.permitted` is true in the region profile and the host's setup page has
+HaLow is permitted (the Program Owner's FTX decision in
+`os/ftx-2027-iec/owner-decisions.yml`) and the host's setup page has
 the channel and operating class (backlog B-13; built and simulated, not run on
 a HAT).

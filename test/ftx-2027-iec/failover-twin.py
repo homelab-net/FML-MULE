@@ -1,9 +1,12 @@
 """Lab twin: the TAK host's takeover decided over simulated LoRa (backlog B-26).
 
 Two simulated meshtasticd 2.7.26 radios linked by UDP: radio 1 is the host's
-gateway radio, radio 2 the standby's. The host's heartbeats go out through the
-gateway's own code (test/bench/fml-lora-gw.py send_heartbeat), and each side
-records what it hears as the gateway does (read_heartbeat, heard_heartbeat).
+gateway radio, radio 2 the standby's. Both get the nodes' channel as
+ftx_radio.py sets it on a gateway radio, and the host's heartbeats go out
+through the gateway's own code (test/bench/fml-lora-gw.py send_heartbeat) on
+that channel with the keyed hash; each side accepts and records them as the
+gateway does (accept_heartbeat, heard_heartbeat). A heartbeat made with
+another key, and an old one sent again, must not be recorded.
 os/ftx-2027-iec/ftx_failover.py then decides on those files with the HaLow
 check played here and the clock moved forward, so the 3-minute wait takes
 seconds. Promotion and step-down are recorded, not run: the restore and
@@ -20,6 +23,7 @@ and 4404), then run this with the radio libraries installed
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import logging
@@ -50,8 +54,8 @@ def load(name: str, path: Path) -> Any:  # noqa: ANN401 - a module loaded from a
 
 def wait(pred: Callable[[], bool], secs: float = 40) -> bool:
     """Poll pred until it holds or secs pass."""
-    end = time.time() + secs
-    while time.time() < end:
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
         if pred():
             return True
         time.sleep(0.5)
@@ -64,6 +68,7 @@ def main() -> int:
     from pubsub import pub
 
     gw = load("fml_lora_gw", ROOT / "test" / "bench" / "fml-lora-gw.py")
+    fr = load("ftx_radio", ROOT / "os" / "ftx-2027-iec" / "ftx_radio.py")
     fo = load("ftx_failover", ROOT / "os" / "ftx-2027-iec" / "ftx_failover.py")
     rp = fo._load("ftx_replica")
     logging.disable(logging.CRITICAL)
@@ -74,6 +79,9 @@ def main() -> int:
         print(("PASS " if ok else "FAIL ") + name, flush=True)
 
     tmp = Path(tempfile.mkdtemp(prefix="failover-twin-"))
+    # A fixed lab secret: both nodes share it, as the host's join hands it over.
+    nodes_key = bytes(range(32))
+    (tmp / "nodes-key").write_text(base64.b64encode(nodes_key).decode() + "\n")
     sides: dict[str, Any] = {}
     for name in ("host", "standby"):
         state = tmp / name
@@ -87,6 +95,10 @@ def main() -> int:
             heartbeat_file=str(state / "heartbeat.json"),
             epoch_file=str(state / "epoch"),
             handover_file=str(state / "handover"),
+            nodes_channel=fr.NODES_CHANNEL,
+            heartbeat_key_file=str(tmp / "nodes-key"),
+            heartbeat_seq=str(state / "heartbeat-seq"),
+            heartbeat_seen=str(state / "heartbeat-seen.json"),
         )
     (sides["standby"].state / "replica" / rp.SNAPSHOT).write_bytes(b"copy")
 
@@ -98,17 +110,61 @@ def main() -> int:
     def on_recv(packet: dict | None = None, interface: object = None) -> None:
         side = "host" if interface is radios.get("host") else "standby"
         g = sides[side].gw
-        got = gw.read_heartbeat(packet or {}, 0)
-        if got is not None and got["from"] != g.me:
+        got = g.accept_heartbeat(packet or {})
+        if got is not None:
             g.heard_heartbeat(got)
 
     pub.subscribe(on_recv, "meshtastic.receive")
     radios["host"] = tcp.TCPInterface("127.0.0.1", portNumber=P1)
     radios["standby"] = tcp.TCPInterface("127.0.0.1", portNumber=P2)
+    from meshtastic.protobuf import channel_pb2
+
+    for name in ("host", "standby"):
+        node = radios[name].localNode
+        # As ftx_radio.apply: the firmware wants an admin session key first.
+        node.ensureSessionKey()
+        time.sleep(2)
+        slot = node.channels[fr.NODES_CHANNEL_INDEX]
+        slot.role = channel_pb2.Channel.Role.SECONDARY
+        slot.settings.name = fr.NODES_CHANNEL
+        slot.settings.psk = fr.nodes_channel_psk(nodes_key)
+        node.writeChannel(fr.NODES_CHANNEL_INDEX)
+    time.sleep(5)
     for name in ("host", "standby"):
         g = sides[name].gw
         g.iface, g.ch = radios[name], 0
         g.me = radios[name].getMyNodeInfo()["user"]["id"]
+        g.heartbeat_setup(
+            [
+                (c.index, c.role, c.settings.name)
+                for c in radios[name].localNode.channels
+            ]
+        )
+    check(
+        "both radios carry the nodes' channel",
+        all(sides[n].gw.nodes_ch == fr.NODES_CHANNEL_INDEX for n in sides),
+    )
+
+    def send_raw(name: str, payload: bytes) -> None:
+        radios[name].sendData(
+            payload,
+            destinationId="^all",
+            portNum=gw.HEARTBEAT_PORT,
+            channelIndex=fr.NODES_CHANNEL_INDEX,
+            wantAck=False,
+        )
+
+    # The audit's case: a heartbeat made with any other key moves nothing.
+    host_id = sides["host"].gw.me
+    forged = gw.heartbeat_payload(
+        9, "handover", gw.heartbeat_key(bytes(32)), host_id, int(time.time()) + 10**6
+    )
+    send_raw("host", forged)
+    time.sleep(8)
+    check(
+        "a heartbeat with another key is not recorded",
+        not sides["standby"].heard.exists(),
+    )
 
     promoted: list[int] = []
     stepped: list[dict] = []
@@ -130,6 +186,7 @@ def main() -> int:
             step_down=stepped.append,
             state=sides[name].state,
             heartbeat_file=sides[name].heard,
+            outage_file=sides[name].state / fo.FAILOVER_STATE.name,
         )
 
     host_node = {"role": "authority", "index": 1}
@@ -141,7 +198,19 @@ def main() -> int:
         "single step: the host's heartbeat reaches the standby",
         wait(lambda: sides["standby"].heard.exists()),
     )
-    t0 = time.time()
+    # A genuine tag with a counter already used is a replay: not recorded.
+    first = json.loads(sides["standby"].heard.read_text())["heard_monotonic"]
+    seq = int(Path(sides["host"].gw.a.heartbeat_seq).read_text())
+    replay = gw.heartbeat_payload(
+        0, "handover", gw.heartbeat_key(nodes_key), host_id, seq
+    )
+    send_raw("host", replay)
+    time.sleep(8)
+    check(
+        "a heartbeat with an old counter is not recorded",
+        json.loads(sides["standby"].heard.read_text())["heard_monotonic"] == first,
+    )
+    t0 = time.monotonic()
     got = decide("standby", standby_node, t0, True)
     check("HaLow up: the standby waits", got["action"] == "wait")
 
@@ -149,14 +218,14 @@ def main() -> int:
     decide("standby", standby_node, t0, False)
     sides["host"].gw.send_heartbeat("up")
     time.sleep(3)
-    got = decide("standby", standby_node, time.time() + 30, False)
+    got = decide("standby", standby_node, time.monotonic() + 30, False)
     check(
         "HaLow down, host still heard on LoRa: no takeover",
         got["action"] == "wait" and "alive on LoRa" in got["why"],
     )
 
     # The host goes silent on both: takeover once 3 minutes have passed.
-    last = json.loads(sides["standby"].heard.read_text())["heard_at"]
+    last = json.loads(sides["standby"].heard.read_text())["heard_monotonic"]
     got = decide("standby", standby_node, last + fo.SILENCE_S - 30, False)
     check("silent for less than 3 minutes: no takeover yet", got["action"] == "wait")
     got = decide("standby", standby_node, last + fo.SILENCE_S + 1, False)
@@ -172,12 +241,12 @@ def main() -> int:
         "the new host's heartbeat reaches the old host",
         wait(lambda: sides["host"].heard.exists()),
     )
-    got = decide("host", host_node, time.time(), True)
+    got = decide("host", host_node, time.monotonic(), True)
     check(
         "the old host steps down for the newer one",
         got["action"] == "step_down" and stepped and stepped[0]["epoch"] == 1,
     )
-    got = decide("standby", {"role": "authority", "index": 1}, time.time(), True)
+    got = decide("standby", {"role": "authority", "index": 1}, time.monotonic(), True)
     check("the new host keeps serving", got["action"] == "serve")
 
     # A planned handover is taken at once.
@@ -187,7 +256,7 @@ def main() -> int:
     sides["host"].gw.send_heartbeat("handover")
     wait(lambda: sides["standby"].heard.exists())
     rp.write_epoch(0, sides["standby"].state)
-    received = json.loads(sides["standby"].heard.read_text())["heard_at"]
+    received = json.loads(sides["standby"].heard.read_text())["heard_monotonic"]
     got = decide("standby", standby_node, received - fo.SILENCE_S, True)
     check(
         "local clock before handover receipt: no promotion",
@@ -196,13 +265,13 @@ def main() -> int:
     manifest.write_text(
         json.dumps({"epoch": rp.epoch(sides["host"].state) + 1, "created": 0})
     )
-    got = decide("standby", standby_node, time.time(), True)
+    got = decide("standby", standby_node, time.monotonic(), True)
     check(
         "handover from a different takeover number waits",
         got["action"] == "wait" and not promoted,
     )
     manifest.write_text(original)
-    got = decide("standby", standby_node, time.time(), True)
+    got = decide("standby", standby_node, time.monotonic(), True)
     check(
         "a handover heartbeat: the standby takes over at once",
         got["action"] == "promote" and promoted == [1],
@@ -213,6 +282,7 @@ def main() -> int:
     record = {
         "tier": "SIMULATED",
         "radios": "two meshtasticd 2.7.26 (pinned image), simulated, linked by UDP",
+        "heartbeat": "nodes' channel (index 1) with a keyed hash and counter",
         "clock": "moved forward for the 3-minute wait; heartbeats sent for real",
         "when": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "results": results,

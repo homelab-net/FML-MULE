@@ -162,6 +162,8 @@ uplink's own ranges.
 
 | Reading | Kind | Real source | Units | Status |
 | --- | --- | --- | --- | --- |
+| `_bridge_addresses` | `command` | `ip -j address show dev br0`, package `iproute2` (rtnetlink). | IPv4 addresses | FTX only, `ftx_replica.py`. Unknown on a failed query, empty when down. Both hold an unresolved role. |
+| `_boot_id` | `kernel` | `/proc/sys/kernel/random/boot_id` | boot identifier | FTX only, `ftx_replica.py`. Missing or unreadable holds an unresolved role. Keep local. |
 | `uplink_ranges` | `command` | `ip addr show <uplink>`, package `iproute2`. The kernel interface is rtnetlink; `ip` is the tool that speaks it, and there is no `sysfs` listing of an interface's addresses as CIDRs. `mule/addressing.py:parse_ip_addr` parses the `inet`/`inet6` lines; the `ip` invocation is injected, not shelled out from `mule/`. `None` if `ip` cannot run. | CIDRs | `NO READER`. The parser (`parse_ip_addr`) exists and is tested; no Protocol reader wires the command to it yet. |
 
 ## LoRa plane

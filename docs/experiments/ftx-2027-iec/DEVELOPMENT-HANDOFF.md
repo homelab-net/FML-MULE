@@ -121,6 +121,12 @@ pair selection, exercise Android and iOS trust installation/removal and
 GPS with WAN disabled. Record outcomes, not certificates or positions.
 Keep the remaining identity and enrollment work in Epic 2.3–2.6.
 
+The later private HTTPS trial in the laboratory README extends the
+service leaf to 8446 and 8443 in a disposable mount namespace only.
+The synthetic CoT client checks the upstream 8089 DNS identity. Earlier
+chain-only trials provide no hostname evidence. Do not infer handset
+compatibility or change operational certificate selection from this run.
+
 ## Epic 2.3 continuation
 
 The portal now exposes browser, ATAK, iTAK and personal Meshtastic paths.
@@ -193,8 +199,10 @@ fresh synthetic join account, testing a new login and its existing
 HTTP session, and restoring the account in a finally block. The
 existing session result is deliberately falsifiable; no revocation
 behavior is assumed. Existing native CoT and Marti blocking mechanisms
-are unchanged. Browser WebSocket invalidation, active native stream
-termination, blocklist propagation and recovery remain separate tests.
+are unchanged. The subsequent isolated workload trial in
+`marti_smoke.py` exercises established native connections across a
+listener group restart. Keep the deployed service restart, handset
+reconnection and blocklist propagation as separate acceptance steps.
 
 Regression cases cover bootstrap refusal, authority-only rendering and
 residual HTTP access. No full local checkout, pinned lint, live
@@ -256,8 +264,10 @@ identity decision or trade closure.
 The preceding PR #254 rapid job passed; comprehensive checks were still
 running at inspection. The pinned upstream UI commit is
 `e2a9976b0494acadc777a2f94923c84348ff48a1` (v1.8.2). The overlay replaces
-only the external basemap/overlay controls in Map.tsx, preserving native
-UI authentication, map-state and Socket.IO behavior. It uses the existing
+the external basemap/overlay controls in Map.tsx, preserving native
+UI authentication, map-state and Socket.IO behavior. A later phone
+layout correction also constrains the iTAK QR canvas in Navbar.tsx.
+The ATAK token dialog remains unchanged. It uses the existing
 manifest and local raster tiles via the authority's HTTPS origin.
 The browser reads the authority's map store, not a nearby access node's
 store. Map manifest/tiles are already public locally. No new map daemon.
@@ -732,12 +742,14 @@ reproduced an ownership error for an extension comment using hstore.
 The lab log did not identify the failed SQL statement. The restore now
 retains the destination PostGIS comment and checks the restore exit
 before replacing files. Job 153961879120 then failed on a COPY into
-the PostGIS spatial reference table. Restore now grants the application
-role insert permission on that table only for the import and revokes it
-on both completion and error. Job 153966269281 passed the archive
-comparison. The subsequent staging fix keeps the extracted tree private
-and supplies the dump on standard input. Job 153971320850 passed the
-same comparison with private staging.
+the PostGIS spatial reference table. The initial fix granted insert
+permission before the import and revoked it on return. An abrupt
+exit could leave the committed grant in place. See the interruption
+test in VERIFICATION-AND-BACKLOG.md for the replacement transaction.
+Job 153966269281 passed the archive comparison. The subsequent
+staging fix keeps the extracted tree private and supplies the dump on
+standard input. Job 153971320850 passed the same comparison with
+private staging.
 Account comparison alone does not prove client continuity.
 
 ## All bearer acceptance

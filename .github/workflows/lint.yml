@@ -81,7 +81,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
-      - name: Apply and test map overlay
+      - name: Apply and test map and iTAK layout changes
         run: |
           node --test test/ftx-2027-iec/patch-ots-map.test.mjs
           node os/ftx-2027-iec/patch-ots-map.mjs upstream-ui
@@ -159,7 +159,11 @@ jobs:
         run: |
           sudo apt-get install -y -qq libnss3-tools
           sudo python3 -m venv /opt/ftx-browser-test
-          sudo /opt/ftx-browser-test/bin/pip install playwright==1.51.0
+          # The wizard reads node.yml to reserve its gateway. Match the
+          # PyYAML pin in tools/requirements-dev.txt inside this venv.
+          # The viewport decoder is only used on the test host.
+          sudo /opt/ftx-browser-test/bin/pip install playwright==1.51.0 \
+            pillow==13.0.0 zxing-cpp==3.2.2 PyYAML==6.0.3
           sudo /opt/ftx-browser-test/bin/playwright install --with-deps chromium
           sudo bash -c '
             set -eu

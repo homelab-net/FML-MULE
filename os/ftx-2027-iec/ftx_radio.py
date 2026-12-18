@@ -7,6 +7,8 @@ Runs as root in the LoRa gateway's environment (it needs the ``meshtastic``
 package, pinned in tools/requirements-lora.txt).
 
 Usage:
+  ftx_radio.py check --dev PATH
+      Open and close a local Meshtastic session without changing settings.
   ftx_radio.py configure --conf /etc/fml-ftx (--dev PATH | --tcp HOST[:PORT])
   ftx_radio.py detect --conf /etc/fml-ftx
       Find this node's own radio among the USB serial devices, set it up, and
@@ -22,14 +24,19 @@ Usage:
 What it sets, each the value DEPLOYMENT-GUIDE.md section 7 already asks for by
 hand: the region, the LongFast preset at the default hop limit, role CLIENT,
 and channel 0 with the exercise's name, its 32-byte key and full position
-precision. Nothing else on the radio changes.
+precision. A node's own gateway radio also gets channel 1, the nodes' channel,
+for the TAK host's heartbeat (B-26); a participant radio never does. Nothing
+else on the radio changes.
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
+import hmac
 import logging
+import stat
 import sys
 import threading
 import time
@@ -38,6 +45,9 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ftx_durable import directory_lock, publish_record
 
 #: Deployment region profile -> the Meshtastic firmware's RegionCode name.
 #: DEPLOYMENT-GUIDE.md section 7 and INITIAL-CAPABILITY.md section 4 set the US
@@ -64,6 +74,18 @@ SERIAL_BY_ID = Path("/dev/serial/by-id")
 #: The path the LoRa gateway opens (templates/units/ftx-lora-gw.service), so a
 #: replacement radio needs no new unit file.
 RADIO_LINK = Path("/run/fml-ftx-gw/radio")
+#: The nodes' own channel on a gateway radio: the TAK host's heartbeat rides
+#: it, so a participant radio, which holds only channel 0, can neither read nor
+#: forge it (Program Owner, 2026-12-18). A relay radio in between still
+#: repeats it: Meshtastic's default rebroadcast mode relays a packet on a
+#: channel it does not hold (test/bench/lora-tx-burst.py). The name is the
+#: gateway's --nodes-channel (ftx_render.py).
+NODES_CHANNEL = "ftx-nodes"
+NODES_CHANNEL_INDEX = 1
+#: The secret every node shares, from which the nodes' channel key and the
+#: heartbeat's key are derived with separate labels (fml-lora-gw.py
+#: heartbeat_key).
+NODES_SECRET = "NODES_KEY"  # noqa: S105 (a key name, not a secret)
 
 
 @dataclass(frozen=True)
@@ -73,6 +95,13 @@ class Wanted:
     channel_name: str
     psk: bytes
     region: str
+    #: The nodes' channel key, on a node's own gateway radio only.
+    nodes_psk: bytes | None = None
+
+
+def nodes_channel_psk(secret: bytes) -> bytes:
+    """Derive the nodes' 32-byte channel key from NODES_KEY."""
+    return hmac.new(secret, b"ftx-nodes-channel", hashlib.sha256).digest()
 
 
 def read_env(path: Path) -> dict[str, str]:
@@ -85,8 +114,11 @@ def read_env(path: Path) -> dict[str, str]:
     return out
 
 
-def wanted(conf: Path) -> Wanted:
-    """Read the channel the wizard chose from the node's configuration."""
+def wanted(conf: Path, gateway: bool = False) -> Wanted:
+    """Read the channel the wizard chose from the node's configuration.
+
+    gateway: the node's own radio, which also carries the nodes' channel.
+    """
     dep = yaml.safe_load((conf / "deployment.yml").read_text())
     name = (dep.get("meshtastic") or {}).get("channel_name") or ""
     secrets = read_env(conf / "secrets.env")
@@ -97,7 +129,16 @@ def wanted(conf: Path) -> Wanted:
             "no Meshtastic channel in this node's configuration: set the node "
             "up on the setup page first"
         )
-    return Wanted(name, psk, region)
+    nodes_psk = None
+    if gateway:
+        secret = base64.b64decode(secrets.get(NODES_SECRET, ""))
+        if len(secret) < 32:
+            raise SystemExit(
+                f"no {NODES_SECRET} in this node's configuration: set the node up "
+                "on the setup page again so the host hands it over"
+            )
+        nodes_psk = nodes_channel_psk(secret)
+    return Wanted(name, psk, region, nodes_psk)
 
 
 def apply(node: Any, want: Wanted) -> None:  # noqa: ANN401 - meshtastic is untyped
@@ -135,6 +176,13 @@ def apply(node: Any, want: Wanted) -> None:  # noqa: ANN401 - meshtastic is unty
     ch.settings.module_settings.position_precision = POSITION_PRECISION
     node.writeChannel(0)
     time.sleep(ADMIN_GAP_S)
+    if want.nodes_psk is not None:
+        nodes = node.channels[NODES_CHANNEL_INDEX]
+        nodes.role = channel_pb2.Channel.Role.SECONDARY
+        nodes.settings.name = NODES_CHANNEL
+        nodes.settings.psk = want.nodes_psk
+        node.writeChannel(NODES_CHANNEL_INDEX)
+        time.sleep(ADMIN_GAP_S)
     node.commitSettingsTransaction()
 
 
@@ -163,10 +211,31 @@ def mismatches(node: Any, want: Wanted) -> list[str]:  # noqa: ANN401 - as apply
             POSITION_PRECISION,
         ),
     ]
+    if want.nodes_psk is not None:
+        from meshtastic.protobuf import channel_pb2
+
+        slot = (
+            node.channels[NODES_CHANNEL_INDEX]
+            if len(node.channels) > NODES_CHANNEL_INDEX
+            else None
+        )
+        checks += [
+            (
+                "nodes channel",
+                slot.settings.name if slot else None,
+                NODES_CHANNEL,
+            ),
+            (
+                "nodes channel role",
+                channel_pb2.Channel.Role.Name(slot.role) if slot else None,
+                "SECONDARY",
+            ),
+            ("nodes channel key", slot.settings.psk if slot else None, want.nodes_psk),
+        ]
     out = []
     for label, have, need in checks:
         if have != need:
-            shown = "(key differs)" if label == "channel key" else repr(have)
+            shown = "(key differs)" if label.endswith("channel key") else repr(have)
             out.append(f"{label}: {shown}")
     return out
 
@@ -266,14 +335,21 @@ def serial_devices(by_id: Path = SERIAL_BY_ID) -> list[str]:
 def set_lora_device(conf: Path, dev: str) -> None:
     """Name dev as this node's gateway radio in node.yml."""
     path = conf / "node.yml"
-    node = yaml.safe_load(path.read_text())
-    node["lora_device"] = dev
-    path.write_text(yaml.safe_dump(node, sort_keys=False))
+    with directory_lock(conf):
+        node = yaml.safe_load(path.read_text())
+        node["lora_device"] = dev
+        # B-22 / O-11: a cut during replacement also risks the node role.
+        # Match install.sh's public node record without widening a private one.
+        publish_record(
+            path,
+            yaml.safe_dump(node, sort_keys=False),
+            public=bool(path.stat().st_mode & stat.S_IROTH),
+        )
 
 
 def detect(conf: Path, devices: list[str]) -> str | None:
     """Set up the first device that answers as a radio; return its path."""
-    want = wanted(conf)
+    want = wanted(conf, gateway=True)
     for dev in devices:
         iface = try_connect(dev, None, CONNECT_TIMEOUT_S + 5)
         if iface is None:
@@ -305,6 +381,14 @@ def ensure(conf: Path, link: Path, devices: list[str]) -> str | None:
     named = node.get("lora_device") or ""
     if named and Path(named).exists():
         found: str | None = named
+        # A radio set up before the nodes' channel existed gets it now; one
+        # already set up answers "already set up" and nothing is written.
+        # A radio that does not answer is still handed to the gateway, as
+        # before, whose own reconnect handles it.
+        try:
+            configure(wanted(conf, gateway=True), dev=named)
+        except SystemExit as e:
+            print(f"radio left as it is: {e}", file=sys.stderr)
     else:
         found = detect(conf, [d for d in devices if d != named])
     if found:
@@ -315,7 +399,7 @@ def ensure(conf: Path, link: Path, devices: list[str]) -> str | None:
 def main(argv: list[str]) -> int:
     """Command-line entry point."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("command", choices=["configure", "detect", "ensure", "url"])
+    p.add_argument("command", choices=["check", "configure", "detect", "ensure", "url"])
     p.add_argument("--conf", type=Path, default=Path("/etc/fml-ftx"))
     p.add_argument("--dev")
     p.add_argument("--tcp", help="a simulated radio's HOST[:PORT], for the lab")
@@ -326,6 +410,23 @@ def main(argv: list[str]) -> int:
     logging.getLogger("meshtastic").setLevel(logging.CRITICAL)
     if a.command == "url":
         print(channel_url(wanted(a.conf)))
+    elif a.command == "check":
+        if not a.dev or a.tcp:
+            p.error("check needs a USB device")
+        from meshtastic.serial_interface import SerialInterface
+
+        # Meshtastic 2.7.11 mesh_interface.py: "NODELESS_WANT_CONFIG_ID if
+        # noNodes else None". By default the client asks for the peer list.
+        # StreamInterface.__init__ calls "self.waitForConfig()" on automatic
+        # connect, which also waits for "nodes". Connect explicitly instead.
+        iface = SerialInterface(a.dev, connectNow=False, noNodes=True)
+        try:
+            iface.connect()
+            return 0 if iface.isConnected.is_set() and iface.myInfo is not None else 1
+        except Exception:
+            return 1
+        finally:
+            iface.close()
     elif a.command == "configure":
         if not (a.dev or a.tcp):
             p.error("configure needs --dev or --tcp")

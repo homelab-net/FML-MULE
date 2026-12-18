@@ -14,12 +14,16 @@
 #
 # Each node is a network namespace with its own mount namespace, running the
 # rendered files with the same programs their units run: systemd-networkd
-# (bat0, br0, the mesh member and the uplink), wpa_supplicant (the mesh) and
-# hostapd (the access point). No systemd as PID 1, no dnsmasq: the phone takes
-# a static address in node B's DHCP slice.
+# (bat0 and its anchor, br0, the mesh member and the uplink), ftx_mesh.py
+# every 2 s for ftx-mesh.timer's 10 s (adding the radio and the cable to bat0
+# after the anchor), wpa_supplicant (the mesh) and hostapd (the access
+# point). No systemd as PID 1, no dnsmasq: the phone takes a static address in
+# node B's DHCP slice.
 #
 # WHAT A PASS SHOWS: networkd builds bat0 with BATMAN_IV and bridge loop
-# avoidance off, adds the mesh member only after wpa_supplicant has joined,
+# avoidance off, with the anchor as its primary; the mesh member joins bat0
+# only after wpa_supplicant has joined, and the node's originator address
+# stays the anchor's when the radio goes down;
 # bridges bat0 with the access point; a phone on node B's Wi-Fi reaches node
 # A's address across the mesh and back; with an Ethernet cable between the
 # nodes as a second batman-adv path, nothing loops, and the phone keeps its
@@ -156,10 +160,14 @@ for n in a b; do
   in_node "$n" mount -t sysfs -o ro sysfs /sys
   in_node "$n" ip link set lo up
   in_node "$n" sh -c "SYSTEMD_LOG_LEVEL=${FTX_LOG_LEVEL:-info} $NETWORKD >$WORK/$n/networkd.log 2>&1 &"
+  in_node "$n" sh -c "while :; do python3 $WORK/os/ftx-2027-iec/ftx_mesh.py $WORK/$n/root/etc/fml-ftx/node.json >>$WORK/$n/mesh.log 2>&1; sleep 2; done &"
 done
 sleep 4
 check "bat0 is created with BATMAN_IV" in_node a sh -c 'batctl -m bat0 ra 2>/dev/null | grep -q BATMAN_IV || cat /sys/class/net/bat0/mesh/routing_algo 2>/dev/null | grep -q BATMAN_IV || batctl ra | grep -q BATMAN_IV'
 check "bridge loop avoidance is off" in_node a sh -c 'batctl meshif bat0 bridge_loop_avoidance | grep -q disabled'
+for n in a b; do
+  check "node $n: the anchor is bat0's primary interface" in_node "$n" sh -c 'batctl meshif bat0 originators | head -1 | grep -q "MainIF/MAC: bat0anchor/"'
+done
 # Recorded, not asserted: whether networkd adds the radio to bat0 before
 # wpa_supplicant has joined (os/config/networkd.conf.template expects after).
 before_join=$(in_node a batctl meshif bat0 interface 2>&1 | tr '\n' ' ')
@@ -216,6 +224,7 @@ check "no loop: br0 on node A sees almost no traffic while idle" test "$((after 
 check "with the cable in, the phone still reaches the host" ip netns exec ftxphone ping -c 3 -W 3 "$host_ip"
 in_node a ip link set mesh0 down
 sleep 8
+check "with the radio mesh down, node A's originator address is still the anchor's" in_node a sh -c 'batctl meshif bat0 originators | head -1 | grep -q "MainIF/MAC: bat0anchor/"'
 check "with the radio mesh down, the phone still reaches the host over the cable" ip netns exec ftxphone ping -c 3 -W 3 "$host_ip"
 
 for n in a b; do

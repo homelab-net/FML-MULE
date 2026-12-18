@@ -68,10 +68,18 @@ def main(argv: list[str]) -> int:
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)  # noqa: S607
     subprocess.run(  # noqa: S603
         ["bash", str(HERE / "lab-up.sh"), args.address, args.domain],  # noqa: S607
-        env={**os.environ, "FTX_PRIVATE_HOSTS": "1"},
+        env={
+            **os.environ,
+            "FTX_PRIVATE_HOSTS": "1",
+            "FTX_MANAGED_LISTENER": "1" if args.check_replica else "0",
+        },
         check=True,
     )
     check_isolation({"lo", "br0"})
+    if args.check_replica:
+        from marti_smoke import start_listener
+
+        listener = start_listener()
     result = subprocess.run(  # noqa: S603
         [
             sys.executable,
@@ -132,7 +140,7 @@ def main(argv: list[str]) -> int:
         from marti_smoke import verify_marti
         from replica_smoke import check_restore
 
-        verify_marti(f"ots.{args.domain}", args.secrets)
+        verify_marti(f"ots.{args.domain}", args.secrets, listener)
         check_restore()
         check_isolation({"lo", "br0"})
     return 0

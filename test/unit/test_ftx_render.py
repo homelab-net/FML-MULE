@@ -97,7 +97,11 @@ def test_the_gateway_finds_its_radio_before_each_start_and_is_watched(
     fr_src = (ROOT / "os" / "ftx-2027-iec" / "ftx_radio.py").read_text()
     assert f'RADIO_LINK = Path("{r.RADIO_LINK}")' in fr_src
     assert f"--dev {r.RADIO_LINK} " in unit
-    pre = next(x for x in unit.splitlines() if x.startswith("ExecStartPre="))
+    (pre,) = [
+        x
+        for x in unit.splitlines()
+        if x.startswith("ExecStartPre=") and "ftx_radio.py" in x
+    ]
     assert (
         pre.startswith("ExecStartPre=+")
         and f"ensure --conf /etc/fml-ftx --link {r.RADIO_LINK}" in pre
@@ -147,6 +151,10 @@ def test_only_the_standby_fetches_the_hosts_copy(tmp_path: Path) -> None:
         assert (units / "ftx-replica-pull.timer").exists() == pull, name
         unit = (units / "ftx-lora-gw.service").read_text()
         assert ("--refused-radios" in unit) == (export or pull)
+        recovery = "ftx_replica.py recover"
+        assert (recovery in unit) == pull
+        if pull:
+            assert unit.index(recovery) < unit.index("ftx_radio.py ensure")
 
 
 def test_the_installed_copy_holds_what_the_setup_page_configure_reads() -> None:
@@ -194,6 +202,39 @@ def test_gateway_relays_positions_no_faster_than_the_airtime_budget(
     assert f"--pli-interval {r.LORA_PLI_INTERVAL_S}" in unit
     gw = _load("fml_lora_gw_args", ROOT / "test" / "bench" / "fml-lora-gw.py")
     assert r.LORA_PLI_INTERVAL_S > gw.Translator.pli_interval_s  # slower than default
+
+
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_the_heartbeat_rides_the_nodes_channel_with_a_root_only_key(
+    tmp_path: Path, name: str
+) -> None:
+    """B-26; Program Owner, 2026-12-18: signed heartbeats on a nodes-only channel."""
+    s = secrets_file(tmp_path)
+    s.write_text(s.read_text() + "NODES_KEY=" + "A" * 43 + "=\n")
+    out = tmp_path / "root"
+    r.render(dep(), node(name), r.read_secrets(s), out)
+    unit = (out / "etc/systemd/system/ftx-lora-gw.service").read_text()
+    assert f"LoadCredential=nodes-key:{r.NODES_KEY_FILE}" in unit
+    assert "--nodes-channel ftx-nodes --heartbeat-key-file %d/nodes-key" in unit
+    assert "--heartbeat-seen /var/lib/fml-ftx/gw/heartbeat-seen.json" in unit
+    key = out / r.NODES_KEY_FILE.lstrip("/")
+    assert key.read_text().strip() == "A" * 43 + "="
+    assert key.stat().st_mode & 0o077 == 0
+    # The gateway's own argument names agree with the renderer's.
+    gw = _load("fml_lora_gw_hb", ROOT / "test" / "bench" / "fml-lora-gw.py")
+    fr = _load("ftx_radio_hb", ROOT / "os/ftx-2027-iec/ftx_radio.py")
+    assert r.NODES_CHANNEL == fr.NODES_CHANNEL and r.NODES_SECRET == fr.NODES_SECRET
+    assert "--heartbeat-key-file" in Path(gw.__file__).read_text()
+    # Every approved node receives the secret; only the standby the replica token.
+    assert "NODES_KEY" in r.join_secrets(3, {"NODES_KEY": "x", "REPLICA_TOKEN": "y"})
+
+
+def test_without_the_nodes_key_no_heartbeat_is_sent_or_accepted(tmp_path: Path) -> None:
+    out = tmp_path / "root"
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), out)
+    unit = (out / "etc/systemd/system/ftx-lora-gw.service").read_text()
+    assert "LoadCredential" not in unit and "--nodes-channel" not in unit
+    assert not (out / r.NODES_KEY_FILE.lstrip("/")).exists()
 
 
 def test_access_point_channel_and_country_come_from_the_region_profile() -> None:
@@ -453,8 +494,26 @@ def test_every_node_joins_the_mesh_by_batman_adv_not_by_bridging_its_port(
     assert "Bridge=br0" in (net / "14-ftx-bat0.network").read_text()
     uplink = (net / "12-ftx-uplink.network").read_text()
     # FML-ADR-056: a wired field link is a hard interface, never a bridge port.
-    assert "BatmanAdvanced=bat0" in uplink
-    assert "Bridge=" not in uplink.split("[Network]")[1]
+    # ftx_mesh.py adds it to bat0 after the anchor; networkd keeps its hands off.
+    assert "KeepMaster=yes" in uplink
+    assert "\nBatmanAdvanced=" not in uplink and "\nBridge=" not in uplink
+    manifest = json.loads((out / "etc/fml-ftx/node.json").read_text())
+    assert manifest["uplink_interface"] == "eth0"
+    # Only the anchor is a networkd member of bat0, so it is always the first.
+    anchor = (net / "13-ftx-anchor.netdev").read_text()
+    assert "Kind=dummy" in anchor and "Name=bat0anchor" in anchor
+    assert "MTUBytes=1560" in anchor
+    members = [
+        f.name for f in net.iterdir() if "\nBatmanAdvanced=bat0" in f.read_text()
+    ]
+    assert members == ["14-ftx-anchor.network"]
+    macs = {
+        f: [
+            x for x in (net / f).read_text().splitlines() if x.startswith("MACAddress=")
+        ]
+        for f in ("10-ftx-br0.netdev", "13-ftx-bat0.netdev", "13-ftx-anchor.netdev")
+    }
+    assert len({m[0] for m in macs.values()}) == 3, macs
 
 
 def test_a_halow_link_renders_its_mesh_profile_and_the_s1g_supplicant(
@@ -476,7 +535,7 @@ def test_a_halow_link_renders_its_mesh_profile_and_the_s1g_supplicant(
     dropin = out / "etc/systemd/system/wpa_supplicant@wlan1.service.d/ftx-s1g.conf"
     assert "wpa_supplicant_s1g" in dropin.read_text()
     member = (out / "etc/systemd/network/15-ftx-mesh-wlan1.network").read_text()
-    assert "BatmanAdvanced=bat0" in member
+    assert "KeepMaster=yes" in member and "\nBatmanAdvanced=" not in member
     assert "ConfigureWithoutCarrier" not in member.split("[Match]")[1]
     manifest = (out / "etc/fml-ftx/node.json").read_text()
     assert '"wlan1"' in manifest
@@ -503,6 +562,26 @@ def test_a_halow_link_is_refused_until_permitted_and_decided(
     )
     with pytest.raises(r.DeploymentError, match=why):
         r.render(d, n, s, tmp_path / "out", root=root)
+
+
+def test_the_owners_ftx_radio_decisions_apply_only_to_this_exercise() -> None:
+    """Program Owner, 2026-12-18: HaLow permitted, the ALFA mesh on channel 36."""
+    region = r.load_region("us-915")
+    assert region["halow"]["permitted"] is True
+    assert region["wifi"]["mesh_channel"] == 36
+    production = yaml.safe_load((ROOT / "regions/us-915/profile.yml").read_text())
+    assert production["halow"]["permitted"] == "TBD"  # TBR-RF-02 stays open
+    assert production["wifi"]["mesh_channel"] == "TBD"  # TBR-RF-01 stays open
+
+
+def test_owner_decisions_never_override_a_decided_profile_value(
+    tmp_path: Path,
+) -> None:
+    root = _region_root(tmp_path, mesh_channel=44)
+    (root / "os/ftx-2027-iec").mkdir(parents=True)
+    (root / r.OWNER_DECISIONS).write_text("us-915:\n  wifi:\n    mesh_channel: 36\n")
+    with pytest.raises(r.DeploymentError, match="already decides"):
+        r.load_region("us-915", root)
 
 
 def test_a_wifi_mesh_link_takes_its_frequency_from_the_region_profile(
@@ -749,3 +828,112 @@ def test_manual_install_respects_standby_scope(
     assert r.main(args) != 0
     captured = capsys.readouterr()
     assert marker not in captured.out + captured.err
+
+
+def test_apply_watches_the_private_setup_recovery_file(tmp_path: Path) -> None:
+    ftx_setup = _load("setup_watch", EX.parent / "ftx_setup.py")
+
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    unit = tmp_path / "etc/systemd/system/ftx-maps-apply.path"
+    paths = [
+        line.split("=", 1)[1]
+        for line in unit.read_text().splitlines()
+        if line.startswith("PathExists=")
+    ]
+    assert "/etc/fml-ftx/" + ftx_setup.CONFIG_PENDING in paths
+    assert "/var/lib/fml-ftx/setup/staging/request.json" in paths
+
+
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_role_guard_precedes_host_and_takeover(tmp_path: Path, name: str) -> None:
+    n = node(name)
+    r.render(dep(), n, r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    units = tmp_path / "etc/systemd/system"
+    guarded = ["ftx-failover", "nginx"]
+    gateway = (units / "ftx-lora-gw.service").read_text()
+    assert ("ftx_replica.py check-role" in gateway) == (n["role"] == "authority")
+    if n["role"] == "authority":
+        guarded.extend(
+            [
+                "opentakserver",
+                "cot_parser",
+                "eud_handler_ssl",
+                "ftx-ots-bootstrap",
+                "ftx-setup",
+                "ftx-replica-export",
+                "ftx-heal",
+            ]
+        )
+    else:
+        guarded.append("ftx-replica-pull")
+    for service in guarded:
+        guard = units / f"{service}.service.d/ftx-role.conf"
+        assert "ftx_replica.py check-role" in guard.read_text()
+
+
+def test_install_preserves_guards_and_flushes_before_reconciliation() -> None:
+    install = (EX.parent / "install.sh").read_text()
+    guard = install.index("*.service.d/ftx-role.conf)")
+    assert (
+        guard
+        < install.index("cmp -s", guard)
+        < install.index('install -D -m "$mode"', guard)
+    )
+    completed = install.index("systemctl enable $units")
+    assert (
+        completed
+        < install.index('sync\n    python3 "$HERE/ftx_replica.py" installed-role')
+        < install.index("systemctl reboot", completed)
+    )
+    assert "check-role" in (EX.parent / "templates/units/ftx-role.conf").read_text()
+
+
+@pytest.mark.parametrize("template", ["13-ftx-bat0.netdev", "14-ftx-bat0.network"])
+def test_network_install_preserves_previous_file_on_write_failure(
+    tmp_path: Path, template: str
+) -> None:
+    import subprocess
+
+    # Exercise the installer's copy loop alone, redirected into a disposable root.
+    script = (EX.parent / "install.sh").read_text()
+    loop = script[script.index('(cd "$render" && find . -type f -print)') :]
+    loop = loop[: loop.index('\nrm -rf "$render"')]
+    target = '"/${f#./}"'
+    assert target in loop
+    loop = loop.replace(target, '"$root/${f#./}"')
+    root = tmp_path / "node"
+    staged = tmp_path / "staged"
+    source = staged / "etc/systemd/network" / template
+    source.parent.mkdir(parents=True)
+    live = root / source.relative_to(staged)
+
+    def apply(limit: str = "") -> int:
+        return subprocess.run(  # noqa: S603 - repository installer loop, isolated target
+            [
+                "/bin/bash",
+                "-euc",
+                "HERE=$1; render=$2; root=$3\n" + limit + loop,
+                "test-install",
+                EX.parent,
+                staged,
+                root,
+            ],
+            check=False,
+        ).returncode
+
+    rendered = tmp_path / "rendered"
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), rendered)
+    reference = rendered / source.relative_to(staged)
+    previous = reference.read_bytes()
+    source.write_bytes(previous)
+    assert apply() == 0
+    assert live.read_bytes() == previous
+    mode = live.stat().st_mode
+    updated = b"# revised configuration\n" + previous
+    source.write_bytes(updated)
+    # Reject every nonempty regular-file write in the child only.
+    assert apply("ulimit -c 0; ulimit -f 0\n") != 0
+    assert live.read_bytes() == previous
+    assert apply() == 0
+    assert live.read_bytes() == updated
+    assert live.stat().st_mode == mode

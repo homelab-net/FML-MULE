@@ -23,6 +23,7 @@ def pages(root: Path) -> tuple[bytes, bytes]:
     def offline() -> None:
         raise OSError("offline")
 
+    (root / "node.yml").write_text("role: authority\n")
     wizard = setup.Wizard(
         setup.Gate(lambda _: False),
         ModuleType("unused"),
@@ -31,6 +32,7 @@ def pages(root: Path) -> tuple[bytes, bytes]:
         admin_password=lambda: "",
         api=offline,
         online=lambda: False,
+        conf=root,
         radios=lambda: ["example-device-" * 5],
         heard=lambda: [],
         replica_dir=root / "replica",
@@ -59,6 +61,15 @@ def main() -> None:
                         "document.documentElement.scrollWidth > innerWidth"
                     ):
                         raise RuntimeError(f"setup overflows at {width}px")
+                page.get_by_text("Change radio settings").click()
+                button = page.get_by_role("button", name="Set up this radio")
+                if button.evaluate("el => el.form.checkValidity()"):
+                    raise RuntimeError("radio setup accepted without confirmation")
+                page.locator("input[name=replace]").check()
+                if not button.evaluate("el => el.form.checkValidity()"):
+                    raise RuntimeError("radio confirmation did not enable setup")
+                if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
+                    raise RuntimeError(f"radio setup overflows at {width}px")
                 for index in (4, 0, 8):
                     tile = page.locator("#map img").nth(index)
                     src = tile.get_attribute("src") or ""

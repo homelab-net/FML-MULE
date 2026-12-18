@@ -58,6 +58,13 @@
 # membership. Nothing failed on hwsim; whether a real driver tolerates the same
 # order is open (docs/experiments/ftx-2027-iec/mesh-hwsim-2026-12-15.json,
 # FTX owner test O-15). SIMULATED.
+#
+# OBSERVED 2026-12-18 ON THE SAME RIG: a node's batman-adv originator address
+# is its primary hard interface's MAC, and the primary is the first member
+# added. When that radio dropped, the peer kept routing to the old address for
+# up to 200 s (BATADV_PURGE_TIMEOUT). The FTX experiment adds a dummy interface
+# first and the radios after it (os/ftx-2027-iec/templates/anchor.netdev,
+# ftx_mesh.py). Whether production needs the same is for TBR-RF-01. SIMULATED.
 
 # --- 10-bat0.netdev ---------------------------------------------------------
 # The mesh interface itself. Created by networkd, not by batctl: FML-ADR-059.

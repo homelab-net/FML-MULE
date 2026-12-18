@@ -24,7 +24,12 @@ NOW = 10_000.0
 
 
 def hb(ago: float, epoch: int = 0, state: str = "up") -> dict:
-    return {"from": "!host", "epoch": epoch, "state": state, "heard_at": NOW - ago}
+    return {
+        "from": "!host",
+        "epoch": epoch,
+        "state": state,
+        "heard_monotonic": NOW - ago,
+    }
 
 
 def test_the_default_is_the_program_owners_three_minutes() -> None:
@@ -106,8 +111,19 @@ DEP = {"lan": {"prefix": "10.77.0.0/16", "authority_address": "10.77.0.1"}}
 STANDBY = {"role": "access", "index": 2}
 
 
-def test_the_standby_promotes_after_three_silent_minutes(tmp_path: Path) -> None:
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_the_standby_promotes_after_three_silent_minutes(
+    tmp_path: Path, interrupted: bool
+) -> None:
     state = _standby_files(tmp_path)
+    if interrupted:
+        directory = state / "replica"
+        archive = directory / rp.SNAPSHOT
+        manifest = directory / rp.MANIFEST
+        metadata = json.loads(manifest.read_text())
+        metadata["sha256"] = rp.sha256(archive)
+        manifest.write_text(json.dumps(metadata))
+        archive.rename(directory / rp.PENDING)
     beat = tmp_path / "hb.json"
     beat.write_text(json.dumps(hb(0)))
     promoted: list[int] = []
@@ -122,6 +138,7 @@ def test_the_standby_promotes_after_three_silent_minutes(tmp_path: Path) -> None
             promote=lambda _number: promoted.append(1) or 1,
             step_down=lambda _hb: None,
             state=state,
+            outage_file=state / fo.FAILOVER_STATE.name,
             heartbeat_file=beat,
         )
 
@@ -148,6 +165,7 @@ def test_halow_coming_back_resets_the_wait(tmp_path: Path) -> None:
             promote=lambda _number: 1,
             step_down=lambda _hb: None,
             state=state,
+            outage_file=state / fo.FAILOVER_STATE.name,
             heartbeat_file=beat,
         )["action"]
 
@@ -168,6 +186,7 @@ def test_only_the_standby_takes_over(tmp_path: Path) -> None:
         promote=lambda _number: 1 / 0,
         step_down=lambda _hb: None,
         state=state,
+        outage_file=state / fo.FAILOVER_STATE.name,
         heartbeat_file=tmp_path / "none.json",
     )
     assert got["action"] == "none"
@@ -188,6 +207,7 @@ def test_the_old_host_steps_down_when_it_hears_a_newer_one(tmp_path: Path) -> No
         promote=lambda _number: 1 / 0,
         step_down=stepped.append,
         state=state,
+        outage_file=state / fo.FAILOVER_STATE.name,
         heartbeat_file=beat,
     )
     assert got["action"] == "step_down"
@@ -198,14 +218,15 @@ def test_clock_rollback_does_not_make_future_handover_fresh() -> None:
     command = hb(-S, state="handover")
     assert fo.decide_standby(NOW, None, command, True, 0)[0] == "wait"
     assert (
-        fo.decide_standby(command["heard_at"], None, command, True, 0)[0] == "promote"
+        fo.decide_standby(command["heard_monotonic"], None, command, True, 0)[0]
+        == "promote"
     )
 
 
 def test_missing_or_nonfinite_heartbeat_time_cannot_establish_silence() -> None:
     for value in (None, False, "invalid", float("nan"), float("inf")):
         beat = hb(S)
-        beat["heard_at"] = value
+        beat["heard_monotonic"] = value
         assert fo.decide_standby(NOW, NOW - S, beat, True, 0)[0] == "wait"
     assert fo.decide_standby(NOW, NOW - S, {}, True, 0)[0] == "wait"
 
@@ -250,6 +271,7 @@ def test_wait_for_copy_from_heard_host(tmp_path: Path, planned: bool) -> None:
             lambda _: pytest.fail("step down"),
             state,
             beat,
+            outage_file=state / fo.FAILOVER_STATE.name,
         )["action"]
 
     manifest = state / "replica" / rp.MANIFEST
@@ -296,6 +318,159 @@ def test_heartbeat_during_failed_probe_cancels_takeover(tmp_path: Path) -> None:
             lambda _: pytest.fail("step down"),
             state,
             beat,
+            outage_file=state / fo.FAILOVER_STATE.name,
         )["action"]
         == "wait"
     )
+
+
+@pytest.mark.parametrize("planned", [True, False])
+def test_interrupted_transfer_cannot_count_as_host_silence(
+    tmp_path: Path, planned: bool
+) -> None:
+    state = _standby_files(tmp_path)
+    marker = state / "replica" / rp.INTERRUPTED
+    beat = tmp_path / "hb.json"
+    calls = []
+
+    def run(now: float) -> str:
+        return fo.step(
+            now,
+            STANDBY,
+            DEP,
+            lambda _: False,
+            rp,
+            lambda n: calls.append(n) or n + 1,
+            lambda _: pytest.fail("step down"),
+            state,
+            beat,
+            outage_file=state / fo.FAILOVER_STATE.name,
+        )["action"]
+
+    beat.write_text(json.dumps(hb(0)))
+    assert run(NOW) == "wait"
+    marker.touch()
+    later = NOW + S + 1
+    if planned:
+        beat.write_text(
+            json.dumps({**hb(0, state="handover"), "heard_monotonic": later})
+        )
+    assert run(later) == "wait"
+    assert not calls
+    marker.unlink()
+    if not planned:
+        assert run(later) == "wait"
+        later += S + 1
+    assert run(later) == "promote"
+    assert calls == [rp.epoch(state)]
+
+
+def test_wall_clock_step_cannot_manufacture_silence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    state = _standby_files(tmp_path)
+    (tmp_path / "node.yml").write_text(json.dumps(STANDBY))
+    (tmp_path / "deployment.yml").write_text(json.dumps(DEP))
+    beat = tmp_path / "hb.json"
+    beat.write_text(json.dumps(hb(0)))
+    monkeypatch.setattr(fo, "CONF", tmp_path)
+    monkeypatch.setattr(fo, "FAILOVER_STATE", tmp_path / fo.FAILOVER_STATE.name)
+    previous = state / "failover.json"
+    previous.write_text(json.dumps({"halow_down_since": NOW + S}))
+    monotonic = wall = NOW
+    monkeypatch.setattr(
+        fo, "time", SimpleNamespace(time=lambda: wall, monotonic=lambda: monotonic)
+    )
+    real_step = fo.step
+    promotions = []
+
+    def check(now: float, *args: object, outage_file: Path) -> dict:
+        return real_step(
+            now,
+            STANDBY,
+            DEP,
+            lambda _: False,
+            rp,
+            lambda number: promotions.append(number) or number + 1,
+            lambda _: pytest.fail("step down"),
+            state,
+            beat,
+            outage_file=outage_file,
+        )
+
+    monkeypatch.setattr(fo, "step", check)
+    assert fo.main(["check"]) == 0
+    assert not promotions
+    wall += S * 2
+    monotonic += S / 2
+    assert fo.main(["check"]) == 0
+    assert not promotions
+    wall -= S * 3
+    monotonic += S / 2
+    assert fo.main(["check"]) == 0
+    assert promotions == [rp.epoch(state)]
+
+
+def test_pre_upgrade_wall_time_is_not_a_monotonic_receipt() -> None:
+    old = {"epoch": 0, "state": "handover", "heard_at": NOW}
+    assert fo.decide_standby(NOW, None, old, True, 0)[0] == "wait"
+    old.update(state="up", epoch=1)
+    assert fo.decide_host(NOW, old, 0)[0] == "serve"
+
+
+def test_returning_host_stops_before_export_and_holds_after_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import yaml
+
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    state = _standby_files(tmp_path)
+    node = {
+        "role": "authority",
+        "index": 1,
+        "address": DEP["lan"]["authority_address"],
+        "lora_device": "synthetic",
+        "name": "example",
+    }
+    (conf / "node.yml").write_text(yaml.safe_dump(node))
+    (conf / "deployment.yml").write_text(yaml.safe_dump(DEP))
+    monkeypatch.setattr(fo, "CONF", conf)
+    monkeypatch.setattr(fo, "STATE", state)
+    load = fo._load
+    monkeypatch.setattr(
+        fo, "_load", lambda name: rp if name == "ftx_replica" else load(name)
+    )
+    steps = []
+
+    def stop(cmd: list[str]) -> None:
+        assert (conf / rp.ROLE_PENDING).exists()
+        assert cmd[:2] == ["systemctl", "stop"]
+        assert {"opentakserver", "nginx", "eud_handler_ssl", "ftx-lora-gw"}.issubset(
+            cmd
+        )
+        steps.append("stop")
+
+    def export(out: Path) -> None:
+        assert out.parent == state and steps == ["stop"]
+        steps.append("export")
+        raise OSError("cut during export")
+
+    monkeypatch.setattr(rp, "_run", stop)
+    monkeypatch.setattr(rp, "export", export)
+
+    def trigger(*args: object, **kwargs: object) -> dict:
+        callback = args[6]
+        assert callable(callback)
+        callback(hb(0, epoch=rp.epoch(state) + 1))
+        pytest.fail("unexpected return")
+
+    monkeypatch.setattr(fo, "step", trigger)
+    with pytest.raises(OSError, match="cut during export"):
+        fo.main(["check"])
+    for action in ("check", "handover"):
+        with pytest.raises(SystemExit, match="unresolved"):
+            fo.main([action])
+    assert steps == ["stop", "export"]

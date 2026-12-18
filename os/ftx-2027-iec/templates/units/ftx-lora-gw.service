@@ -39,6 +39,11 @@ TimeoutStartSec=5min
 User=ftx-gw
 Group=dialout
 WorkingDirectory=/opt/fml-ftx/repo
+# The standby reconciles interrupted radio refusals. The host checks
+# its new role before sending heartbeats. Without these guards the node
+# could start on pre-interruption policy or announce an unresolved role.
+${recover_gateway}
+${gw_credentials}
 ExecStartPre=+/opt/fml-ftx/gw-venv/bin/python os/ftx-2027-iec/ftx_radio.py ensure --conf /etc/fml-ftx --link /run/fml-ftx-gw/radio
 ExecStart=/opt/fml-ftx/gw-venv/bin/python test/bench/fml-lora-gw.py ${gw_args} --callsign GW-${node_name} --uid fml-ftx-gw-${node_name}
 Restart=always

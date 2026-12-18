@@ -284,3 +284,283 @@ def test_login_denial_requires_an_account_error(fields: dict, expected: bool) ->
     client = MagicMock()
     client.post.return_value = (400, {"response": {"field_errors": fields}})
     assert smoke.login_denied(client, "example", "synthetic") is expected
+
+
+def test_marti_expiry_requires_leaf_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject a wrong chain or issuer-only failure as client expiry evidence."""
+    import subprocess
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    import marti_smoke as marti
+
+    now = datetime.now(UTC)
+    issuer = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "example-root")])
+    device = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "example-phone")])
+    root = Ed25519PrivateKey.generate()
+    pem = serialization.Encoding.PEM
+    for is_ca, dest in ((True, "root"), (False, "client")):
+        subject = issuer if is_ca else device
+        key = root if is_ca else Ed25519PrivateKey.generate()
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(issuer)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=1))
+            .add_extension(
+                x509.BasicConstraints(ca=is_ca, path_length=None), critical=True
+            )
+            .sign(root, None)
+        )
+        (tmp_path / dest).write_bytes(cert.public_bytes(pem))
+    monkeypatch.setattr(marti.smoke, "CA", tmp_path / "root")
+    marti.verify_expiry(tmp_path / "client")
+    for result in (
+        subprocess.CompletedProcess([], 0, "", ""),
+        subprocess.CompletedProcess(
+            [], 2, "", "error 10 at 1 depth lookup: certificate has expired"
+        ),
+        subprocess.CompletedProcess(
+            [],
+            2,
+            "",
+            "error 20 at 0 depth lookup: unable to get local issuer certificate",
+        ),
+    ):
+        calls = MagicMock(
+            side_effect=[subprocess.CompletedProcess([], 0, "", ""), result]
+        )
+        monkeypatch.setattr(marti.subprocess, "run", calls)
+        with pytest.raises(RuntimeError):
+            marti.verify_expiry(tmp_path / "client")
+
+
+def test_marti_denial_requires_each_old_certificate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    import marti_smoke as marti
+
+    pairs = [(Path("first"), Path("key-a")), (Path("second"), Path("key-b"))]
+    with pytest.raises(RuntimeError):
+        marti.require_denial("example.invalid", [])
+    denied = MagicMock(return_value=403)
+    monkeypatch.setattr(marti, "status", denied)
+    marti.require_denial("example.invalid", pairs)
+    assert [c.args[1] for c in denied.call_args_list] == pairs
+    for stale in pairs:
+
+        def partial(
+            _host: str, pair: tuple[Path, Path], allowed: tuple[Path, Path] = stale
+        ) -> int:
+            return 200 if pair == allowed else 403
+
+        monkeypatch.setattr(marti, "status", partial)
+        clock = iter((0, float("inf")))
+        monkeypatch.setattr(marti, "monotonic", clock.__next__)
+        with pytest.raises(RuntimeError):
+            marti.require_denial("example.invalid", pairs)
+
+
+@pytest.mark.parametrize("response", [b"", b"data", TimeoutError("no response")])
+def test_native_refusal_needs_eof(
+    monkeypatch: pytest.MonkeyPatch, response: bytes | Exception
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    import marti_smoke as marti
+
+    client = MagicMock()
+    stream = client.return_value.__enter__.return_value
+    stream.recv.side_effect = [response]
+    monkeypatch.setattr(marti.smoke, "cot_connect", client)
+    pair = Path("original"), Path("synthetic")
+    if response == b"":
+        marti.require_native_refusal("example.invalid", pair)
+    else:
+        with pytest.raises((RuntimeError, TimeoutError)):
+            marti.require_native_refusal("example.invalid", pair)
+    client.assert_called_once_with("example.invalid", *pair)
+    stream.recv.assert_called_once()
+
+
+def test_restart_requires_both_established_connections_to_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    import marti_smoke as marti
+
+    for left, right in ((True, True), (True, False), (False, True)):
+        old, control = MagicMock(), MagicMock()
+        old.closed, control.closed = left, right
+        if left and right:
+            marti.require_cutoff(old, control)
+        else:
+            with pytest.raises(RuntimeError):
+                marti.require_cutoff(old, control)
+
+
+def test_listener_stop_refuses_an_unrelated_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    import marti_smoke as marti
+
+    kill = MagicMock()
+    child = MagicMock(pid=42)
+    child.poll.return_value = None
+    monkeypatch.setattr(marti.os, "killpg", kill)
+    monkeypatch.setattr(marti.os, "getpid", lambda: 42)
+    with pytest.raises(RuntimeError):
+        marti.stop_listener(child)
+    monkeypatch.setattr(marti.os, "getpid", lambda: 1)
+    monkeypatch.setattr(marti.os, "getpgid", lambda _: 99)
+    with pytest.raises(RuntimeError):
+        marti.stop_listener(child)
+    kill.assert_not_called()
+    monkeypatch.setattr(marti.os, "getpgid", lambda _: child.pid)
+    marti.stop_listener(child)
+    kill.assert_called_once_with(child.pid, marti.signal.SIGTERM)
+    child.wait.assert_called_once()
+
+
+@pytest.mark.parametrize("identity", ["service", "wrong", "cn-only", "redirect"])
+def test_enrollment_releases_credentials_only_to_named_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, identity: str
+) -> None:
+    """Route test port 8446 to a real local TLS listener with a trusted leaf."""
+    import http.server
+    import socket
+    import subprocess
+    import threading
+
+    key, cert = tmp_path / "key", tmp_path / "cert"
+    host = "ots.example.invalid"
+    name = "other.example.invalid" if identity == "wrong" else host
+    extensions = (
+        [] if identity == "cn-only" else ["-addext", f"subjectAltName=DNS:{name}"]
+    )
+    subprocess.run(  # noqa: S603 - temporary self-signed test server
+        [
+            "/usr/bin/openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-days",
+            "1",
+            "-subj",
+            f"/CN={host}",
+            *extensions,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    monkeypatch.setattr(smoke, "CA", cert)
+    received = []
+
+    class Endpoint(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args: object) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            received.append((self.command, "Authorization" in self.headers))
+            self.rfile.read(int(self.headers["Content-Length"]))
+            if identity == "redirect":
+                self.send_response(302)
+                self.send_header("Location", "/elsewhere")
+            else:
+                self.send_response(401)
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            received.append((self.command, "Authorization" in self.headers))
+            self.send_error(403)
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    connect = socket.create_connection
+    with http.server.HTTPServer(("127.0.0.1", 0), Endpoint) as server:
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+
+        def route(
+            address: tuple[str, int], *args: object, **kw: object
+        ) -> socket.socket:
+            assert address == (host, 8446)
+            return connect(server.server_address, *args, **kw)
+
+        monkeypatch.setattr(socket, "create_connection", route)
+        thread = threading.Thread(
+            target=server.serve_forever, args=(0.02,), daemon=True
+        )
+        thread.start()
+        try:
+
+            def enroll() -> int:
+                return smoke.enroll(host, "example", "synthetic", tmp_path)[2]
+
+            if identity in {"wrong", "cn-only"}:
+                with pytest.raises(urllib.error.URLError) as error:
+                    enroll()
+                assert isinstance(error.value.reason, ssl.SSLCertVerificationError)
+                assert received == []
+            else:
+                assert enroll() == (302 if identity == "redirect" else 401)
+                assert received == [("POST", True)]
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_cot_checks_the_ots_server_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    context = MagicMock()
+    raw = MagicMock()
+    monkeypatch.setattr(smoke, "server_context", lambda: context)
+    monkeypatch.setattr(smoke.socket, "create_connection", lambda *a, **kw: raw)
+    smoke.cot_connect("example.invalid", None, None)
+    context.wrap_socket.assert_called_once_with(raw, server_hostname="opentakserver")
+
+
+def test_disposable_nginx_changes_only_the_two_native_https_certificates() -> None:
+    template = ROOT / "os/ftx-2027-iec/templates/nginx-ots.conf"
+    original = template.read_text()
+    lab = smoke.lab_https_site(original)
+    snippet = "include /etc/nginx/snippets/ftx-browser-tls.conf;"
+    parts = original.split("    ssl_certificate ")
+    assert len(parts) == 3
+    expected = parts[0] + "".join(
+        "    " + snippet + "\n" + part.split("\n", 2)[2] for part in parts[1:]
+    )
+    assert lab == expected
+    assert lab.count(snippet) == len(parts)
+    with pytest.raises(ValueError):
+        smoke.lab_https_site(original.replace("ssl_certificate ", "other "))
+
+
+@pytest.mark.parametrize(
+    "error", [None, TimeoutError(), ssl.SSLCertVerificationError()]
+)
+def test_wrong_name_requires_a_specific_rejection(
+    monkeypatch: pytest.MonkeyPatch, error: Exception | None
+) -> None:
+    ctx = MagicMock()
+    monkeypatch.setattr(smoke, "server_context", lambda: ctx)
+    monkeypatch.setattr(smoke.socket, "create_connection", MagicMock())
+    ctx.wrap_socket.side_effect = error
+    with pytest.raises((OSError, RuntimeError)):
+        smoke.require_name_mismatch("ots.example.invalid", 8446)

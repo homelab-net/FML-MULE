@@ -23,7 +23,7 @@ No combined software or physical acceptance follows from them.
 | [#270][consent-check] | Chromium checked cancellation and simulated location denial before and after link recovery. | Handset consent, actual fixes and authorized publication remain open. |
 
 [stop-timeout]: https://github.com/homelab-net/FML-MULE/actions/runs/50028075822/job/154225688608
-[primary-test]: ../../../test/ftx-2027-iec/README.md#compare-primary-interface-selection
+[primary-test]: ../../../test/ftx-2027-iec/README.md#the-bat0-anchor-and-the-unanchored-control
 [refresh-trial]: ../../../test/ftx-2027-iec/README.md#credential-continuity-after-restore-epic-26
 [recovery]: DEPLOYMENT-GUIDE.md#when-the-tak-host-is-lost-simulated-only-backlog-b-26
 [mesh-repair]: https://github.com/homelab-net/FML-MULE/actions/runs/49961795088/job/154000583129
@@ -111,6 +111,20 @@ public root export, key permissions, invalid host, wrong key and repeated
 issuance refusal. Actual OTS CA compatibility, nginx selection, restored
 pair selection, phone trust installation, GPS and removal remain UNVERIFIED.
 No change to the production trust decision or native client credentials.
+The [private lab trial](../../../test/ftx-2027-iec/README.md#https-identity-in-the-disposable-lab)
+uses the hostname-valid snippet on 8446 and 8443 as well as 443. A
+loopback test reproduced acceptance of a trusted wrong-name certificate
+and an enrollment redirect before the synthetic client was corrected.
+The installed nginx site still selects the native certificate on both
+native HTTPS ports. Verify the actual service identities and stop on
+warnings. The 8089 lab client expects the separate upstream server name.
+The compiled UI trial also checks the visible iTAK settings code.
+In local Chromium with synthetic settings, the original pinned layout
+clipped the canvas at 320 and 390 CSS pixels and in short landscape
+views. Constraining the canvas to its container and viewport restored
+decoding in the local layout experiment. Verify the actual phone camera
+and app import separately. This gives no ATAK token approval.
+
 December 16 admission change (TBR-SEC-01, exercise only). Public signup
 is retired. Earlier open-join evidence below is historical. Require the
 legacy POST to return 410 and administrator issuance of the same name to
@@ -197,6 +211,7 @@ upstream forwarding tests; the revised UI build and full CI are pending.
 | TAK host takeover decided over LoRa, B-26 (2026-12-15) | Cloud machine: two simulated `meshtasticd` 2.7.26 radios linked by UDP; the gateway's heartbeat code; `ftx_failover.py` deciding on what each side heard, the clock moved forward for the 3-minute wait (`test/ftx-2027-iec/failover-twin.py`) | `SIMULATED`, all 10 checks pass (`failover-twin-2026-12-15.json`): no takeover while HaLow is up, or while the host is still heard on LoRa with HaLow down; none 30 s short of 3 minutes; a takeover after 3 minutes silent on both, takeover number 1; the old host hears the new host's heartbeat and steps down; the new host keeps serving; a handover heartbeat is taken at once. Unit tests cover the rest, each shown to fail without the change. Not tested: real radios, the heartbeat's airtime on air |
 | Earlier teardown procedure, `ftx_teardown.py` (2026-12-15) | A used host in an `ubuntu:24.04` container from the standard install, services by `lab-up.sh`; 6 unit tests in the repository `.venv` | `SIMULATED` (`teardown-lab-2026-12-15.json`), 16 of 16: back in setup mode with a new setup Wi-Fi; a new CA, Wi-Fi passphrase and radio channel key; no participant account or device record left; the old administrator password refused and the new one working; the exercise's phone certificate refused on 8089 (unknown CA); the standby copy, takeover number, DHCP leases and web log gone; the map file and the database login kept. Not tested: the systemd stop, the journal vacuum, the restart, an access node |
 | HaLow mesh at boot on batman-adv, B-13 (2026-12-15) | Ubuntu 24.04 VM under QEMU (kernel 6.8, systemd 255): two nodes as network namespaces running the renderer's own files with systemd-networkd, wpa_supplicant and hostapd, five `mac80211_hwsim` radios, a veth pair as the cable; `test/ftx-2027-iec/mesh-hwsim.sh`. A Wi-Fi mesh stands in for HaLow | `SIMULATED` (`mesh-hwsim-2026-12-15.json`), 13 of 13: `bat0` with BATMAN-IV and loop avoidance off; the mesh peer link established and the radio active in `bat0`; `bat0` and the access point in `br0`; a phone on node B's access point reaches the host on node A over the radio mesh alone, and back; with the cable added, no loop and still reachable; with the radio mesh down, reachable over the cable. Defect found and fixed: both nodes' `br0` and `bat0` took one MAC address from the shared machine-id (as two Pis cloned from one card would); now set per node. Finding: networkd added the radio to `bat0` before the mesh joined (O-15 checks the Morse driver) |
+| Fixed mesh address, `bat0anchor` (2026-12-18) | The same VM and `mesh-hwsim.sh`, with a check that `bat0anchor` is `MainIF` on both nodes and stays so with the radio down; the WAN-independent data flow test builds the same anchor by default | `SIMULATED` (`mesh-hwsim-2026-12-18.json`), 16 of 16 in each of 5 runs. The build before it failed the cable fallback in 1 of 3 runs on the same VM. The cable fallback and the `halow stopped` step had the same cause, which `ftx_mesh.py` sets out: the node's originator address followed its first radio, and the peer kept routing to the old one for up to 200 s. Not run on a Pi or a real radio: bearer acceptance D1, D2 and D9 |
 | Audit fixes (2026-12-14) | Repository `.venv` and a venv with the radio library | Unit tests, each shown to fail without its fix: join requests refused from the Wi-Fi side and accepted from the join range, one per address, approval only by the typed code; setup mode refused off the setup Wi-Fi; the root step refusing to reconfigure a set-up node; a radio fix stamped with its own time, a fix far ahead of the clock ignored, an old one dropped; an access node with internet downloading the host's maps itself and not copying them again, one without copying them; the size and time estimate sampling the whole plan |
 | Full `tools/lint.sh` | Same machine | Every step passes after the gitleaks allowlist change approved on 2026-12-13 (section 3) |
 
@@ -236,6 +251,8 @@ tags.
 
 | Severity | Defect | Fix |
 | --- | --- | --- |
+| High | The TAK host's LoRa heartbeat carried no authentication and went on the participants' channel: anyone with that channel could forge one and make the host step down, or the standby take over (independent audit, 2026-12-18) | The heartbeat goes on the nodes' own channel (`ftx-nodes`, index 1, only on gateway radios) with a 128-bit keyed hash over its fields, the sender and a counter that only grows; the key is derived from `NODES_KEY`, made on the host and handed over with each approved join. Unit tests and the LoRa twin. `SIMULATED` |
+| High | When the first radio added to `bat0` dropped, the node took a new batman-adv originator address and its peer kept routing to the old one for up to 200 s. The WAN-independent test failed intermittently at `halow stopped` (#296, #312, #315) and the cable fallback in `mesh-hwsim.sh` in 1 of 3 runs (2026-12-18) | `bat0anchor`, a dummy interface that networkd adds to `bat0` alone; `ftx_mesh.py` adds the cable and radios after it, every 10 s, and puts the anchor back first if it ever is not. `mesh-hwsim-2026-12-18.json`, 5 of 5. `SIMULATED` |
 | Critical | The standard install stopped with `gwname: unbound variable` on any node without a radio, so no fresh node reached setup mode (independent audit, 2026-12-14) | The gateway certificate is copied only when a radio exists; the one-line install now runs from a clean system in the lab (section 1) |
 | High | After every boot, OpenTAKServer's CoT parser exited cleanly before RabbitMQ had its exchange, and nothing restarted it (systemd boot test, 2026-12-14) | `Restart=always` on its unit; Martin, which looped with no maps, now starts only once a map is installed |
 | Critical | The setup page's configure step could not have finished on any node: the installed copy had no region profiles, and the step copied the installed copy onto itself (fresh-install lab run, 2026-12-14) | Region profiles installed; the copy is skipped when the script runs from it |
@@ -270,8 +287,9 @@ tags.
   repair attempt in job 153995654611 preceded the passing simulated
   [two-sided check][mesh-repair]. Later shutdowns timed out again,
   including [job 154225688608][stop-timeout]. Keep B-24 open.
-  Repeat the [primary comparison][primary-test] and confirm automatic
-  repair on the bench before considering an installed change.
+  The installed change came on 2026-12-18: `bat0anchor` as every node's
+  first bat0 member ([the anchor and the unanchored control][primary-test]).
+  Confirm automatic repair and D1, D2 and D9 on the bench.
 - The [compiled browser run][consent-check] supersedes the earlier
   viewport and proxy errors for its tested configuration.
 - Teardown now lists files after stopping writers and checks for
@@ -292,6 +310,20 @@ tags.
   the certificate SAN as well as the exercise CA. Prepare the Epic 2.2
   web leaf before the first backup. Check both an address mismatch and
   a successful named transfer. Keep the initial cable join separate.
+- On O-11 and O-22, correct the clock forward and backward with
+  synthetic clients and an independent stopwatch. Check that neither
+  correction changes the silence interval. Confirm a new heartbeat
+  after boot and verify planned handover separately. SIMULATED
+  (`test_ftx_failover.py`): before the fix, a forward correction
+  reported 360 seconds of silence after 90 elapsed. The revised check
+  waited for the full interval despite both clock corrections.
+- O-11 and O-22, SIMULATED (`test_ftx_replica.py`): manual promotion
+  reached restore during interrupted publication. Both paths reached
+  restore with the wrong local role or index. The revised checks refuse
+  those requests before restore and reject a repeated promotion after
+  the role changes. On spare media interrupt a transfer, verify the
+  refusal, recover a valid copy and check service state after promotion.
+  A cut during restore or reconfiguration remains a separate trial.
 - On O-22, check that the returning host fetches a fresh copy after
   stepping down. The public CA is kept for this purpose. Check the
   designated standby and earlier grants before the drill. Filtering
@@ -311,18 +343,204 @@ tags.
 
 | Severity | Defect or limit | Effect | Next step |
 | --- | --- | --- | --- |
-| Medium | Automatic takeover of the TAK host needs a working Meshtastic radio on both the host and node 2 | Without one, the standby never takes over by itself: with no LoRa path a dead host and a broken HaLow link look the same | `ftx_replica.py promote` by hand; B-26 |
+| Medium | Automatic takeover of the TAK host needs a working Meshtastic radio on both the host and node 2 | Without one, the standby never takes over by itself: with no LoRa path a dead host and a broken HaLow link look the same | `ftx_replica.py promote` on the designated standby after verified recovery and independent host checks, B-26 |
 | Medium | A takeover can lose changes absent from the last successfully transferred copy. Its age is unbounded by the timers. The old host retains split data in a separate file. | Missing revocations can restore access. Chat, new accounts and uploads can also be lost. | The Program Owner selected the timer defaults on 2026-12-15. Verify the last successful pull and reconcile access before accepting service. Keep unresolved exposure open for owner disposition. |
-| High | HaLow starts at boot only once the region profile marks HaLow permitted and the host's setup page has the channel and operating class from O-15; until then it is started by hand. The boot path is `SIMULATED` with a Wi-Fi mesh standing in; `wpa_supplicant_s1g`, the Morse driver and batman-adv on Morse's kernel have not run | A node restarted in the field comes back without HaLow until both are set | O-15, then `halow.permitted` |
-| Medium | A client in setup mode asks to join over `eth0` only (`ftx_setup.py` `UPLINK_PORT`), over batman-adv | A client joins over an Ethernet cable between the Pis; the cable may stay in, as a second mesh path (`DEPLOYMENT-GUIDE.md` section 4) | B-13 step 5 |
+| High | HaLow starts at boot only once the host's setup page has the channel and operating class from O-15 (HaLow is permitted for the FTX by the Program Owner's 2026-12-18 decision, `owner-decisions.yml`); until then it is started by hand. The boot path is `SIMULATED` with a Wi-Fi mesh standing in; `wpa_supplicant_s1g`, the Morse driver and batman-adv on Morse's kernel have not run | A node restarted in the field comes back without HaLow until the channel is set | O-15, then the channel and operating class on the setup page |
+| Medium | A client in setup mode asks to join over `eth0` only (`ftx_setup.py` `UPLINK_PORT`), over batman-adv | A client joins over an Ethernet cable between the Pis. The cable is a second mesh path, `SIMULATED` only since the 2026-12-18 fix; do not count on it before bearer acceptance D9 (`DEPLOYMENT-GUIDE.md` section 5) | B-13 step 5, D9 |
 | Medium | Automatic startup run under systemd only in an Ubuntu container (B-2, section 1) | Boot on a Pi, with hostapd and a radio, unproven | Owner test O-1 |
 | High | 2.7.26 role behaviour known only from the simulated daemon | If wrong, the radio settings in the guide are wrong | Owner test O-3 on one real radio |
 | Medium | OpenTAKServer drops a second device reusing a callsign, silently | That person never appears | Unique callsigns, enforced by procedure; consider an upstream report |
 | Medium | The authority proxy depends on bootstrap. Failed startup and live reconfiguration still need observation. | Participant access before initialization remains unqualified. | Keep participants off until verified, B-6. |
-| Medium | Established native streams can outlive an account block. Fresh 8443 requests were checked separately in the [Marti job][marti-check]. | A connected device may still receive traffic. | Use Review disconnection after the blocklist update. Verify established stream cutoff and fresh traffic after allowed clients reconnect before acceptance. |
+| Medium | Established native streams can outlive an account block. Fresh 8443 requests were checked separately in the [Marti job][marti-check]. | A connected device may still receive traffic. | Use Review disconnection after the blocklist update. Run the isolated listener restart in `marti_smoke.py` (B-9), then verify cutoff and authorized return on both phone platforms using the deployed service. |
 | Medium | Phones on a Wi-Fi with no internet may route names over cellular | `ots.<domain>` fails to resolve | Procedure (mobile data off); handset test O-7 |
 | Low | Martin's TileJSON advertises 127.0.0.1 | Only a client that reads TileJSON is affected; ATAK and iTAK use the z/x/y template | Set Martin's public URL (B-8) |
 | Low | `/oauth/token` on 8446 returns 500 | Cosmetic; enrollment uses `/Marti/api/tls` | None |
+
+### Power interruption (O-11)
+
+SIMULATED on 2026-12-17. In an isolated QEMU guest with kernel
+6.8.0-155-generic and a fresh ext4 virtio disk, seed an epoch and account
+map, sync, then use `write_epoch` and `write_blocked` with a no-op reload
+to advance the epoch and add a synthetic block. Compare orderly unmount
+with an immediate unsynced guest reset after both calls return. Remount
+in a fresh boot, read both records and check the unmounted disk with
+`e2fsck -fn`. At 885739c both changes survived orderly shutdown but both
+rolled back on reset despite a clean filesystem check. With file and
+directory sync, both survived both cases. Tests in `test_ftx_setup.py`
+exercise sync ordering for these records and radio refusals and inject
+a storage failure before publication. In a further guest replay including
+`write_refused`, the new refusal survived orderly unmount, abrupt reset
+and reset inside the reload callback. Only the interrupted reload left
+the pending marker after reboot.
+
+A separate B-16 trial used the same guest to sync a pending node
+request, approve it and reset immediately after `approve` returned.
+At 04c0b12 the node was pending again on restart. With the registry
+flush the approved assignment survived. The test read only counts,
+without exporting codes or tokens. The setup tests check that the
+running host withholds the bundle until both flushes succeed. If the
+directory sync fails after rename, disk state is uncertain. Check the
+assignment before retrying. A stale standby can still lack the update.
+
+At 38f045f a reset after `configure` returned lost all new inputs. Forcing
+the deployment file to disk before a mid-write reset produced a new
+deployment with the previous node and secrets. In the revised guest,
+reset separately after publishing each of the three files. On remount,
+the root apply command completed all three from the private pending
+record before reaching a stand-in installer. After the final handoff
+the inputs also survived an immediate reset. In a separate systemd 257
+guest, starting the path unit with a pending record and no wizard
+request launched the apply unit and reached the stand-in once.
+
+In a separate loopback-only QEMU guest, start the rendered authority
+wizard as its service user with the role guard. With the local TAK API
+offline, c4b5012 blamed the password. The revised wizard returned HTTP
+503 without a session. A synthetic API rejection returned 401. Acceptance
+redirected to setup with a secure session cookie. Pending, installing and
+failed setup markers each refused GET and POST. An unresolved role
+prevented startup in a second guest. These SIMULATED checks cover local
+HTTP handling. They do not demonstrate phone access during a network loss.
+
+This covers setup input recovery only. The installer changes services
+and credentials. After leaving setup mode, an interrupted install
+requires inspection. The wizard refuses requests during that interval.
+
+The simulated reset discards guest memory. Keep O-11 open for actual
+power banks and cards, installed services and multi-file recovery.
+
+#### Network definitions during installation
+
+SIMULATED, 2026-12-17. The renderer test runs the installer copy loop in
+a temporary root. Rejecting nonempty file writes at c4b5012 left the
+previous bat0 device and link definitions empty in separate trials.
+The installer now flushes each replacement before renaming it and syncs
+the directory. Check that a failed write preserves the previous file
+and a retry installs the revision. This covers individual networkd
+definitions. A failure after rename can leave durability uncertain.
+It does not cover a complete configuration change, other installed files
+or card behavior during a battery swap. Keep O-11 open.
+
+In three disposable QEMU guests, mount a separate ext4 disk for the
+network directory. Seed both rendered bat0 files, sync, then use the
+same installer loop with a comment added to each file. Reset the guest
+without shutdown at the first replacement. Before rename and just
+after rename, both previous files returned on remount in these trials.
+After the directory sync, one file had changed and the other retained
+its previous contents. Each file matched a complete version. Repeating
+the loop installed both revisions on all three disks. No network daemon,
+real radio or physical storage was under test.
+
+#### Battery interruption during promotion
+
+SIMULATED, 2026-12-17. In the same guest design use a synthetic host
+archive with one changed upload and a changed account blocklist. Run
+`promote` with real file restore and stand-ins for SQL, ownership
+changes and installer commands. Reset immediately after restore, before
+the takeover number write, on entry to configuration or after promotion
+returns. Read the files on the next boot. Compare orderly shutdown.
+
+At 875f6c0 both later cuts retained the host role and new takeover
+number with an empty upload. The filesystem checks passed. The earlier
+cuts retained the previous upload and account list. After flushing
+restored files and directories, all five boots retained the new upload
+and account list. Both earlier cuts returned as standby with the old
+number. Both later cuts and orderly shutdown returned as host with the
+next number. These are observations, not a guarantee that role and
+number change together. The earlier baseline restore cut also produced
+a filesystem clock warning.
+
+In a separate fault injection, force guest writeback with `os.sync()`
+at entry to `write_epoch` and reset before it writes. The revised
+restore retained both files but the role was authority with the previous
+number. The installer had not run. This shows a possible mixed state,
+not the frequency of that outcome or which services start on a Pi.
+Keep O-22 open and isolate any inconsistent node.
+
+`test_ftx_replica.py` injects flush errors on the upload, CA, settings,
+blocklist, registry and upload directory. Each stops before changing
+the role or number. Restore may already have changed files and SQL.
+Repeat with the installed stack, checking interrupted role changes,
+actual authorization and the contents of each restored file.
+
+#### Database permission during interrupted promotion
+
+B-26, O-11 and O-22. The old import committed a temporary grant on
+`public.spatial_ref_sys` before loading the database. An abrupt exit
+could skip cleanup. Restore now stages the generated SQL in a private
+temporary file. One transaction grants INSERT, imports as `ots`, resets
+the role and revokes the grant. Allow space for the expanded SQL in
+addition to the extracted backup. Database recreation remains outside
+this transaction. A failed restore can leave an empty database. Keep
+the role hold and reconcile before service starts.
+
+Repeat on a disposable database with an application row and a custom
+coordinate system. Check that the application role lacks INSERT on
+the spatial reference table. Pause after the grant, after the import
+and after revocation, each before commit. Verify the permission from
+a second session, stop the disposable server immediately and restart
+it. Expect neither the temporary permission nor either new row. Repeat
+with a SQL error. On success verify both rows, application ownership
+and no remaining INSERT permission. Check that a failed script export
+never starts the import in `test_ftx_replica.py`.
+
+These checks cover database interruption only. Repeat the battery
+trial with the installed stack, realistic data volume and recovery
+timing before accepting O-22.
+
+#### Role reconciliation before service starts
+
+O-11 and O-22, Program Owner decision on 2026-12-17. Hold automatic
+takeover and host service until the role, number and running configuration
+are reconciled. This is separate from standby radio transfer recovery.
+
+B-22 and B-26 share the node record. In the SIMULATED promotion test in
+`test/unit/test_ftx_replica.py`, replacing the gateway radio during restore
+lost its new name when the earlier standby record became the host.
+Both writers now lock the configuration directory for the record update.
+The role writer reads the current selection under that lock. Test the
+same overlap during O-21 and O-22 and check delivery after the role change.
+
+SIMULATED on systemd 257, kernel 6.8.0-155-generic, one ext4 virtual
+disk, three boots. With the startup drop-in on host and timer service
+stand-ins, force a reset with the host role and old number. Both starts
+failed on the next boot. Stage a consistent role and number in the fixture,
+write the rendered manifest, sync and run the installer's installed-role
+check. Both still refused on that boot. Reset again. Both refused a wrong
+IPv4 address on the virtual bridge and started with the expected address.
+An earlier fixture omitted the installer sync and rebooted with an empty
+manifest. Both starts stayed on hold.
+
+The test substituted the installer and service bodies. It did not measure
+Pi boot ordering, SQL recovery, availability, or physical network fencing.
+Repeat with actual services on both nodes, including unavailable bridge,
+stale settings, loss during step-down and a returning host. Check that
+no held node serves clients or initiates a takeover. See the
+[operator procedure][recovery].
+
+#### Battery interruption during a standby pull
+
+B-18 and B-26, 2026-12-17, SIMULATED. An ext4 guest with synthetic
+archives reproduced a new archive paired with the old manifest after a
+cut between replacements. A first repair reconciled the archive but
+could leave the fallback radio list one update behind. The revised
+standby persists a pending archive before the manifest. Promotion and
+publication use the same lock. The manifest digest selects the bytes
+to retain after interruption. No older manifest is substituted.
+
+In separate reset trials, a cut before the manifest commit recovered
+the first archive and its single refusal. Cuts after the manifest and
+after archive replacement recovered the second archive and both refusals.
+The acknowledged transfer survived an immediate reset. In Debian
+systemd 257 the rendered standby pre-start command permitted an ordinary
+start despite unrelated backup damage, stopped startup on an interrupted
+damaged copy and allowed a verified repair. The main service was a
+stand-in. The Program Owner chose to pause standby gateway startup only
+for unresolved interruptions. Timer tests reproduced both silence and
+planned takeover during an unresolved transfer before the guard. The
+timer now waits, clears the observed IP outage and rechecks the marker
+under the promotion lock. Verify radio startup, heartbeat return,
+freshness and access on physical nodes. An offline copy can still lack
+changes made at the host.
 
 ## 4. Upstream compatibility limits
 
@@ -470,7 +688,7 @@ orientation and power where the test asks for them, which no log holds.
 | O-8 | Meshtastic app message on the deployment channel to TAK chat, and back | Both directions, sender shown |
 | O-9 | GPS tracker on CLIENT or TRACKER role | `MESHTASTIC-<id>` marker within a few metres of truth |
 | O-10 | Phone's own Meshtastic TAK server with ATAK and iTAK, out of Wi-Fi range | Position and chat over LoRa only |
-| O-11 | Power-cut recovery of one node | Services return; clock still right (with RTC) |
+| O-11 | [USB-C unplug, depletion and battery swap](DEPLOYMENT-GUIDE.md#battery-swap-trial) on both roles | Automatic boot, confirmed state retained, clock checked, access enforced, single authority and fresh delivery. Physical trial open. |
 | O-12 | Cold soak of a node with its HaLow HAT at exercise temperature | Link and services stay up for the planned period |
 | O-13 | A relay radio between two radios out of each other's range: CLIENT role, then ROUTER with rebroadcast mode set back to All | TAK positions and chat cross in both cases; with ROUTER left at its default, they do not |
 | O-14 | Not planned: three HaLowLink 2 units. On the HAT path a relay is a third node with a HAT (DEPLOYMENT-GUIDE.md section 5) | |
@@ -502,7 +720,7 @@ orientation and power where the test asks for them, which no log holds.
 | B-13 | HaLow on the Heltec HT-HC01P HATs, the exercise's HaLow path (Program Owner, 2026-12-14). Built and `SIMULATED` 2026-12-15 (`mesh-hwsim-2026-12-15.json`, 13 of 13): every node joins the mesh by batman-adv (`bat0` in `br0`, the Ethernet port a hard interface); a radio mesh link renders its 802.11s profile and the distribution's `wpa_supplicant@` unit (with `wpa_supplicant_s1g` for HaLow), only where the region profile permits it and the host's setup page has the channel and operating class; the setup page finds a HAT by its driver module and hands the mesh key to every node it approves. Left, in order: (1) owner test O-15 on the bench; (2) the HAT kernel in the standard install, from a bundle built once on a PC and copied to the node, or a prebuilt bundle if publishing one is approved; (3) `halow.permitted` in the region profile after the FCC check; (4) the join over HaLow with no cable: candidate, the mesh key short enough to type as a HaLow join code shown on the host's page, the new node still approved by the six-digit code | P0 | 1 session after O-15 |
 | B-14 | LoRa fallback between the nodes (`INITIAL-CAPABILITY.md` section 5): built and `SIMULATED` on 2026-12-13; direct messages both ways added and `SIMULATED` on 2026-12-14 (Program Owner: "Fix the gateway now"). Left: owner tests O-16 to O-19 and fixes from what they find | P1 if wanted for January | 1 session after the owner tests |
 | B-15 | Only if O-18 shows ATAK sends TAK protocol version 1 on the mesh groups: decode and encode it in the gateway | P2 | 1 session |
-| B-16 | Setup wizard, remaining steps in order: ~~one first page on every node to choose TAK host or client~~ (built: `install.sh --standard` and the setup page; owner test from a fresh image still open); ~~internet over any WAN~~ (built, owner test B-17); ~~Meshtastic radios configured when plugged in, and the channel as a QR code for phone apps~~ (built, simulated; owner test with a real radio and both phone apps still open); HaLow nodes discovered and approved (built for the HaLowLink 2, which is not used; for the HATs this is B-13 steps 3 to 5); ~~a button to block a user~~ (built) | P0 for a dummy-proof setup | 2 to 3 sessions |
+| B-16 | Setup wizard, remaining steps in order: ~~one first page on every node to choose TAK host or client~~ (built: `install.sh --standard` and the setup page; owner test from a fresh image still open); ~~internet over any WAN~~ (built, owner test B-17); ~~Participant radio USB response check, confirmed channel replacement and a channel QR code for phone apps~~ (built, simulated; owner test with a real radio and both phone apps still open); HaLow nodes discovered and approved (built for the HaLowLink 2, which is not used; for the HATs this is B-13 steps 3 to 5); ~~a button to block a user~~ (built) | P0 for a dummy-proof setup | 2 to 3 sessions |
 | B-17 | Owner test of the wizard's map pull on a node with internet over an Android and an iPhone USB tether and a USB Ethernet adapter: the wizard shows internet, real tile sizes, how long a 50 mile square takes, and the space it fills | P0 | At the Pi |
 | B-18 | Refuse a blocked person's radio at the gateway by its node number: built on the host's gateway, with the setup page's list of radios heard in the last hour (2026-12-14, unit tests only). Stops them reaching the server over LoRa, not listening; node numbers can be forged, so changing the channel key stays the full cut-off. Node 2 now applies the verified copy on pull and restore (B-26). Unit tests in `test_ftx_replica.py` exercise the gateway with synthetic senders and a damaged update. The LoRa probe runs the standby refusal and re-allow sequence in `dm-twin.py`. Left: verify the run, other access nodes, changes after export and physical radio trials | P2 | Half a session |
 | B-19 | Read and send the Meshtastic 2.8 TAK format (port 78, compressed CoT) in the gateway, so radios on 2.8 firmware are not silently dropped. Until then every radio stays on 2.7.26 | P2, only if any radio moves to 2.8 | 1 to 2 sessions |
@@ -511,7 +729,7 @@ orientation and power where the test asks for them, which no log holds.
 | B-23 | One-line install: `os/ftx-2027-iec/bootstrap.sh` run by `curl ... \| sudo sh`, which installs git and Python, clones or pulls the branch into `/opt/fml-ftx/src`, runs the install and restarts; run again, it updates and keeps the node's settings. Built, lab-tested in a clean container (section 1). Left: owner test O-1 on a Pi | P0 | Owner test |
 | B-24 | A 5 GHz backup link between the nodes on the two ALFA AWUS036ACM adapters (802.11s, already run between two Pis on 2026-10-11, `docs/evidence/TBR-RF-01/`): its key handed out with the node join, a second path between the nodes, its own status page line, failover tests, antennas outside the case (section 5). Program Owner, 2026-12-16: required for the full exercise configuration. Speed between nodes, not range; proper use of two links needs the full MULE's mesh routing (`TBR-RF-01`) | P0 | 2 to 3 sessions plus bench |
 | B-25 | Optional hardening: a bridge firewall rule (nftables, bridge family) on the host that drops traffic from the participant access point port with a source address in the node join range. Today a phone that sets its own address in that range can still add a join request, though it cannot be approved without the six-digit code on the real node's screen. Breaks only joining over the participant Wi-Fi, which is not a supported path; HaLowLink 2, HAT, Ethernet bench and a laptop on the HaLow side keep working. Program Owner, 2026-12-14: leave it for now | P3 | Half a session |
-| B-26 | Automatic TAK host failover with LoRa heartbeats (Program Owner, 2026-12-15: "I want it to be auto"; "Use the defaults": 3 minutes silent on both, the newer host wins). Built and `SIMULATED`: the standby copy (`ftx_replica.py`), the heartbeat in the gateway, the takeover and step-down (`ftx_failover.py`), address fencing on `br0`. Left: owner test O-22; a handover button on the setup page; low-battery handover once a battery that reports its charge is chosen (a gauge on the Pi's I2C pins conflicts with the HaLow HAT's GPIO3) | P1 | Owner test, then about 1 session |
+| B-26 | Automatic TAK host failover with LoRa heartbeats (Program Owner, 2026-12-15: "I want it to be auto"; "Use the defaults": 3 minutes silent on both, the newer host wins). Built and `SIMULATED`: the standby copy (`ftx_replica.py`), the heartbeat in the gateway, the takeover and step-down (`ftx_failover.py`), address fencing on `br0`. On 2026-12-18 (Program Owner, on the audit's finding that one forged packet could make the host step down) the heartbeat moved to the nodes' own LoRa channel with a keyed hash and a counter; forged, altered and replayed heartbeats are dropped (`test_fml_lora_gw.py`, `failover-twin.py`). Left: owner test O-22; a handover button on the setup page; low-battery handover once a battery that reports its charge is chosen (a gauge on the Pi's I2C pins conflicts with the HaLow HAT's GPIO3) | P1 | Owner test, then about 1 session |
 | B-27 | Any node can become the TAK host. Shape (Program Owner, 2026-12-15, "All three"): the ranking and eligibility as a pure decision module in `mule/` under `FML-ADR-052`, with a thin FTX wrapper; the authority registry itself stays unbuilt. (Program Owner, 2026-12-15: "All nodes should be able to become a new host (per FML guidelines)"; CONOPS 25 and 27: movement "between eligible hosts", recovery "when another eligible host is available and safe authority can be established"; SAD 12: a "named recovery-capable standby"). B-26 makes node 2 the only standby. Program Owner, 2026-12-15: "Nodes are tiered based on waveforms available. All nodes with the most waveforms available are prioritized." Proposed negotiation: every eligible node sends its own LoRa heartbeat (index, the waveforms it has working, age of its copy, takeover number); when the host is silent 3 minutes on HaLow and LoRa, the eligible nodes in the highest tier, those with the most waveforms working (HaLow, LoRa, 5 GHz, Wi-Fi access point), take over first, and within a tier the lowest index that is still heard; the others wait a delay set by their tier and then their index; a takeover announces a higher takeover number at once, and on a tie the higher tier wins, then the lower index, and the other steps down. Problems to solve: (1) eligibility and tier: which waveforms count, whether a waveform counts when its hardware is present or only when it has a working link, and whether a tier is re-ranked when a link drops; a fresh copy, a working radio, power, and the operator able to exclude a node or pin the host; (2) heartbeat airtime for up to nine nodes, and the ranking and tie-break rules; (3) getting a copy to every eligible node over HaLow without starving it; (4) key material: the CA key on every eligible node, or each node its own server certificate from the host's CA (SAD 11.3: "does not require copying one service private key to every node"), which keeps phones working after a takeover but stops new enrollment until a CA holder serves; (5) splits with three or more nodes: a quorum of nodes, or LoRa as the witness, so a minority island does not start a second host, and what happens to each island's data when they meet; (6) the host's address and DHCP slice moving, and address fencing across islands; (7) nodes with only some radios (B-28 below); (8) the setup and status pages showing the current host, its takeover number and a promote and pin control; (9) how this hands over to FML-ADR-049's authority registry and FML-ADR-035's service controller in the full MULE | P2 | 4 to 6 sessions, then owner tests |
 | B-28 | Bring your own Pi. Shape (Program Owner, 2026-12-15, "All three"): the radio detection written as readings in `mule/` with fakes and rows in `docs/readings.md`, so the full MULE reuses them. The setup page detects the radios a Pi has (HaLow interface, ALFA adapter, Meshtastic radio by USB) and offers the roles that fit; a client joins over whichever link it has, not only `eth0`; one LoRa fallback gateway per HaLow island, chosen by itself, so two standby gateways do not both relay; LoRa HATs through Meshtastic's Linux daemon; the HaLow HAT kernel for a Pi 5. HaLow between different chipsets is untested (Program Owner's question, 2026-12-15) | P3 | 4 to 6 sessions after B-13 |
 | B-29 | Release tag (Program Owner, 2026-12-15: "Tag after Pi tests"): once owner tests O-1, O-15 and O-3 to O-5 pass, tag the commit they ran on and point `bootstrap.sh`'s default at that tag, so the one-line install fetches the tested code and not the moving branch. Nothing is tagged before then | P1, after B-1 | Small |

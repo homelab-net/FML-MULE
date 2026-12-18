@@ -15,6 +15,8 @@ node's own files that make it the host. Deciding when to promote is separate.
   pull      on the standby, as root (ftx-replica-pull.timer): fetch the newest
             snapshot from https://ots.<domain>/setup/replica/, checked against
             the host's CA, service name and the snapshot's own SHA-256.
+  recover   before starting the standby gateway: reconcile the local
+            archive and radio refusals without contacting the host.
   promote   on the standby, as root: restore the newest snapshot over this
             node's TAK server, make this node the host at the host's address,
             and run install.sh --configure, which restarts it.
@@ -46,11 +48,16 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ftx_durable import directory_lock, publish_record, sync_directory
+
 CONF = Path("/etc/fml-ftx")
 STATE = Path("/var/lib/fml-ftx")
 OTS_HOME = Path("/var/lib/ots")
 REPLICA = STATE / "replica"
 SNAPSHOT, MANIFEST = "snapshot.tar", "snapshot.json"
+PENDING = SNAPSHOT + ".pending"
+INTERRUPTED = "transfer.pending"
 #: The header the standby presents; its value is REPLICA_TOKEN from the
 #: host's secrets. New wizard joins issue it only to the standby.
 TOKEN_HEADER = "X-FTX-Replica"  # noqa: S105 (a header name, not a secret)
@@ -137,11 +144,10 @@ def snapshot_epoch(replica: Path) -> int | None:
 
 def write_epoch(value: int, state: Path = STATE) -> None:
     """Record the takeover number, readable by the LoRa gateway, which sends it."""
-    state.mkdir(parents=True, exist_ok=True)
-    tmp = state / (EPOCH + ".new")
-    tmp.write_text(f"{value}\n")
-    tmp.chmod(0o644)
-    os.replace(tmp, state / EPOCH)
+    if not state.exists():
+        state.mkdir(parents=True, exist_ok=True)
+        sync_directory(state.parent)
+    publish_record(state / EPOCH, f"{value}\n", public=True)
 
 
 # --- on the host --------------------------------------------------------------
@@ -253,17 +259,33 @@ def host_context(conf: Path = CONF) -> ssl.SSLContext:
     return ctx
 
 
+def _finish_transfer(folder: Path) -> None:
+    """Under the standby lock, finish only a manifest-committed replacement."""
+    pending = folder / PENDING
+    if not pending.exists():
+        return
+    if pending.is_symlink() or not pending.is_file():
+        raise ValueError("unexpected standby staging file")
+    have = folder / MANIFEST
+    if have.exists():
+        stored = json.loads(have.read_text())
+        snapshot_order(stored)
+        if stored.get("sha256") == sha256(pending):
+            os.replace(pending, folder / SNAPSHOT)
+            sync_directory(folder)
+            return
+    # The old manifest remains authoritative until publication. Restore
+    # independently verifies the selected archive before touching SQL.
+    pending.unlink()
+    sync_directory(folder)
+
+
 @contextmanager
 def _replica_lock(folder: Path) -> Iterator[None]:
     """Serialize publication with promotion, never with a network fetch."""
-    import fcntl
-
-    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with directory_lock(folder):
+        _finish_transfer(folder)
         yield
-    finally:
-        os.close(fd)
 
 
 def _radio_list(tar: tarfile.TarFile) -> list[str] | None:
@@ -285,6 +307,37 @@ def _radio_list(tar: tarfile.TarFile) -> list[str] | None:
     if any(name and not NODE_ID.fullmatch(name) for name in names):
         raise ValueError("invalid radio refusal entry")
     return [name for name in names if name]
+
+
+def recover_gateway(replica: Path, conf: Path) -> None:
+    """Reconcile local fallback policy before the standby opens the radio."""
+    marker = replica / INTERRUPTED
+    if not marker.exists():
+        return
+    with _replica_lock(replica):
+        if not marker.exists():
+            return
+        path = replica / SNAPSHOT
+        have = replica / MANIFEST
+        if not have.is_file() or not path.is_file() or path.is_symlink():
+            raise ValueError("incomplete standby copy")
+        manifest = json.loads(have.read_text())
+        if snapshot_order(manifest)[0] < epoch(replica.parent):
+            raise ValueError("standby copy predates local takeover")
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != manifest.get(
+                "sha256"
+            ):
+                raise ValueError("damaged standby archive")
+            stream.seek(0)
+            with tarfile.open(fileobj=stream) as tar:
+                radios = _radio_list(tar)
+        if radios is not None:
+            from ftx_setup import write_refused
+
+            write_refused(conf, radios)
+        marker.unlink()
+        sync_directory(replica)
 
 
 def pull(
@@ -339,7 +392,9 @@ def pull(
     data = None if retained else fetch(SNAPSHOT)
     if data is not None and hashlib.sha256(data).hexdigest() != digest:
         return "refused: the snapshot does not match its manifest"
-    out.mkdir(parents=True, exist_ok=True)
+    if not out.exists():
+        out.mkdir(parents=True, exist_ok=True)
+        sync_directory(out.parent)
     out.chmod(0o700)
     with _replica_lock(out):
         if conf is not None and incoming[0] < epoch(out.parent):
@@ -361,19 +416,30 @@ def pull(
             except (ValueError, tarfile.TarError):
                 return "refused: invalid radio refusal data"
         if data is not None:
-            tmp = out / (SNAPSHOT + ".new")
-            tmp.touch(mode=0o600)
-            tmp.write_bytes(data)
-            os.replace(tmp, archive)
-            mtmp = out / (MANIFEST + ".new")
-            mtmp.write_text(json.dumps(manifest) + "\n")
-            mtmp.chmod(0o600)
-            os.replace(mtmp, have)
+            # Keep the last archive until the replacement bytes and the
+            # manifest naming their digest are durable. The directory lock
+            # excludes both promotion and a second publisher.
+            if conf is not None:
+                # Only installed transfers change the fallback gateway.
+                publish_record(out / INTERRUPTED, "")
+            pending = out / PENDING
+            fd = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            sync_directory(out)
+            publish_record(have, json.dumps(manifest) + "\n")
+            os.replace(pending, archive)
+            sync_directory(out)
         # Retry publication on an unchanged pull after an interrupted write.
         if conf is not None and radios is not None:
             from ftx_setup import write_refused
 
             write_refused(conf, radios)
+        if conf is not None and (out / INTERRUPTED).exists():
+            (out / INTERRUPTED).unlink()
+            sync_directory(out)
     if data is None:
         return "unchanged"
     return f"pulled {manifest.get('size', len(data))} bytes"
@@ -385,6 +451,24 @@ def local_db_uri(conf: Path = CONF) -> str:
     if not uri:
         raise SystemExit("no SQLALCHEMY_DATABASE_URI in ots.env")
     return uri
+
+
+def _sync_restored(path: Path) -> None:
+    """Flush a restored tree from leaves up before publishing the host role."""
+    # FML-ADR-071, O-11: syncing the epoch alone left an empty upload.
+    # Link names belong to their directories. Never traverse their targets.
+    if path.is_symlink():
+        return
+    if path.is_dir():
+        for child in path.iterdir():
+            _sync_restored(child)
+        sync_directory(path)
+        return
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def restore(
@@ -443,16 +527,12 @@ def restore(
         run([*pg, "psql", "-q", "-d", "ots", "-c", POSTGIS], True)
         # The destination already owns its PostGIS extension metadata.
         # Fail on any error restoring the application objects.
-        sql = [*pg, "psql", "-Xq", "-d", "ots", "-c"]
-        run([*sql, ALLOW_SRS_COPY], True)
-        try:
-            run(
-                [*pg, "pg_restore", "--no-owner", "--role=ots", "-d", "ots", str(dump)],
-                True,
-            )
-        finally:
-            run([*sql, END_SRS_COPY], True)
+        run(
+            [*pg, "pg_restore", "--no-owner", "--role=ots", "-d", "ots", str(dump)],
+            True,
+        )
         run([*pg, "psql", "-q", "-d", "ots", "-c", RESTORE_CHECK], True)
+        restored: list[Path] = []
         for name in OTS_PATHS:
             src, dst = tmp / "ots" / name, ots_home / name
             if not src.exists():
@@ -462,6 +542,7 @@ def restore(
             elif dst.exists():
                 dst.unlink()
             shutil.move(str(src), str(dst))
+            restored.append(dst)
         cfg_path = ots_home / "config.yml"
         if cfg_path.exists():
             cfg = yaml.safe_load(cfg_path.read_text("utf-8")) or {}
@@ -482,14 +563,23 @@ def restore(
             src = tmp / "conf" / name
             if src.exists():
                 shutil.copyfile(src, conf / name)
+                restored.append(conf / name)
         for name in STATE_FILES:
             src = tmp / "state" / name
             if src.exists():
                 (state / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, state / name)
+                restored.append(state / name)
     for name in ("secrets.env", "ots-admin.env"):
         if (conf / name).exists():
             (conf / name).chmod(0o600)
+    for path in restored:
+        _sync_restored(path)
+    # The registry lives one directory below state. Persist its entry
+    # before the enclosing directory, including a newly created setup/.
+    for parent in {path.parent for path in restored}:
+        sync_directory(parent)
+    sync_directory(state)
     return manifest
 
 
@@ -525,12 +615,48 @@ def _run(cmd: list[str], check: bool = True) -> None:
             shutil.chown(toc.name, group="postgres")
             os.chmod(toc.name, 0o640)
             stream.seek(0)
-            subprocess.run(  # noqa: S603
-                [*cmd[:-1], "--use-list", toc.name],
-                stdin=stream,
-                check=True,
-                timeout=900,
-            )
+            # pg_restore --help: "output file name (- for stdout)". A direct
+            # -d restore uses its own connection. Finish generating the script
+            # privately before opening the transaction so a failed producer
+            # cannot commit a partial import. Keep the lab's mapped target.
+            target = cmd.index("-d")
+            with tempfile.TemporaryFile() as script:
+                subprocess.run(  # noqa: S603
+                    [*cmd[:target], "--use-list", toc.name, "-f", "-"],
+                    stdin=stream,
+                    stdout=script,
+                    check=True,
+                    timeout=900,
+                )
+                script.seek(0)
+                # psql --help: "execute as a single transaction (if non-interactive)".
+                # Otherwise a crash leaves the separately committed grant.
+                # psql ON_ERROR_STOP: "By default, command processing continues
+                # after an error." Roll back instead. pg_restore --role emits
+                # SET ROLE, so return to the grantor before revocation.
+                subprocess.run(  # noqa: S603
+                    [
+                        *cmd[:4],
+                        "psql",
+                        "-Xq",
+                        "-d",
+                        cmd[target + 1],
+                        "--single-transaction",
+                        "-v",
+                        "ON_ERROR_STOP=1",
+                        "-c",
+                        ALLOW_SRS_COPY,
+                        "-f",
+                        "-",
+                        "-c",
+                        "RESET ROLE",
+                        "-c",
+                        END_SRS_COPY,
+                    ],
+                    stdin=script,
+                    check=True,
+                    timeout=900,
+                )
         return
     subprocess.run(cmd, check=check, timeout=900)  # noqa: S603 (fixed argv)
 
@@ -547,6 +673,135 @@ def host_node(own: dict[str, Any], deployment: dict[str, Any]) -> dict[str, Any]
     node.update(role="authority", index=1)
     node["address"] = deployment["lan"]["authority_address"]
     node.pop("authority", None)
+    return node
+
+
+ROLE_PENDING = "role.pending"
+
+
+def begin_role(conf: Path) -> None:
+    """Hold host startup and further promotion before mutating either role."""
+    with directory_lock(conf):
+        if (conf / ROLE_PENDING).exists():
+            raise SystemExit("standby or host role change unresolved")
+        publish_record(conf / ROLE_PENDING, "{}\n")
+
+
+def stage_role(conf: Path, state: Path, node: dict[str, Any], number: int) -> None:
+    """Keep the hold until both writes and subsequent installation succeed."""
+    import yaml
+
+    # A gateway swap can finish while the database is being restored.
+    # Keep its selection, even when the earlier role snapshot had no radio.
+    path = conf / "node.yml"
+    with directory_lock(conf):
+        current = yaml.safe_load(path.read_text())
+        if "lora_device" in current:
+            node = {**node, "lora_device": current["lora_device"]}
+        publish_record(path, yaml.safe_dump(node, sort_keys=False), public=True)
+    write_epoch(number, state)
+    target = {"role": node["role"], "epoch": number, "address": node["address"]}
+    publish_record(conf / ROLE_PENDING, json.dumps(target) + "\n")
+
+
+def _bridge_addresses() -> set[str] | None:
+    # iproute2 ip(8), -j: "Output results in JavaScript Object Notation (JSON)."
+    # The default text is unsuitable for checking the live br0 address.
+    try:
+        raw = subprocess.check_output(
+            ["/usr/sbin/ip", "-j", "address", "show", "dev", "br0"]
+        )
+        (link,) = json.loads(raw)
+        return {
+            item["local"]
+            for item in link["addr_info"]
+            if item["family"] == "inet" and "UP" in link["flags"]
+        }
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _boot_id() -> str | None:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip() or None
+    except (OSError, ValueError):
+        return None
+
+
+def check_role(conf: Path, state: Path, *, installed: bool = False) -> None:
+    """Serialize startup checks so a late reader cannot clear a newer hold."""
+    with directory_lock(conf):
+        _check_role(conf, state, installed)
+
+
+def _check_role(conf: Path, state: Path, installed: bool) -> None:
+    """Release a completed install only after a matching boot (O-11, O-22)."""
+    import yaml
+    from ftx_render import STANDBY_INDEX
+
+    marker = conf / ROLE_PENDING
+    try:
+        target = json.loads(marker.read_text())
+    except FileNotFoundError:
+        return
+    node = yaml.safe_load((conf / "node.yml").read_text())
+    role = node["role"]
+    address = node["address"]
+    number = target.get("epoch")
+    if (
+        role not in ("authority", "access")
+        or type(node.get("index")) is not int
+        or node["index"] != (1 if role == "authority" else STANDBY_INDEX)
+        or target.get("role") != role
+        or target.get("address") != address
+        or type(number) is not int
+        or not (state / EPOCH).is_file()
+        or number != epoch(state)
+    ):
+        raise SystemExit("role change incomplete or inconsistent")
+    rendered = json.loads((conf / "node.json").read_text())
+    deployment = yaml.safe_load((conf / "deployment.yml").read_text())
+    authority = deployment["lan"]["authority_address"]
+    if (
+        rendered.get("node") != node["name"]
+        or rendered.get("role") != role
+        or rendered.get("address") != address
+        or rendered.get("authority") != authority
+        or (address == authority) != (role == "authority")
+    ):
+        raise SystemExit("installed role does not match the transition")
+    boot = _boot_id()
+    if not boot:
+        raise SystemExit("unknown boot")
+    if installed:
+        target["installed_boot"] = boot
+        publish_record(marker, json.dumps(target) + "\n")
+        return
+    if (
+        type(target.get("installed_boot")) is not str
+        or not target["installed_boot"]
+        or target["installed_boot"] == boot
+    ):
+        raise SystemExit("role change awaits completed installation and reboot")
+    if _bridge_addresses() != {address}:
+        raise SystemExit("running bridge does not match the installed role")
+    marker.unlink(missing_ok=True)
+    sync_directory(conf)
+
+
+def _standby_node(conf: Path) -> dict[str, Any]:
+    """Only the designated access node can take over (FML-ADR-049)."""
+    import yaml
+    from ftx_render import STANDBY_INDEX
+
+    node = yaml.safe_load((conf / "node.yml").read_text())
+    if (
+        not isinstance(node, dict)
+        or node.get("role") != "access"
+        or type(node.get("index")) is not int
+        or node["index"] != STANDBY_INDEX
+    ):
+        raise SystemExit("not the configured standby")
     return node
 
 
@@ -568,21 +823,22 @@ def promote(
     import yaml
 
     with _replica_lock(replica):
-        # A pull can publish between the timer decision and this lock.
+        # A pull or another promotion can finish while this caller waits.
+        # Check both manual and timer requests before touching the database.
+        own = _standby_node(conf)
+        if (replica / INTERRUPTED).exists():
+            raise SystemExit("standby transfer interrupted; verify the copy first")
         if expected_epoch is not None and snapshot_epoch(replica) != expected_epoch:
             raise SystemExit("snapshot takeover number changed; retry failover check")
+        begin_role(conf)
         manifest = (
             restore_fn()
             if restore_fn
             else restore(replica=replica, conf=conf, state=state)
         )
         deployment = yaml.safe_load((conf / "deployment.yml").read_text())
-        own = yaml.safe_load((conf / "node.yml").read_text())
-        (conf / "node.yml").write_text(
-            yaml.safe_dump(host_node(own, deployment), sort_keys=False)
-        )
         new = max(int(manifest.get("epoch", 0)), epoch(state)) + 1
-        write_epoch(new, state)
+        stage_role(conf, state, host_node(own, deployment), new)
     if configure is None:
 
         def configure() -> None:
@@ -593,20 +849,37 @@ def promote(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Command line: export, pull or promote."""
+    """Export, pull, recover the gateway or promote."""
     import yaml
 
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("action", choices=["export", "pull", "promote"])
+    p.add_argument(
+        "action",
+        choices=[
+            "export",
+            "pull",
+            "recover",
+            "promote",
+            "check-role",
+            "installed-role",
+        ],
+    )
     p.add_argument(
         "--lab",
         action="store_true",
         help="promote: configure with install.sh --lab (no network change, no restart)",
     )
     a = p.parse_args(argv)
-    if a.action == "export":
+    if a.action in {"check-role", "installed-role"}:
+        check_role(CONF, STATE, installed=a.action == "installed-role")
+    elif a.action == "export":
         m = export()
         print(json.dumps({"ev": "replica exported", **m}))
+    elif a.action == "recover":
+        if not (REPLICA / INTERRUPTED).exists():
+            return 0
+        _standby_node(CONF)
+        recover_gateway(REPLICA, CONF)
     elif a.action == "pull":
         node = yaml.safe_load((CONF / "node.yml").read_text())
         if node.get("role") == "authority":

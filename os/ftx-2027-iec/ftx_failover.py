@@ -54,7 +54,9 @@ STATE = Path("/var/lib/fml-ftx")
 HEARTBEAT_FILE = Path("/run/fml-ftx-gw/heartbeat.json")
 #: The gateway sends handover heartbeats while this exists.
 HANDOVER_FILE = Path("/run/fml-ftx-gw/handover")
-FAILOVER_STATE = STATE / "failover.json"
+# TBR-HA-01: monotonic timestamps are comparable only within this boot.
+# Keep the probe in root-owned /run, outside the gateway's writable directory.
+FAILOVER_STATE = Path("/run/fml-ftx-failover.json")
 #: The Program Owner's choice, 2026-12-15 ("Use the defaults"): 3 minutes of
 #: silence on both HaLow and LoRa before a takeover.
 SILENCE_S = 180.0
@@ -106,7 +108,7 @@ def decide_standby(
 
     ``halow_down_since`` is when the host's TAK port first stopped answering
     over HaLow, None while it answers. ``heartbeat`` is the newest host
-    heartbeat heard on LoRa, with "heard_at", "epoch" and "state".
+    heartbeat heard on LoRa, with "heard_monotonic", "epoch" and "state".
     """
     if not have_copy:
         return "wait", "no copy of the host yet"
@@ -117,7 +119,7 @@ def decide_standby(
         )
     if not valid_heartbeat(heartbeat) or heartbeat["epoch"] < own_epoch:
         return "wait", "invalid or older host heartbeat"
-    silent_lora = elapsed(now, heartbeat.get("heard_at"))
+    silent_lora = elapsed(now, heartbeat.get("heard_monotonic"))
     if silent_lora is None:
         return "wait", "unusable local heartbeat receipt time"
     if silent_lora < SILENCE_S and heartbeat.get("state") == "handover":
@@ -143,7 +145,7 @@ def decide_host(
     """Return ("step_down" or "serve", why) for a node that is the host."""
     if heartbeat is None or not valid_heartbeat(heartbeat):
         return "serve", "no other host heard"
-    age = elapsed(now, heartbeat.get("heard_at"))
+    age = elapsed(now, heartbeat.get("heard_monotonic"))
     if age is None or age >= SILENCE_S:
         return "serve", "no other host heard"
     if heartbeat.get("state") == "up" and heartbeat.get("epoch", -1) > own_epoch:
@@ -196,10 +198,12 @@ def step(
     step_down: Callable[[dict[str, Any]], None],
     state: Path = STATE,
     heartbeat_file: Path = HEARTBEAT_FILE,
+    *,
+    outage_file: Path,
 ) -> dict[str, Any]:
     """Run one check and act on it; return what was decided."""
     own = rp.epoch(state)
-    record = read_json(state / FAILOVER_STATE.name) or {}
+    record = read_json(outage_file) or {}
     if node.get("role") == "authority":
         heartbeat = read_json(heartbeat_file)
         action, why = decide_host(now, heartbeat, own)
@@ -209,14 +213,27 @@ def step(
     if node.get("index") != _load("ftx_render").STANDBY_INDEX:
         return {"role": "access", "action": "none", "why": "not the standby"}
     authority = deployment["lan"]["authority_address"]
-    if probe(authority):
+    replica = state / "replica"
+    # A paused gateway cannot distinguish host silence from its own outage.
+    interrupted = (replica / rp.INTERRUPTED).exists()
+    if interrupted or probe(authority):
         record["halow_down_since"] = None
     elif record.get("halow_down_since") is None:
         record["halow_down_since"] = now
-    (state / FAILOVER_STATE.name).write_text(json.dumps(record) + "\n")
+    outage_file.write_text(json.dumps(record) + "\n")
+    if interrupted:
+        return {
+            "role": "standby",
+            "action": "wait",
+            "why": "verify the interrupted standby transfer before takeover",
+        }
     # A heartbeat can arrive while the IP probe waits for a timeout.
     heartbeat = read_json(heartbeat_file)
-    have_copy = (state / "replica" / rp.SNAPSHOT).exists()
+    # The first transfer can be interrupted after committing its manifest.
+    # Promotion finishes the verified rename under the replica lock.
+    have_copy = (replica / rp.SNAPSHOT).exists() or (
+        (replica / rp.PENDING).is_file() and (replica / rp.MANIFEST).is_file()
+    )
     action, why = decide_standby(
         now, record.get("halow_down_since"), heartbeat, have_copy, own
     )
@@ -243,6 +260,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=["check", "handover"], nargs="?", default="check")
     a = p.parse_args(argv)
     rp = _load("ftx_replica")
+    if (CONF / rp.ROLE_PENDING).exists():
+        raise SystemExit("role change unresolved; reconcile before takeover")
     if a.action == "handover":
         HANDOVER_FILE.parent.mkdir(parents=True, exist_ok=True)
         HANDOVER_FILE.write_text("")
@@ -254,24 +273,38 @@ def main(argv: list[str] | None = None) -> int:
     def step_down(heartbeat: dict[str, Any]) -> None:
         # Keep what this host recorded while cut off, then become the standby.
         split = STATE / f"split-{int(time.time())}"
+        rp.begin_role(CONF)
+        services = [
+            "nginx",
+            "ftx-setup",
+            "ftx-heal.timer",
+            "ftx-replica-export.timer",
+            "opentakserver",
+            "cot_parser",
+            "eud_handler_ssl",
+        ]
+        if node.get("lora_device"):
+            services.append("ftx-lora-gw")
+        rp._run(["systemctl", "stop", *services])
         rp.export(out=split)
         render = _load("ftx_render")
-        (CONF / "node.yml").write_text(
-            yaml.safe_dump(
-                standby_node(node, deployment, render.STANDBY_INDEX), sort_keys=False
-            )
+        rp.stage_role(
+            CONF,
+            STATE,
+            standby_node(node, deployment, render.STANDBY_INDEX),
+            heartbeat["epoch"],
         )
-        rp.write_epoch(int(heartbeat.get("epoch", 0)))
         rp._run(["/opt/fml-ftx/repo/os/ftx-2027-iec/install.sh", "--configure"])
 
     got = step(
-        time.time(),
+        time.monotonic(),
         node,
         deployment,
         tak_port_answers,
         rp,
         lambda number: rp.promote(expected_epoch=number),
         step_down,
+        outage_file=FAILOVER_STATE,
     )
     print(json.dumps({"ev": "failover check", **got}))
     return 0

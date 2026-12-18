@@ -3,7 +3,7 @@ import vm from "node:vm";
 // Exercise the source overlay without downloading the upstream build toolchain.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { patchMap, patchRecovery, positionStamp, positionAge, acceptPosition,
+import { patchItak, patchMap, patchRecovery, positionStamp, positionAge, acceptPosition,
   chatRetryDelay, overlayPlan } from "../../os/ftx-2027-iec/patch-ots-map.mjs";
 
 const source = [
@@ -341,4 +341,18 @@ test("location requires current access before consent, then at most one fix", as
   cleanup();
   await pending;
   assert.equal(calls, 1);
+});
+
+test("fit only the iTAK settings code and stop on upstream drift", () => {
+  const paper = '<Paper p="md" shadow="xl" withBorder bg="white">';
+  const settings = paper + '\n    <QRCode size={350} value={itakQrString} quietZone={10} />';
+  const token = settings.replace("itakQrString", "atakQR.qr_string");
+  const result = patchItak(settings + token);
+  assert.ok(result.endsWith(token));
+  assert.ok(result.includes('maw="100%"'));
+  assert.match(result, /maxWidth:.*dvh/);
+  assert.match(result, /height: "auto"/);
+  assert.ok(result.includes('value={itakQrString} quietZone={10}'));
+  assert.throws(() => patchItak(token));
+  assert.throws(() => patchItak(settings + settings));
 });

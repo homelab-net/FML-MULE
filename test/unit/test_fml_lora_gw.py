@@ -10,6 +10,7 @@ it is absent (CI); the bench host runs it.
 from __future__ import annotations
 
 import asyncio
+import base64
 import importlib.util
 import json
 import random
@@ -1194,7 +1195,7 @@ def test_the_gateway_tells_systemd_it_is_ready_then_keeps_pinging(
 # --- the TAK host's heartbeat (FTX backlog B-26) --------------------------------
 
 
-def _hb_packet(payload: bytes, channel: int = 0, frm: str = "!host0001") -> dict:
+def _hb_packet(payload: bytes, channel: int = 1, frm: str = "!host0001") -> dict:
     return {
         "fromId": frm,
         "channel": channel,
@@ -1202,30 +1203,140 @@ def _hb_packet(payload: bytes, channel: int = 0, frm: str = "!host0001") -> dict
     }
 
 
+#: A fixed nodes' secret, so expectations are data, not the code's own output.
+NODES_KEY = bytes(range(32))
+HB_KEY = gw.heartbeat_key(NODES_KEY)
+
+
 def test_a_heartbeat_round_trips_and_fits_well_inside_a_packet() -> None:
-    raw = gw.heartbeat_payload(7, "up")
-    assert len(raw) < 40
-    got = gw.read_heartbeat(_hb_packet(raw), 0)
-    assert got == {"from": "!host0001", "epoch": 7, "state": "up"}
+    raw = gw.heartbeat_payload(7, "handover", HB_KEY, "!host0001", 1766080000)
+    assert len(raw) <= gw.HEARTBEAT_MAX
+    got = gw.read_heartbeat(_hb_packet(raw), 1, HB_KEY, {})
+    assert got == {"from": "!host0001", "epoch": 7, "state": "handover"}
 
 
-def test_only_a_well_formed_heartbeat_on_our_channel_counts() -> None:
-    raw = gw.heartbeat_payload(1, "handover")
-    assert gw.read_heartbeat(_hb_packet(raw, channel=1), 0) is None
+def test_the_heartbeat_key_is_not_the_nodes_channel_key() -> None:
+    import hashlib
+    import hmac
+
+    channel = hmac.new(NODES_KEY, b"ftx-nodes-channel", hashlib.sha256).digest()
+    assert HB_KEY != channel and HB_KEY != NODES_KEY and len(HB_KEY) == 32
+
+
+def test_a_forged_or_altered_heartbeat_is_dropped() -> None:
+    """The audit's case: one forged packet must not move the TAK host."""
+    good = gw.heartbeat_payload(3, "up", HB_KEY, "!host0001", 10)
+    other_key = gw.heartbeat_key(bytes(32))
     for bad in (
-        b"FTXHB1 not json",
-        b"FTXHB1 " + b'{"e":1,"s":"takeover"}',
-        b"FTXHB1 " + b'{"e":-1,"s":"up"}',
-        gw.HEARTBEAT_MAGIC + b'{"e":true,"s":"up"}',
-        gw.HEARTBEAT_MAGIC + b'{"e":"1","s":"handover"}',
-        gw.HEARTBEAT_MAGIC + b'{"e":1.5,"s":"up"}',
-        gw.HEARTBEAT_MAGIC + b'{"e":1e999,"s":"up"}',
-        b"OTHER " + b'{"e":1,"s":"up"}',
-        b"FTXHB1 " + b"x" * 200,
+        gw.heartbeat_payload(3, "up", other_key, "!host0001", 10),  # wrong key
+        good.replace(b'"e":3', b'"e":9'),  # altered takeover number
+        good.replace(b'"s":"up"', b'"s":"handover"'),  # altered state
+        good[:-2],  # cut tag
+        good.rpartition(b" ")[0],  # no tag
+        b"FTXHB1 " + b'{"e":1,"s":"up"}',  # the old unsigned format
     ):
-        assert gw.read_heartbeat(_hb_packet(bad), 0) is None, bad
-    text = {"fromId": "!x", "channel": 0, "decoded": {"portnum": "TEXT_MESSAGE_APP"}}
-    assert gw.read_heartbeat(text, 0) is None
+        assert gw.read_heartbeat(_hb_packet(bad), 1, HB_KEY, {}) is None, bad
+
+
+def test_a_replayed_or_misattributed_heartbeat_is_dropped() -> None:
+    seen: dict[str, int] = {}
+    first = gw.heartbeat_payload(3, "handover", HB_KEY, "!host0001", 10)
+    assert gw.read_heartbeat(_hb_packet(first), 1, HB_KEY, seen) is not None
+    assert seen == {"!host0001": 10}
+    # The same packet again, or an older one, is a replay.
+    assert gw.read_heartbeat(_hb_packet(first), 1, HB_KEY, seen) is None
+    older = gw.heartbeat_payload(3, "up", HB_KEY, "!host0001", 9)
+    assert gw.read_heartbeat(_hb_packet(older), 1, HB_KEY, seen) is None
+    # Another radio claiming the host's heartbeat as its own.
+    newer = gw.heartbeat_payload(3, "up", HB_KEY, "!host0001", 11)
+    assert (
+        gw.read_heartbeat(_hb_packet(newer, frm="!evil0002"), 1, HB_KEY, seen) is None
+    )
+    assert gw.read_heartbeat(_hb_packet(newer), 1, HB_KEY, seen) is not None
+
+
+def test_only_a_well_formed_heartbeat_on_the_nodes_channel_counts() -> None:
+    raw = gw.heartbeat_payload(1, "handover", HB_KEY, "!host0001", 5)
+    # The participants' channel (0) never carries a heartbeat that counts.
+    assert gw.read_heartbeat(_hb_packet(raw, channel=0), 1, HB_KEY, {}) is None
+
+    def signed(body: bytes) -> bytes:
+        return gw.HEARTBEAT_MAGIC + body + b" " + gw._heartbeat_tag(HB_KEY, body)
+
+    for body in (
+        b"not json",
+        b'{"e":1,"s":"takeover","f":"!host0001","n":5}',
+        b'{"e":-1,"s":"up","f":"!host0001","n":5}',
+        b'{"e":true,"s":"up","f":"!host0001","n":5}',
+        b'{"e":"1","s":"handover","f":"!host0001","n":5}',
+        b'{"e":1.5,"s":"up","f":"!host0001","n":5}',
+        b'{"e":1e999,"s":"up","f":"!host0001","n":5}',
+        b'{"e":1,"s":"up","f":"!host0001","n":0}',
+        b'{"e":1,"s":"up","f":"!host0001"}',
+        b"x" * 200,
+    ):
+        assert gw.read_heartbeat(_hb_packet(signed(body)), 1, HB_KEY, {}) is None, body
+    text = {"fromId": "!x", "channel": 1, "decoded": {"portnum": "TEXT_MESSAGE_APP"}}
+    assert gw.read_heartbeat(text, 1, HB_KEY, {}) is None
+
+
+def _gw_with_channels(
+    tmp_path: Path, channels: list, key: bytes | None = NODES_KEY
+) -> gw.Gateway:
+    from types import SimpleNamespace as NS
+
+    keyfile = tmp_path / "nodes-key"
+    if key is not None:
+        keyfile.write_text(base64.b64encode(key).decode() + "\n")
+    g = gw.Gateway.__new__(gw.Gateway)
+    g.a = NS(
+        nodes_channel="ftx-nodes",
+        heartbeat_key_file=str(keyfile),
+        heartbeat_seq=str(tmp_path / "seq"),
+        heartbeat_seen=str(tmp_path / "seen.json"),
+        epoch_file=str(tmp_path / "epoch"),
+        handover_file=str(tmp_path / "ho"),
+    )
+    g.ch, g.me = 0, "!host0001"
+    g.heartbeat_setup(channels)
+    return g
+
+
+def test_no_nodes_channel_or_key_means_no_heartbeat_either_way(tmp_path: Path) -> None:
+    from types import SimpleNamespace as NS
+
+    sent: list = []
+    for case, (channels, key) in enumerate(
+        (
+            ([(0, 1, "exercise")], NODES_KEY),  # a radio with no nodes' channel
+            ([(0, 1, "exercise"), (1, 2, "ftx-nodes")], None),  # no key file
+            ([(0, 1, "exercise"), (1, 2, "ftx-nodes")], b"short"),  # a bad key
+        )
+    ):
+        (tmp_path / str(case)).mkdir()
+        g = _gw_with_channels(tmp_path / str(case), channels, key)
+        g.iface = NS(sendData=lambda payload, **kw: sent.append(payload))
+        assert g.nodes_ch is None
+        g.send_heartbeat("up")
+        raw = gw.heartbeat_payload(1, "handover", HB_KEY, "!stby0002", 5)
+        assert g.accept_heartbeat(_hb_packet(raw, frm="!stby0002")) is None
+    assert sent == []
+
+
+def test_counters_survive_a_restart_and_a_backward_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    channels = [(0, 1, "exercise"), (1, 2, "ftx-nodes")]
+    g = _gw_with_channels(tmp_path, channels)
+    monkeypatch.setattr(gw.time, "time", lambda: 1000.0)
+    assert [g.next_heartbeat_seq() for _ in range(2)] == [1000, 1001]
+    monkeypatch.setattr(gw.time, "time", lambda: 5.0)  # a clock set back
+    assert _gw_with_channels(tmp_path, channels).next_heartbeat_seq() == 1002
+    # The receiver keeps the last counter accepted across its own restart.
+    raw = gw.heartbeat_payload(2, "up", HB_KEY, "!stby0002", 50)
+    assert g.accept_heartbeat(_hb_packet(raw, frm="!stby0002")) is not None
+    again = _gw_with_channels(tmp_path, channels)
+    assert again.accept_heartbeat(_hb_packet(raw, frm="!stby0002")) is None
 
 
 def test_a_heard_heartbeat_is_recorded_for_the_failover_check(tmp_path: Path) -> None:
@@ -1233,10 +1344,11 @@ def test_a_heard_heartbeat_is_recorded_for_the_failover_check(tmp_path: Path) ->
 
     g = gw.Gateway.__new__(gw.Gateway)
     g.a = NS(heartbeat_file=str(tmp_path / "hb.json"))
+    before = time.monotonic()
     g.heard_heartbeat({"from": "!host0001", "epoch": 3, "state": "up"})
     got = json.loads((tmp_path / "hb.json").read_text())
     assert (got["epoch"], got["state"]) == (3, "up")
-    assert abs(got["heard_at"] - time.time()) < 5
+    assert before <= got["heard_monotonic"] <= time.monotonic()
 
 
 def test_the_host_sends_its_takeover_number_and_hands_over(tmp_path: Path) -> None:
@@ -1244,14 +1356,13 @@ def test_the_host_sends_its_takeover_number_and_hands_over(tmp_path: Path) -> No
 
     (tmp_path / "epoch").write_text("4\n")
     sent: list = []
-    g = gw.Gateway.__new__(gw.Gateway)
-    g.a = NS(epoch_file=str(tmp_path / "epoch"), handover_file=str(tmp_path / "ho"))
-    g.ch = 0
+    g = _gw_with_channels(tmp_path, [(0, 1, "exercise"), (1, 2, "ftx-nodes")])
     g.iface = NS(sendData=lambda payload, **kw: sent.append((payload, kw)))
     g.send_heartbeat("up")
-    assert gw.read_heartbeat(_hb_packet(sent[0][0]), 0)["epoch"] == 4
+    assert gw.read_heartbeat(_hb_packet(sent[0][0]), 1, HB_KEY, {})["epoch"] == 4
     assert sent[0][1]["portNum"] == gw.HEARTBEAT_PORT
     assert sent[0][1]["destinationId"] == "^all"
+    assert sent[0][1]["channelIndex"] == 1  # the nodes' channel, never 0
     sent.clear()
     (tmp_path / "ho").write_text("")
     old = gw.HANDOVER_REPEAT_S
@@ -1260,5 +1371,8 @@ def test_the_host_sends_its_takeover_number_and_hands_over(tmp_path: Path) -> No
         asyncio.run(asyncio.wait_for(g.heartbeat(), 5))
     finally:
         gw.HANDOVER_REPEAT_S = old
-    states = [gw.read_heartbeat(_hb_packet(p), 0)["state"] for p, _ in sent]
+    seen: dict[str, int] = {}
+    states = [
+        gw.read_heartbeat(_hb_packet(p), 1, HB_KEY, seen)["state"] for p, _ in sent
+    ]
     assert states == ["handover"] * 3

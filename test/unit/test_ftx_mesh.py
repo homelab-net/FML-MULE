@@ -39,24 +39,98 @@ def test_do_not_remove_last_link_or_touch_unlisted_interfaces() -> None:
     assert repair(CONFIG, [member("first", UP), member("other", [])]) == []
 
 
+def anchored(*links: dict[str, object]) -> list[dict[str, object]]:
+    anchor = runpy.run_path(str(SCRIPT))["ANCHOR"]
+    return [member(anchor, UP), *links]
+
+
 def test_shutdown_then_return(tmp_path: Path) -> None:
-    repair = runpy.run_path(str(SCRIPT))["reconcile"]
+    script = runpy.run_path(str(SCRIPT))
     manifest = tmp_path / "node.json"
     manifest.write_text(json.dumps({"mesh_links": CONFIG}))
     calls = []
-    links = [member("first", []), member("second", UP)]
+    links = anchored(member("first", []), member("second", UP))
+
+    def repair(manifest, read, update):  # noqa: ANN001, ANN202
+        script["reconcile"](manifest, read, update, lambda: script["ANCHOR"])
+
     repair(manifest, lambda: links, calls.append)
     assert calls == [[CONFIG[0], "nomaster"]]
-    links[0] = member(CONFIG[0], ["UP"], None)
+    links[1] = member(CONFIG[0], ["UP"], None)
     calls.clear()
     repair(manifest, lambda: links, calls.append)
     assert not calls
-    links[0] = member(CONFIG[0], UP, None)
+    links[1] = member(CONFIG[0], UP, None)
     repair(manifest, lambda: links, calls.append)
-    assert calls == [[CONFIG[0], "master", links[1]["master"]]]
+    assert calls == [[CONFIG[0], "master", links[2]["master"]]]
 
 
 def test_peer_carrier_loss_is_not_packet_loss() -> None:
     repair = runpy.run_path(str(SCRIPT))["changes"]
     peer = member(CONFIG[0], ["UP", "NO-CARRIER"])
     assert repair(CONFIG, [peer, member(CONFIG[1], UP)]) == [[CONFIG[0], "nomaster"]]
+
+
+def test_nothing_joins_bat0_before_the_anchor(tmp_path: Path) -> None:
+    """A member added before the anchor would take the originator address."""
+    script = runpy.run_path(str(SCRIPT))
+    manifest = tmp_path / "node.json"
+    manifest.write_text(
+        json.dumps({"mesh_links": ["mesh0"], "uplink_interface": "eth0"})
+    )
+    links = [member("mesh0", UP, None), member("eth0", UP, None)]
+    calls: list[list[str]] = []
+    script["reconcile"](manifest, lambda: links, calls.append, lambda: None)
+    assert calls == []
+    links.append(member(script["ANCHOR"], UP))
+    script["reconcile"](manifest, lambda: links, calls.append, lambda: script["ANCHOR"])
+    # The cable is a configured member too, not only the radios.
+    assert calls == [["mesh0", "master", "bat0"], ["eth0", "master", "bat0"]]
+
+
+def test_a_member_that_took_primary_rejoins_after_the_anchor(tmp_path: Path) -> None:
+    script = runpy.run_path(str(SCRIPT))
+    manifest = tmp_path / "node.json"
+    manifest.write_text(
+        json.dumps({"mesh_links": ["mesh0"], "uplink_interface": "eth0"})
+    )
+    links = anchored(member("mesh0", UP), member("eth0", UP))
+    calls: list[list[str]] = []
+    script["reconcile"](manifest, lambda: links, calls.append, lambda: "mesh0")
+    assert calls == [
+        ["mesh0", "nomaster"],
+        ["eth0", "nomaster"],
+        ["mesh0", "master", "bat0"],
+        ["eth0", "master", "bat0"],
+    ]
+    calls.clear()
+    script["reconcile"](manifest, lambda: links, calls.append, lambda: None)
+    assert calls == [], "an unknown primary changes nothing"
+
+
+@pytest.mark.parametrize(
+    ("stdout", "code", "expected"),
+    [
+        (
+            "[B.A.T.M.A.N. adv 2025.5, MainIF/MAC: bat0anchor/02:00:00:00:01:03 "
+            "(bat0/02:00:00:00:01:02 BATMAN_IV)]\n",
+            0,
+            "bat0anchor",
+        ),
+        (
+            "Error - interface bat0 is not present or not a batman-adv interface\n",
+            1,
+            None,
+        ),
+        ("", 0, None),
+    ],
+)
+def test_primary_interface_reads_batctl(
+    monkeypatch: pytest.MonkeyPatch, stdout: str, code: int, expected: str | None
+) -> None:
+    import subprocess
+
+    script = runpy.run_path(str(SCRIPT))
+    reply = subprocess.CompletedProcess([], code, stdout, "")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: reply)
+    assert script["primary_interface"]() == expected

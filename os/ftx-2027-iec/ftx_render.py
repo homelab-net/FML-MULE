@@ -59,6 +59,13 @@ MESH_DRIVERS = {"halow": "morse", "wifi": "mt76x2u"}
 MESH_BEARERS = tuple(MESH_DRIVERS)
 #: secrets.env key for every mesh link's SAE passphrase.
 MESH_SECRET = "MESH_SAE"  # noqa: S105 (a key name, not a secret)
+#: The nodes' shared secret: the nodes' LoRa channel key and the TAK host's
+#: heartbeat key are derived from it (ftx_radio.py, fml-lora-gw.py; B-26).
+NODES_SECRET = "NODES_KEY"  # noqa: S105 (a key name, not a secret)
+#: Where the node keeps it for the gateway's LoadCredential=, root-only.
+NODES_KEY_FILE = "/etc/fml-ftx/nodes.key"
+#: The nodes' channel name on a gateway radio (ftx_radio.NODES_CHANNEL).
+NODES_CHANNEL = "ftx-nodes"
 
 #: Keys that would put a secret into a file meant to be copied between nodes.
 #: The check is by key name, which is the mistake that actually happens.
@@ -145,12 +152,32 @@ def find_secret_keys(data: Any, where: str = "") -> list[str]:  # noqa: ANN401
     return found
 
 
+#: The Program Owner's FTX radio decisions, laid over the region profile.
+OWNER_DECISIONS = "os/ftx-2027-iec/owner-decisions.yml"
+
+
 def load_region(region_id: str, root: Path = REPO) -> dict[str, Any]:
-    """Read the access point parameters from the repository's region profile."""
+    """Read the repository's region profile, with the owner's FTX decisions.
+
+    owner-decisions.yml may set a value the profile leaves undecided, for
+    this exercise only; it never overrides a value the profile has decided.
+    """
     path = root / "regions" / region_id / "profile.yml"
     if not path.is_file():
         raise DeploymentError(f"region profile {path} does not exist")
-    return _load_yaml(path)
+    region = _load_yaml(path)
+    decisions = root / OWNER_DECISIONS
+    overlay = (_load_yaml(decisions) if decisions.is_file() else {}) or {}
+    for section, values in (overlay.get(region_id) or {}).items():
+        target = region.setdefault(section, {})
+        for key, value in values.items():
+            if target.get(key, "TBD") not in ("TBD", None, value):
+                raise DeploymentError(
+                    f"owner-decisions.yml sets {section}.{key}, which the "
+                    f"region profile {region_id} already decides"
+                )
+            target[key] = value
+    return region
 
 
 def resolve_ap(deployment: dict[str, Any], region: dict[str, Any]) -> dict[str, Any]:
@@ -296,8 +323,9 @@ def resolve_mesh(
 def node_mac(deployment: dict[str, Any], index: int, device: int) -> str:
     """Return a stable, locally administered MAC for one of a node's devices.
 
-    Unique per deployment, node index and device (1 br0, 2 bat0), so it does
-    not depend on /etc/machine-id, which a cloned SD card repeats.
+    Unique per deployment, node index and device (1 br0, 2 bat0, 3 the bat0
+    anchor), so it does not depend on /etc/machine-id, which a cloned SD card
+    repeats.
     """
     d = hashlib.sha256(str(deployment.get("name", "")).encode()).digest()
     return f"02:{d[0]:02x}:{d[1]:02x}:{d[2]:02x}:{index:02x}:{device:02x}"
@@ -410,7 +438,13 @@ def check(deployment: dict[str, Any], node: dict[str, Any], root: Path = REPO) -
 
 def join_secrets(index: int, values: dict[str, str]) -> dict[str, str]:
     """B-26, TBR-SEC-01: issue replica access only to the designated standby."""
-    allowed = {"WIFI_PSK", "MESHTASTIC_PSK", MESH_SECRET, "HOST_CA_PEM_B64"}
+    allowed = {
+        "WIFI_PSK",
+        "MESHTASTIC_PSK",
+        MESH_SECRET,
+        NODES_SECRET,
+        "HOST_CA_PEM_B64",
+    }
     if index == STANDBY_INDEX:
         allowed.add("REPLICA_TOKEN")
     return {key: value for key, value in values.items() if key in allowed}
@@ -463,6 +497,9 @@ def plan(
         "etc/systemd/network/12-ftx-uplink.network": "uplink.network",
         "etc/systemd/network/13-ftx-bat0.netdev": "bat0.netdev",
         "etc/systemd/network/14-ftx-bat0.network": "bat0.network",
+        # bat0's first member, holding the originator address (B-13).
+        "etc/systemd/network/13-ftx-anchor.netdev": "anchor.netdev",
+        "etc/systemd/network/14-ftx-anchor.network": "anchor.network",
         "etc/systemd/network/20-ftx-wan.network": "wan.network",
         "etc/hostapd/ftx.conf": "hostapd.conf",
         "etc/dnsmasq.d/ftx.conf": "dnsmasq.conf",
@@ -475,6 +512,7 @@ def plan(
         else "chrony-access.conf",
         "etc/systemd/system/ftx-hostapd.service": "units/ftx-hostapd.service",
         "etc/systemd/system/ftx-mesh.service": "units/ftx-mesh.service",
+        "etc/systemd/system/ftx-mesh.timer": "units/ftx-mesh.timer",
         "etc/systemd/system/ftx-status.service": "units/ftx-status.service",
         "etc/systemd/system/ftx-status.timer": "units/ftx-status.timer",
         # A hung board reboots itself (backlog B-22).
@@ -537,6 +575,21 @@ def plan(
             }
     if n.lora_device:
         files["etc/systemd/system/ftx-lora-gw.service"] = "units/ftx-lora-gw.service"
+    # B-26: a reboot can interrupt a role change before either role is safe.
+    for service in (
+        "nginx",
+        "opentakserver",
+        "cot_parser",
+        "eud_handler_ssl",
+        "ftx-ots-bootstrap",
+        "ftx-setup",
+        "ftx-heal",
+        "ftx-replica-export",
+        "ftx-replica-pull",
+        "ftx-failover",
+    ):
+        guard = f"etc/systemd/system/{service}.service.d/ftx-role.conf"
+        files[guard] = "units/ftx-role.conf"
     return files
 
 
@@ -593,6 +646,17 @@ def values_for(
             # (!xxxxxxxx) whose traffic is dropped". Omission disables the
             # file check. Only the host and its standby share the list (B-18).
             common += " --refused-radios /etc/fml-ftx/refused-radios.txt"
+        # The TAK host's heartbeat rides the nodes' own channel with a keyed
+        # hash (B-26; Program Owner, 2026-12-18). Without NODES_KEY, as on a
+        # node joined before it existed, no heartbeat is sent or accepted, so
+        # nothing takes over by itself until the node joins again.
+        if secrets.get(NODES_SECRET):
+            common += (
+                f" --nodes-channel {NODES_CHANNEL}"
+                " --heartbeat-key-file %d/nodes-key"
+                " --heartbeat-seq /var/lib/fml-ftx/gw/heartbeat-seq"
+                " --heartbeat-seen /var/lib/fml-ftx/gw/heartbeat-seen.json"
+            )
         if n.role == "authority":
             # Relays between OpenTAKServer and LoRa all the time.
             # Radios refused from the setup wizard, and the TAK users it heard
@@ -621,6 +685,7 @@ def values_for(
         "role": n.role,
         "br0_mac": node_mac(deployment, n.index, 1),
         "bat0_mac": node_mac(deployment, n.index, 2),
+        "anchor_mac": node_mac(deployment, n.index, 3),
         "address": str(n.address),
         "prefixlen": n.network.prefixlen,
         "netmask": str(n.network.netmask),
@@ -642,6 +707,27 @@ def values_for(
         "map_rows": map_rows,
         "deployment_name": deployment.get("name", "exercise"),
         "gw_args": gw_args,
+        # systemd.exec(5), LoadCredential=: "The data is only accessible to the
+        # user associated with the unit, via the User=/DynamicUser= settings
+        # (as well as the superuser)", at $CREDENTIALS_DIRECTORY, which the
+        # gateway's arguments name as %d (systemd.unit(5): "Credentials
+        # directory"). The file itself stays root-only, mode 0600.
+        "gw_credentials": (
+            f"LoadCredential=nodes-key:{NODES_KEY_FILE}"
+            if n.lora_device and secrets.get(NODES_SECRET)
+            else "# No nodes' key: no heartbeat (B-26)."
+        ),
+        "recover_gateway": (
+            "ExecStartPre=+/usr/bin/python3 /opt/fml-ftx/repo/"
+            "os/ftx-2027-iec/ftx_replica.py recover"
+            if n.role == "access" and n.index == STANDBY_INDEX
+            else (
+                "ExecStartPre=+/usr/bin/python3 /opt/fml-ftx/repo/"
+                "os/ftx-2027-iec/ftx_replica.py check-role"
+            )
+            if n.role == "authority"
+            else ""
+        ),
         "lora_device": n.lora_device or "",
         "gw_user": gw_user,
         "bootstrap_args": f"--create-user {gw_user}" if n.lora_device else "",
@@ -720,6 +806,14 @@ def render(
             if rel.startswith("etc/wpa_supplicant/"):
                 p.chmod(0o600)  # carries the mesh passphrase
             written.append(p)
+    if n.lora_device and secrets.get(NODES_SECRET):
+        # The gateway's heartbeat key source (B-26), root-only; the unit
+        # passes it with LoadCredential=.
+        p = out / NODES_KEY_FILE.lstrip("/")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(secrets[NODES_SECRET] + "\n", "utf-8")
+        p.chmod(0o600)
+        written.append(p)
     for m in maps:
         p = out / "var/lib/fml-ftx/www/sources" / f"{m['id']}.xml"
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -759,6 +853,8 @@ def render(
                 "lora": bool(n.lora_device),
                 # The interfaces install.sh starts wpa_supplicant@ on (B-13).
                 "mesh_links": [x["interface"] for x in links],
+                # ftx_mesh.py adds the cable to bat0 after the anchor.
+                "uplink_interface": n.uplink_interface,
                 "mesh_drivers": {
                     x["interface"]: MESH_DRIVERS[x["bearer"]] for x in links
                 },

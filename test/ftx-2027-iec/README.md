@@ -4,12 +4,15 @@ The end to end check of an FTX node on an ordinary Linux machine, after
 `os/ftx-2027-iec/install.sh --lab`:
 
 - `lab-up.sh` starts the installed services by hand, for a machine without
-  systemd as PID 1, on a bridge holding the node address.
+  systemd as PID 1, on a bridge holding the node address. In the isolated
+  replica trial, Python starts the native listener in its own session
+  so the test can stop the listener and its forked workers together.
 - `setup_layout.py` renders the initial, administrator and disconnect
   review forms with synthetic inputs in offline Chromium. It checks
-  for visible cancel and confirmation controls and horizontal
-  overflow and maps taps on three displayed tiles back to their pixels
-  at 320, 390 and 768 CSS pixels wide. No map download or real phone is
+  for horizontal overflow with the radio controls expanded, visible
+  cancel and confirmation controls on the disconnect review, channel
+  replacement confirmation and maps taps on three displayed tiles back
+  to their pixels at 320, 390 and 768 CSS pixels wide. No map download or real phone is
   involved. The installed login check runs separately.
 - `lab_smoke.py` drives the node the way a phone does, with synthetic clients:
   administrator password replacement, enrollment over 8446, mutual-TLS CoT on
@@ -27,7 +30,10 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   through the LoRa gateway's code, both apps' forms both ways (backlog B-20).
 - `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway
   stops, then plugs a second radio in its place and checks it is set up and the
-  gateway comes back on it (backlog B-22).
+  gateway comes back on it (backlog B-22). The radio swap tests in
+  `test/unit/test_ftx_setup.py` exercise the gateway pre-start tool with a
+  synthetic replacement. They inject file and directory sync failures and
+  check the complete node record, retry and gateway link (O-11).
 - `dm-twin.py` sends direct messages both ways between a phone on node B and a
   person behind node A while HaLow is down, through node B's gateway and two
   simulated radios, and checks the other phones on node B do not get them.
@@ -38,9 +44,11 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   refusal without relaying the second, then relays after **Allow**.
   This tests neither the download transport nor physical radios.
 - `failover-twin.py` sends the TAK host's heartbeat between two simulated
-  radios and lets the takeover check decide: no takeover while the host is
-  heard on LoRa, a takeover after 3 minutes silent, the old host stepping down
-  (backlog B-26).
+  radios on the nodes' channel, with its keyed hash, and lets the takeover
+  check decide: a heartbeat made with another key and one with an old
+  counter are not recorded; no takeover while the host is heard on LoRa, a
+  takeover after 3 minutes of simulated monotonic silence, the old host
+  stepping down (backlog B-26).
 
 - `mesh-hwsim.sh`, on a Linux VM or machine with `mac80211_hwsim` (not CI):
   two nodes from the renderer's own files, linked by batman-adv over an 802.11s
@@ -64,10 +72,33 @@ The new PID namespace does not see
 processes in the parent namespace. The test uses the VM's installed files,
 database and configuration, so take a snapshot first.
 
+### HTTPS identity in the disposable lab
+
+Prepare the exercise service certificate with the deployment guide's
+**Local CA trust** procedure. In a disposable VM use the issue and select
+steps from the Lint workflow's Chromium staging step. The selected
+snippet belongs at `/etc/nginx/snippets/ftx-browser-tls.conf`. Do not
+reconfigure a field node for this trial.
+
+In the isolated runners only, `lab-up.sh` bind-mounts a temporary copy
+of the nginx site. It reuses the validated browser snippet for 8446
+enrollment and 8443 Marti. The client checks the exercise CA and the
+requested service DNS SAN before sending enrollment credentials. A
+common name alone fails. Enrollment and the retired signup check refuse
+redirects. Port 8089 checks the separate OTS-issued DNS SAN
+`opentakserver` against the exercise CA. This is not evidence that 8089
+matches the deployment domain. Wrong-name controls require an explicit
+hostname mismatch on all four TLS listeners.
+
+The installed site, native certificate and signing keys remain unchanged.
+Running the strict client against the default site can fail on a name
+mismatch. Keep that failure visible. Check both native phone platforms
+and the restored host separately before considering a field change.
+
 From the repository root on the disposable VM:
 
 ```sh
-sudo unshare --net --pid --fork --mount-proc --kill-child \
+sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
   /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/offline_smoke.py \
   --secrets /etc/fml-ftx/ots-admin.env --out /tmp/ftx-offline.json
 ```
@@ -83,13 +114,49 @@ This demonstrates the single-node lab's WAN independence when executed.
 It does not qualify physical Wi-Fi, a second node, browser assets, handset
 GPS, real radios or physical reboot. Those remain separate scenarios.
 
+## Interrupted setup (B-16 and O-11)
+
+Use a disposable isolated guest and synthetic settings only. Compare a
+clean boot with a reset after each of the deployment, node and secrets
+writes. Start the rendered path watcher with only the private recovery
+record in `/etc/fml-ftx`. Check that the installer receives the entire
+original selection once. A competing wizard request cannot replace it.
+Verify host and access inputs separately, including secret scope. Check
+the wizard refuses reads and writes while recovery is incomplete.
+Keep the pending file and all credentials out of evidence.
+
+Observe setup exit, installation and the eventual service restart
+separately. An input-only replay with a stand-in installer gives no
+evidence of successful installation. See the deployment guide for the
+physical battery swap and failure procedure.
+
 ## Bootstrap and account revocation (Epic 2.5)
 
-The isolated workload job also enrolls two test users and checks the
-Marti roster over 8443 using their original certificates. After the
-blocklist changes, one request should receive 403 and the control 200.
-This checks fresh requests only. Existing native streams require a
-separate disconnect and reconnection demonstration.
+The isolated workload job checks the Marti roster over 8443. It enrolls
+two synthetic devices on one account, keeps both key pairs in separate
+temporary directories and records whether the first still works after
+the second enrollment. This observation grants no revocation credit.
+After the account block and nginx reload, require 403 for both devices.
+Enroll a replacement under a separate synthetic account. Require 200
+for the replacement and the unaffected control, and 403 again for both
+previous devices. These HTTP checks cover fresh requests only.
+
+On 8089, first prove delivery to an established client. After blocking,
+require both previous certificates to complete TLS and then see EOF
+without application data. Silence fails. Use a fresh replacement chat
+received by the control to observe whether the established client still
+receives traffic. A missing message alone gives no cutoff credit.
+Stop the isolated listener group and require closure on both original
+sockets. Start it again, repeat both denials and require new position
+and chat delivery between authorized clients. This checks the installed
+listener directly. Test the deployed service restart and phone recovery
+separately.
+
+The same job verifies each original chain with OpenSSL against only
+the lab CA. It checks the current time and then a verification instant
+one second past the leaf's encoded expiry. An issuer error alone does
+not count as a client expiry refusal. This offline check changes no
+clock and does not demonstrate handset or live listener expiry behavior.
 
 The authority's nginx unit depends on the existing administrator bootstrap.
 The lab startup script runs bootstrap before starting nginx. Bootstrap
@@ -138,7 +205,12 @@ Both fail fresh login at the source. The first restore denies the first
 and accepts the second, demonstrating a missing change. Never promote
 this deliberately stale fixture. Export again under the same takeover
 number, pull into the retained directory, then restore into a second
-fresh database. Require denial for both blocked participants and fresh
+fresh database through the promotion path. In private directories use
+the installed host as the source of the standby shape and final manifest.
+Require a hold on the installation boot. Simulate a new boot identifier
+and check the real isolated bridge before starting the restored web test.
+The installer and machine restart are omitted. Require denial for both
+blocked participants and fresh
 login for the unaffected third participant. Each login uses its own
 session and participant certificate. An outage or unexpected error
 does not count as a successful denial. No check here establishes how
@@ -184,6 +256,23 @@ browser leaf selection helper with synthetic OpenSSL material, and the
 blocked-account map. Database commands are substituted; these tests do not
 establish a real SQL restore, service startup, handset trust, or distributed
 revocation. The above live test remains required.
+
+## Standby transfer interruption (O-11)
+
+Use synthetic copies with distinct export times, data and refused radios.
+On a disposable standby, interrupt local publication before and after
+the manifest change and again after the archive rename. Check the
+recovered checksum against the committed manifest, then check the actual
+radio refusal file. A verified older copy is expected only before the
+new manifest commits. Repeat after a successful pull and orderly shutdown.
+
+With an interrupted transfer pending, damage the only matching copy.
+The standby gateway pre-start command should fail repeatedly until a
+verified copy is available. Confirm startup and refusal enforcement
+after repair. Repeat without an interruption marker to show that
+unrelated backup damage does not stop ordinary gateway startup.
+Re-render the standby unit first. Exercise host and other access roles
+separately to verify they have no standby pre-start step.
 
 ## Status freshness
 
@@ -369,8 +458,10 @@ not a general-purpose anonymizer or a substitute for evidence requirements.
 
 On a disposable provisioned lab, stage the exact reviewed compiled UI
 artifact and install the verified local CA into the browser's trust store.
-Preinstall Playwright and its Chromium browser on the test host before
-isolating it; neither is installed on a MULE. Use a synthetic ordinary
+Before isolation, use the Chromium staging step in the Lint workflow
+to install Playwright, Chromium, Pillow, zxing-cpp and PyYAML on the test
+host. The layout check reads the synthetic node file with PyYAML.
+The decoder and browser are test tools only. Use a synthetic ordinary
 account and the existing isolated namespace with only lo and br0, no
 IPv4 or IPv6 default route. Set the two browser test environment variables
 privately, then run:
@@ -382,8 +473,11 @@ python test/ftx-2027-iec/browser_ui_smoke.py \
 
 The compiled browser test also checks that the native iTAK settings route
 denies anonymous reads. After login it checks the exact server-only response
-against the configured exercise origin and CoT port. It records no code,
-requests no ATAK token and does not test a phone camera or native import.
+against the configured exercise origin and CoT port. In each viewport
+it opens the iTAK dialog, checks the whole canvas is in view and decodes
+the rendered screen in memory. Only one symbol containing the exact
+settings passes. It records no image or code, requests no ATAK token
+and does not test a phone camera or native import.
 
 If the staged map configuration uses a distinct verified local map HTTPS
 origin, supply it using the optional maps-origin argument. The browser
@@ -490,31 +584,33 @@ Wi-Fi association, native handset behavior, B-local map serving,
 distributed failover or historical access. The same check now stages a
 test-only Chromium installation and the public exercise CA before
 isolation, then runs the compiled browser smoke from EUD B.
-The test uses the existing native enrollment trust behavior (CA
-verification without hostname verification). Physical and browser
-qualification remain separate. CI artifacts contain aggregate
+This runner uses the [disposable HTTPS
+site](#https-identity-in-the-disposable-lab) and strict enrollment name
+checks. Physical and browser qualification remain separate. CI artifacts contain aggregate
 synthetic results only; no raw service logs or credentials.
 
-### Compare primary interface selection
+### The bat0 anchor and the unanchored control
 
-For B-24, keep the normal WAN run as the acceptance gate. In a second
-fresh, disposable lab with the dummy driver available, repeat the
-workflow's isolated cold start after the same provisioning steps.
-Use a separate output file.
+Each node's bat0 starts with a peerless dummy member, `bat0anchor`,
+outside the bridge, as installed (`templates/anchor.netdev`,
+`ftx_mesh.py`). It keeps each node's batman-adv originator address fixed
+when a radio stops. The lab builds it by default and checks it is the
+primary on both nodes before and after the run.
+
+Without it the first radio is primary. Stopping that radio gives the
+node a new originator address, and its peer kept routing B's clients to
+the old one until it would be purged, up to 200 s. That was the
+intermittent failure at `halow stopped` on #296, #312 and #315
+(`ftx_mesh.py` quotes the kernel source). To reproduce it, run the
+same command in a second fresh, disposable lab with `--unanchored` and
+a separate output file:
 
 ```sh
 sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
   /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/wan_data_flow.py \
-  --stable-primary --out /tmp/ftx-comparison.json \
+  --unanchored --out /tmp/ftx-comparison.json \
   --browser-python /opt/ftx-browser-test/bin/python
 ```
-
-The comparison adds a peerless dummy member first on each node,
-outside the bridge. Both radio surrogates remain attached at startup.
-The lab checks the primary on both nodes before and after the run.
-Keep the partition, return and application checks in both runs.
-Discard a comparison if either node reports a different primary.
-No installed configuration changes.
 
 Compare `stable_primary` and `icmp_wait_s` in the summaries. The probe
 clock starts after any explicit repair and ends with a reply. A timeout

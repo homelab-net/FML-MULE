@@ -102,9 +102,10 @@ Read this out, or hand it over, before anyone enrolls (CONOPS sections 55 to
 > network and hardware addresses and the pages and maps it asked for, and the
 > radio gateway logs the callsigns and radio numbers of messages it relays,
 > not their text. Nothing is sent to the internet. The exercise administrators
-> can see all of it. It is deleted from the nodes after the exercise, unless
-> the administrators tell you they are keeping the exercise record and for how
-> long. Your own phone and radio keep their own copies until you delete them.
+> can see all of it. The exercise record stays on the TAK host for 30 days
+> after the exercise ends, then it is deleted; the backup node's copy is
+> deleted when the exercise ends. Your own phone and radio keep their own
+> copies until you delete them.
 > Do not use this network for anything private.
 
 Sources: OpenTAKServer 1.8.4's database models (`euds`, `eud_stats`,
@@ -114,8 +115,11 @@ True` in its `defaultconfig.py`); `ftx_replica.py` (the copy, every 5
 minutes); nginx's access log, dnsmasq's leases and the system journal (hostapd
 and dnsmasq); the LoRa gateway's `log()` lines in `test/bench/fml-lora-gw.py`,
 which name sender, recipient and kind but never message text. If the
-administrators keep the record, they decide and say for how long; this build
-sets no retention period beyond the teardown.
+Program Owner, 2026-12-18: "Keep alive / stored on primary host for 30 days
+after endex", so the record for the 2027-01-23 exercise is kept on the host
+until 2027-02-22. This build does not delete it by itself: run the teardown
+(DEPLOYMENT-GUIDE.md section 13) on the host on that day, and on the backup
+node when the exercise ends.
 
 Before a node join, check both nodes run the same exercise build.
 Earlier builds put approval tokens in request paths. Keep old proxy
@@ -134,8 +138,18 @@ Changing versions does not invalidate previously issued credentials.
    using [nominal cases N1–N9](BEARER-ACCEPTANCE.md).
 4. `http://status.ftx.lan/` on each node: every line green, clock plausible.
 5. Two test phones on different nodes see each other and exchange a chat.
-6. Set up participants' radios: plug each into the host, **Set up this radio**
-   on the setup page (`https://ots.ftx.lan/setup/`, section 3), unplug.
+6. Connect one participant radio at a time to the host. Leave the gateway
+   connected. In section 3 of `https://ots.ftx.lan/setup/`, select **Check
+   USB response** and reload. For an approved replacement, open **Change
+   radio settings**, confirm and press **Set up this radio**. Check the
+   result before unplugging. Confirm delivery separately.
+
+### After power loss or a battery swap
+
+Use independent communications until the [O-11 recovery
+checks](DEPLOYMENT-GUIDE.md#battery-swap-trial) pass. Confirm the active
+host, time, last accepted changes and denied access before resuming.
+Check a fresh position and chat. Record any repair or missing change.
 
 ### At enrollment
 
@@ -157,6 +171,10 @@ Changing versions does not invalidate previously issued credentials.
   allowed clients reconnect.
   Their radio still reaches the mesh until the channel key changes
   (`DEPLOYMENT-GUIDE.md` section 7).
+- **Replace a lost phone:** keep the old account blocked. Verify the
+  participant and issue a separate exercise account. Confirm the new
+  device and an unaffected user can exchange fresh messages. Record
+  whether the old credentials were actually tested.
 - **Planned host shutdown:** on the host run
   `sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py handover`,
   wait a minute, then power it off. Node 2 takes over.
@@ -164,9 +182,10 @@ Changing versions does not invalidate previously issued credentials.
 
 ### After
 
-1. Decide whether to keep the exercise record. If yes, copy it off the host
-   first (`DEPLOYMENT-GUIDE.md` section 13).
-2. Preview and run teardown on every node (section 13). Keep a node out
+1. The exercise record stays on the TAK host for 30 days after the
+   exercise (Program Owner, 2026-12-18). Run teardown on the backup node now
+   and on the host on day 30 (`DEPLOYMENT-GUIDE.md` section 13).
+2. Preview and run teardown on each node when its day comes (section 13). Keep a node out
    of service if cleanup fails. Confirm the new setup network and check
    that the previous credentials fail before reuse.
 3. Remind participants to clear their phones and radios.

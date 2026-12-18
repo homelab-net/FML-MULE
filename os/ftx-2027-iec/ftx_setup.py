@@ -412,6 +412,10 @@ def add_users(
 # --- access -------------------------------------------------------------------
 
 
+class SignInUnavailable(Exception):
+    """The local TAK service could not verify an administrator sign-in."""
+
+
 class Gate:
     """Sign-in with the TAK administrator's password, sessions, and a lockout.
 
@@ -420,7 +424,9 @@ class Gate:
     """
 
     def __init__(
-        self, verify: Callable[[str], bool], clock: Callable[[], float] = time.time
+        self,
+        verify: Callable[[str], bool | None],
+        clock: Callable[[], float] = time.time,
     ) -> None:
         """verify(password) asks OpenTAKServer; sessions live in memory only."""
         self.verify = verify
@@ -437,7 +443,7 @@ class Gate:
         return len(self.failures) >= MAX_FAILED_LOGINS
 
     def login(self, password: str) -> str | None:
-        """Return a new session id for the right password, else None."""
+        """Return a session or None for a refusal. Report outages separately."""
         with self.lock:
             if self.locked():
                 return None
@@ -445,6 +451,9 @@ class Gate:
         with self.lock:
             if not ok:
                 self.failures.append(self.clock())
+                # TBR-HA-01: preserve the attempt limit through a TAK outage.
+                if ok is None:
+                    raise SignInUnavailable
                 return None
             sid = secrets.token_urlsafe(32)
             self.sessions[sid] = (self.clock() + SESSION_S, secrets.token_urlsafe(16))
@@ -479,17 +488,19 @@ class Gate:
             return entry[1]
 
 
-def admin_verifier(api: Callable[[], OtsApi]) -> Callable[[str], bool]:
+def admin_verifier(api: Callable[[], OtsApi]) -> Callable[[str], bool | None]:
     """Check a password against OpenTAKServer's administrator login."""
 
-    def verify(password: str) -> bool:
+    def verify(password: str) -> bool | None:
         try:
             status, _ = api().post(
                 "/api/login", {"username": "administrator", "password": password}
             )
-        except OSError:
-            return False
-        return status == 200
+        except (OSError, http.client.HTTPException, ValueError):
+            return None
+        if status == http.HTTPStatus.TOO_MANY_REQUESTS or status >= 500:
+            return None
+        return status == http.HTTPStatus.OK
 
     return verify
 
@@ -793,6 +804,9 @@ def request_apply(staging: Path) -> Callable[[dict[str, Any]], None]:
                 except FileExistsError as error:
                     raise SetupError("Another setup action is pending.") from error
             return
+        if "configure" in req:
+            publish_record(dest, json.dumps(req))
+            return
         path = staging / "request.json.new"
         path.write_text(json.dumps(req))
         os.replace(path, dest)
@@ -1072,6 +1086,9 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
     }
 
 
+sys.path.insert(0, str(HERE))
+from ftx_durable import publish_record, sync_directory  # noqa: E402
+
 sys.path.insert(0, str(HERE.parents[1]))
 from mule.sysfs import NETWORK_ROOT as SYS_NET  # noqa: E402
 from mule.sysfs import network_modules  # noqa: E402
@@ -1183,6 +1200,8 @@ def host_config(
         "MESHTASTIC_PSK": base64.b64encode(rand(MESHTASTIC_PSK_BYTES)).decode(),
         # The mesh links' SAE passphrase (backlog B-13), shared with every node.
         "MESH_SAE": "".join(alphabet[b % len(alphabet)] for b in rand(MESH_SAE_LENGTH)),
+        # The nodes' LoRa channel and heartbeat key (B-26), shared with every node.
+        "NODES_KEY": base64.b64encode(rand(MESHTASTIC_PSK_BYTES)).decode(),
         "OTS_ADMIN_PASSWORD": admin_password,
     }
     return deployment, node_for(1), secrets_env
@@ -1190,6 +1209,9 @@ def host_config(
 
 #: The marker that says this node has not been set up yet.
 SETUP_MARKER = "setup-mode"
+CONFIG_PENDING = "configure.pending"
+CONFIG_FAILED = "configure.failed"
+CONFIG_INSTALLING = "configure.installing"
 #: Setup mode's own network, apart from DEFAULT_PREFIX.
 SETUP_LAN = "10.78.0.0/16"
 SETUP_ADDRESS = "10.78.0.1"
@@ -1245,12 +1267,15 @@ def write_conf(
     import yaml
 
     conf.mkdir(parents=True, exist_ok=True)
-    (conf / "deployment.yml").write_text(yaml.safe_dump(deployment, sort_keys=False))
-    (conf / "node.yml").write_text(yaml.safe_dump(node, sort_keys=False))
-    sec = conf / "secrets.env"
-    sec.touch(mode=0o600)
-    sec.chmod(0o600)
-    sec.write_text("".join(f"{k}={v}\n" for k, v in env.items()))
+    publish_record(
+        conf / "deployment.yml",
+        yaml.safe_dump(deployment, sort_keys=False),
+        public=True,
+    )
+    publish_record(
+        conf / "node.yml", yaml.safe_dump(node, sort_keys=False), public=True
+    )
+    publish_record(conf / "secrets.env", "".join(f"{k}={v}\n" for k, v in env.items()))
 
 
 def in_join_network(address: str) -> bool:
@@ -1282,6 +1307,11 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
     (an interface name that matches nothing), so nodes in setup mode never meet
     each other's DHCP. Its Wi-Fi is the setup Wi-Fi printed by the installer.
     """
+    if any(
+        (conf / name).exists()
+        for name in (CONFIG_PENDING, CONFIG_FAILED, CONFIG_INSTALLING)
+    ):
+        raise SetupError("configuration in progress or interrupted")
     if (conf / "deployment.yml").exists() and not (conf / SETUP_MARKER).exists():
         raise SetupError("this node is already set up; nothing was changed")
     wifi = conf / "setup-wifi.txt"
@@ -1300,10 +1330,10 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
     deployment["lan"] = {"prefix": SETUP_LAN, "authority_address": SETUP_ADDRESS}
     node["address"] = SETUP_ADDRESS
     node["uplink_interface"] = "setupnone0"
+    conf.mkdir(parents=True, exist_ok=True)
+    publish_record(conf / SETUP_MARKER, "")
     write_conf(conf, deployment, node, env)
-    (conf / SETUP_MARKER).write_text("")
-    wifi.touch(mode=0o600)
-    wifi.write_text(f"SETUP_SSID={ssid}\nSETUP_PASSPHRASE={env['WIFI_PSK']}\n")
+    publish_record(wifi, f"SETUP_SSID={ssid}\nSETUP_PASSPHRASE={env['WIFI_PSK']}\n")
     return {"ssid": ssid, "passphrase": env["WIFI_PSK"]}
 
 
@@ -1311,6 +1341,51 @@ def configure(conf: Path, req: dict[str, Any]) -> None:
     """As root: write the wizard's chosen configuration and leave setup mode."""
     write_conf(conf, req["deployment"], req["node"], req["secrets"])
     (conf / SETUP_MARKER).unlink(missing_ok=True)
+    sync_directory(conf)
+
+
+def apply_configuration(conf: Path, req: Path, chosen: dict[str, Any]) -> int:
+    """Recover the root-owned input bundle only while still in setup mode."""
+    pending = conf / CONFIG_PENDING
+    failed = conf / CONFIG_FAILED
+    installing = conf / CONFIG_INSTALLING
+    try:
+        if not (conf / SETUP_MARKER).exists() or failed.exists() or installing.exists():
+            raise SetupError("configuration unavailable")
+        if pending.exists():
+            chosen = json.loads(pending.read_text())
+        else:
+            publish_record(pending, json.dumps(chosen))
+        # The wizard owns staging. Only the private copy controls recovery.
+        req.unlink(missing_ok=True)
+        sync_directory(req.parent)
+        configure(conf, chosen)
+        # Never replay installer side effects automatically. The installer
+        # clears this marker after flushing its output and before reboot.
+        publish_record(installing, "")
+        pending.unlink()
+        sync_directory(conf)
+        subprocess.run(  # noqa: S603 - installed script and fixed arguments
+            ["/bin/bash", str(HERE / "install.sh"), "--configure"], check=True
+        )
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        subprocess.CalledProcessError,
+    ):
+        if pending.exists() or installing.exists():
+            publish_record(failed, "")
+            pending.unlink(missing_ok=True)
+            installing.unlink(missing_ok=True)
+            sync_directory(conf)
+        req.unlink(missing_ok=True)
+        sync_directory(req.parent)
+        print("configuration refused or interrupted; check the node", file=sys.stderr)
+        return 1
+    return 0
 
 
 #: Accounts nginx refuses on the Marti API (8443), one regex a line. A blocked
@@ -1354,12 +1429,10 @@ def write_blocked(conf: Path, names: list[str], reload: Callable[[], object]) ->
     if path.exists() and path.read_text() == text and not marker.exists():
         return False
     marker.touch()
-    tmp = path.with_suffix(".new")
-    tmp.write_text(text)
-    tmp.chmod(0o644)
-    os.replace(tmp, path)
+    publish_record(path, text, public=True)
     reload()
     marker.unlink()
+    sync_directory(conf)
     return True
 
 
@@ -1387,13 +1460,12 @@ def write_refused(conf: Path, nodes: list[str]) -> None:
     if bad:
         raise SetupError(f"not a radio node id: {bad[0]!r}")
     path = conf / REFUSED_RADIOS
-    tmp = path.with_suffix(".new")
-    tmp.write_text(
+    publish_record(
+        path,
         "# Written by ftx_setup.py: radios refused in the setup wizard.\n"
-        + "".join(f"{n}\n" for n in sorted(set(nodes)))
+        + "".join(f"{n}\n" for n in sorted(set(nodes))),
+        public=True,
     )
-    tmp.chmod(0o644)
-    os.replace(tmp, path)
 
 
 def heard_radios(path: Path = HEARD_FILE) -> list[dict[str, Any]]:
@@ -1438,39 +1510,74 @@ def qr_svg(text: str) -> str | None:
     return img.to_string(encoding="unicode")
 
 
+def gateway_radio(conf: Path | None) -> str | None:
+    """Return the reserved path, empty if unassigned, None if unknown."""
+    import yaml
+
+    if conf is None:
+        return None
+    try:
+        node = yaml.safe_load((conf / "node.yml").read_text())
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+    if not isinstance(node, dict) or node.get("role") not in ("authority", "access"):
+        return None
+    dev = node.get("lora_device", "")
+    return dev if isinstance(dev, str) else None
+
+
+def reserved_radio(dev: str, gateway: str) -> bool:
+    """Protect a gateway named by tty path or a by-id alias."""
+    try:
+        return bool(gateway) and Path(dev).resolve() == Path(gateway).resolve()
+    except (OSError, RuntimeError):
+        return True
+
+
 def set_up_radio(
     conf: Path,
     staging: Path,
     dev: str,
     devices: list[str],
     run: Callable[[list[str]], subprocess.CompletedProcess[str]],
+    *,
+    check_only: bool = False,
 ) -> str:
-    """As root: set the plugged-in radio dev to the exercise's channel.
-
-    Only a device that is plugged in now, and never this node's own gateway
-    radio, which the gateway holds open.
-    """
-    import yaml
-
-    node = yaml.safe_load((conf / "node.yml").read_text()) or {}
+    """Recheck the device and gateway reservation at privileged execution."""
+    gateway = gateway_radio(conf)
     if dev not in devices:
         result = "That radio is no longer plugged in."
-    elif dev == node.get("lora_device"):
-        result = "That is this node's own gateway radio; it was set up with the node."
+    elif gateway is None:
+        result = "Gateway assignment unavailable. Check node setup."
+    elif reserved_radio(dev, gateway):
+        result = "That is this node's own gateway radio. Leave it connected."
     else:
-        cmd = [GW_PYTHON, str(HERE / "ftx_radio.py"), "configure", "--dev", dev]
+        action = "check" if check_only else "configure"
+        cmd = [GW_PYTHON, str(HERE / "ftx_radio.py"), action, "--dev", dev]
+        name = Path(dev).name
         try:
             done = run([*cmd, "--conf", str(conf)])
         except subprocess.TimeoutExpired:
-            done = subprocess.CompletedProcess(cmd, 1, "", "no answer in time")
-        text = (done.stdout + done.stderr).strip().splitlines()
-        last = text[-1] if text else ""
-        result = (
-            f"{Path(dev).name}: {last or 'set up'}. Unplug it."
-            if done.returncode == 0
-            else f"{Path(dev).name} was not set up: {last or 'no answer'}"
-        )
-    (staging / RADIO_RESULT).write_text(result + "\n")
+            result = f"{name}: no answer in time. Check the data cable and retry."
+        except OSError:
+            result = "Radio tool unavailable. Check the node installation."
+        else:
+            # Never copy helper output, which can contain radio data, to the page.
+            if check_only:
+                result = (
+                    f"{name}: Meshtastic answered over USB. Settings unchanged. "
+                    "Test delivery with another radio."
+                    if done.returncode == 0
+                    else f"{name}: USB detected. Meshtastic response unconfirmed. "
+                    "Check the data cable, firmware and other connected apps."
+                )
+            elif done.returncode == 0:
+                result = f"{name}: set up and checked. Unplug it."
+            else:
+                result = (
+                    f"{name}: setup not confirmed. Check USB response before retrying."
+                )
+    publish_record(staging / RADIO_RESULT, result + "\n", public=True)
     return result
 
 
@@ -1493,11 +1600,12 @@ class NodeRegistry:
             json.loads(path.read_text()) if path.exists() else {"nodes": {}}
         )
 
-    def _save(self) -> None:
+    def _save(self, nodes: dict[str, Any]) -> None:
+        """Expose a new approval only after persisting its private record."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".new")
-        tmp.write_text(json.dumps(self.data, indent=1))
-        os.replace(tmp, self.path)
+        candidate = {**self.data, "nodes": nodes}
+        publish_record(self.path, json.dumps(candidate, indent=1))
+        self.data = candidate
 
     def request(self, origin: str = "") -> tuple[str, str]:
         """Record a join request from origin; return its token and its code.
@@ -1506,7 +1614,7 @@ class NodeRegistry:
         address cannot fill the list and a node that asks again is not blocked.
         """
         with self.lock:
-            nodes = self.data["nodes"]
+            nodes = self.data["nodes"].copy()
             for t in [
                 t
                 for t, n in nodes.items()
@@ -1521,7 +1629,7 @@ class NodeRegistry:
                 "asked": self.clock(),
                 "index": None,
             }
-            self._save()
+            self._save(nodes)
             return token, code
 
     def _discard_invalid_requests(self) -> None:
@@ -1534,9 +1642,10 @@ class NodeRegistry:
             if node["index"] is None and not 0 <= now - node["asked"] < JOIN_REQUEST_S
         ]
         if invalid:
+            remaining = nodes.copy()
             for token in invalid:
-                del nodes[token]
-            self._save()
+                del remaining[token]
+            self._save(remaining)
 
     def known(self, token: str) -> bool:
         """Keep approved nodes and requests still inside the approval window."""
@@ -1561,8 +1670,8 @@ class NodeRegistry:
         with self.lock:
             self._discard_invalid_requests()
             match = [
-                n
-                for n in self.data["nodes"].values()
+                token
+                for token, n in self.data["nodes"].items()
                 if n["index"] is None
                 and len(typed) == JOIN_CODE_DIGITS
                 and hmac.compare_digest(n["code"], typed)
@@ -1572,15 +1681,15 @@ class NodeRegistry:
                     "no node waiting shows that code; check it on the node's "
                     "screen, or ask again from the node"
                 )
-            node = match[0]
-            if node["index"] is None:
-                used = {n["index"] for n in self.data["nodes"].values() if n["index"]}
-                free = [i for i in range(2, 10) if i not in used]
-                if not free:
-                    raise SetupError("this deployment already has nine nodes")
-                node["index"] = free[0]
-                self._save()
-            return int(node["index"])
+            token = match[0]
+            nodes = self.data["nodes"].copy()
+            used = {n["index"] for n in nodes.values() if n["index"]}
+            free = [i for i in range(2, 10) if i not in used]
+            if not free:
+                raise SetupError("this deployment already has nine nodes")
+            nodes[token] = {**nodes[token], "index": free[0]}
+            self._save(nodes)
+            return free[0]
 
     def bundle(
         self, token: str, deployment: dict[str, Any], secrets_env: dict[str, str]
@@ -1605,6 +1714,7 @@ STYLE = (
     "overflow-wrap:anywhere}"
     "table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3em .6em}"
     "input,textarea{box-sizing:border-box;max-width:100%;font-size:1em}"
+    "fieldset{min-width:0;margin:.6em 0}summary,fieldset button{padding:.65em}"
     ".channel{background:#fff;width:min(280px,100% - 16px);padding:8px}"
     ".bad{color:#b00}.ok{color:#070}"
     ".disconnect button{font:inherit;padding:.8em;width:100%}"
@@ -2094,23 +2204,54 @@ class Wizard:
                 "<p>No channel yet: this node was not set up from this page.</p>"
             )
         out.append(self._heard_html(csrf))
+        out.append('<h3 id="usb-radios">USB radios</h3>')
         result = self.staging / RADIO_RESULT
         if result.exists():
-            out.append(f"<p><b>{html.escape(result.read_text().strip())}</b></p>")
-        rows = "".join(
-            f"<tr><td>{html.escape(Path(dev).name)}</td><td>"
-            "<form method=post action=radio style=margin:0>"
-            f"<input type=hidden name=csrf value={csrf}>"
-            f"<input type=hidden name=dev value={html.escape(dev)}>"
-            "<button>Set up this radio</button></form></td></tr>"
-            for dev in self.radios()
-        )
-        out.append(
-            "<p>Or plug a radio into this node by USB and press its button: it "
-            "gets the exercise's channel, region and settings. It overwrites the "
-            "radio's own channel, and the radio restarts; allow a minute.</p>"
-            + (f"<table>{rows}</table>" if rows else "<p>No radio plugged in.</p>")
-        )
+            out.append(
+                f"<p><b>Last request</b> {html.escape(result.read_text().strip())}</p>"
+            )
+        else:
+            out.append("<p>After a request, reload this page for the result.</p>")
+        devices = self.radios()
+        gateway = gateway_radio(self.conf)
+        if gateway is None:
+            out.append(
+                "<p class=bad>Gateway assignment unavailable. Check node setup.</p>"
+            )
+        elif not devices:
+            out.append(
+                "<p>No USB serial device listed. Check the data cable and "
+                "reload. A charging light only confirms power.</p>"
+            )
+        else:
+            out.append(
+                "<p>USB detection alone cannot identify a radio. Check only "
+                "a participant's Meshtastic device. The check leaves settings "
+                "unchanged.</p>"
+            )
+            for dev in devices:
+                name = html.escape(Path(dev).name)
+                if reserved_radio(dev, gateway):
+                    out.append(
+                        f"<p><b>Gateway reserved</b> · {name}. Leave connected.</p>"
+                    )
+                    continue
+                fields = (
+                    f'<input type=hidden name=csrf value="{html.escape(csrf)}">'
+                    f'<input type=hidden name=dev value="{html.escape(dev)}">'
+                )
+                out.append(
+                    f"<fieldset><b>{name}</b><form method=post action=radio>{fields}"
+                    "<button name=action value=check>Check USB response</button></form>"
+                    "<details><summary>Change radio settings</summary>"
+                    f"<form method=post action=radio>{fields}"
+                    "<label><input type=checkbox name=replace value=yes required>"
+                    "Replace the primary channel, region and settings. "
+                    "The radio may restart.</label>"
+                    "<p><button name=action value=configure>Set up this radio"
+                    "</button></p>"
+                    "</form></details></fieldset>"
+                )
         return "".join(out)
 
     def _heard_html(self, csrf: str) -> str:
@@ -2154,14 +2295,22 @@ class Wizard:
         self.request({"refuse_radios": sorted(nodes)})
         return f"Radio {node} will be {'refused' if node in nodes else 'relayed'}."
 
-    def radio(self, form: dict[str, str]) -> str:
-        """Ask the root step to set up a plugged-in radio."""
+    def radio(self, form: dict[str, str]) -> None:
+        """Ask the root step to check or configure a participant radio."""
         dev = form.get("dev", "")
         if dev not in self.radios():
             raise SetupError("that radio is not plugged in")
+        gateway = gateway_radio(self.conf)
+        if gateway is None or reserved_radio(dev, gateway):
+            raise SetupError("Gateway reserved or unknown. Check node setup.")
+        if form.get("action") == "check":
+            request = {"check_radio": dev}
+        elif form.get("action") == "configure" and form.get("replace") == "yes":
+            request = {"radio": dev, "replace": True}
+        else:
+            raise SetupError("Confirm channel replacement first.")
         (self.staging / RADIO_RESULT).unlink(missing_ok=True)
-        self.request({"radio": dev})
-        return "Setting the radio up; reload this page in a minute."
+        self.request(request)
 
     def _accounts_html(self, csrf: str) -> str:
         try:
@@ -2466,9 +2615,9 @@ def make_handler(wiz: Wizard) -> type:
             self.end_headers()
             self.wfile.write(body)
 
-        def _redirect(self, cookie: str = "") -> None:
+        def _redirect(self, cookie: str = "", *, fragment: str = "") -> None:
             self.send_response(303)
-            self.send_header("Location", SETUP_PREFIX)
+            self.send_header("Location", SETUP_PREFIX + fragment)
             if cookie:
                 self.send_header("Set-Cookie", cookie)
             self.end_headers()
@@ -2511,11 +2660,30 @@ def make_handler(wiz: Wizard) -> type:
                 403,
             )
 
+        def _configuring(self) -> bool:
+            if wiz.conf is None:
+                return False
+            if (wiz.conf / CONFIG_FAILED).exists():
+                message = "Setup failed. Keep this node isolated and check storage."
+            elif any(
+                (wiz.conf / name).exists()
+                for name in (CONFIG_PENDING, CONFIG_INSTALLING)
+            ):
+                message = (
+                    "Setup in progress. If interrupted, check the node before use."
+                )
+            else:
+                return False
+            self._send(page("Setup unavailable", f"<p>{message}</p>"), 503)
+            return True
+
         def do_GET(self) -> None:
             if self.path.startswith(JOIN_PREFIX):
                 return self._send(
                     b"Ask the exercise administrator for an account.", 410
                 )
+            if self._configuring():
+                return
             if wiz.in_setup_mode():
                 if not on_setup_wifi(self._client()):
                     return self._not_setup_wifi()
@@ -2557,6 +2725,8 @@ def make_handler(wiz: Wizard) -> type:
         def do_POST(self) -> None:
             form = self._form()
             action = self.path.rstrip("/").rsplit("/", 1)[-1]
+            if self._configuring():
+                return
             if wiz.in_setup_mode():
                 if not on_setup_wifi(self._client()):
                     return self._not_setup_wifi()
@@ -2582,10 +2752,21 @@ def make_handler(wiz: Wizard) -> type:
                 )
             action = self.path.rstrip("/").rsplit("/", 1)[-1]
             if action == "login":
-                sid = wiz.gate.login(form.get("password", ""))
+                try:
+                    sid = wiz.gate.login(form.get("password", ""))
+                except SignInUnavailable:
+                    return self._send(
+                        page(
+                            "Administrator sign-in unavailable",
+                            "<p>Wait for the local TAK service to recover before "
+                            "trying again. Repeated attempts can lock sign-in.</p>"
+                            f'<p><a href="{SETUP_PREFIX}">Return to sign-in</a></p>',
+                        ),
+                        http.HTTPStatus.SERVICE_UNAVAILABLE,
+                    )
                 if sid is None:
                     note = (
-                        "Too many wrong passwords. Wait 15 minutes."
+                        f"Too many attempts. Wait {LOCKOUT_S // 60} minutes."
                         if wiz.gate.locked()
                         else "That password is not right."
                     )
@@ -2632,7 +2813,9 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "refuse":
                     return self._send(wiz.home(csrf, html.escape(wiz.refuse(form))))
                 if action == "radio":
-                    return self._send(wiz.home(csrf, html.escape(wiz.radio(form))))
+                    wiz.radio(form)
+                    # Reloading a result must never repeat channel replacement.
+                    return self._redirect(fragment="#usb-radios")
             except (SetupError, ValueError) as e:
                 return self._send(
                     wiz.home(csrf, f"<b class=bad>{html.escape(str(e))}</b>")
@@ -2682,6 +2865,8 @@ def main(argv: list[str]) -> int:
         return 0
     if a.command == "apply":
         req = staging / "request.json"
+        if (a.conf / CONFIG_PENDING).exists():
+            return apply_configuration(a.conf, req, {})
         body = json.loads(req.read_text())
         if body.get("uplink"):
             req.unlink()
@@ -2689,19 +2874,7 @@ def main(argv: list[str]) -> int:
                 subprocess.run(cmd, check=False)  # noqa: S603 - fixed commands
             return 0
         if body.get("configure"):
-            req.unlink()
-            if not (a.conf / SETUP_MARKER).exists():
-                # Only a node in setup mode is configured from the page; a
-                # set-up node keeps its settings (audit, 2026-12-14).
-                print("refused: this node is already set up", file=sys.stderr)
-                return 1
-            configure(a.conf, body["configure"])
-            # install.sh --configure downloads nothing and ends by rebooting.
-            subprocess.run(  # noqa: S603 - the installed tree's own installer
-                ["/bin/bash", str(HERE / "install.sh"), "--configure"],
-                check=False,
-            )
-            return 0
+            return apply_configuration(a.conf, req, body["configure"])
         if "refuse_radios" in body:
             req.unlink()
             write_refused(a.conf, [str(n) for n in body["refuse_radios"]])
@@ -2718,18 +2891,29 @@ def main(argv: list[str]) -> int:
             )
             print("8443 blocklist", "updated" if changed else "unchanged")
             return 0
-        if body.get("radio"):
+        if "radio" in body or "check_radio" in body:
             req.unlink()
-            print(
-                set_up_radio(
-                    a.conf,
-                    staging,
-                    str(body["radio"]),
-                    radio_devices(),
-                    lambda cmd: subprocess.run(  # noqa: S603 - fixed program
-                        cmd, capture_output=True, text=True, check=False, timeout=300
-                    ),
+            check_only = "check_radio" in body
+            if "radio" in body and (check_only or body.get("replace") is not True):
+                publish_record(
+                    staging / RADIO_RESULT,
+                    "Confirm channel replacement first.",
+                    public=True,
                 )
+                return 1
+            set_up_radio(
+                a.conf,
+                staging,
+                str(body["check_radio" if check_only else "radio"]),
+                radio_devices(),
+                lambda cmd: subprocess.run(  # noqa: S603 - fixed program
+                    cmd,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                    timeout=300,
+                ),
+                check_only=check_only,
             )
             return 0
         if "disconnect" in body:

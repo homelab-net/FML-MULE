@@ -280,9 +280,62 @@ def test_restore_brings_the_host_back_on_the_standbys_database(tmp_path: Path) -
     assert any("dropdb --if-exists ots" in c for c in commands)
     assert any("pg_restore --no-owner --role=ots -d ots" in c for c in commands)
     assert any(rp.RESTORE_CHECK in c for c in commands)
-    restore = next(i for i, cmd in enumerate(ran) if "pg_restore" in cmd)
-    assert ran[restore - 1][-1] == rp.ALLOW_SRS_COPY
-    assert ran[restore + 1][-1] == rp.END_SRS_COPY
+    assert not any(rp.ALLOW_SRS_COPY in cmd for cmd in ran)
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_import_grant_is_never_committed_separately(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed: bool
+) -> None:
+    target = "ftx_restore_fixture"
+    dump = tmp_path / "archive"
+    dump.write_bytes(b"private dump")
+    script = b"SET ROLE ots;\n"
+    calls = []
+
+    def invoke(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        calls.append(cmd)
+        assert kwargs["check"]
+        if "pg_restore" in cmd:
+            assert kwargs["stdin"].read() == dump.read_bytes()
+            if "--list" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"")
+            assert "-d" not in cmd
+            assert "--role=ots" in cmd and "--no-owner" in cmd
+            kwargs["stdout"].write(script)
+            if failed:
+                raise subprocess.CalledProcessError(1, cmd)
+        else:
+            assert "psql" in cmd
+            assert cmd[cmd.index("-d") + 1] == target
+            assert "--single-transaction" in cmd and "ON_ERROR_STOP=1" in cmd
+            assert (
+                cmd.index(rp.ALLOW_SRS_COPY) < cmd.index("-f") < cmd.index("RESET ROLE")
+            )
+            assert cmd.index("RESET ROLE") < cmd.index(rp.END_SRS_COPY)
+            assert kwargs["stdin"].read() == script
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(rp.shutil, "chown", lambda *a, **kw: None)
+    monkeypatch.setattr(rp.subprocess, "run", invoke)
+    cmd = [
+        "/usr/sbin/runuser",
+        "-u",
+        "postgres",
+        "--",
+        "pg_restore",
+        "--no-owner",
+        "--role=ots",
+        "-d",
+        target,
+        str(dump),
+    ]
+    if failed:
+        with pytest.raises(subprocess.CalledProcessError):
+            rp._run(cmd)
+    else:
+        rp._run(cmd)
+    assert sum("psql" in c for c in calls) == int(not failed)
 
 
 def test_restore_refuses_sql_errors_before_replacing_files(tmp_path: Path) -> None:
@@ -303,7 +356,7 @@ def test_restore_refuses_sql_errors_before_replacing_files(tmp_path: Path) -> No
     with pytest.raises(subprocess.CalledProcessError):
         rp.restore(replica, ots, conf, state, run=fail_sql)
     assert (ots / "ca/ca.pem").read_bytes() == original
-    assert attempted[-1][-1] == rp.END_SRS_COPY
+    assert "pg_restore" in attempted[-1]
 
 
 def test_restore_preserves_application_comments() -> None:
@@ -347,6 +400,16 @@ def test_promote_makes_the_standby_the_host_at_the_hosts_address(
     assert "authority" not in node
     assert new == 1 and rp.epoch(state) == 1
     assert configured == [True]
+    # A retry after losing the first response cannot overwrite the new host.
+    with pytest.raises(SystemExit, match="standby"):
+        rp.promote(
+            replica,
+            conf,
+            state,
+            lambda: pytest.fail("second configuration"),
+            lambda: pytest.fail("second restore"),
+        )
+    assert rp.epoch(state) == new
 
 
 def test_each_takeover_raises_the_epoch(tmp_path: Path) -> None:
@@ -657,6 +720,72 @@ def test_bad_radio_update_keeps_existing_refusal(
     assert (dest / setup.REFUSED_RADIOS).read_bytes() == old
 
 
+def test_promotion_retains_radio_replaced_during_restore(tmp_path: Path) -> None:
+    import ftx_radio
+
+    replica, _, conf, state = _standby(tmp_path)
+    record = conf / "node.yml"
+    old = str(tmp_path / "first")
+    new = str(tmp_path / "second")
+    ftx_radio.set_lora_device(conf, old)
+    own = yaml.safe_load(record.read_text())
+    dep = yaml.safe_load((conf / "deployment.yml").read_text())
+
+    def restore() -> dict[str, int]:
+        ftx_radio.set_lora_device(conf, new)
+        return {"epoch": rp.epoch(state)}
+
+    rp.promote(replica, conf, state, lambda: None, restore)
+    expected = rp.host_node(own, dep)
+    assert yaml.safe_load(record.read_text()) == {**expected, "lora_device": new}
+    assert (conf / rp.ROLE_PENDING).exists()
+
+
+@pytest.mark.parametrize("writer", ["role", "radio"])
+def test_node_writers_exclude_each_other_before_read_and_through_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writer: str
+) -> None:
+    import fcntl
+    import os
+
+    import ftx_radio
+
+    _, _, conf, state = _standby(tmp_path)
+    record = conf / "node.yml"
+    target = yaml.safe_load(record.read_text())
+    original_read = Path.read_text
+    original_replace = os.replace
+    checks = []
+
+    def locked(step: str) -> None:
+        fd = os.open(conf, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            checks.append(step)
+        finally:
+            os.close(fd)
+
+    def read(path: Path) -> str:
+        if path == record:
+            locked("read")
+        return original_read(path)
+
+    def replace(src: Path, dest: Path) -> None:
+        if dest == record:
+            locked("replace")
+        original_replace(src, dest)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(os, "replace", replace)
+    if writer == "role":
+        rp.begin_role(conf)
+        rp.stage_role(conf, state, target, rp.epoch(state))
+    else:
+        ftx_radio.set_lora_device(conf, str(tmp_path / "replacement"))
+    assert checks == ["read", "replace"]
+
+
 def test_promotion_excludes_concurrent_replica_publication(tmp_path: Path) -> None:
     import fcntl
     import os
@@ -871,3 +1000,382 @@ def test_export_interval_is_not_a_recovery_bound() -> None:
             ) and bound.search(" ".join(block.replace("\n# ", " ").split())):
                 offenders.append(path.name)
     assert not offenders
+
+
+@pytest.mark.parametrize("after_manifest", [False, True])
+def test_cut_during_standby_replacement_keeps_a_verified_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, after_manifest: bool
+) -> None:
+    replica, ots, conf, state = _standby(tmp_path)
+    original = (replica / rp.SNAPSHOT).read_bytes()
+    previous = json.loads((replica / rp.MANIFEST).read_text())
+    remote = tmp_path / "later"
+    next_manifest = rp.export(
+        remote,
+        ots,
+        conf,
+        state,
+        dump=lambda: b"PGDMP-second",
+        now=lambda: previous["created"] + 1,
+    )
+    replacement = (remote / rp.SNAPSHOT).read_bytes()
+    assert original != replacement
+    replace = rp.os.replace
+
+    def interrupt(src: Path, dst: Path) -> None:
+        if dst == replica / rp.MANIFEST and not after_manifest:
+            raise SystemExit("before manifest")
+        replace(src, dst)
+        if dst == replica / rp.MANIFEST:
+            raise SystemExit("after manifest")
+
+    with monkeypatch.context() as cut:
+        cut.setattr(rp.os, "replace", interrupt)
+        with pytest.raises(SystemExit, match="manifest"):
+            rp.pull("u", TOKEN, replica, lambda name: (remote / name).read_bytes())
+    assert (replica / rp.SNAPSHOT).read_bytes() == original
+    expected = next_manifest if after_manifest else previous
+
+    def check_copy() -> dict:
+        assert (replica / rp.SNAPSHOT).read_bytes() == (
+            replacement if after_manifest else original
+        )
+        assert rp.sha256(replica / rp.SNAPSHOT) == expected["sha256"]
+        assert json.loads((replica / rp.MANIFEST).read_text()) == expected
+        raise SystemExit("verified pair")
+
+    with pytest.raises(SystemExit, match="verified pair"):
+        rp.promote(replica, conf, state, lambda: None, check_copy)
+
+
+def test_standby_storage_failure_does_not_acknowledge_or_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = _served(tmp_path)
+    out = tmp_path / "copy"
+    rp.pull("u", TOKEN, out, files.__getitem__)
+    original = (out / rp.SNAPSHOT).read_bytes()
+    before = (out / rp.MANIFEST).read_bytes()
+    next_copy = json.loads(before)
+    next_copy["created"] += 1
+    files[rp.SNAPSHOT] += b"synthetic change"
+    next_copy["sha256"] = hashlib.sha256(files[rp.SNAPSHOT]).hexdigest()
+    files[rp.MANIFEST] = json.dumps(next_copy).encode()
+
+    def fail(fd: int) -> None:
+        raise OSError("media error")
+
+    monkeypatch.setattr(rp.os, "fsync", fail)
+    with pytest.raises(OSError, match="media error"):
+        rp.pull("u", TOKEN, out, files.__getitem__)
+    assert (out / rp.SNAPSHOT).read_bytes() == original
+    assert (out / rp.MANIFEST).read_bytes() == before
+
+
+@pytest.mark.parametrize("fault", ["before", "after", "corrupt", "older", "legacy"])
+def test_gateway_reconciles_only_a_committed_local_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    import ftx_setup as setup
+
+    ots, source, state = host_tree(tmp_path / "host")
+    remote, local = tmp_path / "remote", tmp_path / "standby"
+    dest = tmp_path / "conf"
+    dest.mkdir()
+    from ftx_render import STANDBY_INDEX
+
+    (dest / "node.yml").write_text(
+        yaml.safe_dump({"role": "access", "index": STANDBY_INDEX})
+    )
+    old, new = "!0000beef", "!0000cafe"
+    setup.write_refused(dest, [old])
+    if fault != "legacy":
+        setup.write_refused(source, [new])
+    rp.export(remote, ots, source, state, dump=lambda: b"PGDMP-example")
+    local.mkdir()
+    (local / rp.INTERRUPTED).touch()
+    candidate = local / rp.PENDING
+    candidate.write_bytes((remote / rp.SNAPSHOT).read_bytes())
+    if fault != "before":
+        (local / rp.MANIFEST).write_bytes((remote / rp.MANIFEST).read_bytes())
+    if fault == "corrupt":
+        candidate.write_bytes(b"damaged")
+    if fault == "older":
+        rp.write_epoch(1, local.parent)
+    monkeypatch.setattr(rp, "REPLICA", local)
+    monkeypatch.setattr(rp, "CONF", dest)
+    if fault in {"corrupt", "older", "before"}:
+        for _ in range(2):
+            with pytest.raises(ValueError, match="standby"):
+                rp.main(["recover"])
+        assert (local / rp.INTERRUPTED).exists()
+    else:
+        assert rp.main(["recover"]) == 0
+        assert rp.main(["recover"]) == 0
+        assert not (local / rp.INTERRUPTED).exists()
+    assert setup.refused_radios(dest) == ({new} if fault == "after" else {old})
+
+
+def test_unrelated_damage_does_not_gate_an_ordinary_boot(tmp_path: Path) -> None:
+    replica, _, conf, _ = _standby(tmp_path)
+    (replica / rp.SNAPSHOT).write_bytes(b"unrelated damage")
+    rp.recover_gateway(replica, conf)
+
+
+def test_gateway_waits_for_repair_after_failed_refusal_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ftx_setup as setup
+
+    ots, source, state = host_tree(tmp_path / "host")
+    remote, local = tmp_path / "remote", tmp_path / "standby"
+    dest = tmp_path / "conf"
+    dest.mkdir()
+    blocked = "!0000cafe"
+    setup.write_refused(source, [blocked])
+    rp.export(remote, ots, source, state, dump=lambda: b"PGDMP-example")
+
+    def fail(*args: object) -> None:
+        raise OSError("media error")
+
+    def fetch(name: str) -> bytes:
+        return (remote / name).read_bytes()
+
+    with monkeypatch.context() as bad:
+        bad.setattr(setup, "write_refused", fail)
+        with pytest.raises(OSError, match="media error"):
+            rp.pull("u", TOKEN, local, fetch, conf=dest)
+    assert (local / rp.INTERRUPTED).exists()
+    (local / rp.SNAPSHOT).write_bytes(b"damaged")
+    with pytest.raises(ValueError, match="standby"):
+        rp.recover_gateway(local, dest)
+    assert (local / rp.INTERRUPTED).exists()
+    assert rp.pull("u", TOKEN, local, fetch, conf=dest).startswith("pulled")
+    assert not (local / rp.INTERRUPTED).exists()
+    assert setup.refused_radios(dest) == {blocked}
+
+
+@pytest.mark.parametrize("automatic", [True, False])
+def test_transfer_gate_is_rechecked_under_the_promotion_lock(
+    tmp_path: Path, automatic: bool
+) -> None:
+    replica, _, conf, state = _standby(tmp_path)
+    (replica / rp.INTERRUPTED).touch()
+    with pytest.raises(SystemExit, match="transfer"):
+        rp.promote(
+            replica,
+            conf,
+            state,
+            lambda: pytest.fail("configure"),
+            lambda: pytest.fail("restore"),
+            expected_epoch=rp.epoch(state) if automatic else None,
+        )
+    assert (replica / rp.INTERRUPTED).exists()
+
+
+@pytest.mark.parametrize("automatic", [True, False])
+@pytest.mark.parametrize("role", ["authority", "other access", "missing", "fractional"])
+def test_only_current_standby_can_begin_restore(
+    tmp_path: Path, automatic: bool, role: str
+) -> None:
+    replica, _, conf, state = _standby(tmp_path)
+    path = conf / "node.yml"
+    node = yaml.safe_load(path.read_text())
+    if role == "authority":
+        node = rp.host_node(node, yaml.safe_load((conf / "deployment.yml").read_text()))
+    elif role == "other access":
+        node["index"] += 1
+    elif role == "fractional":
+        node["index"] = float(node["index"])
+    else:
+        node = None
+    path.write_text(yaml.safe_dump(node))
+    original = path.read_bytes()
+    number = rp.epoch(state)
+    with pytest.raises(SystemExit, match="standby"):
+        rp.promote(
+            replica,
+            conf,
+            state,
+            lambda: pytest.fail("configured wrong node"),
+            lambda: pytest.fail("restored over wrong node"),
+            expected_epoch=number if automatic else None,
+        )
+    assert path.read_bytes() == original
+    assert rp.epoch(state) == number
+
+
+@pytest.mark.parametrize(
+    "failure", ["upload", "ca", "config", "blocklist", "registry", "directory"]
+)
+def test_restore_sync_error_stops_before_role_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    replica, ots, conf, state = _standby(tmp_path)
+    role = (conf / "node.yml").read_bytes()
+    number = rp.epoch(state)
+    # Add a blocked user to the synthetic export.
+    (tmp_path / "host" / "conf" / "blocked-users.map").write_text("example 1;\n")
+    rp.export(
+        replica,
+        tmp_path / "host" / "ots",
+        tmp_path / "host" / "conf",
+        tmp_path / "host" / "state",
+        dump=lambda: b"synthetic",
+    )
+    target = {
+        "upload": ots / "uploads" / "pin.zip",
+        "ca": ots / "ca" / "ca.pem",
+        "config": ots / "config.yml",
+        "blocklist": conf / "blocked-users.map",
+        "registry": state / "setup" / "nodes.json",
+        "directory": ots / "uploads",
+    }[failure]
+    real = rp.os.fsync
+
+    def inject(fd: int) -> None:
+        if Path(f"/proc/self/fd/{fd}").resolve() == target.resolve():
+            raise OSError("simulated restore flush failure")
+        real(fd)
+
+    monkeypatch.setattr(rp.os, "fsync", inject)
+    with pytest.raises(OSError, match="restore flush"):
+        rp.promote(
+            replica,
+            conf,
+            state,
+            lambda: pytest.fail("configured"),
+            lambda: rp.restore(replica, ots, conf, state, run=lambda *_: None),
+        )
+    assert (conf / "node.yml").read_bytes() == role
+    assert rp.epoch(state) == number
+
+
+def test_power_cut_before_epoch_holds_both_promotion_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replica, _, conf, state = _standby(tmp_path)
+    prior = rp.epoch(state)
+
+    def cut(number: int, folder: Path) -> None:
+        assert number > prior and folder == state
+        raise OSError("power cut")
+
+    monkeypatch.setattr(rp, "write_epoch", cut)
+    with pytest.raises(OSError, match="power cut"):
+        rp.promote(
+            replica,
+            conf,
+            state,
+            lambda: pytest.fail("configured"),
+            lambda: {"epoch": prior},
+        )
+    assert rp.epoch(state) == prior
+    assert (conf / "role.pending").exists()
+    with pytest.raises(SystemExit):
+        rp.check_role(conf, state)
+
+
+@pytest.mark.parametrize("role", ["authority", "access"])
+def test_release_only_after_consistent_install_and_new_boot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    _, _, conf, state = _standby(tmp_path)
+    dep = yaml.safe_load((conf / "deployment.yml").read_text())
+    node = yaml.safe_load((conf / "node.yml").read_text())
+    if role == "authority":
+        node = rp.host_node(node, dep)
+    marker = conf / rp.ROLE_PENDING
+    rp.check_role(conf, state)
+    rp.begin_role(conf)
+    with pytest.raises(SystemExit):
+        rp.begin_role(conf)
+    number = rp.epoch(state) + 1
+    rp.stage_role(conf, state, node, number)
+    rendered = dict(
+        node=node["name"],
+        role=role,
+        address=node["address"],
+        authority=dep["lan"]["authority_address"],
+    )
+    manifest = conf / "node.json"
+    manifest.write_text(json.dumps({**rendered, "role": "wrong"}))
+    with pytest.raises(SystemExit, match="installed role"):
+        rp.check_role(conf, state, installed=True)
+    manifest.write_text(json.dumps(rendered))
+    monkeypatch.setattr(rp, "_boot_id", lambda: "first")
+    with pytest.raises(SystemExit, match="installation"):
+        rp.check_role(conf, state)
+    rp.check_role(conf, state, installed=True)
+    with pytest.raises(SystemExit, match="reboot"):
+        rp.check_role(conf, state)
+    monkeypatch.setattr(rp, "_boot_id", lambda: "second")
+    monkeypatch.setattr(rp, "_bridge_addresses", set)
+    with pytest.raises(SystemExit, match="bridge"):
+        rp.check_role(conf, state)
+    monkeypatch.setattr(rp, "_bridge_addresses", lambda: {node["address"]})
+    rp.write_epoch(number + 1, state)
+    with pytest.raises(SystemExit, match="inconsistent"):
+        rp.check_role(conf, state)
+    assert marker.exists()
+    rp.write_epoch(number, state)
+    rp.check_role(conf, state)
+    assert not marker.exists()
+
+
+def test_unknown_bridge_never_confirms_an_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unavailable(cmd: list[str]) -> bytes:
+        raise OSError("no bridge")
+
+    monkeypatch.setattr(rp.subprocess, "check_output", unavailable)
+    assert rp._bridge_addresses() is None
+
+
+def test_refreshed_lab_promotion_uses_disposable_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sys.path.insert(0, str(ROOT / "test/ftx-2027-iec"))
+    import replica_smoke as lab
+
+    replica, ots, conf, state = _standby(tmp_path)
+    source = tmp_path / "host" / "conf"
+    deployment = yaml.safe_load((source / "deployment.yml").read_text())
+    deployment["lan"]["prefix"] = "10.77.0.0/16"
+    (source / "deployment.yml").write_text(yaml.safe_dump(deployment))
+    host = rp.host_node(yaml.safe_load((conf / "node.yml").read_text()), deployment)
+    (source / "node.yml").write_text(yaml.safe_dump(host))
+    (source / "node.json").write_text(
+        json.dumps(
+            dict(
+                node=host["name"],
+                role=host["role"],
+                address=host["address"],
+                authority=deployment["lan"]["authority_address"],
+            )
+        )
+    )
+    monkeypatch.setattr(lab.replica, "CONF", source)
+    monkeypatch.setattr(lab.replica, "_bridge_addresses", lambda: {host["address"]})
+    prior = {p.name: p.read_bytes() for p in source.iterdir() if p.is_file()}
+
+    def restore() -> dict:
+        assert (conf / rp.ROLE_PENDING).exists()
+        return rp.restore(replica, ots, conf, state, run=lambda *_: None)
+
+    number = rp.snapshot_epoch(replica)
+    lab.promote_refreshed(replica, conf, state, number, restore)
+    assert rp.epoch(state) == number + 1
+    assert not (conf / rp.ROLE_PENDING).exists()
+    assert prior == {p.name: p.read_bytes() for p in source.iterdir() if p.is_file()}
+
+
+def test_promotion_lab_refuses_an_installed_destination(tmp_path: Path) -> None:
+    sys.path.insert(0, str(ROOT / "test/ftx-2027-iec"))
+    import replica_smoke as lab
+
+    with pytest.raises(RuntimeError, match="disposable"):
+        lab.promote_refreshed(
+            tmp_path, lab.replica.CONF, tmp_path, 0, lambda: pytest.fail("restore")
+        )

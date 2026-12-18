@@ -95,9 +95,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import configparser
 import glob
 import hashlib
+import hmac
 import ipaddress
 import json
 import os
@@ -238,10 +240,19 @@ DIRECT_PORT = 4242
 #: node is the TAK host, takeover number N" (FML-ADR-049 records authority over
 #: the field IP network, which is the link the heartbeat must tell apart from
 #: a dead host), so it rides Meshtastic's PRIVATE_APP port, which stock nodes
-#: relay and ignore. About 40 bytes, about 0.5 s on air at US LongFast, once a
-#: minute from the host only: under 1 % of the channel.
+#: relay and ignore. About 90 bytes, about 0.7 s on air at US LongFast, once a
+#: minute from the host only: under 2 % of the channel.
+#:
+#: Program Owner, 2026-12-18 ("Heartbeat: yes", on an audit finding that one
+#: forged packet could make the host step down): it goes only on the nodes'
+#: own channel (--nodes-channel, a key no participant radio holds) and carries
+#: a keyed hash over its fields, the sender and a counter that only grows, so a
+#: forged, altered or replayed heartbeat is dropped. The key is shared by every
+#: node; any node can speak for itself, nobody else can.
 HEARTBEAT_PORT = 256  # meshtastic.protobuf.portnums_pb2.PRIVATE_APP
-HEARTBEAT_MAGIC = b"FTXHB1 "
+HEARTBEAT_MAGIC = b"FTXHB2 "
+#: The keyed hash kept, in bytes: 128 bits, sent as 22 base64 characters.
+HEARTBEAT_TAG_BYTES = 16
 HEARTBEAT_S = 60.0
 #: A host handing over sends three heartbeats this far apart, then stops.
 HANDOVER_REPEAT_S = 10.0
@@ -451,19 +462,40 @@ def build_pli(
     return ET.tostring(ev)
 
 
-def heartbeat_payload(epoch: int, state: str) -> bytes:
-    """Return the host heartbeat: the takeover number and up or handover."""
-    return (
-        HEARTBEAT_MAGIC
-        + json.dumps({"e": int(epoch), "s": state}, separators=(",", ":")).encode()
-    )
+def heartbeat_key(nodes_key: bytes) -> bytes:
+    """Derive the heartbeat's own key from the nodes' shared secret (NODES_KEY).
+
+    ftx_radio.py derives the nodes' channel key from the same secret with
+    another label, so neither key gives the other.
+    """
+    return hmac.new(nodes_key, b"ftx-heartbeat", hashlib.sha256).digest()
 
 
-def read_heartbeat(packet: dict[str, Any], channel: int) -> dict[str, Any] | None:
-    """Return a host heartbeat heard on the channel, or None.
+def _heartbeat_tag(key: bytes, body: bytes) -> bytes:
+    digest = hmac.new(key, HEARTBEAT_MAGIC + body, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest[:HEARTBEAT_TAG_BYTES]).rstrip(b"=")
 
-    Only the deployment's channel counts: its key is what makes the heartbeat
-    the deployment's own. Malformed or oversized payloads are ignored.
+
+def heartbeat_payload(
+    epoch: int, state: str, key: bytes, sender: str, seq: int
+) -> bytes:
+    """Return the host heartbeat: takeover number, state, sender, counter, tag."""
+    body = json.dumps(
+        {"e": int(epoch), "s": state, "f": sender, "n": int(seq)},
+        separators=(",", ":"),
+    ).encode()
+    return HEARTBEAT_MAGIC + body + b" " + _heartbeat_tag(key, body)
+
+
+def read_heartbeat(
+    packet: dict[str, Any], channel: int, key: bytes, seen: dict[str, int]
+) -> dict[str, Any] | None:
+    """Return a host heartbeat heard on the nodes' channel, or None.
+
+    It counts only on that channel, with a tag made with the nodes' key, from
+    the radio it names, and with a counter above the last one accepted from
+    that radio, which ``seen`` holds and this updates. Anything else,
+    malformed or oversized included, is dropped.
     """
     d = packet.get("decoded") or {}
     if packet.get("channel", 0) != channel or d.get("portnum") not in (
@@ -474,18 +506,26 @@ def read_heartbeat(packet: dict[str, Any], channel: int) -> dict[str, Any] | Non
     raw = d.get("payload") or b""
     if len(raw) > HEARTBEAT_MAX or not raw.startswith(HEARTBEAT_MAGIC):
         return None
+    body, _, tag = raw[len(HEARTBEAT_MAGIC) :].rpartition(b" ")
+    if not body or not hmac.compare_digest(tag, _heartbeat_tag(key, body)):
+        return None
     try:
-        body = json.loads(raw[len(HEARTBEAT_MAGIC) :])
-        epoch, state = body["e"], body["s"]
+        fields = json.loads(body)
+        epoch, state, sender, seq = fields["e"], fields["s"], fields["f"], fields["n"]
     except (ValueError, KeyError, TypeError):
         return None
     if (
         type(epoch) is not int
+        or type(seq) is not int
         or state not in ("up", "handover")
         or not 0 <= epoch < 1 << 31
+        or not 0 < seq < 1 << 53
+        or sender != packet.get("fromId")
+        or seq <= seen.get(sender, 0)
     ):
         return None
-    return {"from": packet.get("fromId") or "", "epoch": epoch, "state": state}
+    seen[sender] = seq
+    return {"from": sender, "epoch": epoch, "state": state}
 
 
 def parse_endpoint(endpoint: str) -> tuple[str, int] | None:
@@ -1369,6 +1409,9 @@ class Gateway:
             self.a.allow_primary,
         )
         self.me = self.iface.getMyNodeInfo()["user"]["id"]
+        self.heartbeat_setup(
+            [(c.index, c.role, c.settings.name) for c in self.iface.localNode.channels]
+        )
         if self.a.relay_node_positions:
             precision = self.iface.localNode.channels[
                 self.ch
@@ -1395,8 +1438,8 @@ class Gateway:
             if f is not None:
                 loop.call_soon_threadsafe(inbox.put_nowait, f)
                 return
-            hb = read_heartbeat(packet, self.ch)
-            if hb is not None and hb["from"] != self.me:
+            hb = self.accept_heartbeat(packet)
+            if hb is not None:
                 self.heard_heartbeat(hb)
                 return
             port = (packet.get("decoded") or {}).get("portnum")
@@ -1861,6 +1904,73 @@ class Gateway:
             except OSError as e:
                 log("heard list not written", err=str(e)[:120])
 
+    def heartbeat_setup(self, channels: list[tuple[int, int, str]]) -> None:
+        """Find the nodes' channel and read the key; without both, no heartbeat.
+
+        ``channels`` is (index, role, name) per slot; role 0 is DISABLED. With
+        no nodes' channel or no key, the host sends no heartbeat and the
+        standby accepts none, so it never takes over by itself (B-26).
+        """
+        self.nodes_ch: int | None = None
+        self.hb_key = b""
+        self.hb_seen: dict[str, int] = {}
+        name = getattr(self.a, "nodes_channel", None)
+        key_file = getattr(self.a, "heartbeat_key_file", None)
+        if not (name and key_file):
+            return
+        found = [i for i, role, n in channels if role and n == name and i != self.ch]
+        try:
+            secret = base64.b64decode(Path(key_file).read_text().strip(), validate=True)
+        except (OSError, ValueError) as e:
+            log("heartbeat off: no key", err=str(e)[:120])
+            return
+        if len(found) != 1 or len(secret) < 32:
+            log("heartbeat off", nodes_channel=name, found=len(found))
+            return
+        self.nodes_ch, self.hb_key = found[0], heartbeat_key(secret)
+        try:
+            seen = json.loads(Path(self.a.heartbeat_seen).read_text())
+            self.hb_seen = {str(k): int(v) for k, v in seen.items()}
+        except (OSError, ValueError, TypeError, AttributeError):
+            self.hb_seen = {}
+
+    def accept_heartbeat(self, packet: dict[str, Any]) -> dict[str, Any] | None:
+        """Return another node's heartbeat if it is genuine and new, else None."""
+        if getattr(self, "nodes_ch", None) is None or packet.get("fromId") == self.me:
+            return None
+        hb = read_heartbeat(packet, self.nodes_ch, self.hb_key, self.hb_seen)
+        if hb is not None:
+            self._write_json(getattr(self.a, "heartbeat_seen", None), self.hb_seen)
+        return hb
+
+    def next_heartbeat_seq(self) -> int:
+        """Return a counter that only grows, across restarts and a wrong clock.
+
+        Kept in --heartbeat-seq and written before the heartbeat goes out. The
+        clock is a floor only, so a node whose file was lost still sends
+        counters above the ones it sent before, once its clock is right.
+        """
+        path = getattr(self.a, "heartbeat_seq", None)
+        try:
+            last = int(Path(path).read_text().strip()) if path else 0
+        except (OSError, ValueError):
+            last = 0
+        seq = max(last + 1, int(time.time()))
+        self._write_json(path, seq)
+        return seq
+
+    @staticmethod
+    def _write_json(path: str | None, value: object) -> None:
+        if not path:
+            return
+        out = Path(path)
+        tmp = out.with_suffix(".new")
+        try:
+            tmp.write_text(json.dumps(value) + "\n")
+            os.replace(tmp, out)
+        except OSError as e:
+            log("heartbeat state not written", err=str(e)[:120])
+
     def heard_heartbeat(self, hb: dict[str, Any]) -> None:
         """Record the newest host heartbeat for ftx_failover.py to read."""
         path = getattr(self.a, "heartbeat_file", None)
@@ -1869,7 +1979,9 @@ class Gateway:
         out = Path(path)
         tmp = out.with_suffix(".new")
         try:
-            tmp.write_text(json.dumps({**hb, "heard_at": time.time()}) + "\n")
+            tmp.write_text(
+                json.dumps({**hb, "heard_monotonic": time.monotonic()}) + "\n"
+            )
             os.replace(tmp, out)
         except OSError as e:
             log("heartbeat not recorded", err=str(e)[:120])
@@ -1883,12 +1995,16 @@ class Gateway:
             return 0
 
     def send_heartbeat(self, state: str) -> None:
-        """Put one host heartbeat on the channel."""
+        """Put one host heartbeat on the nodes' channel, if there is one."""
+        if getattr(self, "nodes_ch", None) is None:
+            return
         self.iface.sendData(
-            heartbeat_payload(self.own_epoch(), state),
+            heartbeat_payload(
+                self.own_epoch(), state, self.hb_key, self.me, self.next_heartbeat_seq()
+            ),
             destinationId="^all",
             portNum=HEARTBEAT_PORT,
-            channelIndex=self.ch,
+            channelIndex=self.nodes_ch,
             wantAck=False,
         )
 
@@ -2000,6 +2116,18 @@ def main() -> None:
         help="as the TAK host, send a heartbeat on LoRa once a minute (B-26)",
     )
     p.add_argument("--heartbeat-file", help="where to record host heartbeats heard")
+    p.add_argument(
+        "--nodes-channel",
+        help="the nodes' own channel, which carries the heartbeat (B-26)",
+    )
+    p.add_argument(
+        "--heartbeat-key-file",
+        help="file holding the nodes' shared secret, base64 (NODES_KEY)",
+    )
+    p.add_argument("--heartbeat-seq", help="where to keep the heartbeat counter")
+    p.add_argument(
+        "--heartbeat-seen", help="where to keep the last counter accepted per radio"
+    )
     p.add_argument("--epoch-file", help="the deployment's takeover number")
     p.add_argument("--handover-file", help="if it exists, send handover heartbeats")
     a = p.parse_args()
