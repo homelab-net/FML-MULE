@@ -3,7 +3,8 @@
 # port (FML-ADR-056: "A wired link that is intended to carry field traffic
 # shall join the mesh as a batman-adv hard interface"), so a cable left in
 # beside HaLow is a second path batman-adv chooses between, not a loop.
-# Wire only another node to this port.
+# Wire only another node to this port. ftx_mesh.py adds it to bat0 once it
+# has carrier, after the anchor (anchor.netdev); networkd sets only the MTU.
 # Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
 [Match]
 Name=${uplink_interface}
@@ -15,4 +16,11 @@ Name=${uplink_interface}
 MTUBytes=1560
 
 [Network]
-BatmanAdvanced=bat0
+# ftx_mesh.py owns this link's place in bat0. systemd.network(5),
+# KeepMaster=: "When enabled, the current master interface index will not be
+# changed, and BatmanAdvanced=, Bond=, Bridge=, and VRF= settings are
+# ignored." "Defaults to false." It also turns off link-local addressing:
+# LinkLocalAddressing= "Defaults to no when KeepMaster= or Bridge= is set".
+# ActivationPolicy= is left at "up" ("the default"): networkd "will set the
+# link up ... when the interface is (re)configured".
+KeepMaster=yes

@@ -1,0 +1,15 @@
+# FTX 2027 experimental node ${node_name}: a dummy interface, the first and
+# only member networkd adds to bat0. As bat0's primary interface it holds the
+# node's batman-adv originator address, which therefore does not change when
+# a radio or the cable drops (ftx_mesh.py gives the reason; backlog B-13).
+# ftx_mesh.py adds the radios and the cable after it.
+# Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
+[NetDev]
+Name=bat0anchor
+# ip-link(8): "dummy - Dummy network interface".
+Kind=dummy
+# Per node, for the reason br0.netdev gives (ftx_render.node_mac).
+MACAddress=${anchor_mac}
+# The same MTU as the other members, so bat0's own MTU does not drop to 1500
+# because of the anchor (os/config/networkd.conf.template).
+MTUBytes=1560

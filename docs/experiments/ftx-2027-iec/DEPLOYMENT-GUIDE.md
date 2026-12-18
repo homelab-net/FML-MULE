@@ -163,8 +163,9 @@ over real HaLow (backlog B-16).
 **Known gap:** a client in setup mode asks the host over its Ethernet port
 (`eth0`) only, speaking batman-adv on it because the host's port is a mesh
 link. Join each client over a short Ethernet cable between the two Pis. The
-cable may stay in afterwards: batman-adv treats it as a second path, not a
-loop. Joining over HaLow with no cable is the rest of backlog B-13.
+cable is not a loop for batman-adv, but do not count on it as a backup path
+until the bench has shown it carries traffic when HaLow drops (see section 5).
+Joining over HaLow with no cable is the rest of backlog B-13.
 
 Join and backup requests go directly to the configured host. They do
 not follow redirects. If a request fails, check the cable, the node
@@ -294,9 +295,15 @@ for one bearer require manual review. Neither a detected driver nor a
 configured link proves a working path. Remove the provisioning cable
 before the independent radio tests in [bearer acceptance](BEARER-ACCEPTANCE.md).
 
-The Ethernet cable used to join a node may stay in once HaLow is up: it is a
-second batman-adv path between the two nodes, not a loop, and carries the
-traffic if HaLow drops (`FML-ADR-056`; `mesh-hwsim-2026-12-15.json`).
+The Ethernet cable used to join a node is a second batman-adv path between
+the two nodes, not a loop (`FML-ADR-056`). Do not rely on it as a backup yet.
+Before December 18 it failed to carry traffic after the radio dropped in about
+one test run in three: the node's mesh address changed with its first radio,
+and the other node kept the old one for up to 200 seconds. Each node now keeps
+a fixed mesh address on a dummy interface (`templates/anchor.netdev`,
+`ftx_mesh.py`), and the cable then carried the traffic in 5 of 5 runs in a test
+machine (`mesh-hwsim-2026-12-18.json`, `SIMULATED`). Confirm it on the bench
+([bearer acceptance](BEARER-ACCEPTANCE.md) case D9) before you count on it.
 
 O-15 gates the HaLow path. The exercise also requires the Alfa path
 and independent LoRa operation. If any path fails, record the failure

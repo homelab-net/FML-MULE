@@ -586,26 +586,28 @@ site](#https-identity-in-the-disposable-lab) and strict enrollment name
 checks. Physical and browser qualification remain separate. CI artifacts contain aggregate
 synthetic results only; no raw service logs or credentials.
 
-### Compare primary interface selection
+### The bat0 anchor and the unanchored control
 
-For B-24, keep the normal WAN run as the acceptance gate. In a second
-fresh, disposable lab with the dummy driver available, repeat the
-workflow's isolated cold start after the same provisioning steps.
-Use a separate output file.
+Each node's bat0 starts with a peerless dummy member, `bat0anchor`,
+outside the bridge, as installed (`templates/anchor.netdev`,
+`ftx_mesh.py`). It keeps each node's batman-adv originator address fixed
+when a radio stops. The lab builds it by default and checks it is the
+primary on both nodes before and after the run.
+
+Without it the first radio is primary. Stopping that radio gives the
+node a new originator address, and its peer kept routing B's clients to
+the old one until it would be purged, up to 200 s. That was the
+intermittent failure at `halow stopped` on #296, #312 and #315
+(`ftx_mesh.py` quotes the kernel source). To reproduce it, run the
+same command in a second fresh, disposable lab with `--unanchored` and
+a separate output file:
 
 ```sh
 sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
   /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/wan_data_flow.py \
-  --stable-primary --out /tmp/ftx-comparison.json \
+  --unanchored --out /tmp/ftx-comparison.json \
   --browser-python /opt/ftx-browser-test/bin/python
 ```
-
-The comparison adds a peerless dummy member first on each node,
-outside the bridge. Both radio surrogates remain attached at startup.
-The lab checks the primary on both nodes before and after the run.
-Keep the partition, return and application checks in both runs.
-Discard a comparison if either node reports a different primary.
-No installed configuration changes.
 
 Compare `stable_primary` and `icmp_wait_s` in the summaries. The probe
 clock starts after any explicit repair and ends with a reply. A timeout

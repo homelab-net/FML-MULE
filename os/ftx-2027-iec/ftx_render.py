@@ -296,8 +296,9 @@ def resolve_mesh(
 def node_mac(deployment: dict[str, Any], index: int, device: int) -> str:
     """Return a stable, locally administered MAC for one of a node's devices.
 
-    Unique per deployment, node index and device (1 br0, 2 bat0), so it does
-    not depend on /etc/machine-id, which a cloned SD card repeats.
+    Unique per deployment, node index and device (1 br0, 2 bat0, 3 the bat0
+    anchor), so it does not depend on /etc/machine-id, which a cloned SD card
+    repeats.
     """
     d = hashlib.sha256(str(deployment.get("name", "")).encode()).digest()
     return f"02:{d[0]:02x}:{d[1]:02x}:{d[2]:02x}:{index:02x}:{device:02x}"
@@ -463,6 +464,9 @@ def plan(
         "etc/systemd/network/12-ftx-uplink.network": "uplink.network",
         "etc/systemd/network/13-ftx-bat0.netdev": "bat0.netdev",
         "etc/systemd/network/14-ftx-bat0.network": "bat0.network",
+        # bat0's first member, holding the originator address (B-13).
+        "etc/systemd/network/13-ftx-anchor.netdev": "anchor.netdev",
+        "etc/systemd/network/14-ftx-anchor.network": "anchor.network",
         "etc/systemd/network/20-ftx-wan.network": "wan.network",
         "etc/hostapd/ftx.conf": "hostapd.conf",
         "etc/dnsmasq.d/ftx.conf": "dnsmasq.conf",
@@ -475,6 +479,7 @@ def plan(
         else "chrony-access.conf",
         "etc/systemd/system/ftx-hostapd.service": "units/ftx-hostapd.service",
         "etc/systemd/system/ftx-mesh.service": "units/ftx-mesh.service",
+        "etc/systemd/system/ftx-mesh.timer": "units/ftx-mesh.timer",
         "etc/systemd/system/ftx-status.service": "units/ftx-status.service",
         "etc/systemd/system/ftx-status.timer": "units/ftx-status.timer",
         # A hung board reboots itself (backlog B-22).
@@ -636,6 +641,7 @@ def values_for(
         "role": n.role,
         "br0_mac": node_mac(deployment, n.index, 1),
         "bat0_mac": node_mac(deployment, n.index, 2),
+        "anchor_mac": node_mac(deployment, n.index, 3),
         "address": str(n.address),
         "prefixlen": n.network.prefixlen,
         "netmask": str(n.network.netmask),
@@ -785,6 +791,8 @@ def render(
                 "lora": bool(n.lora_device),
                 # The interfaces install.sh starts wpa_supplicant@ on (B-13).
                 "mesh_links": [x["interface"] for x in links],
+                # ftx_mesh.py adds the cable to bat0 after the anchor.
+                "uplink_interface": n.uplink_interface,
                 "mesh_drivers": {
                     x["interface"]: MESH_DRIVERS[x["bearer"]] for x in links
                 },

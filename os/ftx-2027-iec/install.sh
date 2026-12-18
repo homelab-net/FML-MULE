@@ -541,7 +541,7 @@ systemctl enable systemd-networkd
 # pick it up now. Owner test O-21 reads the value back.
 systemctl daemon-reexec
 systemctl daemon-reload
-units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-maps-apply.path"
+units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-mesh.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-replica-export.timer ftx-failover.timer"
 else
@@ -557,7 +557,7 @@ if [ "$ROLE" = authority ]; then
 fi
 [ -n "$LORA" ] && units="$units ftx-lora-gw"
 # Each radio mesh link's association, by the distribution's own template unit
-# (os/config/systemd-units.template); networkd adds the link to bat0 once it
+# (os/config/systemd-units.template); ftx_mesh.py adds the link to bat0 once it
 # has joined (B-13).
 for m in $(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1])).get("mesh_links", [])))' "$CONF/node.json"); do
   units="$units wpa_supplicant@$m"
