@@ -517,6 +517,66 @@ jobs:
               fi
             '
 
+  pi-arch:
+    name: FTX host on Debian 13 arm64
+    # Program Owner, 2026-12-18: install on the Pis' system before the bench.
+    # GitHub's hosted-runner reference lists ubuntu-24.04-arm as "Linux | 4 |
+    # 16 GB | 14 GB | arm64" and says "Use of the standard GitHub-hosted
+    # runners is free and unlimited on public repositories." This is the Pis'
+    # processor and operating system in a container, not a Pi: SIMULATED.
+    needs: rapid
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - name: Require rapid verification to pass
+        if: ${{ needs.rapid.result != 'success' }}
+        run: exit 1
+      - uses: actions/checkout@v7
+        with:
+          # ftx_freeze.py kit bundles HEAD; a shallow clone makes a bundle
+          # that cannot be cloned.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pull official Debian 13
+        shell: bash
+        run: |
+          # The same immutable index as the Fresh Debian install job; on this
+          # runner it resolves to the arm64 image.
+          digest=sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+          for registry in public.ecr.aws/docker docker.io; do
+            image="$registry/library/debian@$digest"
+            if timeout 120s docker pull "$image"; then
+              echo "DEBIAN_IMAGE=$image" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "Neither official Debian 13 registry supplied the image." >&2
+          exit 1
+      - name: Kit, install and smoke test on arm64
+        run: |
+          mkdir -p /tmp/pi
+          docker run --rm --privileged \
+            --volume "$GITHUB_WORKSPACE:/work" --volume /tmp/pi:/out \
+            --workdir /work "$DEBIAN_IMAGE" \
+            test/ftx-2027-iec/pi-arch.sh online /out
+      - name: Rebuild from the kit with no network
+        run: |
+          docker run --rm --privileged --network none \
+            --volume "$GITHUB_WORKSPACE:/work:ro" --volume /tmp/pi:/out \
+            --workdir /work "$DEBIAN_IMAGE" \
+            test/ftx-2027-iec/pi-arch.sh offline /out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ftx-pi-arch
+          path: |
+            /tmp/pi/smoke-*.json
+            /tmp/pi/freeze-*.txt
+            /tmp/pi/kit/README.txt
+            /tmp/pi/kit/SHA256SUMS
+          if-no-files-found: warn
+
   arm64:
     name: Toolchain resolves for arm64
     runs-on: ubuntu-latest
