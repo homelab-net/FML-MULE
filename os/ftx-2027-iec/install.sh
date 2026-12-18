@@ -464,8 +464,24 @@ fi
 (cd "$render" && find . -type f -print) | while IFS= read -r f; do
   mode=0644
   case "$f" in ./etc/hostapd/ftx.conf | ./etc/wpa_supplicant/*) mode=0600 ;; esac
-  # Do not truncate the startup guards during the transition they protect.
   case "$f" in
+    ./etc/systemd/network/*.netdev | ./etc/systemd/network/*.network)
+      # O-11: an interrupted install -D can leave networkd an empty file.
+      # Publish one complete public definition at a time.
+      python3 - "$HERE" "$render/$f" "/${f#./}" <<'PYEOF'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from ftx_durable import publish_record
+
+source, target = map(Path, sys.argv[2:])
+target.parent.mkdir(parents=True, exist_ok=True)
+publish_record(target, source.read_text(encoding="utf-8"), public=True)
+PYEOF
+      continue
+      ;;
+    # Do not truncate the startup guards during the transition they protect.
     *.service.d/ftx-role.conf)
       if [ -e "$CONF/role.pending" ]; then
         cmp -s "$render/$f" "/${f#./}" || die "missing or changed role guard"

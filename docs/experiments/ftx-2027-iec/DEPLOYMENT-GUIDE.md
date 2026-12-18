@@ -219,6 +219,13 @@ every service at boot. Running it again is safe. After the reboot the node needs
 no internet. Installing with `--lab` on a laptop or cloud machine sets up the
 services without touching the network (*lab-tested*, seven runs).
 
+After an interrupted installation, check the complete network configuration
+before returning the node to service. The installer replaces each networkd
+definition separately. A previously installed file can outlive a failed
+write, but the directory can contain files from different installations.
+Keep local console access available for recovery. See O-11 in
+[verification and backlog](VERIFICATION-AND-BACKLOG.md).
+
 What runs at boot (*untested under systemd boot*): `systemd-networkd` (bridge
 `br0`), `ftx-hostapd`, `dnsmasq`, `nginx`, `chrony`, `ftx-martin`,
 `ftx-status.timer`; on the authority also `opentakserver`, `cot_parser`,
@@ -787,6 +794,13 @@ the card cannot hold it. Access nodes get the host's maps by themselves: a node
 with internet downloads the same area itself, and one without copies it from
 the host over HaLow (the Program Owner's rule, 2026-12-14). What it does not do
 yet is in backlog item B-16.
+
+If the wizard reports **Administrator sign-in unavailable**, wait for
+the local TAK service to recover. Select **Return to sign-in** and try
+once. Repeated attempts still count toward the sign-in limit. Keep the
+existing administrator password. A setup or role transition can also
+keep the wizard unavailable. Follow the recovery checks before returning
+the node to service.
 
 On a phone, tap the map to fill the centre field. Confirm the coordinates
 before choosing **Show the area and its size**. If tiles are missing,

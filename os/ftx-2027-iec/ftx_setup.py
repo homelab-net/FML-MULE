@@ -411,6 +411,10 @@ def add_users(
 # --- access -------------------------------------------------------------------
 
 
+class SignInUnavailable(Exception):
+    """The local TAK service could not verify an administrator sign-in."""
+
+
 class Gate:
     """Sign-in with the TAK administrator's password, sessions, and a lockout.
 
@@ -419,7 +423,9 @@ class Gate:
     """
 
     def __init__(
-        self, verify: Callable[[str], bool], clock: Callable[[], float] = time.time
+        self,
+        verify: Callable[[str], bool | None],
+        clock: Callable[[], float] = time.time,
     ) -> None:
         """verify(password) asks OpenTAKServer; sessions live in memory only."""
         self.verify = verify
@@ -435,7 +441,7 @@ class Gate:
         return len(self.failures) >= MAX_FAILED_LOGINS
 
     def login(self, password: str) -> str | None:
-        """Return a new session id for the right password, else None."""
+        """Return a session or None for a refusal. Report outages separately."""
         with self.lock:
             if self.locked():
                 return None
@@ -443,6 +449,9 @@ class Gate:
         with self.lock:
             if not ok:
                 self.failures.append(self.clock())
+                # TBR-HA-01: preserve the attempt limit through a TAK outage.
+                if ok is None:
+                    raise SignInUnavailable
                 return None
             sid = secrets.token_urlsafe(32)
             self.sessions[sid] = (self.clock() + SESSION_S, secrets.token_urlsafe(16))
@@ -458,17 +467,19 @@ class Gate:
             return entry[1]
 
 
-def admin_verifier(api: Callable[[], OtsApi]) -> Callable[[str], bool]:
+def admin_verifier(api: Callable[[], OtsApi]) -> Callable[[str], bool | None]:
     """Check a password against OpenTAKServer's administrator login."""
 
-    def verify(password: str) -> bool:
+    def verify(password: str) -> bool | None:
         try:
             status, _ = api().post(
                 "/api/login", {"username": "administrator", "password": password}
             )
-        except OSError:
-            return False
-        return status == 200
+        except (OSError, http.client.HTTPException, ValueError):
+            return None
+        if status == http.HTTPStatus.TOO_MANY_REQUESTS or status >= 500:
+            return None
+        return status == http.HTTPStatus.OK
 
     return verify
 
@@ -2670,10 +2681,21 @@ def make_handler(wiz: Wizard) -> type:
                 )
             action = self.path.rstrip("/").rsplit("/", 1)[-1]
             if action == "login":
-                sid = wiz.gate.login(form.get("password", ""))
+                try:
+                    sid = wiz.gate.login(form.get("password", ""))
+                except SignInUnavailable:
+                    return self._send(
+                        page(
+                            "Administrator sign-in unavailable",
+                            "<p>Wait for the local TAK service to recover before "
+                            "trying again. Repeated attempts can lock sign-in.</p>"
+                            f'<p><a href="{SETUP_PREFIX}">Return to sign-in</a></p>',
+                        ),
+                        http.HTTPStatus.SERVICE_UNAVAILABLE,
+                    )
                 if sid is None:
                     note = (
-                        "Too many wrong passwords. Wait 15 minutes."
+                        f"Too many attempts. Wait {LOCKOUT_S // 60} minutes."
                         if wiz.gate.locked()
                         else "That password is not right."
                     )

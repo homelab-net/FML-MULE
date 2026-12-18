@@ -380,12 +380,43 @@ the inputs also survived an immediate reset. In a separate systemd 257
 guest, starting the path unit with a pending record and no wizard
 request launched the apply unit and reached the stand-in once.
 
+In a separate loopback-only QEMU guest, start the rendered authority
+wizard as its service user with the role guard. With the local TAK API
+offline, c4b5012 blamed the password. The revised wizard returned HTTP
+503 without a session. A synthetic API rejection returned 401. Acceptance
+redirected to setup with a secure session cookie. Pending, installing and
+failed setup markers each refused GET and POST. An unresolved role
+prevented startup in a second guest. These SIMULATED checks cover local
+HTTP handling. They do not demonstrate phone access during a network loss.
+
 This covers setup input recovery only. The installer changes services
 and credentials. After leaving setup mode, an interrupted install
 requires inspection. The wizard refuses requests during that interval.
 
 The simulated reset discards guest memory. Keep O-11 open for actual
 power banks and cards, installed services and multi-file recovery.
+
+#### Network definitions during installation
+
+SIMULATED, 2026-12-17. The renderer test runs the installer copy loop in
+a temporary root. Rejecting nonempty file writes at c4b5012 left the
+previous bat0 device and link definitions empty in separate trials.
+The installer now flushes each replacement before renaming it and syncs
+the directory. Check that a failed write preserves the previous file
+and a retry installs the revision. This covers individual networkd
+definitions. A failure after rename can leave durability uncertain.
+It does not cover a complete configuration change, other installed files
+or card behavior during a battery swap. Keep O-11 open.
+
+In three disposable QEMU guests, mount a separate ext4 disk for the
+network directory. Seed both rendered bat0 files, sync, then use the
+same installer loop with a comment added to each file. Reset the guest
+without shutdown at the first replacement. Before rename and just
+after rename, both previous files returned on remount in these trials.
+After the directory sync, one file had changed and the other retained
+its previous contents. Each file matched a complete version. Repeating
+the loop installed both revisions on all three disks. No network daemon,
+real radio or physical storage was under test.
 
 #### Battery interruption during promotion
 
@@ -418,6 +449,31 @@ blocklist, registry and upload directory. Each stops before changing
 the role or number. Restore may already have changed files and SQL.
 Repeat with the installed stack, checking interrupted role changes,
 actual authorization and the contents of each restored file.
+
+#### Database permission during interrupted promotion
+
+B-26, O-11 and O-22. The old import committed a temporary grant on
+`public.spatial_ref_sys` before loading the database. An abrupt exit
+could skip cleanup. Restore now stages the generated SQL in a private
+temporary file. One transaction grants INSERT, imports as `ots`, resets
+the role and revokes the grant. Allow space for the expanded SQL in
+addition to the extracted backup. Database recreation remains outside
+this transaction. A failed restore can leave an empty database. Keep
+the role hold and reconcile before service starts.
+
+Repeat on a disposable database with an application row and a custom
+coordinate system. Check that the application role lacks INSERT on
+the spatial reference table. Pause after the grant, after the import
+and after revocation, each before commit. Verify the permission from
+a second session, stop the disposable server immediately and restart
+it. Expect neither the temporary permission nor either new row. Repeat
+with a SQL error. On success verify both rows, application ownership
+and no remaining INSERT permission. Check that a failed script export
+never starts the import in `test_ftx_replica.py`.
+
+These checks cover database interruption only. Repeat the battery
+trial with the installed stack, realistic data volume and recovery
+timing before accepting O-22.
 
 #### Role reconciliation before service starts
 

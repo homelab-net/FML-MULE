@@ -536,7 +536,7 @@ def test_sync_refuses_a_file_that_does_not_match_the_manifest(tmp_path: Path) ->
 def server(tmp_path: Path) -> Iterator[tuple[int, FakeApi]]:
     api = FakeUserApi(admin="right")
     wiz = su.Wizard(
-        su.Gate(lambda pw: pw == "right"),
+        su.Gate(su.admin_verifier(lambda: api)),
         mb,
         tmp_path / "st",
         tmp_path / "maps",
@@ -571,6 +571,54 @@ def _req(
     c.request(method, path, body if method == "POST" else None, headers)
     r = c.getresponse()
     return r.status, dict(r.getheaders()), r.read().decode()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [ConnectionRefusedError, ValueError, http.client.IncompleteRead, 429, 503],
+)
+def test_setup_outage_does_not_blame_password_or_grant_access(
+    server: tuple[int, FakeApi],
+    monkeypatch: pytest.MonkeyPatch,
+    failure: type[Exception] | int,
+) -> None:
+    port, api = server
+    original = api.post
+
+    def unavailable(path: str, body: dict) -> tuple[int, dict]:
+        if isinstance(failure, int):
+            return failure, {"error": "private detail"}
+        if failure is http.client.IncompleteRead:
+            raise failure(b"private detail")
+        raise failure("private detail")
+
+    monkeypatch.setattr(api, "post", unavailable)
+    login = {"password": "right"}
+    status, headers, body = _req(port, "POST", "/setup/login", login)
+    assert status == http.client.SERVICE_UNAVAILABLE
+    assert "Set-Cookie" not in headers and "Location" not in headers
+    assert headers["Cache-Control"] == "no-store"
+    assert "unavailable" in body and "wait" in body.lower()
+    assert "private detail" not in body and login["password"] not in body
+    assert "type=password" not in body
+    monkeypatch.setattr(api, "post", original)
+    assert _req(port, "POST", "/setup/login", login)[0] == http.client.SEE_OTHER
+
+
+def test_unavailable_sign_in_keeps_attempt_limit() -> None:
+    clock = Clock()
+    api = FakeApi(admin="right")
+    gate = su.Gate(su.admin_verifier(lambda: api), clock)
+    for _ in range(su.MAX_FAILED_LOGINS - 1):
+        assert gate.login("wrong") is None
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(api, "post", lambda *_: (503, {}))
+        with pytest.raises(su.SignInUnavailable):
+            gate.login("right")
+    assert gate.locked() and not gate.sessions
+    assert gate.login("right") is None
+    clock.t += su.LOCKOUT_S + 1
+    assert gate.login("right")
 
 
 def test_setup_needs_the_admin_password_and_a_form_token(

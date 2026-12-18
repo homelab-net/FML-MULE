@@ -527,15 +527,10 @@ def restore(
         run([*pg, "psql", "-q", "-d", "ots", "-c", POSTGIS], True)
         # The destination already owns its PostGIS extension metadata.
         # Fail on any error restoring the application objects.
-        sql = [*pg, "psql", "-Xq", "-d", "ots", "-c"]
-        run([*sql, ALLOW_SRS_COPY], True)
-        try:
-            run(
-                [*pg, "pg_restore", "--no-owner", "--role=ots", "-d", "ots", str(dump)],
-                True,
-            )
-        finally:
-            run([*sql, END_SRS_COPY], True)
+        run(
+            [*pg, "pg_restore", "--no-owner", "--role=ots", "-d", "ots", str(dump)],
+            True,
+        )
         run([*pg, "psql", "-q", "-d", "ots", "-c", RESTORE_CHECK], True)
         restored: list[Path] = []
         for name in OTS_PATHS:
@@ -620,12 +615,48 @@ def _run(cmd: list[str], check: bool = True) -> None:
             shutil.chown(toc.name, group="postgres")
             os.chmod(toc.name, 0o640)
             stream.seek(0)
-            subprocess.run(  # noqa: S603
-                [*cmd[:-1], "--use-list", toc.name],
-                stdin=stream,
-                check=True,
-                timeout=900,
-            )
+            # pg_restore --help: "output file name (- for stdout)". A direct
+            # -d restore uses its own connection. Finish generating the script
+            # privately before opening the transaction so a failed producer
+            # cannot commit a partial import. Keep the lab's mapped target.
+            target = cmd.index("-d")
+            with tempfile.TemporaryFile() as script:
+                subprocess.run(  # noqa: S603
+                    [*cmd[:target], "--use-list", toc.name, "-f", "-"],
+                    stdin=stream,
+                    stdout=script,
+                    check=True,
+                    timeout=900,
+                )
+                script.seek(0)
+                # psql --help: "execute as a single transaction (if non-interactive)".
+                # Otherwise a crash leaves the separately committed grant.
+                # psql ON_ERROR_STOP: "By default, command processing continues
+                # after an error." Roll back instead. pg_restore --role emits
+                # SET ROLE, so return to the grantor before revocation.
+                subprocess.run(  # noqa: S603
+                    [
+                        *cmd[:4],
+                        "psql",
+                        "-Xq",
+                        "-d",
+                        cmd[target + 1],
+                        "--single-transaction",
+                        "-v",
+                        "ON_ERROR_STOP=1",
+                        "-c",
+                        ALLOW_SRS_COPY,
+                        "-f",
+                        "-",
+                        "-c",
+                        "RESET ROLE",
+                        "-c",
+                        END_SRS_COPY,
+                    ],
+                    stdin=script,
+                    check=True,
+                    timeout=900,
+                )
         return
     subprocess.run(cmd, check=check, timeout=900)  # noqa: S603 (fixed argv)
 

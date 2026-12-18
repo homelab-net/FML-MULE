@@ -742,12 +742,14 @@ reproduced an ownership error for an extension comment using hstore.
 The lab log did not identify the failed SQL statement. The restore now
 retains the destination PostGIS comment and checks the restore exit
 before replacing files. Job 153961879120 then failed on a COPY into
-the PostGIS spatial reference table. Restore now grants the application
-role insert permission on that table only for the import and revokes it
-on both completion and error. Job 153966269281 passed the archive
-comparison. The subsequent staging fix keeps the extracted tree private
-and supplies the dump on standard input. Job 153971320850 passed the
-same comparison with private staging.
+the PostGIS spatial reference table. The initial fix granted insert
+permission before the import and revoked it on return. An abrupt
+exit could leave the committed grant in place. See the interruption
+test in VERIFICATION-AND-BACKLOG.md for the replacement transaction.
+Job 153966269281 passed the archive comparison. The subsequent
+staging fix keeps the extracted tree private and supplies the dump on
+standard input. Job 153971320850 passed the same comparison with
+private staging.
 Account comparison alone does not prove client continuity.
 
 ## All bearer acceptance
