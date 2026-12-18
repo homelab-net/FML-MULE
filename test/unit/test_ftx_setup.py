@@ -1610,6 +1610,7 @@ def test_mesh_candidates_preserve_approved_path(
     region = render.load_region(dep["region"])
     monkeypatch.setattr(render, "load_region", lambda *_: region)
     region["halow"]["permitted"] = True
+    region["wifi"]["mesh_channel"] = "TBD"  # owner-decisions.yml sets 36
     kept, note = su.with_mesh_links(dep, node, links, render)
     assert kept["mesh_links"] == links[:1] and "Wi-Fi" in note
     region["wifi"]["mesh_channel"] = 36

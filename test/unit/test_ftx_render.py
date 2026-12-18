@@ -531,6 +531,26 @@ def test_a_halow_link_is_refused_until_permitted_and_decided(
         r.render(d, n, s, tmp_path / "out", root=root)
 
 
+def test_the_owners_ftx_radio_decisions_apply_only_to_this_exercise() -> None:
+    """Program Owner, 2026-12-18: HaLow permitted, the ALFA mesh on channel 36."""
+    region = r.load_region("us-915")
+    assert region["halow"]["permitted"] is True
+    assert region["wifi"]["mesh_channel"] == 36
+    production = yaml.safe_load((ROOT / "regions/us-915/profile.yml").read_text())
+    assert production["halow"]["permitted"] == "TBD"  # TBR-RF-02 stays open
+    assert production["wifi"]["mesh_channel"] == "TBD"  # TBR-RF-01 stays open
+
+
+def test_owner_decisions_never_override_a_decided_profile_value(
+    tmp_path: Path,
+) -> None:
+    root = _region_root(tmp_path, mesh_channel=44)
+    (root / "os/ftx-2027-iec").mkdir(parents=True)
+    (root / r.OWNER_DECISIONS).write_text("us-915:\n  wifi:\n    mesh_channel: 36\n")
+    with pytest.raises(r.DeploymentError, match="already decides"):
+        r.load_region("us-915", root)
+
+
 def test_a_wifi_mesh_link_takes_its_frequency_from_the_region_profile(
     tmp_path: Path,
 ) -> None:

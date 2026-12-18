@@ -145,12 +145,32 @@ def find_secret_keys(data: Any, where: str = "") -> list[str]:  # noqa: ANN401
     return found
 
 
+#: The Program Owner's FTX radio decisions, laid over the region profile.
+OWNER_DECISIONS = "os/ftx-2027-iec/owner-decisions.yml"
+
+
 def load_region(region_id: str, root: Path = REPO) -> dict[str, Any]:
-    """Read the access point parameters from the repository's region profile."""
+    """Read the repository's region profile, with the owner's FTX decisions.
+
+    owner-decisions.yml may set a value the profile leaves undecided, for
+    this exercise only; it never overrides a value the profile has decided.
+    """
     path = root / "regions" / region_id / "profile.yml"
     if not path.is_file():
         raise DeploymentError(f"region profile {path} does not exist")
-    return _load_yaml(path)
+    region = _load_yaml(path)
+    decisions = root / OWNER_DECISIONS
+    overlay = (_load_yaml(decisions) if decisions.is_file() else {}) or {}
+    for section, values in (overlay.get(region_id) or {}).items():
+        target = region.setdefault(section, {})
+        for key, value in values.items():
+            if target.get(key, "TBD") not in ("TBD", None, value):
+                raise DeploymentError(
+                    f"owner-decisions.yml sets {section}.{key}, which the "
+                    f"region profile {region_id} already decides"
+                )
+            target[key] = value
+    return region
 
 
 def resolve_ap(deployment: dict[str, Any], region: dict[str, Any]) -> dict[str, Any]:

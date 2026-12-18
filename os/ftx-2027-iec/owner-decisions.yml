@@ -1,0 +1,20 @@
+# FTX 2027 only: radio settings the Program Owner decided for the exercise,
+# laid over the repository region profile when the FTX renderer reads it
+# (ftx_render.load_region). The production profile in regions/ is unchanged,
+# and so are its trades: TBR-RF-01 and TBR-RF-02 stay open for the full MULE.
+# Each value carries who decided it, when, and in what words.
+us-915:
+  halow:
+    # Program Owner, 2026-12-18, on the audit's advice to keep HaLow off until
+    # the HC01P V2's FCC coverage was confirmed: "Disagree. They are
+    # approved." Recorded as the Program Owner's call; the audit's reading of
+    # grant 2A2GJ-HT-HC01 (it names model HT-HC01) is in
+    # docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md section 5.
+    # The channel and operating class still come from the host's setup page
+    # (deployment halow.channel, halow.op_class) after O-15.
+    permitted: true
+  wifi:
+    # Program Owner, 2026-12-18, "Small settings: y", accepting the audit's
+    # channel 36 for the ALFA 5 GHz mesh link (B-24), since the access point
+    # uses 149. UNII-1, non-DFS.
+    mesh_channel: 36
