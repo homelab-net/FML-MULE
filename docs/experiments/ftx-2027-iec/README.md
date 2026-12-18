@@ -15,6 +15,7 @@ life-safety communications.
 | `os/ftx-2027-iec/`, `tools/ftx-mbtiles.py`, `test/ftx-2027-iec/` | The working prototype software: installer, configuration renderer, status page, map tool, LoRa gateway extensions and tests. |
 | [DEPLOYMENT-GUIDE.md](DEPLOYMENT-GUIDE.md) | Administrator installation, radio settings, participant enrollment, offline maps and the supported Android and iOS workflows. |
 | [EXERCISE-CARDS.md](EXERCISE-CARDS.md) | Participant and administrator cards for exercise day, the notice of what the network records, and three failure drills. |
+| [DECISIONS-AND-GAPS.md](DECISIONS-AND-GAPS.md) | The decisions still open for the Program Owner, decisions made that carry risk, the gaps that remain, and how far TAK host backup and restore is covered. |
 | [BENCH-CHECKLIST.md](BENCH-CHECKLIST.md) | One page for the first real-hardware session: what to bring, the order of the tests, and what to send back after each. |
 | [VERIFICATION-AND-BACKLOG.md](VERIFICATION-AND-BACKLOG.md) | What was tested and how, unresolved defects, hardware requirements, owner-executed tests, the backlog and the continuation prompt. |
 
