@@ -36,11 +36,40 @@ ask. Use fake names, callsigns and synthetic traffic only.
    `MainIF`.
 6. [ ] **O-4 and O-5, phones:** enroll, positions, All Chat, direct
    message, maps, with no internet.
-7. [ ] **N1 to N9** in bearer acceptance, all paths up, before breaking
+   Then the browser trust check on both phones with cellular and the node's
+   WAN off: does `https://ots.<domain>/browser-check.html` open with no
+   certificate warning, and does Test location give a fix
+   ([guide section 8](DEPLOYMENT-GUIDE.md#8-enroll-participants-lab-tested-with-synthetic-clients),
+   "Browser trust characterization"). This is the phone trust and GPS
+   check that nothing short of a phone can answer.
+7. [ ] **Added 2026-12-18**, while both phones are enrolled (none of
+   these has run on a Pi or with a phone):
+   - **Clock:** with internet off, press **Set the clock from this phone**
+     on the setup page; the status page shows **Clock confirmed** green,
+     and `chronyc tracking` on node 2 follows the host
+     ([guide section 6](DEPLOYMENT-GUIDE.md#6-set-the-clock-each-exercise-day)).
+     The three-phone path needs a third phone.
+   - **Certificate life:** the host was set up with a lifetime picked on
+     the setup page; on the host,
+     `sudo openssl x509 -enddate -noout -in
+     /var/lib/ots/ca/certs/<user>/<user>.pem` shows that many days.
+   - **Disconnect review:** on the setup page, review then confirm
+     disconnecting everyone; both phones drop and reconnect.
+   - **Signed heartbeat:** `journalctl -u ftx-lora-gw` on node 2 shows the
+     host's heartbeats accepted on the nodes' channel.
+   - **Record:** after some chat,
+     `sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_record.py` on the
+     host; open `tracks.kml` and `chat.csv` on a laptop
+     ([guide section 13](DEPLOYMENT-GUIDE.md#13-after-the-exercise-lab-tested-on-one-node)).
+8. [ ] **N1 to N9** in bearer acceptance, all paths up, before breaking
    anything.
-8. [ ] **D1 to D9:** one fault at a time; check `MainIF` before and after
+9. [ ] **D1 to D9:** one fault at a time; check `MainIF` before and after
    D1, D2 and D9 (D9 is HaLow dropped with the join cable left in).
-9. [ ] **D8 and O-22, host loss**, last: it changes which node is host.
+10. [ ] **D8 and O-22, host loss**, last: it changes which node is host.
+11. [ ] **Freeze kit, optional now, required by 2027-01-19:** on the host,
+    `ftx_freeze.py kit --out /root/ftx-kit --debs` and
+    `ftx_freeze.py sbom --out /root/ftx-sbom.json`
+    ([guide section 4](DEPLOYMENT-GUIDE.md#at-the-freeze-the-offline-rebuild-kit-and-package-list)).
 
 ## After each test
 
