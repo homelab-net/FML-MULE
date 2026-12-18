@@ -1,102 +1,256 @@
-"""Exercise the setup wizard layout with synthetic data and offline Chromium.
+"""Exercise the setup wizard on phone screens with synthetic data and Chromium.
 
-Usage: python test/ftx-2027-iec/setup_layout.py in the browser test environment.
+Usage: python test/ftx-2027-iec/setup_layout.py in the browser test environment,
+inside a network namespace with only loopback up (the CI job does this).
+
+Two passes. The pages pass renders every setup page, filled the way a busy
+exercise fills them, on emulated phones and a tablet, and checks for sideways
+scrolling and for controls too small to tap. The served pass runs the real
+page server and signs in through it, so the pages carry their real headers,
+including the content security policy, and the area picker must still work
+under it.
 """
 
 from __future__ import annotations
 
+import io
+import json
 import math
+import secrets
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
-from types import ModuleType
+from typing import Any
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Page, sync_playwright
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "os/ftx-2027-iec"))
-import ftx_setup as setup
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "os/ftx-2027-iec"))
+import ftx_callsign  # noqa: E402
+import ftx_setup as setup  # noqa: E402
+
+#: The screens checked: two common phones and a small one (Playwright's own
+#: device descriptors: viewport, scale, touch and mobile layout), the
+#: narrowest width a phone browser still uses, and a tablet.
+DEVICES = ("iPhone SE", "Pixel 5", "iPhone 13")
+EXTRA_WIDTHS = (320, 768)
+
+#: WCAG 2.2 success criterion 2.5.8, Target Size (Minimum), level AA: "The
+#: size of the target for pointer inputs is at least 24 by 24 CSS pixels".
+#: Its "Inline" exception covers a link in a sentence, so links are not
+#: measured; every button, field, list and summary is.
+MIN_TARGET_PX = 24
+TARGETS = "button, select, summary, input:not([type=hidden]), textarea"
+
+#: Made fresh each run, so nothing that looks like a credential is committed.
+PASSWORD = secrets.token_urlsafe(12)
 
 
-def pages(root: Path) -> tuple[bytes, bytes]:
-    """Render the actual forms without node files, network or credentials."""
+class FakeOts:
+    """OpenTAKServer's login, user list and user add, for page content only."""
 
-    def offline() -> None:
-        raise OSError("offline")
+    def __init__(self, users: list[str]) -> None:
+        """Hold synthetic accounts; every other one is blocked."""
+        self.users = users
+        self.opener = self
+        self.base = ""
 
+    def post(self, path: str, body: dict[str, Any]) -> tuple[int, dict]:
+        """Accept the administrator login and any new user."""
+        if path == "/api/login":
+            return (200 if body.get("username") == "administrator" else 401), {}
+        if path == "/api/user/add":
+            return 200, {}
+        return 404, {}
+
+    def open(self, url: str, timeout: float = 10) -> io.BytesIO:
+        """Serve /api/users/all."""
+        rows = [{"username": "administrator", "active": True}]
+        rows += [
+            {"username": n, "active": i % 2 == 0} for i, n in enumerate(self.users)
+        ]
+        return io.BytesIO(json.dumps(rows).encode())
+
+
+def wizard(root: Path, gate: setup.Gate) -> setup.Wizard:
+    """Build a host's wizard with long names, many accounts and every warning shown."""
     (root / "node.yml").write_text("role: authority\n")
-    wizard = setup.Wizard(
-        setup.Gate(lambda _: False),
-        ModuleType("unused"),
+    (root / "maps").mkdir(exist_ok=True)
+    users = [f"participant_{n:02d}_with_a_long_name" for n in range(24)]
+    api = FakeOts(users)
+    report = root / "callsign-conflicts.json"
+    now = time.time()
+    for n in range(4):
+        ftx_callsign.record(
+            report, f"EXAMPLE-CALLSIGN-{n}", f"ANDROID-{n:016x}", "other", now
+        )
+    w = setup.Wizard(
+        gate,
+        setup.tools_module(ROOT / "tools"),
         root / "staging",
-        root,
+        root / "maps",
         admin_password=lambda: "",
-        api=offline,
+        api=lambda: api,
         online=lambda: False,
+        request=[].append,
         conf=root,
-        radios=lambda: ["example-device-" * 5],
-        heard=lambda: [],
+        radios=lambda: ["/dev/serial/by-id/" + "usb-Example_Radio_Device-if00" * 3],
+        heard=lambda: [
+            {"node": f"!{n:08x}", "callsign": f"EXAMPLE-RADIO-USER-{n}"}
+            for n in range(6)
+        ],
         replica_dir=root / "replica",
+        callsign_report=report,
     )
-    return wizard.setup_home(), wizard.home("example")
+    for n in range(3):
+        w.registry.request(f"10.99.0.{n + 10}")
+    return w
+
+
+def pages(root: Path) -> dict[str, bytes]:
+    """Every setup page, rendered from the real code with synthetic inputs."""
+    w = wizard(root / "pages", setup.Gate(lambda _: False))
+    return {
+        "setup mode": w.setup_home(),
+        "host": w.home("example"),
+        "new users": w.users({"names": "alpha_team_lead\nbravo\ncharlie_long_name"}),
+        "disconnect review": setup.disconnect_page("example", "example-review"),
+        "map plan": w.make_plan({"position": "38.83390, -104.82140"}, "example"),
+    }
+
+
+def screens(driver: Any) -> list[tuple[str, dict[str, Any]]]:  # noqa: ANN401
+    """Playwright context options for each screen checked."""
+    out = [(name, dict(driver.devices[name])) for name in DEVICES]
+    for width in EXTRA_WIDTHS:
+        out.append(
+            (
+                f"{width}px",
+                {"viewport": {"width": width, "height": 760}, "has_touch": True},
+            )
+        )
+    return out
+
+
+def check_layout(page: Page, where: str) -> None:
+    """No sideways scrolling, and every control big enough to tap."""
+    if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
+        raise RuntimeError(f"{where}: the page scrolls sideways")
+    small = page.evaluate(
+        """([sel, min]) => [...document.querySelectorAll(sel)]
+          .filter(el => el.offsetParent !== null)
+          .map(el => [el.outerHTML.slice(0, 60), el.getBoundingClientRect()])
+          .filter(([, r]) => r.width < min || r.height < min)
+          .map(([h, r]) => `${h} ${Math.round(r.width)}x${Math.round(r.height)}`)""",
+        [TARGETS, MIN_TARGET_PX],
+    )
+    if small:
+        raise RuntimeError(f"{where}: too small to tap: {small}")
+
+
+def check_map_taps(page: Page, where: str) -> None:
+    """Project each selected position back onto the tile that received the tap."""
+    for index in (4, 0, 8):
+        tile = page.locator("#map img").nth(index)
+        src = tile.get_attribute("src") or ""
+        z, x, y = map(int, src.split("/")[-3:])
+        # Touch events land on whole pixels, while the box can start part-way
+        # through one. Use the observed event.
+        tile.evaluate("""el => el.addEventListener('click', e => {
+          const r = el.getBoundingClientRect();
+          el.tapPoint = [e.clientX-r.left,e.clientY-r.top,r.width,r.height];
+        }, {once:true})""")
+        tile.tap()
+        px, py, w, h = tile.evaluate("el => el.tapPoint")
+        position = page.locator("[name=position]").input_value()
+        lat, lon = map(float, position.split(","))
+        tx = (lon + 180) / 360 * 2**z
+        ty = (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * 2**z
+        # Subtract before rounding to avoid opposite rounding near a half-pixel
+        # boundary.
+        if round((tx - x) * w - px) or round((ty - y) * h - py):
+            raise RuntimeError(f"{where}: tap differs from the displayed tile")
+
+
+def pages_pass(driver: Any, browser: Any, forms: dict[str, bytes]) -> None:  # noqa: ANN401
+    """Every page on every screen, plus the controls that change the layout."""
+    for screen, options in screens(driver):
+        context = browser.new_context(**options, offline=True)
+        page = context.new_page()
+        for name, body in forms.items():
+            page.set_content(body.decode())
+            check_layout(page, f"{name} on {screen}")
+        page.set_content(forms["disconnect review"].decode())
+        for decision in ("cancel", "confirm"):
+            if not page.locator(f"button[value={decision}]").is_visible():
+                raise RuntimeError(f"missing {decision} on {screen}")
+        page.set_content(forms["host"].decode())
+        page.get_by_text("Change radio settings").click()
+        check_layout(page, f"radio settings open on {screen}")
+        button = page.get_by_role("button", name="Set up this radio")
+        if button.evaluate("el => el.form.checkValidity()"):
+            raise RuntimeError("radio setup accepted without confirmation")
+        page.locator("input[name=replace]").check()
+        if not button.evaluate("el => el.form.checkValidity()"):
+            raise RuntimeError("radio confirmation did not enable setup")
+        if not page.get_by_text("Callsign used by two devices").is_visible():
+            raise RuntimeError(f"callsign warning hidden on {screen}")
+        check_map_taps(page, screen)
+        context.close()
+        print(f"PASS  setup pages, tap sizes and map taps on {screen}")
+
+
+def served_pass(driver: Any, browser: Any, root: Path) -> None:  # noqa: ANN401
+    """Sign in through the real server; its headers apply, CSP included."""
+    w = wizard(root / "served", setup.Gate(lambda pw: pw == PASSWORD))
+    server = setup.http.server.ThreadingHTTPServer(
+        ("127.0.0.1", 0), setup.make_handler(w)
+    )
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # Chromium keeps a Secure cookie from http://localhost, a potentially
+    # trustworthy origin, so the real cookie attributes stay as they are.
+    base = f"http://localhost:{server.server_address[1]}{setup.SETUP_PREFIX}"
+    try:
+        context = browser.new_context(**driver.devices[DEVICES[0]])
+        page = context.new_page()
+        blocked: list[str] = []
+        page.on(
+            "console",
+            lambda m: (
+                blocked.append(m.text) if "Content Security Policy" in m.text else None
+            ),
+        )
+        answer = page.goto(base)
+        policy = answer.headers.get("content-security-policy") if answer else None
+        if policy != setup.PAGE_CSP:
+            raise RuntimeError("the served page has no content security policy")
+        check_layout(page, "sign-in page")
+        page.locator("input[name=password]").fill(PASSWORD)
+        page.get_by_role("button", name="Sign in").click()
+        page.wait_for_selector("#map img")
+        check_layout(page, "served host page")
+        check_map_taps(page, "served host page")
+        if blocked:
+            raise RuntimeError(f"the policy blocked part of the page: {blocked}")
+        context.close()
+        print("PASS  signed in through the server; the policy allows the page")
+    finally:
+        server.shutdown()
 
 
 def main() -> None:
-    """Project each selected position back onto the tile that received the tap."""
+    """Run both passes; any failure raises."""
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as driver:
-        forms = pages(Path(tmp))
+        root = Path(tmp)
+        (root / "pages").mkdir()
+        (root / "served").mkdir()
+        forms = pages(root)
         browser = driver.chromium.launch()
         try:
-            page = browser.new_page(has_touch=True, offline=True)
-            for width in (320, 390, 768):
-                page.set_viewport_size({"width": width, "height": 760})
-                review = setup.disconnect_page("example", "example-review")
-                page.set_content(review.decode())
-                for decision in ("cancel", "confirm"):
-                    button = page.locator(f"button[value={decision}]")
-                    if not button.is_visible():
-                        raise RuntimeError(f"missing {decision} at {width}px")
-                for form in (review, *forms):
-                    page.set_content(form.decode())
-                    if page.evaluate(
-                        "document.documentElement.scrollWidth > innerWidth"
-                    ):
-                        raise RuntimeError(f"setup overflows at {width}px")
-                page.get_by_text("Change radio settings").click()
-                button = page.get_by_role("button", name="Set up this radio")
-                if button.evaluate("el => el.form.checkValidity()"):
-                    raise RuntimeError("radio setup accepted without confirmation")
-                page.locator("input[name=replace]").check()
-                if not button.evaluate("el => el.form.checkValidity()"):
-                    raise RuntimeError("radio confirmation did not enable setup")
-                if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
-                    raise RuntimeError(f"radio setup overflows at {width}px")
-                for index in (4, 0, 8):
-                    tile = page.locator("#map img").nth(index)
-                    src = tile.get_attribute("src") or ""
-                    z, x, y = map(int, src.split("/")[-3:])
-                    # Touch events land on whole pixels, while the box can
-                    # start part-way through one. Use the observed event.
-                    tile.evaluate("""el => el.addEventListener('click', e => {
-                      const r = el.getBoundingClientRect();
-                      el.tapPoint = [e.clientX-r.left,e.clientY-r.top,r.width,r.height];
-                    }, {once:true})""")
-                    tile.tap()
-                    px, py, w, h = tile.evaluate("el => el.tapPoint")
-                    position = page.locator("[name=position]").input_value()
-                    lat, lon = map(float, position.split(","))
-                    tx = (lon + 180) / 360 * 2**z
-                    ty = (
-                        (1 - math.asinh(math.tan(math.radians(lat))) / math.pi)
-                        / 2
-                        * 2**z
-                    )
-                    # Subtract before rounding to avoid opposite rounding
-                    # near a half-pixel boundary.
-                    if round((tx - x) * w - px) or round((ty - y) * h - py):
-                        raise RuntimeError(
-                            f"tap differs from displayed tile at {width}px"
-                        )
-                print(f"PASS  setup forms and map taps at {width}px")
+            pages_pass(driver, browser, forms)
+            served_pass(driver, browser, root)
         finally:
             browser.close()
 

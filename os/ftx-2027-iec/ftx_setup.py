@@ -1796,7 +1796,11 @@ STYLE = (
     "body{font-family:sans-serif;max-width:46em;margin:1em auto;padding:0 1em;"
     "overflow-wrap:anywhere}"
     "table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3em .6em}"
-    "input,textarea,select{box-sizing:border-box;max-width:100%;font-size:1em}"
+    "input,textarea,select{box-sizing:border-box;max-width:100%;font-size:1em;"
+    "padding:.3em}"
+    # WCAG 2.2 2.5.8: targets "at least 24 by 24 CSS pixels" (setup_layout.py).
+    "button{font:inherit;padding:.4em .8em}input[type=checkbox]{width:1.5em;"
+    "height:1.5em;vertical-align:middle}"
     "fieldset{min-width:0;margin:.6em 0}summary,fieldset button{padding:.65em}"
     ".channel{background:#fff;width:min(280px,100% - 16px);padding:8px}"
     ".bad{color:#b00}.ok{color:#070}"

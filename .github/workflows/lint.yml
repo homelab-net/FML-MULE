@@ -67,6 +67,27 @@ jobs:
             test/unit/test_ftx_replica.py \
             test/unit/test_ftx_browser_position.py
 
+  setup-pages:
+    name: Setup pages on phone screens
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Stage Chromium
+        run: |
+          sudo python3 -m venv /opt/ftx-browser-test
+          # Match the PyYAML pin in tools/requirements-dev.txt.
+          sudo /opt/ftx-browser-test/bin/pip install playwright==1.51.0 \
+            PyYAML==6.0.3
+          sudo /opt/ftx-browser-test/bin/playwright install --with-deps chromium
+      - name: Check every setup page, tap sizes, map taps and the page policy
+        # unshare --help: "--net[=<file>] unshare network namespace"; the new one
+        # has only a loopback interface, down, so bring it up for the served
+        # pass and nothing else is reachable.
+        run: |
+          sudo unshare --net sh -c 'ip link set lo up &&
+            exec /opt/ftx-browser-test/bin/python test/ftx-2027-iec/setup_layout.py'
+
   browser-ui:
     name: Offline OTS UI build
     runs-on: ubuntu-latest
@@ -201,10 +222,6 @@ jobs:
           PY
           sudo unshare --mount --net --pid --fork --mount-proc --kill-child \
             /opt/fml-ftx/ots-venv/bin/python test/ftx-2027-iec/history_smoke.py
-      - name: Check the offline setup layout and map taps
-        if: matrix.scenario == 'Offline FTX workload'
-        run: |
-          sudo unshare --net /opt/ftx-browser-test/bin/python test/ftx-2027-iec/setup_layout.py
       - name: Run single-node smoke before increasing the workload
         if: matrix.scenario == 'Offline FTX workload'
         run: |
