@@ -774,3 +774,14 @@ def test_any_arp_from_another_host_holding_the_address_counts() -> None:
     assert not fo.claims(_arp(MAC, HOST_IP), MAC, HOST_IP)  # this node
     assert not fo.claims(_arp(OTHER, bytes(4), op=1), MAC, HOST_IP)  # a probe
     assert not fo.claims(_arp(OTHER, bytes([10, 77, 0, 2])), MAC, HOST_IP)
+
+
+def test_the_gate_waits_for_carrier_on_the_bridge(tmp_path: Path) -> None:
+    """The address comes up only once br0 has carrier: networkd waits for it."""
+    (tmp_path / "br0").mkdir()
+    assert not fo.has_carrier("br0", tmp_path)  # no carrier file: down
+    (tmp_path / "br0" / "carrier").write_text("0\n")
+    assert not fo.has_carrier("br0", tmp_path)
+    (tmp_path / "br0" / "carrier").write_text("1\n")
+    assert fo.has_carrier("br0", tmp_path)
+    assert not fo.has_carrier("nothere", tmp_path)

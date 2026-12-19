@@ -326,6 +326,20 @@ def gate(
         sleep(min(GATE_EVERY_S, GATE_WAIT_S - waited))
 
 
+def has_carrier(interface: str, sysfs: Path = Path("/sys/class/net")) -> bool:
+    """Whether interface exists and has carrier.
+
+    systemd-networkd adds a static address with Duplicate Address Detection
+    only once the link has carrier: on br0 with no carrier, the gate's
+    address never came up (host-gate-networkd.sh, 2026-12-19). Reading the
+    carrier of a link that is down fails, which counts as none.
+    """
+    try:
+        return (sysfs / interface / "carrier").read_text().strip() == "1"
+    except OSError:
+        return False
+
+
 def bridge_has(address: str) -> bool:
     """Whether br0 holds address now (iproute2 ip(8), -j: JSON output)."""
     try:
@@ -382,7 +396,10 @@ def run_gate(
     address = deployment["lan"]["authority_address"]
     prefixlen = ipaddress.IPv4Network(deployment["lan"]["prefix"]).prefixlen
     if not wait_until(link_up, LINK_WAIT_S, clock, sleep):
-        return {"action": "failed", "why": f"no {BRIDGE} after {int(LINK_WAIT_S)} s"}
+        return {
+            "action": "failed",
+            "why": f"no {BRIDGE} with carrier after {int(LINK_WAIT_S)} s",
+        }
     got = gate(
         needs_wait(own_epoch, read_json(registry), standby),
         lambda: answered(address),
@@ -569,7 +586,7 @@ def main(argv: list[str] | None = None) -> int:
             _load("ftx_render").STANDBY_INDEX,
             answered=lambda address: arp_answered(BRIDGE, address),
             has_address=bridge_has,
-            link_up=lambda: Path(f"/sys/class/net/{BRIDGE}").exists(),
+            link_up=lambda: has_carrier(BRIDGE),
             reload=lambda: rp._run(["/usr/bin/networkctl", "reload"]),
         )
         print(json.dumps({"ev": "host gate", **got}))
