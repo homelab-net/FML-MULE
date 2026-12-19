@@ -142,6 +142,7 @@ def test_only_the_tak_host_runs_the_tak_health_check(tmp_path: Path) -> None:
     assert 'install -m 0755 "$HERE/ftx_heal.py"' in install
     host_units = (
         "ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer"
+        " ftx-host-gate"
     )
     assert f'ftx-setup {host_units}"' in install
 
@@ -1181,3 +1182,60 @@ def test_a_node_finds_its_own_service_names() -> None:
     assert r.hosts_file(once, names) == once  # installing again adds nothing
     moved = {**names, f"ots.{domain}": "10.9.9.9"}
     assert str(n.authority) not in r.hosts_file(once, moved)
+
+
+def test_a_host_and_the_standby_that_took_over_have_their_own_addresses(
+    tmp_path: Path,
+) -> None:
+    """BB-37: by index, the new host (index 1) had the old host's three MACs."""
+    s = r.read_secrets(secrets_file(tmp_path))
+    old = {**node("mule-a"), "identity": "0a0b0c"}
+    # ftx_replica.host_node keeps the standby's own file but takes index 1.
+    new = {**node("mule-a"), "name": "mule-b", "identity": "1d2e3f"}
+    macs = []
+    for n in (old, new):
+        out = tmp_path / n["name"]
+        r.render(dep(), n, s, out)
+        net = out / "etc/systemd/network"
+        for f in ("10-ftx-br0.netdev", "13-ftx-bat0.netdev", "13-ftx-anchor.netdev"):
+            text = (net / f).read_text()
+            macs += [x for x in text.splitlines() if x.startswith("MACAddress=")]
+    assert len(macs) == 6 and len(set(macs)) == 6
+
+
+def test_a_node_keeps_its_addresses_when_its_index_changes() -> None:
+    """A standby that becomes host, or a host that steps down, keeps them."""
+    for device in (1, 2, 3):
+        assert r.node_mac(dep(), 1, device, "a1b2c3") == r.node_mac(
+            dep(), 2, device, "a1b2c3"
+        )
+    assert r.node_mac(dep(), 1, 1, "a1b2c3").endswith(":a1:b2:c3:01")
+
+
+@pytest.mark.parametrize("bad", ["ABCDEF", "0a0b0", "0a0b0c0", 123456, "zzzzzz"])
+def test_a_malformed_identity_is_refused(bad: object) -> None:
+    with pytest.raises(r.DeploymentError, match="identity"):
+        r.resolve_node(dep(), {**node("mule-a"), "identity": bad})
+
+
+def test_the_host_address_comes_only_from_the_start_up_gate(tmp_path: Path) -> None:
+    """BB-37: written in br0.network, networkd took it before the mesh was up."""
+    s = r.read_secrets(secrets_file(tmp_path))
+    host, access = tmp_path / "a", tmp_path / "b"
+    r.render(dep(), node("mule-a"), s, host)
+    r.render(dep(), node("mule-b"), s, access)
+    net = "etc/systemd/network/11-ftx-br0.network"
+    assert "Address=" not in (host / net).read_text()
+    text = (access / net).read_text()
+    assert "\n[Address]\nAddress=10.77.0.2/16\n" in text
+    assert "\nDuplicateAddressDetection=ipv4\n" in text
+    unit = (host / "etc/systemd/system/ftx-host-gate.service").read_text()
+    assert "ftx_failover.py gate" in unit and "RemainAfterExit=yes" in unit
+    for service in r.GATED_SERVICES:
+        held = host / f"etc/systemd/system/{service}.service.d/ftx-host-gate.conf"
+        assert "Requires=ftx-host-gate.service" in held.read_text()
+        assert f"{service}.service" in unit  # ordered before the gate's end
+        assert not (
+            access / f"etc/systemd/system/{service}.service.d/ftx-host-gate.conf"
+        ).exists()
+    assert not (access / "etc/systemd/system/ftx-host-gate.service").exists()

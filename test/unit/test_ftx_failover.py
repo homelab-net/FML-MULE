@@ -536,3 +536,184 @@ def test_a_failed_takeover_is_shown_until_one_works(tmp_path: Path) -> None:
     assert "does not match" in note.read_text()
     assert fo.try_promote(node, 4, tmp_path) == 5
     assert not note.exists()
+
+
+# --- BB-37: a host that starts holds its address back ---------------------------
+
+
+class Clock:
+    """A clock that moves only when the code under test sleeps."""
+
+    def __init__(self) -> None:
+        """Start at NOW."""
+        self.t = NOW
+        self.slept: list[float] = []
+
+    def __call__(self) -> float:
+        """Read the time."""
+        return self.t
+
+    def sleep(self, s: float) -> None:
+        """Move the time on."""
+        self.slept.append(s)
+        self.t += s
+
+
+def test_the_wait_is_the_program_owners_minute() -> None:
+    assert fo.GATE_WAIT_S == 60.0
+
+
+def test_only_a_deployment_with_a_standby_waits() -> None:
+    standby = {"nodes": {"t": {"index": 2}}}
+    waiting = {"nodes": {"t": {"index": None}}}
+    assert not fo.needs_wait(0, None, 2)
+    assert not fo.needs_wait(0, waiting, 2)
+    assert fo.needs_wait(0, standby, 2)
+    assert fo.needs_wait(1, None, 2)  # a takeover happened
+
+
+def test_a_returning_host_asks_for_the_whole_minute_then_serves() -> None:
+    clock, asked = Clock(), []
+    got = fo.gate(
+        True, lambda: asked.append(1) or False, lambda: None, 0, clock, clock.sleep
+    )
+    assert got["action"] == "serve"
+    assert clock.t - NOW == fo.GATE_WAIT_S
+    assert len(asked) == int(fo.GATE_WAIT_S / fo.GATE_EVERY_S) + 1
+
+
+def test_a_returning_host_steps_down_when_another_answers_for_its_address() -> None:
+    clock, asked = Clock(), []
+
+    def answered() -> bool:
+        asked.append(1)
+        return len(asked) == 5  # the mesh found the other host after 12 s
+
+    got = fo.gate(True, answered, lambda: None, 0, clock, clock.sleep)
+    assert got["action"] == "step_down" and got["epoch"] is None
+    assert clock.t - NOW == 4 * fo.GATE_EVERY_S
+
+
+def test_a_returning_host_steps_down_on_a_newer_heartbeat() -> None:
+    clock = Clock()
+    got = fo.gate(True, lambda: False, lambda: hb(5, epoch=3), 2, clock, clock.sleep)
+    assert (got["action"], got["epoch"]) == ("step_down", 3)
+    older = fo.gate(True, lambda: False, lambda: hb(5, epoch=1), 2, clock, clock.sleep)
+    assert older["action"] == "serve"
+
+
+def test_a_lone_host_asks_once_and_serves_at_once() -> None:
+    clock, asked = Clock(), []
+    got = fo.gate(
+        False, lambda: asked.append(1) or False, lambda: None, 0, clock, clock.sleep
+    )
+    assert got["action"] == "serve" and len(asked) == 1 and not clock.slept
+
+
+HOST = {"role": "authority", "index": 1, "name": "mule-a"}
+
+
+def _gate(tmp: Path, node: dict, answered: bool, comes_up: bool = True) -> tuple:
+    clock, reloads, files = Clock(), [], tmp / "run"
+    files.mkdir(exist_ok=True)
+    got = fo.run_gate(
+        node,
+        DEP,
+        0,
+        2,
+        answered=lambda _a: answered,
+        has_address=lambda _a: comes_up and bool(reloads),
+        link_up=lambda: True,
+        reload=lambda: reloads.append(1),
+        registry=files / "nodes.json",
+        heartbeat_file=files / "hb.json",
+        gate_file=files / "gate.json",
+        dropin=files / "br0.network.d" / "50-ftx-host-address.conf",
+        clock=clock,
+        sleep=clock.sleep,
+    )
+    return got, reloads, files
+
+
+def test_the_host_takes_its_address_only_through_the_gate(tmp_path: Path) -> None:
+    got, reloads, files = _gate(tmp_path, HOST, answered=False)
+    assert got["action"] == "serve" and reloads == [1]
+    text = (files / "br0.network.d" / "50-ftx-host-address.conf").read_text()
+    assert "[Address]\nAddress=10.77.0.1/16\n" in text
+    assert "\nDuplicateAddressDetection=ipv4\n" in text
+    assert not (files / "gate.json").exists()
+
+
+def test_a_host_another_answers_for_takes_no_address(tmp_path: Path) -> None:
+    got, reloads, files = _gate(tmp_path, HOST, answered=True)
+    assert got["action"] == "step_down" and not reloads
+    assert not (files / "br0.network.d").exists()
+    assert json.loads((files / "gate.json").read_text())["action"] == "step_down"
+
+
+def test_an_address_that_does_not_come_up_fails_the_gate(tmp_path: Path) -> None:
+    got, _reloads, _files = _gate(tmp_path, HOST, answered=False, comes_up=False)
+    assert got["action"] == "failed"
+
+
+def test_an_access_node_has_no_gate(tmp_path: Path) -> None:
+    dropin = tmp_path / "run" / "br0.network.d" / "50-ftx-host-address.conf"
+    dropin.parent.mkdir(parents=True)
+    dropin.write_text("left from a role change")
+    got, reloads, _files = _gate(tmp_path, {**STANDBY, "name": "x"}, answered=True)
+    assert got["action"] == "none" and not reloads and not dropin.exists()
+
+
+@pytest.mark.parametrize(("found", "number"), [(None, 4), (6, 6)])
+def test_a_host_stopped_at_the_gate_steps_down(
+    tmp_path: Path, found: int | None, number: int
+) -> None:
+    state = _standby_files(tmp_path, copy=False)
+    rp.write_epoch(4, state)
+    gate_file = tmp_path / "gate.json"
+    gate_file.write_text(
+        json.dumps({"action": "step_down", "why": "answered", "epoch": found})
+    )
+    stepped: list[dict] = []
+    got = fo.step(
+        NOW,
+        HOST,
+        DEP,
+        probe=lambda _a: True,
+        rp=rp,
+        promote=lambda _number: 1 / 0,
+        step_down=stepped.append,
+        state=state,
+        outage_file=state / fo.FAILOVER_STATE.name,
+        heartbeat_file=tmp_path / "none.json",
+        gate_file=gate_file,
+    )
+    assert got["action"] == "step_down"
+    assert stepped == [{"epoch": number}]
+
+
+MAC = bytes.fromhex("02aa00000101")
+OTHER = bytes.fromhex("02aa00000201")
+HOST_IP = bytes([10, 77, 0, 1])
+
+
+def _arp(sender_mac: bytes, sender_ip: bytes, op: int = 2) -> bytes:
+    import struct
+
+    arp = struct.pack("!HHBBH", 1, 0x0800, 6, 4, op) + sender_mac + sender_ip
+    return MAC + sender_mac + b"\x08\x06" + arp + MAC + bytes(4)
+
+
+def test_the_probe_asks_without_claiming_the_address() -> None:
+    frame = fo.arp_frame(MAC, HOST_IP)
+    assert len(frame) == 60 and frame[:6] == b"\xff" * 6 and frame[12:14] == b"\x08\x06"
+    assert frame[22:28] == MAC and frame[28:32] == bytes(4)  # sender IP all zeroes
+    assert frame[38:42] == HOST_IP
+
+
+def test_any_arp_from_another_host_holding_the_address_counts() -> None:
+    assert fo.claims(_arp(OTHER, HOST_IP), MAC, HOST_IP)  # a reply
+    assert fo.claims(_arp(OTHER, HOST_IP, op=1), MAC, HOST_IP)  # its own request
+    assert not fo.claims(_arp(MAC, HOST_IP), MAC, HOST_IP)  # this node
+    assert not fo.claims(_arp(OTHER, bytes(4), op=1), MAC, HOST_IP)  # a probe
+    assert not fo.claims(_arp(OTHER, bytes([10, 77, 0, 2])), MAC, HOST_IP)

@@ -8,13 +8,4 @@ Name=br0
 # section 3), so the node has no default route to offer anyone.
 ConfigureWithoutCarrier=yes
 
-[Address]
-Address=${address}/${prefixlen}
-# Fencing for the TAK host's takeover (backlog B-26): a host that comes back
-# after its standby took over finds its address in use and does not take it.
-# systemd.network(5): DuplicateAddressDetection= "When "ipv4", performs IPv4
-# Address Conflict Detection. See RFC 5227." and it "Defaults to "ipv4" for
-# IPv4 link-local addresses (169.254.0.0/16), "ipv6" for IPv6 addresses, and
-# "none" otherwise." Omitted, a static address like this one gets none, and
-# two hosts would both answer for it.
-DuplicateAddressDetection=ipv4
+${address_section}

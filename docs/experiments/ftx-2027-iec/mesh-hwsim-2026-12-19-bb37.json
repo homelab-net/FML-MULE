@@ -1,0 +1,77 @@
+{
+ "tier": "SIMULATED",
+ "when": "2026-12-19T16:16:54Z",
+ "script": "test/ftx-2027-iec/mesh-hwsim.sh",
+ "bat0_members_before_the_mesh_joined": "bat0anchor: active ",
+ "results": {
+  "bat0 is created with BATMAN_IV": true,
+  "bridge loop avoidance is off": true,
+  "node a: the anchor is bat0's primary interface": true,
+  "node b: the anchor is bat0's primary interface": true,
+  "the two mesh radios have an established peer link": true,
+  "the joined mesh radio is an active member of bat0": true,
+  "bat0 is a port of br0": true,
+  "the access point is a port of br0": true,
+  "node A takes the host address only through its start-up gate": true,
+  "the phone associates with node B's access point": true,
+  "the phone on node B reaches the host on node A across the mesh": true,
+  "the host reaches the phone back": true,
+  "a returning host finds the serving host over the mesh and holds its address back": true,
+  "the phone still reaches the host after the returning host's check": true,
+  "the gate's question gets no answer for an address nobody holds": true,
+  "a new node joins the mesh by radio with the join code alone": true,
+  "the new node reaches the host from its join address": true,
+  "the cable is a batman-adv hard interface on both nodes": true,
+  "no loop: br0 on node A sees almost no traffic while idle": true,
+  "with the cable in, the phone still reaches the host": true,
+  "with the radio mesh down, node A's originator address is still the anchor's": true,
+  "with the radio mesh down, the phone still reaches the host over the cable": true
+ },
+ "what": "BB-37 (2026-12-19): the host takes its address through its start-up gate (ftx_failover.run_gate, run in the node by test/ftx-2027-iec/host-gate-hwsim.py), and node B, starting as a host that comes back with a standby on its list, finds node A over the mesh and holds the address back. Each node has its own identity (0a1a2a, 0b1b2b), so its mesh addresses come from it. Ubuntu 24.04 VM under QEMU, kernel 6.8, systemd 255, mac80211_hwsim; a Wi-Fi mesh stands in for HaLow.",
+ "gate_outputs": {
+  "node A, the host": {
+   "action": "serve",
+   "why": "no standby was ever approved"
+  },
+  "node B, returning": {
+   "action": "step_down",
+   "why": "another host answers for the host address over HaLow",
+   "seconds": 0.0,
+   "holds_host_address": false,
+   "dropin_written": false
+  }
+ },
+ "variants": {
+  "node B at index 1 with its own identity, as an old host that comes back after its standby took over": {
+   "when": "2026-12-19T16:19:07Z",
+   "failed_checks": [],
+   "node B gate": {
+    "action": "step_down",
+    "seconds": 0.0,
+    "holds_host_address": false
+   },
+   "br0 MACs": [
+    "02:eb:0a:1a:2a:01",
+    "02:eb:0b:1b:2b:01"
+   ]
+  },
+  "node B at index 1 with no identity: the old index-keyed addresses, as before the fix": {
+   "when": "2026-12-19T16:13:34Z",
+   "failed_checks": [
+    "a returning host finds the serving host over the mesh and holds its address back"
+   ],
+   "node B gate": {
+    "action": "serve",
+    "why": "no other host answered in 61 s",
+    "seconds": 67.9,
+    "holds_host_address": true,
+    "dropin_written": true
+   },
+   "br0 MACs": [
+    "02:eb:08:c4:01:01",
+    "02:eb:08:c4:01:01"
+   ],
+   "meaning": "BB-37 reproduced: with one set of mesh addresses the returning host could not see the serving host, asked for the whole minute, heard nothing and took the host address. Node B's br0 then held 10.77.0.1 beside its own 10.77.0.2."
+  }
+ }
+}

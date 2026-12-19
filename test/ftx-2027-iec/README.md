@@ -80,8 +80,11 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   two nodes from the renderer's own files, linked by batman-adv over an 802.11s
   mesh and an Ethernet cable, each with its access point, and a phone on node
   B reaching the host on node A (backlog B-13), and a third node in setup
-  mode joining by radio with the host's join code. A Wi-Fi mesh stands in for
-  HaLow.
+  mode joining by radio with the host's join code. The host takes its address
+  through its start-up gate, and node B, starting as a host that comes back,
+  finds it over the mesh and holds the address back (BB-37), both by
+  `host-gate-hwsim.py`, which runs the gate's own code in a node. A Wi-Fi mesh
+  stands in for HaLow.
 
 Every result is `SIMULATED`. No radio, no phone, no Raspberry Pi. The recorded
 run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.
