@@ -14,9 +14,10 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   container with no network and checks the same Python packages and the
   same smoke result. The Pis' processor and system, not a Pi: no Pi kernel,
   radio, Wi-Fi or systemd as PID 1.
-- `setup_layout.py` renders every setup page (setup mode, the host page
-  with 24 accounts, six radios heard, three nodes waiting and a callsign
-  warning, new users, the map plan and the disconnect review) from the real
+- `setup_layout.py` renders every setup page (the first setup's three steps,
+  the host page with 24 accounts, six radios heard, three nodes waiting and a
+  callsign warning, new users, the map plan and the disconnect review, with
+  each folded section opened as well) from the real
   code with synthetic inputs. On three emulated phones, at 320 and at 768
   CSS pixels wide it checks for sideways scrolling, for any button, field or
   list smaller than 24 by 24 CSS pixels (WCAG 2.2, 2.5.8), the disconnect

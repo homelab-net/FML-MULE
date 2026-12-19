@@ -176,7 +176,9 @@ def test_an_open_node_takes_only_a_password(conf: Path, tmp_path: Path) -> None:
     asked: list[dict] = []
     port = serve(wizard(tmp_path, conf, asked))
     body = req(port, "GET", "/setup/")[2]
-    assert "Set the Wi-Fi password" in body and "TAK host" not in body
+    assert "Set a Wi-Fi password" in body and "TAK host" not in body
+    # The host's step is not reachable round the password either.
+    assert "name=exercise" not in req(port, "GET", "/setup/host")[2]
     for path in ("host", "client"):
         assert req(port, "POST", f"/setup/{path}")[0] == 409
     assert asked == []
@@ -195,7 +197,8 @@ def test_an_open_node_takes_only_a_password(conf: Path, tmp_path: Path) -> None:
     assert asked == [{"ap_password": PW}]
     # Once the root step has run, the choice of host or client follows.
     ap.set_password(conf, PW, tmp_path / "root", quiet, quiet)
-    assert "Make this the TAK host" in req(port, "GET", "/setup/")[2]
+    assert "The TAK host" in req(port, "GET", "/setup/")[2]
+    assert "Make this the TAK host" in req(port, "GET", "/setup/host")[2]
     req(port, "POST", "/setup/ap-password", {"password": NEW, "password2": NEW})
     assert len(asked) == 1
 
