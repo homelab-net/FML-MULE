@@ -228,6 +228,24 @@ with open(sys.argv[2], "w") as f:
     yaml.safe_dump(new, f, sort_keys=False)
 PYEOF
 [ "$NODE" = "$CONF/node.yml" ] || install -m 0644 "$NODE" "$CONF/node.yml"
+# A node set up before the mesh radios had fixed names moves to them here; the
+# names themselves change at the next start (templates/mesh-radio.link).
+[ "$LAB" -eq 1 ] || python3 - "$HERE" "$CONF/node.yml" <<'PYEOF'
+import sys
+from pathlib import Path
+
+import yaml
+
+sys.path.insert(0, sys.argv[1])
+import ftx_render
+from ftx_durable import publish_record
+
+path = Path(sys.argv[2])
+node = yaml.safe_load(path.read_text(encoding="utf-8"))
+pinned = ftx_render.pin_mesh_links(node)
+if pinned != node:
+    publish_record(path, yaml.safe_dump(pinned, sort_keys=False), public=True)
+PYEOF
 chmod 0644 "$CONF/deployment.yml"
 
 # --- Meshtastic radio (backlog B-16) -----------------------------------------
@@ -529,7 +547,7 @@ fi
   mode=0644
   case "$f" in ./etc/hostapd/ftx.conf | ./etc/wpa_supplicant/* | ./etc/fml-ftx/nodes.key) mode=0600 ;; esac
   case "$f" in
-    ./etc/systemd/network/*.netdev | ./etc/systemd/network/*.network)
+    ./etc/systemd/network/*.netdev | ./etc/systemd/network/*.network | ./etc/systemd/network/*.link)
       # O-11: an interrupted install -D can leave networkd an empty file.
       # Publish one complete public definition at a time.
       python3 - "$HERE" "$render/$f" "/${f#./}" <<'PYEOF'
@@ -593,7 +611,7 @@ say "network and services"
 if [ -d /etc/NetworkManager/conf.d ]; then
   cat >/etc/NetworkManager/conf.d/ftx-unmanaged.conf <<EOF
 [keyfile]
-unmanaged-devices=interface-name:br0;interface-name:$(python3 -c 'import sys,yaml; d=yaml.safe_load(open(sys.argv[1])); print(d.get("ap_interface","wlan0")+";interface-name:"+d.get("uplink_interface","eth0"))' "$NODE")
+$(python3 -c 'import sys,yaml; sys.path.insert(0,sys.argv[1]); import ftx_render as r; print(r.unmanaged_devices(yaml.safe_load(open(sys.argv[2]))))' "$HERE" "$CONF/node.yml")
 EOF
   systemctl reload NetworkManager || true
 fi
@@ -634,6 +652,16 @@ if [ "$ROLE" != authority ]; then
     systemctl disable "$u" 2>/dev/null || true
   done
 fi
+# A radio that changed its name, or is no longer a mesh link, leaves nothing
+# behind that would claim an interface under the old one.
+for old in /etc/systemd/network/15-ftx-mesh-*.network; do
+  [ -e "$old" ] || continue
+  m=${old##*/15-ftx-mesh-} m=${m%.network}
+  case " $units " in *" wpa_supplicant@$m "*) continue ;; esac
+  systemctl disable "wpa_supplicant@$m" 2>/dev/null || true
+  rm -f "$old" "/etc/wpa_supplicant/wpa_supplicant-$m.conf"
+  rm -rf "/etc/systemd/system/wpa_supplicant@$m.service.d"
+done
 # Word splitting is intended: systemctl takes a unit list.
 # shellcheck disable=SC2086
 systemctl enable $units

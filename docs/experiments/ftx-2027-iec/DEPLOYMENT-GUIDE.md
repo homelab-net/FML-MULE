@@ -67,7 +67,7 @@ start) writes these files from the setup page.
 3. In each node file set `name`, `role` (one `authority`, the rest `access`),
    `index` (1 for the authority, then 2, 3 and so on), `address` (the authority
    uses `lan.authority_address`), the Wi-Fi interface (`wlan0`), the uplink
-   interface (`wlan1`, the HAT's HaLow interface; `eth0` only for an Ethernet
+   interface (`halow0`, the HAT's HaLow interface; `eth0` only for an Ethernet
    bench link) and, where the node has a radio, `lora_device`.
 4. Check the files before going further (*lab-tested*):
 
@@ -356,7 +356,7 @@ The HaLow kernel and driver have not run on a Pi or a card. Every step is in
    HaLow and says so on the page.
 6. Test: from the access node, `ping 10.77.0.1` (your authority address) and
    open `http://status.<domain>/` from a phone on each node's Wi-Fi.
-   `batctl meshif bat0 neighbors` lists the other node on `wlan1`.
+   `batctl meshif bat0 neighbors` lists the other node on `halow0`.
 
 The setup page also recognizes an `mt76x2u` interface as a Wi-Fi mesh
 candidate (B-24). Check the installed adapter against the bench inventory.
@@ -1251,7 +1251,7 @@ keep it out of public places and out of this repository.
 | No LoRa traffic in TAK | `journalctl -u ftx-lora-gw`; channel name and key; firmware 2.7.26; CLIENT role. |
 | Markers about 3 km off | Channel position precision is not 32. |
 | Maps blank | The map's `id`, format and zooms must match `deployment.yml`; `ftx-mbtiles.py validate`. |
-| Nodes cannot reach each other | `iw dev wlan1 station dump` on each node lists the other; `batctl meshif bat0 interface` shows `wlan1: active`; `batctl meshif bat0 neighbors` lists the other node; `bridge link` shows `bat0` in `br0`; `journalctl -u wpa_supplicant@wlan1`; `dmesg \| grep -i morse` for driver errors. |
+| Nodes cannot reach each other | `iw dev halow0 station dump` on each node lists the other; `batctl meshif bat0 interface` shows `wlan1: active`; `batctl meshif bat0 neighbors` lists the other node; `bridge link` shows `bat0` in `br0`; `journalctl -u wpa_supplicant@wlan1`; `dmesg \| grep -i morse` for driver errors. |
 | A radio is plugged in but does not answer | On a Raspberry Pi 4, `sudo /opt/fml-ftx/gw-venv/bin/python /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_radio.py power-cycle` says what it would do; add `--yes` to cut USB power for 10 s. Every USB device drops, so a USB mesh link goes down for up to a minute, and an ALFA adapter can come back at USB 2 speed until the next restart. It does not help a radio with its own battery. |
 | The LoRa gateway keeps restarting | `journalctl -u ftx-lora-gw`: "no Meshtastic radio plugged in" means no radio answered on USB. |
 | "No TAK restarts in the last hour" is red | `journalctl -u ftx-heal` names the process restarted; `/var/lib/fml-ftx/heal.json` keeps the last 20. |

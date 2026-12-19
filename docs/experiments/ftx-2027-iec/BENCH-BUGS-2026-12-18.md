@@ -13,7 +13,7 @@ installed commit reading `unknown`. Do not fix those again here.
 | Done | ID | Bug | Why this order |
 | --- | --- | --- | --- |
 | [ ] | BB-1 | The clock goes back at every restart without internet | Wrong time breaks certificates and dates positions wrongly |
-| [ ] | BB-2 | The status page hides a service that keeps failing | It hid a dead radio gateway |
+| [x] | BB-2 | The status page hides a service that keeps failing | It hid a dead radio gateway |
 | [ ] | BB-3 | The same password is accepted for the Wi-Fi and the administrator | Every participant gets the Wi-Fi password |
 | [ ] | BB-4 | A refused host form loses what was typed | Costs time on a phone |
 | [ ] | BB-5 | A mistyped setup address opens the OpenTAKServer login | Sends a new user to a login they do not have |
@@ -26,9 +26,9 @@ the row if it does not fail.
 
 | Done | ID | Bug | Known by |
 | --- | --- | --- | --- |
-| [ ] | BB-6 | A second node cannot join the host by cable | Run |
-| [ ] | BB-7 | NetworkManager takes the mesh radio down at start, and nothing retries | Run |
-| [ ] | BB-8 | The status page reads `ok` for a mesh radio that is down | Run |
+| [part] | BB-6 | A second node cannot join the host by cable | Run |
+| [x] | BB-7 | NetworkManager takes the mesh radio down at start, and nothing retries | Run |
+| [x] | BB-8 | The status page reads `ok` for a mesh radio that is down | Run |
 | [ ] | BB-9 | One impossible position stops the LoRa gateway | Run in part |
 | [ ] | BB-10 | Setup requests can overwrite or delete each other | Read |
 | [ ] | BB-11 | The page says saved or requested when the step failed | Read |
@@ -44,9 +44,13 @@ the row if it does not fail.
 | [ ] | BB-21 | The participant page is wrong or silent on points people need | Read |
 | [ ] | BB-22 | The exercise name is not escaped on the participant page | Run |
 | [ ] | BB-23 | Approved nodes cannot be removed, and a standby without a radio is not flagged | Read |
-| [ ] | BB-24 | The HaLow installer changes the boot files before it needs the internet | Read |
+| [x] | BB-24 | The HaLow installer changes the boot files before it needs the internet | Read |
 | [ ] | BB-25 | OpenTAKServer lists phones as connected after they have gone | Run |
 | [ ] | BB-26 | The status page confirms a clock that is 44 s slow | Run |
+| [x] | BB-27 | A HaLow HAT and a USB mesh radio can swap interface names | Read |
+
+A tick means the code is changed and its unit test failed before and passes after.
+No fix here has run on a Pi yet unless its section says so.
 
 Start with BB-6 to BB-9. BB-6, BB-10 to BB-12, BB-15 and BB-23 also change
 `ftx_setup.py`. BB-3 and BB-4 change `ftx_setup.py`, which the setup page redesign (pull
@@ -131,6 +135,9 @@ request 332) rewrites. Do them after it merges, or on its branch.
   `bat0` has to be created: left on, the host did not answer at 10 s and did at
   45 s. Check each command's result and show a failure on the waiting page.
 - **Proof:** a namespace test with the rendered setup files, then two Pis.
+- **Left to do:** the root step now writes the reason to `uplink-error.txt` and exits
+  with an error. The waiting page does not show it yet: that page belongs to pull
+  request 332.
 
 ## BB-7: NetworkManager takes the mesh radio down at start
 
@@ -149,9 +156,9 @@ request 332) rewrites. Do them after it merges, or on its branch.
 
 - **Run:** both mesh rows read `ok` while `wlan1` was down and not in `bat0`.
 - **Cause:** `mesh_presence` checks that the adapter and its driver exist.
-- **Fix:** check that it is a mesh point on the configured channel, has carrier and
-  is active in `bat0`. Show the number of neighbours, and do not call zero a fault
-  on a deployment with one node.
+- **Fix:** a new row checks that it is a mesh point, has carrier and is in `bat0`. It
+  gives the number of neighbours, and zero is not a fault: the node may be the only
+  one. The channel is not compared.
 
 ## BB-9: one impossible position stops the LoRa gateway
 
@@ -253,7 +260,8 @@ request 332) rewrites. Do them after it merges, or on its branch.
   `apt-get`. Without internet it stops there, and the next start uses the new
   kernel without the HaLow programs.
 - **Fix:** install the packages and build the programs first, then change the boot
-  files last.
+  files last. `--programs` takes the programs another Pi built, for a node with no
+  internet.
 
 ## BB-25: phones listed as connected after they have gone
 
@@ -269,6 +277,15 @@ request 332) rewrites. Do them after it merges, or on its branch.
   source `administrator` and the row `ok`. How it became slow is not known.
 - **Fix:** show when and by whom the clock was set, and compare it with each phone
   that opens the setup page. Warn above a few seconds.
+
+## BB-27: a HaLow HAT and a USB mesh radio can swap interface names
+
+- **Cause:** the kernel numbers `wlan1` and `wlan2` in the order the drivers start, so
+  either radio can get either name at any start. Each name has its own channel and
+  program settings, so after a swap neither radio joins.
+- **Fix:** name the radios by their driver: `halow0` and `wmesh0`. The installer moves
+  a node file that has the old names.
+- **Proof:** render tests; then a Pi with both radios, restarted several times.
 
 ## For the setup redesign (pull request 332)
 

@@ -57,6 +57,13 @@ ROLES = ("authority", "access")
 # and halow-hat/README.md. The HAT module still awaits O-15 confirmation.
 MESH_DRIVERS = {"halow": "morse", "wifi": "mt76x2u"}
 MESH_BEARERS = tuple(MESH_DRIVERS)
+#: Fixed names for the mesh radios (templates/mesh-radio.link). The kernel
+#: numbers wlan1, wlan2 in probe order, so a HaLow HAT and a USB Wi-Fi radio
+#: could swap names, and profiles, at any start.
+MESH_NAMES = {"halow": "halow0", "wifi": "wmesh0"}
+#: What systemd.link(5) Driver= matches: the bound driver's own name.
+#: MorseMicro/morse_driver 7a636e45, spi.c: .name = "morse_spi".
+MESH_LINK_DRIVERS = {"halow": "morse_spi", "wifi": "mt76x2u"}
 #: secrets.env key for every mesh link's SAE passphrase.
 MESH_SECRET = "MESH_SAE"  # noqa: S105 (a key name, not a secret)
 #: The nodes' shared secret: the nodes' LoRa channel key and the TAK host's
@@ -266,6 +273,42 @@ def _mesh_links(node: dict[str, Any]) -> list[dict[str, str]]:
     if len({x["interface"] for x in out}) != len(out):
         raise DeploymentError("a mesh link interface is listed twice")
     return out
+
+
+def pin_mesh_links(node: dict[str, Any]) -> dict[str, Any]:
+    """Return the node with each mesh radio under its fixed name.
+
+    For a node set up before the names were fixed. Two radios of one bearer
+    cannot share a name, so those stay as they are.
+    """
+    links = node.get("mesh_links") or []
+    bearers = [x.get("bearer") for x in links]
+    if not links or len(set(bearers)) != len(bearers):
+        return node
+    return {
+        **node,
+        "mesh_links": [
+            {**x, "interface": MESH_NAMES.get(x.get("bearer"), x.get("interface"))}
+            for x in links
+        ],
+    }
+
+
+def unmanaged_devices(node: dict[str, Any]) -> str:
+    """Return NetworkManager's unmanaged-devices= line for this node.
+
+    Every interface networkd or wpa_supplicant@ owns, and the mesh radios under
+    their fixed names even before one is configured.
+    """
+    names = [
+        "br0",
+        str(node.get("ap_interface", "wlan0")),
+        str(node.get("uplink_interface", "eth0")),
+        *(str(x["interface"]) for x in node.get("mesh_links") or []),
+        *MESH_NAMES.values(),
+    ]
+    unique = dict.fromkeys(names)
+    return "unmanaged-devices=" + ";".join(f"interface-name:{n}" for n in unique)
 
 
 def wifi_frequency_mhz(channel: int) -> int:
@@ -812,6 +855,12 @@ def render(
         if rel == "etc/hostapd/ftx.conf":
             p.chmod(0o600)  # carries the passphrase
         written.append(p)
+    for bearer, name in MESH_NAMES.items():
+        p = out / f"etc/systemd/network/10-ftx-{name}.link"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        lv = {"node_name": n.name, "name": name, "driver": MESH_LINK_DRIVERS[bearer]}
+        p.write_text(_fill("mesh-radio.link", lv), "utf-8")
+        written.append(p)
     region = load_region(deployment["region"], root)
     links = resolve_mesh(deployment, region, n)
     if links and not secrets.get(MESH_SECRET):
@@ -828,6 +877,9 @@ def render(
             f"etc/systemd/network/15-ftx-mesh-{iface}.network": "mesh-member.network",
             f"etc/wpa_supplicant/wpa_supplicant-{iface}.conf": (
                 "mesh-halow.conf" if link["bearer"] == "halow" else "mesh-wifi.conf"
+            ),
+            f"etc/systemd/system/wpa_supplicant@{iface}.service.d/ftx-restart.conf": (
+                "wpa-restart.conf"
             ),
         }
         if link["bearer"] == "halow":

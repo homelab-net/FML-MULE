@@ -703,7 +703,8 @@ def test_a_wifi_mesh_link_takes_its_frequency_from_the_region_profile(
     )
     text = (out / "etc/wpa_supplicant/wpa_supplicant-wlan2.conf").read_text()
     assert "frequency=5180" in text
-    assert not (out / "etc/systemd/system/wpa_supplicant@wlan2.service.d").exists()
+    unit = out / "etc/systemd/system/wpa_supplicant@wlan2.service.d"
+    assert not (unit / "ftx-s1g.conf").exists()  # the distribution's program
 
 
 @pytest.mark.parametrize(
@@ -1034,3 +1035,54 @@ def test_network_install_preserves_previous_file_on_write_failure(
     assert apply() == 0
     assert live.read_bytes() == updated
     assert live.stat().st_mode == mode
+
+
+MESH_TEST = {"WIFI_PSK": "example-only-passphrase"}
+
+
+def test_mesh_radios_get_names_that_do_not_depend_on_probe_order(
+    tmp_path: Path,
+) -> None:
+    """BB-27: a HaLow HAT and a USB Wi-Fi radio can each come up as wlan1."""
+    out = tmp_path / "out"
+    r.render(dep(), node("mule-b"), MESH_TEST, out)
+    for bearer, driver in (("halow", "morse_spi"), ("wifi", "mt76x2u")):
+        name = r.MESH_NAMES[bearer]
+        lines = (out / f"etc/systemd/network/10-ftx-{name}.link").read_text()
+        assert f"\nDriver={driver}\n" in lines and f"\nName={name}\n" in lines
+    old = {
+        "name": "mule-b",
+        "mesh_links": [
+            {"interface": "wlan2", "bearer": "halow"},
+            {"interface": "wlan1", "bearer": "wifi"},
+        ],
+    }
+    pinned = r.pin_mesh_links(old)
+    assert [x["interface"] for x in pinned["mesh_links"]] == ["halow0", "wmesh0"]
+    assert old["mesh_links"][0]["interface"] == "wlan2"  # a copy, not a change
+    assert r.pin_mesh_links(pinned) == pinned
+    # Two radios of one kind cannot share a name: leave them for a person.
+    two = {"mesh_links": [{"interface": f"wlan{i}", "bearer": "wifi"} for i in (1, 2)]}
+    assert r.pin_mesh_links(two) == two
+    assert r.pin_mesh_links({"name": "x"}) == {"name": "x"}
+
+
+def test_networkmanager_leaves_every_mesh_radio_alone(tmp_path: Path) -> None:
+    """BB-7: it took the mesh radio 10 s after it joined, on 2026-12-18."""
+    n = {**node("mule-b"), "mesh_links": [{"interface": "wlan2", "bearer": "wifi"}]}
+    text = r.unmanaged_devices(n)
+    listed = text.split("=", 1)[1].strip().split(";")
+    for name in ("br0", "wlan0", "eth0", "wlan2", "halow0", "wmesh0"):
+        assert f"interface-name:{name}" in listed
+    install = (EX.parent / "install.sh").read_text()
+    assert "unmanaged_devices" in install
+
+
+def test_a_mesh_supplicant_is_restarted_when_it_fails(tmp_path: Path) -> None:
+    """BB-7: the distribution's unit has no Restart=, so one failure was final."""
+    n = {**node("mule-b"), "mesh_links": [{"interface": "wmesh0", "bearer": "wifi"}]}
+    out = tmp_path / "out"
+    r.render(dep(), n, {**MESH_TEST, "MESH_SAE": "x" * 20}, out)
+    unit = "etc/systemd/system/wpa_supplicant@wmesh0.service.d/ftx-restart.conf"
+    lines = (out / unit).read_text().splitlines()
+    assert "Restart=always" in lines and "StartLimitIntervalSec=0" in lines
