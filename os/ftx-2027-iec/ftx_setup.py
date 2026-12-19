@@ -404,20 +404,29 @@ def add_users(
     api: OtsApi,
     token: Callable[[], str] = lambda: secrets.token_urlsafe(9),
 ) -> list[tuple[str, str, str]]:
-    """Create each user; return (name, password or "", outcome) rows."""
+    """Create each user; return (name, password or "", outcome) rows.
+
+    BB-15: a server that stops answering half way must not lose the passwords
+    of the accounts already made, which are shown only once.
+    """
     admin_login(admin_password, api)
     rows = []
-    for name in names:
+    for i, name in enumerate(names):
         pw = token()
-        status, body = api.post(
-            "/api/user/add",
-            {
-                "username": name,
-                "password": pw,
-                "confirm_password": pw,
-                "roles": ["user"],
-            },
-        )
+        try:
+            status, body = api.post(
+                "/api/user/add",
+                {
+                    "username": name,
+                    "password": pw,
+                    "confirm_password": pw,
+                    "roles": ["user"],
+                },
+            )
+        except (OSError, http.client.HTTPException, ValueError):
+            rows.append((name, pw, "no answer: may exist with this password"))
+            rows += [(n, "", "not tried: add again") for n in names[i + 1 :]]
+            break
         if status == 200:
             rows.append((name, pw, "created"))
         elif "exist" in json.dumps(body).lower():
@@ -1928,6 +1937,12 @@ class NodeRegistry:
 
 # --- the pages ----------------------------------------------------------------
 
+#: BB-3: what the page says when one password is given for both.
+REUSED_NOTE = (
+    "use different passwords: everyone in the exercise gets the Wi-Fi one, and "
+    "the admin one controls this host"
+)
+
 #: The two password boxes of the Wi-Fi password form.
 AP_PASSWORD_FIELDS = (
     f"<label>Wi-Fi password ({MIN_PASSWORD} to {MAX_PASSWORD} characters)"
@@ -2206,6 +2221,10 @@ class Wizard:
         self.pull: Pull | None = None
         self.plan: dict[str, Any] | None = None
         self.added: list[str] = []
+        #: The Wi-Fi password set from this page since it started (BB-3). The
+        #: stored one is readable by root only, so after a restart in setup mode
+        #: the host form cannot compare.
+        self.wifi_password: str | None = None
 
     # --- setup mode: one page on every node --------------------------------
 
@@ -2251,8 +2270,13 @@ class Wizard:
         except PasswordError as e:
             raise SetupError(str(e)) from e
         first = self.in_setup_mode()
+        if not first and hmac.compare_digest(
+            pw.encode(), self.admin_password().encode()
+        ):
+            raise SetupError(REUSED_NOTE)
         name = html.escape(self.wifi_name())
         self.request({"ap_password": pw})
+        self.wifi_password = pw
         return page(
             "Password saved",
             card(
@@ -2287,31 +2311,45 @@ class Wizard:
             step=2,
         )
 
-    def host_form_page(self, note: str = "") -> bytes:
-        """Ask for the TAK host's details, the last step of its first setup."""
+    def host_form_page(
+        self, note: str = "", form: dict[str, str] | None = None
+    ) -> bytes:
+        """Ask for the TAK host's details, the last step of its first setup.
+
+        ``form`` is what was typed before a refusal: all but the passwords is
+        put back (BB-4).
+        """
         if self.ap_open():
             return self.ap_password_page(note)
+        typed = form or {}
+        days = typed.get("cert_days", DEFAULT_CERT_LIFETIME)
         lifetimes = "".join(
-            f"<option value={k}{' selected' if k == DEFAULT_CERT_LIFETIME else ''}>"
+            f"<option value={k}{' selected' if k == days else ''}>"
             f"{html.escape(v)}</option>"
             for k, v in CERT_LIFETIMES.items()
         )
+        extra = any(typed.get(k) for k in ("halow_channel", "halow_op_class"))
+        opened = " open" if extra or days != DEFAULT_CERT_LIFETIME else ""
+
+        def put(name: str) -> str:
+            return f'name={name} value="{html.escape(typed.get(name, ""))}"'
+
         return page(
             "Name the exercise",
             problem(note)
             + card(
                 "<form method=post action=host>"
-                "<label>Exercise name<input name=exercise required></label>"
-                "<label>Wi-Fi name<input name=ssid required></label>"
+                f"<label>Exercise name<input {put('exercise')} required></label>"
+                f"<label>Wi-Fi name<input {put('ssid')} required></label>"
                 f"<label>Admin password ({MIN_ADMIN_PASSWORD} or more characters)"
                 "<input name=password type=password autocomplete=new-password "
                 "required></label>"
                 "<label>Same password again<input name=password2 type=password "
                 "autocomplete=new-password required></label>"
-                "<details><summary>More options</summary>"
+                f"<details{opened}><summary>More options</summary>"
                 "<label>HaLow channel (only with a HaLow HAT; leave empty "
-                "otherwise)<input name=halow_channel inputmode=numeric></label>"
-                "<label>HaLow operating class<input name=halow_op_class "
+                f"otherwise)<input {put('halow_channel')} inputmode=numeric></label>"
+                f"<label>HaLow operating class<input {put('halow_op_class')} "
                 "inputmode=numeric></label>"
                 "<label>Phone certificates last"
                 f"<select name=cert_days>{lifetimes}</select></label>"
@@ -2328,6 +2366,10 @@ class Wizard:
         pw = form.get("password", "")
         if pw != form.get("password2", ""):
             raise SetupError("the two passwords do not match")
+        if self.wifi_password and hmac.compare_digest(
+            pw.encode(), self.wifi_password.encode()
+        ):
+            raise SetupError(REUSED_NOTE)
         deployment, node, env = host_config(
             form.get("exercise", ""),
             form.get("ssid", ""),
@@ -2383,9 +2425,15 @@ class Wizard:
                 j["token"], j["code"] = body["token"], body["code"]
             status, body = self.host("/setup/node/status", token=j["token"])
         except (OSError, ValueError, KeyError, TypeError):
+            try:
+                reason = (self.staging / UPLINK_ERROR).read_text("utf-8").strip()
+            except OSError:
+                reason = ""
+            failed = f"The cable link did not start: {reason}" if reason else ""
             return page(
                 "Looking for the TAK host",
-                card(
+                problem(failed)
+                + card(
                     "<p>No answer yet. Check the cable to the host, and that the "
                     "host is set up. This page tries again every 5 seconds.</p>"
                 ),
@@ -3086,7 +3134,10 @@ class Wizard:
     def users(self, form: dict[str, str]) -> bytes:
         """Create users and show their passwords once."""
         names = parse_usernames(form.get("names", ""))
-        rows = add_users(names, self.admin_password(), self.api())
+        try:
+            rows = add_users(names, self.admin_password(), self.api())
+        except (OSError, http.client.HTTPException) as e:
+            raise SetupError("the TAK server did not answer; nobody was added") from e
         self.added += [n for n, _pw, outcome in rows if outcome == "created"]
         trs = "".join(
             f"<tr><td>{html.escape(n)}</td><td><code>{html.escape(pw)}</code></td>"
@@ -3306,7 +3357,7 @@ def make_handler(wiz: Wizard) -> type:
                             return self._send(wiz.setup_host(form))
                         except SetupError as e:
                             # Stay on the host's step: the details were just typed.
-                            return self._send(wiz.host_form_page(str(e)), 400)
+                            return self._send(wiz.host_form_page(str(e), form), 400)
                     if action == "client":
                         return self._send(wiz.setup_client_start())
                 except SetupError as e:

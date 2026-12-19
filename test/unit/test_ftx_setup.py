@@ -2593,3 +2593,88 @@ def test_a_request_goes_through_once_the_root_step_takes_the_first(
     ask({"clock_offset": 1.0})
     taker.join()
     assert json.loads((tmp_path / su.REQUEST).read_text()) == {"clock_offset": 1.0}
+
+
+def test_accounts_already_made_are_shown_when_the_tak_server_stops() -> None:
+    """BB-15: the error lost passwords that are shown only once."""
+
+    class Stops(FakeApi):
+        def post(self, path: str, body: dict[str, Any]) -> tuple[int, dict]:
+            if body["username"] == "bravo":
+                raise ConnectionResetError
+            return super().post(path, body)
+
+    api = Stops()
+    rows = su.add_users(["alpha", "bravo", "charlie"], "right", api)
+    assert rows[0] == ("alpha", api.users["alpha"], "created")
+    assert rows[1][1] and rows[1][2].startswith("no answer")
+    assert rows[2] == ("charlie", "", "not tried: add again")
+
+
+def _setup_mode_wizard(tmp_path: Path) -> su.Wizard:
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+    wiz = _wizard(tmp_path, conf, lambda _req: None)
+    wiz.set_ap_password({"password": AP_PASSWORD, "password2": AP_PASSWORD})
+    (conf / su.AP_OPEN).unlink(missing_ok=True)  # what the root step does
+    return wiz
+
+
+def test_the_admin_and_wifi_passwords_must_differ(tmp_path: Path) -> None:
+    """BB-3: every participant gets the Wi-Fi password."""
+    wiz = _setup_mode_wizard(tmp_path)
+    form = {"exercise": "Lab", "ssid": "LAB", "cert_days": "30"}
+    with pytest.raises(su.SetupError, match="different passwords"):
+        wiz.setup_host({**form, "password": AP_PASSWORD, "password2": AP_PASSWORD})
+    other = "another example one"
+    assert b"Setting up" in wiz.setup_host(
+        {**form, "password": other, "password2": other}
+    )
+
+
+def test_a_wifi_password_change_cannot_reuse_the_admin_one(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+    (conf / su.SETUP_MARKER).unlink()
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    wiz.admin_password = lambda: AP_PASSWORD
+    with pytest.raises(su.SetupError, match="different passwords"):
+        wiz.set_ap_password({"password": AP_PASSWORD, "password2": AP_PASSWORD})
+    assert asked == []
+
+
+def test_a_refused_host_form_keeps_all_but_the_passwords(tmp_path: Path) -> None:
+    """BB-4: a short password emptied the names."""
+    wiz = _setup_mode_wizard(tmp_path)
+    typed = {
+        "exercise": 'Lab "one" <x>',
+        "ssid": "LAB",
+        "halow_channel": "46",
+        "password": "synthetic-short",
+        "password2": "synthetic-short",
+        "cert_days": "30",
+    }
+    text = wiz.host_form_page("too short", typed).decode()
+    assert 'value="Lab &quot;one&quot; &lt;x&gt;"' in text
+    assert 'value="LAB"' in text and 'value="46"' in text
+    assert "<details open>" in text
+    assert "synthetic-short" not in text
+    assert "<details open>" not in wiz.host_form_page().decode()
+
+
+def test_the_waiting_page_says_why_the_cable_link_failed(tmp_path: Path) -> None:
+    """BB-6: the reason was written down, but not shown."""
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+
+    def nobody(*_a: object, **_k: object) -> tuple[int, object]:
+        raise OSError
+
+    wiz = _wizard(tmp_path, conf, lambda _req: None, nobody)
+    wiz.joining = {"token": None, "code": None, "tries": 0}
+    assert b"did not start" not in wiz.setup_client_poll()
+    wiz.staging.mkdir(parents=True, exist_ok=True)
+    (wiz.staging / su.UPLINK_ERROR).write_text("link set eth0 up: <no device>\n")
+    text = wiz.setup_client_poll().decode()
+    assert "did not start" in text and "&lt;no device&gt;" in text
