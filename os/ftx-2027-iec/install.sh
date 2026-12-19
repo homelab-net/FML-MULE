@@ -158,7 +158,10 @@ fi
 # The 802.11s mesh links' SAE passphrase (backlog B-13), made once on the host
 # and shared with approved nodes through join-secrets.env.
 if [ "$ROLE" = authority ] && ! grep -q '^MESH_SAE=' "$CONF/secrets.env"; then
-  printf 'MESH_SAE=%s\n' "$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 16)" \
+  # The setup page's symbols (ftx_setup.py JOIN_ALPHABET), so it can be typed
+  # in a join code: 400 random bytes keep about 50 of them, 16 are used.
+  printf 'MESH_SAE=%s\n' "$(head -c 400 /dev/urandom |
+    LC_ALL=C tr -dc 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' | head -c 16)" \
     >>"$CONF/secrets.env"
 fi
 # The nodes' shared secret: their own LoRa channel and the TAK host's heartbeat

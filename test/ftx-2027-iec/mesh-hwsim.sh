@@ -27,7 +27,10 @@
 # bridges bat0 with the access point; a phone on node B's Wi-Fi reaches node
 # A's address across the mesh and back; with an Ethernet cable between the
 # nodes as a second batman-adv path, nothing loops, and the phone keeps its
-# path when the radio mesh goes down. `SIMULATED`: no propagation, no real
+# path when the radio mesh goes down. A third node in setup mode, with only a
+# mesh radio and the host's join code, joins bat0 by radio and reaches the
+# host (B-13 step 4), using the setup page's own commands
+# (ftx_setup.radio_join_commands). `SIMULATED`: no propagation, no real
 # driver, no HaLow.
 
 set -eu
@@ -63,12 +66,12 @@ done
 [ -x "$NETWORKD" ] || fail "no $NETWORKD"
 
 cleanup() {
-  for n in a b phone; do
+  for n in a b c phone; do
     ip netns pids "ftx$n" 2>/dev/null | xargs -r kill 2>/dev/null || true
     ip netns del "ftx$n" 2>/dev/null || true
   done
   modprobe -r mac80211_hwsim 2>/dev/null || true
-  for n in a b; do umount "$WORK/$n/mnt" 2>/dev/null || true; done
+  for n in a b c; do umount "$WORK/$n/mnt" 2>/dev/null || true; done
   umount "$WORK" 2>/dev/null || true
 }
 on_exit() {
@@ -80,7 +83,7 @@ trap on_exit EXIT
 cleanup
 
 # --- render the two nodes ------------------------------------------------------
-cp -a "$SRC/os" "$SRC/regions" "$SRC/tools" "$WORK/" 2>/dev/null || true
+cp -a "$SRC/os" "$SRC/regions" "$SRC/tools" "$SRC/mule" "$WORK/" 2>/dev/null || true
 mkdir -p "$WORK/regions/xx-lab-hwsim"
 python3 - "$SRC/regions/us-915/profile.yml" "$WORK/regions/xx-lab-hwsim/profile.yml" <<'PY'
 import sys, yaml
@@ -94,6 +97,7 @@ w = sys.argv[1]
 ex = f"{w}/os/ftx-2027-iec/examples"
 d = yaml.safe_load(open(f"{ex}/deployment.yml"))
 d["region"], d["wifi"]["channel"], d["maps"] = "xx-lab-hwsim", 6, []
+d["mesh_id"] = "ftx-0a1b2c"  # a mesh ID the setup page would make
 yaml.safe_dump(d, open(f"{w}/deployment.yml", "w"))
 for name, f in (("a", "mule-a"), ("b", "mule-b")):
     n = yaml.safe_load(open(f"{ex}/nodes/{f}.yml"))
@@ -102,7 +106,7 @@ for name, f in (("a", "mule-a"), ("b", "mule-b")):
     n["mesh_links"] = [{"interface": "mesh0", "bearer": "wifi"}]
     yaml.safe_dump(n, open(f"{w}/node-{name}.yml", "w"))
 open(f"{w}/secrets.env", "w").write(
-    "WIFI_PSK=example-lab-passphrase\nMESH_SAE=example-lab-mesh\n")
+    "WIFI_PSK=example-lab-passphrase\nMESH_SAE=EXAMPLELABMESHKY\n")
 PY
 chmod 600 "$WORK/secrets.env"
 for n in a b; do
@@ -111,10 +115,11 @@ for n in a b; do
 done
 
 # --- radios and namespaces -------------------------------------------------------
-# Five radios: a mesh radio and an access point for each node, and a phone.
+# Six radios: a mesh radio and an access point for each node, a phone, and
+# the mesh radio of a new node that joins by radio.
 modprobe batman-adv
-modprobe mac80211_hwsim radios=5
-mapfile -t phys < <(find /sys/class/ieee80211 -mindepth 1 -maxdepth 1 -printf '%f\n' | sort -V | tail -5)
+modprobe mac80211_hwsim radios=6
+mapfile -t phys < <(find /sys/class/ieee80211 -mindepth 1 -maxdepth 1 -printf '%f\n' | sort -V | tail -6)
 place() {
   # $1 phy, $2 node, $3 interface name
   dev=$(basename /sys/class/ieee80211/"$1"/device/net/*)
@@ -122,17 +127,19 @@ place() {
   ip link set "$dev" name "$3"
   iw phy "$1" set netns name "ftx$2"
 }
-for n in a b phone; do ip netns add "ftx$n"; done
+for n in a b c phone; do ip netns add "ftx$n"; done
 place "${phys[0]}" a mesh0
 place "${phys[1]}" a ap0
 place "${phys[2]}" b mesh0
 place "${phys[3]}" b ap0
 place "${phys[4]}" phone wlan0
+place "${phys[5]}" c mesh0
 
 # A mount namespace can be kept in a file only on a private mount.
 mount --bind "$WORK" "$WORK"
 mount --make-private "$WORK"
-for n in a b; do
+for n in a b c; do
+  mkdir -p "$WORK/$n/root/etc/systemd/network"
   touch "$WORK/$n/mnt"
   # A private mount namespace per node, holding its own network files and a
   # private /run, kept alive by a sleeping process and bound to a file.
@@ -211,6 +218,44 @@ host_ip=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["
 check "the phone associates with node B's access point" ip netns exec ftxphone sh -c 'iw dev wlan0 link | grep -q Connected'
 check "the phone on node B reaches the host on node A across the mesh" ip netns exec ftxphone ping -c 3 -W 3 "$host_ip"
 check "the host reaches the phone back" in_node a ping -c 3 -W 3 "${phone_ip%/*}"
+
+# --- a new node joins by radio with the join code alone ------------------------
+# Node C is in setup mode: no deployment, no networkd, only its mesh radio. It
+# runs the commands the setup page's root step runs for the code the host page
+# shows, against the same lab region.
+code=$(
+  python3 - "$WORK" <<'PY'
+import sys, yaml
+sys.path.insert(0, f"{sys.argv[1]}/os/ftx-2027-iec")
+import ftx_setup as su
+w = sys.argv[1]
+secrets = dict(l.split("=", 1) for l in open(f"{w}/secrets.env").read().split())
+print(su.join_code(yaml.safe_load(open(f"{w}/deployment.yml")), secrets["MESH_SAE"]))
+PY
+)
+in_node c ip link set lo up
+in_node c python3 - "$WORK" "$code" <<'PY'
+import subprocess, sys
+from pathlib import Path
+w, code = sys.argv[1], sys.argv[2]
+sys.path.insert(0, f"{w}/os/ftx-2027-iec")
+import ftx_render as r, ftx_setup as su
+region = r.load_region("xx-lab-hwsim", Path(w))
+link = {"interface": "mesh0", "bearer": "wifi"}
+code = su.parse_join_code(code)
+for cmd in su.radio_join_commands(link, code, region, mesh_exists=False, out=Path(w) / "c"):
+    if cmd[0] != "/usr/bin/networkctl":  # no networkd here: the address below
+        subprocess.run(cmd, check=False)
+# What join_uplink's networkd file does on a node: bat0's join address.
+subprocess.run(["ip", "addr", "add", su.join_address(), "dev", "bat0"], check=True)
+PY
+sleep 12
+check "a new node joins the mesh by radio with the join code alone" in_node c sh -c 'iw dev mesh0 station dump | grep -q "mesh plink:.*ESTAB"'
+# batman-adv's link quality and the new node's entry in the host's table of
+# clients take some seconds to build: allow 30, as a node waits for approval.
+check "the new node reaches the host from its join address" in_node c sh -c \
+  "for i in \$(seq 15); do ping -c 1 -W 2 $host_ip && exit 0; sleep 2; done; exit 1"
+in_node c sh -c 'ip -br addr; ip route; batctl meshif bat0 interface; batctl meshif bat0 neighbors; batctl meshif bat0 originators; ip neigh' >"$WORK/c/state.txt" 2>&1 || true
 
 # --- the cable as a second path: a veth pair standing in for eth0 ----------------
 # Plugged in only now, so the checks above went over the radio mesh alone.
