@@ -272,11 +272,24 @@ CHANNEL_MARKER = f"""            # FTX: wait for the broker channel first.
 """
 
 
+#: OpenTAKServer 1.8.4's EudHandler.on_channel_open, on the broker loop's thread.
+LOOP_ANCHOR = """        self.rabbit_channel = channel
+"""
+LOOP_MARKER = """        # FTX: call the broker from its own thread (ftx_channel.py).
+        from opentakserver.ftx_channel import LoopChannel
+
+        self.rabbit_channel = LoopChannel(
+            channel, self.rabbit_connection.ioloop, self.iothread
+        )
+"""
+
+
 def patch_eud_handler(source: str) -> str:
-    """Report OTS 1.8.4's drop of a reused callsign; close its first-event race."""
+    """Report reused callsigns, close the first-event race, call the broker safely."""
     for anchor, marker in (
         (EUD_ANCHOR, EUD_MARKER),
         (CHANNEL_ANCHOR, CHANNEL_MARKER),
+        (LOOP_ANCHOR, LOOP_MARKER),
     ):
         if marker in source:
             continue
