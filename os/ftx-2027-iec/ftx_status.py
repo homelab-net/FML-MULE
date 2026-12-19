@@ -61,6 +61,8 @@ PORTAL_PORT = 80
 
 #: Written by ftx_replica.py pull and ftx_failover.py check on the standby.
 PULL_RESULT = Path("/var/lib/fml-ftx/replica-pull.json")
+#: Installed only on the standby node.
+PULL_TIMER = Path("/etc/systemd/system/ftx-replica-pull.timer")
 TAKEOVER_FAILED = Path("/var/lib/fml-ftx/takeover-failed.txt")
 #: Automatic restarts after which a unit that is not active counts as failed.
 RESTART_LOOP = 3
@@ -329,12 +331,18 @@ def link_checks(
     return out
 
 
+STANDBY_COPY = "Standby holds a copy of the host"
+
+
 def standby_copy_ok(path: Path | None = None) -> Check:
-    """Whether the standby took, rather than refused, the host's last copy."""
+    """Whether the standby fetched a copy, and did not refuse the last one."""
 
     def run() -> str:
-        refused = json.loads((path or PULL_RESULT).read_text("utf-8"))["refused"]
-        return "bad" if refused else "ok"
+        try:
+            text = (path or PULL_RESULT).read_text("utf-8")
+        except FileNotFoundError:
+            return "bad"  # none yet: a takeover would have nothing to start from
+        return "bad" if json.loads(text)["refused"] else "ok"
 
     return run
 
@@ -359,8 +367,8 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
         out.append(("No callsign used by two devices", callsigns_unique()))
         if TAKEOVER.exists():
             out.append(("Blocked list current after takeover", takeover_blocks()))
-    if PULL_RESULT.exists() and node.get("role") != "authority":
-        out.append(("Standby accepts the host's copies", standby_copy_ok()))
+    if PULL_TIMER.exists() and node.get("role") != "authority":
+        out.append((STANDBY_COPY, standby_copy_ok()))
     if TAKEOVER_FAILED.exists():
         out.append(("Last takeover attempt worked", lambda: "bad"))
     if node.get("lora"):

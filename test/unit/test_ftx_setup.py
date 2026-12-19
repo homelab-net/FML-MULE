@@ -1031,26 +1031,28 @@ def test_setup_mode_is_a_lone_host_on_its_own_subnet(tmp_path: Path) -> None:
         su.setup_mode(conf)
 
 
-def test_a_joining_client_takes_an_address_outside_every_node() -> None:
-    cmds = su.uplink_for_join(lambda n: bytes([7] * n), mesh_exists=True)
-    # Over batman-adv: the host's uplink port is a hard interface (FML-ADR-056).
-    assert cmds[-1][-3:] == ["10.77.255.9/16", "dev", su.JOIN_MESH]
-    assert [su.UPLINK_PORT, "master", su.JOIN_MESH] == cmds[-3][-3:]
-    for k in range(1, 10):
-        assert su.node_for(k)["address"] != "10.77.255.9"
-
-
-def test_the_join_address_is_never_on_a_bridge_port() -> None:
-    """BB-6: replies to an address on a port of br0 are not delivered to it."""
+def test_join_runs_batman_on_the_cable() -> None:
     present = su.uplink_for_join(mesh_exists=True)
-    assert present[0][-3:] == ["set", su.JOIN_MESH, "nomaster"]
-    assert not any("add" in c and "batadv" in c for c in present)
     absent = su.uplink_for_join(mesh_exists=False)
-    assert absent[0][-2:] == ["type", "batadv"]
-    for cmds in (present, absent):
-        loops = next(i for i, c in enumerate(cmds) if "bridge_loop_avoidance" in c)
-        assert cmds[loops][-1] == "0"
-        assert loops < next(i for i, c in enumerate(cmds) if "addr" in c)
+    assert ["/usr/sbin/ip", "link", "set", "eth0", "master", "bat0"] in present
+    assert ["/usr/sbin/ip", "link", "add", "bat0", "type", "batadv"] not in present
+    assert absent[0] == ["/usr/sbin/ip", "link", "add", "bat0", "type", "batadv"]
+    # networkd has to know before the cable makes bat0 change carrier.
+    reload = present.index(["/usr/bin/networkctl", "reload"])
+    assert reload < present.index(
+        ["/usr/sbin/ip", "link", "set", "eth0", "master", "bat0"]
+    )
+
+
+def test_join_holds_bat0_out_of_the_bridge_through_networkd(tmp_path: Path) -> None:
+    """BB-6 again: networkd put bat0 back in br0 when the cable attached."""
+    text = su.join_network_file(su.join_address(lambda n: bytes([7] * n)))
+    assert "Name=bat0" in text and "Address=10.77.255.9/16" in text
+    assert "Bridge=" not in text and "KeepMaster" not in text
+    assert su.in_join_network("10.77.255.9")
+    assert all(su.node_for(k)["address"] != "10.77.255.9" for k in range(1, 10))
+    # networkd takes the first matching file by name, whatever its folder.
+    assert su.JOIN_NETWORK_FILE < "14-ftx-bat0.network"
 
 
 def test_a_failed_uplink_command_is_reported(tmp_path: Path) -> None:
@@ -1059,11 +1061,45 @@ def test_a_failed_uplink_command_is_reported(tmp_path: Path) -> None:
         return subprocess.CompletedProcess(cmd, int(bad), "", "no such device\n")
 
     failed = tmp_path / su.UPLINK_ERROR
-    assert su.join_uplink(tmp_path, run=run, mesh_exists=True) == 1
+    nmcli = tmp_path / "nmcli"
+    kw = {"mesh_exists": True, "runtime": tmp_path / "run", "nmcli": nmcli}
+    assert su.join_uplink(tmp_path, run=run, **kw) == 1
     assert "no such device" in failed.read_text()
-    ok = lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, "", "")  # noqa: E731
-    assert su.join_uplink(tmp_path, run=ok, mesh_exists=True) == 0
+    assert (tmp_path / "run" / su.JOIN_NETWORK_FILE).stat().st_mode & 0o777 == 0o644
+    seen: list[list[str]] = []
+
+    def ok(cmd: list[str], **_k: object) -> subprocess.CompletedProcess[str]:
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    nmcli.touch()
+    assert su.join_uplink(tmp_path, run=ok, **kw) == 0
+    assert seen[0] == [str(nmcli), "device", "set", "eth0", "managed", "no"]
     assert not failed.exists()
+
+
+def test_two_new_nodes_do_not_share_mesh_addresses(tmp_path: Path) -> None:
+    """BB-31: two nodes in setup mode on one switch had the same bat0 address."""
+    import yaml
+
+    render = su._load("ftx_render", su.HERE / "ftx_render.py")
+    macs = set()
+    for n in (1, 2):
+        conf = tmp_path / str(n)
+        su.setup_mode(conf, lambda k, n=n: bytes([n] * k))
+        dep = yaml.safe_load((conf / "deployment.yml").read_text())
+        macs.add(render.node_mac(dep, 1, 2))
+    assert len(macs) == 2
+
+
+@pytest.mark.parametrize(
+    "bad", ["with@sign-12345", "with:colon-1234", "ends-in-a-space ", " starts-with-1"]
+)
+def test_the_page_refuses_a_password_the_tak_server_would(bad: str) -> None:
+    """BB-30: OpenTAKServer refused it after the restart: no setup page left."""
+    with pytest.raises(su.SetupError):
+        su.host_config("Lab", "LAB", bad)
+    su.host_config("Lab", "LAB", "p-ss 'w$rd\" \\ #1")
 
 
 def _wizard(

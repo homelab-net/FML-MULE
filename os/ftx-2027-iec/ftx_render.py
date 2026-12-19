@@ -312,6 +312,33 @@ def unmanaged_devices(node: dict[str, Any]) -> str:
     return "unmanaged-devices=" + ";".join(f"interface-name:{n}" for n in unique)
 
 
+def service_names(domain: str, n: Node) -> dict[str, str]:
+    """Return each service name and its address as this node answers it."""
+    return {
+        f"ots.{domain}": str(n.authority),
+        **{f"{s}.{domain}": str(n.address) for s in SERVICE_NAMES if s != "ots"},
+    }
+
+
+#: The part of /etc/hosts this track owns.
+HOSTS_BEGIN = "# FTX names, written by install.sh"
+HOSTS_END = "# end of FTX names"
+
+
+def hosts_file(old: str, names: dict[str, str]) -> str:
+    """Return /etc/hosts with this node's service names in one marked part."""
+    kept, skip = [], False
+    for line in old.splitlines():
+        if line == HOSTS_BEGIN:
+            skip = True
+        elif line == HOSTS_END:
+            skip = False
+        elif not skip:
+            kept.append(line)
+    rows = [f"{address} {name}" for name, address in names.items()]
+    return "\n".join([*kept, HOSTS_BEGIN, *rows, HOSTS_END]) + "\n"
+
+
 def wifi_frequency_mhz(channel: int) -> int:
     """Centre frequency of a 2.4 or 5 GHz Wi-Fi channel (IEEE 802.11 numbering)."""
     if 1 <= channel <= 13:
@@ -690,8 +717,9 @@ def values_for(
     # ots is the one authority (tasking section 3). The portal, maps and status
     # resolve to the node answering the query: every node serves the same
     # portal and map files and its own status, so they survive the authority.
-    names = f"address=/ots.{domain}/{n.authority}\n" + "\n".join(
-        f"address=/{s}.{domain}/{n.address}" for s in SERVICE_NAMES if s != "ots"
+    names = "\n".join(
+        f"address=/{name}/{address}"
+        for name, address in service_names(domain, n).items()
     )
     # This node first, then the authority: a phone keeps a name server when
     # one of the two is down.

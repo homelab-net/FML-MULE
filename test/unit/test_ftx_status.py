@@ -308,6 +308,7 @@ def test_the_standby_shows_a_refused_copy(tmp_path: Path) -> None:
     path.write_text('{"refused": true, "result": "refused: older"}')
     check = st.standby_copy_ok(path)
     assert check() == "bad"
+    assert st.standby_copy_ok(tmp_path / "never-fetched.json")() == "bad"
     path.write_text('{"refused": false, "result": "unchanged"}')
     assert check() == "ok"
 

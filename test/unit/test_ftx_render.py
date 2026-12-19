@@ -1134,3 +1134,17 @@ def test_the_participant_page_matches_the_approved_record_wording(
     assert "for 30 days after the exercise ends" in page
     assert "printed card" not in page
     assert "position precision" in page
+
+
+def test_a_node_finds_its_own_service_names() -> None:
+    """BB-32: the node asked the internet's resolver for ots.<domain>."""
+    domain = dep()["domain"]
+    n = r.resolve_node(dep(), node("mule-b"))
+    names = r.service_names(domain, n)
+    assert names[f"ots.{domain}"] == str(n.authority)
+    assert names[f"maps.{domain}"] == str(n.address)
+    once = r.hosts_file("127.0.0.1 localhost\n", names)
+    assert once.startswith("127.0.0.1 localhost\n")
+    assert r.hosts_file(once, names) == once  # installing again adds nothing
+    moved = {**names, f"ots.{domain}": "10.9.9.9"}
+    assert str(n.authority) not in r.hosts_file(once, moved)

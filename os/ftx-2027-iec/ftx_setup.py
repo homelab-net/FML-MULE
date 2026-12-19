@@ -1267,6 +1267,14 @@ def host_config(
             f"the administrator password must be at least {MIN_ADMIN_PASSWORD} "
             "characters"
         )
+    if set("@:") & set(admin_password):
+        # OpenTAKServer 1.8.4, PasswordValidator.py: "Passwords should not
+        # include @ or : characters". Found only after the restart, it left a
+        # host with no setup page to correct it on.
+        raise SetupError("the administrator password cannot contain @ or :")
+    if not admin_password.isprintable() or admin_password != admin_password.strip():
+        # Kept as one line in ots-admin.env, which loses spaces at the ends.
+        raise SetupError("the administrator password cannot start or end with a space")
     if cert_days not in CERT_LIFETIMES:
         raise SetupError("pick how long participants' certificates last")
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
@@ -1325,6 +1333,10 @@ UPLINK_PORT = "eth0"
 JOIN_MESH = "bat0"
 #: In the staging directory: why the last try to reach the host failed.
 UPLINK_ERROR = "uplink-error.txt"
+#: networkd's files that last until the next restart (systemd.network(5)).
+NETWORKD_RUNTIME = Path("/run/systemd/network")
+JOIN_NETWORK_FILE = "05-ftx-join.network"
+NMCLI = Path("/usr/bin/nmcli")
 #: The wizard reads the host's join inputs. NodeRegistry.bundle limits
 #: each response to the approved node's role (B-26, TBR-SEC-01).
 JOIN_SECRETS = "join-secrets.env"
@@ -1342,41 +1354,50 @@ def join_network(prefix: str = DEFAULT_PREFIX) -> ipaddress.IPv4Network:
     return ipaddress.IPv4Network(f"{base}/24")
 
 
-def uplink_for_join(
-    rand: Callable[[int], bytes] = os.urandom, *, mesh_exists: bool
-) -> list[list[str]]:
-    """Return the commands that put a client in setup mode on the host's network.
-
-    A temporary address in the deployment's subnet, outside the node indexes,
-    on a batman-adv interface over the uplink port; the node's own setup Wi-Fi
-    stays as it is. The host's uplink port is a batman-adv hard interface
-    (FML-ADR-056, templates/uplink.network), which passes no plain IP, so the
-    client speaks batman-adv on the cable too. The kernel module's default
-    routing algorithm is BATMAN_IV, the one FML-ADR-053 selects and the host's
-    bat0.netdev sets.
-
-    Setup mode already has a bat0, as a port of br0 (templates/bat0.network).
-    It leaves the bridge first: an address on a bridge port gets no replies,
-    and the open setup Wi-Fi must not reach the host's network. Bridge loop
-    avoidance goes off as in bat0.netdev; left on, the host did not answer for
-    the first 10 s (network namespaces on a Pi 4, 2026-12-18).
-    """
+def join_address(rand: Callable[[int], bytes] = os.urandom) -> str:
+    """Return a temporary address in the deployment's subnet, with its prefix."""
     host = 2 + rand(1)[0] % 250
     addr = join_network().network_address + host
-    net = ipaddress.IPv4Network(DEFAULT_PREFIX).prefixlen
-    ip = "/usr/sbin/ip"
-    first = (
-        [ip, "link", "set", JOIN_MESH, "nomaster"]
-        if mesh_exists
-        else [ip, "link", "add", "name", JOIN_MESH, "type", "batadv"]
+    return f"{addr}/{ipaddress.IPv4Network(DEFAULT_PREFIX).prefixlen}"
+
+
+def join_network_file(address: str) -> str:
+    """Return the networkd file that takes bat0 out of br0 while joining.
+
+    Commands alone do not last: attaching the cable makes bat0 lose and gain
+    carrier, and networkd then applies bat0's own file again, which puts it
+    back in br0 and drops the address (virtual node, 2026-12-18). An address
+    on a bridge port gets no replies, and the open setup Wi-Fi must not reach
+    the host's network.
+    """
+    return (
+        "# Written by ftx_setup.py while this node asks to join a TAK host.\n"
+        "# systemd.network(5): the file that sorts first wins; /run is empty\n"
+        "# after a restart.\n"
+        f"[Match]\nName={JOIN_MESH}\n\n"
+        f"[Network]\nAddress={address}\nLinkLocalAddressing=no\n"
     )
+
+
+def uplink_for_join(*, mesh_exists: bool) -> list[list[str]]:
+    """Return the commands that put a client in setup mode on the host's network.
+
+    The host's uplink port is a batman-adv hard interface (FML-ADR-056,
+    templates/uplink.network), which passes no plain IP, so the client speaks
+    batman-adv on the cable too. The kernel module's default routing algorithm
+    is BATMAN_IV, the one FML-ADR-053 selects and the host's bat0.netdev sets.
+    Bridge loop avoidance goes off as in bat0.netdev; left on, the host did
+    not answer for the first 10 s (network namespaces on a Pi 4, 2026-12-18).
+    """
+    ip = "/usr/sbin/ip"
+    add = [] if mesh_exists else [[ip, "link", "add", JOIN_MESH, "type", "batadv"]]
     return [
-        first,
+        *add,
         ["/usr/sbin/batctl", "meshif", JOIN_MESH, "bridge_loop_avoidance", "0"],
+        ["/usr/bin/networkctl", "reload"],
         [ip, "link", "set", UPLINK_PORT, "up"],
         [ip, "link", "set", UPLINK_PORT, "master", JOIN_MESH],
         [ip, "link", "set", JOIN_MESH, "up"],
-        [ip, "addr", "replace", f"{addr}/{net}", "dev", JOIN_MESH],
     ]
 
 
@@ -1384,10 +1405,19 @@ def join_uplink(
     staging: Path,
     run: Callable[..., Any] = subprocess.run,
     mesh_exists: bool | None = None,
+    runtime: Path = NETWORKD_RUNTIME,
+    nmcli: Path = NMCLI,
 ) -> int:
     """As root: reach the host's network, or leave the reason for the page."""
     if mesh_exists is None:
         mesh_exists = (SYS_NET / JOIN_MESH).exists()
+    runtime.mkdir(parents=True, exist_ok=True)
+    out = runtime / JOIN_NETWORK_FILE
+    out.write_text(join_network_file(join_address()), "utf-8")
+    out.chmod(0o644)  # networkd reads it as its own user
+    if nmcli.exists():
+        # Raspberry Pi OS: in setup mode NetworkManager still runs this port.
+        run([str(nmcli), "device", "set", UPLINK_PORT, "managed", "no"], check=False)
     report = staging / UPLINK_ERROR
     for cmd in uplink_for_join(mesh_exists=mesh_exists):
         r = run(cmd, capture_output=True, text=True, check=False)
@@ -1466,7 +1496,11 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
         return {"ssid": kept["SETUP_SSID"]}
     suffix = rand(2).hex().upper()
     ssid = f"FTX-SETUP-{suffix}"
-    deployment, node, env = host_config("FTX setup", ssid, rand(16).hex(), rand)
+    # The suffix is in the name because the mesh addresses come from it
+    # (ftx_render.node_mac): nodes with one name cannot join a host together.
+    deployment, node, env = host_config(
+        f"FTX setup {suffix}", ssid, rand(16).hex(), rand
+    )
     # A subnet apart from the deployment's, so a client in setup mode can reach
     # the host at 10.77.0.1 over its uplink port without its own address in the way.
     deployment["lan"] = {"prefix": SETUP_LAN, "authority_address": SETUP_ADDRESS}

@@ -268,6 +268,36 @@ if [ "$OFFLINE" -eq 1 ] && [ "$STANDARD" -eq 0 ] && [ -x "$PREFIX/gw-venv/bin/py
   fi
 fi
 
+# --- this node's own name lookups ----------------------------------------------
+# dnsmasq answers for phones. The node itself asks whatever /etc/resolv.conf
+# names, which is nothing or the internet's resolver, so its own checks, the
+# standby's copy and the Wi-Fi password could not find ots.<domain> (virtual
+# node, 2026-12-18).
+[ "$LAB" -eq 1 ] || python3 - "$HERE" "$CONF" /etc/hosts <<'PYEOF'
+import sys
+from pathlib import Path
+import yaml
+sys.path.insert(0, sys.argv[1])
+import ftx_render
+from ftx_durable import publish_record
+conf, hosts = Path(sys.argv[2]), Path(sys.argv[3])
+deployment, node = (
+    yaml.safe_load((conf / name).read_text(encoding="utf-8"))
+    for name in ("deployment.yml", "node.yml")
+)
+old = hosts.read_text(encoding="utf-8") if hosts.exists() else ""
+names = ftx_render.service_names(
+    deployment["domain"], ftx_render.resolve_node(deployment, node)
+)
+new = ftx_render.hosts_file(old, names)
+if new != old:
+    publish_record(hosts, new, public=True)
+PYEOF
+# What a new node copied in setup mode is its own empty server. As standby it
+# would have taken over with that: no accounts, another CA.
+if [ -f "$CONF/configure.installing" ]; then
+  rm -rf "$STATE/replica"
+fi
 # --- maps and Martin ---------------------------------------------------------
 say "Martin $MARTIN_VERSION and maps"
 install -d "$PREFIX/bin" "$STATE/maps" "$STATE/www"
@@ -398,6 +428,23 @@ if [ "$SOFT_ROLE" = authority ]; then
   python3 "$HERE/ots_config.py" "$OTS_HOME/config.yml"
   ots_flask db upgrade
   ots_flask ots create-ca
+  # The web server's own certificate, for ots.<domain>: OpenTAKServer issues its
+  # certificate for "opentakserver", so every check against the service name
+  # fails. The standby's copy and the nodes' Wi-Fi password both need that
+  # check, and a host set up from the page had no certificate that passes it
+  # (virtual nodes, 2026-12-18). Same exercise CA; no phone trusts more than
+  # before. A standby that takes over brings the host's.
+  if [ ! -e "$OTS_HOME/ca/ftx-browser" ]; then
+    web_host=$(python3 -c 'import sys,yaml; print("ots."+yaml.safe_load(open(sys.argv[1]))["domain"])' "$CONF/deployment.yml")
+    # openssl reads the CA key's passphrase from stdin, never from argv.
+    if sed -n 's/^OTS_CA_PASSWORD=//p' "$CONF/ots.env" |
+      sh "$HERE/ftx-browser-tls.sh" issue "$OTS_HOME/ca" "$web_host" 2>"$tmp/tls.log"; then
+      say "web certificate made for $web_host"
+    else
+      say "web certificate not made; the standby cannot copy this host"
+      cat "$tmp/tls.log" >&2
+    fi
+  fi
   if [ "$ROLE" = authority ]; then
     # B-26: keep the public CA with this host's own replica token too.
     # A returning host keeps secrets.env when it becomes the standby.
@@ -618,6 +665,11 @@ EOF
   systemctl reload NetworkManager || true
 fi
 systemctl disable --now hostapd.service 2>/dev/null || true
+# network-online.target holds back DHCP and the web server. NetworkManager's
+# part of it waits 60 s for an address on a cable to another new node, where
+# nobody gives one: no address for phones in the first minute (virtual node,
+# 2026-12-18). networkd's own wait, for br0, stays.
+systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
 systemctl enable systemd-networkd
 # The hardware watchdog drop-in (system.conf.d/50-ftx-watchdog.conf) is read
 # by the manager itself, not by daemon-reload; it is certain from the next boot,
