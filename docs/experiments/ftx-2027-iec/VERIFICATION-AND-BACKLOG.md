@@ -315,9 +315,23 @@ tags.
   accepts only a first Wi-Fi password, once. The browser side is HTTPS (nginx
   on 443; plain HTTP only between nginx and the page on loopback). The setup
   mode forms still carry no form token.
-- RabbitMQ's port mapper (TCP 4369) listens on every interface of a node in
-  setup mode, seen on a Pi 4 on 2026-12-18; the other RabbitMQ ports are on
-  loopback. Bind it to loopback before the exercise.
+- RabbitMQ, found on a Pi 4 on 2026-12-18 and fixed in `install.sh`; the
+  fixed installer itself has not run on a Pi. The same settings applied by
+  hand there worked. Two faults: `rabbitmqctl` could not reach the broker
+  (Debian maps the host name to 127.0.1.1, the broker listens on 127.0.0.1), so
+  `ftx_teardown.py run` stopped after dropping the database and before deleting
+  the keys and records; and the port mapper (TCP 4369) listened on every
+  interface. The node name is now `rabbit@localhost`, so an updated node starts
+  with an empty broker: messages queued for phones that are away are lost once,
+  and the old broker's files stay in `/var/lib/rabbitmq/mnesia`.
+- Open setup Wi-Fi, bench note 2026-12-18, one Pi 4 at `ab7d0ff`, not formal
+  evidence. Client: the node's own ALFA in a separate network namespace, over
+  the air, both radios on the one node. It joined with no password and got an address;
+  the page refused a role (409) and short or mismatched passwords (400), took a
+  valid one, and the access point restarted as WPA2. An open join and a wrong
+  password then failed, the right one worked, and a second password did not
+  replace the first. No phone was used. A Windows desktop at 52 % signal
+  could not join before or after the password was set; cause not established.
 - `test_one_setup_page_makes_a_host_and_a_client_joins_it` fails on a machine
   with a real `mt76x2u` adapter (`MESH_SAE` missing), because the test reads
   the machine's own `/sys`. It passed with `/sys` hidden. A fault in the test,
