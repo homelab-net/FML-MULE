@@ -30,16 +30,16 @@ the row if it does not fail.
 | [x] | BB-7 | NetworkManager takes the mesh radio down at start, and nothing retries | Run |
 | [x] | BB-8 | The status page reads `ok` for a mesh radio that is down | Run |
 | [x] | BB-9 | One impossible position stops the LoRa gateway | Run in part |
-| [ ] | BB-10 | Setup requests can overwrite or delete each other | Read |
+| [x] | BB-10 | Setup requests can overwrite or delete each other | Read |
 | [ ] | BB-11 | The page says saved or requested when the step failed | Read |
 | [ ] | BB-12 | A failed configuration locks the node | Read |
-| [ ] | BB-13 | The setup page cannot read the duplicate callsign report | Run |
+| [x] | BB-13 | The setup page cannot read the duplicate callsign report | Run |
 | [x] | BB-14 | Setting the clock back stops phone positions over LoRa | Run |
 | [ ] | BB-15 | Adding users while TAK restarts loses the new passwords | Run in part |
-| [ ] | BB-16 | A client node that fails to take a new Wi-Fi password never retries | Read |
-| [ ] | BB-17 | A standby can take over with an old copy and not say so | Read |
-| [ ] | BB-18 | A takeover that fails part way blocks every later one | Read |
-| [ ] | BB-19 | The end-of-exercise wipe stops at its first step on a client node | Run in part |
+| [x] | BB-16 | A client node that fails to take a new Wi-Fi password never retries | Read |
+| [x] | BB-17 | A standby can take over with an old copy and not say so | Read |
+| [x] | BB-18 | A takeover that fails part way blocks every later one | Read |
+| [x] | BB-19 | The end-of-exercise wipe stops at its first step on a client node | Run in part |
 | [x] | BB-20 | The gateway loses messages without a log line | Read |
 | [ ] | BB-21 | The participant page is wrong or silent on points people need | Read |
 | [ ] | BB-22 | The exercise name is not escaped on the participant page | Run |
@@ -175,6 +175,8 @@ request 332) rewrites. Do them after it merges, or on its branch.
   password or refuse-radio request made meanwhile.
 - **Fix:** claim a request by renaming it before work starts, delete only that file,
   and queue or refuse a second request.
+- **Now:** the root step renames a request before it starts. One more can wait behind it,
+  and a further one is refused after 5 s.
 
 ## BB-11: the page says saved or requested when the step failed
 
@@ -218,8 +220,12 @@ request 332) rewrites. Do them after it merges, or on its branch.
 - **BB-17:** after the host's clock goes back (BB-1), its new copies look older than
   the one the standby holds and are refused, with exit code 0. A takeover checks
   the epoch, not the age. Make a refused copy visible and order copies by a counter.
+  Now each copy is numbered above the last one whatever the clock says, a refusal is a
+  red row on the standby, and the fetch exits with an error.
 - **BB-18:** a takeover that fails before `stage_role` leaves `role.pending`, and the
   next check then exits each time. Roll it back, or record the fault and retry.
+  Now a failed restore is undone and tried again, and a red row says so. A change that
+  stops after the new role is written still waits for a person.
 
 ## BB-19: the end-of-exercise wipe stops at its first step on a client node
 

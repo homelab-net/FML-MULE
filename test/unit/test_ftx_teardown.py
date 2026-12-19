@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import importlib.util
 import sys
 from pathlib import Path
@@ -188,7 +189,7 @@ def test_stop_collects_final_split_and_status(tmp_path: Path) -> None:
     td.teardown(lambda: td.plan(**t), run=run)
     assert not final.exists()
     assert not status.exists() and not temp.exists()
-    assert "nginx" in commands[0]
+    assert any(fnmatch.fnmatch("nginx.service", p) for p in commands[0])
     assert (t["state"] / "maps" / "area.mbtiles").read_bytes() == b"tiles"
 
 
@@ -274,3 +275,10 @@ def test_log_reopened_during_journal_cleanup_prevents_setup(tmp_path: Path) -> N
     with pytest.raises(RuntimeError, match="residual"):
         td.teardown(lambda: td.plan(**t), run=run)
     assert all("--configure" not in cmd for cmd in seen)
+
+
+def test_the_wipe_names_units_only_by_pattern() -> None:
+    """BB-19: systemctl stop exits 5 on a plain name that is not installed."""
+    assert all(set(unit) & set("*[?") for unit in td.UNITS)
+    for name in ("nginx", "opentakserver", "cot_parser", "eud_handler_ssl", "dnsmasq"):
+        assert any(fnmatch.fnmatch(f"{name}.service", unit) for unit in td.UNITS)

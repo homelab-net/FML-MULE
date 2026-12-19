@@ -134,3 +134,20 @@ def test_a_report_that_cannot_be_written_never_breaks_the_connection(
     monkeypatch.setattr(cs, "holder", lambda *_a: "ANDROID-b1")
     missing = tmp_path / "no-such-dir" / "callsign-conflicts.json"
     assert cs.note_conflict(None, None, "ANDROID-b2", "BRAVO-1", missing) is False
+
+
+def test_an_unreadable_report_is_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """BB-13: the page showed nothing, and so did the journal."""
+    path = tmp_path / "report.json"
+    assert cs.recent(path, NOW) == []
+    assert not caplog.records  # no clash yet is not an error
+    path.mkdir()
+    assert cs.recent(path, NOW) == []
+    assert "cannot read the callsign report" in caplog.text
+
+
+def test_the_report_folder_gives_its_group_to_the_report() -> None:
+    install = (ROOT / "install.sh").read_text()
+    assert 'install -d -m 2750 -o ots -g ftx-setup "$STATE/ots-reports"' in install
