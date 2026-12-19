@@ -221,7 +221,8 @@ hardware evidence for `docs/evidence/` only with the configuration
 - **Restore:** power the old host back on. Within a minute it finds node 2
   answering for the host's address over the mesh (or hears its heartbeat) and
   takes no address; about 2 minutes after power-on it saves what it held to
-  `/var/lib/fml-ftx/split-<time>` and restarts as the standby (BB-37). Confirm a fresh pull from the new host before handing back.
+  `/var/lib/fml-ftx/split-<time>` and restarts as the standby (BB-37).
+  Confirm a fresh pull from the new host before handing back.
   `cat /var/lib/fml-ftx/epoch` on each shows the takeover number.
 - **Radio control:** before the cut, refuse one synthetic sender and keep
   another allowed. Verify the host and wait for a new export and pull.
