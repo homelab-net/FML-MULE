@@ -1036,8 +1036,11 @@ def test_join_runs_batman_on_the_cable() -> None:
     present = su.uplink_for_join(mesh_exists=True)
     absent = su.uplink_for_join(mesh_exists=False)
     assert ["/usr/sbin/ip", "link", "set", "eth0", "master", "bat0"] in present
-    assert ["/usr/sbin/ip", "link", "add", "bat0", "type", "batadv"] not in present
-    assert absent[0] == ["/usr/sbin/ip", "link", "add", "bat0", "type", "batadv"]
+    add = ["/usr/sbin/ip", "link", "add", "bat0", "type", "batadv"]
+    assert absent[0] == add and ["/usr/sbin/ip", "link", "delete", "bat0"] not in absent
+    # BB-40: the setup-mode bat0 has learned the phone that sets the node up,
+    # and the host kept that phone under the old identity, so it is replaced.
+    assert present[:2] == [["/usr/sbin/ip", "link", "delete", "bat0"], add]
     # networkd has to know before the cable makes bat0 change carrier.
     reload = present.index(["/usr/bin/networkctl", "reload"])
     assert reload < present.index(
