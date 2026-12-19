@@ -1400,3 +1400,44 @@ def test_the_copy_names_the_blocklist_it_was_made_with(tmp_path: Path) -> None:
     want = hashlib.sha256(b'"alpha" 1;\n').hexdigest()[: rp.BLOCKED_DIGEST_HEX]
     assert manifest["blocked"] == want == rp.snapshot_blocked(out)
     assert rp.snapshot_blocked(tmp_path / "nowhere") is None
+
+
+# --- bench bugs of 2026-12-18 ------------------------------------------------------
+
+
+def test_a_host_whose_clock_went_back_still_updates_its_standby(
+    tmp_path: Path,
+) -> None:
+    """BB-17: the new copies looked older and were refused."""
+    ots, conf, state = host_tree(tmp_path)
+    out, standby = tmp_path / "out", tmp_path / "standby"
+
+    def copy(at: float) -> str:
+        rp.export(out, ots, conf, state, lambda: str(at).encode(), lambda: at)
+        return rp.pull("u", TOKEN, standby, lambda name: (out / name).read_bytes())
+
+    assert copy(2_000_000.0).startswith("pulled")
+    assert copy(1_985_000.0).startswith("pulled")  # four hours back
+    assert copy(1_985_300.0).startswith("pulled")
+    assert (standby / rp.SNAPSHOT).read_bytes() == (out / rp.SNAPSHOT).read_bytes()
+
+
+def test_a_takeover_whose_restore_fails_can_run_again(tmp_path: Path) -> None:
+    """BB-18: role.pending stayed, and every later check stopped there."""
+    replica, _, conf, state = _standby(tmp_path)
+    marker = conf / rp.ROLE_PENDING
+
+    def fails() -> dict:
+        raise subprocess.CalledProcessError(1, "pg_restore")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        rp.promote(replica, conf, state, lambda: None, fails)
+    assert not marker.exists()
+    # A power cut in the restore leaves the hold; the next check releases it.
+    rp.begin_role(conf, rp.RESTORING)
+    assert rp.release_failed_restore(replica, conf)
+    assert not marker.exists()
+    # A step down, or a takeover whose role is already written, is not undone.
+    rp.begin_role(conf)
+    assert not rp.release_failed_restore(replica, conf)
+    assert marker.exists()

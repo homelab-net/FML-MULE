@@ -182,6 +182,8 @@ def tak_port_answers(address: str) -> bool:
 
 #: What the last takeover found about the blocklist, for the status page.
 TAKEOVER = "takeover.json"
+#: Why the last takeover attempt failed; the next check tries again.
+TAKEOVER_FAILED = "takeover-failed.txt"
 
 
 def write_takeover(state: Path, number: int, blocks: str) -> None:
@@ -191,6 +193,19 @@ def write_takeover(state: Path, number: int, blocks: str) -> None:
     tmp.write_text(json.dumps({"epoch": number, "blocked_list": blocks}) + "\n")
     os.replace(tmp, out)
     out.chmod(0o644)
+
+
+def try_promote(rp: Any, number: int, state: Path) -> int:  # noqa: ANN401
+    """Take over; leave a note for the status page while that keeps failing."""
+    note = state / TAKEOVER_FAILED
+    try:
+        new = rp.promote(expected_epoch=number)
+    except (Exception, SystemExit) as e:
+        note.write_text(f"{type(e).__name__}: {e}\n", "utf-8")
+        note.chmod(0o644)
+        raise
+    note.unlink(missing_ok=True)
+    return new
 
 
 def read_json(path: Path) -> dict[str, Any] | None:
@@ -288,7 +303,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=["check", "handover"], nargs="?", default="check")
     a = p.parse_args(argv)
     rp = _load("ftx_replica")
-    if (CONF / rp.ROLE_PENDING).exists():
+    if (CONF / rp.ROLE_PENDING).exists() and not rp.release_failed_restore(
+        STATE / "replica", CONF
+    ):
         raise SystemExit("role change unresolved; reconcile before takeover")
     if a.action == "handover":
         HANDOVER_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -330,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         deployment,
         tak_port_answers,
         rp,
-        lambda number: rp.promote(expected_epoch=number),
+        lambda number: try_promote(rp, number, STATE),
         step_down,
         outage_file=FAILOVER_STATE,
     )

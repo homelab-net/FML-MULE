@@ -59,6 +59,9 @@ LINKS_STATE = Path("/var/lib/fml-ftx/links.json")
 #: connection to it says the HaLow path to that node carries traffic.
 PORTAL_PORT = 80
 
+#: Written by ftx_replica.py pull and ftx_failover.py check on the standby.
+PULL_RESULT = Path("/var/lib/fml-ftx/replica-pull.json")
+TAKEOVER_FAILED = Path("/var/lib/fml-ftx/takeover-failed.txt")
 #: Automatic restarts after which a unit that is not active counts as failed.
 RESTART_LOOP = 3
 IP = "/usr/sbin/ip"
@@ -288,6 +291,16 @@ def link_checks(
     return out
 
 
+def standby_copy_ok(path: Path | None = None) -> Check:
+    """Whether the standby took, rather than refused, the host's last copy."""
+
+    def run() -> str:
+        refused = json.loads((path or PULL_RESULT).read_text("utf-8"))["refused"]
+        return "bad" if refused else "ok"
+
+    return run
+
+
 def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
     """Return the checks one node runs, from its manifest."""
     out: list[tuple[str, Check]] = [
@@ -308,6 +321,10 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
         out.append(("No callsign used by two devices", callsigns_unique()))
         if TAKEOVER.exists():
             out.append(("Blocked list current after takeover", takeover_blocks()))
+    if PULL_RESULT.exists() and node.get("role") != "authority":
+        out.append(("Standby accepts the host's copies", standby_copy_ok()))
+    if TAKEOVER_FAILED.exists():
+        out.append(("Last takeover attempt worked", lambda: "bad"))
     if node.get("lora"):
         out.append(("Meshtastic gateway", unit_active("ftx-lora-gw.service")))
     return out

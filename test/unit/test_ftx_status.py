@@ -300,3 +300,13 @@ def test_a_mesh_radio_that_is_fitted_but_down_is_bad() -> None:
     assert state([]) == "bad"
     assert state(None) == "unknown"
     assert state([up], None) == "unknown"
+
+
+def test_the_standby_shows_a_refused_copy(tmp_path: Path) -> None:
+    """BB-17: the refusal went to the journal only."""
+    path = tmp_path / "replica-pull.json"
+    path.write_text('{"refused": true, "result": "refused: older"}')
+    check = st.standby_copy_ok(path)
+    assert check() == "bad"
+    path.write_text('{"refused": false, "result": "unchanged"}')
+    assert check() == "ok"
