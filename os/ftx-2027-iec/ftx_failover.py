@@ -86,6 +86,8 @@ ARP_WAIT_S = 1.0
 #: How long the gate waits for br0 to exist, and then for its address to come up.
 LINK_WAIT_S = 30.0
 ADDRESS_WAIT_S = 20.0
+#: How often the gate gives networkd the address before it asks a person.
+ADDRESS_TRIES = 2
 #: What the gate found, for the check that steps the host down (root-only /run).
 GATE_STATE = Path("/run/fml-ftx-host-gate.json")
 #: The host's address, written by the gate. systemd.network(5): "Along with the
@@ -396,12 +398,32 @@ def run_gate(
     gate_file.unlink(missing_ok=True)
     dropin.parent.mkdir(parents=True, exist_ok=True)
     dropin.write_text(host_address_dropin(address, prefixlen))
-    reload()
-    if not wait_until(lambda: has_address(address), ADDRESS_WAIT_S, clock, sleep):
-        # Duplicate Address Detection found it in use, or networkd failed:
-        # a person reads why on the node (journalctl -u systemd-networkd).
-        return {"action": "failed", "why": f"{address} did not come up on {BRIDGE}"}
-    return got
+    for attempt in range(ADDRESS_TRIES):
+        if attempt:
+            dropin.write_text(host_address_dropin(address, prefixlen))
+        reload()
+        if wait_until(lambda: has_address(address), ADDRESS_WAIT_S, clock, sleep):
+            return got
+        # Duplicate Address Detection refused it, or networkd was slow or
+        # failed. Another host that took the address in the seconds since the
+        # last question answers now: then this host steps down, as if it had
+        # answered before (the address race left open on 2026-12-19).
+        if answered(address):
+            dropin.unlink(missing_ok=True)
+            took = {
+                "action": "step_down",
+                "why": "another host took the host address while this one did",
+                "epoch": None,
+            }
+            gate_file.write_text(json.dumps(took) + "\n")
+            return took
+    # Nobody answers and the address is not up: ask a person, who reads why
+    # with journalctl -u systemd-networkd. Neither host serves meanwhile.
+    dropin.unlink(missing_ok=True)
+    return {
+        "action": "failed",
+        "why": f"{address} did not come up on {BRIDGE} after {ADDRESS_TRIES} tries",
+    }
 
 
 #: What the last takeover found about the blocklist, for the status page.

@@ -652,8 +652,65 @@ def test_a_host_another_answers_for_takes_no_address(tmp_path: Path) -> None:
 
 
 def test_an_address_that_does_not_come_up_fails_the_gate(tmp_path: Path) -> None:
-    got, _reloads, _files = _gate(tmp_path, HOST, answered=False, comes_up=False)
+    got, reloads, files = _gate(tmp_path, HOST, answered=False, comes_up=False)
     assert got["action"] == "failed"
+    assert len(reloads) == fo.ADDRESS_TRIES  # networkd is given another go
+    assert not (files / "br0.network.d" / "50-ftx-host-address.conf").exists()
+
+
+def test_a_host_that_took_the_address_meanwhile_makes_this_one_step_down(
+    tmp_path: Path,
+) -> None:
+    """The race left open on 2026-12-19: another host took it in those seconds."""
+    clock, reloads, files = Clock(), [], tmp_path / "run"
+    files.mkdir()
+    asked: list[str] = []
+
+    def answered(address: str) -> bool:
+        asked.append(address)
+        return len(asked) > 1  # silent at the gate's question, there after
+
+    got = fo.run_gate(
+        HOST,
+        DEP,
+        0,
+        2,
+        answered=answered,
+        has_address=lambda _a: False,  # Duplicate Address Detection refused it
+        link_up=lambda: True,
+        reload=lambda: reloads.append(1),
+        registry=files / "nodes.json",
+        heartbeat_file=files / "hb.json",
+        gate_file=files / "gate.json",
+        dropin=files / "br0.network.d" / "50-ftx-host-address.conf",
+        clock=clock,
+        sleep=clock.sleep,
+    )
+    assert got["action"] == "step_down" and reloads == [1]
+    assert json.loads((files / "gate.json").read_text())["action"] == "step_down"
+    assert not (files / "br0.network.d" / "50-ftx-host-address.conf").exists()
+
+
+def test_a_slow_networkd_gets_a_second_go(tmp_path: Path) -> None:
+    clock, reloads, files = Clock(), [], tmp_path / "run"
+    files.mkdir()
+    got = fo.run_gate(
+        HOST,
+        DEP,
+        0,
+        2,
+        answered=lambda _a: False,
+        has_address=lambda _a: len(reloads) == 2,
+        link_up=lambda: True,
+        reload=lambda: reloads.append(1),
+        registry=files / "nodes.json",
+        heartbeat_file=files / "hb.json",
+        gate_file=files / "gate.json",
+        dropin=files / "br0.network.d" / "50-ftx-host-address.conf",
+        clock=clock,
+        sleep=clock.sleep,
+    )
+    assert got["action"] == "serve" and len(reloads) == 2
 
 
 def test_an_access_node_has_no_gate(tmp_path: Path) -> None:
