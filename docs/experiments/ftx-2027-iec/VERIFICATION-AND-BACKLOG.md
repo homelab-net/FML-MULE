@@ -326,6 +326,19 @@ tags.
   accepts only a first Wi-Fi password, once. The browser side is HTTPS (nginx
   on 443; plain HTTP only between nginx and the page on loopback). The setup
   mode forms still carry no form token.
+- LoRa gateway on a host, found on a Pi 4 on 2026-12-18. After the node became
+  the TAK host the gateway restarted at least 45 times with "Resource not
+  found: PYTAK_TLS_CLIENT_CERT": its service ran without the `ftx-gw` group, so
+  it could not open its own certificate directory. With the groups corrected by
+  hand on that Pi it logged `tak connected`. The unit now has the same groups;
+  the corrected unit itself has not run on a Pi. The lab did not show the fault.
+- Clock of a host without internet, seen on the same Pi. After the restart into
+  the host role its clock was 16,032 s (4 h 27 min) slow, until the administrator
+  set it from a phone on the setup page. Expect this after any restart with no
+  internet. Not fixed: nothing saves the last known time for the next start.
+- No SSH over a host's Ethernet port, seen on the same Pi: the port carries
+  batman-adv and has no address. Reached over the node's Wi-Fi instead. Whether
+  to add an administrator path there is open, for the Program Owner.
 - RabbitMQ, found on a Pi 4 on 2026-12-18 and fixed in `install.sh`. The
   fixed installer (`442fe29`) then ran on that Pi with the hand-made settings
   removed first: after its restart `rabbitmqctl` answered and ports 4369, 5672

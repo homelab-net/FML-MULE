@@ -494,11 +494,14 @@ if [ "$REPO" != "$(realpath "$PREFIX/repo" 2>/dev/null || true)" ]; then
     install -d "$PREFIX/repo/$d"
     cp -a "$REPO/$d/." "$PREFIX/repo/$d/"
   done
+  # Only a copy from a source tree changes what is installed. The configure
+  # step runs from the installed copy, which has no git history, and wrote
+  # "unknown" over the commit on a Pi (2026-12-18).
+  git -C "$REPO" rev-parse HEAD >"$PREFIX/repo/COMMIT" 2>/dev/null || echo unknown >"$PREFIX/repo/COMMIT"
 fi
 install -m 0755 "$HERE/ftx_status.py" "$PREFIX/ftx_status.py"
 install -m 0755 "$HERE/ftx_heal.py" "$PREFIX/ftx_heal.py"
 install -m 0755 "$HERE/ftx_clock.py" "$PREFIX/ftx_clock.py"
-git -C "$REPO" rev-parse HEAD >"$PREFIX/repo/COMMIT" 2>/dev/null || echo unknown >"$PREFIX/repo/COMMIT"
 
 # --- render and apply ---------------------------------------------------------
 say "render configuration"
