@@ -1434,11 +1434,19 @@ def uplink_for_join(*, mesh_exists: bool) -> list[list[str]]:
     is BATMAN_IV, the one FML-ADR-053 selects and the host's bat0.netdev sets.
     Bridge loop avoidance goes off as in bat0.netdev; left on, the host did
     not answer for the first 10 s (network namespaces on a Pi 4, 2026-12-18).
+
+    The setup-mode bat0 is replaced, not reused: as a port of br0 it has
+    learned the phone that sets this node up, and announces it to the host.
+    After the node restarted with its exercise identity, the host kept that
+    phone under the old setup identity for about 200 s, and the phone lost 10
+    to 90 percent of its replies from the host (BB-40, three virtual nodes,
+    2026-12-18). A new bat0 has learned no phone.
     """
     ip = "/usr/sbin/ip"
-    add = [] if mesh_exists else [[ip, "link", "add", JOIN_MESH, "type", "batadv"]]
+    old = [[ip, "link", "delete", JOIN_MESH]] if mesh_exists else []
     return [
-        *add,
+        *old,
+        [ip, "link", "add", JOIN_MESH, "type", "batadv"],
         ["/usr/sbin/batctl", "meshif", JOIN_MESH, "bridge_loop_avoidance", "0"],
         ["/usr/bin/networkctl", "reload"],
         [ip, "link", "set", UPLINK_PORT, "up"],
