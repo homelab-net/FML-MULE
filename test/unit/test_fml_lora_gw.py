@@ -356,7 +356,8 @@ def test_a_remote_claim_on_a_local_clients_uid_is_refused() -> None:
     t = tr()
     t.from_tak(pli_xml("IP1", IP_UID), 0)  # IP_UID is a client of this server
     m = gw.LoraIn("chat", NODE, "LORA1", to=ROOM, text="spoof", uid=IP_UID)
-    out = only(t.from_lora(m))
+    # Later than the echo window: the default is this machine's uptime.
+    out = only(t.from_lora(m, now=gw.SEEN_MESSAGE_TTL_S + 1))
     assert out.via == t.mesh_uid(NODE, "LORA1")
 
 
