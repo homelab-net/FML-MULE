@@ -17,6 +17,7 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_render.py` | Turns the shared deployment file and one node file into that node's configuration, and refuses inputs that would field a broken or non-compliant node. |
 | `ftx_status.py` | Writes the status page participants and the administrator read, including each HaLow link to the other nodes and when it went down. |
 | `ftx_callsign.py` | Installed into OpenTAKServer on the TAK host: records a callsign that a second device tries to use, which OpenTAKServer drops without a word, so the status and setup pages can name it. |
+| `ftx_channel.py` | Installed into OpenTAKServer on the TAK host: sends each phone connection's message-broker calls from the broker loop's own thread, as pika requires. Without it a phone could go silent after reconnecting. |
 | `patch-ots-position.py` | Patches the pinned OpenTAKServer 1.8.4 at install: map positions, GeoChat audience, the callsign report hook, and a new TAK connection waiting for its RabbitMQ channel so a phone's first position cannot leave it receiving nothing. Each patch refuses a source that differs from 1.8.4. |
 | `ftx_clock.py` | On the TAK host, sets its clock from the phones' own clocks (three that agree, read from their TAK positions by the LoRa gateway) or from the administrator's phone on the setup page, only while it has no network time; otherwise changes nothing. |
 | `ftx_freeze.py` | At the freeze, makes the offline rebuild kit (pinned packages, release files, Debian packages, a repository bundle) and each node's CycloneDX package list. |
@@ -61,7 +62,7 @@ change any production decision. Every place it departs from one is listed in
 `test/unit/test_ftx_render.py`, `test_ftx_status.py`, `test_ftx_heal.py`,
 `test_ftx_radio.py`, `test_ftx_mbtiles.py`, `test_ftx_replica.py`,
 `test_ftx_failover.py`, `test_ftx_teardown.py`, `test_ftx_record.py`,
-`test_ftx_clock.py`, `test_ftx_freeze.py`, `test_ftx_callsign.py`,
+`test_ftx_clock.py`, `test_ftx_freeze.py`, `test_ftx_callsign.py`, `test_ftx_channel.py`,
 `test_ftx_collect.py`, `test_ftx_halow_hat.py`, `test_ftx_ap.py`,
 `test_ftx_usb_power.py` and
 the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`. The end

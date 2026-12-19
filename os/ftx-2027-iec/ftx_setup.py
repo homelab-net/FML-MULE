@@ -1686,11 +1686,59 @@ def configure(conf: Path, req: dict[str, Any]) -> None:
     sync_directory(conf)
 
 
+#: The root step that applies the setup page's choice (ftx-maps-apply.service).
+CONFIGURE_STEP = "configure"
+
+
+def configure_failure(stage: str, err: BaseException) -> str:
+    """Say where configuring stopped, for the page: no output that may hold secrets.
+
+    From the installer only its own ``die`` lines (``install.sh: ...``), which
+    are fixed text; otherwise the stage and the kind of error.
+    """
+    if isinstance(err, subprocess.CalledProcessError):
+        said = [
+            line.removeprefix("install.sh: ")
+            for line in str(err.stderr or "").splitlines()
+            if line.startswith("install.sh: ")
+        ]
+        return said[-1] if said else f"the installer stopped with code {err.returncode}"
+    if isinstance(err, OSError) and err.strerror:
+        return f"{stage}: {err.strerror}"
+    return f"{stage}: {type(err).__name__}"
+
+
+def retry_configuration(conf: Path, req: Path) -> int:
+    """As root: try the failed configuration again, with the settings it had (BB-12).
+
+    Only a person asks for this, from the page; a failure is never replayed by
+    itself. The choice kept in configure.failed goes back to pending and the
+    node back to setup mode, then the configuration runs as it did the first
+    time. install.sh --configure applies the wizard's files, so a second run
+    is the same as the first.
+    """
+    failed = conf / CONFIG_FAILED
+    req.unlink(missing_ok=True)
+    try:
+        chosen = json.loads(failed.read_text("utf-8"))["chosen"]
+    except (OSError, ValueError, KeyError, TypeError):
+        print(
+            "nothing to try again: the failed settings were not kept", file=sys.stderr
+        )
+        return 1
+    publish_record(conf / CONFIG_PENDING, json.dumps(chosen))
+    publish_record(conf / SETUP_MARKER, "")
+    failed.unlink()
+    sync_directory(conf)
+    return apply_configuration(conf, req, chosen)
+
+
 def apply_configuration(conf: Path, req: Path, chosen: dict[str, Any]) -> int:
     """Recover the root-owned input bundle only while still in setup mode."""
     pending = conf / CONFIG_PENDING
     failed = conf / CONFIG_FAILED
     installing = conf / CONFIG_INSTALLING
+    stage = "writing the settings"
     try:
         if not (conf / SETUP_MARKER).exists() or failed.exists() or installing.exists():
             raise SetupError("configuration unavailable")
@@ -1707,9 +1755,15 @@ def apply_configuration(conf: Path, req: Path, chosen: dict[str, Any]) -> int:
         publish_record(installing, "")
         pending.unlink()
         sync_directory(conf)
-        subprocess.run(  # noqa: S603 - installed script and fixed arguments
-            ["/bin/bash", str(HERE / "install.sh"), "--configure"], check=True
-        )
+        stage = "installing"
+        cmd = ["/bin/bash", str(HERE / "install.sh"), "--configure"]
+        # Its errors still reach the journal; the page gets only its own lines.
+        done = subprocess.run(cmd, stderr=subprocess.PIPE, text=True, check=False)  # noqa: S603 - installed script, fixed arguments
+        sys.stderr.write(done.stderr or "")
+        if done.returncode:
+            raise subprocess.CalledProcessError(
+                done.returncode, cmd, stderr=done.stderr
+            )
     except (
         OSError,
         ValueError,
@@ -1717,9 +1771,12 @@ def apply_configuration(conf: Path, req: Path, chosen: dict[str, Any]) -> int:
         TypeError,
         AttributeError,
         subprocess.CalledProcessError,
-    ):
+    ) as e:
         if pending.exists() or installing.exists():
-            publish_record(failed, "")
+            # Kept private: the choice holds the passwords. A person can try
+            # again with it from the page (retry_configuration).
+            publish_record(failed, json.dumps({"chosen": chosen}))
+            report_step(req.parent, CONFIGURE_STEP, configure_failure(stage, e))
             pending.unlink(missing_ok=True)
             installing.unlink(missing_ok=True)
             sync_directory(conf)
@@ -1727,6 +1784,7 @@ def apply_configuration(conf: Path, req: Path, chosen: dict[str, Any]) -> int:
         sync_directory(req.parent)
         print("configuration refused or interrupted; check the node", file=sys.stderr)
         return 1
+    report_step(req.parent, CONFIGURE_STEP, None)
     return 0
 
 
@@ -2440,6 +2498,52 @@ class Wizard:
             ),
             step=1 if first else 0,
         )
+
+    def setup_failed_page(
+        self, can_retry: bool, note: str = "", *, retrying: bool = False
+    ) -> bytes:
+        """Say why configuring stopped, and offer to try again (BB-12)."""
+        if retrying:
+            return page(
+                "Trying again",
+                card(
+                    "<p>This node is setting itself up again with the same "
+                    "settings. This page shows how it went.</p>"
+                ),
+                refresh=True,
+            )
+        try:
+            why = (self.staging / f"failed-{CONFIGURE_STEP}.txt").read_text("utf-8")
+        except OSError:
+            why = ""
+        said = (
+            f"It stopped at: {why.strip()}"
+            if why.strip()
+            else "No reason was recorded."
+        )
+        body = problem(note) + card(
+            f"<h2>Setting up this node stopped</h2><p>{html.escape(said)}</p>"
+            "<p>The settings you chose are kept. Nothing on the other nodes "
+            "changed.</p>"
+            "<details><summary>For whoever looks after the node</summary>"
+            "<p>The installer's full output is in the node's log: "
+            "<code>journalctl -u ftx-maps-apply</code></p></details>",
+            warn=True,
+        )
+        if can_retry:
+            body += card(
+                f'<form method=post action="{SETUP_PREFIX}retry-setup">'
+                "<p>Fix the cause first if the reason says what it is, such as a "
+                "full or failing memory card.</p>"
+                "<button class=primary>Try again with the same settings</button>"
+                "</form>"
+            )
+        else:
+            body += card(
+                "<p>To try again, join this node's setup Wi-Fi and open "
+                "this page there.</p>"
+            )
+        return page("Setup stopped", body)
 
     def setup_home(self, note: str = "") -> bytes:
         """Choose TAK host or client, or show a client's join in progress."""
@@ -3508,8 +3612,9 @@ def make_handler(wiz: Wizard) -> type:
             if wiz.conf is None:
                 return False
             if (wiz.conf / CONFIG_FAILED).exists():
-                message = "Setup failed. Keep this node isolated and check storage."
-            elif any(
+                self._send(wiz.setup_failed_page(on_setup_wifi(self._client())), 503)
+                return True
+            if any(
                 (wiz.conf / name).exists()
                 for name in (CONFIG_PENDING, CONFIG_INSTALLING)
             ):
@@ -3518,7 +3623,7 @@ def make_handler(wiz: Wizard) -> type:
                 )
             else:
                 return False
-            self._send(page("Setup unavailable", f"<p>{message}</p>"), 503)
+            self._send(page("Setup unavailable", f"<p>{message}</p>", True), 503)
             return True
 
         def do_GET(self) -> None:
@@ -3582,6 +3687,17 @@ def make_handler(wiz: Wizard) -> type:
         def do_POST(self) -> None:
             form = self._form()
             action = self.path.rstrip("/").rsplit("/", 1)[-1]
+            if (
+                action == "retry-setup"
+                and wiz.conf is not None
+                and (wiz.conf / CONFIG_FAILED).exists()
+                and on_setup_wifi(self._client())
+            ):
+                try:
+                    wiz.request({"retry_configure": True})
+                except SetupError as e:
+                    return self._send(wiz.setup_failed_page(True, str(e)), 409)
+                return self._send(wiz.setup_failed_page(False, retrying=True), 202)
             if self._configuring():
                 return
             if wiz.in_setup_mode():
@@ -3785,6 +3901,8 @@ def main(argv: list[str]) -> int:
         if body.get("configure"):
             # Stays in place until its private copy is durable.
             return apply_configuration(a.conf, req, body["configure"])
+        if body.get("retry_configure") and (a.conf / CONFIG_FAILED).exists():
+            return retry_configuration(a.conf, req)
         req = claim_request(staging)
         body = json.loads(req.read_text())
         if body.get("uplink"):
