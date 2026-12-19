@@ -331,7 +331,12 @@ if [ "$SOFT_ROLE" = authority ]; then
   # rabbitmq-env.conf(5): NODE_IP_ADDRESS binds AMQP and ERL_EPMD_ADDRESS the
   # port mapper; the Erlang kernel's inet_dist_use_interface binds the
   # distribution port (25672). All three default to every interface.
+  # NODENAME: rabbitmqctl contacts the broker by its node name, which defaults
+  # to the host name. Debian maps that to 127.0.1.1, where nothing listens, so
+  # every rabbitmqctl call failed, ftx_teardown.py's and the unit's own clean
+  # stop included (seen on a Pi 4, 2026-12-18).
   for kv in NODE_IP_ADDRESS=127.0.0.1 ERL_EPMD_ADDRESS=127.0.0.1 \
+    NODENAME=rabbit@localhost \
     'SERVER_ADDITIONAL_ERL_ARGS="-kernel inet_dist_use_interface {127,0,0,1}"'; do
     grep -qx "$kv" /etc/rabbitmq/rabbitmq-env.conf 2>/dev/null ||
       printf '%s\n' "$kv" >>/etc/rabbitmq/rabbitmq-env.conf
@@ -339,8 +344,17 @@ if [ "$SOFT_ROLE" = authority ]; then
   if [ "$LAB" -eq 1 ]; then
     pgrep -x beam.smp >/dev/null || (runuser -u rabbitmq -- rabbitmq-server -detached && sleep 8)
   else
+    # Debian starts the port mapper (4369) from epmd.socket, which does not read
+    # ERL_EPMD_ADDRESS. systemd.socket(5), ListenStream=: "If the empty string
+    # is assigned to any of these options, the list of addresses to listen on is
+    # reset".
+    install -d -m 0755 /etc/systemd/system/epmd.socket.d
+    printf '[Socket]\nListenStream=\nListenStream=127.0.0.1:4369\n' \
+      >/etc/systemd/system/epmd.socket.d/ftx-loopback.conf
+    systemctl daemon-reload
     systemctl enable rabbitmq-server
-    systemctl restart rabbitmq-server
+    systemctl stop rabbitmq-server epmd.service epmd.socket
+    systemctl start epmd.socket rabbitmq-server
   fi
 
   # The installer's own steps, from site-packages/opentakserver as upstream's
