@@ -1,0 +1,11 @@
+# FTX 2027 experimental node ${node_name}: check the access point every 30 s.
+[Unit]
+Description=Check the Wi-Fi for phones every 30 s (FTX experimental)
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

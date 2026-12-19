@@ -1,0 +1,8 @@
+# FTX 2027 experimental node ${node_name}: restart the access point when it
+# stops taking phones (ftx_ap_health.py; the Program Owner, 2026-12-19).
+[Unit]
+Description=Restart the Wi-Fi for phones if it stops taking them (FTX experimental)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_ap_health.py --node /etc/fml-ftx/node.json

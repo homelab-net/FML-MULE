@@ -10,6 +10,8 @@ OpenTAKServer's own installer writes them, Martin, the access point, the status
 page timer, the administrator-password bootstrap, the LoRa gateway, the setup
 wizard, the root map install it requests, and access nodes' map copy timer.
 `units/ftx-role.conf` holds service startup during an incomplete host change.
+`units/ftx-ap-health.service` and its timer check every node's access point every
+30 s and restart it when it stops taking phones (BB-42).
 `units/ftx-host-gate.service` gives the host its address at start once no other
 host answers for it (BB-37); `units/ftx-host-gate.conf` keeps DHCP, the web
 server and the TAK server waiting on it. On access nodes `br0.network` holds

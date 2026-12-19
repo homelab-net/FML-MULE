@@ -739,6 +739,9 @@ def plan(
         if n.role == "authority"
         else "chrony-access.conf",
         "etc/systemd/system/ftx-hostapd.service": "units/ftx-hostapd.service",
+        # Restarts the access point when it stops taking phones (2026-12-19).
+        "etc/systemd/system/ftx-ap-health.service": "units/ftx-ap-health.service",
+        "etc/systemd/system/ftx-ap-health.timer": "units/ftx-ap-health.timer",
         "etc/systemd/system/ftx-mesh.service": "units/ftx-mesh.service",
         "etc/systemd/system/ftx-mesh.timer": "units/ftx-mesh.timer",
         "etc/systemd/system/ftx-status.service": "units/ftx-status.service",
@@ -1118,6 +1121,8 @@ def render(
                 "mesh_links": [x["interface"] for x in links],
                 # ftx_mesh.py adds the cable to bat0 after the anchor.
                 "uplink_interface": n.uplink_interface,
+                # ftx_ap_health.py asks this access point's hostapd.
+                "ap_interface": n.ap_interface,
                 "mesh_drivers": {
                     x["interface"]: MESH_DRIVERS[x["bearer"]] for x in links
                 },

@@ -369,3 +369,44 @@ def test_a_standby_without_a_lora_radio_is_flagged(
     # An access node is not a standby: no row.
     timer.unlink()
     assert st.STANDBY_LORA not in dict(st.checks_for(node, "10.77.0.1"))
+
+
+def test_an_access_point_that_stopped_taking_phones_is_red(tmp_path: Path) -> None:
+    """Bench, 2026-12-19: hostapd's unit stayed active and the row stayed green."""
+    path = tmp_path / "ap.json"
+    path.write_text(
+        json.dumps({"ok": False, "why": "hostapd does not answer", "checked": 1000.0})
+    )
+    unit_up = lambda: "ok"  # noqa: E731 - the unit alone said all was well
+    assert st.ap_taking_phones(path, unit_up, now=lambda: 1010.0)() == "bad"
+    path.write_text(json.dumps({"ok": True, "checked": 1000.0}))
+    assert st.ap_taking_phones(path, unit_up, now=lambda: 1010.0)() == "ok"
+
+
+def test_a_stale_access_point_check_is_unknown_not_green(tmp_path: Path) -> None:
+    path = tmp_path / "ap.json"
+    path.write_text(json.dumps({"ok": True, "checked": 1000.0}))
+    late = 1000.0 + st.AP_STALE_S + 1
+    assert st.ap_taking_phones(path, lambda: "ok", now=lambda: late)() == "unknown"
+
+
+def test_before_the_first_access_point_check_the_unit_decides(tmp_path: Path) -> None:
+    missing = tmp_path / "none.json"
+    assert st.ap_taking_phones(missing, lambda: "bad")() == "bad"
+    assert st.ap_taking_phones(missing, lambda: "ok")() == "ok"
+
+
+def test_the_red_access_point_row_says_why_and_what_was_done(tmp_path: Path) -> None:
+    path = tmp_path / "ap.json"
+    path.write_text(json.dumps({"why": "the Wi-Fi radio is down", "restarts": [1, 2]}))
+    assert (
+        st.ap_note(path)
+        == "the Wi-Fi radio is down; restarted it 2 times in 15 minutes"
+    )
+    path.write_text(json.dumps({"why": "hostapd does not answer", "gave_up": True}))
+    assert "restart the node or replug its radio" in st.ap_note(path)
+
+
+def test_every_node_shows_whether_its_wi_fi_takes_phones() -> None:
+    labels = [label for label, _ in st.checks_for({"role": "access"}, "10.77.0.1")]
+    assert st.AP_ROW in labels
