@@ -18,7 +18,36 @@ installed commit reading `unknown`. Do not fix those again here.
 | [ ] | BB-4 | A refused host form loses what was typed | Costs time on a phone |
 | [ ] | BB-5 | A mistyped setup address opens the OpenTAKServer login | Sends a new user to a login they do not have |
 
-BB-3 and BB-4 change `ftx_setup.py`, which the setup page redesign (pull
+Then the second list, found later the same day by a radio test and a review of
+the code from eight user and application viewpoints. "Run" means the fault was
+reproduced, on the Pi or with the repository's own code. "Read" means the code
+path was traced but not run: reproduce it with a failing test first, and strike
+the row if it does not fail.
+
+| Done | ID | Bug | Known by |
+| --- | --- | --- | --- |
+| [ ] | BB-6 | A second node cannot join the host by cable | Run |
+| [ ] | BB-7 | NetworkManager takes the mesh radio down at start, and nothing retries | Run |
+| [ ] | BB-8 | The status page reads `ok` for a mesh radio that is down | Run |
+| [ ] | BB-9 | One impossible position stops the LoRa gateway | Run in part |
+| [ ] | BB-10 | Setup requests can overwrite or delete each other | Read |
+| [ ] | BB-11 | The page says saved or requested when the step failed | Read |
+| [ ] | BB-12 | A failed configuration locks the node | Read |
+| [ ] | BB-13 | The setup page cannot read the duplicate callsign report | Run |
+| [ ] | BB-14 | Setting the clock back stops phone positions over LoRa | Run |
+| [ ] | BB-15 | Adding users while TAK restarts loses the new passwords | Run in part |
+| [ ] | BB-16 | A client node that fails to take a new Wi-Fi password never retries | Read |
+| [ ] | BB-17 | A standby can take over with an old copy and not say so | Read |
+| [ ] | BB-18 | A takeover that fails part way blocks every later one | Read |
+| [ ] | BB-19 | The end-of-exercise wipe stops at its first step on a client node | Run in part |
+| [ ] | BB-20 | The gateway loses messages without a log line | Read |
+| [ ] | BB-21 | The participant page is wrong or silent on points people need | Read |
+| [ ] | BB-22 | The exercise name is not escaped on the participant page | Run |
+| [ ] | BB-23 | Approved nodes cannot be removed, and a standby without a radio is not flagged | Read |
+| [ ] | BB-24 | The HaLow installer changes the boot files before it needs the internet | Read |
+
+Start with BB-6 to BB-9. BB-6, BB-10 to BB-12, BB-15 and BB-23 also change
+`ftx_setup.py`. BB-3 and BB-4 change `ftx_setup.py`, which the setup page redesign (pull
 request 332) rewrites. Do them after it merges, or on its branch.
 
 ## BB-1: the clock goes back at every restart without internet
@@ -85,6 +114,174 @@ request 332) rewrites. Do them after it merges, or on its branch.
   the right page (backlog B-34, pull request 331).
 - **Proof:** a render test for both modes; the API, `/setup/` and the map paths
   must not be redirected.
+
+## BB-6: a second node cannot join the host by cable
+
+- **Run:** on a Pi 4, with each node in its own network namespace and a virtual
+  cable between them. Host reached: 0 of 4 pings after 8 s and after 45 s. With
+  the fix below: 4 of 4. Not yet run between two Pis.
+- **Cause:** `uplink_for_join` adds `bat0`, but setup mode has already rendered a
+  `bat0` that is a port of `br0`. The add fails with "File exists", which is
+  ignored, and the join address lands on a bridge port, where replies to it are
+  not delivered.
+- **Fix:** take `bat0` out of `br0` before the port joins it, which also keeps the
+  open setup Wi-Fi off the host's network. Turn bridge loop avoidance off when
+  `bat0` has to be created: left on, the host did not answer at 10 s and did at
+  45 s. Check each command's result and show a failure on the waiting page.
+- **Proof:** a namespace test with the rendered setup files, then two Pis.
+
+## BB-7: NetworkManager takes the mesh radio down at start
+
+- **Run:** at start the mesh came up on 5180 MHz and 10 s later NetworkManager
+  claimed `wlan1` and it dropped. `wpa_supplicant` then repeated "Avoiding join
+  because we already joined a mesh group" for the next five hours. With `wlan1`
+  set to unmanaged it came up at once.
+- **Cause:** `install.sh` lists only `br0`, the access point and the uplink in
+  `ftx-unmanaged.conf`. The mesh radios are missing. The stock
+  `wpa_supplicant@.service` also has `Restart=no`, so one failed start is final.
+- **Fix:** list every `mesh_links` interface, add a restart drop-in, and rejoin a
+  mesh interface that stays without carrier.
+- **Proof:** a render test; then a restart of a Pi that keeps the mesh up.
+
+## BB-8: the status page reads `ok` for a mesh radio that is down
+
+- **Run:** both mesh rows read `ok` while `wlan1` was down and not in `bat0`.
+- **Cause:** `mesh_presence` checks that the adapter and its driver exist.
+- **Fix:** check that it is a mesh point on the configured channel, has carrier and
+  is active in `bat0`. Show the number of neighbours, and do not call zero a fault
+  on a deployment with one node.
+
+## BB-9: one impossible position stops the LoRa gateway
+
+- **Run:** a position with latitude `nan`, `inf` or `500` passes `_pli`, and
+  `encode` then raises `ValueError` or `OverflowError`. **Read:** `run` does not
+  catch either, so the process ends.
+- **Fix:** refuse a position that is not finite or not on the globe, and let one bad
+  message cost only that message.
+
+## BB-10: setup requests can overwrite or delete each other
+
+- **Cause:** there is one `request.json`. Most actions replace it without looking,
+  and a map install deletes it by name when it ends, which can remove a Wi-Fi
+  password or refuse-radio request made meanwhile.
+- **Fix:** claim a request by renaming it before work starts, delete only that file,
+  and queue or refuse a second request.
+
+## BB-11: the page says saved or requested when the step failed
+
+- **Cause:** for the Wi-Fi password and "disconnect everyone", the root step prints
+  its failure to the journal, which a restart clears. Only map installs write a
+  result the page reads. An administrator can believe a leaked password was
+  changed or a blocked phone was dropped.
+- **Fix:** every root action writes a result, and the page shows it. Until then the
+  page says "working", not "saved".
+
+## BB-12: a failed configuration locks the node
+
+- **Cause:** `configure.failed` makes every setup page answer "Setup failed. Keep
+  this node isolated and check storage." Nothing in the code clears it except the
+  teardown, which also deletes the deployment.
+- **Fix:** show what failed and offer a retry that keeps the entered settings.
+
+## BB-13: the setup page cannot read the duplicate callsign report
+
+- **Run:** a file made the way OpenTAKServer makes the report is `ots:ots 0640`,
+  and the `ftx-setup` user gets "Permission denied". The page then shows nothing.
+- **Fix:** give the report the `ftx-setup` group, and log a failed read.
+
+## BB-14: setting the clock back stops phone positions over LoRa
+
+- **Run:** after the clock went back 4 h, the translator dropped the same phone's
+  next positions, and still did an hour later.
+- **Fix:** use `time.monotonic()` for intervals and ages. Keep wall time for CoT.
+
+## BB-15: adding users while TAK restarts loses the new passwords
+
+- **Run:** `add_users` lets a connection error through. **Read:** the page handler
+  does not catch it, so the reply is lost together with the passwords of the
+  accounts already made, and there is no reset (backlog B-36).
+- **Fix:** record the outcome for each name and always show the ones created.
+
+## BB-16 to BB-18: copies, passwords and takeover
+
+- **BB-16:** `set_password` writes `secrets.env` first. If a later step fails, the
+  next check sees the new value and stops. Write it last, or keep a pending marker.
+- **BB-17:** after the host's clock goes back (BB-1), its new copies look older than
+  the one the standby holds and are refused, with exit code 0. A takeover checks
+  the epoch, not the age. Make a refused copy visible and order copies by a counter.
+- **BB-18:** a takeover that fails before `stage_role` leaves `role.pending`, and the
+  next check then exits each time. Roll it back, or record the fault and retry.
+
+## BB-19: the end-of-exercise wipe stops at its first step on a client node
+
+- **Run:** `systemctl stop` on a unit that is not installed exits 5. **Read:** the
+  teardown names the TAK units on every node and stops on any error.
+- **Fix:** stop only the units that are installed.
+
+## BB-20: the gateway loses messages without a log line
+
+- Held messages older than 120 s are dropped with no log or count.
+- With no read timeout, a host that loses power looks connected, so messages are
+  counted as sent until TCP gives up.
+- A background task that ends with an error is never noticed, and the watchdog
+  keeps reporting a healthy service.
+- A chat too long for LoRa is refused in the log only. The sender is not told.
+
+## BB-21: the participant page
+
+- It says positions and messages are "deleted after the exercise". The guide keeps
+  the record on the host for 30 days. The Program Owner sets the wording.
+- It tells iTAK users to check the settings on their card. The card has no server
+  name, port or SSL setting.
+- Only the Android step mentions mobile data. Add the iPhone step once tested.
+- It does not give the settings a personal radio needs, such as full position
+  precision, without which the guide says markers are about 3 km off.
+- A phone whose clock is ahead is told to ask about the node's clock.
+
+## BB-22 and BB-23
+
+- **BB-22:** `_fill` puts the exercise name into HTML as typed. Escape it.
+- **BB-23:** a node's number is never freed, so a replaced node uses up one of nine.
+  Add "Remove this node". Also warn when the node approved as standby has no LoRa
+  radio: it can never hear that the host is gone, so it never takes over.
+
+## BB-24: the HaLow installer
+
+- **Cause:** `install-on-pi.sh` writes the kernel and `config.txt`, and only then runs
+  `apt-get`. Without internet it stops there, and the next start uses the new
+  kernel without the HaLow programs.
+- **Fix:** install the packages and build the programs first, then change the boot
+  files last.
+
+## For the setup redesign (pull request 332)
+
+Both the current pages and the redesign still have these:
+
+- "Make this the TAK host" has no review step, and the names cannot be changed
+  afterwards. Show a summary first.
+- Waiting nodes are listed by address and age only, yet the first one approved
+  becomes the standby and receives the CA key and administrator password. Show the
+  role beside the approve button and let the administrator choose it.
+- "Start the map pull" is offered without internet, over an empty map.
+- "HaLow", "operating class", "radio key" and "Local CA trust" are not explained.
+- Status rows say `bad` without saying what to do next.
+
+## Radio check, same day
+
+The equipment was in one server rack, nearly touching. Antenna types, orientation
+and power were not recorded, so no figure here says anything about range.
+
+| Path | Result |
+| --- | --- |
+| Wi-Fi mesh, 5180 MHz | pi-mule-2's beacon received by the second Pi's ALFA |
+| Wi-Fi mesh, 2412 MHz | Same, at -1 to -5 dBm, with a temporary configuration |
+| Mesh link between two nodes | Not tested: the second Pi does not run this build |
+| Meshtastic, RAK4631 to T1000-E | 3 of 3 direct messages received; delivery report seen for 1 |
+| Meshtastic, T1000-E to RAK4631 | 3 of 3 received; one was reported to its sender as failed |
+| USB serial to both radios | Opened and read; firmware 2.7.26 on both |
+| HaLow | No hardware yet: 13 tests pass, 1 skipped for a missing tool |
+
+The two radios do not share a channel key, so only direct messages were tried.
 
 ## Not a bug to fix here
 
