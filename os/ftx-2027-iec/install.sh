@@ -650,6 +650,9 @@ else
   # Access nodes must not retain the authority listener or its bootstrap gate.
   rm -f /etc/nginx/sites-enabled/ftx-ots
   rm -f /etc/systemd/system/nginx.service.d/ftx-bootstrap.conf
+  # Nor the host's start-up gate on DHCP and the web server (BB-37): an access
+  # node serves its own slice at once. The gate itself goes once disabled.
+  rm -f /etc/systemd/system/*.service.d/ftx-host-gate.conf
 fi
 
 if [ "$LAB" -eq 1 ]; then
@@ -685,7 +688,7 @@ systemctl daemon-reexec
 systemctl daemon-reload
 units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-clock-save.timer ftx-mesh.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
-  units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer"
+  units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer ftx-host-gate"
 else
   units="$units ftx-map-sync.timer ftx-ap-sync.timer"
   # The standby node keeps a copy of the host (ftx_render.STANDBY_INDEX, B-26).
@@ -708,9 +711,10 @@ done
 if [ "$ROLE" != authority ]; then
   # A node that ran as host before (setup mode, or a changed role) stops the
   # TAK server and the wizard: only the host runs them.
-  for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer; do
+  for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-host-gate; do
     systemctl disable "$u" 2>/dev/null || true
   done
+  rm -f /etc/systemd/system/ftx-host-gate.service
 fi
 # A radio that changed its name, or is no longer a mesh link, leaves nothing
 # behind that would claim an interface under the old one.

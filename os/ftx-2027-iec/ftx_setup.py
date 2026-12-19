@@ -1592,12 +1592,33 @@ def join_uplink(
     return 0
 
 
+def node_identity(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> str:
+    """Return this node's identity: the one node.yml holds, else a new one."""
+    import yaml
+
+    try:
+        held = (yaml.safe_load((conf / "node.yml").read_text()) or {}).get("identity")
+    except (OSError, AttributeError, yaml.YAMLError):
+        held = None
+    # The pattern ftx_render.NODE_IDENTITY checks.
+    if isinstance(held, str) and re.fullmatch(r"[0-9a-f]{6}", held):
+        return held
+    return rand(3).hex()
+
+
 def write_conf(
     conf: Path, deployment: dict[str, Any], node: dict[str, Any], env: dict[str, str]
 ) -> None:
-    """Write deployment.yml, node.yml and secrets.env (0600) into conf."""
+    """Write deployment.yml, node.yml and secrets.env (0600) into conf.
+
+    The node keeps the identity it was first given, its mesh addresses
+    (ftx_render.node_mac): a host and the standby that took over from it have
+    one index, and with one set of addresses neither could see the other
+    (BB-37, 2026-12-19).
+    """
     import yaml
 
+    node = {**node, "identity": node_identity(conf)}
     conf.mkdir(parents=True, exist_ok=True)
     publish_record(
         conf / "deployment.yml",

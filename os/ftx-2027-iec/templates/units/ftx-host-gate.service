@@ -1,0 +1,25 @@
+# FTX 2027 experimental node ${node_name}: the TAK host takes its address only
+# once no other host answers for it over HaLow, for up to a minute when a
+# standby exists (ftx_failover.py gate; BB-37). The Program Owner's
+# 2026-12-19 choice.
+[Unit]
+Description=Hold the TAK host address until no other host answers (FTX experimental)
+Wants=systemd-networkd.service
+After=systemd-networkd.service
+Before=dnsmasq.service nginx.service opentakserver.service cot_parser.service eud_handler_ssl.service ftx-ots-bootstrap.service ftx-setup.service
+
+[Service]
+Type=oneshot
+# systemd.service(5), RemainAfterExit=: the service "shall be considered
+# active even when all its processes exited". Omitted, the units that
+# require it would see it inactive once it finished.
+RemainAfterExit=yes
+# Up to a minute of asking, plus the waits for br0 and its address. Set, not
+# left to the default: systemd.service(5), TimeoutStartSec= defaults to
+# DefaultTimeoutStartSec= "except when Type=oneshot is used, in which case the
+# timeout is disabled by default". A hung gate would hold the host back.
+TimeoutStartSec=180
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py gate
+
+[Install]
+WantedBy=multi-user.target

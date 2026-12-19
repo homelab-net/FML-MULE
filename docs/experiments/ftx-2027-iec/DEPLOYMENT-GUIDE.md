@@ -1183,10 +1183,17 @@ with synthetic accounts and use the independent communications plan.
 - **A planned shutdown of the host:** run `sudo python3
   /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py handover` on it and wait a
   minute before powering it off. Check that node 2 accepted the copy and took over.
-- **The old host comes back:** it hears the new host's heartbeat with a higher
-  takeover number, saves what it holds to `/var/lib/fml-ftx/split-<time>` and
-  restarts as the standby. Its address is also refused to it while the new
-  host holds it (Duplicate Address Detection on `br0`).
+- **The old host comes back:** before it takes the host's address it asks
+  over the mesh, for up to a minute, whether another host answers for it
+  (`ftx-host-gate.service`, BB-37). If one does, it takes no address and
+  starts no DHCP, web or TAK server; about 2 minutes after power-on it saves
+  what it holds to `/var/lib/fml-ftx/split-<time>` and restarts as the
+  standby. With no mesh path it serves until it hears the new host's heartbeat
+  with a higher takeover number, and then steps down the same way. Read why
+  with `journalctl -u ftx-host-gate`.
+- **Every host start waits:** once a standby has been approved, the host
+  waits up to a minute after power-on before phones can connect, even when it
+  is the only host. A host with no standby starts at once.
 - **Check it:** `journalctl -u ftx-failover` on node 2 says each 15 s why it
   waits or takes over; `cat /var/lib/fml-ftx/epoch` is the takeover number.
 

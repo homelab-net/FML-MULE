@@ -30,9 +30,12 @@
 # path when the radio mesh goes down. A third node in setup mode, with only a
 # mesh radio and the host's join code, joins bat0 by radio and reaches the
 # host (B-13 step 4), using the setup page's own commands
-# (ftx_setup.radio_join_commands). Each node's Ethernet port holds its
-# administrator address beside the mesh, and the other node reaches port 22 on
-# it over the cable. `SIMULATED`: no propagation, no real driver, no HaLow.
+# (ftx_setup.radio_join_commands). The host takes its address through its
+# start-up gate, and a host that comes back while another serves finds it
+# over the mesh and holds the address back (BB-37, host-gate-hwsim.py).
+# Each node's Ethernet port holds its administrator address beside the mesh,
+# and the other node reaches port 22 on it over the cable.
+# `SIMULATED`: no propagation, no real driver, no HaLow.
 
 set -eu
 OUT=${1:-/tmp/mesh-hwsim.json}
@@ -100,9 +103,10 @@ d = yaml.safe_load(open(f"{ex}/deployment.yml"))
 d["region"], d["wifi"]["channel"], d["maps"] = "xx-lab-hwsim", 6, []
 d["mesh_id"] = "ftx-0a1b2c"  # a mesh ID the setup page would make
 yaml.safe_dump(d, open(f"{w}/deployment.yml", "w"))
-for name, f in (("a", "mule-a"), ("b", "mule-b")):
+for name, f, identity in (("a", "mule-a", "0a1a2a"), ("b", "mule-b", "0b1b2b")):
     n = yaml.safe_load(open(f"{ex}/nodes/{f}.yml"))
     n.pop("lora_device", None)
+    n["identity"] = identity  # as ftx_setup.write_conf gives every node (BB-37)
     n["ap_interface"], n["uplink_interface"] = "ap0", "eth0"
     n["mesh_links"] = [{"interface": "mesh0", "bearer": "wifi"}]
     yaml.safe_dump(n, open(f"{w}/node-{name}.yml", "w"))
@@ -167,7 +171,8 @@ for n in a b; do
   # (systemd 255). udev handles no device in another network namespace.
   in_node "$n" mount -t sysfs -o ro sysfs /sys
   in_node "$n" ip link set lo up
-  in_node "$n" sh -c "SYSTEMD_LOG_LEVEL=${FTX_LOG_LEVEL:-info} $NETWORKD >$WORK/$n/networkd.log 2>&1 &"
+  # The process id is kept for the start-up gate's reload (host-gate-hwsim.py).
+  in_node "$n" sh -c "SYSTEMD_LOG_LEVEL=${FTX_LOG_LEVEL:-info} $NETWORKD >$WORK/$n/networkd.log 2>&1 & echo \$! >$WORK/$n/networkd.pid"
   in_node "$n" sh -c "while :; do python3 $WORK/os/ftx-2027-iec/ftx_mesh.py $WORK/$n/root/etc/fml-ftx/node.json >>$WORK/$n/mesh.log 2>&1; sleep 2; done &"
 done
 sleep 4
@@ -191,6 +196,13 @@ check "the two mesh radios have an established peer link" in_node a sh -c 'iw de
 check "the joined mesh radio is an active member of bat0" in_node a sh -c 'batctl meshif bat0 interface | grep -q "mesh0: active"'
 check "bat0 is a port of br0" in_node a sh -c 'bridge link | grep -q "bat0.*master br0"'
 check "the access point is a port of br0" in_node b sh -c 'bridge link | grep -q "ap0.*master br0"'
+
+# --- the host takes its address through its start-up gate (BB-37) --------------
+# Node A's network file has no host address: the gate asks over br0 whether
+# another host holds it, then writes it for networkd (ftx_failover.run_gate).
+gate=$SRC/test/ftx-2027-iec/host-gate-hwsim.py
+check "node A takes the host address only through its start-up gate" \
+  in_node a sh -c "python3 $gate $WORK a host >$WORK/a/gate-host.json"
 
 # --- a phone on node B's Wi-Fi --------------------------------------------------
 cat >"$WORK/phone.conf" <<'EOF'
@@ -219,6 +231,17 @@ host_ip=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["
 check "the phone associates with node B's access point" ip netns exec ftxphone sh -c 'iw dev wlan0 link | grep -q Connected'
 check "the phone on node B reaches the host on node A across the mesh" ip netns exec ftxphone ping -c 3 -W 3 "$host_ip"
 check "the host reaches the phone back" in_node a ping -c 3 -W 3 "${phone_ip%/*}"
+
+# --- a host that comes back finds the one serving (BB-37) ----------------------
+# Node B starts as a host would after its standby took over: its gate asks
+# over the mesh, finds node A answering for the host address, and takes
+# neither the address nor a part in DHCP or TAK. Before BB-37 the returning
+# host took the address from its network file at once.
+check "a returning host finds the serving host over the mesh and holds its address back" \
+  in_node b sh -c "python3 $gate $WORK b returning >$WORK/b/gate-returning.json"
+check "the phone still reaches the host after the returning host's check" ip netns exec ftxphone ping -c 3 -W 3 "$host_ip"
+check "the gate's question gets no answer for an address nobody holds" \
+  in_node b python3 "$gate" "$WORK" b unused 10.77.3.250
 
 # --- a new node joins by radio with the join code alone ------------------------
 # Node C is in setup mode: no deployment, no networkd, only its mesh radio. It

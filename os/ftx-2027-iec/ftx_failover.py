@@ -28,7 +28,12 @@ On the host:
     takeover number: it saves a copy of what it holds to a file, becomes the
     standby at the standby's address and restarts. Its address is also
     fenced by Duplicate Address Detection (templates/br0.network).
+  - when it starts, it holds its address back for up to GATE_WAIT_S while it
+    asks over HaLow whether another host answers for it (BB-37, below), and
+    steps down if one does.
 
+  gate      on the host at boot (ftx-host-gate.service): take the host's
+            address only once no other host answers for it.
   handover  on the host: send handover heartbeats, so the standby takes over
             at once (for a planned shutdown).
 """
@@ -41,6 +46,8 @@ import json
 import math
 import os
 import socket
+import struct
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -64,6 +71,38 @@ SILENCE_S = 180.0
 #: The host's TAK port, which phones use: the standby's HaLow check.
 TAK_PORT = 8089
 PROBE_TIMEOUT_S = 5.0
+
+# --- BB-37: a host that starts holds its address back --------------------------
+# A host that comes back after its standby took over used to take the host's
+# address at once, from its own network file, before batman-adv had found the
+# other host over HaLow: two hosts, and phones that reached either. The
+# Program Owner chose on 2026-12-19 ("Yes to UI and fix") that a returning host
+# waits up to a minute and steps down if a newer host answers.
+GATE_WAIT_S = 60.0
+#: How often the gate asks while it waits.
+GATE_EVERY_S = 3.0
+#: How long one question waits for an answer.
+ARP_WAIT_S = 1.0
+#: How long the gate waits for br0 to exist, and then for its address to come up.
+LINK_WAIT_S = 30.0
+ADDRESS_WAIT_S = 20.0
+#: What the gate found, for the check that steps the host down (root-only /run).
+GATE_STATE = Path("/run/fml-ftx-host-gate.json")
+#: The host's address, written by the gate. systemd.network(5): "Along with the
+#: network file foo.network, a "drop-in" directory foo.network.d/ may exist.
+#: All files with the suffix ".conf" from this directory will be merged in the
+#: alphanumeric order and parsed after the main file itself has been parsed."
+#: and "drop-in ".d" directories can be placed in /usr/lib/systemd/network or
+#: /run/systemd/network directories." /run is emptied at every boot, so a host
+#: that does not pass the gate has no address from an earlier boot. Omitted,
+#: the host never takes its address (templates/br0.network leaves it out).
+HOST_ADDRESS_DROPIN = Path(
+    "/run/systemd/network/11-ftx-br0.network.d/50-ftx-host-address.conf"
+)
+#: The host's list of nodes (ftx_setup.NodeRegistry), copied to the standby.
+REGISTRY = STATE / "setup" / "nodes.json"
+BRIDGE = "br0"
+ETH_P_ARP = 0x0806
 
 
 def _load(name: str) -> ModuleType:
@@ -180,6 +219,191 @@ def tak_port_answers(address: str) -> bool:
         return False
 
 
+def host_address_dropin(address: str, prefixlen: int) -> str:
+    """Return the network file part that gives br0 the host's address."""
+    return (
+        "# FTX host address, written by ftx_failover.py gate once no other host\n"
+        "# answered for it (BB-37). /run: gone at the next boot.\n"
+        "[Address]\n"
+        f"Address={address}/{prefixlen}\n"
+        "# Fencing as well (B-26): systemd.network(5), DuplicateAddressDetection=\n"
+        '# "When "ipv4", performs IPv4 Address Conflict Detection. See RFC 5227."\n'
+        "DuplicateAddressDetection=ipv4\n"
+    )
+
+
+def needs_wait(own_epoch: int, registry: dict[str, Any] | None, standby: int) -> bool:
+    """Whether another host can exist: a standby was approved, or took over."""
+    nodes = (registry or {}).get("nodes")
+    approved = isinstance(nodes, dict) and any(
+        isinstance(n, dict) and n.get("index") == standby for n in nodes.values()
+    )
+    return own_epoch > 0 or approved
+
+
+def arp_frame(mac: bytes, target: bytes) -> bytes:
+    """Return an ARP probe for target from mac (RFC 5227 section 2.1.1).
+
+    RFC 5227: "The 'sender IP address' field MUST be set to all zeroes",
+    so the probe asks without claiming the address.
+    """
+    arp = struct.pack("!HHBBH", 1, 0x0800, 6, 4, 1) + mac + bytes(4) + bytes(6) + target
+    frame = b"\xff" * 6 + mac + struct.pack("!H", ETH_P_ARP) + arp
+    return frame.ljust(60, b"\0")
+
+
+def claims(packet: bytes, mac: bytes, target: bytes) -> bool:
+    """Whether an Ethernet frame is another host's ARP for target.
+
+    RFC 5227 section 2.1.1: "if the host receives any ARP packet (Request
+    *or* Reply) on the interface where the probe is being performed, where the
+    packet's 'sender IP address' is the address being probed for, then the host
+    MUST treat this address as being in use by some other host".
+    """
+    return (
+        len(packet) >= 42
+        and packet[12:14] == struct.pack("!H", ETH_P_ARP)
+        and packet[28:32] == target
+        and packet[22:28] != mac
+    )
+
+
+def arp_answered(interface: str, address: str, wait: float = ARP_WAIT_S) -> bool:
+    """Ask once on interface whether any host holds address (needs root)."""
+    raw = Path(f"/sys/class/net/{interface}/address").read_text().strip()
+    mac, target = bytes.fromhex(raw.replace(":", "")), socket.inet_aton(address)
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ARP)) as s:
+        s.bind((interface, ETH_P_ARP))
+        s.send(arp_frame(mac, target))
+        deadline = time.monotonic() + wait
+        while (left := deadline - time.monotonic()) > 0:
+            s.settimeout(left)
+            try:
+                packet = s.recv(2048)
+            except TimeoutError:
+                return False
+            if claims(packet, mac, target):
+                return True
+    return False
+
+
+def gate(
+    wait: bool,
+    answered: Callable[[], bool],
+    heartbeat: Callable[[], dict[str, Any] | None],
+    own_epoch: int,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Decide whether a host that is starting takes its address.
+
+    It asks over HaLow, and reads the LoRa heartbeats, every GATE_EVERY_S for
+    up to GATE_WAIT_S when another host can exist, once otherwise.
+    """
+    start = clock()
+    while True:
+        if answered():
+            return {
+                "action": "step_down",
+                "why": "another host answers for the host address over HaLow",
+                "epoch": None,
+            }
+        heard = heartbeat()
+        action, why = decide_host(clock(), heard, own_epoch)
+        if action == "step_down" and heard is not None:
+            return {"action": action, "why": why, "epoch": heard["epoch"]}
+        waited = clock() - start
+        if not wait or waited >= GATE_WAIT_S:
+            return {
+                "action": "serve",
+                "why": f"no other host answered in {int(waited)} s"
+                if wait
+                else "no standby was ever approved",
+                "epoch": None,
+            }
+        sleep(min(GATE_EVERY_S, GATE_WAIT_S - waited))
+
+
+def bridge_has(address: str) -> bool:
+    """Whether br0 holds address now (iproute2 ip(8), -j: JSON output)."""
+    try:
+        raw = subprocess.check_output(  # noqa: S603 - fixed argv
+            ["/usr/sbin/ip", "-j", "address", "show", "dev", BRIDGE]
+        )
+        return any(
+            item.get("local") == address
+            for link in json.loads(raw)
+            for item in link.get("addr_info", [])
+        )
+    except (OSError, subprocess.CalledProcessError, ValueError, AttributeError):
+        return False
+
+
+def wait_until(
+    ready: Callable[[], bool],
+    seconds: float,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bool:
+    """Poll ready every half second for up to seconds."""
+    deadline = clock() + seconds
+    while not ready():
+        if clock() >= deadline:
+            return False
+        sleep(0.5)
+    return True
+
+
+def run_gate(
+    node: dict[str, Any],
+    deployment: dict[str, Any],
+    own_epoch: int,
+    standby: int,
+    *,
+    answered: Callable[[str], bool],
+    has_address: Callable[[str], bool],
+    link_up: Callable[[], bool],
+    reload: Callable[[], None],
+    registry: Path = REGISTRY,
+    heartbeat_file: Path = HEARTBEAT_FILE,
+    gate_file: Path = GATE_STATE,
+    dropin: Path = HOST_ADDRESS_DROPIN,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Run the gate on one node: decide, then add the address or leave it out."""
+    import ipaddress
+
+    if node.get("role") != "authority":
+        dropin.unlink(missing_ok=True)
+        return {"action": "none", "why": "not the host"}
+    address = deployment["lan"]["authority_address"]
+    prefixlen = ipaddress.IPv4Network(deployment["lan"]["prefix"]).prefixlen
+    if not wait_until(link_up, LINK_WAIT_S, clock, sleep):
+        return {"action": "failed", "why": f"no {BRIDGE} after {int(LINK_WAIT_S)} s"}
+    got = gate(
+        needs_wait(own_epoch, read_json(registry), standby),
+        lambda: answered(address),
+        lambda: read_json(heartbeat_file),
+        own_epoch,
+        clock,
+        sleep,
+    )
+    if got["action"] == "step_down":
+        dropin.unlink(missing_ok=True)
+        gate_file.write_text(json.dumps(got) + "\n")
+        return got
+    gate_file.unlink(missing_ok=True)
+    dropin.parent.mkdir(parents=True, exist_ok=True)
+    dropin.write_text(host_address_dropin(address, prefixlen))
+    reload()
+    if not wait_until(lambda: has_address(address), ADDRESS_WAIT_S, clock, sleep):
+        # Duplicate Address Detection found it in use, or networkd failed:
+        # a person reads why on the node (journalctl -u systemd-networkd).
+        return {"action": "failed", "why": f"{address} did not come up on {BRIDGE}"}
+    return got
+
+
 #: What the last takeover found about the blocklist, for the status page.
 TAKEOVER = "takeover.json"
 #: Why the last takeover attempt failed; the next check tries again.
@@ -229,11 +453,19 @@ def step(
     heartbeat_file: Path = HEARTBEAT_FILE,
     *,
     outage_file: Path,
+    gate_file: Path = GATE_STATE,
 ) -> dict[str, Any]:
     """Run one check and act on it; return what was decided."""
     own = rp.epoch(state)
     record = read_json(outage_file) or {}
     if node.get("role") == "authority":
+        found = read_json(gate_file)
+        if found and found.get("action") == "step_down":
+            # BB-37: this host found another one at start and never served.
+            # Over HaLow alone it does not learn the newer number: keep its own.
+            number = found.get("epoch")
+            step_down({"epoch": number if type(number) is int else own})
+            return {"role": "host", "action": "step_down", "why": found.get("why")}
         heartbeat = read_json(heartbeat_file)
         action, why = decide_host(now, heartbeat, own)
         if action == "step_down":
@@ -300,9 +532,28 @@ def main(argv: list[str] | None = None) -> int:
     import yaml
 
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("action", choices=["check", "handover"], nargs="?", default="check")
+    p.add_argument(
+        "action", choices=["check", "handover", "gate"], nargs="?", default="check"
+    )
     a = p.parse_args(argv)
     rp = _load("ftx_replica")
+    if a.action == "gate":
+        # Before the role-change check below: the boot that finishes a
+        # takeover needs the address for check-role (ftx_replica) to pass.
+        got = run_gate(
+            yaml.safe_load((CONF / "node.yml").read_text()),
+            yaml.safe_load((CONF / "deployment.yml").read_text()),
+            rp.epoch(STATE),
+            _load("ftx_render").STANDBY_INDEX,
+            answered=lambda address: arp_answered(BRIDGE, address),
+            has_address=bridge_has,
+            link_up=lambda: Path(f"/sys/class/net/{BRIDGE}").exists(),
+            reload=lambda: rp._run(["/usr/bin/networkctl", "reload"]),
+        )
+        print(json.dumps({"ev": "host gate", **got}))
+        # systemd.unit(5): Requires= and After= keep the TAK server, DHCP and
+        # the web server stopped when this fails (units/ftx-host-gate.conf).
+        return 0 if got["action"] in ("serve", "none") else 1
     if (CONF / rp.ROLE_PENDING).exists() and not rp.release_failed_restore(
         STATE / "replica", CONF
     ):
