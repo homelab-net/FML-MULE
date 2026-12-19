@@ -2059,9 +2059,28 @@ class NodeRegistry:
             free = [i for i in range(2, 10) if i not in used]
             if not free:
                 raise SetupError("this deployment already has nine nodes")
-            nodes[token] = {**nodes[token], "index": free[0]}
+            nodes[token] = {**nodes[token], "index": free[0], "approved": self.clock()}
             self._save(nodes)
             return free[0]
+
+    def approved(self) -> list[int]:
+        """Return the numbers of the approved nodes, lowest first."""
+        with self.lock:
+            return sorted(
+                int(n["index"]) for n in self.data["nodes"].values() if n["index"]
+            )
+
+    def remove(self, index: int) -> None:
+        """Forget an approved node, so its number goes to the next one (BB-23).
+
+        Its token stops fetching the deployment. What it already holds, the
+        mesh and Wi-Fi passwords and for the standby the CA key, it keeps.
+        """
+        with self.lock:
+            nodes = {t: n for t, n in self.data["nodes"].items() if n["index"] != index}
+            if len(nodes) == len(self.data["nodes"]):
+                raise SetupError(f"mule-{index} is not an approved node")
+            self._save(nodes)
 
     def bundle(
         self, token: str, deployment: dict[str, Any], secrets_env: dict[str, str]
@@ -2814,8 +2833,53 @@ class Wizard:
     def approve(self, form: dict[str, str]) -> str:
         """Approve the node whose code the administrator typed."""
         index = self.registry.approve(form.get("code", ""))
-        role = "standby" if index == self.render().STANDBY_INDEX else "access node"
-        return f"Approved: mule-{index} joins as the {role} and restarts."
+        if index == self.render().STANDBY_INDEX:
+            # BB-23: it learns the host is gone only over LoRa (ftx_failover.py).
+            return (
+                f"Approved: mule-{index} joins as the standby and restarts. "
+                "It takes over only if it has a LoRa radio: check that one is "
+                "plugged in."
+            )
+        return f"Approved: mule-{index} joins as an access node and restarts."
+
+    def remove_node(self, form: dict[str, str]) -> str:
+        """Forget an approved node, once the administrator says it is off."""
+        if form.get("gone") != "1":
+            raise SetupError("tick that the node is wiped or switched off first")
+        try:
+            index = int(form.get("index", ""))
+        except ValueError:
+            raise SetupError("choose a node") from None
+        self.registry.remove(index)
+        return (
+            f"Removed mule-{index}. The next node you approve can have its number. "
+            "It still holds the passwords it was given."
+        )
+
+    def _remove_html(self, csrf: str) -> str:
+        """Offer to free a node's number (BB-23), if any node is approved."""
+        numbers = self.registry.approved()
+        if not numbers:
+            return ""
+        standby = self.render().STANDBY_INDEX
+        options = "".join(
+            f"<option value={i}>mule-{i}"
+            + (" (standby)" if i == standby else "")
+            + "</option>"
+            for i in numbers
+        )
+        return (
+            "<details><summary>Remove a node</summary>"
+            "<form method=post action=remove-node>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            f"<label>Node<select name=index>{options}</select></label>"
+            "<label><input type=checkbox name=gone value=1 required>"
+            "It is wiped or switched off</label>"
+            "<p class=hint>Its number goes to the next node you approve. Two "
+            "nodes with one number cannot both work. It keeps the passwords it "
+            "was given, and a standby keeps the CA key.</p>"
+            "<button>Remove</button></form></details>"
+        )
 
     def _heading(self) -> tuple[str, str]:
         """Return the exercise's name and this node's, for the host page."""
@@ -2937,7 +3001,12 @@ class Wizard:
             )
         )
         parts.append(
-            card("<h2>Nodes</h2>" + self._join_code_html() + self._backup_html())
+            card(
+                "<h2>Nodes</h2>"
+                + self._join_code_html()
+                + self._backup_html()
+                + self._remove_html(csrf)
+            )
         )
         parts.append(card(self._radios_html(csrf)))
         parts.append(
@@ -3684,6 +3753,9 @@ def make_handler(wiz: Wizard) -> type:
                     return self._send(wiz.home(csrf, html.escape(wiz.disconnect())))
                 if action == "approve":
                     return self._send(wiz.home(csrf, html.escape(wiz.approve(form))))
+                if action == "remove-node":
+                    note = html.escape(wiz.remove_node(form))
+                    return self._send(wiz.home(csrf, note))
                 if action == "refuse":
                     return self._send(wiz.home(csrf, html.escape(wiz.refuse(form))))
                 if action == "radio":
