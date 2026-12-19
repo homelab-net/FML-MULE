@@ -827,10 +827,62 @@ orientation and power where the test asks for them, which no log holds.
 | B-31 | A third copy of the TAK host's state on a USB drive (Program Owner, 2026-12-18: "Good idea, scope creep for FTX"). After the exercise | Post-FTX | 1 session |
 | B-32 | The TAK host's clock without a clock module (Program Owner, 2026-12-18: "For time we should have a mesh sync or leverage the accurate clocks on EUDs"): built, `SIMULATED`. The other nodes already follow the host over the mesh; the host takes network time, else the administrator's phone (setup page), else three TAK phones whose position timestamps agree within 2 s, read by the host's LoRa gateway (`ftx_clock.py`). With none, nothing changes and the status page shows the clock unconfirmed. Left: owner test on the bench with real phones, and the host with no LoRa radio (then only the administrator's phone or the manual step set it) | P1 | Bench week |
 | B-33 | Freeze kit (Program Owner, 2026-12-18: pinned TAK packages, offline rebuild kit and SBOM at the freeze): built. `requirements-ots.txt` pins the TAK host's 206 packages by version and hash; `ftx_freeze.py` makes the offline kit and a CycloneDX package list; `install.sh` installs from a kit with `FML_FTX_KIT`. Left: at the freeze, make the kit on a Pi with `--debs` and rebuild one node from it with no internet; write each node's package list | P1 | By 2027-01-19 |
-| B-34 | Take each person to the page they need next (Program Owner, 2026-12-18: "route the individual to the most relevant page at the moment"). On joining the Wi-Fi or opening a browser: a node still in setup mode opens the setup page; once the host is set up, a device that is not configured yet opens its client configuration page; a device that has met those steps opens the browser map. Today `http://` on the node's address opens the participant page in every state, only `/setup/` there leads to the setup page, and a mistyped address on `https://ots.ftx.lan` opens the OpenTAKServer login. Seen the same day on an iPhone: `/setupL` gave that login on a node with no account to use. To decide: how the node knows a device is configured (an enrolled account, a browser sign-in or a choice the person makes); whether a native TAK user goes to the browser map or is told to open the app; how the sign-in window that phones open on joining a Wi-Fi behaves with a certificate it does not trust and with no internet. An `https://` address of another site cannot be redirected without a certificate warning. Left: design, build, and an owner test on an iPhone and an Android phone | Not set by the Program Owner | Not estimated |
+| B-34 | Take each person to the page they need next (Program Owner, 2026-12-18: "route the individual to the most relevant page at the moment", then "based on the status of the mule, the connected EUD, and then their connection / flow of data to and from their TAK"). The states and pages are in [Phone routing](#phone-routing-b-34) below. Today `http://` on the node's address opens the participant page in every state, only `/setup/` there leads to the setup page, and a mistyped address on `https://ots.ftx.lan` opens the OpenTAKServer login. Left: design, build, and an owner test on an iPhone and an Android phone | Not set by the Program Owner | Not estimated |
 | B-35 | Two passwords that cannot be confused or shared (Program Owner, 2026-12-18: the administrator password "should probably be different than what we set the AP password to be", and setup should make it "distinctly clear" which one is being set). The Wi-Fi password is given to every participant; the administrator password controls the exercise. Today nothing compares them, so the same one is accepted for both. Left: name each password and who gets it wherever it is set, changed or asked for; refuse the same password for both when the host is set up and when the Wi-Fi password is changed later; test both refusals. Belongs with the setup page redesign (B-16) | Not set by the Program Owner | Not estimated |
 | B-36 | Adding a person ends with their TAK app connected (Program Owner, 2026-12-18, after creating four users on a Pi: the one-time password list is clunky, and it is "missing the TAK cert / set up process"). Today the page shows a name and a password once and stops: no certificate or app steps, no reset, and adding the name again says only "already exists". Wanted: (1) a people list showing who has not joined, is connected or is blocked, with reset (OpenTAKServer 1.8.4 has `/api/user/password/reset`), block and remove; (2) a join card per person, on screen or printed: Wi-Fi code, server settings, user name and password, and the steps for their app; (3) as an alternative to typing, a connection file per person with the server's CA, the person's certificate and the settings, which OpenTAKServer builds for ATAK and iTAK (`certificate_authority.py`, `generate_zip`). The file is a credential: hand it out over HTTPS by a link that works once and expires, to its owner only. Do not publish it through `/api/certificate` as it stands, which files each package with the keyword `public`, and check the package password, which is one value for the whole server. To prove on an iPhone and an Android phone: whether each app imports the file and connects, what certificate warning appears on the way (guide section 8, Local CA trust), that blocking the person also refuses that certificate, and that the server's host name in the file is `ots.<domain>` | Not set by the Program Owner | Not estimated |
 | B-21 | Not needed: it was the host's HaLowLink 2 out of router mode, and no HaLowLink 2 is used (Program Owner, 2026-12-14) | Closed | |
+
+### Phone routing (B-34)
+
+A proposal from the Program Owner's request; nothing here is built. The node
+checks three things in order and stops at the first row that fits.
+
+| Order | Checked | State | Page |
+| --- | --- | --- | --- |
+| 1 | MULE | Setup mode | Setup: the Wi-Fi password first, then host or client |
+| 2 | MULE | Configuring, restarting, or setup failed | Progress, or what went wrong |
+| 3 | MULE | TAK server not answering | Node status, with what still works |
+| 4 | Phone | Never connected to TAK from this phone | Join: the person's app, certificate and login (B-36) |
+| 5 | Phone | Certificate issued, no TAK connection yet | The last steps for their app |
+| 6 | TAK link | Connected before, not now | "Open your TAK app", then reconnect help |
+| 7 | TAK link | Connected, nothing arriving from the phone | Location permission and position reporting |
+| 8 | TAK link | Data arriving, the phone confirms none back | Connection check |
+| 9 | TAK link | Data both ways | The browser map, or "Open your TAK app" |
+
+A signed-in administrator goes to the setup page in rows 4 to 9.
+
+**What the node can read.** Seen on a Pi 4 host on 2026-12-18 for its own
+gateway's connection; no phone was connected. `ss -ti` on port 8089 gives, for
+each address, the bytes received, the bytes the other end acknowledged and the
+time since data last arrived. OpenTAKServer keeps each device's last status and
+last event time. nginx sees the browser's address, which links the browser to
+the TAK connection on the same phone.
+
+**Limits the design has to handle**
+
+- A phone may suspend its TAK app when the person switches to the browser, so a
+  closed connection is not proof of a fault. Use the last few minutes, not this
+  instant, and word row 6 as a next step, not an error.
+- Acknowledged bytes show that the phone's network stack got the data, not that
+  the app displayed it. Do not call it delivery.
+- A quiet exercise sends little. Row 8 needs data that was sent and left
+  unacknowledged, not just silence.
+- An address is not an identity: a phone can change it, and someone can copy
+  it. Use it only to choose a page. Never show a name, a password or a
+  connection file because of it.
+- A phone on a client node is known to that node. The TAK connection is on the
+  host, so the client node needs the host's answer, and a page of its own when
+  it cannot reach the host.
+- The window a phone opens on joining a Wi-Fi is not the full browser, and how
+  it treats this node's certificate and a missing internet is untested. An
+  `https://` address of another site cannot be redirected without a certificate
+  warning.
+- Check again while the page is open, so it moves on when the state changes, but
+  never while the person is filling in a form.
+
+**Proof wanted:** a unit test for each row and for the order of the rows; then
+each row seen on an iPhone and an Android phone, including a switch from the TAK
+app to the browser and back.
 
 ## 8. Continuation
 
