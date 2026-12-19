@@ -319,17 +319,23 @@ tags.
 
 - Phones that stay silent after they reconnect, 2026-12-19. The CI soak on
   #328 failed: after a cut to every phone, one phone heard nobody for the
-  rest of the run while it still sent, and the connection, CoT parser and
-  TAK service faults recovered only once RabbitMQ was restarted. A local
-  12-minute run with RabbitMQ named `rabbit@localhost` (as #329 installs it)
-  passed those three faults and failed the phone cut the same way. Likely
-  cause, read in OpenTAKServer 1.8.4 and not yet shown: a phone's queue is
-  named by its device id, and when an old connection closes,
-  `EudHandler.close_connection` unbinds that queue from every exchange. If
-  the phone has already reconnected and the new connection bound the same
-  queue, the old one's clean-up removes the new bindings. A phone that drops
-  off the Wi-Fi and reconnects before the node notices the old connection
-  is gone would do the same. Not fixed; no hardware test.
+  rest of the run while it still sent. A local run with only phone cuts
+  failed 2 of 4 the same way, and another recovered once after 129 s.
+  The first explanation recorded here, that the old connection's clean-up
+  removes the new connection's queue bindings, was wrong: the logs show the
+  old clean-up about 5 s before the phones reconnected, and the bindings were
+  all in place while the phone was silent. What RabbitMQ showed instead: the
+  silent phone's channel had one of its two consumers missing, and it came
+  back a minute or more later or never. Cause: OpenTAKServer 1.8.4's EUD
+  handler binds and starts consuming from the thread that reads the phone,
+  while pika's I/O loop runs on another. pika 1.4.4's
+  `add_callback_threadsafe`: "This is the only thread-safe method in IOLoop." The
+  frames waited until the loop woke for something else, such as a heartbeat.
+  Fixed by `ftx_channel.py`, which sends those calls through the loop
+  (installed and wrapped in by `patch-ots-position.py`): 8 phone cuts in a row
+  then all recovered in 8 to 19 s, every channel back to two consumers within
+  5 s (`soak-reconnect-2026-12-19.json`, `SIMULATED`). The 242 s silence after
+  the CoT parser kill above may be the same fault; not shown. No hardware test.
 
 - Setup page security review, 2026-12-18. Checked and left as they
   are: sessions, the form token and the cookie (HttpOnly, Secure,
