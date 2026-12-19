@@ -197,7 +197,8 @@ jobs:
           sudo bash -c '
             set -eu
             . /etc/fml-ftx/ots.env
-            printf "%s\n" "$OTS_CA_PASSWORD" |
+            # install.sh makes it now; this is for an older installed tree.
+            [ -e /var/lib/ots/ca/ftx-browser ] || printf "%s\n" "$OTS_CA_PASSWORD" |
               sh os/ftx-2027-iec/ftx-browser-tls.sh issue /var/lib/ots/ca ots.ftx.lan
             sh os/ftx-2027-iec/ftx-browser-tls.sh select /var/lib/ots/ca ots.ftx.lan \
               >/etc/nginx/snippets/ftx-browser-tls.conf

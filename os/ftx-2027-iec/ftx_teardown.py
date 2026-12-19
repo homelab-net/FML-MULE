@@ -68,7 +68,16 @@ RECORD_NAMES = ("ftx-record", "ftx-uploads.tar")
 #: Every unit that writes what is deleted. systemctl(1): "patterns are
 #: matched against the primary names of units currently in memory", so the
 #: ftx-* pattern stops the node's own units and timers that are loaded.
-UNITS = ("nginx", "ftx-*", "opentakserver", "cot_parser", "eud_handler_ssl", "dnsmasq")
+#: Every name is a pattern, because ``stop`` fails on a plain name that is not
+#: installed (exit 5) and a client node has no TAK units.
+UNITS = (
+    "ngin[x].service",
+    "ftx-*",
+    "opentakserve[r].service",
+    "cot_parse[r].service",
+    "eud_handler_ss[l].service",
+    "dnsmas[q].service",
+)
 INSTALL = Path(__file__).resolve().parent / "install.sh"
 
 Run = Callable[[list[str]], None]

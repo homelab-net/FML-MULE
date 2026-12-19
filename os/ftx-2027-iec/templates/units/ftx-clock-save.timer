@@ -1,0 +1,11 @@
+# FTX 2027 experimental node ${node_name}: a Pi 4 has no battery clock.
+[Unit]
+Description=Save the time this node starts from every minute (FTX experimental)
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

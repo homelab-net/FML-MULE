@@ -466,7 +466,18 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
     )[0]
     (tmp_path / "ca").mkdir()
     (tmp_path / "ca/ca.pem").write_bytes(cert.read_bytes())
-    env = {"ROLE": "authority", "CONF": str(conf), "OTS_HOME": str(tmp_path)}
+    (tmp_path / "ca/ca-do-not-share.key").write_bytes(key.read_bytes())
+    (conf / "deployment.yml").write_text("domain: example.test\n")
+    (conf / "ots.env").write_text("OTS_CA_PASSWORD=synthetic\n")
+    env = {
+        "ROLE": "authority",
+        "CONF": str(conf),
+        "OTS_HOME": str(tmp_path),
+        "HERE": str(ROOT / "os/ftx-2027-iec"),
+        "tmp": str(tmp_path),
+        "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
+    }
+    fragment = 'say() { echo "$*"; }\n' + fragment
     private = conf / "secrets.env"
     private.chmod(0o600)
     for _ in range(2):
@@ -479,6 +490,26 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
     assert private.stat().st_mode & 0o077 == 0
     assert rp.read_env(private)["WIFI_PSK"] == "x"
     assert rp.read_env(conf / "join-secrets.env")["HOST_CA_PEM_B64"] == b64
+    # BB-33: the host makes the certificate the standby's copy needs, whose
+    # name a client that trusts only the exercise CA accepts.
+    leaf = tmp_path / "ca/ftx-browser/server.pem"
+    for name, accepted in (("ots.example.test", True), ("opentakserver", False)):
+        verify = subprocess.run(  # noqa: S603 (fixed argv, a test CA)
+            [
+                "/usr/bin/openssl",
+                "verify",
+                "-CAfile",
+                str(cert),
+                "-purpose",
+                "sslserver",
+                "-verify_hostname",
+                name,
+                str(leaf),
+            ],
+            check=False,
+            capture_output=True,
+        )
+        assert (verify.returncode == 0) is accepted
 
 
 def test_disposable_restore_never_targets_the_authority(tmp_path: Path) -> None:
@@ -1400,3 +1431,44 @@ def test_the_copy_names_the_blocklist_it_was_made_with(tmp_path: Path) -> None:
     want = hashlib.sha256(b'"alpha" 1;\n').hexdigest()[: rp.BLOCKED_DIGEST_HEX]
     assert manifest["blocked"] == want == rp.snapshot_blocked(out)
     assert rp.snapshot_blocked(tmp_path / "nowhere") is None
+
+
+# --- bench bugs of 2026-12-18 ------------------------------------------------------
+
+
+def test_a_host_whose_clock_went_back_still_updates_its_standby(
+    tmp_path: Path,
+) -> None:
+    """BB-17: the new copies looked older and were refused."""
+    ots, conf, state = host_tree(tmp_path)
+    out, standby = tmp_path / "out", tmp_path / "standby"
+
+    def copy(at: float) -> str:
+        rp.export(out, ots, conf, state, lambda: str(at).encode(), lambda: at)
+        return rp.pull("u", TOKEN, standby, lambda name: (out / name).read_bytes())
+
+    assert copy(2_000_000.0).startswith("pulled")
+    assert copy(1_985_000.0).startswith("pulled")  # four hours back
+    assert copy(1_985_300.0).startswith("pulled")
+    assert (standby / rp.SNAPSHOT).read_bytes() == (out / rp.SNAPSHOT).read_bytes()
+
+
+def test_a_takeover_whose_restore_fails_can_run_again(tmp_path: Path) -> None:
+    """BB-18: role.pending stayed, and every later check stopped there."""
+    replica, _, conf, state = _standby(tmp_path)
+    marker = conf / rp.ROLE_PENDING
+
+    def fails() -> dict:
+        raise subprocess.CalledProcessError(1, "pg_restore")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        rp.promote(replica, conf, state, lambda: None, fails)
+    assert not marker.exists()
+    # A power cut in the restore leaves the hold; the next check releases it.
+    rp.begin_role(conf, rp.RESTORING)
+    assert rp.release_failed_restore(replica, conf)
+    assert not marker.exists()
+    # A step down, or a takeover whose role is already written, is not undone.
+    rp.begin_role(conf)
+    assert not rp.release_failed_restore(replica, conf)
+    assert marker.exists()

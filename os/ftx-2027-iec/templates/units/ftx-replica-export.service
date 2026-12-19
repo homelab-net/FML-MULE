@@ -5,6 +5,8 @@
 [Unit]
 Description=Write the TAK host's standby copy (FTX experimental)
 After=postgresql.service opentakserver.service
+# Nothing to copy before this node is a TAK host.
+ConditionPathExists=!/etc/fml-ftx/setup-mode
 
 [Service]
 Type=oneshot

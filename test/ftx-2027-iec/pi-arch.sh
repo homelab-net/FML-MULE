@@ -63,7 +63,7 @@ smoke() {
   (
     # shellcheck disable=SC1091
     . /etc/fml-ftx/ots.env
-    printf '%s\n' "$OTS_CA_PASSWORD" |
+    [ -e /var/lib/ots/ca/ftx-browser ] || printf '%s\n' "$OTS_CA_PASSWORD" |
       sh "$FTX/ftx-browser-tls.sh" issue /var/lib/ots/ca ots.ftx.lan
   )
   sh "$FTX/ftx-browser-tls.sh" select /var/lib/ots/ca ots.ftx.lan \

@@ -1,0 +1,11 @@
+# FTX 2027 experimental node ${node_name}: a fixed name for a mesh radio, by its
+# driver. Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
+# systemd.link(5), Driver=: "the driver currently bound to the device". The
+# first matching file wins, so this one sorts before 99-default.link. With two
+# radios on one driver only the first gets the name.
+[Match]
+Driver=${driver}
+OriginalName=wlan*
+
+[Link]
+Name=${name}

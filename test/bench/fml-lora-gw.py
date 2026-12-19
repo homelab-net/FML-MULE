@@ -197,6 +197,15 @@ PIN_REPEAT_S = 1800.0
 # reports the loss and keeps the process alive, which left the gateway silently
 # dead in the lab (2026-12-14), so the gateway exits and systemd restarts it.
 RADIO_LOST_EXIT = 75
+# Exit status when a background task ends with an error (EX_SOFTWARE): the
+# watchdog alone would keep reporting a gateway that no longer relays.
+TASK_FAILED_EXIT = 70
+# How long the server may leave sent data unacknowledged before the connection
+# counts as lost (Linux tcp(7), TCP_USER_TIMEOUT). The gateway sends its own SA
+# every 30 s, so a server that lost power is noticed within about a minute.
+SERVER_SILENT_MS = 30_000
+# What one malformed or impossible message can raise while it is translated.
+BAD_MESSAGE = (ValueError, OverflowError, TypeError, AttributeError, LookupError)
 # How often the gateway tells systemd it is alive, when started with
 # Type=notify and WatchdogSec= (templates/units/ftx-lora-gw.service).
 WATCHDOG_PING_S = 30.0
@@ -674,6 +683,8 @@ class Translator:
     # Multicast mode: the endpoint remote contacts carry, so a phone sends their
     # direct messages to this gateway ("" means via the server).
     own_endpoint: str = ""
+    # The name on a notice to a sender whose message did not go out.
+    own_callsign: str = "FML gateway"
     roster: dict[str, str] = field(default_factory=dict)  # uid -> uid (IP side)
     # uid -> (address, port) a phone named in its SA for its direct messages
     endpoints: dict[str, tuple[str, int]] = field(default_factory=dict)
@@ -778,9 +789,18 @@ class Translator:
 
     # LoRa -> TAK -------------------------------------------------------------
 
-    def from_lora(self, m: LoraIn, now: float | None = None) -> list[Action]:
-        """Decide what one accepted LoRa message becomes on the TAK side."""
-        now = time.time() if now is None else now
+    def from_lora(
+        self, m: LoraIn, now: float | None = None, wall: float | None = None
+    ) -> list[Action]:
+        """Decide what one accepted LoRa message becomes on the TAK side.
+
+        ``now`` measures intervals and is monotonic, so setting the clock back
+        stops nothing (bench bug BB-14). ``wall`` is the time of day, for the
+        age of a radio's fix only.
+        """
+        if wall is None:
+            wall = time.time() if now is None else now
+        now = time.monotonic() if now is None else now
         if m.node in self.refused_nodes:
             return [Refused("radio refused by the administrator")]
         if m.kind == "cot":
@@ -792,7 +812,7 @@ class Translator:
             if m.point is None:
                 return [Refused("radio position without a fix")]
             uid = node_uid(m.node)
-            if m.fix_at is not None and now - m.fix_at >= NODE_STALE_S:
+            if m.fix_at is not None and wall - m.fix_at >= NODE_STALE_S:
                 # Already stale when it arrived: a late or rebroadcast fix.
                 return [Refused("radio fix older than the stale time")]
             xml = build_node_position(m.callsign, uid, m.point, m.source, m.fix_at)
@@ -920,7 +940,7 @@ class Translator:
         # The same chat reaches every proxy session the gateway holds; act once.
         mid = chat.get("messageId", "")
         if mid:
-            now = time.time()
+            now = time.monotonic()
             self.seen_chat = {
                 k: t for k, t in self.seen_chat.items() if now - t < SEEN_MESSAGE_TTL_S
             }
@@ -934,28 +954,37 @@ class Translator:
         room, chat_id = chat.get("chatroom", ""), chat.get("id", "")
         text = rem.text.strip()
         if chat_id in self.rooms:
-            return [self._lora_chat("^all", sender, chat_id, text, sender_uid)]
+            return self._lora_chat("^all", sender, chat_id, text, sender_uid)
         remote = self.mesh_eud.get(chat_id)
         if remote is not None:  # a direct message to one EUD behind a remote MULE
             node, callsign = remote
-            return [self._lora_chat(node, sender, callsign, text, sender_uid)]
+            return self._lora_chat(node, sender, callsign, text, sender_uid)
         return [Refused(f"chat for {room!r} is not for the mesh")]
 
     def _lora_chat(
         self, dest: str, sender: str, to: str, text: str, uid: str = ""
-    ) -> Action:
+    ) -> list[Action]:
         if self.lora_format == "text":
             budget = LoraPayloadBudget(USABLE_BYTES, TEXT_FRAMING_BYTES)
             if not fits_payload(text, sender, "", budget):
-                return Refused("message exceeds the 231-byte LoRa payload")
-            return LoraOut("text", dest, sender, text=text)
+                return self._too_long(sender, uid)
+            return [LoraOut("text", dest, sender, text=text)]
         framing = TAK_FRAMING_BYTES + (UID_FRAMING_BYTES if uid else 0)
         budget = LoraPayloadBudget(USABLE_BYTES, framing)
         if not fits_payload(text, sender + uid, to, budget):
-            return Refused("message exceeds the 231-byte LoRa payload")
+            return self._too_long(sender, uid)
         if uid:
-            self.sent_uid[uid] = time.time()
-        return LoraOut("chat", dest, sender, to=to, text=text, uid=uid)
+            self.sent_uid[uid] = time.monotonic()
+        return [LoraOut("chat", dest, sender, to=to, text=text, uid=uid)]
+
+    def _too_long(self, sender: str, uid: str) -> list[Action]:
+        """Refuse a chat that does not fit in one packet, and tell its sender."""
+        refused = Refused("message exceeds the 231-byte LoRa payload")
+        if not uid:
+            return [refused]
+        text = "Your last message is too long for the radio link. Send a shorter one."
+        xml = build_geochat(self.own_callsign, self.own_uid, sender, uid, text)
+        return [refused, TakOut(xml, to_uid=uid)]
 
     def _pli(
         self, ev: ET.Element, det: ET.Element, uid: str, now: float
@@ -985,12 +1014,19 @@ class Translator:
             )
         except (AttributeError, ValueError):
             return [Refused("PLI without a usable point")]
+        if not on_globe(*point[:2]):
+            return [Refused("PLI position is not on the globe")]
         self.last_pli[uid] = now
         self.sent_uid[uid] = now
         return [LoraOut("pli", "^all", callsign, point=point, uid=uid)]
 
 
 # ---------------------------------------------------------------- runtime
+
+
+def on_globe(lat: float, lon: float) -> bool:
+    """Whether a latitude and longitude exist; NaN and infinity do not."""
+    return -90 <= lat <= 90 and -180 <= lon <= 180
 
 
 def encode(out: LoraOut, own_uid: str) -> tuple[bytes, int]:
@@ -1165,6 +1201,23 @@ def sd_notify(message: str, env: dict[str, str] | None = None) -> bool:
     return True
 
 
+def task_ended(task: asyncio.Task) -> None:
+    """Exit when a background task fails, so systemd starts the gateway again."""
+    if task.cancelled() or task.exception() is None:
+        return  # stopped on purpose, or finished its work (heartbeat handover)
+    name = task.get_coro().__name__
+    log("task failed", task=name, err=repr(task.exception())[:200])
+    sys.stdout.flush()
+    os._exit(TASK_FAILED_EXIT)
+
+
+def lose_silent_server(writer: asyncio.StreamWriter) -> None:
+    """Have the kernel drop a connection whose data stays unacknowledged."""
+    sock, option = writer.get_extra_info("socket"), "TCP_USER_TIMEOUT"
+    if sock is not None and hasattr(socket, option):  # Linux
+        sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, option), SERVER_SILENT_MS)
+
+
 def is_person(det: ET.Element) -> bool:
     """Whether a CoT detail is a TAK client's own position (takv or endpoint)."""
     contact = det.find("contact")
@@ -1243,7 +1296,7 @@ def read_position(position: dict[str, Any]) -> tuple[float, float, float] | None
         lat, lon = position.get("latitude"), position.get("longitude")
         if not isinstance(lat, int | float) or not isinstance(lon, int | float):
             return None
-    if (lat, lon) == (0, 0) or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+    if (lat, lon) == (0, 0) or not on_globe(lat, lon):
         return None
     alt = position.get("altitude", 0)
     return float(lat), float(lon), float(alt if isinstance(alt, int | float) else 0)
@@ -1448,6 +1501,7 @@ class Gateway:
             proxies=0,
             proxy_fallback=0,
             standby_dropped=0,
+            expired=0,
             multicast_protobuf=0,
             direct_in=0,
             direct_out=0,
@@ -1460,6 +1514,8 @@ class Gateway:
         # Pins on port 257 (B-20): reassembly, and packets waiting to go out.
         self.forwarder = atak_forwarder.Receiver()
         self.forwarder_out: asyncio.Queue[bytes] = asyncio.Queue()
+        # Notices to senders on this side (Translator._too_long).
+        self.notices: asyncio.Queue[TakOut] = asyncio.Queue()
         # The phones' clock offsets, for ftx_clock.py on the TAK host.
         self.clock: dict[str, dict[str, float]] = {}
         self.clock_written = 0.0
@@ -1546,7 +1602,7 @@ class Gateway:
 
     def forwarder_in(self, f: ForwarderIn) -> LoraIn | None:
         """Reassemble one port 257 packet; acknowledge a finished transfer."""
-        got = self.forwarder.add(f.payload, f.node, time.time())
+        got = self.forwarder.add(f.payload, f.node, time.monotonic())
         if got.reply is not None:
             # The sender retries up to three times without this
             # (FountainChunkManager.sendTransfer, GenericCoTHandler).
@@ -1614,13 +1670,43 @@ class Gateway:
                 log("tak send error", err=str(e)[:120])
         if not hold:
             return
-        now = time.time()
-        self.pending = [(t, d) for t, d in self.pending if now - t < QUEUE_AGE_S]
+        now = time.monotonic()
+        self.drop_expired(now)
         if len(self.pending) >= QUEUE_MAX:
             self.pending.pop(0)
             self.stats["overflow"] += 1
+            log("tak dropped (queue full)", depth=QUEUE_MAX)
         self.pending.append((now, data))
         log("tak held (disconnected)", depth=len(self.pending))
+
+    def drop_expired(self, now: float) -> None:
+        """Drop held items that waited too long, and say how many."""
+        kept = [(t, d) for t, d in self.pending if now - t < QUEUE_AGE_S]
+        gone = len(self.pending) - len(kept)
+        if gone:
+            self.stats["expired"] += gone
+            log("tak dropped (held too long)", count=gone, limit_s=QUEUE_AGE_S)
+        self.pending = kept
+
+    def take(self, xml: bytes, source: str) -> None:
+        """Relay one TAK event to LoRa; a bad one costs only itself."""
+        try:
+            items = self.apply(self.tr.from_tak(xml, time.monotonic()), source)
+        except BAD_MESSAGE as e:
+            self.stats["refused"] += 1
+            log("bad message dropped", source=source, err=repr(e)[:120])
+            return
+        for item in items:
+            self.notices.put_nowait(item)
+
+    async def send_notices(self) -> None:
+        """Deliver this gateway's own notices to senders on this side."""
+        while True:
+            out = await self.notices.get()
+            if self.multicast:
+                await self.to_phones(out)
+            else:
+                await self.tak_send(out.xml, hold=False)
 
     def announce(self) -> bytes:
         """Return this gateway's own SA."""
@@ -1657,7 +1743,13 @@ class Gateway:
                 if got is None:
                     continue
                 m = got
-            for out in self.apply(self.tr.from_lora(m), "lora"):
+            try:
+                items = self.apply(self.tr.from_lora(m), "lora")
+            except BAD_MESSAGE as e:
+                self.stats["refused"] += 1
+                log("bad message dropped", source="lora", err=repr(e)[:120])
+                continue
+            for out in items:
                 # The sender as the server sees it, after any attribution.
                 sender = out.callsign or m.callsign
                 log("lora->tak", kind=m.kind, sender=sender, to=m.to)
@@ -1690,7 +1782,7 @@ class Gateway:
             log("proxy open", uid=p.uid, callsign=p.callsign)
         if out.point is not None:
             p.point = out.point
-        p.last_used = time.time()
+        p.last_used = time.monotonic()
         try:
             await asyncio.wait_for(p.ready.wait(), 10)
         except TimeoutError:
@@ -1707,22 +1799,23 @@ class Gateway:
 
     async def proxy_loop(self, p: Proxy) -> None:
         """Hold one remote EUD's session open, reconnecting, until it goes idle."""
-        while time.time() - p.last_used < PROXY_IDLE_S:
+        while time.monotonic() - p.last_used < PROXY_IDLE_S:
             try:
                 reader, p.writer = await self.connect()
+                lose_silent_server(p.writer)
                 p.writer.write(self.proxy_sa(p))
                 await p.writer.drain()
                 p.ready.set()
                 log("proxy connected", uid=p.uid)
-                last_sa = time.time()
-                while time.time() - p.last_used < PROXY_IDLE_S:
-                    if time.time() - last_sa >= PROXY_SA_REFRESH_S:
+                last_sa = time.monotonic()
+                while time.monotonic() - p.last_used < PROXY_IDLE_S:
+                    if time.monotonic() - last_sa >= PROXY_SA_REFRESH_S:
                         # On a timer, not on a quiet read: a busy server never
                         # goes quiet, and the SA goes stale after 180 s.
                         p.writer.write(self.proxy_sa(p))
                         await p.writer.drain()
-                        last_sa = time.time()
-                    wait = max(1.0, PROXY_SA_REFRESH_S - (time.time() - last_sa))
+                        last_sa = time.monotonic()
+                    wait = max(1.0, PROXY_SA_REFRESH_S - (time.monotonic() - last_sa))
                     try:
                         frame = await asyncio.wait_for(
                             reader.readuntil(b"</event>"), wait
@@ -1731,8 +1824,7 @@ class Gateway:
                         continue
                     start = frame.find(b"<event")
                     if start >= 0:
-                        actions = self.tr.from_tak(frame[start:], time.time())
-                        self.apply(actions, "proxy")
+                        self.take(frame[start:], "proxy")
             except (
                 OSError,
                 ConnectionError,
@@ -1765,15 +1857,16 @@ class Gateway:
     async def session(self) -> None:
         """One server session: announce, flush held items, then read until loss."""
         reader, writer = await self.connect()
+        lose_silent_server(writer)
         self.writer = writer
         self.stats["connects"] += 1
         log("tak connected", host=self.a.host)
         await self.tak_send(self.announce(), hold=False)
+        self.drop_expired(time.monotonic())
         held, self.pending = self.pending, []
-        for t, data in held:
-            if time.time() - t < QUEUE_AGE_S:
-                self.stats["flushed"] += 1
-                await self.tak_send(data)
+        for _t, data in held:
+            self.stats["flushed"] += 1
+            await self.tak_send(data)
         while True:
             try:
                 frame = await reader.readuntil(b"</event>")
@@ -1783,7 +1876,7 @@ class Gateway:
             if start >= 0:
                 self.note_clock(frame[start:], time.time())
             if start >= 0 and self.relaying():
-                self.apply(self.tr.from_tak(frame[start:], time.time()), "tak")
+                self.take(frame[start:], "tak")
 
     async def keepalive(self) -> None:
         """Re-send this gateway's SA every 30 s (server mode only)."""
@@ -1903,7 +1996,7 @@ class Gateway:
         if not self.relaying():
             self.stats["standby_dropped"] += 1
             return
-        self.apply(self.tr.from_tak(data[start:], time.time()), source)
+        self.take(data[start:], source)
 
     async def probe(self) -> None:
         """Probe the authority and switch between standby and relaying."""
@@ -1947,14 +2040,21 @@ class Gateway:
         self.refused_version = version
         log("refused radios", count=len(nodes))
 
-    def write_heard(self, now: float | None = None) -> None:
+    def write_heard(self, now: float | None = None, wall: float | None = None) -> None:
         """Write the TAK users heard on LoRa recently, for the setup wizard."""
         path = getattr(self.a, "heard", None)
         if not path:
             return
-        now = time.time() if now is None else now
+        if wall is None:
+            wall = time.time() if now is None else now
+        now = time.monotonic() if now is None else now
         rows = [
-            {"node": node, "callsign": cs, "uid": uid, "last_heard": int(t)}
+            {
+                "node": node,
+                "callsign": cs,
+                "uid": uid,
+                "last_heard": int(wall - (now - t)),
+            }
             for node, (cs, uid, t, _amb) in sorted(self.tr.node_seen.items())
             if now - t < HEARD_WINDOW_S
         ]
@@ -2056,7 +2156,7 @@ class Gateway:
         if sample is None or not sample[0] or self.tr.is_echo(sample[0]):
             return
         self.clock[sample[0]] = {"offset": round(sample[1], 3), "at": int(now)}
-        if now - self.clock_written >= CLOCK_WRITE_S:
+        if abs(now - self.clock_written) >= CLOCK_WRITE_S:
             self.clock_written = now
             self.clock = {
                 uid: s for uid, s in self.clock.items() if now - s["at"] < 3600
@@ -2131,6 +2231,7 @@ class Gateway:
             self.keepalive(),
             self.report(),
             self.forwarder_send(),
+            self.send_notices(),
             self.watchdog(),
         ]
         if getattr(self.a, "standby_while_reachable", None):
@@ -2138,6 +2239,8 @@ class Gateway:
         if getattr(self.a, "heartbeat_send", False):
             tasks.append(self.heartbeat())
         self.background = [asyncio.create_task(c) for c in tasks]
+        for task in self.background:
+            task.add_done_callback(task_ended)
         if self.multicast:
             await self.multicast_session()
             return

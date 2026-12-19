@@ -134,3 +134,16 @@ def test_primary_interface_reads_batctl(
     reply = subprocess.CompletedProcess([], code, stdout, "")
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: reply)
     assert script["primary_interface"]() == expected
+
+
+def test_a_mesh_radio_that_stays_without_carrier_is_restarted() -> None:
+    """BB-7: wpa_supplicant can sit on a mesh group it no longer has."""
+    stuck = runpy.run_path(str(SCRIPT))["stuck"]
+    down = member("wmesh0", ["UP", "NO-CARRIER"], None)
+    ages = {"wmesh0": 90.0}
+    assert stuck(["wmesh0"], [down], ages.get) == ["wmesh0"]
+    # Still starting, stopped on purpose, joined, or not fitted: left alone.
+    assert stuck(["wmesh0"], [down], {"wmesh0": 20.0}.get) == []
+    assert stuck(["wmesh0"], [down], {}.get) == []
+    assert stuck(["wmesh0"], [member("wmesh0", UP)], ages.get) == []
+    assert stuck(["wmesh0"], [], ages.get) == []

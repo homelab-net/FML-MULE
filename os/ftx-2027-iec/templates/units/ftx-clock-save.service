@@ -1,0 +1,7 @@
+# FTX 2027 experimental node ${node_name}: remember the time across a restart.
+[Unit]
+Description=Save the time this node starts from (FTX experimental)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/fml-ftx/ftx_clock.py save

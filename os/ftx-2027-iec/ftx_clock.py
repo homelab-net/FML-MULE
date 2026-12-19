@@ -23,6 +23,8 @@ Two sources set it, and nothing else:
 - ``set-offset`` (the setup page's "Set the clock from this phone", run by the
   root step): one signed-in administrator's phone. Deliberate, so one source is
   enough.
+- ``save`` (``ftx-clock-save.timer``, on every node): keep the time systemd starts
+  from current, so a restart without internet loses a minute, not hours.
 
 The safe fallback is to change nothing: with no network time, fewer than three
 agreeing phones and no administrator step, the clock stays where it is, the
@@ -50,6 +52,12 @@ SAMPLES = Path("/var/lib/fml-ftx/gw/clock-samples.json")
 #: that the clock was set: a Pi 4 boots at its last saved time again.
 STATE = Path("/run/fml-ftx/clock.json")
 CHRONYC = "/usr/bin/chronyc"
+#: systemd sets the clock to this file's time at start when the clock is behind
+#: it. Its own time service kept the file current; chrony replaced that, and a
+#: Pi 4 then came back hours slow after each restart (bench bug BB-1).
+SAVED_TIME = Path("/var/lib/systemd/timesync/clock")
+#: What can confirm the clock.
+CONFIRMED = frozenset({"network", "phones", "administrator"})
 
 #: Phones that must agree before their time is used. One phone with a wrong
 #: clock, or one participant who sets theirs wrong on purpose, cannot move the
@@ -157,10 +165,47 @@ def read_json(path: Path) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def write_state(path: Path, decision: Decision, source: str, now: float) -> None:
+def phones_offset(samples: dict[str, dict[str, float]], now: float) -> float | None:
+    """Return how far ahead enough agreeing phones are, or None."""
+    d = decide(samples, now, network=False, already_set=False)
+    return d.offset
+
+
+def save_time(path: Path, now: float, confirmed: bool) -> bool:
+    """Keep the time systemd starts from current; True if it was written.
+
+    A clock behind the file may be wrong, so it does not move the file back
+    unless something confirmed it. After a start the clock is unconfirmed
+    again: this is only a better first guess.
+    """
+    try:
+        if now <= path.stat().st_mtime and not confirmed:
+            return False
+    except FileNotFoundError:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch(mode=0o644)
+    os.utime(path, (now, now))
+    return True
+
+
+def write_state(
+    path: Path,
+    decision: Decision,
+    source: str,
+    now: float,
+    phones: float | None = None,
+) -> None:
     """Record what was decided, for the status page and the next run."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    body = asdict(decision) | {"source": source, "checked_at": int(now)}
+    set_at = read_json(path).get("set_at")
+    if decision.action in {"step", "confirm"}:
+        set_at = int(now)
+    body = asdict(decision) | {
+        "source": source,
+        "checked_at": int(now),
+        "set_at": set_at,
+        "phones_offset": phones,
+    }
     tmp = path.with_suffix(".new")
     tmp.write_text(json.dumps(body), "utf-8")
     os.replace(tmp, path)
@@ -177,7 +222,7 @@ def run(
     previous = read_json(state)
     # A clock that network time, phones or the administrator set this boot is
     # left to chrony: the phones only fill in when nothing has set it.
-    already = previous.get("source") in {"network", "phones", "administrator"}
+    already = previous.get("source") in CONFIRMED
     d = decide(read_json(samples), now(), network_time(tracking()), already)
     if d.action == "step" and d.offset is not None:
         if execute(settime_command(now() + d.offset)) != 0:
@@ -188,7 +233,9 @@ def run(
         source = "network"
     else:
         source = str(previous.get("source", "none")) if already else "none"
-    write_state(state, d, source, now())
+    # Against the clock as it is now: after a step the old samples mean nothing.
+    differ = None if d.action == "step" else phones_offset(read_json(samples), now())
+    write_state(state, d, source, now(), differ)
     return d
 
 
@@ -230,11 +277,18 @@ def _tracking() -> str:
 def main(argv: list[str]) -> int:
     """Command-line entry point."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("command", choices=["run", "set-offset"])
+    p.add_argument("command", choices=["run", "set-offset", "save"])
     p.add_argument("offset", nargs="?", type=float)
     p.add_argument("--samples", type=Path, default=SAMPLES)
     p.add_argument("--state", type=Path, default=STATE)
     a = p.parse_args(argv)
+    if a.command == "save":
+        confirmed = (
+            read_json(a.state).get("source") in CONFIRMED
+            or network_time(_tracking()) is True
+        )
+        save_time(SAVED_TIME, time.time(), confirmed)
+        return 0
     if a.command == "set-offset":
         if a.offset is None:
             p.error("set-offset needs SECONDS")

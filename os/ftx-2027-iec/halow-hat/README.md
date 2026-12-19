@@ -28,25 +28,39 @@ supply either, because it runs on the host's kernel.
 | File | What it does |
 | --- | --- |
 | `build-bundle.sh` | On a build machine: fetches Morse release 1.17.9 at pinned commits, cross-compiles Morse's Raspberry Pi 4 kernel (6.12.21) and the driver, and packs them with the firmware, the overlay and the sources of `morse_cli` and Morse's `hostap` |
-| `install-on-pi.sh` | On the Pi 4: installs the bundle beside the stock kernel, adds a marked block to `config.txt`, sets the driver's board file and country, and builds `morse_cli`, `wpa_supplicant_s1g` and `hostapd_s1g` natively. `--remove` undoes the boot change |
+| `install-on-pi.sh` | On the Pi 4: installs the bundle beside the stock kernel, adds a marked block to `config.txt`, sets the driver's board file and country, and builds `morse_cli`, `wpa_supplicant_s1g` and `hostapd_s1g` natively. It changes the boot files last, so without internet it stops with the stock kernel still in use. `--remove` undoes the boot change |
 | `mm610x-spi-overlay.dts` | Morse's SPI overlay for its EKH01 evaluation HAT, whose pinout the HT-HC01P shares |
 | `halow-mesh.conf.example` | An 802.11s mesh profile for the bench test |
 
 Not in the repository: Morse's firmware (fetched by the build) and Heltec's board
-file `bcf_HC01P-V2.bin` (download it from Heltec's HT-HC01P V2 page, under BCF,
-or copy it from `/lib/firmware/morse/` on Heltec's OpenWrt image).
+file `bcf_HC01P-V2.bin` (download it from
+<https://resource.heltec.cn/download/HT-HC01P_V2/BCF/driver_1_15_3>; on 2026-12-18 it
+was 1,113 bytes, SHA-256 starting `cfff9880cae774b6`; a V1 card needs the other file,
+`bcf_HC0P.bin`; Heltec names driver 1.15.3 and this bundle has 1.17.9, so the first
+start shows whether they match; or copy it from `/lib/firmware/morse/` on Heltec's
+OpenWrt image).
 
 ## Before transmitting
 
 - **FCC:** Heltec's grant 2A2GJ-HT-HC01 names model HT-HC01 (903.5-926.5 MHz,
-  antenna up to 2.5 dBi). Whether it covers the HC01P V2 card is not confirmed.
-  Check the card's label for an FCC ID before the first transmission.
-- **Channel:** the HaLow channel is not settled (`regions/us-915/profile.yml`,
-  `halow.default_channel: TBD`, trade `TBR-RF-02`). Read the Meshtastic radios'
-  LoRa frequency in the Meshtastic app and choose a HaLow channel from Morse's
-  US table that does not overlap it. Use the same channel on both nodes.
+  antenna up to 2.5 dBi, 20 cm from people). The test report behind it,
+  issued 2026-05-22, lists HT-HC01P among its models, and Heltec keeps both with its
+  HT-HC01P V2 files. Neither names V2, so check that the card's label
+  reads `2A2GJ-HT-HC01` before the first transmission.
+- **Card and antennas:** the cards on the bench are marked V2 (Program Owner, 2026-12-18).
+  Their antennas have not arrived, so nothing may transmit on HaLow yet.
+- **Channel:** the region file has no default yet (`regions/us-915/profile.yml`,
+  `halow.default_channel: TBD`, trade `TBR-RF-02`). Read the Meshtastic radios' LoRa
+  frequency in the Meshtastic app and choose a HaLow channel from Morse's US table
+  that does not overlap it. Use the same channel on both nodes. Decided by the
+  Program Owner, 2026-12-18: channel 46, operating class 2 (2 MHz at 925.0 MHz). The
+  report tested 2 MHz up to that frequency, and it is 17 MHz clear of LoRa on
+  906.875.
 - **Pins:** the HAT uses GPIO3 and GPIO7, so an I2C clock module on the standard
-  pins cannot share the header.
+  pins cannot share the header. Heltec's HT-HC01PHAT V1.0 schematic gives the same
+  pins as the overlay here: reset 5, wake 3, busy 7, interrupt 25, SPI 8 to 11.
+- **Power:** the HAT runs from the Pi's 5 V pins. Check
+  `vcgencmd get_throttled` before and after fitting it: `0x0` is good.
 - **Measurement record:** before any throughput or signal figure, record
   antenna, separation, orientation and transmit power
   (`docs/evidence/README.md`).
@@ -70,23 +84,26 @@ with the file `sudo python3 os/ftx-2027-iec/ftx_collect.py` prints on each node.
 
 3. **Driver loads.** Go if `uname -r` ends in `-v8-halow+`,
    `dmesg | grep -i morse` shows the firmware and board file loaded with no
-   `CMD63` error, and `iw dev` lists a new interface (`wlan1`). If CMD63 fails,
+   `CMD63` error, and `iw dev` lists a new interface: `halow0` on a node that
+   `install.sh` set up, or else `wlan1` (then use that name below). If CMD63 fails,
    try once: `sudo modprobe -r morse; sleep 60; sudo modprobe morse` (a
    workaround reported on the Morse forum), and note whether it helped.
-4. **Repeat steps 2 and 3 on node B.**
+4. **Repeat steps 2 and 3 on node B.** If it has no internet, copy
+   `halow-programs.tar.gz`, which step 2 wrote beside the bundle on node A, and add
+   `--programs ~/halow-programs.tar.gz`.
 5. **Link.** On each node, copy `halow-mesh.conf.example` to
    `/etc/fml-ftx/halow-mesh.conf`, fill in the channel, operating class and a
    test passphrase (`chmod 600`), then:
 
    ```sh
-   sudo wpa_supplicant_s1g -D nl80211 -i wlan1 -c /etc/fml-ftx/halow-mesh.conf -B
-   sudo ip addr add 192.168.254.1/24 dev wlan1   # .2 on node B
-   iw dev wlan1 station dump                      # shows the other node
+   sudo wpa_supplicant_s1g -D nl80211 -i halow0 -c /etc/fml-ftx/halow-mesh.conf -B
+   sudo ip addr add 192.168.254.1/24 dev halow0  # .2 on node B
+   iw dev halow0 station dump                     # shows the other node
    ping -c 20 192.168.254.2                       # from node A
    ```
 
    Go if the peer appears and the ping loses nothing.
-6. **Mesh.** On each node: `sudo ip addr flush dev wlan1; sudo ip link set wlan1
+6. **Mesh.** On each node: `sudo ip addr flush dev halow0; sudo ip link set halow0
    master bat0`. A node installed by `install.sh` has `bat0` in `br0` already,
    with `bat0anchor` as its primary; `sudo batctl meshif bat0 originators |
    head -1` should name it as `MainIF`. Remove any cable between the nodes for

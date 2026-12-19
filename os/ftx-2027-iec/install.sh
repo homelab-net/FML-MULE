@@ -158,7 +158,10 @@ fi
 # The 802.11s mesh links' SAE passphrase (backlog B-13), made once on the host
 # and shared with approved nodes through join-secrets.env.
 if [ "$ROLE" = authority ] && ! grep -q '^MESH_SAE=' "$CONF/secrets.env"; then
-  printf 'MESH_SAE=%s\n' "$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 16)" \
+  # The setup page's symbols (ftx_setup.py JOIN_ALPHABET), so it can be typed
+  # in a join code: 400 random bytes keep about 50 of them, 16 are used.
+  printf 'MESH_SAE=%s\n' "$(head -c 400 /dev/urandom |
+    LC_ALL=C tr -dc 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' | head -c 16)" \
     >>"$CONF/secrets.env"
 fi
 # The nodes' shared secret: their own LoRa channel and the TAK host's heartbeat
@@ -228,6 +231,24 @@ with open(sys.argv[2], "w") as f:
     yaml.safe_dump(new, f, sort_keys=False)
 PYEOF
 [ "$NODE" = "$CONF/node.yml" ] || install -m 0644 "$NODE" "$CONF/node.yml"
+# A node set up before the mesh radios had fixed names moves to them here; the
+# names themselves change at the next start (templates/mesh-radio.link).
+[ "$LAB" -eq 1 ] || python3 - "$HERE" "$CONF/node.yml" <<'PYEOF'
+import sys
+from pathlib import Path
+
+import yaml
+
+sys.path.insert(0, sys.argv[1])
+import ftx_render
+from ftx_durable import publish_record
+
+path = Path(sys.argv[2])
+node = yaml.safe_load(path.read_text(encoding="utf-8"))
+pinned = ftx_render.pin_mesh_links(node)
+if pinned != node:
+    publish_record(path, yaml.safe_dump(pinned, sort_keys=False), public=True)
+PYEOF
 chmod 0644 "$CONF/deployment.yml"
 
 # --- Meshtastic radio (backlog B-16) -----------------------------------------
@@ -250,6 +271,36 @@ if [ "$OFFLINE" -eq 1 ] && [ "$STANDARD" -eq 0 ] && [ -x "$PREFIX/gw-venv/bin/py
   fi
 fi
 
+# --- this node's own name lookups ----------------------------------------------
+# dnsmasq answers for phones. The node itself asks whatever /etc/resolv.conf
+# names, which is nothing or the internet's resolver, so its own checks, the
+# standby's copy and the Wi-Fi password could not find ots.<domain> (virtual
+# node, 2026-12-18).
+[ "$LAB" -eq 1 ] || python3 - "$HERE" "$CONF" /etc/hosts <<'PYEOF'
+import sys
+from pathlib import Path
+import yaml
+sys.path.insert(0, sys.argv[1])
+import ftx_render
+from ftx_durable import publish_record
+conf, hosts = Path(sys.argv[2]), Path(sys.argv[3])
+deployment, node = (
+    yaml.safe_load((conf / name).read_text(encoding="utf-8"))
+    for name in ("deployment.yml", "node.yml")
+)
+old = hosts.read_text(encoding="utf-8") if hosts.exists() else ""
+names = ftx_render.service_names(
+    deployment["domain"], ftx_render.resolve_node(deployment, node)
+)
+new = ftx_render.hosts_file(old, names)
+if new != old:
+    publish_record(hosts, new, public=True)
+PYEOF
+# What a new node copied in setup mode is its own empty server. As standby it
+# would have taken over with that: no accounts, another CA.
+if [ -f "$CONF/configure.installing" ]; then
+  rm -rf "$STATE/replica"
+fi
 # --- maps and Martin ---------------------------------------------------------
 say "Martin $MARTIN_VERSION and maps"
 install -d "$PREFIX/bin" "$STATE/maps" "$STATE/www"
@@ -365,7 +416,9 @@ if [ "$SOFT_ROLE" = authority ]; then
   # Reports a callsign a second device tries to use, which OTS 1.8.4 drops
   # silently (Program Owner, 2026-12-18); the status and setup pages read it.
   install -m 0644 "$HERE/ftx_callsign.py" "$site/ftx_callsign.py"
-  install -d -m 0750 -o ots -g ftx-setup "$STATE/ots-reports"
+  # Set-group-ID: the report OpenTAKServer writes there as ots takes the
+  # directory's group, so the setup page can read it.
+  install -d -m 2750 -o ots -g ftx-setup "$STATE/ots-reports"
   "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-position.py" "$site"
   ots_flask() {
     # The secrets reach flask through the environment file the units use, read
@@ -378,6 +431,23 @@ if [ "$SOFT_ROLE" = authority ]; then
   python3 "$HERE/ots_config.py" "$OTS_HOME/config.yml"
   ots_flask db upgrade
   ots_flask ots create-ca
+  # The web server's own certificate, for ots.<domain>: OpenTAKServer issues its
+  # certificate for "opentakserver", so every check against the service name
+  # fails. The standby's copy and the nodes' Wi-Fi password both need that
+  # check, and a host set up from the page had no certificate that passes it
+  # (virtual nodes, 2026-12-18). Same exercise CA; no phone trusts more than
+  # before. A standby that takes over brings the host's.
+  if [ ! -e "$OTS_HOME/ca/ftx-browser" ]; then
+    web_host=$(python3 -c 'import sys,yaml; print("ots."+yaml.safe_load(open(sys.argv[1]))["domain"])' "$CONF/deployment.yml")
+    # openssl reads the CA key's passphrase from stdin, never from argv.
+    if sed -n 's/^OTS_CA_PASSWORD=//p' "$CONF/ots.env" |
+      sh "$HERE/ftx-browser-tls.sh" issue "$OTS_HOME/ca" "$web_host" 2>"$tmp/tls.log"; then
+      say "web certificate made for $web_host"
+    else
+      say "web certificate not made; the standby cannot copy this host"
+      cat "$tmp/tls.log" >&2
+    fi
+  fi
   if [ "$ROLE" = authority ]; then
     # B-26: keep the public CA with this host's own replica token too.
     # A returning host keeps secrets.env when it becomes the standby.
@@ -529,7 +599,7 @@ fi
   mode=0644
   case "$f" in ./etc/hostapd/ftx.conf | ./etc/wpa_supplicant/* | ./etc/fml-ftx/nodes.key) mode=0600 ;; esac
   case "$f" in
-    ./etc/systemd/network/*.netdev | ./etc/systemd/network/*.network)
+    ./etc/systemd/network/*.netdev | ./etc/systemd/network/*.network | ./etc/systemd/network/*.link)
       # O-11: an interrupted install -D can leave networkd an empty file.
       # Publish one complete public definition at a time.
       python3 - "$HERE" "$render/$f" "/${f#./}" <<'PYEOF'
@@ -593,11 +663,16 @@ say "network and services"
 if [ -d /etc/NetworkManager/conf.d ]; then
   cat >/etc/NetworkManager/conf.d/ftx-unmanaged.conf <<EOF
 [keyfile]
-unmanaged-devices=interface-name:br0;interface-name:$(python3 -c 'import sys,yaml; d=yaml.safe_load(open(sys.argv[1])); print(d.get("ap_interface","wlan0")+";interface-name:"+d.get("uplink_interface","eth0"))' "$NODE")
+$(python3 -c 'import sys,yaml; sys.path.insert(0,sys.argv[1]); import ftx_render as r; print(r.unmanaged_devices(yaml.safe_load(open(sys.argv[2]))))' "$HERE" "$CONF/node.yml")
 EOF
   systemctl reload NetworkManager || true
 fi
 systemctl disable --now hostapd.service 2>/dev/null || true
+# network-online.target holds back DHCP and the web server. NetworkManager's
+# part of it waits 60 s for an address on a cable to another new node, where
+# nobody gives one: no address for phones in the first minute (virtual node,
+# 2026-12-18). networkd's own wait, for br0, stays.
+systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
 systemctl enable systemd-networkd
 # The hardware watchdog drop-in (system.conf.d/50-ftx-watchdog.conf) is read
 # by the manager itself, not by daemon-reload; it is certain from the next boot,
@@ -605,7 +680,7 @@ systemctl enable systemd-networkd
 # pick it up now. Owner test O-21 reads the value back.
 systemctl daemon-reexec
 systemctl daemon-reload
-units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-mesh.timer ftx-maps-apply.path"
+units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-clock-save.timer ftx-mesh.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer"
 else
@@ -634,6 +709,16 @@ if [ "$ROLE" != authority ]; then
     systemctl disable "$u" 2>/dev/null || true
   done
 fi
+# A radio that changed its name, or is no longer a mesh link, leaves nothing
+# behind that would claim an interface under the old one.
+for old in /etc/systemd/network/15-ftx-mesh-*.network; do
+  [ -e "$old" ] || continue
+  m=${old##*/15-ftx-mesh-} m=${m%.network}
+  case " $units " in *" wpa_supplicant@$m "*) continue ;; esac
+  systemctl disable "wpa_supplicant@$m" 2>/dev/null || true
+  rm -f "$old" "/etc/wpa_supplicant/wpa_supplicant-$m.conf"
+  rm -rf "/etc/systemd/system/wpa_supplicant@$m.service.d"
+done
 # Word splitting is intended: systemctl takes a unit list.
 # shellcheck disable=SC2086
 systemctl enable $units

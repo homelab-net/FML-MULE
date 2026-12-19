@@ -57,7 +57,7 @@ import urllib.request
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
@@ -404,20 +404,29 @@ def add_users(
     api: OtsApi,
     token: Callable[[], str] = lambda: secrets.token_urlsafe(9),
 ) -> list[tuple[str, str, str]]:
-    """Create each user; return (name, password or "", outcome) rows."""
+    """Create each user; return (name, password or "", outcome) rows.
+
+    BB-15: a server that stops answering half way must not lose the passwords
+    of the accounts already made, which are shown only once.
+    """
     admin_login(admin_password, api)
     rows = []
-    for name in names:
+    for i, name in enumerate(names):
         pw = token()
-        status, body = api.post(
-            "/api/user/add",
-            {
-                "username": name,
-                "password": pw,
-                "confirm_password": pw,
-                "roles": ["user"],
-            },
-        )
+        try:
+            status, body = api.post(
+                "/api/user/add",
+                {
+                    "username": name,
+                    "password": pw,
+                    "confirm_password": pw,
+                    "roles": ["user"],
+                },
+            )
+        except (OSError, http.client.HTTPException, ValueError):
+            rows.append((name, pw, "no answer: may exist with this password"))
+            rows += [(n, "", "not tried: add again") for n in names[i + 1 :]]
+            break
         if status == 200:
             rows.append((name, pw, "created"))
         elif "exist" in json.dumps(body).lower():
@@ -810,35 +819,101 @@ class Pull:
         return data
 
 
-def request_apply(staging: Path) -> Callable[[dict[str, Any]], None]:
+#: The wizard's request to the root step, and the same file once that step has
+#: taken it. A request made meanwhile waits under the first name.
+REQUEST = "request.json"
+WORKING = "request.working"
+#: How long a second request waits for the root step to take the first.
+REQUEST_WAIT_S = 5.0
+
+
+def claim_request(staging: Path) -> Path:
+    """As root: take the waiting request, so nothing can replace or lose it."""
+    working = staging / WORKING
+    os.replace(staging / REQUEST, working)
+    return working
+
+
+def request_waiting(staging: Path) -> bool:
+    """Whether the root step still has a request to take or to finish."""
+    return any((staging / name).exists() for name in (REQUEST, WORKING))
+
+
+def _waiting_blocklist(path: Path) -> bool:
+    try:
+        return set(json.loads(path.read_text())) == {"blocklist"}
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+#: BB-11: root steps whose failure only reached the journal, and what to say.
+ROOT_STEPS = {
+    "wifi-password": "The Wi-Fi password was not changed",
+    "disconnect": "The phones were not disconnected",
+}
+
+
+def report_step(staging: Path, step: str, error: str | None) -> None:
+    """As root: leave why a step failed for the host page, or clear it."""
+    path = staging / f"failed-{step}.txt"
+    if error is None:
+        path.unlink(missing_ok=True)
+    else:
+        publish_record(path, error + "\n", public=True)
+
+
+def failed_steps(staging: Path) -> list[str]:
+    """Return what the administrator asked for that did not happen."""
+    out = []
+    for step, text in ROOT_STEPS.items():
+        try:
+            why = (staging / f"failed-{step}.txt").read_text("utf-8").strip()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            why = "the reason could not be read"
+        out.append(f"{text}: {why}")
+    return out
+
+
+def request_apply(
+    staging: Path,
+    wait_s: float = REQUEST_WAIT_S,
+    clock: Callable[[], float] = time.monotonic,
+) -> Callable[[dict[str, Any]], None]:
     """Return a function that asks the root apply unit to act.
 
     The unit is ftx-maps-apply.path.
 
-    The request is written whole and renamed into place, so the path unit never
-    reads half a file.
+    The request is linked into place whole, so the path unit never reads half a
+    file and a second request never replaces one that is still waiting. The
+    root step takes a request within moments (claim_request), so a second one
+    waits briefly before it is refused.
     """
 
     def ask(req: dict[str, Any]) -> None:
         staging.mkdir(parents=True, exist_ok=True)
-        dest = staging / "request.json"
-        # Publish a completed request. A disconnect cannot replace a
-        # blocklist queued after the wizard checked the staging directory.
-        if "disconnect" in req:
-            with tempfile.NamedTemporaryFile(dir=staging, mode="w") as tmp:
-                json.dump(req, tmp)
-                tmp.flush()
+        dest = staging / REQUEST
+        if set(req) == {"blocklist"} and _waiting_blocklist(dest):
+            # The wizard merged the waiting list into this one.
+            path = staging / f"{REQUEST}.new"
+            path.write_text(json.dumps(req))
+            os.replace(path, dest)
+            return
+        with tempfile.NamedTemporaryFile(dir=staging, mode="w") as tmp:
+            json.dump(req, tmp)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            until = clock() + wait_s
+            while True:
                 try:
                     os.link(tmp.name, dest)
+                    break
                 except FileExistsError as error:
-                    raise SetupError("Another setup action is pending.") from error
-            return
-        if "configure" in req:
-            publish_record(dest, json.dumps(req))
-            return
-        path = staging / "request.json.new"
-        path.write_text(json.dumps(req))
-        os.replace(path, dest)
+                    if clock() >= until:
+                        raise SetupError("Another setup action is pending.") from error
+                    time.sleep(0.1)
+        sync_directory(staging)
 
     return ask
 
@@ -866,8 +941,9 @@ def apply(
     render: ModuleType,
     out_root: Path = Path("/"),
     restart: Callable[[], None] = lambda: None,
+    req_path: Path | None = None,
 ) -> list[str]:
-    """Carry out staging/request.json as root; return the maps now installed.
+    """Carry out the request as root; return the maps now installed.
 
     A request adds stores from staging, removes named stores, or with
     ``replace`` makes the node's maps exactly the added set (an access node
@@ -877,7 +953,7 @@ def apply(
     """
     import yaml  # the node's python3-yaml, as the renderer uses
 
-    req_path = staging / "request.json"
+    req_path = req_path or staging / REQUEST
     req = json.loads(req_path.read_text())
     dep_path, node_path = conf / "deployment.yml", conf / "node.yml"
     dep = yaml.safe_load(dep_path.read_text())
@@ -1091,8 +1167,11 @@ WIFI_PSK_LENGTH = 20
 #: firmware takes (channel.proto, psk).
 MESHTASTIC_PSK_BYTES = 32
 #: The mesh links' SAE passphrase. SAE resists offline guessing, so its
-#: strength is against online tries; 16 of 56 symbols is about 93 bits.
+#: strength is against online tries; 16 of 32 symbols is 80 bits. It is typed
+#: on a new node as part of its join code, so the symbols are capitals and
+#: digits with none that read alike (no I, O, 0 or 1).
 MESH_SAE_LENGTH = 16
+JOIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 #: Shortest administrator password the host page accepts.
 MIN_ADMIN_PASSWORD = 12
 #: How long a client's join request waits for the administrator's approval.
@@ -1230,6 +1309,14 @@ def host_config(
             f"the administrator password must be at least {MIN_ADMIN_PASSWORD} "
             "characters"
         )
+    if set("@:") & set(admin_password):
+        # OpenTAKServer 1.8.4, PasswordValidator.py: "Passwords should not
+        # include @ or : characters". Found only after the restart, it left a
+        # host with no setup page to correct it on.
+        raise SetupError("the administrator password cannot contain @ or :")
+    if not admin_password.isprintable() or admin_password != admin_password.strip():
+        # Kept as one line in ots-admin.env, which loses spaces at the ends.
+        raise SetupError("the administrator password cannot start or end with a space")
     if cert_days not in CERT_LIFETIMES:
         raise SetupError("pick how long participants' certificates last")
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
@@ -1251,6 +1338,8 @@ def host_config(
         "tak": {
             "certificate_days": cert_days if cert_days == "none" else int(cert_days)
         },
+        # Short enough to type in a node's join code (ftx_render.MESH_ID).
+        "mesh_id": f"ftx-{rand(3).hex()}",
     }
     channel, op_class = (x.strip() for x in halow)
     if channel or op_class:
@@ -1266,7 +1355,9 @@ def host_config(
         "WIFI_PSK": psk,
         "MESHTASTIC_PSK": base64.b64encode(rand(MESHTASTIC_PSK_BYTES)).decode(),
         # The mesh links' SAE passphrase (backlog B-13), shared with every node.
-        "MESH_SAE": "".join(alphabet[b % len(alphabet)] for b in rand(MESH_SAE_LENGTH)),
+        "MESH_SAE": "".join(
+            JOIN_ALPHABET[b % len(JOIN_ALPHABET)] for b in rand(MESH_SAE_LENGTH)
+        ),
         # The nodes' LoRa channel and heartbeat key (B-26), shared with every node.
         "NODES_KEY": base64.b64encode(rand(MESHTASTIC_PSK_BYTES)).decode(),
         "OTS_ADMIN_PASSWORD": admin_password,
@@ -1286,6 +1377,12 @@ SETUP_ADDRESS = "10.78.0.1"
 UPLINK_PORT = "eth0"
 #: The batman-adv interface a client in setup mode joins the host over.
 JOIN_MESH = "bat0"
+#: In the staging directory: why the last try to reach the host failed.
+UPLINK_ERROR = "uplink-error.txt"
+#: networkd's files that last until the next restart (systemd.network(5)).
+NETWORKD_RUNTIME = Path("/run/systemd/network")
+JOIN_NETWORK_FILE = "05-ftx-join.network"
+NMCLI = Path("/usr/bin/nmcli")
 #: The wizard reads the host's join inputs. NodeRegistry.bundle limits
 #: each response to the approved node's role (B-26, TBR-SEC-01).
 JOIN_SECRETS = "join-secrets.env"
@@ -1303,28 +1400,188 @@ def join_network(prefix: str = DEFAULT_PREFIX) -> ipaddress.IPv4Network:
     return ipaddress.IPv4Network(f"{base}/24")
 
 
-def uplink_for_join(rand: Callable[[int], bytes] = os.urandom) -> list[list[str]]:
-    """Return the commands that put a client in setup mode on the host's network.
-
-    A temporary address in the deployment's subnet, outside the node indexes,
-    on a batman-adv interface over the uplink port; the node's own setup Wi-Fi
-    stays as it is. The host's uplink port is a batman-adv hard interface
-    (FML-ADR-056, templates/uplink.network), which passes no plain IP, so the
-    client speaks batman-adv on the cable too. The kernel module's default
-    routing algorithm is BATMAN_IV, the one FML-ADR-053 selects and the host's
-    bat0.netdev sets.
-    """
+def join_address(rand: Callable[[int], bytes] = os.urandom) -> str:
+    """Return a temporary address in the deployment's subnet, with its prefix."""
     host = 2 + rand(1)[0] % 250
     addr = join_network().network_address + host
-    net = ipaddress.IPv4Network(DEFAULT_PREFIX).prefixlen
+    return f"{addr}/{ipaddress.IPv4Network(DEFAULT_PREFIX).prefixlen}"
+
+
+def join_network_file(address: str) -> str:
+    """Return the networkd file that takes bat0 out of br0 while joining.
+
+    Commands alone do not last: attaching the cable makes bat0 lose and gain
+    carrier, and networkd then applies bat0's own file again, which puts it
+    back in br0 and drops the address (virtual node, 2026-12-18). An address
+    on a bridge port gets no replies, and the open setup Wi-Fi must not reach
+    the host's network.
+    """
+    return (
+        "# Written by ftx_setup.py while this node asks to join a TAK host.\n"
+        "# systemd.network(5): the file that sorts first wins; /run is empty\n"
+        "# after a restart.\n"
+        f"[Match]\nName={JOIN_MESH}\n\n"
+        f"[Network]\nAddress={address}\nLinkLocalAddressing=no\n"
+    )
+
+
+def uplink_for_join(*, mesh_exists: bool) -> list[list[str]]:
+    """Return the commands that put a client in setup mode on the host's network.
+
+    The host's uplink port is a batman-adv hard interface (FML-ADR-056,
+    templates/uplink.network), which passes no plain IP, so the client speaks
+    batman-adv on the cable too. The kernel module's default routing algorithm
+    is BATMAN_IV, the one FML-ADR-053 selects and the host's bat0.netdev sets.
+    Bridge loop avoidance goes off as in bat0.netdev; left on, the host did
+    not answer for the first 10 s (network namespaces on a Pi 4, 2026-12-18).
+    """
     ip = "/usr/sbin/ip"
+    add = [] if mesh_exists else [[ip, "link", "add", JOIN_MESH, "type", "batadv"]]
     return [
-        [ip, "link", "add", "name", JOIN_MESH, "type", "batadv"],
+        *add,
+        ["/usr/sbin/batctl", "meshif", JOIN_MESH, "bridge_loop_avoidance", "0"],
+        ["/usr/bin/networkctl", "reload"],
         [ip, "link", "set", UPLINK_PORT, "up"],
         [ip, "link", "set", UPLINK_PORT, "master", JOIN_MESH],
         [ip, "link", "set", JOIN_MESH, "up"],
-        [ip, "addr", "replace", f"{addr}/{net}", "dev", JOIN_MESH],
     ]
+
+
+#: Where a node in setup mode keeps the mesh profile it joins the host by.
+RADIO_JOIN_DIR = Path("/run/fml-ftx-join")
+
+
+def join_code(deployment: dict[str, Any], mesh_sae: str) -> str | None:
+    """Return what a new node types to reach this host by radio, or None.
+
+    The mesh ID's six hex digits, the mesh passphrase in four groups of four
+    and, where the deployment has HaLow, its channel and operating class:
+    everything the node needs to join the 802.11s mesh. A deployment made
+    before join codes (an older mesh ID or passphrase) has none.
+    """
+    render = _load("ftx_render", HERE / "ftx_render.py")
+    mesh = render.mesh_id(deployment)
+    if not (
+        render.MESH_ID.fullmatch(mesh)
+        and len(mesh_sae) == MESH_SAE_LENGTH
+        and set(mesh_sae) <= set(JOIN_ALPHABET)
+    ):
+        return None
+    parts = [mesh[4:].upper()] + [mesh_sae[i : i + 4] for i in range(0, 16, 4)]
+    halow = deployment.get("halow") or {}
+    if isinstance(halow.get("channel"), int) and isinstance(halow.get("op_class"), int):
+        parts += [str(halow["channel"]), str(halow["op_class"])]
+    return "-".join(parts)
+
+
+def parse_join_code(code: str) -> dict[str, Any]:
+    """Read a join code as typed: spaces and case do not matter."""
+    parts = [p for p in re.split(r"[-\s]+", code.strip().upper()) if p]
+    if len(parts) not in (5, 7) or not re.fullmatch(r"[0-9A-F]{6}", parts[0]):
+        raise SetupError("That join code is not complete. Copy it from the host.")
+    sae = "".join(parts[1:5])
+    if len(sae) != MESH_SAE_LENGTH or not set(sae) <= set(JOIN_ALPHABET):
+        raise SetupError("That join code is not right. Copy it from the host.")
+    out: dict[str, Any] = {"mesh_id": f"ftx-{parts[0].lower()}", "sae": sae}
+    if len(parts) == 7:
+        if not (parts[5].isdigit() and parts[6].isdigit()):
+            raise SetupError("That join code is not right. Copy it from the host.")
+        out["halow"] = {"channel": int(parts[5]), "op_class": int(parts[6])}
+    return out
+
+
+def radio_join_commands(
+    link: dict[str, str],
+    code: dict[str, Any],
+    region: dict[str, Any],
+    *,
+    mesh_exists: bool,
+    out: Path = RADIO_JOIN_DIR,
+) -> list[list[str]]:
+    """Write the mesh profile a new node joins by; return the commands to join.
+
+    The same profile every node renders (ftx_render.py, mesh-wifi.conf or
+    mesh-halow.conf), from the join code and the region profile, so a radio
+    the region does not permit stays off. Then the radio is a batman-adv
+    interface of bat0, as the cable is in uplink_for_join(); the host's own
+    radio is a bat0 member too (B-13). join_uplink() gives bat0 its address.
+    """
+    render = _load("ftx_render", HERE / "ftx_render.py")
+    deployment = {"halow": code.get("halow") or {}}
+    # resolve_mesh reads only the node's mesh links, and checks each against
+    # the region profile and the deployment's HaLow channel.
+    node = SimpleNamespace(mesh_links=[link])
+    try:
+        (settings,) = render.resolve_mesh(deployment, region, node)
+    except render.DeploymentError as e:
+        raise SetupError(str(e)) from e
+    values = {
+        "node_name": "joining",
+        "mesh_id": code["mesh_id"],
+        "sae": code["sae"],
+        **settings,
+    }
+    halow = link["bearer"] == "halow"
+    template = "mesh-halow.conf" if halow else "mesh-wifi.conf"
+    out.mkdir(mode=0o700, parents=True, exist_ok=True)
+    profile = out / f"wpa_supplicant-{link['interface']}.conf"
+    fd = os.open(profile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:  # carries the mesh passphrase
+        f.write(render._fill(template, values))
+    supplicant = "/usr/local/sbin/wpa_supplicant_s1g" if halow else "wpa_supplicant"
+    iface = link["interface"]
+    # The cable's steps with the radio in the cable's place, so the two ways
+    # in stay the same: bat0, bridge loop avoidance off, networkd told first.
+    steps = [
+        [iface if arg == UPLINK_PORT else arg for arg in cmd]
+        for cmd in uplink_for_join(mesh_exists=mesh_exists)
+    ]
+    ip = "/usr/sbin/ip"
+    steps.insert(
+        steps.index([ip, "link", "set", iface, "up"]),
+        [ip, "link", "set", iface, "mtu", "1560"],
+    )
+    return [
+        [supplicant, "-B", "-D", "nl80211", "-i", iface, "-c", str(profile)],
+        *steps,
+    ]
+
+
+def join_uplink(
+    staging: Path,
+    run: Callable[..., Any] = subprocess.run,
+    mesh_exists: bool | None = None,
+    runtime: Path = NETWORKD_RUNTIME,
+    nmcli: Path = NMCLI,
+    *,
+    port: str = UPLINK_PORT,
+    steps: list[list[str]] | None = None,
+) -> int:
+    """As root: reach the host's network, or leave the reason for the page.
+
+    By the cable, or by a mesh radio when ``port`` and ``steps`` name it
+    (radio_join_commands()).
+    """
+    if mesh_exists is None:
+        mesh_exists = (SYS_NET / JOIN_MESH).exists()
+    runtime.mkdir(parents=True, exist_ok=True)
+    out = runtime / JOIN_NETWORK_FILE
+    out.write_text(join_network_file(join_address()), "utf-8")
+    out.chmod(0o644)  # networkd reads it as its own user
+    if nmcli.exists():
+        # Raspberry Pi OS: in setup mode NetworkManager still runs this port.
+        run([str(nmcli), "device", "set", port, "managed", "no"], check=False)
+    report = staging / UPLINK_ERROR
+    for cmd in steps or uplink_for_join(mesh_exists=mesh_exists):
+        r = run(cmd, capture_output=True, text=True, check=False)
+        if r.returncode != 0:
+            reason = f"{' '.join(cmd[1:])}: {r.stderr.strip()}"
+            report.write_text(reason + "\n", "utf-8")
+            report.chmod(0o644)
+            print(f"uplink not ready: {reason}", file=sys.stderr)
+            return 1
+    report.unlink(missing_ok=True)
+    return 0
 
 
 def write_conf(
@@ -1392,7 +1649,11 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
         return {"ssid": kept["SETUP_SSID"]}
     suffix = rand(2).hex().upper()
     ssid = f"FTX-SETUP-{suffix}"
-    deployment, node, env = host_config("FTX setup", ssid, rand(16).hex(), rand)
+    # The suffix is in the name because the mesh addresses come from it
+    # (ftx_render.node_mac): nodes with one name cannot join a host together.
+    deployment, node, env = host_config(
+        f"FTX setup {suffix}", ssid, rand(16).hex(), rand
+    )
     # A subnet apart from the deployment's, so a client in setup mode can reach
     # the host at 10.77.0.1 over its uplink port without its own address in the way.
     deployment["lan"] = {"prefix": SETUP_LAN, "authority_address": SETUP_ADDRESS}
@@ -1820,6 +2081,12 @@ class NodeRegistry:
 
 # --- the pages ----------------------------------------------------------------
 
+#: BB-3: what the page says when one password is given for both.
+REUSED_NOTE = (
+    "use different passwords: everyone in the exercise gets the Wi-Fi one, and "
+    "the admin one controls this host"
+)
+
 #: The two password boxes of the Wi-Fi password form.
 AP_PASSWORD_FIELDS = (
     f"<label>Wi-Fi password ({MIN_PASSWORD} to {MAX_PASSWORD} characters)"
@@ -1879,6 +2146,7 @@ STYLE = (
     ".choice b{display:block}"
     ".choice span{display:block;color:var(--sub);font-size:.9em;font-weight:400}"
     ".code{font-size:2.4em;font-weight:700;letter-spacing:.1em}"
+    ".joincode{font-size:1.2em;font-weight:700;letter-spacing:.05em}"
     ".bad{color:var(--bad)}.ok{color:var(--ok)}"
     ".note{border-radius:10px;padding:10px 12px;background:var(--chip);"
     "margin:0 0 12px}"
@@ -2098,6 +2366,10 @@ class Wizard:
         self.pull: Pull | None = None
         self.plan: dict[str, Any] | None = None
         self.added: list[str] = []
+        #: The Wi-Fi password set from this page since it started (BB-3). The
+        #: stored one is readable by root only, so after a restart in setup mode
+        #: the host form cannot compare.
+        self.wifi_password: str | None = None
 
     # --- setup mode: one page on every node --------------------------------
 
@@ -2143,8 +2415,13 @@ class Wizard:
         except PasswordError as e:
             raise SetupError(str(e)) from e
         first = self.in_setup_mode()
+        if not first and hmac.compare_digest(
+            pw.encode(), self.admin_password().encode()
+        ):
+            raise SetupError(REUSED_NOTE)
         name = html.escape(self.wifi_name())
         self.request({"ap_password": pw})
+        self.wifi_password = pw
         return page(
             "Password saved",
             card(
@@ -2157,6 +2434,8 @@ class Wizard:
                     "nodes take it from this host within a few minutes, if "
                     "they can reach it and <b>Local CA trust</b> in the guide was "
                     "done; until then they keep the old one.</p>"
+                    "<p>If the old password still works after a minute, nothing "
+                    "changed: this page then says why.</p>"
                 )
             ),
             step=1 if first else 0,
@@ -2175,35 +2454,56 @@ class Wizard:
             "host. Pick this on the first node.</span></a>"
             "<form method=post action=client><button class=choice>"
             "<b>Join a TAK host</b><span>Any other node. Plug a cable from it "
-            "into the host first.</span></button></form>",
+            "into the host first.</span></button></form>"
+            + (
+                "<a class=choice href=radio-join><b>Join a TAK host by radio</b>"
+                "<span>No cable needed. Type the join code from the host's "
+                "page.</span></a>"
+                if self.radio_link()
+                else ""
+            ),
             step=2,
         )
 
-    def host_form_page(self, note: str = "") -> bytes:
-        """Ask for the TAK host's details, the last step of its first setup."""
+    def host_form_page(
+        self, note: str = "", form: dict[str, str] | None = None
+    ) -> bytes:
+        """Ask for the TAK host's details, the last step of its first setup.
+
+        ``form`` is what was typed before a refusal: all but the passwords is
+        put back (BB-4).
+        """
         if self.ap_open():
             return self.ap_password_page(note)
+        typed = form or {}
+        days = typed.get("cert_days", DEFAULT_CERT_LIFETIME)
         lifetimes = "".join(
-            f"<option value={k}{' selected' if k == DEFAULT_CERT_LIFETIME else ''}>"
+            f"<option value={k}{' selected' if k == days else ''}>"
             f"{html.escape(v)}</option>"
             for k, v in CERT_LIFETIMES.items()
         )
+        extra = any(typed.get(k) for k in ("halow_channel", "halow_op_class"))
+        opened = " open" if extra or days != DEFAULT_CERT_LIFETIME else ""
+
+        def put(name: str) -> str:
+            return f'name={name} value="{html.escape(typed.get(name, ""))}"'
+
         return page(
             "Name the exercise",
             problem(note)
             + card(
                 "<form method=post action=host>"
-                "<label>Exercise name<input name=exercise required></label>"
-                "<label>Wi-Fi name<input name=ssid required></label>"
+                f"<label>Exercise name<input {put('exercise')} required></label>"
+                f"<label>Wi-Fi name<input {put('ssid')} required></label>"
                 f"<label>Admin password ({MIN_ADMIN_PASSWORD} or more characters)"
                 "<input name=password type=password autocomplete=new-password "
                 "required></label>"
                 "<label>Same password again<input name=password2 type=password "
                 "autocomplete=new-password required></label>"
-                "<details><summary>More options</summary>"
+                f"<details{opened}><summary>More options</summary>"
                 "<label>HaLow channel (only with a HaLow HAT; leave empty "
-                "otherwise)<input name=halow_channel inputmode=numeric></label>"
-                "<label>HaLow operating class<input name=halow_op_class "
+                f"otherwise)<input {put('halow_channel')} inputmode=numeric></label>"
+                f"<label>HaLow operating class<input {put('halow_op_class')} "
                 "inputmode=numeric></label>"
                 "<label>Phone certificates last"
                 f"<select name=cert_days>{lifetimes}</select></label>"
@@ -2215,11 +2515,62 @@ class Wizard:
             step=3,
         )
 
+    def radio_link(self, halow: bool | None = None) -> dict[str, str] | None:
+        """Return the mesh radio a new node joins by, preferring HaLow.
+
+        halow: True only a HaLow radio, False only a Wi-Fi mesh radio. A bearer
+        with two candidates is left out, as with_mesh_links leaves it out.
+        """
+        links = detect_mesh_links(self.sys_net) or []
+        for bearer in ("halow", "wifi"):
+            if halow is not None and halow != (bearer == "halow"):
+                continue
+            found = [link for link in links if link["bearer"] == bearer]
+            if len(found) == 1:
+                return found[0]
+        return None
+
+    def radio_join_page(self, note: str = "") -> bytes:
+        """Ask for the join code that takes a new node to the host by radio."""
+        if self.ap_open():
+            return self.ap_password_page(note)
+        return page(
+            "Type the join code",
+            problem(note)
+            + card(
+                "<p>It is on the host's page, under <b>Nodes</b>.</p>"
+                "<form method=post action=radio-join>"
+                "<label>Join code<input name=code autocomplete=off "
+                "autocapitalize=characters spellcheck=false required></label>"
+                "<button class=primary>Join by radio</button></form>"
+            )
+            + "<p class=hint>The host still approves this node with a six-digit "
+            'code.</p><p><a href="./">Back</a></p>',
+            step=3,
+        )
+
+    def setup_radio_join(self, form: dict[str, str]) -> bytes:
+        """Join the host's mesh with the code typed, then ask to join."""
+        code = parse_join_code(form.get("code", ""))
+        link = self.radio_link(halow=True if "halow" in code else False)
+        if link is None:
+            raise SetupError(
+                "This node has no single mesh radio of the kind the code is for. "
+                "Join by cable instead."
+            )
+        self.request({"radio_join": {"code": form["code"], **link}})
+        self.joining = {"token": None, "code": None, "tries": 0}
+        return self.setup_client_poll()
+
     def setup_host(self, form: dict[str, str]) -> bytes:
         """Make this node the host of a new deployment."""
         pw = form.get("password", "")
         if pw != form.get("password2", ""):
             raise SetupError("the two passwords do not match")
+        if self.wifi_password and hmac.compare_digest(
+            pw.encode(), self.wifi_password.encode()
+        ):
+            raise SetupError(REUSED_NOTE)
         deployment, node, env = host_config(
             form.get("exercise", ""),
             form.get("ssid", ""),
@@ -2275,11 +2626,17 @@ class Wizard:
                 j["token"], j["code"] = body["token"], body["code"]
             status, body = self.host("/setup/node/status", token=j["token"])
         except (OSError, ValueError, KeyError, TypeError):
+            try:
+                reason = (self.staging / UPLINK_ERROR).read_text("utf-8").strip()
+            except OSError:
+                reason = ""
+            failed = f"The link to the host did not start: {reason}" if reason else ""
             return page(
                 "Looking for the TAK host",
-                card(
-                    "<p>No answer yet. Check the cable to the host, and that the "
-                    "host is set up. This page tries again every 5 seconds.</p>"
+                problem(failed)
+                + card(
+                    "<p>No answer yet. Check the cable or the join code, and that "
+                    "the host is set up. This page tries again every 5 seconds.</p>"
                 ),
                 refresh=True,
                 step=3,
@@ -2355,7 +2712,12 @@ class Wizard:
             if k.strip() == "REPLICA_TOKEN":
                 expected = v.strip()
         replica = _load("ftx_replica", HERE / "ftx_replica.py")
-        return replica.serve(name, token, expected, self.replica_dir)
+        try:
+            return replica.serve(name, token, expected, self.replica_dir)
+        except PermissionError:
+            # BB-38: after a takeover the copy this node pulled as standby is
+            # root's, until its own first export replaces it.
+            return None
 
     def _backup_html(self) -> str:
         """Show only the B-26 host export record, never infer a successful pull."""
@@ -2400,6 +2762,31 @@ class Wizard:
                 "<b class=bad>Host export unavailable.</b> Check the host clock, "
                 "storage and export service. Refresh this page after the next export."
             )
+
+    def _join_code_html(self) -> str:
+        """Show the code a new node types to join this host by radio, if any."""
+        import yaml
+
+        if self.conf is None:
+            return ""
+        try:
+            dep = yaml.safe_load((self.conf / "deployment.yml").read_text("utf-8"))
+            sae = read_env_file(self.conf / JOIN_SECRETS).get("MESH_SAE", "")
+        except (OSError, ValueError, yaml.YAMLError):
+            return ""
+        code = join_code(dep if isinstance(dep, dict) else {}, sae)
+        if code is None:
+            return (
+                "<h3>Add a node</h3><p class=hint>Plug it into this one with a "
+                "cable. This exercise was set up before join codes, so a node "
+                "joins by cable only.</p>"
+            )
+        return (
+            f"<h3>Join code</h3><p class=joincode>{html.escape(code)}</p>"
+            "<p class=hint>Type it on a new node to join by radio, or use a "
+            "cable. Like the Wi-Fi password, it lets a node onto the network; "
+            "you still approve each node.</p>"
+        )
 
     def _nodes_html(self, csrf: str) -> str:
         waiting = self.registry.pending()
@@ -2464,7 +2851,11 @@ class Wizard:
             "<button>Set the clock from this phone</button></form>"
         )
 
-        needs = [self._nodes_html(csrf), self._callsign_html()]
+        needs = [
+            f"<h3>Did not work</h3><p class=bad>{html.escape(line)}. Try again.</p>"
+            for line in failed_steps(self.staging)
+        ]
+        needs += [self._nodes_html(csrf), self._callsign_html()]
         if not clock_set:
             needs.append(
                 "<h3>Clock not set</h3><p>Host clock: not checked yet. Set it from "
@@ -2545,7 +2936,9 @@ class Wizard:
                 "</details>"
             )
         )
-        parts.append(card("<h2>Nodes</h2>" + self._backup_html()))
+        parts.append(
+            card("<h2>Nodes</h2>" + self._join_code_html() + self._backup_html())
+        )
         parts.append(card(self._radios_html(csrf)))
         parts.append(
             card(
@@ -2800,7 +3193,7 @@ class Wizard:
         """Explain why it is too early to disconnect all native clients."""
         if self.conf and (self.conf / RELOAD_PENDING).exists():
             return "Certificate blocklist reload unconfirmed. Wait and retry."
-        if (self.staging / "request.json").exists():
+        if request_waiting(self.staging):
             return "A setup action is pending. Wait for it to finish."
         return ""
 
@@ -2840,7 +3233,7 @@ class Wizard:
             raise SetupError("This phone did not send its time.") from None
         if not math.isfinite(offset) or abs(offset) > CLOCK_LIMIT_S:
             raise SetupError("This phone's time is not usable. Check its clock.")
-        if (self.staging / "request.json").exists():
+        if request_waiting(self.staging):
             raise SetupError("A setup action is pending. Retry after it finishes.")
         self.request({"clock_offset": round(offset, 3)})
         return f"Clock change requested ({offset:+.0f} s). Reload to see the result."
@@ -2978,7 +3371,10 @@ class Wizard:
     def users(self, form: dict[str, str]) -> bytes:
         """Create users and show their passwords once."""
         names = parse_usernames(form.get("names", ""))
-        rows = add_users(names, self.admin_password(), self.api())
+        try:
+            rows = add_users(names, self.admin_password(), self.api())
+        except (OSError, http.client.HTTPException) as e:
+            raise SetupError("the TAK server did not answer; nobody was added") from e
         self.added += [n for n, _pw, outcome in rows if outcome == "created"]
         trs = "".join(
             f"<tr><td>{html.escape(n)}</td><td><code>{html.escape(pw)}</code></td>"
@@ -3135,8 +3531,11 @@ def make_handler(wiz: Wizard) -> type:
             if wiz.in_setup_mode():
                 if not on_setup_wifi(self._client()):
                     return self._not_setup_wifi()
-                if self.path.rstrip("/").rsplit("/", 1)[-1] == "host":
+                last = self.path.rstrip("/").rsplit("/", 1)[-1]
+                if last == "host":
                     return self._send(wiz.host_form_page())
+                if last == "radio-join":
+                    return self._send(wiz.radio_join_page())
                 return self._send(wiz.setup_home())
             if self.path == SETUP_PREFIX + "node/status":
                 values = self.headers.get_all("Authorization", [])
@@ -3198,9 +3597,14 @@ def make_handler(wiz: Wizard) -> type:
                             return self._send(wiz.setup_host(form))
                         except SetupError as e:
                             # Stay on the host's step: the details were just typed.
-                            return self._send(wiz.host_form_page(str(e)), 400)
+                            return self._send(wiz.host_form_page(str(e), form), 400)
                     if action == "client":
                         return self._send(wiz.setup_client_start())
+                    if action == "radio-join":
+                        try:
+                            return self._send(wiz.setup_radio_join(form))
+                        except SetupError as e:
+                            return self._send(wiz.radio_join_page(str(e)), 400)
                 except SetupError as e:
                     return self._send(wiz.setup_home(str(e)), 400)
                 return self._send(wiz.setup_home())
@@ -3307,6 +3711,46 @@ def read_env(path: Path, key: str) -> str:
     raise SystemExit(f"{key} is not in {path}")
 
 
+def join_by_radio(
+    conf: Path,
+    ask: dict[str, Any],
+    staging: Path,
+    sys_net: Path = SYS_NET,
+    join: Callable[..., int] | None = None,
+) -> int:
+    """As root: bring up the mesh radio a node in setup mode joins the host by.
+
+    The page's request is checked again here: the code, and a radio this node
+    really has, of the bearer named.
+    """
+    import yaml
+
+    if not (conf / SETUP_MARKER).exists():
+        print("radio join refused: this node is already set up", file=sys.stderr)
+        return 1
+    try:
+        code = parse_join_code(str(ask.get("code", "")))
+    except SetupError as e:
+        print(f"radio join refused: {e}", file=sys.stderr)
+        return 1
+    link = {"interface": ask.get("interface"), "bearer": ask.get("bearer")}
+    if link not in (detect_mesh_links(sys_net) or []):
+        print("radio join refused: no such mesh radio", file=sys.stderr)
+        return 1
+    render = _load("ftx_render", HERE / "ftx_render.py")
+    dep = yaml.safe_load((conf / "deployment.yml").read_text("utf-8"))
+    mesh_exists = (sys_net / JOIN_MESH).exists()
+    try:
+        steps = radio_join_commands(
+            link, code, render.load_region(dep["region"]), mesh_exists=mesh_exists
+        )
+    except (SetupError, render.DeploymentError) as e:
+        print(f"radio join refused: {e}", file=sys.stderr)
+        return 1
+    join = join or join_uplink
+    return join(staging, mesh_exists=mesh_exists, port=link["interface"], steps=steps)
+
+
 def main(argv: list[str]) -> int:
     """Command-line entry point."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -3334,24 +3778,30 @@ def main(argv: list[str]) -> int:
         publish_manifest(a.maps, list(dep.get("maps") or []))
         return 0
     if a.command == "apply":
-        req = staging / "request.json"
+        req = staging / REQUEST
         if (a.conf / CONFIG_PENDING).exists():
             return apply_configuration(a.conf, req, {})
         body = json.loads(req.read_text())
+        if body.get("configure"):
+            # Stays in place until its private copy is durable.
+            return apply_configuration(a.conf, req, body["configure"])
+        req = claim_request(staging)
+        body = json.loads(req.read_text())
         if body.get("uplink"):
             req.unlink()
-            for cmd in uplink_for_join():
-                subprocess.run(cmd, check=False)  # noqa: S603 - fixed commands
-            return 0
-        if body.get("configure"):
-            return apply_configuration(a.conf, req, body["configure"])
+            return join_uplink(staging)
+        if body.get("radio_join"):
+            req.unlink()
+            return join_by_radio(a.conf, body["radio_join"], staging)
         if "ap_password" in body:
             req.unlink()
             try:
                 apply_password(a.conf, str(body["ap_password"]), SETUP_MARKER)
             except (PasswordError, OSError, subprocess.CalledProcessError) as e:
                 print(f"Wi-Fi password not changed: {e}", file=sys.stderr)
+                report_step(staging, "wifi-password", str(e))
                 return 1
+            report_step(staging, "wifi-password", None)
             print("Wi-Fi password changed")
             if Path(REPLICA_EXPORT_UNIT).exists():
                 # The standby's copy of this host holds the password too.
@@ -3440,11 +3890,17 @@ def main(argv: list[str]) -> int:
                     "Disconnect refused. Check the blocklist and retry.",
                     file=sys.stderr,
                 )
+                report_step(staging, "disconnect", "the blocklist is still loading")
                 return 1
-            subprocess.run(
-                ["/usr/bin/systemctl", "restart", "eud_handler_ssl.service"],
-                check=True,
-            )
+            try:
+                subprocess.run(
+                    ["/usr/bin/systemctl", "restart", "eud_handler_ssl.service"],
+                    check=True,
+                )
+            except subprocess.CalledProcessError:
+                report_step(staging, "disconnect", "the TAK service did not restart")
+                raise
+            report_step(staging, "disconnect", None)
             print("CoT service restarted. Check client reconnection.")
             return 0
         render = _load("ftx_render", HERE / "ftx_render.py")
@@ -3461,10 +3917,10 @@ def main(argv: list[str]) -> int:
                     ["/usr/bin/systemctl", "restart", "ftx-martin.service"],
                     check=False,
                 ),
+                req_path=req,
             )
         except Exception as e:
-            # Moved aside, or the path unit would run this again at once.
-            req = staging / "request.json"
+            # Kept for a person to read; a later request may already wait.
             if req.exists():
                 os.replace(req, staging / "request.failed")
             (staging / "apply-error.txt").write_text(f"{e}\n")
@@ -3486,6 +3942,8 @@ def main(argv: list[str]) -> int:
         )
         print("copied" if done else "current")
         return 0
+    # Left by a power cut in the middle of a root step: nothing will finish it.
+    (staging / WORKING).unlink(missing_ok=True)
     api = lambda: OtsApi(a.api)  # noqa: E731
     wiz = Wizard(
         Gate(admin_verifier(api)),
