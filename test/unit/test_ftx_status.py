@@ -13,6 +13,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location(
     "ftx_status", ROOT / "os" / "ftx-2027-iec" / "ftx_status.py"
@@ -247,3 +249,54 @@ def test_the_host_shows_a_callsign_two_devices_tried(tmp_path: Path) -> None:
     assert st.callsigns_unique(report, lambda: now)() == "unknown"
     names = [n for n, _ in st.checks_for({"role": "authority"}, "10.77.0.1")]
     assert "No callsign used by two devices" in names
+
+
+def _systemctl(monkeypatch: object, state: str, sub: str, restarts: int) -> None:
+    out = f"ActiveState={state}\nSubState={sub}\nNRestarts={restarts}\n"
+    monkeypatch.setattr(
+        st.subprocess,
+        "run",
+        lambda *a, **_k: st.subprocess.CompletedProcess(a, 0, out, ""),
+    )
+
+
+@pytest.mark.parametrize(
+    ("state", "sub", "restarts", "expected"),
+    [
+        ("activating", "start-pre", 0, "unknown"),  # a first start
+        ("activating", "start-pre", 1, "unknown"),
+        ("activating", "auto-restart", 40, "bad"),  # BB-2: a restart loop
+        ("activating", "start-pre", 40, "bad"),
+        ("active", "running", 40, "ok"),  # recovered
+        ("failed", "failed", 0, "bad"),
+        ("inactive", "dead", 0, "bad"),
+        ("", "", 0, "unknown"),
+    ],
+)
+def test_a_restart_loop_is_bad(
+    monkeypatch: object, state: str, sub: str, restarts: int, expected: str
+) -> None:
+    _systemctl(monkeypatch, state, sub, restarts)
+    assert st.unit_active("ftx-lora-gw.service")() == expected
+
+
+def test_a_mesh_radio_that_is_fitted_but_down_is_bad() -> None:
+    """BB-8: presence and driver both read ok on 2026-12-18 with the mesh down."""
+    point = "Interface wmesh0\n\ttype mesh point\n\tchannel 36 (5180 MHz)\n"
+    up = {"ifname": "wmesh0", "flags": ["UP", "LOWER_UP"], "master": "bat0"}
+    peers = "header\nwmesh0  aa:bb:cc:dd:ee:ff  0.4s\neth0  aa:bb:cc:dd:ee:01  0.1s\n"
+
+    def state(links: object, info: object = point) -> str:
+        return st.mesh_joined("wmesh0", links, info, peers)["state"]
+
+    row = st.mesh_joined("wmesh0", [up], point, peers)
+    assert (row["state"], row["note"]) == ("ok", "1 neighbour")
+    # One node alone is not a fault.
+    alone = st.mesh_joined("wmesh0", [up], point, "header\n")
+    assert (alone["state"], alone["note"]) == ("ok", "0 neighbours")
+    assert state([{**up, "flags": ["UP", "NO-CARRIER"]}]) == "bad"
+    assert state([{**up, "master": None}]) == "bad"
+    assert state([up], "Interface wmesh0\n\ttype managed\n") == "bad"
+    assert state([]) == "bad"
+    assert state(None) == "unknown"
+    assert state([up], None) == "unknown"

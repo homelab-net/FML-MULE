@@ -59,6 +59,12 @@ LINKS_STATE = Path("/var/lib/fml-ftx/links.json")
 #: connection to it says the HaLow path to that node carries traffic.
 PORTAL_PORT = 80
 
+#: Automatic restarts after which a unit that is not active counts as failed.
+RESTART_LOOP = 3
+IP = "/usr/sbin/ip"
+IW = "/usr/sbin/iw"
+BATCTL = "/usr/sbin/batctl"
+
 Check = Callable[[], str]
 
 
@@ -68,7 +74,12 @@ def unit_active(unit: str) -> Check:
     def run() -> str:
         try:
             r = subprocess.run(  # noqa: S603 (fixed argv, no shell)
-                ["/usr/bin/systemctl", "is-active", unit],
+                [
+                    "/usr/bin/systemctl",
+                    "show",
+                    unit,
+                    "--property=ActiveState,SubState,NRestarts",
+                ],
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -76,10 +87,15 @@ def unit_active(unit: str) -> Check:
             )
         except (OSError, subprocess.TimeoutExpired):
             return "unknown"
-        state = r.stdout.strip()
+        values = dict(x.split("=", 1) for x in r.stdout.splitlines() if "=" in x)
+        state = values.get("ActiveState")
         if state == "active":
             return "ok"
         if state in ("inactive", "failed", "deactivating"):
+            return "bad"
+        # A first start is unknown. One that keeps failing is not: the LoRa
+        # gateway restarted more than 40 times as "unknown" on 2026-12-18.
+        if int(values.get("NRestarts") or 0) >= RESTART_LOOP:
             return "bad"
         return "unknown"
 
@@ -323,6 +339,57 @@ def mesh_presence(
     return rows
 
 
+def mesh_joined(
+    name: str, links: object, info: str | None, neighbours: str | None
+) -> dict[str, str]:
+    """Report whether one mesh radio carries the mesh, and who it hears.
+
+    Presence and driver both read ``ok`` for five hours on 2026-12-18 while the
+    radio was down. No neighbour is not a fault: the node may be the only one.
+    """
+    row = {"label": f"Mesh radio {name} joined", "state": "unknown"}
+    if not isinstance(links, list) or info is None:
+        return row
+    link = next((x for x in links if x.get("ifname") == name), {})
+    joined = (
+        "LOWER_UP" in link.get("flags", [])
+        and link.get("master") == "bat0"
+        and "type mesh point" in info
+    )
+    if not joined:
+        return {**row, "state": "bad"}
+    if neighbours is None:
+        return {**row, "state": "ok"}
+    count = sum(x.split()[:1] == [name] for x in neighbours.splitlines())
+    return {
+        **row,
+        "state": "ok",
+        "note": f"{count} neighbour" + ("" if count == 1 else "s"),
+    }
+
+
+def output(cmd: list[str]) -> str | None:
+    """Return a command's output, or None when it cannot run or fails."""
+    try:
+        r = subprocess.run(  # noqa: S603 (fixed argv, no shell)
+            cmd, capture_output=True, text=True, timeout=5, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def mesh_state(node: dict[str, Any]) -> list[dict[str, str]]:
+    """Return one row for each configured mesh radio, from the kernel's view."""
+    names = node.get("mesh_links", [])
+    if not names:
+        return []
+    text = output([IP, "-j", "link", "show"])
+    links = json.loads(text) if text else None
+    peers = output([BATCTL, "meshif", "bat0", "neighbors", "-H"])
+    return [mesh_joined(n, links, output([IW, "dev", n, "info"]), peers) for n in names]
+
+
 def evaluate(checks: list[tuple[str, Check]]) -> list[dict[str, str]]:
     """Run every check; a check that raises is ``unknown``, never ``ok``."""
     results = []
@@ -366,7 +433,7 @@ def main(argv: list[str]) -> int:
     node = json.loads(a.node.read_text("utf-8"))
     authority = a.authority or f"ots.{node.get('domain', 'invalid')}"
     results = evaluate(checks_for(node, authority)) + mesh_presence(node)
-    results += link_checks(peers(node))
+    results += mesh_state(node) + link_checks(peers(node))
     write(node, results, a.out)
     return 0
 
