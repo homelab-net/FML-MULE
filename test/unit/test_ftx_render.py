@@ -986,3 +986,32 @@ def test_network_install_preserves_previous_file_on_write_failure(
     assert apply() == 0
     assert live.read_bytes() == updated
     assert live.stat().st_mode == mode
+
+
+def test_each_node_broadcasts_on_its_own_24_ghz_channel(tmp_path: Path) -> None:
+    # Program Owner, 2026-12-18: host on the deployment's channel (6), node 2
+    # on 1, node 3 on 11, then round again.
+    d = dep()
+    d["wifi"]["channel"] = 6
+    s = r.read_secrets(secrets_file(tmp_path))
+    seen = {}
+    for index in (1, 2, 3, 4):
+        n = node("mule-a" if index == 1 else "mule-b")
+        n["index"] = index
+        if index > 2:
+            n["name"] = f"mule-{index}"
+            n["address"] = f"10.77.0.{index}"
+        out = tmp_path / str(index)
+        r.render(d, n, s, out)
+        text = (out / "etc/hostapd/ftx.conf").read_text()
+        seen[index] = int(text.split("\nchannel=")[1].split("\n")[0])
+    assert seen == {1: 6, 2: 1, 3: 11, 4: 6}
+
+
+def test_node_channels_cover_the_three_and_leave_5_ghz_alone() -> None:
+    ap = {"hw_mode": "g", "channel": 6, "country": "US", "ieee80211ac": 0}
+    assert [r.node_ap(ap, i)["channel"] for i in range(1, 7)] == [6, 1, 11, 6, 1, 11]
+    ap1 = {**ap, "channel": 1}
+    assert [r.node_ap(ap1, i)["channel"] for i in (1, 2, 3)] == [1, 6, 11]
+    five = {"hw_mode": "a", "channel": 149, "country": "US", "ieee80211ac": 1}
+    assert r.node_ap(five, 2) == five
