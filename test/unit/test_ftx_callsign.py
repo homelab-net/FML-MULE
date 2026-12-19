@@ -25,6 +25,10 @@ NOW = 1_800_000_000.0
 
 #: OpenTAKServer 1.8.4's own EUD insert, as patch_eud_handler expects it.
 HANDLER = """class EudHandler:
+    def on_channel_open(self, channel):
+        self.rabbit_channel = channel
+        self.rabbit_channel.add_on_close_callback(self.on_channel_close)
+
     def setup(self):
         try:
             self.rabbit_channel = None
@@ -151,3 +155,42 @@ def test_an_unreadable_report_is_logged(
 def test_the_report_folder_gives_its_group_to_the_report() -> None:
     install = (ROOT / "install.sh").read_text()
     assert 'install -d -m 2750 -o ots -g ftx-setup "$STATE/ots-reports"' in install
+
+
+def test_the_eud_handler_keeps_its_broker_calls_on_the_loop() -> None:
+    """Phones went silent after reconnecting: see ftx_channel.py."""
+    out = patch.patch_eud_handler(HANDLER)
+    assert out.count("LoopChannel(") == 1
+    # After upstream's own assignment, before it adds the close callback.
+    assert out.index("self.rabbit_channel = channel") < out.index("LoopChannel(")
+    assert out.index("LoopChannel(") < out.index("add_on_close_callback")
+    assert patch.patch_eud_handler(out) == out
+    scope: dict = {}
+    exec(compile(out, "synthetic-EudHandler.py", "exec"), {"sqlalchemy": None}, scope)  # noqa: S102
+    handler = scope["EudHandler"]()
+
+    class Connection:
+        ioloop = object()
+
+    class Channel:
+        def add_on_close_callback(self, _cb: object) -> None:
+            pass
+
+    handler.rabbit_connection, handler.iothread = Connection(), object()
+    handler.on_channel_close = None
+    import sys
+    import types
+
+    pkg = types.ModuleType("opentakserver")
+    pkg.ftx_channel = _load("ftx_channel", ROOT / "ftx_channel.py")  # type: ignore[attr-defined]
+    sys.modules.setdefault("opentakserver", pkg)
+    sys.modules["opentakserver.ftx_channel"] = pkg.ftx_channel  # type: ignore[attr-defined]
+    try:
+        channel = Channel()
+        handler.on_channel_open(channel)
+    finally:
+        sys.modules.pop("opentakserver.ftx_channel", None)
+        if sys.modules.get("opentakserver") is pkg:
+            del sys.modules["opentakserver"]
+    assert type(handler.rabbit_channel).__name__ == "LoopChannel"
+    assert handler.rabbit_channel._channel is channel
