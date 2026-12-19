@@ -37,7 +37,14 @@ Type=notify
 WatchdogSec=180s
 TimeoutStartSec=5min
 User=ftx-gw
-Group=dialout
+# The certificate directory is open to the ftx-gw group only, so that has to be
+# the service's own group. With Group=dialout the process had no ftx-gw group:
+# the user's own group is in the password file, not listed as a membership, and
+# Group= replaced it. Every start on a Pi ended "Resource not found ... gw.pem"
+# (2026-12-18). systemd.exec(5), SupplementaryGroups=: "Sets the supplementary
+# Unix groups the processes are executed as." dialout opens the USB radio.
+Group=ftx-gw
+SupplementaryGroups=dialout
 WorkingDirectory=/opt/fml-ftx/repo
 # The standby reconciles interrupted radio refusals. The host checks
 # its new role before sending heartbeats. Without these guards the node
