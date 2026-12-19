@@ -215,6 +215,26 @@ def resolve_ap(deployment: dict[str, Any], region: dict[str, Any]) -> dict[str, 
     return {"country": country, "channel": wanted, "hw_mode": "a", "ieee80211ac": 1}
 
 
+#: The 2.4 GHz channels that do not overlap (resolve_ap permits these three).
+CHANNELS_24 = (1, 6, 11)
+
+
+def node_ap(ap: dict[str, Any], index: int) -> dict[str, Any]:
+    """Give each node its own 2.4 GHz channel, so nodes in range do not share one.
+
+    Program Owner, 2026-12-18: the host (index 1) keeps the deployment's
+    channel, the next node takes the next of 1, 6 and 11, and so on round
+    them, so only a fourth node within range of the first shares its channel.
+    Phones find the same network name on any channel. A 5 GHz access point
+    keeps the profile's one permitted channel.
+    """
+    if ap["hw_mode"] != "g" or ap["channel"] not in CHANNELS_24:
+        return ap
+    first = ap["channel"]
+    order = (first, *(c for c in CHANNELS_24 if c != first))
+    return {**ap, "channel": order[(index - 1) % len(order)]}
+
+
 def resolve_node(deployment: dict[str, Any], node: dict[str, Any]) -> Node:
     """Validate one node against its deployment and return its resolved values."""
     lan = deployment.get("lan") or {}
@@ -898,7 +918,9 @@ def render(
     """Write every file for one node under out/, and return what was written."""
     n = check(deployment, node, root)
     _check_secrets(n, secrets)
-    ap = resolve_ap(deployment, load_region(deployment["region"], root))
+    ap = node_ap(
+        resolve_ap(deployment, load_region(deployment["region"], root)), n.index
+    )
     maps = resolve_maps(deployment)
     vals = values_for(deployment, n, maps, ap, secrets)
     written = []

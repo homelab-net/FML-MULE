@@ -17,7 +17,9 @@ lan:
 wifi:
   ssid: FTX-EXAMPLE
   # Omit to use the region profile's ap_channel (149, 5 GHz). 1, 6 or 11 move
-  # the access point to 2.4 GHz for range, as the profile permits.
+  # the access point to 2.4 GHz for range, as the profile permits. On 2.4 GHz
+  # this is the host's channel; the other nodes take the next of 1, 6 and 11
+  # by node number (ftx_render.node_ap).
   channel: 6
 meshtastic:
   # The radios' private primary channel name. Its key is set on the radios, not
