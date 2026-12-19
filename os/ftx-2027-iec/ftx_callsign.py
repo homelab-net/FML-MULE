@@ -104,7 +104,10 @@ def recent(path: Path = REPORT, now: float | None = None, within: float = 3600) 
     now = time.time() if now is None else now
     try:
         entries = json.loads(path.read_text("utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return []  # no clash yet
+    except (OSError, ValueError) as e:
+        log.warning("cannot read the callsign report: %s", e)
         return []
     if not isinstance(entries, list):
         return []

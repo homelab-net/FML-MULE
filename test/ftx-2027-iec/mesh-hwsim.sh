@@ -242,8 +242,12 @@ sys.path.insert(0, f"{w}/os/ftx-2027-iec")
 import ftx_render as r, ftx_setup as su
 region = r.load_region("xx-lab-hwsim", Path(w))
 link = {"interface": "mesh0", "bearer": "wifi"}
-for cmd in su.radio_join_commands(link, su.parse_join_code(code), region, Path(w) / "c"):
-    subprocess.run(cmd, check=False)
+code = su.parse_join_code(code)
+for cmd in su.radio_join_commands(link, code, region, mesh_exists=False, out=Path(w) / "c"):
+    if cmd[0] != "/usr/bin/networkctl":  # no networkd here: the address below
+        subprocess.run(cmd, check=False)
+# What join_uplink's networkd file does on a node: bat0's join address.
+subprocess.run(["ip", "addr", "add", su.join_address(), "dev", "bat0"], check=True)
 PY
 sleep 12
 check "a new node joins the mesh by radio with the join code alone" in_node c sh -c 'iw dev mesh0 station dump | grep -q "mesh plink:.*ESTAB"'

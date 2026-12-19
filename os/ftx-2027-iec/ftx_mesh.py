@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,10 @@ MESH = "bat0"
 ANCHOR = "bat0anchor"
 IP = "/usr/sbin/ip"
 BATCTL = "/usr/sbin/batctl"
+SYSTEMCTL = "/usr/bin/systemctl"
+#: A supplicant that has run this long without its radio gaining carrier is
+#: started again. A mesh point has carrier once it has joined, even alone.
+STUCK_S = 60.0
 Inventory = list[dict[str, Any]]
 
 
@@ -76,6 +81,58 @@ def reorder(links: Inventory, primary: str | None) -> list[list[str]]:
         return []
     others = [m for m in members if m != ANCHOR]
     return [[m, "nomaster"] for m in others] + [[m, "master", MESH] for m in others]
+
+
+def stuck(
+    radios: Sequence[str], links: Inventory, age: Callable[[str], float | None]
+) -> list[str]:
+    """Return radios whose supplicant has run long enough but never joined.
+
+    On 2026-12-18 NetworkManager took a joined radio. wpa_supplicant then
+    logged "Avoiding join because we already joined a mesh group" for five
+    hours. ``age`` is None while the supplicant is not running, so a radio
+    somebody stopped stays stopped.
+    """
+    flags = {x.get("ifname"): x.get("flags") for x in links}
+    return [
+        name
+        for name in radios
+        if isinstance(flags.get(name), list)
+        and "LOWER_UP" not in flags[name]
+        and (age(name) or 0.0) >= STUCK_S
+    ]
+
+
+def supplicant_age(name: str) -> float | None:
+    """Seconds since this radio's supplicant started; None if it is not active."""
+    out = subprocess.run(  # noqa: S603
+        [
+            SYSTEMCTL,
+            "show",
+            f"wpa_supplicant@{name}.service",
+            "-p",
+            "ActiveState",
+            "-p",
+            "ActiveEnterTimestampMonotonic",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    values = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    if values.get("ActiveState") != "active":
+        return None
+    started = int(values.get("ActiveEnterTimestampMonotonic") or 0)
+    return time.clock_gettime(time.CLOCK_MONOTONIC) - started / 1e6
+
+
+def restart(name: str) -> None:
+    """Start one radio's supplicant again."""
+    print(f"{name}: no mesh after {STUCK_S:.0f} s, restarting its supplicant")
+    subprocess.run(  # noqa: S603
+        [SYSTEMCTL, "restart", "--no-block", f"wpa_supplicant@{name}.service"],
+        check=False,
+    )
 
 
 def inventory() -> Inventory:
@@ -128,4 +185,11 @@ def reconcile(
 
 
 if __name__ == "__main__":
-    reconcile(Path(sys.argv[1] if len(sys.argv) > 1 else "/etc/fml-ftx/node.json"))
+    MANIFEST = Path(sys.argv[1] if len(sys.argv) > 1 else "/etc/fml-ftx/node.json")
+    for radio in stuck(
+        json.loads(MANIFEST.read_text()).get("mesh_links", []),
+        inventory(),
+        supplicant_age,
+    ):
+        restart(radio)
+    reconcile(MANIFEST)

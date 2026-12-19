@@ -59,6 +59,18 @@ LINKS_STATE = Path("/var/lib/fml-ftx/links.json")
 #: connection to it says the HaLow path to that node carries traffic.
 PORTAL_PORT = 80
 
+#: Written by ftx_replica.py pull and ftx_failover.py check on the standby.
+PULL_RESULT = Path("/var/lib/fml-ftx/replica-pull.json")
+#: Installed only on the standby node.
+PULL_TIMER = Path("/etc/systemd/system/ftx-replica-pull.timer")
+TAKEOVER_FAILED = Path("/var/lib/fml-ftx/takeover-failed.txt")
+#: Automatic restarts after which a unit that is not active counts as failed.
+RESTART_LOOP = 3
+IP = "/usr/sbin/ip"
+IW = "/usr/sbin/iw"
+BATCTL = "/usr/sbin/batctl"
+VCGENCMD = "/usr/bin/vcgencmd"
+
 Check = Callable[[], str]
 
 
@@ -68,7 +80,12 @@ def unit_active(unit: str) -> Check:
     def run() -> str:
         try:
             r = subprocess.run(  # noqa: S603 (fixed argv, no shell)
-                ["/usr/bin/systemctl", "is-active", unit],
+                [
+                    "/usr/bin/systemctl",
+                    "show",
+                    unit,
+                    "--property=ActiveState,SubState,NRestarts",
+                ],
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -76,10 +93,15 @@ def unit_active(unit: str) -> Check:
             )
         except (OSError, subprocess.TimeoutExpired):
             return "unknown"
-        state = r.stdout.strip()
+        values = dict(x.split("=", 1) for x in r.stdout.splitlines() if "=" in x)
+        state = values.get("ActiveState")
         if state == "active":
             return "ok"
         if state in ("inactive", "failed", "deactivating"):
+            return "bad"
+        # A first start is unknown. One that keeps failing is not: the LoRa
+        # gateway restarted more than 40 times as "unknown" on 2026-12-18.
+        if int(values.get("NRestarts") or 0) >= RESTART_LOOP:
             return "bad"
         return "unknown"
 
@@ -122,6 +144,10 @@ def clock_plausible(now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> 
 CLOCK_STATE = Path("/run/fml-ftx/clock.json")
 
 
+#: Phones that agree on a larger difference than this make the clock row bad.
+CLOCK_DIFFERS_S = 5.0
+
+
 def clock_confirmed(path: Path = CLOCK_STATE) -> Check:
     """Check that network time, three phones or the administrator set the clock.
 
@@ -134,9 +160,42 @@ def clock_confirmed(path: Path = CLOCK_STATE) -> Check:
             source = json.loads(path.read_text("utf-8")).get("source")
         except (OSError, ValueError, AttributeError):
             return "unknown"
-        return "ok" if source in {"network", "phones", "administrator"} else "bad"
+        if source not in {"network", "phones", "administrator"}:
+            return "bad"
+        return "bad" if clock_differs(path) else "ok"
 
     return run
+
+
+def clock_differs(path: Path = CLOCK_STATE) -> float | None:
+    """Seconds by which enough agreeing phones differ from this clock, if many."""
+    try:
+        offset = json.loads(path.read_text("utf-8")).get("phones_offset")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if isinstance(offset, int | float) and abs(offset) > CLOCK_DIFFERS_S:
+        return float(offset)
+    return None
+
+
+def clock_note(path: Path = CLOCK_STATE) -> str:
+    """Say who set the clock and when, and how far off the phones say it is."""
+    try:
+        state = json.loads(path.read_text("utf-8"))
+        source, set_at = state.get("source"), state.get("set_at")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    if source == "network":
+        note = "follows network time"
+    elif source in {"phones", "administrator"} and set_at:
+        when = time.strftime("%H:%M on %d %b", time.localtime(set_at))
+        note = f"set by the {source} at {when} node time"
+    else:
+        return "set it from the setup page"
+    if (offset := clock_differs(path)) is not None:
+        way = "ahead of" if offset > 0 else "behind"
+        note += f"; the phones are {abs(offset):.0f} s {way} it"
+    return note
 
 
 #: Written by OpenTAKServer's patched EUD handler (ftx_callsign.py) when a
@@ -272,11 +331,53 @@ def link_checks(
     return out
 
 
+STANDBY_COPY = "Standby holds a copy of the host"
+MAPS_ROW = "Maps on this node"
+MAPS_DIR = Path("/var/lib/fml-ftx/maps")
+
+
+def maps_served(folder: Path = MAPS_DIR, service: Check | None = None) -> Check:
+    """Whether the map service runs; ``unknown`` while there is nothing to serve.
+
+    The service does not start without a map, which is not a fault (BB-39).
+    """
+
+    served = service or unit_active("ftx-martin.service")
+
+    def run() -> str:
+        return served() if any(folder.glob("*.mbtiles")) else "unknown"
+
+    return run
+
+
+def with_notes(row: dict[str, str]) -> dict[str, str]:
+    """Add the sentence that says what a row's state means, where one is needed."""
+    if row["label"] == "Clock confirmed":
+        return {**row, "note": clock_note()}
+    if row["label"] == MAPS_ROW and row["state"] == "unknown":
+        return {**row, "note": "no maps installed yet"}
+    return row
+
+
+def standby_copy_ok(path: Path | None = None) -> Check:
+    """Whether the standby fetched a copy, and did not refuse the last one."""
+
+    def run() -> str:
+        try:
+            text = (path or PULL_RESULT).read_text("utf-8")
+        except FileNotFoundError:
+            return "bad"  # none yet: a takeover would have nothing to start from
+        return "bad" if json.loads(text)["refused"] else "ok"
+
+    return run
+
+
 def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
     """Return the checks one node runs, from its manifest."""
     out: list[tuple[str, Check]] = [
         ("Wi-Fi access point", unit_active("ftx-hostapd.service")),
-        ("Maps on this node", unit_active("ftx-martin.service")),
+        ("Addresses and names for phones", unit_active("dnsmasq.service")),
+        (MAPS_ROW, maps_served()),
         (
             "TAK server reachable",
             tcp_open(authority, OTS_SSL_PORT),
@@ -292,6 +393,10 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
         out.append(("No callsign used by two devices", callsigns_unique()))
         if TAKEOVER.exists():
             out.append(("Blocked list current after takeover", takeover_blocks()))
+    if PULL_TIMER.exists() and node.get("role") != "authority":
+        out.append((STANDBY_COPY, standby_copy_ok()))
+    if TAKEOVER_FAILED.exists():
+        out.append(("Last takeover attempt worked", lambda: "bad"))
     if node.get("lora"):
         out.append(("Meshtastic gateway", unit_active("ftx-lora-gw.service")))
     return out
@@ -321,6 +426,78 @@ def mesh_presence(
             match = "ok" if observed == driver else "bad"
         rows.append({"label": f"Expected mesh driver on {name}", "state": match})
     return rows
+
+
+def power_row(text: str | None) -> list[dict[str, str]]:
+    """Report undervoltage since start, from ``vcgencmd get_throttled``.
+
+    Raspberry Pi documentation, vcgencmd: bit 0 is "Undervoltage detected" and
+    bit 16 "Undervoltage has occurred". No row on a board without the command.
+    """
+    if text is None or "=" not in text:
+        return []
+    try:
+        bits = int(text.strip().split("=", 1)[1], 16)
+    except ValueError:
+        return [{"label": "Power supply", "state": "unknown"}]
+    if bits & 0x1:
+        note = "too weak now: use the official supply and cable"
+    elif bits & 0x10000:
+        note = "was too weak since the last start: check the supply and cable"
+    else:
+        return [{"label": "Power supply", "state": "ok"}]
+    return [{"label": "Power supply", "state": "bad", "note": note}]
+
+
+def mesh_joined(
+    name: str, links: object, info: str | None, neighbours: str | None
+) -> dict[str, str]:
+    """Report whether one mesh radio carries the mesh, and who it hears.
+
+    Presence and driver both read ``ok`` for five hours on 2026-12-18 while the
+    radio was down. No neighbour is not a fault: the node may be the only one.
+    """
+    row = {"label": f"Mesh radio {name} joined", "state": "unknown"}
+    if not isinstance(links, list) or info is None:
+        return row
+    link = next((x for x in links if x.get("ifname") == name), {})
+    joined = (
+        "LOWER_UP" in link.get("flags", [])
+        and link.get("master") == "bat0"
+        and "type mesh point" in info
+    )
+    if not joined:
+        return {**row, "state": "bad"}
+    if neighbours is None:
+        return {**row, "state": "ok"}
+    count = sum(x.split()[:1] == [name] for x in neighbours.splitlines())
+    return {
+        **row,
+        "state": "ok",
+        "note": f"{count} neighbour" + ("" if count == 1 else "s"),
+    }
+
+
+def output(cmd: list[str]) -> str | None:
+    """Return a command's output, or None when it cannot run or fails."""
+    try:
+        r = subprocess.run(  # noqa: S603 (fixed argv, no shell)
+            cmd, capture_output=True, text=True, timeout=5, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def mesh_state(node: dict[str, Any]) -> list[dict[str, str]]:
+    """Return one row for each configured mesh radio, from the kernel's view."""
+    names = node.get("mesh_links", [])
+    if not names:
+        return []
+    text = output([IP, "-j", "link", "show"])
+    links = json.loads(text) if text else None
+    peers = output([BATCTL, "meshif", "bat0", "neighbors", "-H"])
+    return [mesh_joined(n, links, output([IW, "dev", n, "info"]), peers) for n in names]
 
 
 def evaluate(checks: list[tuple[str, Check]]) -> list[dict[str, str]]:
@@ -365,8 +542,11 @@ def main(argv: list[str]) -> int:
     a = p.parse_args(argv)
     node = json.loads(a.node.read_text("utf-8"))
     authority = a.authority or f"ots.{node.get('domain', 'invalid')}"
-    results = evaluate(checks_for(node, authority)) + mesh_presence(node)
-    results += link_checks(peers(node))
+    results = [
+        with_notes(r) for r in evaluate(checks_for(node, authority))
+    ] + mesh_presence(node)
+    results += power_row(output([VCGENCMD, "get_throttled"]))
+    results += mesh_state(node) + link_checks(peers(node))
     write(node, results, a.out)
     return 0
 

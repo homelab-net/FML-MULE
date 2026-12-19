@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import ipaddress
 import json
 import re
@@ -57,6 +58,13 @@ ROLES = ("authority", "access")
 # and halow-hat/README.md. The HAT module still awaits O-15 confirmation.
 MESH_DRIVERS = {"halow": "morse", "wifi": "mt76x2u"}
 MESH_BEARERS = tuple(MESH_DRIVERS)
+#: Fixed names for the mesh radios (templates/mesh-radio.link). The kernel
+#: numbers wlan1, wlan2 in probe order, so a HaLow HAT and a USB Wi-Fi radio
+#: could swap names, and profiles, at any start.
+MESH_NAMES = {"halow": "halow0", "wifi": "wmesh0"}
+#: What systemd.link(5) Driver= matches: the bound driver's own name.
+#: MorseMicro/morse_driver 7a636e45, spi.c: .name = "morse_spi".
+MESH_LINK_DRIVERS = {"halow": "morse_spi", "wifi": "mt76x2u"}
 #: secrets.env key for every mesh link's SAE passphrase.
 MESH_SECRET = "MESH_SAE"  # noqa: S105 (a key name, not a secret)
 #: The nodes' shared secret: the nodes' LoRa channel key and the TAK host's
@@ -266,6 +274,69 @@ def _mesh_links(node: dict[str, Any]) -> list[dict[str, str]]:
     if len({x["interface"] for x in out}) != len(out):
         raise DeploymentError("a mesh link interface is listed twice")
     return out
+
+
+def pin_mesh_links(node: dict[str, Any]) -> dict[str, Any]:
+    """Return the node with each mesh radio under its fixed name.
+
+    For a node set up before the names were fixed. Two radios of one bearer
+    cannot share a name, so those stay as they are.
+    """
+    links = node.get("mesh_links") or []
+    bearers = [x.get("bearer") for x in links]
+    if not links or len(set(bearers)) != len(bearers):
+        return node
+    return {
+        **node,
+        "mesh_links": [
+            {**x, "interface": MESH_NAMES.get(x.get("bearer"), x.get("interface"))}
+            for x in links
+        ],
+    }
+
+
+def unmanaged_devices(node: dict[str, Any]) -> str:
+    """Return NetworkManager's unmanaged-devices= line for this node.
+
+    Every interface networkd or wpa_supplicant@ owns, and the mesh radios under
+    their fixed names even before one is configured.
+    """
+    names = [
+        "br0",
+        str(node.get("ap_interface", "wlan0")),
+        str(node.get("uplink_interface", "eth0")),
+        *(str(x["interface"]) for x in node.get("mesh_links") or []),
+        *MESH_NAMES.values(),
+    ]
+    unique = dict.fromkeys(names)
+    return "unmanaged-devices=" + ";".join(f"interface-name:{n}" for n in unique)
+
+
+def service_names(domain: str, n: Node) -> dict[str, str]:
+    """Return each service name and its address as this node answers it."""
+    return {
+        f"ots.{domain}": str(n.authority),
+        **{f"{s}.{domain}": str(n.address) for s in SERVICE_NAMES if s != "ots"},
+    }
+
+
+#: The part of /etc/hosts this track owns.
+HOSTS_BEGIN = "# FTX names, written by install.sh"
+HOSTS_END = "# end of FTX names"
+
+
+def hosts_file(old: str, names: dict[str, str]) -> str:
+    """Return /etc/hosts with this node's service names in one marked part."""
+    kept, skip = [], False
+    for line in old.splitlines():
+        if line == HOSTS_BEGIN:
+            skip = True
+        elif line == HOSTS_END:
+            skip = False
+        elif not skip:
+            kept.append(line)
+    rows = [f"{address} {name}" for name, address in names.items()]
+    return "\n".join([*kept, HOSTS_BEGIN, *rows, HOSTS_END]) + "\n"
 
 
 def wifi_frequency_mhz(channel: int) -> int:
@@ -510,7 +581,15 @@ def read_secrets(path: Path) -> dict[str, str]:
     return out
 
 
+#: Values that are HTML already, built and escaped in values_for.
+HTML_VALUES = frozenset({"map_rows"})
+
+
 def _fill(name: str, values: dict[str, Any]) -> str:
+    if name.endswith(".html"):
+        values = {
+            k: v if k in HTML_VALUES else html.escape(str(v)) for k, v in values.items()
+        }
     try:
         text = Template((TEMPLATES / name).read_text("utf-8")).substitute(values)
     except (KeyError, ValueError) as e:
@@ -537,6 +616,9 @@ def plan(
         "etc/systemd/network/20-ftx-wan.network": "wan.network",
         "etc/hostapd/ftx.conf": "hostapd.conf",
         "etc/dnsmasq.d/ftx.conf": "dnsmasq.conf",
+        "etc/systemd/system/dnsmasq.service.d/ftx-restart.conf": (
+            "dnsmasq-restart.conf"
+        ),
         "etc/nginx/sites-available/ftx-portal": "nginx-portal.conf",
         "etc/nginx/snippets/ftx-map-service.conf": "nginx-map-service.conf",
         "etc/fml-ftx/martin.yaml": "martin.yaml",
@@ -548,6 +630,8 @@ def plan(
         "etc/systemd/system/ftx-mesh.service": "units/ftx-mesh.service",
         "etc/systemd/system/ftx-mesh.timer": "units/ftx-mesh.timer",
         "etc/systemd/system/ftx-status.service": "units/ftx-status.service",
+        "etc/systemd/system/ftx-clock-save.service": "units/ftx-clock-save.service",
+        "etc/systemd/system/ftx-clock-save.timer": "units/ftx-clock-save.timer",
         "etc/systemd/system/ftx-status.timer": "units/ftx-status.timer",
         # A hung board reboots itself (backlog B-22).
         "etc/systemd/system.conf.d/50-ftx-watchdog.conf": "system-watchdog.conf",
@@ -647,8 +731,9 @@ def values_for(
     # ots is the one authority (tasking section 3). The portal, maps and status
     # resolve to the node answering the query: every node serves the same
     # portal and map files and its own status, so they survive the authority.
-    names = f"address=/ots.{domain}/{n.authority}\n" + "\n".join(
-        f"address=/{s}.{domain}/{n.address}" for s in SERVICE_NAMES if s != "ots"
+    names = "\n".join(
+        f"address=/{name}/{address}"
+        for name, address in service_names(domain, n).items()
     )
     # This node first, then the authority: a phone keeps a name server when
     # one of the two is down.
@@ -660,10 +745,11 @@ def values_for(
     )
     map_rows = (
         "\n".join(
-            f"<li><b>{m['title']}</b> (zoom {m['min_zoom']}-{m['max_zoom']}): "
+            f"<li><b>{html.escape(str(m['title']))}</b> "
+            f"(zoom {m['min_zoom']}-{m['max_zoom']}): "
             f'<a href="/sources/{m["id"]}.xml">live map for ATAK and iTAK</a> | '
             f'<a href="/maps/{m["id"]}.mbtiles">offline copy for ATAK</a>'
-            f"<br><small>{m['attribution']}</small></li>"
+            f"<br><small>{html.escape(str(m['attribution']))}</small></li>"
             for m in maps
         )
         or "<li>No maps are loaded on this node yet.</li>"
@@ -823,6 +909,12 @@ def render(
         if rel == "etc/hostapd/ftx.conf":
             p.chmod(0o600)  # carries the passphrase
         written.append(p)
+    for bearer, name in MESH_NAMES.items():
+        p = out / f"etc/systemd/network/10-ftx-{name}.link"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        lv = {"node_name": n.name, "name": name, "driver": MESH_LINK_DRIVERS[bearer]}
+        p.write_text(_fill("mesh-radio.link", lv), "utf-8")
+        written.append(p)
     region = load_region(deployment["region"], root)
     links = resolve_mesh(deployment, region, n)
     if links and not secrets.get(MESH_SECRET):
@@ -839,6 +931,9 @@ def render(
             f"etc/systemd/network/15-ftx-mesh-{iface}.network": "mesh-member.network",
             f"etc/wpa_supplicant/wpa_supplicant-{iface}.conf": (
                 "mesh-halow.conf" if link["bearer"] == "halow" else "mesh-wifi.conf"
+            ),
+            f"etc/systemd/system/wpa_supplicant@{iface}.service.d/ftx-restart.conf": (
+                "wpa-restart.conf"
             ),
         }
         if link["bearer"] == "halow":

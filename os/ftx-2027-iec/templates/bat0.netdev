@@ -17,3 +17,9 @@ RoutingAlgorithm=batman-iv
 # FML-ADR-056: disabled; the bridge holding bat0 holds only the access point.
 # systemd-networkd defaults this to true (os/config/networkd.conf.template).
 BridgeLoopAvoidance=false
+# Every node serves DHCP. Without this a phone's request crosses the mesh and
+# the first answer wins, so a phone can hold another node's address and name
+# server, and loses its own node's pages when that link goes (three virtual
+# nodes, 2026-12-18). A batman-adv gateway server does not send DHCP requests
+# into the mesh (net/batman-adv, mesh-interface transmit path).
+GatewayMode=server

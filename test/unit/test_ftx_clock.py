@@ -7,6 +7,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
     "ftx_clock", ROOT / "os" / "ftx-2027-iec" / "ftx_clock.py"
@@ -153,3 +155,35 @@ def test_settime_is_given_local_time_to_the_second() -> None:
     cmd = clk.settime_command(NOW + 0.6)
     assert cmd[:2] == [clk.CHRONYC, "settime"]
     assert len(cmd[2]) == len("2027-01-15 08:00:01")
+
+
+def test_the_saved_time_advances_and_a_wrong_clock_cannot_pull_it_back(
+    tmp_path: Path,
+) -> None:
+    """BB-1: the Pi started again at 14:25 after every restart."""
+    saved = tmp_path / "timesync" / "clock"
+    assert clk.save_time(saved, 1000.0, confirmed=False)
+    assert clk.save_time(saved, 1060.0, confirmed=False)
+    assert saved.stat().st_mtime == 1060.0
+    assert not clk.save_time(saved, 500.0, confirmed=False)
+    assert saved.stat().st_mtime == 1060.0
+    # A confirmed clock also corrects a time saved from a clock set too far on.
+    assert clk.save_time(saved, 800.0, confirmed=True)
+    assert saved.stat().st_mtime == 800.0
+
+
+def test_the_record_says_when_the_clock_was_set_and_how_phones_differ(
+    tmp_path: Path,
+) -> None:
+    """BB-26: 44 s slow, and the row said ok."""
+    now = clk.EARLIEST_PLAUSIBLE + 1000
+    state, samples = tmp_path / "clock.json", tmp_path / "samples.json"
+    clk.set_offset(1.0, state, lambda _cmd: 0, lambda: now)
+    later = now + 3600
+    samples.write_text(
+        json.dumps({f"p{i}": {"offset": 44.0 + i / 10, "at": later} for i in range(3)})
+    )
+    clk.run(samples, state, lambda: "", lambda _cmd: 0, lambda: later)
+    got = json.loads(state.read_text())
+    assert got["source"] == "administrator" and got["set_at"] == int(now)
+    assert got["phones_offset"] == pytest.approx(44.1)

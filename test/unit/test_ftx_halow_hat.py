@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -83,3 +84,41 @@ def test_overlay_compiles(tmp_path: Path) -> None:
         check=True,
     )
     assert out.stat().st_size > 0
+
+
+def test_a_failed_package_install_leaves_the_boot_files_alone(tmp_path: Path) -> None:
+    """BB-24: without internet the node must still start its stock kernel."""
+    boot, tools, stage = tmp_path / "boot", tmp_path / "bin", tmp_path / "stage"
+    for d in (
+        boot / "overlays",
+        tools,
+        stage / "boot/firmware/overlays",
+        stage / "lib/modules/6.12-test",
+        stage / "lib/firmware/morse",
+    ):
+        d.mkdir(parents=True)
+    (boot / "config.txt").write_text(STOCK)
+    (stage / "BUNDLE").write_text("kernel=6.12-test\n")
+    (stage / "boot/firmware/kernel8-halow.img").write_text("kernel")
+    (stage / "boot/firmware/overlays/mm610x-spi.dtbo").write_text("overlay")
+    bundle, bcf = tmp_path / "bundle.tar.gz", tmp_path / "bcf_test.bin"
+    with tarfile.open(bundle, "w:gz") as tar:
+        tar.add(stage, arcname=".")
+    bcf.write_text("board")
+    (tmp_path / "model").write_text("Raspberry Pi 4 Model B")
+    for name, body in {"uname": "echo aarch64", "apt-get": "exit 100"}.items():
+        (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tools / name).chmod(0o755)
+    env = dict(
+        os.environ,
+        FTX_HALOW_BOOT=str(boot),
+        FTX_HALOW_MODEL=str(tmp_path / "model"),
+        PATH=f"{tools}:{os.environ['PATH']}",
+    )
+    args = ["--bundle", str(bundle), "--bcf", str(bcf), "--country", "US"]
+    result = subprocess.run(  # noqa: S603
+        [BASH, str(INSTALL), *args], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 100, result.stderr
+    assert (boot / "config.txt").read_text() == STOCK
+    assert not (boot / "kernel8-halow.img").exists()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -518,3 +519,20 @@ def test_a_takeover_records_whether_the_copy_had_the_hosts_blocks(
     assert got["action"] == "promote" and f"blocked list {want}" in got["why"]
     record = json.loads((state / fo.TAKEOVER).read_text())
     assert record == {"epoch": 4, "blocked_list": want}
+
+
+def test_a_failed_takeover_is_shown_until_one_works(tmp_path: Path) -> None:
+    """BB-18."""
+    note = tmp_path / fo.TAKEOVER_FAILED
+
+    def promote(expected_epoch: int) -> int:
+        if not note.exists():
+            raise SystemExit("the snapshot does not match its manifest")
+        return expected_epoch + 1
+
+    node = types.SimpleNamespace(promote=promote)
+    with pytest.raises(SystemExit):
+        fo.try_promote(node, 4, tmp_path)
+    assert "does not match" in note.read_text()
+    assert fo.try_promote(node, 4, tmp_path) == 5
+    assert not note.exists()
