@@ -309,6 +309,20 @@ tags.
   reconnecting. Investigate before the soak gates a merge; until then a red
   soak is a finding, not a test fault. No hardware test.
 
+- Phones that stay silent after they reconnect, 2026-12-19. The CI soak on
+  #328 failed: after a cut to every phone, one phone heard nobody for the
+  rest of the run while it still sent, and the connection, CoT parser and
+  TAK service faults recovered only once RabbitMQ was restarted. A local
+  12-minute run with RabbitMQ named `rabbit@localhost` (as #329 installs it)
+  passed those three faults and failed the phone cut the same way. Likely
+  cause, read in OpenTAKServer 1.8.4 and not yet shown: a phone's queue is
+  named by its device id, and when an old connection closes,
+  `EudHandler.close_connection` unbinds that queue from every exchange. If
+  the phone has already reconnected and the new connection bound the same
+  queue, the old one's clean-up removes the new bindings. A phone that drops
+  off the Wi-Fi and reconnects before the node notices the old connection
+  is gone would do the same. Not fixed; no hardware test.
+
 - Setup page security review, 2026-12-18. Checked and left as they
   are: sessions, the form token and the cookie (HttpOnly, Secure,
   SameSite=Strict); every page value from TAK, a radio or a request is

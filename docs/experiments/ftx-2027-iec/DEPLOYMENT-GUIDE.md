@@ -175,9 +175,9 @@ working; use the node's Wi-Fi.
 **Changing the Wi-Fi password later:** sign in to the host's setup page, open
 **More** at the bottom and use **Wi-Fi password**. Everyone drops off until
 they enter the new one. Each other node asks the host for it once a minute
-over HTTPS and then restarts its own Wi-Fi; this needs **Local CA trust** (section 8) done on the host, and a node
-out of the host's reach keeps the old password until it is back
-(*simulated only*).
+over HTTPS and then restarts its own Wi-Fi; this needs **Local CA trust**
+(section 8) done on the host, and a node out of the host's reach keeps the old
+password until it is back (*simulated only*).
 
 What is tested: the host's configure step ran offline on the lab node and the
 administrator password changed to the chosen one; the host and client pages
