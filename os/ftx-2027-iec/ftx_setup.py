@@ -1789,6 +1789,9 @@ CALLSIGN_REPORT = Path("/var/lib/fml-ftx/ots-reports/callsign-conflicts.json")
 CALLSIGN_WINDOW_S = 3600
 #: Present only on the TAK host, which exports the standby's copy.
 REPLICA_EXPORT_UNIT = "/etc/systemd/system/ftx-replica-export.service"
+#: Seconds by which a phone may differ from the host before the page says so,
+#: as ftx_status.py's clock row (BB-26).
+CLOCK_DIFFERS_S = 5
 #: What ftx_clock.py decided last about the host's clock (Program Owner,
 #: 2026-12-18: time from the phones' clocks, no clock modules).
 CLOCK_STATE = Path("/run/fml-ftx/clock.json")
@@ -2851,6 +2854,25 @@ class Wizard:
             "<button>Set the clock from this phone</button></form>"
         )
 
+        # BB-26: compare the host's clock with this phone's, in the phone's
+        # browser. Shown only when they differ, as the status page does
+        # (ftx_status.CLOCK_DIFFERS_S); a phone with a wrong clock is told to
+        # check its own first.
+        node_ms = int(self.clock() * 1000)
+        clock_check = (
+            f"<div class='card warn' id=clockdiff hidden data-node-ms={node_ms}>"
+            "<h2>Clock check</h2><p id=clockdifftext></p>"
+            "<p class=hint>If this phone shows the right time, set the host's "
+            "clock from it under More. If not, fix the phone's clock first.</p>"
+            "</div><script>(function(){var b=document.getElementById('clockdiff');"
+            "var d=Date.now()-Number(b.dataset.nodeMs);"
+            f"if(!isFinite(d)||Math.abs(d)<={CLOCK_DIFFERS_S}*1000)return;"
+            "var s=Math.round(Math.abs(d)/1000);"
+            "document.getElementById('clockdifftext').textContent='This phone is '"
+            "+s+' s '+(d>0?'ahead of':'behind')+' the host.';b.hidden=false;})();"
+            "</script>"
+        )
+
         needs = [
             f"<h3>Did not work</h3><p class=bad>{html.escape(line)}. Try again.</p>"
             for line in failed_steps(self.staging)
@@ -2862,7 +2884,10 @@ class Wizard:
                 f"your phone; the other nodes follow this host.</p>{clock_form}"
             )
         needs = [n for n in needs if n]
-        parts = [f"<p class=note>{note}</p>" if note else ""]
+        parts = [
+            f"<p class=note>{note}</p>" if note else "",
+            clock_check if clock_set else "",
+        ]
         if needs:
             parts.append(
                 card(f"<h2>Needs you ({len(needs)})</h2>" + "".join(needs), warn=True)

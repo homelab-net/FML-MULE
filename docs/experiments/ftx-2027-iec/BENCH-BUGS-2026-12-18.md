@@ -46,7 +46,7 @@ the row if it does not fail.
 | [ ] | BB-23 | Approved nodes cannot be removed, and a standby without a radio is not flagged | Read |
 | [x] | BB-24 | The HaLow installer changes the boot files before it needs the internet | Read |
 | [x] | BB-25 | OpenTAKServer lists phones as connected after they have gone | Run |
-| [part] | BB-26 | The status page confirms a clock that is 44 s slow | Run |
+| [x] | BB-26 | The status page confirms a clock that is 44 s slow | Run |
 | [x] | BB-27 | A HaLow HAT and a USB mesh radio can swap interface names | Read |
 | [x] | BB-28 | Nothing on the status page shows a weak power supply | Run |
 
@@ -310,7 +310,9 @@ request 332) rewrites. Do them after it merges, or on its branch.
   that opens the setup page. Warn above a few seconds.
 - **Now:** the status row says who set the clock and when, and turns bad when three
   phones agree that it is more than 5 s off. The participant page tells a phone when
-  its clock differs from the node. Left for the setup page: the same comparison there.
+  its clock differs from the node. The setup page now compares the host with the
+  administrator's phone the same way, once the clock is set, and shows a warning card
+  above 5 s. How the host became slow is still not known.
 
 ## BB-27: a HaLow HAT and a USB mesh radio can swap interface names
 
