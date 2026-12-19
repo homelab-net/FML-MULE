@@ -195,7 +195,13 @@ def pages_pass(driver: Any, browser: Any, forms: dict[str, bytes]) -> None:  # n
         check_layout(page, f"host options open on {screen}")
         page.set_content(forms["host"].decode())
         # Everything folded away opens without breaking the layout.
-        for summary in ("Zoom levels", "More:"):
+        for summary in (
+            "Add a map area",
+            "Add people",
+            "accounts",
+            "heard on LoRa",
+            "More:",
+        ):
             page.locator("summary", has_text=summary).click()
             check_layout(page, f"{summary} open on {screen}")
         page.get_by_text("Change radio settings").click()
@@ -240,6 +246,7 @@ def served_pass(driver: Any, browser: Any, root: Path) -> None:  # noqa: ANN401
         check_layout(page, "sign-in page")
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="Sign in").click()
+        page.locator("summary", has_text="Add a map area").click()
         page.wait_for_selector("#map img")
         check_layout(page, "served host page")
         check_map_taps(page, "served host page")
