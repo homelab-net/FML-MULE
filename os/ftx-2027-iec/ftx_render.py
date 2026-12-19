@@ -331,8 +331,19 @@ def node_mac(deployment: dict[str, Any], index: int, device: int) -> str:
     return f"02:{d[0]:02x}:{d[1]:02x}:{d[2]:02x}:{index:02x}:{device:02x}"
 
 
+#: A mesh ID the setup page made: random, short enough to type in a join code.
+MESH_ID = re.compile(r"ftx-[0-9a-f]{6}")
+
+
 def mesh_id(deployment: dict[str, Any]) -> str:
-    """Return the 802.11s mesh ID: stable per deployment, no name on the air."""
+    """Return the 802.11s mesh ID: stable per deployment, no name on the air.
+
+    A deployment made on the setup page carries its own (mesh_id); an older
+    one takes it from a hash of its name.
+    """
+    own = deployment.get("mesh_id")
+    if isinstance(own, str) and MESH_ID.fullmatch(own):
+        return own
     digest = hashlib.sha256(str(deployment.get("name", "")).encode()).hexdigest()
     return f"ftx-{digest[:12]}"
 

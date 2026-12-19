@@ -57,7 +57,7 @@ import urllib.request
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
@@ -1091,8 +1091,11 @@ WIFI_PSK_LENGTH = 20
 #: firmware takes (channel.proto, psk).
 MESHTASTIC_PSK_BYTES = 32
 #: The mesh links' SAE passphrase. SAE resists offline guessing, so its
-#: strength is against online tries; 16 of 56 symbols is about 93 bits.
+#: strength is against online tries; 16 of 32 symbols is 80 bits. It is typed
+#: on a new node as part of its join code, so the symbols are capitals and
+#: digits with none that read alike (no I, O, 0 or 1).
 MESH_SAE_LENGTH = 16
+JOIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 #: Shortest administrator password the host page accepts.
 MIN_ADMIN_PASSWORD = 12
 #: How long a client's join request waits for the administrator's approval.
@@ -1251,6 +1254,8 @@ def host_config(
         "tak": {
             "certificate_days": cert_days if cert_days == "none" else int(cert_days)
         },
+        # Short enough to type in a node's join code (ftx_render.MESH_ID).
+        "mesh_id": f"ftx-{rand(3).hex()}",
     }
     channel, op_class = (x.strip() for x in halow)
     if channel or op_class:
@@ -1266,7 +1271,9 @@ def host_config(
         "WIFI_PSK": psk,
         "MESHTASTIC_PSK": base64.b64encode(rand(MESHTASTIC_PSK_BYTES)).decode(),
         # The mesh links' SAE passphrase (backlog B-13), shared with every node.
-        "MESH_SAE": "".join(alphabet[b % len(alphabet)] for b in rand(MESH_SAE_LENGTH)),
+        "MESH_SAE": "".join(
+            JOIN_ALPHABET[b % len(JOIN_ALPHABET)] for b in rand(MESH_SAE_LENGTH)
+        ),
         # The nodes' LoRa channel and heartbeat key (B-26), shared with every node.
         "NODES_KEY": base64.b64encode(rand(MESHTASTIC_PSK_BYTES)).decode(),
         "OTS_ADMIN_PASSWORD": admin_password,
@@ -1324,6 +1331,100 @@ def uplink_for_join(rand: Callable[[int], bytes] = os.urandom) -> list[list[str]
         [ip, "link", "set", UPLINK_PORT, "master", JOIN_MESH],
         [ip, "link", "set", JOIN_MESH, "up"],
         [ip, "addr", "replace", f"{addr}/{net}", "dev", JOIN_MESH],
+    ]
+
+
+#: Where a node in setup mode keeps the mesh profile it joins the host by.
+RADIO_JOIN_DIR = Path("/run/fml-ftx-join")
+
+
+def join_code(deployment: dict[str, Any], mesh_sae: str) -> str | None:
+    """Return what a new node types to reach this host by radio, or None.
+
+    The mesh ID's six hex digits, the mesh passphrase in four groups of four
+    and, where the deployment has HaLow, its channel and operating class:
+    everything the node needs to join the 802.11s mesh. A deployment made
+    before join codes (an older mesh ID or passphrase) has none.
+    """
+    render = _load("ftx_render", HERE / "ftx_render.py")
+    mesh = render.mesh_id(deployment)
+    if not (
+        render.MESH_ID.fullmatch(mesh)
+        and len(mesh_sae) == MESH_SAE_LENGTH
+        and set(mesh_sae) <= set(JOIN_ALPHABET)
+    ):
+        return None
+    parts = [mesh[4:].upper()] + [mesh_sae[i : i + 4] for i in range(0, 16, 4)]
+    halow = deployment.get("halow") or {}
+    if isinstance(halow.get("channel"), int) and isinstance(halow.get("op_class"), int):
+        parts += [str(halow["channel"]), str(halow["op_class"])]
+    return "-".join(parts)
+
+
+def parse_join_code(code: str) -> dict[str, Any]:
+    """Read a join code as typed: spaces and case do not matter."""
+    parts = [p for p in re.split(r"[-\s]+", code.strip().upper()) if p]
+    if len(parts) not in (5, 7) or not re.fullmatch(r"[0-9A-F]{6}", parts[0]):
+        raise SetupError("That join code is not complete. Copy it from the host.")
+    sae = "".join(parts[1:5])
+    if len(sae) != MESH_SAE_LENGTH or not set(sae) <= set(JOIN_ALPHABET):
+        raise SetupError("That join code is not right. Copy it from the host.")
+    out: dict[str, Any] = {"mesh_id": f"ftx-{parts[0].lower()}", "sae": sae}
+    if len(parts) == 7:
+        if not (parts[5].isdigit() and parts[6].isdigit()):
+            raise SetupError("That join code is not right. Copy it from the host.")
+        out["halow"] = {"channel": int(parts[5]), "op_class": int(parts[6])}
+    return out
+
+
+def radio_join_commands(
+    link: dict[str, str],
+    code: dict[str, Any],
+    region: dict[str, Any],
+    out: Path = RADIO_JOIN_DIR,
+    rand: Callable[[int], bytes] = os.urandom,
+) -> list[list[str]]:
+    """Write the mesh profile a new node joins by; return the commands to join.
+
+    The same profile every node renders (ftx_render.py, mesh-wifi.conf or
+    mesh-halow.conf), from the join code and the region profile, so a radio
+    the region does not permit stays off. Then the radio is a batman-adv
+    interface of bat0 with a join address, as the cable is in
+    uplink_for_join(); the host's own radio is a bat0 member too (B-13).
+    """
+    render = _load("ftx_render", HERE / "ftx_render.py")
+    deployment = {"halow": code.get("halow") or {}}
+    # resolve_mesh reads only the node's mesh links, and checks each against
+    # the region profile and the deployment's HaLow channel.
+    node = SimpleNamespace(mesh_links=[link])
+    try:
+        (settings,) = render.resolve_mesh(deployment, region, node)
+    except render.DeploymentError as e:
+        raise SetupError(str(e)) from e
+    values = {
+        "node_name": "joining",
+        "mesh_id": code["mesh_id"],
+        "sae": code["sae"],
+        **settings,
+    }
+    halow = link["bearer"] == "halow"
+    template = "mesh-halow.conf" if halow else "mesh-wifi.conf"
+    out.mkdir(mode=0o700, parents=True, exist_ok=True)
+    profile = out / f"wpa_supplicant-{link['interface']}.conf"
+    fd = os.open(profile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:  # carries the mesh passphrase
+        f.write(render._fill(template, values))
+    supplicant = "/usr/local/sbin/wpa_supplicant_s1g" if halow else "wpa_supplicant"
+    iface = link["interface"]
+    cable = uplink_for_join(rand)
+    ip = cable[0][0]
+    return [
+        [supplicant, "-B", "-D", "nl80211", "-i", iface, "-c", str(profile)],
+        cable[0],  # bat0
+        [ip, "link", "set", iface, "mtu", "1560"],
+        [ip, "link", "set", iface, "up"],
+        [ip, "link", "set", iface, "master", JOIN_MESH],
+        *cable[3:],  # bat0 up, the join address
     ]
 
 
@@ -1879,6 +1980,7 @@ STYLE = (
     ".choice b{display:block}"
     ".choice span{display:block;color:var(--sub);font-size:.9em;font-weight:400}"
     ".code{font-size:2.4em;font-weight:700;letter-spacing:.1em}"
+    ".joincode{font-size:1.2em;font-weight:700;letter-spacing:.05em}"
     ".bad{color:var(--bad)}.ok{color:var(--ok)}"
     ".note{border-radius:10px;padding:10px 12px;background:var(--chip);"
     "margin:0 0 12px}"
@@ -2180,6 +2282,13 @@ class Wizard:
                 "<b>Join a TAK host</b><span>Any other node. Plug an Ethernet cable "
                 "from this node into the host first, then press here. It takes the "
                 "host's Wi-Fi name and password.</span></button></form>"
+                + (
+                    "<a class=choice href=radio-join><b>Join a TAK host by radio</b>"
+                    "<span>No cable: type the join code from the host's setup "
+                    "page. This node has a mesh radio.</span></a>"
+                    if self.radio_link()
+                    else ""
+                )
             )
             + "<p class=hint>The cable is not a loop, but do not count on it as a "
             "backup path until the bench has shown it carries traffic when HaLow "
@@ -2225,6 +2334,54 @@ class Wizard:
             + '<p><a href="./">Back</a></p>',
             step=3,
         )
+
+    def radio_link(self, halow: bool | None = None) -> dict[str, str] | None:
+        """Return the mesh radio a new node joins by, preferring HaLow.
+
+        halow: True only a HaLow radio, False only a Wi-Fi mesh radio. A bearer
+        with two candidates is left out, as with_mesh_links leaves it out.
+        """
+        links = detect_mesh_links(self.sys_net) or []
+        for bearer in ("halow", "wifi"):
+            if halow is not None and halow != (bearer == "halow"):
+                continue
+            found = [link for link in links if link["bearer"] == bearer]
+            if len(found) == 1:
+                return found[0]
+        return None
+
+    def radio_join_page(self, note: str = "") -> bytes:
+        """Ask for the join code that takes a new node to the host by radio."""
+        if self.ap_open():
+            return self.ap_password_page(note)
+        return page(
+            "Join by radio",
+            problem(note)
+            + card(
+                "<p>On the host's setup page, under <b>Nodes</b>, find the join "
+                "code. Type it here. This node then joins the host's mesh, and "
+                "the host still approves it with a six-digit code.</p>"
+                "<form method=post action=radio-join>"
+                "<label>Join code<input name=code autocomplete=off "
+                "autocapitalize=characters spellcheck=false required></label>"
+                "<button class=primary>Join by radio</button></form>"
+            )
+            + '<p><a href="./">Back</a></p>',
+            step=3,
+        )
+
+    def setup_radio_join(self, form: dict[str, str]) -> bytes:
+        """Join the host's mesh with the code typed, then ask to join."""
+        code = parse_join_code(form.get("code", ""))
+        link = self.radio_link(halow=True if "halow" in code else False)
+        if link is None:
+            raise SetupError(
+                "This node has no single mesh radio of the kind the code is for. "
+                "Join by cable instead."
+            )
+        self.request({"radio_join": {"code": form["code"], **link}})
+        self.joining = {"token": None, "code": None, "tries": 0}
+        return self.setup_client_poll()
 
     def setup_host(self, form: dict[str, str]) -> bytes:
         """Make this node the host of a new deployment."""
@@ -2289,9 +2446,9 @@ class Wizard:
             return page(
                 "Looking for the TAK host",
                 card(
-                    "<p>No answer from the host yet. Check this node is cabled to "
-                    "the host and the host is set up. Trying again every 5 seconds."
-                    "</p>"
+                    "<p>No answer from the host yet. Check the cable to the host, "
+                    "or the join code if this node joined by radio, and that the "
+                    "host is set up. Trying again every 5 seconds.</p>"
                 ),
                 refresh=True,
                 step=3,
@@ -2412,6 +2569,32 @@ class Wizard:
                 "<b class=bad>Host export unavailable.</b> Check the host clock, "
                 "storage and export service. Refresh this page after the next export."
             )
+
+    def _join_code_html(self) -> str:
+        """Show the code a new node types to join this host by radio, if any."""
+        import yaml
+
+        if self.conf is None:
+            return ""
+        try:
+            dep = yaml.safe_load((self.conf / "deployment.yml").read_text("utf-8"))
+            sae = read_env_file(self.conf / JOIN_SECRETS).get("MESH_SAE", "")
+        except (OSError, ValueError, yaml.YAMLError):
+            return ""
+        code = join_code(dep if isinstance(dep, dict) else {}, sae)
+        if code is None:
+            return (
+                "<h3>Join a node</h3><p class=hint>Plug the new node into this "
+                "one with an Ethernet cable. This exercise was set up before "
+                "join codes, so a node joins by cable only.</p>"
+            )
+        return (
+            "<h3>Join a node</h3><p class=hint>By cable, or by radio with this "
+            "code on the new node's setup page. The code lets a node onto the "
+            "exercise network, like the Wi-Fi password; you still approve each "
+            "node here with its six-digit code.</p>"
+            f"<p class=joincode>{html.escape(code)}</p>"
+        )
 
     def _nodes_html(self, csrf: str) -> str:
         waiting = self.registry.pending()
@@ -2556,7 +2739,9 @@ class Wizard:
                 + self._accounts_html(csrf)
             )
         )
-        parts.append(card("<h2>Nodes</h2>" + self._backup_html()))
+        parts.append(
+            card("<h2>Nodes</h2>" + self._join_code_html() + self._backup_html())
+        )
         parts.append(card(self._radios_html(csrf)))
         parts.append(
             card(
@@ -3142,8 +3327,11 @@ def make_handler(wiz: Wizard) -> type:
             if wiz.in_setup_mode():
                 if not on_setup_wifi(self._client()):
                     return self._not_setup_wifi()
-                if self.path.rstrip("/").rsplit("/", 1)[-1] == "host":
+                last = self.path.rstrip("/").rsplit("/", 1)[-1]
+                if last == "host":
                     return self._send(wiz.host_form_page())
+                if last == "radio-join":
+                    return self._send(wiz.radio_join_page())
                 return self._send(wiz.setup_home())
             if self.path == SETUP_PREFIX + "node/status":
                 values = self.headers.get_all("Authorization", [])
@@ -3208,6 +3396,11 @@ def make_handler(wiz: Wizard) -> type:
                             return self._send(wiz.host_form_page(str(e)), 400)
                     if action == "client":
                         return self._send(wiz.setup_client_start())
+                    if action == "radio-join":
+                        try:
+                            return self._send(wiz.setup_radio_join(form))
+                        except SetupError as e:
+                            return self._send(wiz.radio_join_page(str(e)), 400)
                 except SetupError as e:
                     return self._send(wiz.setup_home(str(e)), 400)
                 return self._send(wiz.setup_home())
@@ -3314,6 +3507,38 @@ def read_env(path: Path, key: str) -> str:
     raise SystemExit(f"{key} is not in {path}")
 
 
+def join_by_radio(conf: Path, ask: dict[str, Any], sys_net: Path = SYS_NET) -> int:
+    """As root: bring up the mesh radio a node in setup mode joins the host by.
+
+    The page's request is checked again here: the code, and a radio this node
+    really has, of the bearer named.
+    """
+    import yaml
+
+    if not (conf / SETUP_MARKER).exists():
+        print("radio join refused: this node is already set up", file=sys.stderr)
+        return 1
+    try:
+        code = parse_join_code(str(ask.get("code", "")))
+    except SetupError as e:
+        print(f"radio join refused: {e}", file=sys.stderr)
+        return 1
+    link = {"interface": ask.get("interface"), "bearer": ask.get("bearer")}
+    if link not in (detect_mesh_links(sys_net) or []):
+        print("radio join refused: no such mesh radio", file=sys.stderr)
+        return 1
+    render = _load("ftx_render", HERE / "ftx_render.py")
+    dep = yaml.safe_load((conf / "deployment.yml").read_text("utf-8"))
+    try:
+        cmds = radio_join_commands(link, code, render.load_region(dep["region"]))
+    except (SetupError, render.DeploymentError) as e:
+        print(f"radio join refused: {e}", file=sys.stderr)
+        return 1
+    for cmd in cmds:
+        subprocess.run(cmd, check=False)  # noqa: S603 - fixed commands, checked
+    return 0
+
+
 def main(argv: list[str]) -> int:
     """Command-line entry point."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -3350,6 +3575,9 @@ def main(argv: list[str]) -> int:
             for cmd in uplink_for_join():
                 subprocess.run(cmd, check=False)  # noqa: S603 - fixed commands
             return 0
+        if body.get("radio_join"):
+            req.unlink()
+            return join_by_radio(a.conf, body["radio_join"])
         if body.get("configure"):
             return apply_configuration(a.conf, req, body["configure"])
         if "ap_password" in body:

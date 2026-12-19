@@ -2482,3 +2482,131 @@ def test_every_page_carries_the_content_security_policy(
     for directive in ("frame-ancestors 'none'", "form-action 'self'"):
         assert directive in policy
     assert "default-src 'none'" in policy
+
+
+# --- joining a host by radio, with no cable (B-13 step 4) -----------------------
+
+#: Obviously fake, in the join code's own symbols.
+LAB_SAE = "EXAMPLELABMESHKY"
+
+
+def test_a_join_code_carries_the_mesh_and_reads_back() -> None:
+    dep = {"name": "Ex", "mesh_id": "ftx-0a1b2c"}
+    code = su.join_code(dep, LAB_SAE)
+    assert code == "0A1B2C-EXAM-PLEL-ABME-SHKY"
+    assert su.parse_join_code(" 0a1b2c exam-plel ABME shky ") == {
+        "mesh_id": "ftx-0a1b2c",
+        "sae": LAB_SAE,
+    }
+    halow = su.join_code({**dep, "halow": {"channel": 28, "op_class": 68}}, LAB_SAE)
+    assert halow == code + "-28-68"
+    assert su.parse_join_code(halow)["halow"] == {"channel": 28, "op_class": 68}
+    # A deployment from before join codes has none: older mesh ID or passphrase.
+    assert su.join_code({"name": "Ex"}, LAB_SAE) is None
+    assert su.join_code(dep, "Mixed-case-key16") is None
+    for bad in (
+        "",
+        "0A1B2C-EXAM-PLEL-ABME",
+        "0A1B2C-EXAM-PLEL-ABME-SHK1",
+        code + "-x-y",
+    ):
+        with pytest.raises(su.SetupError):
+            su.parse_join_code(bad)
+
+
+def test_a_new_host_gets_a_join_code() -> None:
+    dep, _node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    code = su.join_code(dep, sec["MESH_SAE"])
+    assert code is not None and su.parse_join_code(code)["sae"] == sec["MESH_SAE"]
+    assert render.mesh_id(dep) == dep["mesh_id"]
+
+
+def test_a_radio_join_writes_the_rendered_mesh_profile(tmp_path: Path) -> None:
+    region = render.load_region("us-915")
+    code = su.parse_join_code("0A1B2C-EXAM-PLEL-ABME-SHKY")
+    link = {"interface": "wlan1", "bearer": "wifi"}
+    cmds = su.radio_join_commands(link, code, region, tmp_path, lambda n: b"\x07" * n)
+    profile = tmp_path / "wpa_supplicant-wlan1.conf"
+    text = profile.read_text()
+    assert profile.stat().st_mode & 0o777 == 0o600
+    assert 'ssid="ftx-0a1b2c"' in text and f'sae_password="{LAB_SAE}"' in text
+    channel = region["wifi"]["mesh_channel"]
+    assert f"frequency={render.wifi_frequency_mhz(channel)}" in text
+    assert cmds[0][0] == "wpa_supplicant" and cmds[0][-1] == str(profile)
+    assert [*cmds[4][-2:]] == ["master", su.JOIN_MESH]
+    assert su.in_join_network(cmds[-1][3].split("/")[0])
+    # HaLow without the channel in the code, or a region that does not permit
+    # it, renders nothing.
+    halow = {"interface": "wlan1", "bearer": "halow"}
+    with pytest.raises(su.SetupError, match=r"halow\.channel"):
+        su.radio_join_commands(halow, code, region, tmp_path)
+    off = {**region, "halow": {**region["halow"], "permitted": False}}
+    code = su.parse_join_code("0A1B2C-EXAM-PLEL-ABME-SHKY-28-68")
+    with pytest.raises(su.SetupError, match="not marked permitted"):
+        su.radio_join_commands(halow, code, off, tmp_path)
+    su.radio_join_commands(halow, code, region, tmp_path)
+    s1g = (tmp_path / "wpa_supplicant-wlan1.conf").read_text()
+    assert "channel=28" in s1g and "op_class=68" in s1g
+
+
+def test_a_new_node_with_a_mesh_radio_can_join_by_code(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    _provision(conf)
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append, host=lambda *_a, **_k: (202, None))
+    port = _serve(wiz)
+    assert "radio-join" not in _req(port, "GET", "/setup/")[2]
+    wiz.sys_net = _sysfs(tmp_path / "sys", {"wlan1": "mt76x2u"})
+    assert "Join a TAK host by radio" in _req(port, "GET", "/setup/")[2]
+    assert "name=code" in _req(port, "GET", "/setup/radio-join")[2]
+    status, _h, body = _req(port, "POST", "/setup/radio-join", {"code": "nonsense"})
+    assert status == 400 and "join code" in body and asked == []
+    # A HaLow code on a node with only a Wi-Fi mesh radio is refused too.
+    halow = {"code": "0A1B2C-EXAM-PLEL-ABME-SHKY-28-68"}
+    assert _req(port, "POST", "/setup/radio-join", halow)[0] == 400 and asked == []
+    good = {"code": "0A1B2C-EXAM-PLEL-ABME-SHKY"}
+    _req(port, "POST", "/setup/radio-join", good)
+    assert asked == [{"radio_join": {**good, "interface": "wlan1", "bearer": "wifi"}}]
+
+
+def test_the_root_step_checks_a_radio_join_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "conf"
+    _provision(conf)
+    net = _sysfs(tmp_path / "sys", {"wlan1": "mt76x2u"})
+    ran: list[list[str]] = []
+    monkeypatch.setattr(su.subprocess, "run", lambda cmd, **_k: ran.append(cmd))
+    monkeypatch.setattr(su, "RADIO_JOIN_DIR", tmp_path / "join")
+    monkeypatch.setattr(
+        su,
+        "radio_join_commands",
+        lambda link, code, region: [["joined", link["interface"], code["mesh_id"]]],
+    )
+    ask = {"code": "0A1B2C-EXAM-PLEL-ABME-SHKY", "interface": "wlan1"}
+    assert su.join_by_radio(conf, {**ask, "bearer": "halow"}, net) == 1
+    assert (
+        su.join_by_radio(conf, {**ask, "interface": "wlan9", "bearer": "wifi"}, net)
+        == 1
+    )
+    assert su.join_by_radio(conf, {**ask, "code": "x", "bearer": "wifi"}, net) == 1
+    assert ran == []
+    assert su.join_by_radio(conf, {**ask, "bearer": "wifi"}, net) == 0
+    assert ran == [["joined", "wlan1", "ftx-0a1b2c"]]
+    (conf / su.SETUP_MARKER).unlink()
+    assert su.join_by_radio(conf, {**ask, "bearer": "wifi"}, net) == 1
+
+
+def test_the_host_page_shows_the_join_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)
+    (conf / su.JOIN_SECRETS).write_text(f"MESH_SAE={sec['MESH_SAE']}\n")
+    wiz = _wizard(tmp_path, conf, [].append)
+    monkeypatch.setattr(su, "list_users", lambda *_a: [])
+    body = wiz.home("tok").decode()
+    assert su.join_code(dep, sec["MESH_SAE"]) in body
+    (conf / su.JOIN_SECRETS).write_text("MESH_SAE=OldMixedCaseKey1\n")
+    assert "joins by cable only" in wiz.home("tok").decode()
