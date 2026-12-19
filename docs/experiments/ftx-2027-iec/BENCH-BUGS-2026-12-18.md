@@ -43,7 +43,7 @@ the row if it does not fail.
 | [x] | BB-20 | The gateway loses messages without a log line | Read |
 | [part] | BB-21 | The participant page is wrong or silent on points people need | Read |
 | [x] | BB-22 | The exercise name is not escaped on the participant page | Run |
-| [ ] | BB-23 | Approved nodes cannot be removed, and a standby without a radio is not flagged | Read |
+| [x] | BB-23 | Approved nodes cannot be removed, and a standby without a radio is not flagged | Read |
 | [x] | BB-24 | The HaLow installer changes the boot files before it needs the internet | Read |
 | [x] | BB-25 | OpenTAKServer lists phones as connected after they have gone | Run |
 | [x] | BB-26 | The status page confirms a clock that is 44 s slow | Run |
@@ -287,6 +287,12 @@ request 332) rewrites. Do them after it merges, or on its branch.
 - **BB-23:** a node's number is never freed, so a replaced node uses up one of nine.
   Add "Remove this node". Also warn when the node approved as standby has no LoRa
   radio: it can never hear that the host is gone, so it never takes over.
+- **Done:** the host page's Nodes card has "Remove a node", which frees the number once
+  the administrator ticks that the node is wiped or off. The removed node keeps the
+  passwords it was given, and a standby keeps the CA key; the form says so. Approving
+  the standby says that it needs a LoRa radio, and the standby's status page has a red
+  row while it has none. The host cannot see the standby's radios, so the warning is
+  on the standby.
 
 ## BB-24: the HaLow installer
 

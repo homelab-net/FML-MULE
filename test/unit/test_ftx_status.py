@@ -348,3 +348,24 @@ def test_a_node_without_maps_is_not_at_fault(tmp_path: Path) -> None:
     (tmp_path / "area.mbtiles").touch()
     assert st.maps_served(tmp_path, lambda: "bad")() == "bad"
     assert st.maps_served(tmp_path, lambda: "ok")() == "ok"
+
+
+def test_a_standby_without_a_lora_radio_is_flagged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-23: it hears that the host is gone only on LoRa, so it never took over."""
+    timer = tmp_path / "pull.timer"
+    timer.touch()
+    monkeypatch.setattr(st, "PULL_TIMER", timer)
+    node = {"role": "access"}
+    rows = dict(st.checks_for(node, "10.77.0.1"))
+    assert rows[st.STANDBY_LORA]() == "bad"
+    note = st.with_notes({"label": st.STANDBY_LORA, "state": "bad"})["note"]
+    assert "never takes over" in note
+    assert (
+        dict(st.checks_for({**node, "lora": True}, "10.77.0.1"))[st.STANDBY_LORA]()
+        == "ok"
+    )
+    # An access node is not a standby: no row.
+    timer.unlink()
+    assert st.STANDBY_LORA not in dict(st.checks_for(node, "10.77.0.1"))

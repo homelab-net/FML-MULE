@@ -349,8 +349,18 @@ def maps_served(folder: Path = MAPS_DIR, service: Check | None = None) -> Check:
     return run
 
 
+#: The standby's row for the radio a takeover needs.
+STANDBY_LORA = "LoRa radio for a takeover"
+
+
 def with_notes(row: dict[str, str]) -> dict[str, str]:
     """Add the sentence that says what a row's state means, where one is needed."""
+    if row["label"] == STANDBY_LORA and row["state"] == "bad":
+        return {
+            **row,
+            "note": "no LoRa radio: this standby cannot tell that the host is gone, "
+            "so it never takes over",
+        }
     if row["label"] == "Clock confirmed":
         return {**row, "note": clock_note()}
     if row["label"] == MAPS_ROW and row["state"] == "unknown":
@@ -394,6 +404,9 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
             out.append(("Blocked list current after takeover", takeover_blocks()))
     if PULL_TIMER.exists() and node.get("role") != "authority":
         out.append((STANDBY_COPY, standby_copy_ok()))
+        # BB-23: a standby hears that the host is gone only on LoRa
+        # (ftx_failover.decide_standby), so without a radio it never takes over.
+        out.append((STANDBY_LORA, lambda: "ok" if node.get("lora") else "bad"))
     if TAKEOVER_FAILED.exists():
         out.append(("Last takeover attempt worked", lambda: "bad"))
     if node.get("lora"):

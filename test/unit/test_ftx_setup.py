@@ -2930,6 +2930,54 @@ console.log(JSON.stringify([els.clockdiff.hidden, els.clockdifftext.textContent,
     assert su.CLOCK_DIFFERS_S == status.CLOCK_DIFFERS_S
 
 
+# --- removing a node frees its number (bench bug BB-23) ------------------------------
+
+
+def test_a_removed_node_frees_its_number(tmp_path: Path) -> None:
+    registry = su.NodeRegistry(tmp_path / "nodes.json", Clock())
+    numbers = []
+    tokens = []
+    for _ in range(8):
+        token, code = registry.request()
+        tokens.append(token)
+        numbers.append(registry.approve(code))
+    assert numbers == list(range(2, 10)) and registry.approved() == numbers
+    with pytest.raises(su.SetupError, match="nine nodes"):
+        registry.approve(registry.request()[1])
+    registry.remove(3)
+    assert 3 not in registry.approved()
+    # The removed node's token no longer fetches the deployment.
+    dep, _, sec = su.host_config("Ex", "W", "a-long-admin-pw")
+    assert registry.bundle(tokens[1], dep, sec) is None
+    assert registry.approve(registry.request()[1]) == 3
+    with pytest.raises(su.SetupError, match="not an approved node"):
+        registry.remove(42)
+    # Kept across a restart of the page.
+    assert su.NodeRegistry(tmp_path / "nodes.json", Clock()).approved() == list(
+        range(2, 10)
+    )
+
+
+def test_the_host_page_removes_a_node_only_when_told_it_is_off(
+    tmp_path: Path,
+) -> None:
+    conf = tmp_path / "host"
+    su.write_conf(conf, *su.host_config("Ex", "W", "a-long-admin-pw"))
+    (conf / su.JOIN_SECRETS).write_text("")
+    wiz = _wizard(tmp_path, conf, [].append)
+    assert "Remove a node" not in wiz.home("tok").decode()
+    _token, code = wiz.registry.request("example.invalid")
+    said = wiz.approve({"code": code})
+    assert "standby" in said and "LoRa radio" in said
+    body = wiz.home("tok").decode()
+    assert "Remove a node" in body and "mule-2 (standby)" in body
+    with pytest.raises(su.SetupError, match="wiped or switched off"):
+        wiz.remove_node({"index": "2"})
+    assert wiz.registry.approved() == [2]
+    said = wiz.remove_node({"index": "2", "gone": "1"})
+    assert "Removed mule-2" in said and wiz.registry.approved() == []
+
+
 # --- a failed configuration can be tried again (bench bug BB-12) ---------------------
 
 
