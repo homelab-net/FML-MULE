@@ -645,7 +645,8 @@ def test_setup_needs_the_admin_password_and_a_form_token(
     )
     status, _h, body = _req(port, "GET", "/setup/", cookie=cookie)
     assert "Area of operations" in body
-    assert "<td>kilo</td><td>active</td>" in body and "Block</button>" in body
+    assert "<span>kilo</span><form method=post action=block>" in body
+    assert "Block</button>" in body
     refused = _req(port, "POST", "/setup/users", {"names": "x"}, cookie)
     assert refused[0] == 403
 
@@ -1147,7 +1148,7 @@ def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> No
     assert "TAK host" in body and "Join a TAK host" in body
     _s, _h, body = _req(cport, "POST", "/setup/client")
     assert client_asked[0] == {"uplink": True}
-    code = body.split("font-size:2em>")[1][:6]
+    code = body.split("<p class=code>")[1][:6]
     assert "Waiting for approval" in body
     # Nothing is handed over before approval.
     token = client.joining["token"]
@@ -1228,6 +1229,52 @@ def test_the_host_page_asks_for_the_configuration(tmp_path: Path) -> None:
     assert "WIFI_PSK" not in cfg["secrets"] and "WINTER" in body
     su.configure(conf, cfg)
     assert f"WIFI_PSK={AP_PASSWORD}\n" in (conf / "secrets.env").read_text()
+
+
+def test_the_first_setup_asks_one_thing_per_step(tmp_path: Path) -> None:
+    """Host or client first; the host's details on a page of their own."""
+    conf = tmp_path / "conf"
+    _provision(conf)
+    port = _serve(_wizard(tmp_path, conf, [].append))
+    choice = _req(port, "GET", "/setup/")[2]
+    assert "Step 2 of 3" in choice and "name=exercise" not in choice
+    assert "href=host" in choice and "action=client" in choice
+    details = _req(port, "GET", "/setup/host")[2]
+    assert "Step 3 of 3" in details and "action=host" in details
+    assert "name=exercise" in details and "name=cert_days" in details
+    # A refused form keeps the person on the step they were typing in.
+    form = {"exercise": "W", "ssid": "W", "password": "a-long-admin-pw"}
+    status, _h, body = _req(port, "POST", "/setup/host", {**form, "password2": "x"})
+    assert status == 400 and "Step 3 of 3" in body and "do not match" in body
+
+
+def test_the_host_page_puts_what_needs_the_administrator_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Winter FTX", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)
+    wiz = _wizard(tmp_path, conf, [].append)
+    wiz.clock_state = tmp_path / "clock.json"
+    monkeypatch.setattr(su, "list_users", lambda *_a: [])
+    body = wiz.home("tok").decode()
+    assert "<h1>Winter FTX</h1>" in body and f"TAK host, {node['name']}" in body
+    needs = body.index("Needs you (1)")
+    assert needs < body.index("Area of operations")
+    assert needs < body.index("<h3>Clock not set") < body.index("Area of")
+    wiz.registry.request("10.77.255.40")
+    assert "Needs you (2)" in wiz.home("tok").decode()
+    # Nothing waiting: no box, and the clock moves under More.
+    wiz.registry = su.NodeRegistry(tmp_path / "none-waiting.json")
+    wiz.clock_state.write_text(json.dumps({"reason": "set from the phones"}))
+    body = wiz.home("tok").decode()
+    assert "Needs you" not in body and "Clock set" in body
+    assert body.index("<summary>More") < body.index("Set the clock from this phone")
+
+
+def test_the_setup_pages_follow_the_phones_dark_mode() -> None:
+    assert "@media (prefers-color-scheme:dark)" in su.STYLE
+    assert "color-scheme:light dark" in su.STYLE
 
 
 # --- Meshtastic radios (backlog B-16) ------------------------------------------
