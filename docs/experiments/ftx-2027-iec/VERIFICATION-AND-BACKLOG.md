@@ -52,6 +52,13 @@ not `HARDWARE-VERIFIED` evidence; O-1 stays open.
 | `ftx_radio.py power-cycle` | The run without `--yes` passed its board checks | The cut itself by this command |
 | ALFA AWUS036ACM | Came up as `mt76x2u` at USB 3 speed; at USB 2 speed after a USB power cut, until the next restart | Any mesh link |
 
+Later that day, as reported by the Program Owner, an iPhone made this Pi the
+TAK host from the setup page and then signed in to it with the administrator
+password. A Wi-Fi scan from another machine showed the new network name. The
+phone lost the setup Wi-Fi for two minutes first (18:45 to 18:47), cause not
+established. Not checked: the host's logs after the role change, the status
+page, a TAK app and an Android phone. O-1 stays open.
+
 ### Earlier baseline before the winter rehearsal changes
 
 [Run 49946840789, workload job][load-job] exercised a provisioned OTS lab
@@ -821,6 +828,7 @@ orientation and power where the test asks for them, which no log holds.
 | B-32 | The TAK host's clock without a clock module (Program Owner, 2026-12-18: "For time we should have a mesh sync or leverage the accurate clocks on EUDs"): built, `SIMULATED`. The other nodes already follow the host over the mesh; the host takes network time, else the administrator's phone (setup page), else three TAK phones whose position timestamps agree within 2 s, read by the host's LoRa gateway (`ftx_clock.py`). With none, nothing changes and the status page shows the clock unconfirmed. Left: owner test on the bench with real phones, and the host with no LoRa radio (then only the administrator's phone or the manual step set it) | P1 | Bench week |
 | B-33 | Freeze kit (Program Owner, 2026-12-18: pinned TAK packages, offline rebuild kit and SBOM at the freeze): built. `requirements-ots.txt` pins the TAK host's 206 packages by version and hash; `ftx_freeze.py` makes the offline kit and a CycloneDX package list; `install.sh` installs from a kit with `FML_FTX_KIT`. Left: at the freeze, make the kit on a Pi with `--debs` and rebuild one node from it with no internet; write each node's package list | P1 | By 2027-01-19 |
 | B-34 | Take each person to the page they need next (Program Owner, 2026-12-18: "route the individual to the most relevant page at the moment"). On joining the Wi-Fi or opening a browser: a node still in setup mode opens the setup page; once the host is set up, a device that is not configured yet opens its client configuration page; a device that has met those steps opens the browser map. Today `http://` on the node's address opens the participant page in every state, only `/setup/` there leads to the setup page, and a mistyped address on `https://ots.ftx.lan` opens the OpenTAKServer login. Seen the same day on an iPhone: `/setupL` gave that login on a node with no account to use. To decide: how the node knows a device is configured (an enrolled account, a browser sign-in or a choice the person makes); whether a native TAK user goes to the browser map or is told to open the app; how the sign-in window that phones open on joining a Wi-Fi behaves with a certificate it does not trust and with no internet. An `https://` address of another site cannot be redirected without a certificate warning. Left: design, build, and an owner test on an iPhone and an Android phone | Not set by the Program Owner | Not estimated |
+| B-35 | Two passwords that cannot be confused or shared (Program Owner, 2026-12-18: the administrator password "should probably be different than what we set the AP password to be", and setup should make it "distinctly clear" which one is being set). The Wi-Fi password is given to every participant; the administrator password controls the exercise. Today nothing compares them, so the same one is accepted for both. Left: name each password and who gets it wherever it is set, changed or asked for; refuse the same password for both when the host is set up and when the Wi-Fi password is changed later; test both refusals. Belongs with the setup page redesign (B-16) | Not set by the Program Owner | Not estimated |
 | B-21 | Not needed: it was the host's HaLowLink 2 out of router mode, and no HaLowLink 2 is used (Program Owner, 2026-12-14) | Closed | |
 
 ## 8. Continuation
