@@ -588,6 +588,10 @@ def test_every_node_joins_the_mesh_by_batman_adv_not_by_bridging_its_port(
     # Both default the wrong way in systemd-networkd (networkd.conf.template).
     assert "RoutingAlgorithm=batman-iv" in netdev
     assert "BridgeLoopAvoidance=false" in netdev
+    # BB-35: a phone takes its address from the node it is on.
+    assert "GatewayMode=server" in netdev
+    unit = out / "etc/systemd/system/dnsmasq.service.d/ftx-restart.conf"
+    assert "Restart=on-failure" in unit.read_text()
     assert "Bridge=br0" in (net / "14-ftx-bat0.network").read_text()
     uplink = (net / "12-ftx-uplink.network").read_text()
     # FML-ADR-056: a wired field link is a hard interface, never a bridge port.

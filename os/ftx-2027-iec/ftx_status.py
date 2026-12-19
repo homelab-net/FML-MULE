@@ -351,6 +351,7 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
     """Return the checks one node runs, from its manifest."""
     out: list[tuple[str, Check]] = [
         ("Wi-Fi access point", unit_active("ftx-hostapd.service")),
+        ("Addresses and names for phones", unit_active("dnsmasq.service")),
         ("Maps on this node", unit_active("ftx-martin.service")),
         (
             "TAK server reachable",

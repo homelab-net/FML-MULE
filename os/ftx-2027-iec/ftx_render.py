@@ -605,6 +605,9 @@ def plan(
         "etc/systemd/network/20-ftx-wan.network": "wan.network",
         "etc/hostapd/ftx.conf": "hostapd.conf",
         "etc/dnsmasq.d/ftx.conf": "dnsmasq.conf",
+        "etc/systemd/system/dnsmasq.service.d/ftx-restart.conf": (
+            "dnsmasq-restart.conf"
+        ),
         "etc/nginx/sites-available/ftx-portal": "nginx-portal.conf",
         "etc/nginx/snippets/ftx-map-service.conf": "nginx-map-service.conf",
         "etc/fml-ftx/martin.yaml": "martin.yaml",
