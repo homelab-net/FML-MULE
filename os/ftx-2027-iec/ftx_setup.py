@@ -1923,9 +1923,9 @@ class NodeRegistry:
 
 #: The two password boxes of the Wi-Fi password form.
 AP_PASSWORD_FIELDS = (
-    f"<label>Wi-Fi password, {MIN_PASSWORD} to {MAX_PASSWORD} characters"
+    f"<label>Wi-Fi password ({MIN_PASSWORD} to {MAX_PASSWORD} characters)"
     "<input name=password type=password autocomplete=new-password required>"
-    "</label><label>Type it again<input name=password2 type=password "
+    "</label><label>Same password again<input name=password2 type=password "
     "autocomplete=new-password required></label>"
 )
 
@@ -1984,7 +1984,7 @@ STYLE = (
     ".bad{color:var(--bad)}.ok{color:var(--ok)}"
     ".note{border-radius:10px;padding:10px 12px;background:var(--chip);"
     "margin:0 0 12px}"
-    "details{margin:.6em 0}summary{padding:.65em 0;color:var(--sub)}"
+    "details{margin:.6em 0}summary{padding:.65em 0;font-weight:600}"
     "fieldset{min-width:0;margin:.6em 0;border:1px solid var(--line);"
     "border-radius:12px}fieldset button{padding:.65em}"
     ".channel{background:#fff;width:min(280px,100% - 16px);padding:8px}"
@@ -2225,16 +2225,16 @@ class Wizard:
     def ap_password_page(self, note: str = "") -> bytes:
         """Ask for the one thing an open node accepts: its Wi-Fi password."""
         return page(
-            "Lock this node's Wi-Fi",
+            "Set a Wi-Fi password",
             problem(note)
             + card(
-                f"<p><b>{html.escape(self.wifi_name())}</b> is open right now. Pick "
-                "a password that everyone in the exercise will type.</p>"
+                f"<p>Everyone in the exercise will use it. Right now "
+                f"<b>{html.escape(self.wifi_name())}</b> has none.</p>"
                 f"<form method=post action=ap-password>{AP_PASSWORD_FIELDS}"
-                "<button class=primary>Lock the Wi-Fi</button></form>"
-                "<p class=hint>The Wi-Fi restarts with the password. Join it again "
-                "with the new password, then step 2 opens.</p>"
-            ),
+                "<button class=primary>Save the password</button></form>"
+            )
+            + "<p class=hint>Your phone drops off. Join the Wi-Fi again with "
+            "the new password to carry on.</p>",
             step=1,
         )
 
@@ -2248,16 +2248,15 @@ class Wizard:
         name = html.escape(self.wifi_name())
         self.request({"ap_password": pw})
         return page(
-            "Wi-Fi password saved",
+            "Password saved",
             card(
-                "<p>The Wi-Fi restarts now, so this phone or laptop drops off. Join "
-                f"<b>{name}</b> again with the new password, then open "
+                f"<p>Join <b>{name}</b> again with the new password, then open "
                 '<a href="./">this page</a> again.</p>'
                 + (
                     ""
                     if first
-                    else "<p>Every participant has to enter the new password. The "
-                    "other nodes take it from this host within a few minutes, if "
+                    else "<p>Everyone has to enter the new password. The other "
+                    "nodes take it from this host within a few minutes, if "
                     "they can reach it and <b>Local CA trust</b> in the guide was "
                     "done; until then they keep the old one.</p>"
                 )
@@ -2272,27 +2271,20 @@ class Wizard:
         if self.joining:
             return self.setup_client_poll()
         return page(
-            "What is this node?",
+            "Choose this node's job",
             problem(note)
-            + card(
-                "<p class=hint>Every node is the same. Pick what this one is.</p>"
-                "<a class=choice href=host><b>The TAK host</b><span>The first node "
-                "of an exercise. It runs the TAK server and the maps.</span></a>"
-                "<form method=post action=client><button class=choice>"
-                "<b>Join a TAK host</b><span>Any other node. Plug an Ethernet cable "
-                "from this node into the host first, then press here. It takes the "
-                "host's Wi-Fi name and password.</span></button></form>"
-                + (
-                    "<a class=choice href=radio-join><b>Join a TAK host by radio</b>"
-                    "<span>No cable: type the join code from the host's setup "
-                    "page. This node has a mesh radio.</span></a>"
-                    if self.radio_link()
-                    else ""
-                )
-            )
-            + "<p class=hint>The cable is not a loop, but do not count on it as a "
-            "backup path until the bench has shown it carries traffic when HaLow "
-            "drops.</p>",
+            + "<a class=choice href=host><b>Run the exercise</b><span>The TAK "
+            "host. Pick this on the first node.</span></a>"
+            "<form method=post action=client><button class=choice>"
+            "<b>Join a TAK host</b><span>Any other node. Plug a cable from it "
+            "into the host first.</span></button></form>"
+            + (
+                "<a class=choice href=radio-join><b>Join a TAK host by radio</b>"
+                "<span>No cable needed. Type the join code from the host's "
+                "page.</span></a>"
+                if self.radio_link()
+                else ""
+            ),
             step=2,
         )
 
@@ -2305,30 +2297,27 @@ class Wizard:
             f"{html.escape(v)}</option>"
             for k, v in CERT_LIFETIMES.items()
         )
-        default = html.escape(CERT_LIFETIMES[DEFAULT_CERT_LIFETIME])
         return page(
             "Name the exercise",
             problem(note)
             + card(
                 "<form method=post action=host>"
                 "<label>Exercise name<input name=exercise required></label>"
-                "<label>Wi-Fi name people will see<input name=ssid required></label>"
-                "<label>Administrator password, for TAK and this page, at least "
-                f"{MIN_ADMIN_PASSWORD} characters<input name=password type=password "
+                "<label>Wi-Fi name<input name=ssid required></label>"
+                f"<label>Admin password ({MIN_ADMIN_PASSWORD} or more characters)"
+                "<input name=password type=password autocomplete=new-password "
+                "required></label>"
+                "<label>Same password again<input name=password2 type=password "
                 "autocomplete=new-password required></label>"
-                "<label>Type it again<input name=password2 type=password "
-                "autocomplete=new-password required></label>"
-                f"<details><summary>More options: HaLow, certificate life ({default})"
-                "</summary><label>HaLow channel, only if this node has a HaLow HAT "
-                "and the bench test chose one. Leave it empty otherwise."
-                "<input name=halow_channel inputmode=numeric></label>"
+                "<details><summary>More options</summary>"
+                "<label>HaLow channel (only with a HaLow HAT; leave empty "
+                "otherwise)<input name=halow_channel inputmode=numeric></label>"
                 "<label>HaLow operating class<input name=halow_op_class "
                 "inputmode=numeric></label>"
-                "<label>How long a participant's TAK certificate lasts before they "
-                "enroll again. A short one needs the node's clock right."
-                f"<select name=cert_days>{lifetimes}</select></label></details>"
-                "<p class=hint>This node keeps the Wi-Fi password you set in step 1. "
-                "The radio key is made for you.</p>"
+                "<label>Phone certificates last"
+                f"<select name=cert_days>{lifetimes}</select></label>"
+                "<p class=hint>A short certificate life needs the node's clock "
+                "right.</p></details>"
                 "<button class=primary>Make this the TAK host</button></form>"
             )
             + '<p><a href="./">Back</a></p>',
@@ -2355,18 +2344,17 @@ class Wizard:
         if self.ap_open():
             return self.ap_password_page(note)
         return page(
-            "Join by radio",
+            "Type the join code",
             problem(note)
             + card(
-                "<p>On the host's setup page, under <b>Nodes</b>, find the join "
-                "code. Type it here. This node then joins the host's mesh, and "
-                "the host still approves it with a six-digit code.</p>"
+                "<p>It is on the host's page, under <b>Nodes</b>.</p>"
                 "<form method=post action=radio-join>"
                 "<label>Join code<input name=code autocomplete=off "
                 "autocapitalize=characters spellcheck=false required></label>"
                 "<button class=primary>Join by radio</button></form>"
             )
-            + '<p><a href="./">Back</a></p>',
+            + "<p class=hint>The host still approves this node with a six-digit "
+            'code.</p><p><a href="./">Back</a></p>',
             step=3,
         )
 
@@ -2446,9 +2434,8 @@ class Wizard:
             return page(
                 "Looking for the TAK host",
                 card(
-                    "<p>No answer from the host yet. Check the cable to the host, "
-                    "or the join code if this node joined by radio, and that the "
-                    "host is set up. Trying again every 5 seconds.</p>"
+                    "<p>No answer yet. Check the cable or the join code, and that "
+                    "the host is set up. This page tries again every 5 seconds.</p>"
                 ),
                 refresh=True,
                 step=3,
@@ -2482,10 +2469,9 @@ class Wizard:
         return page(
             "Waiting for approval",
             card(
-                "<p class=k>Code</p>"
                 f"<p class=code>{html.escape(str(j['code']))}</p>"
-                "<p>On the host's setup page, type this code to approve this node. "
-                "This page checks every 5 seconds.</p>"
+                "<p>Type this code on the host's setup page, under <b>Needs "
+                "you</b>. This page moves on by itself.</p>"
             ),
             refresh=True,
             step=3,
@@ -2532,9 +2518,10 @@ class Wizard:
         _, status = self._backup_state()
         return (
             f"<h3>Standby backup</h3><p>{status}</p>"
-            "<p><b>Standby receipt unconfirmed.</b> Before handover, confirm "
-            "the standby fetched a copy after the last account change. "
-            "If unsure, keep recovery isolated and use backup communications.</p>"
+            "<details><summary>Before a handover</summary>"
+            "<p><b>Standby receipt unconfirmed.</b> Confirm the standby fetched "
+            "a copy after the last account change. If unsure, keep recovery "
+            "isolated and use backup communications.</p></details>"
         )
 
     def _backup_state(self) -> tuple[bool, str]:
@@ -2584,16 +2571,15 @@ class Wizard:
         code = join_code(dep if isinstance(dep, dict) else {}, sae)
         if code is None:
             return (
-                "<h3>Join a node</h3><p class=hint>Plug the new node into this "
-                "one with an Ethernet cable. This exercise was set up before "
-                "join codes, so a node joins by cable only.</p>"
+                "<h3>Add a node</h3><p class=hint>Plug it into this one with a "
+                "cable. This exercise was set up before join codes, so a node "
+                "joins by cable only.</p>"
             )
         return (
-            "<h3>Join a node</h3><p class=hint>By cable, or by radio with this "
-            "code on the new node's setup page. The code lets a node onto the "
-            "exercise network, like the Wi-Fi password; you still approve each "
-            "node here with its six-digit code.</p>"
-            f"<p class=joincode>{html.escape(code)}</p>"
+            f"<h3>Join code</h3><p class=joincode>{html.escape(code)}</p>"
+            "<p class=hint>Type it on a new node to join by radio, or use a "
+            "cable. Like the Wi-Fi password, it lets a node onto the network; "
+            "you still approve each node.</p>"
         )
 
     def _nodes_html(self, csrf: str) -> str:
@@ -2609,15 +2595,14 @@ class Wizard:
         # The codes are not listed: the administrator reads the code from the
         # node being set up, so a request someone else made cannot be picked.
         return (
-            f"<h3>Nodes asking to join</h3><ul>{rows}</ul>"
-            "<p>The first node approved becomes the standby. It can download "
-            "the host backup, including the CA private key and administrator "
-            "password. Approve the designated standby first.</p>"
+            f"<h3>Nodes asking to join ({len(waiting)})</h3><ul>{rows}</ul>"
             "<form method=post action=approve>"
             f"<input type=hidden name=csrf value={csrf}>"
-            "<label>Type the six-digit code shown on the node you are setting up"
+            "<label>Code shown on the new node"
             "<input name=code inputmode=numeric autocomplete=off required></label>"
             "<button class=primary>Approve</button></form>"
+            "<p class=hint>The first node you approve becomes the standby: it gets "
+            "a copy of the CA private key and the admin password.</p>"
         )
 
     def approve(self, form: dict[str, str]) -> str:
@@ -2645,7 +2630,7 @@ class Wizard:
         return exercise, f"{role}, {node['name']}" if node.get("name") else role
 
     def home(self, csrf: str, note: str = "") -> bytes:
-        """Show the host page: what needs the administrator first, then each area."""
+        """Show the host page: what needs the administrator, then what runs."""
         online = self.online()
         maps = sorted(p.stem for p in self.maps_dir.glob("*.mbtiles"))
         free = shutil.disk_usage(self.maps_dir).free / 1024**3
@@ -2659,20 +2644,30 @@ class Wizard:
             "<input type=hidden name=phone_ms value=''>"
             "<button>Set the clock from this phone</button></form>"
         )
-        clock_html = (
-            f"<p>Host clock: {html.escape(clock)}. With no internet, this host takes "
-            "its time from three phones that agree, or from yours here. The other "
-            f"nodes follow this host.</p>{clock_form}"
-        )
+
+        needs = [self._nodes_html(csrf), self._callsign_html()]
+        if not clock_set:
+            needs.append(
+                "<h3>Clock not set</h3><p>Host clock: not checked yet. Set it from "
+                f"your phone; the other nodes follow this host.</p>{clock_form}"
+            )
+        needs = [n for n in needs if n]
+        parts = [f"<p class=note>{note}</p>" if note else ""]
+        if needs:
+            parts.append(
+                card(f"<h2>Needs you ({len(needs)})</h2>" + "".join(needs), warn=True)
+            )
+        else:
+            parts.append(card('<p><span class="dot ok"></span>Nothing needs you.</p>'))
 
         chips = (
             (True if online else None, "Internet" if online else "No internet"),
-            (backup_ok, "Backup exported" if backup_ok else "Backup unavailable"),
+            (backup_ok, "Backup made" if backup_ok else "No backup yet"),
             (clock_set, "Clock set" if clock_set else "Clock not set"),
             (None, f"{free:.1f} GB free"),
         )
-        strip = (
-            "<div class=chips>"
+        parts.append(
+            "<h2>Running</h2><div class=chips>"
             + "".join(
                 '<div class=chip><span class="dot'
                 + ("" if ok is None else " ok" if ok else " bad")
@@ -2681,46 +2676,10 @@ class Wizard:
             )
             + "</div>"
         )
-
-        needs = [self._nodes_html(csrf), self._callsign_html()]
-        if not clock_set:
-            needs.append(f"<h3>Clock not set</h3>{clock_html}")
-        needs = [n for n in needs if n]
-        parts = [f"<p class=note>{note}</p>" if note else "", strip]
-        if needs:
-            parts.append(
-                card(f"<h2>Needs you ({len(needs)})</h2>" + "".join(needs), warn=True)
-            )
         if self.pull:
             parts.append(card(self._pull_html(csrf)))
-        parts.append(
-            card(
-                "<h2>Maps</h2><p class=sub>"
-                + html.escape(
-                    f"{len(maps)} on this node"
-                    + (f": {', '.join(maps)}" if maps else "")
-                    + (". Internet for a map pull: yes" if online else "")
-                )
-                + "</p><h3>Area of operations</h3>"
-                f"<p class=hint>A square {AOR_SIDE_MILES:g} miles a side around the "
-                "centre. A new area is added beside the maps already here; older "
-                "maps are removed only if the card would fill.</p>"
-                f"{MAP_JS}"
-                "<form method=post action=plan>"
-                f"<input type=hidden name=csrf value={csrf}>"
-                "<label>Centre: tap the map, or type latitude and longitude "
-                "(<code>38.83, -104.82</code>) or MGRS (<code>13S EC 12345 67890"
-                "</code>)<input name=position required></label>"
-                "<details><summary>Zoom levels</summary>"
-                f"<label>Satellite to zoom<input name=imagery_max value="
-                f"{IMAGERY_MAX_ZOOM} inputmode=numeric></label>"
-                f"<label>Topographic to zoom<input name=topo_max value="
-                f"{TOPO_MAX_ZOOM} inputmode=numeric></label></details>"
-                "<button class=primary>Show the area and its size</button></form>"
-            )
-        )
         added = (
-            "<p class=hint>Added from this page since the node started: "
+            "<p class=hint>Added since the node started: "
             + html.escape(", ".join(self.added))
             + "</p>"
             if self.added
@@ -2729,14 +2688,42 @@ class Wizard:
         parts.append(
             card(
                 "<h2>People</h2>"
+                "<details><summary>Add people</summary>"
                 "<form method=post action=users>"
                 f"<input type=hidden name=csrf value={csrf}>"
-                "<label>Add people: one user name per line. Check each person's "
-                "identity. Each new password shows once; give it to its owner "
-                "privately.<textarea name=names rows=4></textarea></label>"
-                "<button class=primary>Create the users</button></form>"
-                + added
-                + self._accounts_html(csrf)
+                "<label>One user name per line. Check who each person is first."
+                "<textarea name=names rows=4></textarea></label>"
+                "<button class=primary>Create the users</button>"
+                "<p class=hint>Each password shows once. Give it to its owner "
+                "privately.</p></form></details>" + added + self._accounts_html(csrf)
+            )
+        )
+        maps_line = (
+            f"{len(maps)} on this node: {', '.join(maps)}"
+            if maps
+            else "No maps on this node yet."
+        )
+        parts.append(
+            card(
+                "<h2>Maps</h2><p class=sub>"
+                + html.escape(maps_line)
+                + ("<br>Internet for a map pull: yes" if online else "")
+                + "</p><details><summary>Add a map area</summary>"
+                "<p class=hint>Area of operations: a square "
+                f"{AOR_SIDE_MILES:g} miles a side. Maps already here stay; the "
+                "oldest go only if the card would fill.</p>"
+                f"{MAP_JS}"
+                "<form method=post action=plan>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                "<label>Centre: tap the map, or type latitude and longitude "
+                "(<code>38.83, -104.82</code>) or MGRS"
+                "<input name=position required></label>"
+                f"<label>Satellite to zoom<input name=imagery_max value="
+                f"{IMAGERY_MAX_ZOOM} inputmode=numeric></label>"
+                f"<label>Topographic to zoom<input name=topo_max value="
+                f"{TOPO_MAX_ZOOM} inputmode=numeric></label>"
+                "<button class=primary>Show the area and its size</button></form>"
+                "</details>"
             )
         )
         parts.append(
@@ -2748,11 +2735,16 @@ class Wizard:
                 "<details><summary>More: Wi-Fi password"
                 + ("" if not clock_set else ", clock")
                 + "</summary><h3>Wi-Fi password</h3>"
-                "<p>Changing it drops everyone off the Wi-Fi until they enter the "
-                "new one.</p><form method=post action=ap-password>"
+                "<p class=hint>Changing it drops everyone off the Wi-Fi until they "
+                "enter the new one.</p><form method=post action=ap-password>"
                 f"<input type=hidden name=csrf value={csrf}>{AP_PASSWORD_FIELDS}"
                 "<button>Change the Wi-Fi password</button></form>"
-                + ("" if not clock_set else f"<h3>Clock</h3>{clock_html}")
+                + (
+                    ""
+                    if not clock_set
+                    else f"<h3>Clock</h3><p>Host clock: {html.escape(clock)}.</p>"
+                    + clock_form
+                )
                 + "</details>"
             )
         )
@@ -2763,14 +2755,15 @@ class Wizard:
     def _radios_html(self, csrf: str) -> str:
         url_file = self.conf / CHANNEL_URL_FILE if self.conf else None
         url = url_file.read_text().strip() if url_file and url_file.exists() else ""
-        out = ["<h2>Radios</h2><p class=sub>Meshtastic</p>"]
+        out = ["<h2>Radios</h2>"]
         if url:
             svg = qr_svg(url)
             out.append(
-                "<p>For a phone with its own radio: in the Meshtastic app, scan "
-                "this code (Settings, Channels, or the QR button) and accept the "
-                "channel. Scan it in the app, not the phone's camera. It holds the "
-                "channel key: show it only to people who may join.</p>"
+                "<details><summary>Channel QR code</summary>"
+                "<p class=hint>For a phone with its own radio. Scan it in the "
+                "Meshtastic app (Settings, Channels, or the QR button), not the "
+                "camera, and accept the channel. It holds the channel key: show it "
+                "only to people who may join.</p>"
                 + (
                     "<div class=channel>"
                     f"{svg.replace('<svg ', '<svg style=width:100%;height:auto ', 1)}"
@@ -2778,20 +2771,19 @@ class Wizard:
                     if svg
                     else "<p class=bad>The QR code could not be drawn.</p>"
                 )
+                + "</details>"
             )
         else:
             out.append(
                 "<p>No channel yet: this node was not set up from this page.</p>"
             )
         out.append(self._heard_html(csrf))
-        out.append('<h3 id="usb-radios">USB radios</h3>')
+        out.append('<h3 id="usb-radios">Plugged in by USB</h3>')
         result = self.staging / RADIO_RESULT
         if result.exists():
             out.append(
                 f"<p><b>Last request</b> {html.escape(result.read_text().strip())}</p>"
             )
-        else:
-            out.append("<p>After a request, reload this page for the result.</p>")
         devices = self.radios()
         gateway = gateway_radio(self.conf)
         if gateway is None:
@@ -2800,14 +2792,14 @@ class Wizard:
             )
         elif not devices:
             out.append(
-                "<p>No USB serial device listed. Check the data cable and "
-                "reload. A charging light only confirms power.</p>"
+                "<p class=hint>No radio plugged in. Use a data cable; a charging "
+                "light only shows power.</p>"
             )
         else:
             out.append(
-                "<p>USB detection alone cannot identify a radio. Check only "
-                "a participant's Meshtastic device. The check leaves settings "
-                "unchanged.</p>"
+                "<p class=hint>Check only a participant's Meshtastic radio: USB "
+                "alone cannot tell what a device is. Checking changes nothing. "
+                "Reload the page for the result.</p>"
             )
             for dev in devices:
                 name = html.escape(Path(dev).name)
@@ -2855,12 +2847,11 @@ class Wizard:
         if not rows:
             return ""
         return (
-            "<h3>Radios heard on LoRa</h3><p>People reaching the TAK server by "
-            "their own radio in the last hour. <b>Refuse</b> stops this node "
-            "relaying a radio, for one that is lost or whose user is blocked. A "
-            "radio's number can be copied, so it does not stop someone "
-            "determined: only a new channel key does.</p>"
-            f"{''.join(rows)}"
+            f"<details><summary>{len(rows)} heard on LoRa in the last hour"
+            "</summary><p class=hint><b>Refuse</b> stops this node relaying a "
+            "lost radio or a blocked person's. A radio's number can be copied, so "
+            "only a new channel key stops someone determined.</p>"
+            f"{''.join(rows)}</details>"
         )
 
     def refuse(self, form: dict[str, str]) -> str:
@@ -2928,7 +2919,7 @@ class Wizard:
         )
         blocked = sum(1 for _name, active in accounts if not active)
         return (
-            f"<details id=accounts><summary>Accounts: {len(accounts)}, {blocked} "
+            f"<details id=accounts><summary>{len(accounts)} accounts, {blocked} "
             "blocked</summary><p class=hint>Check the name. Block affects every "
             "device on that account. Existing connections may continue.</p>"
             f"{''.join(rows)}<p class=hint>To end existing TAK connections, review "
@@ -3017,10 +3008,10 @@ class Wizard:
         if not names:
             return ""
         return (
-            "<p class=bad>Callsign used by two devices: "
+            "<h3>Callsign on two phones</h3><p>Callsign used by two devices: "
             + html.escape(", ".join(names))
-            + ". TAK shows only the first device. Ask the other person to pick "
-            "another callsign in their app.</p>"
+            + ". TAK shows only the first. Ask the second person to pick another "
+            "callsign in their app.</p>"
         )
 
     def set_clock(self, form: dict[str, str]) -> str:

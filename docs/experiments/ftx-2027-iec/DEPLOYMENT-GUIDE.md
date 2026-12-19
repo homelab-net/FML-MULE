@@ -125,11 +125,11 @@ password or is already locked when you arrive, someone else set it; install
 that node again from a fresh image.
 In setup mode the page answers only on that setup Wi-Fi, never on the HaLow
 side. The first setup is three steps, each on its own page: the Wi-Fi password
-(step 1), **What is this node?** (step 2), then the host's details (step 3) or
-the join code. Step 2 offers two choices:
+(step 1), **Choose this node's job** (step 2), then the host's details or the
+join code (step 3). Step 2 offers two choices:
 
-1. **The TAK host**, on the first node. Its page, **Name the exercise**, asks
-   for the exercise name, the Wi-Fi name participants will see, and the
+1. **Run the exercise**, on the first node. Its page, **Name the exercise**,
+   asks for the exercise name, the Wi-Fi name participants will see, and the
    administrator password twice; the HaLow channel and the certificate life
    are under **More options**. Then press **Make this the TAK host**.
    The Wi-Fi keeps the password you set. A Meshtastic channel key is made for
@@ -148,8 +148,8 @@ the join code. Step 2 offers two choices:
    Choose **Join a TAK host** on each client once it can reach the host
    (section 5): the page shows a six-digit code. On the host's setup page
    (`https://ots.<domain>/setup/`, signed in), the waiting nodes are listed by
-   address with no code; type the code from the new node's screen and press
-   **Approve**. The new node then fetches the deployment and its secrets from
+   address with no code under **Needs you**; type the code from the new node's
+   screen and press **Approve**. The new node then fetches the deployment and its secrets from
    the host, configures itself and restarts on the same Wi-Fi. The host takes
    join requests only from the HaLow side, one waiting request per address.
    Use the same build on both nodes before requesting a code. A new
@@ -618,8 +618,8 @@ participant is out of Wi-Fi range.
    CA procedure below before opening `https://ots.<domain>/setup/`.
    Stop at any certificate warning. If trust cannot be verified, keep
    web sign-in off and resolve the problem with the administrator.
-2. Sign in as administrator. In People, enter one verified participant
-   per line and select Create the users. Give each password privately
+2. Sign in as administrator. Under People, open Add people, enter one
+   verified participant per line and select Create the users. Give each password privately
    to its owner when shown. Reserve `administrator` and the `gw_` prefix
    for service use. Confirm the service name independently with each
    participant. Never enter credentials on the HTTP portal.

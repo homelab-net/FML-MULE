@@ -11,6 +11,8 @@ import copy
 import importlib.util
 import itertools
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -175,6 +177,52 @@ def test_only_the_standby_fetches_the_hosts_copy(tmp_path: Path) -> None:
         assert (recovery in unit) == pull
         if pull:
             assert unit.index(recovery) < unit.index("ftx_radio.py ensure")
+
+
+def test_the_gateway_service_can_open_its_certificate_and_its_radio(
+    tmp_path: Path,
+) -> None:
+    """The certificate directory is root:ftx-gw 0750; the radio is dialout's."""
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert 'install -d -m 0750 -o root -g ftx-gw "$CONF/gw"' in install
+    for name in ("mule-a", "mule-b"):
+        unit = _gw_unit(tmp_path, name).splitlines()
+        assert [x for x in unit if x.startswith("Group=")] == ["Group=ftx-gw"]
+        assert "SupplementaryGroups=dialout" in unit
+
+
+def _run(*command: str, env: dict[str, str] | None = None) -> str:
+    """Run a fixed command and return what it printed."""
+    return subprocess.run(  # noqa: S603 - fixed commands written in this file
+        command, env=env, check=True, capture_output=True, text=True
+    ).stdout
+
+
+def test_configuring_from_the_installed_copy_keeps_the_recorded_commit(
+    tmp_path: Path,
+) -> None:
+    """The setup page's configure step has no git history to read (2026-12-18)."""
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    start = install.index('say "node software"')
+    step = install[start : install.index('install -m 0755 "$HERE/ftx_status.py"')]
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "COMMIT").write_text("abc123\n")
+    env = {"PATH": os.environ["PATH"], "PREFIX": str(tmp_path), "REPO": str(repo)}
+    script = "set -eu\nsay() { :; }\n" + step
+    _run("bash", "-c", script, env=env)
+    assert (repo / "COMMIT").read_text() == "abc123\n"
+
+    source = tmp_path / "source"
+    for d in ("mule", "os/ftx-2027-iec", "regions", "test/bench", "tools"):
+        (source / d).mkdir(parents=True)
+    git = ("git", "-C", str(source), "-c", "user.name=t", "-c", "user.email=t@t")
+    _run(*git, "init", "-q")
+    _run(*git, "commit", "-q", "--allow-empty", "-m", "x")
+    head = _run(*git, "rev-parse", "HEAD")
+    env["REPO"] = str(source)
+    _run("bash", "-c", script, env=env)
+    assert (repo / "COMMIT").read_text() == head
 
 
 def test_the_installed_copy_holds_what_the_setup_page_configure_reads() -> None:

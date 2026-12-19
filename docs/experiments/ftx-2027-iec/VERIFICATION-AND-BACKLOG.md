@@ -52,6 +52,13 @@ not `HARDWARE-VERIFIED` evidence; O-1 stays open.
 | `ftx_radio.py power-cycle` | The run without `--yes` passed its board checks | The cut itself by this command |
 | ALFA AWUS036ACM | Came up as `mt76x2u` at USB 3 speed; at USB 2 speed after a USB power cut, until the next restart | Any mesh link |
 
+Later that day, as reported by the Program Owner, an iPhone made this Pi the
+TAK host from the setup page and then signed in to it with the administrator
+password. A Wi-Fi scan from another machine showed the new network name. The
+phone lost the setup Wi-Fi for two minutes first (18:45 to 18:47), cause not
+established. Not checked: the host's logs after the role change, the status
+page, a TAK app and an Android phone. O-1 stays open.
+
 ### Earlier baseline before the winter rehearsal changes
 
 [Run 49946840789, workload job][load-job] exercised a provisioned OTS lab
@@ -228,7 +235,7 @@ upstream forwarding tests; the revised UI build and full CI are pending.
 | Readable after-action record, `ftx_record.py`, B-30 (2026-12-18) | Cloud machine: lab PostgreSQL 16 with the OpenTAKServer 1.8.4 schema and synthetic data; 3 unit tests, and a teardown unit test that the host's teardown deletes the record folders in `/root` and nothing else there | `SIMULATED`: 116 positions and 62 callsigns written as CSV, KML and GeoJSON in a root-only folder, read back as valid files; the query runs in a read-only transaction. Not tested: an exercise database, chat (the lab database has none), a Pi |
 | Host clock from phones, `ftx_clock.py`, B-32 (2026-12-18) | Cloud machine: 13 unit tests of the decision with fakes; `chronyc -c tracking` and `chronyc settime` run against chrony 4 with the host's own settings (local stratum 8, manual) under `chronyd -x`, which leaves the machine's clock alone; gateway, setup page, status page and render tests | `SIMULATED`: three agreeing phones step the clock once, then it is left to chrony; one wrong phone, two phones, disagreeing or stale phones, a time before December 2026 and network time all change nothing; the administrator's phone alone sets it. chrony's local mode reports reference ID 7F7F0101 as its manual page says. Not tested: ATAK or iTAK timestamps, a Pi, systemd running the timer |
 | TAK host on the Pis' system, `pi-arch.sh` (2026-12-18) | GitHub's arm64 runner (4 cores, 16 GB), Debian 13 container pulled by digest, privileged, no systemd as PID 1. Then a fresh container of the same image with `--network none` | `SIMULATED`: Debian packages, `ftx_freeze.py kit --arch aarch64 --debs`, `install.sh --lab` and the WAN-denied smoke test passed (43 checks); the offline container installed the kit's Debian packages, cloned the bundle, installed from the kit, matched the online `pip freeze` exactly and passed the same smoke test. Found and fixed on the way: the kit downloaded only packages not yet installed, and Debian's Python has no pip, so the kit could not be made on an installed node. Not tested: a Pi, its kernel and boot, `--standard` with systemd, radios |
-| Setup pages redesigned (2026-12-19) | Cloud machine: `test_ftx_setup.py`, 157 tests, three new ones shown to fail without the change; pages drawn by WeasyPrint 70 at 390 CSS pixels for review (no JavaScript, no dark mode); `setup_layout.py` in CI with Chromium on three phones, 320 and 768 pixels | `SIMULATED`: the first setup asks one thing per step (Wi-Fi password, host or client, the host's details); the host page puts nodes waiting, a callsign clash and an unset clock in one box at the top, then Maps, People, Nodes, Radios and a More section with the Wi-Fi password. Same forms, field names, checks and sign-in as before. Not checked: VoiceOver or TalkBack, and a real phone on the node's Wi-Fi |
+| Setup pages redesigned (2026-12-19) | Cloud machine: `test_ftx_setup.py`, 157 tests, three new ones shown to fail without the change; pages drawn by WeasyPrint 70 at 390 CSS pixels for review (no JavaScript, no dark mode); `setup_layout.py` in CI with Chromium on three phones, 320 and 768 pixels | `SIMULATED`: the first setup asks one thing per step (Wi-Fi password, host or client, the host's details); the host page puts nodes waiting, a callsign clash and an unset clock in one box at the top, then what is running, then People, Maps, Nodes and Radios with their longer lists and forms folded away, and a More section with the Wi-Fi password. Same forms, field names, checks and sign-in as before. Not checked: VoiceOver or TalkBack, and a real phone on the node's Wi-Fi |
 | Freeze kit, `ftx_freeze.py`, B-33 (2026-12-18) | Cloud machine: kit made for x86 and for aarch64; the TAK host's and the gateway's Python packages installed from the x86 kit into new environments under `unshare -n` (no network); 6 unit tests | `SIMULATED`: the offline install's `pip freeze` matched the lab install exactly (189 packages), the four source-only packages built offline once setuptools and wheel were in the kit, `SHA256SUMS` verified, the git bundle cloned; the aarch64 kit downloaded (188 wheels, 4 source packages). Package list: 1,678 components on the lab machine. Not tested: the Debian packages, an install on a Pi, a whole node rebuilt offline |
 | HaLow mesh at boot on batman-adv, B-13 (2026-12-15) | Ubuntu 24.04 VM under QEMU (kernel 6.8, systemd 255): two nodes as network namespaces running the renderer's own files with systemd-networkd, wpa_supplicant and hostapd, five `mac80211_hwsim` radios, a veth pair as the cable; `test/ftx-2027-iec/mesh-hwsim.sh`. A Wi-Fi mesh stands in for HaLow | `SIMULATED` (`mesh-hwsim-2026-12-15.json`), 13 of 13: `bat0` with BATMAN-IV and loop avoidance off; the mesh peer link established and the radio active in `bat0`; `bat0` and the access point in `br0`; a phone on node B's access point reaches the host on node A over the radio mesh alone, and back; with the cable added, no loop and still reachable; with the radio mesh down, reachable over the cable. Defect found and fixed: both nodes' `br0` and `bat0` took one MAC address from the shared machine-id (as two Pis cloned from one card would); now set per node. Finding: networkd added the radio to `bat0` before the mesh joined (O-15 checks the Morse driver) |
 | Fixed mesh address, `bat0anchor` (2026-12-18) | The same VM and `mesh-hwsim.sh`, with a check that `bat0anchor` is `MainIF` on both nodes and stays so with the radio down; the WAN-independent data flow test builds the same anchor by default | `SIMULATED` (`mesh-hwsim-2026-12-18.json`), 16 of 16 in each of 5 runs. The build before it failed the cable fallback in 1 of 3 runs on the same VM. The cable fallback and the `halow stopped` step had the same cause, which `ftx_mesh.py` sets out: the node's originator address followed its first radio, and the peer kept routing to the old one for up to 200 s. Not run on a Pi or a real radio: bearer acceptance D1, D2 and D9 |
@@ -341,18 +348,41 @@ tags.
   accepts only a first Wi-Fi password, once. The browser side is HTTPS (nginx
   on 443; plain HTTP only between nginx and the page on loopback). The setup
   mode forms still carry no form token.
-- RabbitMQ, found on a Pi 4 on 2026-12-18 and fixed in `install.sh`; the
-  fixed installer itself has not run on a Pi. The same settings applied by
-  hand there worked. Two faults: `rabbitmqctl` could not reach the broker
+- LoRa gateway on a host, found on a Pi 4 on 2026-12-18. After the node became
+  the TAK host the gateway restarted at least 45 times with "Resource not
+  found: PYTAK_TLS_CLIENT_CERT": its service ran without the `ftx-gw` group, so
+  it could not open its own certificate directory. With the groups corrected by
+  hand on that Pi it logged `tak connected`. The unit now has the same groups;
+  the corrected unit itself has not run on a Pi. The lab did not show the fault.
+- Clock of a host without internet, seen on the same Pi. After the restart into
+  the host role its clock was 16,032 s (4 h 27 min) slow, until the administrator
+  set it from a phone on the setup page. Expect this after any restart with no
+  internet. Not fixed: nothing saves the last known time for the next start.
+- No SSH over a host's Ethernet port, seen on the same Pi: the port carries
+  batman-adv and has no address. Reached over the node's Wi-Fi instead. Whether
+  to add an administrator path there is open, for the Program Owner.
+- RabbitMQ, found on a Pi 4 on 2026-12-18 and fixed in `install.sh`. The
+  fixed installer (`442fe29`) then ran on that Pi with the hand-made settings
+  removed first: after its restart `rabbitmqctl` answered and ports 4369, 5672
+  and 25672 were on loopback only. A teardown with the fixed installer has not
+  been run; one with the same settings made by hand finished. Two faults:
+  `rabbitmqctl` could not reach the broker
   (Debian maps the host name to 127.0.1.1, the broker listens on 127.0.0.1), so
   `ftx_teardown.py run` stopped after dropping the database and before deleting
   the keys and records; and the port mapper (TCP 4369) listened on every
   interface. The node name is now `rabbit@localhost`, so an updated node starts
   with an empty broker: messages queued for phones that are away are lost once,
   and the old broker's files stay in `/var/lib/rabbitmq/mnesia`.
+- RAK4631 after a Pi restart, bench note 2026-12-18, firmware 2.7.26, one
+  Pi 4, three software restarts. Each time the radio was on USB but did not
+  answer at about 40, 60 and 80 s of uptime, left USB and came back at 90 to
+  91 s, and answered every later try, about every 17 s up to 4 minutes (10, 10
+  and 10 tries). No power cycle was needed. The cause is not known. Not tested:
+  a cold power-on, and the LoRa gateway service, which was not enabled.
 - Open setup Wi-Fi, bench note 2026-12-18, one Pi 4 at `ab7d0ff`, not formal
   evidence. Client: the node's own ALFA in a separate network namespace, over
-  the air, both radios on the one node. It joined with no password and got an address;
+  the air, both radios on the one node. It joined with no password and got an
+  address;
   the page refused a role (409) and short or mismatched passwords (400), took a
   valid one, and the access point restarted as WPA2. An open join and a wrong
   password then failed, the right one worked, and a second password did not
@@ -360,8 +390,9 @@ tags.
   could not join before or after the password was set; cause not established.
 - `test_one_setup_page_makes_a_host_and_a_client_joins_it` fails on a machine
   with a real `mt76x2u` adapter (`MESH_SAE` missing), because the test reads
-  the machine's own `/sys`. It passed with `/sys` hidden. A fault in the test,
-  not in the setup page.
+  the machine's own `/sys`. A fault in the test, not in the setup page. Fixed
+  2026-12-18: the test now gets an empty interface list. On a Pi 4 with the
+  adapter it failed before the change and the whole file passed after it.
 - B-9 and B-16, December 17, `SIMULATED`. The setup HTTP tests cover
   administrator sign-in, session-bound review, cancellation, replay,
   expired forms, a waiting action and an unconfirmed certificate
@@ -824,7 +855,63 @@ orientation and power where the test asks for them, which no log holds.
 | B-31 | A third copy of the TAK host's state on a USB drive (Program Owner, 2026-12-18: "Good idea, scope creep for FTX"). After the exercise | Post-FTX | 1 session |
 | B-32 | The TAK host's clock without a clock module (Program Owner, 2026-12-18: "For time we should have a mesh sync or leverage the accurate clocks on EUDs"): built, `SIMULATED`. The other nodes already follow the host over the mesh; the host takes network time, else the administrator's phone (setup page), else three TAK phones whose position timestamps agree within 2 s, read by the host's LoRa gateway (`ftx_clock.py`). With none, nothing changes and the status page shows the clock unconfirmed. Left: owner test on the bench with real phones, and the host with no LoRa radio (then only the administrator's phone or the manual step set it) | P1 | Bench week |
 | B-33 | Freeze kit (Program Owner, 2026-12-18: pinned TAK packages, offline rebuild kit and SBOM at the freeze): built. `requirements-ots.txt` pins the TAK host's 206 packages by version and hash; `ftx_freeze.py` makes the offline kit and a CycloneDX package list; `install.sh` installs from a kit with `FML_FTX_KIT`. Left: at the freeze, make the kit on a Pi with `--debs` and rebuild one node from it with no internet; write each node's package list | P1 | By 2027-01-19 |
+| B-34 | Take each person to the page they need next (Program Owner, 2026-12-18: "route the individual to the most relevant page at the moment", then "based on the status of the mule, the connected EUD, and then their connection / flow of data to and from their TAK"). The states and pages are in [Phone routing](#phone-routing-b-34) below. Today `http://` on the node's address opens the participant page in every state, only `/setup/` there leads to the setup page, and a mistyped address on `https://ots.ftx.lan` opens the OpenTAKServer login. Left: design, build, and an owner test on an iPhone and an Android phone | Not set by the Program Owner | Not estimated |
+| B-35 | Two passwords that cannot be confused or shared (Program Owner, 2026-12-18: the administrator password "should probably be different than what we set the AP password to be", and setup should make it "distinctly clear" which one is being set). The Wi-Fi password is given to every participant; the administrator password controls the exercise. Today nothing compares them, so the same one is accepted for both. Left: name each password and who gets it wherever it is set, changed or asked for; refuse the same password for both when the host is set up and when the Wi-Fi password is changed later; test both refusals. Belongs with the setup page redesign (B-16) | Not set by the Program Owner | Not estimated |
+| B-36 | Adding a person ends with their TAK app connected (Program Owner, 2026-12-18, after creating four users on a Pi: the one-time password list is clunky, and it is "missing the TAK cert / set up process"). Today the page shows a name and a password once and stops: no certificate or app steps, no reset, and adding the name again says only "already exists". Wanted: (1) a people list showing who has not joined, is connected or is blocked, with reset (OpenTAKServer 1.8.4 has `/api/user/password/reset`), block and remove; (2) a join card per person, on screen or printed: Wi-Fi code, server settings, user name and password, and the steps for their app; (3) as an alternative to typing, a connection file per person with the server's CA, the person's certificate and the settings, which OpenTAKServer builds for ATAK and iTAK (`certificate_authority.py`, `generate_zip`). The file is a credential: hand it out over HTTPS by a link that works once and expires, to its owner only. Do not publish it through `/api/certificate` as it stands, which files each package with the keyword `public`, and check the package password, which is one value for the whole server. To prove on an iPhone and an Android phone: whether each app imports the file and connects, what certificate warning appears on the way (guide section 8, Local CA trust), that blocking the person also refuses that certificate, and that the server's host name in the file is `ots.<domain>` | Not set by the Program Owner | Not estimated |
 | B-21 | Not needed: it was the host's HaLowLink 2 out of router mode, and no HaLowLink 2 is used (Program Owner, 2026-12-14) | Closed | |
+
+### Phone routing (B-34)
+
+A proposal from the Program Owner's request; nothing here is built. The node
+checks three things in order and stops at the first row that fits.
+
+| Order | Checked | State | Page |
+| --- | --- | --- | --- |
+| 1 | MULE | Setup mode | Setup: the Wi-Fi password first, then host or client |
+| 2 | MULE | Configuring, restarting, or setup failed | Progress, or what went wrong |
+| 3 | MULE | TAK server not answering | Node status, with what still works |
+| 4 | Phone | Never connected to TAK from this phone | Join: the person's app, certificate and login (B-36) |
+| 5 | Phone | Certificate issued, no TAK connection yet | The last steps for their app |
+| 6 | TAK link | Connected before, not now | "Open your TAK app", then reconnect help |
+| 7 | TAK link | Connected, nothing arriving from the phone | Location permission and position reporting |
+| 8 | TAK link | Data arriving, the phone confirms none back | Connection check |
+| 9 | TAK link | Data both ways | The browser map, or "Open your TAK app" |
+
+A signed-in administrator goes to the setup page in rows 4 to 9.
+
+**What the node can read.** Seen on a Pi 4 host on 2026-12-18 for its own
+gateway's connection; no phone was connected. `ss -ti` on port 8089 gives, for
+each address, the bytes received, the bytes the other end acknowledged and the
+time since data last arrived. OpenTAKServer also keeps a last status for each
+device, but do not use it: four synthetic phones still read `Connected` a minute
+after they closed. nginx sees the browser's address, which links the browser to
+the TAK connection on the same phone.
+
+**Limits the design has to handle**
+
+- A phone may suspend its TAK app when the person switches to the browser, so a
+  closed connection is not proof of a fault. Use the last few minutes, not this
+  instant, and word row 6 as a next step, not an error.
+- Acknowledged bytes show that the phone's network stack got the data, not that
+  the app displayed it. Do not call it delivery.
+- A quiet exercise sends little. Row 8 needs data that was sent and left
+  unacknowledged, not just silence.
+- An address is not an identity: a phone can change it, and someone can copy
+  it. Use it only to choose a page. Never show a name, a password or a
+  connection file because of it.
+- A phone on a client node is known to that node. The TAK connection is on the
+  host, so the client node needs the host's answer, and a page of its own when
+  it cannot reach the host.
+- The window a phone opens on joining a Wi-Fi is not the full browser, and how
+  it treats this node's certificate and a missing internet is untested. An
+  `https://` address of another site cannot be redirected without a certificate
+  warning.
+- Check again while the page is open, so it moves on when the state changes, but
+  never while the person is filling in a form.
+
+**Proof wanted:** a unit test for each row and for the order of the rows; then
+each row seen on an iPhone and an Android phone, including a switch from the TAK
+app to the browser and back.
 
 ## 8. Continuation
 
