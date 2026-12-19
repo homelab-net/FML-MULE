@@ -26,6 +26,19 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   repeats the map taps under it. Its own CI job, inside a network namespace
   with only loopback. No map download or real phone is involved. The installed login check
   runs separately.
+- `soak.py` runs a compressed exercise day on the lab host: eight
+  synthetic phones stay connected for 30 minutes, send a position every 10
+  seconds and take turns at All Chat. Six faults are spread through it: the
+  TAK connection service, the CoT parser, OpenTAKServer, RabbitMQ and
+  PostgreSQL each killed outright, and every phone's connection cut at once.
+  `lab-up.sh`, re-run 10 seconds later, stands in for systemd's `Restart=`,
+  and 30 seconds after that the soak applies `ftx_heal.py`'s RabbitMQ rule
+  as its timer would.
+  It fails if any fault takes more than 180 seconds until every phone again
+  sees every other phone, if any chat sent outside a fault and its recovery
+  is lost, or if a service stops when no fault is running. Memory, database
+  and log sizes are sampled each minute and projected to a 12-hour day. Its
+  own CI scenario; `test_ftx_soak.py` tests what it decides.
 - `lab_smoke.py` drives the node the way a phone does, with synthetic clients:
   administrator password replacement, enrollment over 8446, mutual-TLS CoT on
   8089, chat between two clients, tile and offline-map delivery. Stage at

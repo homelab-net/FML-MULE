@@ -77,6 +77,12 @@ ask. Use fake names, callsigns and synthetic traffic only.
    anything.
 9. [ ] **D1 to D9:** one fault at a time; check `MainIF` before and after
    D1, D2 and D9 (D9 is HaLow dropped with the join cable left in).
+   Then, **added 2026-12-18**, with both phones connected to the host:
+   `sudo systemctl restart rabbitmq-server` on the host. Within about a
+   minute `journalctl -u ftx-heal` shows OpenTAKServer restarted, and each
+   phone gets a new chat and the other phone's position without anyone
+   touching it. The soak test found that without this repair the phones
+   stay connected and receive nothing (*simulated only* so far).
 10. [ ] **D8 and O-22, host loss**, last: it changes which node is host.
 11. [ ] **Freeze kit, optional now, required by 2027-01-19:** on the host,
     `ftx_freeze.py kit --out /root/ftx-kit --debs` and

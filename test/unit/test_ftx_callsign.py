@@ -25,6 +25,14 @@ NOW = 1_800_000_000.0
 
 #: OpenTAKServer 1.8.4's own EUD insert, as patch_eud_handler expects it.
 HANDLER = """class EudHandler:
+    def setup(self):
+        try:
+            self.rabbit_channel = None
+            self.iothread.start()
+            self.is_consuming = False
+        except BaseException as e:
+            return
+
     def save(self, db, eud, update, EUD):
         if True:
             if True:
@@ -50,6 +58,39 @@ def test_the_eud_handler_reports_after_its_failed_insert() -> None:
     assert patch.patch_eud_handler(out) == out
     with pytest.raises(ValueError):
         patch.patch_eud_handler("class EudHandler: pass\n")
+
+
+def test_a_new_connection_waits_for_its_broker_channel() -> None:
+    out = patch.patch_eud_handler(HANDLER)
+    assert out.count("while not (self.rabbit_channel and") == 1
+    # After the broker loop starts, still inside setup's try.
+    assert out.index("self.is_consuming = False") < out.index("ftx_deadline")
+    assert out.index("ftx_deadline") < out.index("except BaseException")
+    assert patch.patch_eud_handler(out) == out
+
+
+def test_the_wait_lets_the_first_event_bind_the_queues() -> None:
+    import threading
+    import time
+
+    out = patch.patch_eud_handler(HANDLER)
+    scope: dict = {}
+    exec(compile(out, "synthetic-EudHandler.py", "exec"), {"sqlalchemy": None}, scope)  # noqa: S102
+
+    class Channel:
+        is_open = True
+
+    handler = scope["EudHandler"]()
+
+    def broker() -> None:
+        time.sleep(0.3)  # the channel opens after the handshake would start
+        handler.rabbit_channel = Channel()
+
+    handler.iothread = threading.Thread(target=broker)
+    started = time.monotonic()
+    handler.setup()
+    assert handler.rabbit_channel is not None and handler.rabbit_channel.is_open
+    assert time.monotonic() - started >= 0.25
 
 
 def test_a_clash_is_recorded_newest_first_and_kept_short(tmp_path: Path) -> None:

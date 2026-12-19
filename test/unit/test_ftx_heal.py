@@ -154,3 +154,39 @@ def test_only_the_last_restarts_are_kept(tmp_path: Path) -> None:
 def test_the_tak_host_runs_it_and_watches_both_tak_ports() -> None:
     units = {w.unit for w in heal.watched()}
     assert units == {"eud_handler_ssl.service", "opentakserver.service"}
+
+
+def test_a_broker_newer_than_the_tak_server_restarts_the_tak_server(
+    tmp_path: Path,
+) -> None:
+    # Soak, 2026-12-18: after RabbitMQ restarted, phones already connected got
+    # nothing until they reconnected, because OpenTAKServer's connection
+    # handler never reconnects to the broker.
+    state = tmp_path / "heal.json"
+    restarted: list[str] = []
+    up: dict[str, float | None] = {
+        heal.BROKER_UNIT: 600.0,
+        heal.TAK_UNIT: 590.0,  # started after the broker, as at boot
+    }
+    assert heal.run_once(state, [], up.get, restarted.append) == {}
+    up[heal.BROKER_UNIT] = 20.0  # the broker restarted 20 s ago
+    done = heal.run_once(state, [], up.get, restarted.append)
+    assert done == {heal.BROKER_UNIT: "restarted"}
+    assert restarted == [heal.TAK_UNIT]
+    saved = json.loads(state.read_text())
+    assert saved["restarts"][-1]["label"] == heal.BROKER_LABEL
+
+
+def test_a_broker_or_server_that_is_down_is_left_to_systemd() -> None:
+    assert not heal.broker_restarted(None, 500.0)
+    assert not heal.broker_restarted(20.0, None)
+    assert not heal.broker_restarted(600.0, 590.0)
+    assert heal.broker_restarted(20.0, 590.0)
+
+
+def test_the_restarted_server_is_not_probed_in_the_same_run(tmp_path: Path) -> None:
+    w = heal.Watched(heal.TAK_UNIT, "TAK", lambda: False)
+    up: dict[str, float | None] = {heal.BROKER_UNIT: 20.0, heal.TAK_UNIT: 999.0}
+    restarted: list[str] = []
+    done = heal.run_once(tmp_path / "h.json", [w], up.get, restarted.append)
+    assert heal.TAK_UNIT not in done and restarted == [heal.TAK_UNIT]
