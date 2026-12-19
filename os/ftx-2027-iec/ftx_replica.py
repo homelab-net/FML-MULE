@@ -176,6 +176,19 @@ def write_epoch(value: int, state: Path = STATE) -> None:
 # --- on the host --------------------------------------------------------------
 
 
+def _next_created(previous: Path, number: int, now: int) -> int:
+    """Return an export time later than the last one, whatever the clock does.
+
+    A host without a battery clock can start hours behind. Its new copies then
+    looked older than the one the standby held, and were refused.
+    """
+    try:
+        last_number, created = snapshot_order(json.loads(previous.read_text()))
+    except (OSError, ValueError):
+        return now
+    return max(now, created + 1) if last_number == number else now
+
+
 def export(
     out: Path = REPLICA,
     ots_home: Path = OTS_HOME,
@@ -211,7 +224,7 @@ def export(
             if (state / name).exists():
                 tar.add(state / name, arcname=f"state/{name}")
     manifest = {
-        "created": int(now()),
+        "created": _next_created(out / MANIFEST, epoch(state), int(now())),
         "sha256": sha256(tmp),
         "size": tmp.stat().st_size,
         "epoch": epoch(state),
@@ -704,12 +717,45 @@ def host_node(own: dict[str, Any], deployment: dict[str, Any]) -> dict[str, Any]
 ROLE_PENDING = "role.pending"
 
 
-def begin_role(conf: Path) -> None:
+#: What the standby's last fetch of the host's copy came to.
+PULL_RESULT = "replica-pull.json"
+#: The hold while a standby restores the host's copy, before its role changes.
+RESTORING = {"restoring": True}
+
+
+def begin_role(conf: Path, hold: dict[str, Any] | None = None) -> None:
     """Hold host startup and further promotion before mutating either role."""
     with directory_lock(conf):
         if (conf / ROLE_PENDING).exists():
             raise SystemExit("standby or host role change unresolved")
-        publish_record(conf / ROLE_PENDING, "{}\n")
+        publish_record(conf / ROLE_PENDING, json.dumps(hold or {}) + "\n")
+
+
+def _release_restore(conf: Path) -> bool:
+    """Under the standby lock: drop the hold of a restore that did not finish.
+
+    Restoring starts from an empty database each time, so it can be repeated.
+    Once node.yml names the new role the hold stays for a person to resolve.
+    """
+    marker = conf / ROLE_PENDING
+    with directory_lock(conf):
+        try:
+            if json.loads(marker.read_text()) != RESTORING:
+                return False
+        except (OSError, ValueError):
+            return False
+        _standby_node(conf)
+        marker.unlink()
+        sync_directory(conf)
+    return True
+
+
+def release_failed_restore(replica: Path, conf: Path) -> bool:
+    """Let a takeover that a power cut stopped during its restore run again."""
+    if not replica.exists():
+        return False
+    with _replica_lock(replica):  # a running takeover holds this
+        return _release_restore(conf)
 
 
 def stage_role(conf: Path, state: Path, node: dict[str, Any], number: int) -> None:
@@ -855,12 +901,16 @@ def promote(
             raise SystemExit("standby transfer interrupted; verify the copy first")
         if expected_epoch is not None and snapshot_epoch(replica) != expected_epoch:
             raise SystemExit("snapshot takeover number changed; retry failover check")
-        begin_role(conf)
-        manifest = (
-            restore_fn()
-            if restore_fn
-            else restore(replica=replica, conf=conf, state=state)
-        )
+        begin_role(conf, RESTORING)
+        try:
+            manifest = (
+                restore_fn()
+                if restore_fn
+                else restore(replica=replica, conf=conf, state=state)
+            )
+        except (Exception, SystemExit):
+            _release_restore(conf)
+            raise
         deployment = yaml.safe_load((conf / "deployment.yml").read_text())
         new = max(int(manifest.get("epoch", 0)), epoch(state)) + 1
         stage_role(conf, state, host_node(own, deployment), new)
@@ -915,6 +965,15 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit("no REPLICA_TOKEN in secrets.env: rejoin from the host")
         got = pull(f"https://ots.{domain}/setup/replica/", token, conf=CONF)
         print(json.dumps({"ev": "replica pull", "result": got}))
+        refused = got.startswith("refused")
+        # The status page shows this: a standby that keeps an old copy would
+        # otherwise say nothing until it takes over with it.
+        publish_record(
+            STATE / PULL_RESULT,
+            json.dumps({"refused": refused, "result": got}) + "\n",
+            public=True,
+        )
+        return int(refused)
     else:
         cmd = ["/opt/fml-ftx/repo/os/ftx-2027-iec/install.sh", "--configure"]
         new = promote(configure=lambda: _run([*cmd, "--lab"] if a.lab else cmd))

@@ -39,12 +39,14 @@ import yaml
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ftx_render  # noqa: E402
-from ftx_durable import sync_directory  # noqa: E402
+from ftx_durable import publish_record, sync_directory  # noqa: E402
 
 CONF = Path("/etc/fml-ftx")
 #: Present while the access point is open. Holds nothing, so the unprivileged
 #: setup page can look for it without being able to read the password.
 AP_OPEN = "ap-open"
+#: Present while a password change has started and not finished.
+AP_CHANGING = "ap-password.changing"
 #: The same two limits hostapd.conf gives for wpa_passphrase: "ASCII passphrase
 #: (8..63 characters)". 12 is this project's floor for a typed password
 #: (ftx_setup.MIN_ADMIN_PASSWORD): WPA2 can be guessed offline.
@@ -119,6 +121,9 @@ def set_password(
     asks for a password, never one that is open and says it is provisioned.
     """
     check_password(password)
+    # Removed only when the access point runs with it: a change that stops half
+    # way is tried again at the next check (pull), not taken as done.
+    publish_record(conf / AP_CHANGING, "")
     secrets = conf / "secrets.env"
     values = {k: v for k, v in read_env(secrets).items() if k != "SETUP_OPEN_AP"}
     values = {**values, "WIFI_PSK": password}
@@ -141,6 +146,8 @@ def set_password(
     # systemctl(1), try-restart: "does nothing if units are not running", so a
     # laboratory node with no access point is left alone.
     run(["/usr/bin/systemctl", "try-restart", "ftx-hostapd.service"], check=True)
+    (conf / AP_CHANGING).unlink()
+    sync_directory(conf)
 
 
 def apply_request(conf: Path, password: str, setup_marker: str) -> None:
@@ -202,7 +209,8 @@ def pull(
         return False
     secrets = read_env(conf / "secrets.env")
     password = fetch(conf, node_token(secrets.get("NODES_KEY", "")))
-    if password == secrets.get("WIFI_PSK"):
+    unfinished = (conf / AP_CHANGING).exists()
+    if password == secrets.get("WIFI_PSK") and not unfinished:
         return False
     apply(conf, check_password(password))
     return True
@@ -220,6 +228,9 @@ def main(argv: list[str]) -> int:
         # The host may simply be out of reach; the old password keeps working.
         print(f"Wi-Fi password not checked with the host: {e}", file=sys.stderr)
         return 0
+    except subprocess.CalledProcessError as e:
+        print(f"Wi-Fi password not applied, retrying: {e}", file=sys.stderr)
+        return 1
     if changed:
         print("Wi-Fi password changed to the host's")
     return 0

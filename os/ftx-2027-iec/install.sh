@@ -228,6 +228,24 @@ with open(sys.argv[2], "w") as f:
     yaml.safe_dump(new, f, sort_keys=False)
 PYEOF
 [ "$NODE" = "$CONF/node.yml" ] || install -m 0644 "$NODE" "$CONF/node.yml"
+# A node set up before the mesh radios had fixed names moves to them here; the
+# names themselves change at the next start (templates/mesh-radio.link).
+[ "$LAB" -eq 1 ] || python3 - "$HERE" "$CONF/node.yml" <<'PYEOF'
+import sys
+from pathlib import Path
+
+import yaml
+
+sys.path.insert(0, sys.argv[1])
+import ftx_render
+from ftx_durable import publish_record
+
+path = Path(sys.argv[2])
+node = yaml.safe_load(path.read_text(encoding="utf-8"))
+pinned = ftx_render.pin_mesh_links(node)
+if pinned != node:
+    publish_record(path, yaml.safe_dump(pinned, sort_keys=False), public=True)
+PYEOF
 chmod 0644 "$CONF/deployment.yml"
 
 # --- Meshtastic radio (backlog B-16) -----------------------------------------
@@ -365,7 +383,9 @@ if [ "$SOFT_ROLE" = authority ]; then
   # Reports a callsign a second device tries to use, which OTS 1.8.4 drops
   # silently (Program Owner, 2026-12-18); the status and setup pages read it.
   install -m 0644 "$HERE/ftx_callsign.py" "$site/ftx_callsign.py"
-  install -d -m 0750 -o ots -g ftx-setup "$STATE/ots-reports"
+  # Set-group-ID: the report OpenTAKServer writes there as ots takes the
+  # directory's group, so the setup page can read it.
+  install -d -m 2750 -o ots -g ftx-setup "$STATE/ots-reports"
   "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-position.py" "$site"
   ots_flask() {
     # The secrets reach flask through the environment file the units use, read
@@ -529,7 +549,7 @@ fi
   mode=0644
   case "$f" in ./etc/hostapd/ftx.conf | ./etc/wpa_supplicant/* | ./etc/fml-ftx/nodes.key) mode=0600 ;; esac
   case "$f" in
-    ./etc/systemd/network/*.netdev | ./etc/systemd/network/*.network)
+    ./etc/systemd/network/*.netdev | ./etc/systemd/network/*.network | ./etc/systemd/network/*.link)
       # O-11: an interrupted install -D can leave networkd an empty file.
       # Publish one complete public definition at a time.
       python3 - "$HERE" "$render/$f" "/${f#./}" <<'PYEOF'
@@ -593,7 +613,7 @@ say "network and services"
 if [ -d /etc/NetworkManager/conf.d ]; then
   cat >/etc/NetworkManager/conf.d/ftx-unmanaged.conf <<EOF
 [keyfile]
-unmanaged-devices=interface-name:br0;interface-name:$(python3 -c 'import sys,yaml; d=yaml.safe_load(open(sys.argv[1])); print(d.get("ap_interface","wlan0")+";interface-name:"+d.get("uplink_interface","eth0"))' "$NODE")
+$(python3 -c 'import sys,yaml; sys.path.insert(0,sys.argv[1]); import ftx_render as r; print(r.unmanaged_devices(yaml.safe_load(open(sys.argv[2]))))' "$HERE" "$CONF/node.yml")
 EOF
   systemctl reload NetworkManager || true
 fi
@@ -605,7 +625,7 @@ systemctl enable systemd-networkd
 # pick it up now. Owner test O-21 reads the value back.
 systemctl daemon-reexec
 systemctl daemon-reload
-units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-mesh.timer ftx-maps-apply.path"
+units="systemd-networkd ftx-hostapd dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-clock-save.timer ftx-mesh.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer"
 else
@@ -634,6 +654,16 @@ if [ "$ROLE" != authority ]; then
     systemctl disable "$u" 2>/dev/null || true
   done
 fi
+# A radio that changed its name, or is no longer a mesh link, leaves nothing
+# behind that would claim an interface under the old one.
+for old in /etc/systemd/network/15-ftx-mesh-*.network; do
+  [ -e "$old" ] || continue
+  m=${old##*/15-ftx-mesh-} m=${m%.network}
+  case " $units " in *" wpa_supplicant@$m "*) continue ;; esac
+  systemctl disable "wpa_supplicant@$m" 2>/dev/null || true
+  rm -f "$old" "/etc/wpa_supplicant/wpa_supplicant-$m.conf"
+  rm -rf "/etc/systemd/system/wpa_supplicant@$m.service.d"
+done
 # Word splitting is intended: systemctl takes a unit list.
 # shellcheck disable=SC2086
 systemctl enable $units

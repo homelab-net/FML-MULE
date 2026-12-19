@@ -18,7 +18,7 @@ const snapshot = {
 };
 
 async function view(at = now) {
-  let clock = at, result = snapshot;
+  let clock = at, result = snapshot, nodeClock = null;
   const timers = new Map();
   function schedule(fn, ms) {
     timers.set(fn, ms);
@@ -37,12 +37,17 @@ async function view(at = now) {
     Date: class extends Date { static now() { return clock; } },
     setInterval: schedule, setTimeout: schedule,
     clearTimeout(id) { timers.delete(id); },
-    fetch: async () => ({ok: true, json: async () => result})
+    fetch: async () => ({
+      ok: true, json: async () => result,
+      headers: { get: () => nodeClock === null ? null : new Date(nodeClock).toUTCString() }
+    })
   });
   await new Promise(resolve => setImmediate(resolve));
   return {
     el,
-    async update(value, at = now) { clock = at; result = value; await timer("load")[0](); },
+    async update(value, at = now, nodeAt = null) {
+      clock = at; result = value; nodeClock = nodeAt; await timer("load")[0]();
+    },
     nextDelay() { return timer("load")[1]; },
     expire() {
       const [expire, delay] = timer("stale");
@@ -100,4 +105,18 @@ test("a mid-cycle visit fetches the next healthy sample before expiry", async ()
     await v.update({...snapshot, checked_at: new Date(produced).toISOString()}, at);
     assert.equal(v.el.children[0].className, "ok");
   }
+});
+
+test("a phone with a wrong clock still sees the checks and is told", async () => {
+  const v = await view();
+  for (const [wrong, way] of [[90000, "90 s ahead"], [-44000, "44 s behind"]]) {
+    await v.update(snapshot, now + wrong, now);
+    assert.match(v.el.children[0].textContent, new RegExp(way));
+    assert.equal(v.el.children[1].className, "ok");
+  }
+  await v.update(snapshot, now + 2000, now);
+  assert.equal(v.el.children[0].className, "ok");
+  // The node's own clock still decides when the checks are old.
+  await v.update(snapshot, now, now + interval + accuracy);
+  assert.match(v.el.textContent, /stale/i);
 });

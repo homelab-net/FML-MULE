@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import math
+import subprocess
 import sys
 import threading
 import types
@@ -386,6 +387,7 @@ def test_apply_refuses_a_bad_store_or_id_and_moves_nothing(
     with pytest.raises(Exception):  # noqa: B017 - validate or sqlite, either refuses
         su.apply(staging, maps_dir, node_conf, mb, render, tmp_path / "r")
     assert not maps_dir.exists() or not list(maps_dir.glob("*.mbtiles"))
+    (staging / su.REQUEST).unlink()  # main() moves a refused request aside
     ask({"add": [{"id": "../etc", "title": "x"}], "remove": []})
     with pytest.raises(su.SetupError, match="refused"):
         su.apply(staging, maps_dir, node_conf, mb, render, tmp_path / "r")
@@ -1030,14 +1032,39 @@ def test_setup_mode_is_a_lone_host_on_its_own_subnet(tmp_path: Path) -> None:
         su.setup_mode(conf)
 
 
-def test_a_joining_client_takes_an_address_outside_every_node(tmp_path: Path) -> None:
-    cmds = su.uplink_for_join(lambda n: bytes([7] * n))
+def test_a_joining_client_takes_an_address_outside_every_node() -> None:
+    cmds = su.uplink_for_join(lambda n: bytes([7] * n), mesh_exists=True)
     # Over batman-adv: the host's uplink port is a hard interface (FML-ADR-056).
     assert cmds[-1][-3:] == ["10.77.255.9/16", "dev", su.JOIN_MESH]
-    assert [*su.UPLINK_PORT.split(), "master", su.JOIN_MESH] == cmds[2][-3:]
-    assert cmds[0][-2:] == ["type", "batadv"]
+    assert [su.UPLINK_PORT, "master", su.JOIN_MESH] == cmds[-3][-3:]
     for k in range(1, 10):
         assert su.node_for(k)["address"] != "10.77.255.9"
+
+
+def test_the_join_address_is_never_on_a_bridge_port() -> None:
+    """BB-6: replies to an address on a port of br0 are not delivered to it."""
+    present = su.uplink_for_join(mesh_exists=True)
+    assert present[0][-3:] == ["set", su.JOIN_MESH, "nomaster"]
+    assert not any("add" in c and "batadv" in c for c in present)
+    absent = su.uplink_for_join(mesh_exists=False)
+    assert absent[0][-2:] == ["type", "batadv"]
+    for cmds in (present, absent):
+        loops = next(i for i, c in enumerate(cmds) if "bridge_loop_avoidance" in c)
+        assert cmds[loops][-1] == "0"
+        assert loops < next(i for i, c in enumerate(cmds) if "addr" in c)
+
+
+def test_a_failed_uplink_command_is_reported(tmp_path: Path) -> None:
+    def run(cmd: list[str], **_k: object) -> subprocess.CompletedProcess[str]:
+        bad = "master" in cmd
+        return subprocess.CompletedProcess(cmd, int(bad), "", "no such device\n")
+
+    failed = tmp_path / su.UPLINK_ERROR
+    assert su.join_uplink(tmp_path, run=run, mesh_exists=True) == 1
+    assert "no such device" in failed.read_text()
+    ok = lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, "", "")  # noqa: E731
+    assert su.join_uplink(tmp_path, run=ok, mesh_exists=True) == 0
+    assert not failed.exists()
 
 
 def _wizard(
@@ -1575,6 +1602,7 @@ def test_the_wizard_keeps_nginx_in_step_with_blocked_accounts(tmp_path: Path) ->
     wiz.sync_blocked([("alpha", False), ("bravo", False)])
     assert len(asked) == n  # the same list is already waiting
     # Any other waiting request is left alone.
+    (tmp_path / "st" / "request.json").unlink()
     su.request_apply(tmp_path / "st")({"add": []})
     wiz.sync_blocked([("alpha", True), ("bravo", True)])
     assert len(asked) == n
@@ -2485,3 +2513,47 @@ def test_every_page_carries_the_content_security_policy(
     for directive in ("frame-ancestors 'none'", "form-action 'self'"):
         assert directive in policy
     assert "default-src 'none'" in policy
+
+
+# --- one request at a time (bench bug BB-10) ----------------------------------------
+
+
+def test_a_second_request_waits_and_never_replaces_the_first(tmp_path: Path) -> None:
+    ask = su.request_apply(tmp_path, wait_s=0.0)
+    ask({"ap_password": "first example password"})
+    with pytest.raises(su.SetupError, match="pending"):
+        ask({"add": [], "remove": ["old-map"]})
+    waiting = json.loads((tmp_path / su.REQUEST).read_text())
+    assert waiting == {"ap_password": "first example password"}
+    # A blocklist the wizard merged into a waiting one is the exception.
+    (tmp_path / su.REQUEST).unlink()
+    ask({"blocklist": ["a"]})
+    ask({"blocklist": ["a", "b"]})
+    assert json.loads((tmp_path / su.REQUEST).read_text()) == {"blocklist": ["a", "b"]}
+
+
+def test_a_request_made_during_another_is_kept(tmp_path: Path) -> None:
+    """A map install deleted whatever request.json held when it ended."""
+    ask = su.request_apply(tmp_path, wait_s=0.0)
+    ask({"add": [], "remove": ["old-map"]})
+    working = su.claim_request(tmp_path)
+    assert su.request_waiting(tmp_path)
+    ask({"refuse_radios": ["!0000beef"]})
+    working.unlink()  # the install ends
+    assert json.loads((tmp_path / su.REQUEST).read_text()) == {
+        "refuse_radios": ["!0000beef"]
+    }
+    su.claim_request(tmp_path).unlink()
+    assert not su.request_waiting(tmp_path)
+
+
+def test_a_request_goes_through_once_the_root_step_takes_the_first(
+    tmp_path: Path,
+) -> None:
+    ask = su.request_apply(tmp_path, wait_s=5.0)
+    ask({"disconnect": True})
+    taker = threading.Timer(0.2, lambda: su.claim_request(tmp_path).unlink())
+    taker.start()
+    ask({"clock_offset": 1.0})
+    taker.join()
+    assert json.loads((tmp_path / su.REQUEST).read_text()) == {"clock_offset": 1.0}
