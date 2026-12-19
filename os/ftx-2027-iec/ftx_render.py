@@ -136,6 +136,8 @@ class Node:
     uplink_interface: str
     lora_device: str | None
     mesh_links: tuple[dict[str, str], ...] = ()
+    #: Random per node, kept through role changes (BB-37); None on older files.
+    identity: str | None = None
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -262,6 +264,11 @@ def resolve_node(deployment: dict[str, Any], node: dict[str, Any]) -> Node:
     name = str(node.get("name", ""))
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", name):
         raise DeploymentError(f"node name {name!r} is not a valid hostname label")
+    identity = node.get("identity")
+    if identity is not None and not (
+        isinstance(identity, str) and NODE_IDENTITY.fullmatch(identity)
+    ):
+        raise DeploymentError("node identity must be six lowercase hex digits")
     return Node(
         name=name,
         role=role,
@@ -273,6 +280,7 @@ def resolve_node(deployment: dict[str, Any], node: dict[str, Any]) -> Node:
         uplink_interface=str(node.get("uplink_interface", "eth0")),
         lora_device=node.get("lora_device"),
         mesh_links=tuple(_mesh_links(node)),
+        identity=identity,
     )
 
 
@@ -411,14 +419,28 @@ def resolve_mesh(
     return out
 
 
-def node_mac(deployment: dict[str, Any], index: int, device: int) -> str:
+#: A node's own identity, written once by ftx_setup.write_conf (BB-37).
+NODE_IDENTITY = re.compile(r"[0-9a-f]{6}")
+
+
+def node_mac(
+    deployment: dict[str, Any], index: int, device: int, identity: str | None = None
+) -> str:
     """Return a stable, locally administered MAC for one of a node's devices.
 
-    Unique per deployment, node index and device (1 br0, 2 bat0, 3 the bat0
+    Unique per deployment, node and device (1 br0, 2 bat0, 3 the bat0
     anchor), so it does not depend on /etc/machine-id, which a cloned SD card
-    repeats.
+    repeats. From the node's own identity where it has one, which it keeps
+    through a takeover: keyed by index, a standby that took over had the old
+    host's MACs, so when the old host came back batman-adv dropped each one's
+    packets as its own, the bridges dropped each other's frames, and Duplicate
+    Address Detection could not see the other host (BB-37, 2026-12-19). By
+    index only for a node file written before identities.
     """
     d = hashlib.sha256(str(deployment.get("name", "")).encode()).digest()
+    if identity is not None:
+        i = bytes.fromhex(identity)
+        return f"02:{d[0]:02x}:{i[0]:02x}:{i[1]:02x}:{i[2]:02x}:{device:02x}"
     return f"02:{d[0]:02x}:{d[1]:02x}:{d[2]:02x}:{index:02x}:{device:02x}"
 
 
@@ -620,6 +642,42 @@ def _fill(name: str, values: dict[str, Any]) -> str:
     return text
 
 
+#: What waits on the host's address (BB-37): DHCP, the web server and TAK.
+GATED_SERVICES = (
+    "dnsmasq",
+    "nginx",
+    "opentakserver",
+    "cot_parser",
+    "eud_handler_ssl",
+    "ftx-ots-bootstrap",
+    "ftx-setup",
+)
+
+
+def address_section(n: Node) -> str:
+    """Return br0's [Address] part: an access node's own; none for the host.
+
+    The host's address comes from ftx_failover.py gate at each start, once no
+    other host answers for it (BB-37, 2026-12-19); written here, networkd took
+    it at once, before the mesh had found the host that took over.
+    """
+    if n.role == "authority":
+        return (
+            "# No [Address] here: ftx-host-gate.service adds the host address,\n"
+            "# once no other host answers for it (ftx_failover.py gate, BB-37).\n"
+        )
+    return (
+        "[Address]\n"
+        f"Address={n.address}/{n.network.prefixlen}\n"
+        '# systemd.network(5): DuplicateAddressDetection= "When "ipv4", performs\n'
+        '# IPv4 Address Conflict Detection. See RFC 5227." and it "Defaults to\n'
+        '# "ipv4" for IPv4 link-local addresses (169.254.0.0/16), "ipv6" for IPv6\n'
+        '# addresses, and "none" otherwise." Omitted, a static address like this\n'
+        "# one gets none, and two nodes would both answer for it.\n"
+        "DuplicateAddressDetection=ipv4\n"
+    )
+
+
 def plan(
     deployment: dict[str, Any], n: Node, maps: list[dict[str, Any]], ap: dict[str, Any]
 ) -> dict[str, str]:
@@ -692,7 +750,13 @@ def plan(
             "etc/systemd/system/ftx-replica-export.timer": (
                 "units/ftx-replica-export.timer"
             ),
+            # Takes the host's address once no other host answers (BB-37).
+            "etc/systemd/system/ftx-host-gate.service": "units/ftx-host-gate.service",
         }
+        for service in GATED_SERVICES:
+            files[f"etc/systemd/system/{service}.service.d/ftx-host-gate.conf"] = (
+                "units/ftx-host-gate.conf"
+            )
     else:
         # Access nodes copy the host's maps (ftx_setup.py sync).
         files |= {
@@ -835,10 +899,11 @@ def values_for(
     return {
         "node_name": n.name,
         "role": n.role,
-        "br0_mac": node_mac(deployment, n.index, 1),
-        "bat0_mac": node_mac(deployment, n.index, 2),
-        "anchor_mac": node_mac(deployment, n.index, 3),
+        "br0_mac": node_mac(deployment, n.index, 1, n.identity),
+        "bat0_mac": node_mac(deployment, n.index, 2, n.identity),
+        "anchor_mac": node_mac(deployment, n.index, 3, n.identity),
         "address": str(n.address),
+        "address_section": address_section(n),
         "prefixlen": n.network.prefixlen,
         "netmask": str(n.network.netmask),
         "authority": str(n.authority),

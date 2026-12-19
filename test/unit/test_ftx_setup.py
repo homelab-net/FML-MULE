@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import math
+import re
 import subprocess
 import sys
 import threading
@@ -25,6 +26,13 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 FTX = ROOT / "os" / "ftx-2027-iec"
+
+
+def _node_file(path: Path) -> dict:
+    """Read a node file without the identity write_conf adds (BB-37)."""
+    held = yaml.safe_load(path.read_text())
+    assert isinstance(held.pop("identity"), str)
+    return held
 
 
 def _load(name: str, path: Path) -> types.ModuleType:
@@ -1369,11 +1377,11 @@ def test_radio_swap_preserves_node_record_across_sync_failures(
         assert reader.read() == old
     assert calls == (["file"] if cut == "file" else ["file", "directory"])
     updated = {**node, "lora_device": str(dev)}
-    assert yaml.safe_load(record.read_text()) == (node if cut == "file" else updated)
+    assert _node_file(record) == (node if cut == "file" else updated)
     assert stat.S_IMODE(record.stat().st_mode) == mode
     assert radio.ensure(conf, link, [str(dev)]) == str(dev)
     assert link.resolve() == dev
-    assert yaml.safe_load(record.read_text()) == updated
+    assert _node_file(record) == updated
 
 
 def test_radios_are_listed_by_their_stable_name(tmp_path: Path) -> None:
@@ -2298,7 +2306,7 @@ def test_recover_setup_after_interrupted_publication(
     def install(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         assert not (conf / su.SETUP_MARKER).exists()
         assert yaml.safe_load((conf / "deployment.yml").read_text()) == dep
-        assert yaml.safe_load((conf / "node.yml").read_text()) == node
+        assert _node_file(conf / "node.yml") == node
         assert (
             dict(
                 line.split("=", 1)
@@ -3042,3 +3050,20 @@ def yaml_load(path: Path) -> object:
     import yaml
 
     return yaml.safe_load(path.read_text())
+
+
+def test_a_node_keeps_the_identity_it_was_first_given(tmp_path: Path) -> None:
+    """BB-37: its mesh addresses come from it, through every later write."""
+    conf = tmp_path / "conf"
+    su.setup_mode(conf, lambda k: bytes(range(1, k + 1)))
+    first = yaml.safe_load((conf / "node.yml").read_text())["identity"]
+    assert re.fullmatch(r"[0-9a-f]{6}", first)
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    assert "identity" not in node  # the page does not choose it
+    su.configure(conf, {"deployment": dep, "node": node, "secrets": sec})
+    assert yaml.safe_load((conf / "node.yml").read_text())["identity"] == first
+
+
+def test_two_nodes_get_different_identities(tmp_path: Path) -> None:
+    ids = {su.node_identity(tmp_path / str(n)) for n in range(4)}
+    assert len(ids) == 4

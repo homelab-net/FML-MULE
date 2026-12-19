@@ -10,6 +10,10 @@ OpenTAKServer's own installer writes them, Martin, the access point, the status
 page timer, the administrator-password bootstrap, the LoRa gateway, the setup
 wizard, the root map install it requests, and access nodes' map copy timer.
 `units/ftx-role.conf` holds service startup during an incomplete host change.
+`units/ftx-host-gate.service` gives the host its address at start once no other
+host answers for it (BB-37); `units/ftx-host-gate.conf` keeps DHCP, the web
+server and the TAK server waiting on it. On access nodes `br0.network` holds
+the node's own address; on the host it holds none.
 `wan.network` gives the node internet over a USB tether or adapter, for the
 wizard's map pull only.
 `system-watchdog.conf` turns on the board's hardware watchdog, so a node that
