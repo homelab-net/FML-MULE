@@ -1286,6 +1286,8 @@ SETUP_ADDRESS = "10.78.0.1"
 UPLINK_PORT = "eth0"
 #: The batman-adv interface a client in setup mode joins the host over.
 JOIN_MESH = "bat0"
+#: In the staging directory: why the last try to reach the host failed.
+UPLINK_ERROR = "uplink-error.txt"
 #: The wizard reads the host's join inputs. NodeRegistry.bundle limits
 #: each response to the approved node's role (B-26, TBR-SEC-01).
 JOIN_SECRETS = "join-secrets.env"
@@ -1303,7 +1305,9 @@ def join_network(prefix: str = DEFAULT_PREFIX) -> ipaddress.IPv4Network:
     return ipaddress.IPv4Network(f"{base}/24")
 
 
-def uplink_for_join(rand: Callable[[int], bytes] = os.urandom) -> list[list[str]]:
+def uplink_for_join(
+    rand: Callable[[int], bytes] = os.urandom, *, mesh_exists: bool
+) -> list[list[str]]:
     """Return the commands that put a client in setup mode on the host's network.
 
     A temporary address in the deployment's subnet, outside the node indexes,
@@ -1313,18 +1317,51 @@ def uplink_for_join(rand: Callable[[int], bytes] = os.urandom) -> list[list[str]
     client speaks batman-adv on the cable too. The kernel module's default
     routing algorithm is BATMAN_IV, the one FML-ADR-053 selects and the host's
     bat0.netdev sets.
+
+    Setup mode already has a bat0, as a port of br0 (templates/bat0.network).
+    It leaves the bridge first: an address on a bridge port gets no replies,
+    and the open setup Wi-Fi must not reach the host's network. Bridge loop
+    avoidance goes off as in bat0.netdev; left on, the host did not answer for
+    the first 10 s (network namespaces on a Pi 4, 2026-12-18).
     """
     host = 2 + rand(1)[0] % 250
     addr = join_network().network_address + host
     net = ipaddress.IPv4Network(DEFAULT_PREFIX).prefixlen
     ip = "/usr/sbin/ip"
+    first = (
+        [ip, "link", "set", JOIN_MESH, "nomaster"]
+        if mesh_exists
+        else [ip, "link", "add", "name", JOIN_MESH, "type", "batadv"]
+    )
     return [
-        [ip, "link", "add", "name", JOIN_MESH, "type", "batadv"],
+        first,
+        ["/usr/sbin/batctl", "meshif", JOIN_MESH, "bridge_loop_avoidance", "0"],
         [ip, "link", "set", UPLINK_PORT, "up"],
         [ip, "link", "set", UPLINK_PORT, "master", JOIN_MESH],
         [ip, "link", "set", JOIN_MESH, "up"],
         [ip, "addr", "replace", f"{addr}/{net}", "dev", JOIN_MESH],
     ]
+
+
+def join_uplink(
+    staging: Path,
+    run: Callable[..., Any] = subprocess.run,
+    mesh_exists: bool | None = None,
+) -> int:
+    """As root: reach the host's network, or leave the reason for the page."""
+    if mesh_exists is None:
+        mesh_exists = (SYS_NET / JOIN_MESH).exists()
+    report = staging / UPLINK_ERROR
+    for cmd in uplink_for_join(mesh_exists=mesh_exists):
+        r = run(cmd, capture_output=True, text=True, check=False)
+        if r.returncode != 0:
+            reason = f"{' '.join(cmd[1:])}: {r.stderr.strip()}"
+            report.write_text(reason + "\n", "utf-8")
+            report.chmod(0o644)
+            print(f"uplink not ready: {reason}", file=sys.stderr)
+            return 1
+    report.unlink(missing_ok=True)
+    return 0
 
 
 def write_conf(
@@ -3145,9 +3182,7 @@ def main(argv: list[str]) -> int:
         body = json.loads(req.read_text())
         if body.get("uplink"):
             req.unlink()
-            for cmd in uplink_for_join():
-                subprocess.run(cmd, check=False)  # noqa: S603 - fixed commands
-            return 0
+            return join_uplink(staging)
         if body.get("configure"):
             return apply_configuration(a.conf, req, body["configure"])
         if "ap_password" in body:
