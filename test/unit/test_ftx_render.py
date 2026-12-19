@@ -1239,3 +1239,16 @@ def test_the_host_address_comes_only_from_the_start_up_gate(tmp_path: Path) -> N
             access / f"etc/systemd/system/{service}.service.d/ftx-host-gate.conf"
         ).exists()
     assert not (access / "etc/systemd/system/ftx-host-gate.service").exists()
+
+
+def test_a_node_installed_before_identities_gets_one_from_the_installer() -> None:
+    """BB-37: without one, an upgraded node kept the addresses of its index."""
+    old = node("mule-a")
+    assert "identity" not in old
+    given = r.with_identity(old, lambda k: bytes(range(1, k + 1)))
+    assert given["identity"] == "010203"
+    assert r.with_identity(given, lambda _k: b"\xff\xff\xff") == given  # kept
+    bad = r.with_identity({**old, "identity": "XYZ"}, lambda _k: b"\x0a\x0b\x0c")
+    assert bad["identity"] == "0a0b0c"
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert "ftx_render.with_identity(ftx_render.pin_mesh_links(node))" in install
