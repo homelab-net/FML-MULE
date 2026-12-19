@@ -31,7 +31,7 @@ the row if it does not fail.
 | [x] | BB-8 | The status page reads `ok` for a mesh radio that is down | Run |
 | [x] | BB-9 | One impossible position stops the LoRa gateway | Run in part |
 | [x] | BB-10 | Setup requests can overwrite or delete each other | Read |
-| [ ] | BB-11 | The page says saved or requested when the step failed | Read |
+| [x] | BB-11 | The page says saved or requested when the step failed | Read |
 | [ ] | BB-12 | A failed configuration locks the node | Read |
 | [x] | BB-13 | The setup page cannot read the duplicate callsign report | Run |
 | [x] | BB-14 | Setting the clock back stops phone positions over LoRa | Run |

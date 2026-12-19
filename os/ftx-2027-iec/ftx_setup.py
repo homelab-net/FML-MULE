@@ -846,6 +846,36 @@ def _waiting_blocklist(path: Path) -> bool:
         return False
 
 
+#: BB-11: root steps whose failure only reached the journal, and what to say.
+ROOT_STEPS = {
+    "wifi-password": "The Wi-Fi password was not changed",
+    "disconnect": "The phones were not disconnected",
+}
+
+
+def report_step(staging: Path, step: str, error: str | None) -> None:
+    """As root: leave why a step failed for the host page, or clear it."""
+    path = staging / f"failed-{step}.txt"
+    if error is None:
+        path.unlink(missing_ok=True)
+    else:
+        publish_record(path, error + "\n", public=True)
+
+
+def failed_steps(staging: Path) -> list[str]:
+    """Return what the administrator asked for that did not happen."""
+    out = []
+    for step, text in ROOT_STEPS.items():
+        try:
+            why = (staging / f"failed-{step}.txt").read_text("utf-8").strip()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            why = "the reason could not be read"
+        out.append(f"{text}: {why}")
+    return out
+
+
 def request_apply(
     staging: Path,
     wait_s: float = REQUEST_WAIT_S,
@@ -2289,6 +2319,8 @@ class Wizard:
                     "nodes take it from this host within a few minutes, if "
                     "they can reach it and <b>Local CA trust</b> in the guide was "
                     "done; until then they keep the old one.</p>"
+                    "<p>If the old password still works after a minute, nothing "
+                    "changed: this page then says why.</p>"
                 )
             ),
             step=1 if first else 0,
@@ -2620,7 +2652,11 @@ class Wizard:
             "<button>Set the clock from this phone</button></form>"
         )
 
-        needs = [self._nodes_html(csrf), self._callsign_html()]
+        needs = [
+            f"<h3>Did not work</h3><p class=bad>{html.escape(line)}. Try again.</p>"
+            for line in failed_steps(self.staging)
+        ]
+        needs += [self._nodes_html(csrf), self._callsign_html()]
         if not clock_set:
             needs.append(
                 "<h3>Clock not set</h3><p>Host clock: not checked yet. Set it from "
@@ -3511,7 +3547,9 @@ def main(argv: list[str]) -> int:
                 apply_password(a.conf, str(body["ap_password"]), SETUP_MARKER)
             except (PasswordError, OSError, subprocess.CalledProcessError) as e:
                 print(f"Wi-Fi password not changed: {e}", file=sys.stderr)
+                report_step(staging, "wifi-password", str(e))
                 return 1
+            report_step(staging, "wifi-password", None)
             print("Wi-Fi password changed")
             if Path(REPLICA_EXPORT_UNIT).exists():
                 # The standby's copy of this host holds the password too.
@@ -3600,11 +3638,17 @@ def main(argv: list[str]) -> int:
                     "Disconnect refused. Check the blocklist and retry.",
                     file=sys.stderr,
                 )
+                report_step(staging, "disconnect", "the blocklist is still loading")
                 return 1
-            subprocess.run(
-                ["/usr/bin/systemctl", "restart", "eud_handler_ssl.service"],
-                check=True,
-            )
+            try:
+                subprocess.run(
+                    ["/usr/bin/systemctl", "restart", "eud_handler_ssl.service"],
+                    check=True,
+                )
+            except subprocess.CalledProcessError:
+                report_step(staging, "disconnect", "the TAK service did not restart")
+                raise
+            report_step(staging, "disconnect", None)
             print("CoT service restarted. Check client reconnection.")
             return 0
         render = _load("ftx_render", HERE / "ftx_render.py")

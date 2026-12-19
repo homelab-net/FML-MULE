@@ -2678,3 +2678,40 @@ def test_the_waiting_page_says_why_the_cable_link_failed(tmp_path: Path) -> None
     (wiz.staging / su.UPLINK_ERROR).write_text("link set eth0 up: <no device>\n")
     text = wiz.setup_client_poll().decode()
     assert "did not start" in text and "&lt;no device&gt;" in text
+
+
+def test_a_root_step_that_failed_is_on_the_host_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-11: the page said saved or requested, and only the journal knew."""
+    state, conf = tmp_path / "state", tmp_path / "conf"
+    su.setup_mode(conf)
+    (conf / su.SETUP_MARKER).unlink()
+    staging = state / "staging"
+    argv = ["apply", "--state", str(state), "--conf", str(conf)]
+
+    def refuse(*_a: object) -> None:
+        raise su.PasswordError("hostapd <refused> it")
+
+    monkeypatch.setattr(su, "apply_password", refuse)
+
+    def broken(cmd: list[str], **_k: object) -> None:
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(su.subprocess, "run", broken)
+    su.request_apply(staging)({"ap_password": AP_PASSWORD})
+    assert su.main(argv) == 1
+    su.request_apply(staging)({"disconnect": True})
+    with pytest.raises(subprocess.CalledProcessError):
+        su.main(argv)
+    wiz = _wizard(tmp_path, conf, lambda _req: None)
+    wiz.staging = staging
+    text = wiz.home("t").decode()
+    assert "Wi-Fi password was not changed: hostapd &lt;refused&gt; it" in text
+    assert "phones were not disconnected" in text
+    assert AP_PASSWORD not in text
+
+    monkeypatch.setattr(su, "apply_password", lambda *_a: None)
+    su.request_apply(staging)({"ap_password": AP_PASSWORD})
+    assert su.main(argv) == 0
+    assert "was not changed" not in wiz.home("t").decode()
