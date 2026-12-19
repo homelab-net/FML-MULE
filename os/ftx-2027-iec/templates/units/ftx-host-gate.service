@@ -18,7 +18,7 @@ RemainAfterExit=yes
 # left to the default: systemd.service(5), TimeoutStartSec= defaults to
 # DefaultTimeoutStartSec= "except when Type=oneshot is used, in which case the
 # timeout is disabled by default". A hung gate would hold the host back.
-TimeoutStartSec=180
+TimeoutStartSec=240
 ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py gate
 
 [Install]

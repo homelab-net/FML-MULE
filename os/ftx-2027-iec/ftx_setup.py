@@ -1429,9 +1429,11 @@ def uplink_for_join(*, mesh_exists: bool) -> list[list[str]]:
     """Return the commands that put a client in setup mode on the host's network.
 
     The host's uplink port is a batman-adv hard interface (FML-ADR-056,
-    templates/uplink.network), which passes no plain IP, so the client speaks
-    batman-adv on the cable too. The kernel module's default routing algorithm
-    is BATMAN_IV, the one FML-ADR-053 selects and the host's bat0.netdev sets.
+    templates/uplink.network), which carries the exercise network only inside
+    batman-adv (its one plain address is the administrator's link-local one,
+    for SSH by cable), so the client speaks batman-adv on the cable too. The
+    kernel module's default routing algorithm is BATMAN_IV, the one
+    FML-ADR-053 selects and the host's bat0.netdev sets.
     Bridge loop avoidance goes off as in bat0.netdev; left on, the host did
     not answer for the first 10 s (network namespaces on a Pi 4, 2026-12-18).
 

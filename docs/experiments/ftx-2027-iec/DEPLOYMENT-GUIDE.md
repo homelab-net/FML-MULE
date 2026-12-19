@@ -1175,7 +1175,8 @@ with synthetic accounts and use the independent communications plan.
 - **The host is gone** (no answer over IP and no heartbeat on LoRa for 3
   minutes): with a matching copy, node 2 restores it, takes the host's
   address and restarts as
-  the host, about a minute more. Phones reconnect by themselves with the
+  the host, about a minute more, then asks for up to a minute whether another
+  host answers before it takes the address (BB-37). Phones reconnect by themselves with the
   certificates they have; phones that were on the old host's Wi-Fi do so once
   they are in range of node 2's. Anything newer than the last copy is lost.
 - **IP is down but the host is heard on LoRa:** no takeover. The LoRa

@@ -64,7 +64,7 @@ def main() -> int:
         2,
         answered=lambda address: fo.arp_answered(fo.BRIDGE, address),
         has_address=fo.bridge_has,
-        link_up=lambda: Path(f"/sys/class/net/{fo.BRIDGE}").exists(),
+        link_up=lambda: fo.has_carrier(fo.BRIDGE),
         reload=restart,
         registry=here / "nodes.json",
         heartbeat_file=here / "heartbeat.json",

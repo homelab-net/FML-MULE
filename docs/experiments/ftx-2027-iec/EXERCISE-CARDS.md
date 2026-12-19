@@ -211,15 +211,18 @@ hardware evidence for `docs/evidence/` only with the configuration
 - **Inject:** pull the host's power, without the handover command.
 - **Expected:** for about 3 minutes nothing changes and phones on the host's
   Wi-Fi show disconnected. Then node 2 restores its copy and restarts as the
-  host, about a minute more. Phones on node 2's Wi-Fi reconnect by themselves
-  with their certificates; people who were on the host's Wi-Fi reconnect once
-  they are in range of node 2. Anything from the last 5 minutes before the cut
-  is lost.
+  host, about a minute more, and up to a minute after that before it takes the
+  host's address (it first checks that no other host answers). Phones on node
+  2's Wi-Fi reconnect by themselves with their certificates; people who were on
+  the host's Wi-Fi reconnect once they are in range of node 2. Anything from the
+  last 5 minutes before the cut is lost.
 - **People:** participants carry on with the normal radio procedure while
   disconnected; the administrator announces when node 2 is the host.
-- **Restore:** power the old host back on. It hears node 2's heartbeat, saves
-  what it held to `/var/lib/fml-ftx/split-<time>` and restarts as the
-  standby. Confirm a fresh pull from the new host before handing back.
+- **Restore:** power the old host back on. Within a minute it finds node 2
+  answering for the host's address over the mesh (or hears its heartbeat) and
+  takes no address; about 2 minutes after power-on it saves what it held to
+  `/var/lib/fml-ftx/split-<time>` and restarts as the standby (BB-37).
+  Confirm a fresh pull from the new host before handing back.
   `cat /var/lib/fml-ftx/epoch` on each shows the takeover number.
 - **Radio control:** before the cut, refuse one synthetic sender and keep
   another allowed. Verify the host and wait for a new export and pull.

@@ -32,8 +32,10 @@ import hashlib
 import html
 import ipaddress
 import json
+import os
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from string import Template
@@ -302,6 +304,21 @@ def _mesh_links(node: dict[str, Any]) -> list[dict[str, str]]:
     if len({x["interface"] for x in out}) != len(out):
         raise DeploymentError("a mesh link interface is listed twice")
     return out
+
+
+def with_identity(
+    node: dict[str, Any], rand: Callable[[int], bytes] = os.urandom
+) -> dict[str, Any]:
+    """Return the node file with an identity, adding one if it has none.
+
+    A node installed before identities (BB-37, 2026-12-19) had none, so the
+    installer adds one: without it the node keeps the mesh addresses of its
+    index, which a standby takes over with the host's.
+    """
+    held = node.get("identity")
+    if isinstance(held, str) and NODE_IDENTITY.fullmatch(held):
+        return node
+    return {**node, "identity": rand(3).hex()}
 
 
 def pin_mesh_links(node: dict[str, Any]) -> dict[str, Any]:

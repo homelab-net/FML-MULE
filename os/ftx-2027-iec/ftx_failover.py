@@ -86,6 +86,8 @@ ARP_WAIT_S = 1.0
 #: How long the gate waits for br0 to exist, and then for its address to come up.
 LINK_WAIT_S = 30.0
 ADDRESS_WAIT_S = 20.0
+#: How often the gate gives networkd the address before it asks a person.
+ADDRESS_TRIES = 2
 #: What the gate found, for the check that steps the host down (root-only /run).
 GATE_STATE = Path("/run/fml-ftx-host-gate.json")
 #: The host's address, written by the gate. systemd.network(5): "Along with the
@@ -324,6 +326,20 @@ def gate(
         sleep(min(GATE_EVERY_S, GATE_WAIT_S - waited))
 
 
+def has_carrier(interface: str, sysfs: Path = Path("/sys/class/net")) -> bool:
+    """Whether interface exists and has carrier.
+
+    systemd-networkd adds a static address with Duplicate Address Detection
+    only once the link has carrier: on br0 with no carrier, the gate's
+    address never came up (host-gate-networkd.sh, 2026-12-19). Reading the
+    carrier of a link that is down fails, which counts as none.
+    """
+    try:
+        return (sysfs / interface / "carrier").read_text().strip() == "1"
+    except OSError:
+        return False
+
+
 def bridge_has(address: str) -> bool:
     """Whether br0 holds address now (iproute2 ip(8), -j: JSON output)."""
     try:
@@ -380,7 +396,10 @@ def run_gate(
     address = deployment["lan"]["authority_address"]
     prefixlen = ipaddress.IPv4Network(deployment["lan"]["prefix"]).prefixlen
     if not wait_until(link_up, LINK_WAIT_S, clock, sleep):
-        return {"action": "failed", "why": f"no {BRIDGE} after {int(LINK_WAIT_S)} s"}
+        return {
+            "action": "failed",
+            "why": f"no {BRIDGE} with carrier after {int(LINK_WAIT_S)} s",
+        }
     got = gate(
         needs_wait(own_epoch, read_json(registry), standby),
         lambda: answered(address),
@@ -396,12 +415,32 @@ def run_gate(
     gate_file.unlink(missing_ok=True)
     dropin.parent.mkdir(parents=True, exist_ok=True)
     dropin.write_text(host_address_dropin(address, prefixlen))
-    reload()
-    if not wait_until(lambda: has_address(address), ADDRESS_WAIT_S, clock, sleep):
-        # Duplicate Address Detection found it in use, or networkd failed:
-        # a person reads why on the node (journalctl -u systemd-networkd).
-        return {"action": "failed", "why": f"{address} did not come up on {BRIDGE}"}
-    return got
+    for attempt in range(ADDRESS_TRIES):
+        if attempt:
+            dropin.write_text(host_address_dropin(address, prefixlen))
+        reload()
+        if wait_until(lambda: has_address(address), ADDRESS_WAIT_S, clock, sleep):
+            return got
+        # Duplicate Address Detection refused it, or networkd was slow or
+        # failed. Another host that took the address in the seconds since the
+        # last question answers now: then this host steps down, as if it had
+        # answered before (the address race left open on 2026-12-19).
+        if answered(address):
+            dropin.unlink(missing_ok=True)
+            took = {
+                "action": "step_down",
+                "why": "another host took the host address while this one did",
+                "epoch": None,
+            }
+            gate_file.write_text(json.dumps(took) + "\n")
+            return took
+    # Nobody answers and the address is not up: ask a person, who reads why
+    # with journalctl -u systemd-networkd. Neither host serves meanwhile.
+    dropin.unlink(missing_ok=True)
+    return {
+        "action": "failed",
+        "why": f"{address} did not come up on {BRIDGE} after {ADDRESS_TRIES} tries",
+    }
 
 
 #: What the last takeover found about the blocklist, for the status page.
@@ -547,7 +586,7 @@ def main(argv: list[str] | None = None) -> int:
             _load("ftx_render").STANDBY_INDEX,
             answered=lambda address: arp_answered(BRIDGE, address),
             has_address=bridge_has,
-            link_up=lambda: Path(f"/sys/class/net/{BRIDGE}").exists(),
+            link_up=lambda: has_carrier(BRIDGE),
             reload=lambda: rp._run(["/usr/bin/networkctl", "reload"]),
         )
         print(json.dumps({"ev": "host gate", **got}))

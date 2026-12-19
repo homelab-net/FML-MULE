@@ -232,7 +232,9 @@ with open(sys.argv[2], "w") as f:
 PYEOF
 [ "$NODE" = "$CONF/node.yml" ] || install -m 0644 "$NODE" "$CONF/node.yml"
 # A node set up before the mesh radios had fixed names moves to them here; the
-# names themselves change at the next start (templates/mesh-radio.link).
+# names themselves change at the next start (templates/mesh-radio.link). One
+# set up before node identities gets one (BB-37): its mesh addresses change at
+# the next start, so a standby that takes over no longer has the host's.
 [ "$LAB" -eq 1 ] || python3 - "$HERE" "$CONF/node.yml" <<'PYEOF'
 import sys
 from pathlib import Path
@@ -245,7 +247,7 @@ from ftx_durable import publish_record
 
 path = Path(sys.argv[2])
 node = yaml.safe_load(path.read_text(encoding="utf-8"))
-pinned = ftx_render.pin_mesh_links(node)
+pinned = ftx_render.with_identity(ftx_render.pin_mesh_links(node))
 if pinned != node:
     publish_record(path, yaml.safe_dump(pinned, sort_keys=False), public=True)
 PYEOF
