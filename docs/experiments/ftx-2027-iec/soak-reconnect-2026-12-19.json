@@ -1,0 +1,273 @@
+{
+  "tier": "SIMULATED",
+  "scenario": "compressed exercise day with injected faults, lab host",
+  "phones": 8,
+  "minutes": 9.0,
+  "position_seconds": 10,
+  "chat_seconds": 15,
+  "restart_after_s": 10,
+  "reconnect_after_s": 5,
+  "recovery_limit_s": 180,
+  "reconnects": {
+    "soak0": 9,
+    "soak1": 9,
+    "soak2": 9,
+    "soak3": 9,
+    "soak4": 9,
+    "soak5": 9,
+    "soak6": 9,
+    "soak7": 9
+  },
+  "faults": [
+    {
+      "fault": "phones",
+      "at_s": 60.2,
+      "recovered_s": 18.9,
+      "restarted": true,
+      "unseen_pairs": [],
+      "ok": true
+    },
+    {
+      "fault": "phones",
+      "at_s": 120.3,
+      "recovered_s": 19.0,
+      "restarted": true,
+      "unseen_pairs": [],
+      "ok": true
+    },
+    {
+      "fault": "phones",
+      "at_s": 180.4,
+      "recovered_s": 19.4,
+      "restarted": true,
+      "unseen_pairs": [],
+      "ok": true
+    },
+    {
+      "fault": "phones",
+      "at_s": 240.0,
+      "recovered_s": 7.8,
+      "restarted": true,
+      "unseen_pairs": [],
+      "ok": true
+    },
+    {
+      "fault": "phones",
+      "at_s": 300.2,
+      "recovered_s": 7.9,
+      "restarted": true,
+      "unseen_pairs": [],
+      "ok": true
+    },
+    {
+      "fault": "phones",
+      "at_s": 360.3,
+      "recovered_s": 8.0,
+      "restarted": true,
+      "unseen_pairs": [],
+      "ok": true
+    },
+    {
+      "fault": "phones",
+      "at_s": 420.4,
+      "recovered_s": 8.0,
+      "restarted": true,
+      "unseen_pairs": [],
+      "ok": true
+    },
+    {
+      "fault": "phones",
+      "at_s": 480.1,
+      "recovered_s": 18.8,
+      "restarted": true,
+      "unseen_pairs": [],
+      "ok": true
+    }
+  ],
+  "chat": {
+    "sent": 34,
+    "sent_outside_faults": 22,
+    "missing_outside_faults": 0,
+    "examples": {}
+  },
+  "stopped_outside_faults": [],
+  "ok": true,
+  "growth": {
+    "opentakserver_rss_kib": {
+      "start": 204472,
+      "end": 204472,
+      "per_hour": 0,
+      "projected_12h": 204472
+    },
+    "cot_parser_rss_kib": {
+      "start": 307176,
+      "end": 324828,
+      "per_hour": 117397,
+      "projected_12h": 1715945
+    },
+    "eud_handler_rss_kib": {
+      "start": 1174500,
+      "end": 162304,
+      "per_hour": -6731767,
+      "projected_12h": -79606707
+    },
+    "rabbitmq_rss_kib": {
+      "start": 198608,
+      "end": 133096,
+      "per_hour": -435698,
+      "projected_12h": -5029765
+    },
+    "postgresql_rss_kib": {
+      "start": 30984,
+      "end": 30984,
+      "per_hour": 0,
+      "projected_12h": 30984
+    },
+    "nginx_rss_kib": {
+      "start": 2520,
+      "end": 2520,
+      "per_hour": 0,
+      "projected_12h": 2520
+    },
+    "db_bytes": {
+      "start": 22256663,
+      "end": 22813719,
+      "per_hour": 3704788,
+      "projected_12h": 66714116
+    },
+    "ots_data_kib": {
+      "start": 2304,
+      "end": 2328,
+      "per_hour": 160,
+      "projected_12h": 4219
+    },
+    "logs_kib": {
+      "start": 2796,
+      "end": 3000,
+      "per_hour": 1357,
+      "projected_12h": 19077
+    }
+  },
+  "samples": [
+    {
+      "at_s": 0.0,
+      "opentakserver_rss_kib": 204472,
+      "cot_parser_rss_kib": 307176,
+      "eud_handler_rss_kib": 1174500,
+      "rabbitmq_rss_kib": 198608,
+      "postgresql_rss_kib": 30984,
+      "nginx_rss_kib": 2520,
+      "db_bytes": 22256663,
+      "ots_data_kib": 2304,
+      "logs_kib": 2796
+    },
+    {
+      "at_s": 60.2,
+      "opentakserver_rss_kib": 204472,
+      "cot_parser_rss_kib": 324644,
+      "eud_handler_rss_kib": 1290412,
+      "rabbitmq_rss_kib": 165968,
+      "postgresql_rss_kib": 30984,
+      "nginx_rss_kib": 2520,
+      "db_bytes": 22314007,
+      "ots_data_kib": 2308,
+      "logs_kib": 2808
+    },
+    {
+      "at_s": 120.3,
+      "opentakserver_rss_kib": 204472,
+      "cot_parser_rss_kib": 324652,
+      "eud_handler_rss_kib": 1290452,
+      "rabbitmq_rss_kib": 180848,
+      "postgresql_rss_kib": 30984,
+      "nginx_rss_kib": 2520,
+      "db_bytes": 22379543,
+      "ots_data_kib": 2312,
+      "logs_kib": 2828
+    },
+    {
+      "at_s": 180.4,
+      "opentakserver_rss_kib": 204472,
+      "cot_parser_rss_kib": 324656,
+      "eud_handler_rss_kib": 1290472,
+      "rabbitmq_rss_kib": 132096,
+      "postgresql_rss_kib": 30984,
+      "nginx_rss_kib": 2520,
+      "db_bytes": 22436887,
+      "ots_data_kib": 2312,
+      "logs_kib": 2848
+    },
+    {
+      "at_s": 240.5,
+      "opentakserver_rss_kib": 204472,
+      "cot_parser_rss_kib": 324656,
+      "eud_handler_rss_kib": 162300,
+      "rabbitmq_rss_kib": 132136,
+      "postgresql_rss_kib": 30984,
+      "nginx_rss_kib": 2520,
+      "db_bytes": 22486039,
+      "ots_data_kib": 2316,
+      "logs_kib": 2888
+    },
+    {
+      "at_s": 300.7,
+      "opentakserver_rss_kib": 204472,
+      "cot_parser_rss_kib": 324660,
+      "eud_handler_rss_kib": 162300,
+      "rabbitmq_rss_kib": 132036,
+      "postgresql_rss_kib": 30984,
+      "nginx_rss_kib": 2520,
+      "db_bytes": 22543383,
+      "ots_data_kib": 2320,
+      "logs_kib": 2912
+    },
+    {
+      "at_s": 360.8,
+      "opentakserver_rss_kib": 204472,
+      "cot_parser_rss_kib": 324672,
+      "eud_handler_rss_kib": 162304,
+      "rabbitmq_rss_kib": 132152,
+      "postgresql_rss_kib": 30984,
+      "nginx_rss_kib": 2520,
+      "db_bytes": 22633495,
+      "ots_data_kib": 2324,
+      "logs_kib": 2932
+    },
+    {
+      "at_s": 420.9,
+      "opentakserver_rss_kib": 204472,
+      "cot_parser_rss_kib": 324700,
+      "eud_handler_rss_kib": 162304,
+      "rabbitmq_rss_kib": 132892,
+      "postgresql_rss_kib": 30984,
+      "nginx_rss_kib": 2520,
+      "db_bytes": 22682647,
+      "ots_data_kib": 2324,
+      "logs_kib": 2952
+    },
+    {
+      "at_s": 481.1,
+      "opentakserver_rss_kib": 204472,
+      "cot_parser_rss_kib": 324732,
+      "eud_handler_rss_kib": 162304,
+      "rabbitmq_rss_kib": 133356,
+      "postgresql_rss_kib": 30984,
+      "nginx_rss_kib": 2520,
+      "db_bytes": 22731799,
+      "ots_data_kib": 2328,
+      "logs_kib": 2976
+    },
+    {
+      "at_s": 541.3,
+      "opentakserver_rss_kib": 204472,
+      "cot_parser_rss_kib": 324828,
+      "eud_handler_rss_kib": 162304,
+      "rabbitmq_rss_kib": 133096,
+      "postgresql_rss_kib": 30984,
+      "nginx_rss_kib": 2520,
+      "db_bytes": 22813719,
+      "ots_data_kib": 2328,
+      "logs_kib": 3000
+    }
+  ]
+}
