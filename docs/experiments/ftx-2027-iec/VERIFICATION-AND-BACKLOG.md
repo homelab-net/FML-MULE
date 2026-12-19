@@ -345,8 +345,9 @@ tags.
   could not join before or after the password was set; cause not established.
 - `test_one_setup_page_makes_a_host_and_a_client_joins_it` fails on a machine
   with a real `mt76x2u` adapter (`MESH_SAE` missing), because the test reads
-  the machine's own `/sys`. It passed with `/sys` hidden. A fault in the test,
-  not in the setup page.
+  the machine's own `/sys`. A fault in the test, not in the setup page. Fixed
+  2026-12-18: the test now gets an empty interface list. On a Pi 4 with the
+  adapter it failed before the change and the whole file passed after it.
 - B-9 and B-16, December 17, `SIMULATED`. The setup HTTP tests cover
   administrator sign-in, session-bound review, cancellation, replay,
   expired forms, a waiting action and an unconfirmed certificate

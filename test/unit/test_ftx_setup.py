@@ -1047,6 +1047,8 @@ def _wizard(
 ) -> su.Wizard:
     kw = {"host": host} if host else {}
     (tmp / "maps").mkdir(parents=True, exist_ok=True)
+    # An empty interface list: this machine's own adapters are not the node's.
+    (tmp / "net").mkdir(exist_ok=True)
     return su.Wizard(
         su.Gate(lambda pw: pw == "right"),
         mb,
@@ -1057,6 +1059,7 @@ def _wizard(
         online=lambda: False,
         request=request,
         conf=conf,
+        sys_net=tmp / "net",
         **kw,
     )
 
