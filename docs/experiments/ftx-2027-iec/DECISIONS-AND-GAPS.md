@@ -27,6 +27,7 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | Cards for the bench | "Install on the current cards" | The bench installs on the Pis' current cards; O-1 from a fresh image stays open |
 | Reviving a hung radio | Asked for "the manual radio power-cycle command" | Built 2026-12-18: `ftx_radio.py power-cycle`, by hand only; nothing cuts USB power on its own |
 | Setup Wi-Fi and its password | "On first providing / pull the AP comes up open. Admin joins and sets password" and "they should be able to change the password" | Built 2026-12-18: a new node's access point is open and its page takes only a Wi-Fi password; once set, setup goes on over WPA2 and the administrator can change it on the host's setup page. Replaces the passphrase the installer generated |
+| SSH to the nodes | "SSH with the device credentials is acceptable over any means" (2026-12-19) | Built 2026-12-19: each node's Ethernet port also holds 169.254.77.<node number>, so a laptop cabled to it reaches `ssh USER@169.254.77.<n>` with the node's own login and no address set, while the port still carries the mesh (`admin-cable.sh`, `mesh-hwsim.sh`, `SIMULATED`). Over the exercise Wi-Fi and the mesh nothing blocks SSH to a node's own address; that path is not tested. Anyone who has the Wi-Fi password can reach the login prompt, so the device password matters |
 
 ## 2. Decisions still open
 

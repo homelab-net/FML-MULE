@@ -1181,3 +1181,20 @@ def test_a_node_finds_its_own_service_names() -> None:
     assert r.hosts_file(once, names) == once  # installing again adds nothing
     moved = {**names, f"ots.{domain}": "10.9.9.9"}
     assert str(n.authority) not in r.hosts_file(once, moved)
+
+
+def test_each_node_takes_an_administrator_address_on_its_ethernet_port(
+    tmp_path: Path,
+) -> None:
+    """Program Owner, 2026-12-19: SSH with the device login over any means."""
+    s = r.read_secrets(secrets_file(tmp_path))
+    seen = []
+    for name in ("mule-a", "mule-b"):
+        out = tmp_path / name
+        r.render(dep(), node(name), s, out)
+        text = (out / "etc/systemd/network/12-ftx-uplink.network").read_text()
+        lines = [x for x in text.splitlines() if x.startswith("Address=")]
+        assert len(lines) == 1, text
+        seen.append(lines[0])
+        assert "KeepMaster=yes" in text  # still the mesh's port
+    assert seen == ["Address=169.254.77.1/16", "Address=169.254.77.2/16"]
