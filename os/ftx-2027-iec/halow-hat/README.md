@@ -37,13 +37,14 @@ file `bcf_HC01P-V2.bin` (download it from
 <https://resource.heltec.cn/download/HT-HC01P_V2/BCF/driver_1_15_3>; on 2026-12-18 it
 was 1,113 bytes, SHA-256 starting `cfff9880cae774b6`; a V1 card needs the other file,
 `bcf_HC0P.bin`; Heltec names driver 1.15.3 and this bundle has 1.17.9, so the first
-start shows whether they match; or copy it from `/lib/firmware/morse/` on Heltec's OpenWrt image).
+start shows whether they match; or copy it from `/lib/firmware/morse/` on Heltec's
+OpenWrt image).
 
 ## Before transmitting
 
 - **FCC:** Heltec's grant 2A2GJ-HT-HC01 names model HT-HC01 (903.5-926.5 MHz,
   antenna up to 2.5 dBi, 20 cm from people). The test report behind it,
-  TBR-C-202601-0040-1, lists HT-HC01P among its models, and Heltec keeps both with its
+  issued 2026-05-22, lists HT-HC01P among its models, and Heltec keeps both with its
   HT-HC01P V2 files. Neither names V2, so check that the card's label
   reads `2A2GJ-HT-HC01` before the first transmission.
 - **Channel:** the HaLow channel is not settled (`regions/us-915/profile.yml`,
