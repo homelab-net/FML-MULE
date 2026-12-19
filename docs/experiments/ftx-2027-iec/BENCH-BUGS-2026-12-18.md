@@ -45,6 +45,8 @@ the row if it does not fail.
 | [ ] | BB-22 | The exercise name is not escaped on the participant page | Run |
 | [ ] | BB-23 | Approved nodes cannot be removed, and a standby without a radio is not flagged | Read |
 | [ ] | BB-24 | The HaLow installer changes the boot files before it needs the internet | Read |
+| [ ] | BB-25 | OpenTAKServer lists phones as connected after they have gone | Run |
+| [ ] | BB-26 | The status page confirms a clock that is 44 s slow | Run |
 
 Start with BB-6 to BB-9. BB-6, BB-10 to BB-12, BB-15 and BB-23 also change
 `ftx_setup.py`. BB-3 and BB-4 change `ftx_setup.py`, which the setup page redesign (pull
@@ -253,6 +255,21 @@ request 332) rewrites. Do them after it merges, or on its branch.
 - **Fix:** install the packages and build the programs first, then change the boot
   files last.
 
+## BB-25: phones listed as connected after they have gone
+
+- **Run:** four synthetic phones closed their connections. A minute later the
+  `euds` table still said `Connected` for all four, while `ss` showed only the
+  gateway on port 8089. Their rows also stayed after the accounts were deleted.
+- **Fix:** do not use `last_status` for phone routing (backlog B-34) or a people
+  list (B-36). Use the open connections on port 8089.
+
+## BB-26: a clock that is 44 s slow reads as confirmed
+
+- **Run:** the host was about 44 s behind two computers on internet time, with the
+  source `administrator` and the row `ok`. How it became slow is not known.
+- **Fix:** show when and by whom the clock was set, and compare it with each phone
+  that opens the setup page. Warn above a few seconds.
+
 ## For the setup redesign (pull request 332)
 
 Both the current pages and the redesign still have these:
@@ -279,9 +296,20 @@ and power were not recorded, so no figure here says anything about range.
 | Meshtastic, RAK4631 to T1000-E | 3 of 3 direct messages received; delivery report seen for 1 |
 | Meshtastic, T1000-E to RAK4631 | 3 of 3 received; one was reported to its sender as failed |
 | USB serial to both radios | Opened and read; firmware 2.7.26 on both |
-| HaLow | No hardware yet: 13 tests pass, 1 skipped for a missing tool |
+| Four synthetic phones over the host's Wi-Fi | Enrolled; 12 of 12 chat copies in under 0.4 s |
+| The same phones' traffic out over LoRa | 8 of 8 sent; an SDR saw a burst 1 to 2 s after each |
+| HaLow | No hardware yet. The kernel and driver bundle builds, and its tests pass |
 
 The two radios do not share a channel key, so only direct messages were tried.
+
+The synthetic phones ran on a third computer through a USB Wi-Fi adapter. They are
+not iPhones or Android phones and say nothing about either app. The SDR measured
+power only: it did not decode the packets.
+
+The HaLow bundle holds kernel `6.12.21-v8-halow+` with the Morse driver,
+batman-adv, bridge, dummy and `mt76x2u` modules. It has not been started on a Pi.
+The Pis run 6.18.50, and Morse publishes no 6.18 branch of its Raspberry Pi kernel,
+so repeat the basic checks after the change.
 
 ## Not a bug to fix here
 
