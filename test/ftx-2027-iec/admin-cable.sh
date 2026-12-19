@@ -41,11 +41,13 @@ ip netns add ftxlaptop
 ip link add eth0 netns ftxnode type veth peer name eth0 netns ftxlaptop
 ip -n ftxnode link add bat0anchor type dummy
 ip -n ftxnode link add bat0 type batadv
-ip -n ftxnode link set bat0anchor master bat0
+ip netns exec ftxnode batctl meshif bat0 interface add bat0anchor
 # FML-ADR-056: bridge loop avoidance off, as every FTX node has it.
 ip netns exec ftxnode batctl meshif bat0 bridge_loop_avoidance 0
-ip -n ftxnode link set eth0 master bat0
-for l in bat0anchor bat0 eth0; do ip -n ftxnode link set "$l" up; done
+ip netns exec ftxnode batctl meshif bat0 interface add eth0
+ip -n ftxnode link set bat0anchor up
+ip -n ftxnode link set bat0 up
+ip -n ftxnode link set eth0 up
 ip -n ftxnode addr add 169.254.77.1/16 dev eth0
 ip -n ftxlaptop link set eth0 up
 ip -n ftxlaptop addr add 169.254.31.7/16 dev eth0
