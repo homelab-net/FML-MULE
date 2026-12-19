@@ -144,4 +144,5 @@ def test_cut_phones_recover_only_on_their_new_connections() -> None:
     everyone_sees_everyone(log, 100 + soak.RECONNECT_S + 3)
     took = soak.recovery(log, PHONES, 100, soak.settle_s("phones"))
     assert took == soak.RECONNECT_S + 3
-    assert soak.settle_s("eud_handler") == 0
+    assert soak.settle_s("eud_handler") == soak.settle_s("phones")
+    assert soak.settle_s("cot_parser") == 0

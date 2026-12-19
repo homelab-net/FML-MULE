@@ -255,6 +255,7 @@ tags.
 
 | Severity | Defect | Fix |
 | --- | --- | --- |
+| High | A phone could reconnect and then receive nothing for the rest of that connection while it sent normally: OpenTAKServer 1.8.4 binds a phone's queues only while handling its first event (`handle_cot` runs `parse_device_info` while `self.uid` is unset), and only if its RabbitMQ channel is already open; a first position that arrives sooner skips them. Found by the exercise-day soak, 2026-12-18: after a TAK connection service restart in two CI runs, and for one of 8 phones after a connection cut on a local lab | `patch-ots-position.py` makes a new connection wait up to 10 s for its channel before reading the phone. Unit tests, failing without it. `SIMULATED` |
 | High | After RabbitMQ restarted, every phone already connected stayed connected and received nothing until it reconnected: OpenTAKServer 1.8.4's connection handler stops its broker connection and never reconnects (`EudHandler.on_close`, `publish_cot` "RabbitMQ channel is closed"). Found by the exercise-day soak, 2026-12-18: 523 s before every phone saw every other again, and only because the next fault cut the phones | `ftx_heal.py` restarts OpenTAKServer, carried to the connection handler and CoT parser, when RabbitMQ became active after it; the phones reconnect by themselves. Unit tests, each failing without the fix; the soak applies the same rule. `SIMULATED` |
 | High | Wrong administrator passwords sent at the same moment were all checked before the first failure was counted, so parallel guessing passed the 10-try limit (setup page security review, 2026-12-18) | A guess still being checked counts against the limit. Unit test: 30 parallel guesses, 10 reach the TAK check. `SIMULATED` |
 | Medium | A form posted with a negative length held a setup page worker until the sender closed the connection, and a length that was not a number got no answer at all (security review, 2026-12-18) | The length is read as 0 to 64 KiB. Tests on the HTTP server with the connection left open. `SIMULATED` |
@@ -283,6 +284,14 @@ tags.
 | Medium | The secret scan flagged a template placeholder (`hostapd.conf`) and the PEM armour text in the lab smoke test; neither holds a credential | Two narrow `.gitleaks.toml` allowlist entries, approved by the Program Owner on 2026-12-13. A literal passphrase or a certificate anywhere else still fails the scan (checked) |
 
 ### Open
+
+- Exercise-day soak, 2026-12-18 (`test/ftx-2027-iec/soak.py`, 8 synthetic
+  phones). On a local lab with both fixes above, RabbitMQ recovered in 40 s,
+  PostgreSQL in 2 s, a cut to every phone in 18 s and OpenTAKServer in 139 s.
+  Not explained yet: after the CoT parser was killed, one phone received no
+  positions for 242 s and missed four chats sent outside any fault, without
+  reconnecting. Investigate before the soak gates a merge; until then a red
+  soak is a finding, not a test fault. No hardware test.
 
 - Setup page security review, 2026-12-18. Checked and left as they
   are: sessions, the form token and the cookie (HttpOnly, Secure,

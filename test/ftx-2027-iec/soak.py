@@ -107,10 +107,11 @@ def unseen(log: Log, phones: list[str], after: float) -> list[str]:
 def settle_s(fault: str) -> float:
     """Seconds after a fault before a position proves recovery.
 
-    Cut phones notice within a second and reconnect RECONNECT_S later; until
-    then the old connections still carry positions, which prove nothing.
+    Cut phones, and phones whose connection service was killed, notice within
+    a second and reconnect RECONNECT_S later; positions already read from the
+    old connections until then prove nothing (a local run scored 0.0 s).
     """
-    return RECONNECT_S + 1.0 if fault == "phones" else 0.0
+    return RECONNECT_S + 1.0 if fault in ("phones", "eud_handler") else 0.0
 
 
 def recovery(
@@ -226,7 +227,9 @@ class Phone(threading.Thread):
         self.smoke, self.host, self.cred = smoke, host, cred
         self.name, self.run_ = name, run
         self.uid = str(uuid.uuid4())
-        self.callsign = f"SOAK-{name}"
+        # OTS keeps one device per callsign (UNIQUE), so a callsign from an
+        # earlier run on the same database would drop this phone.
+        self.callsign = f"SOAK-{name}-{run.run_id}"
         self.cut = threading.Event()
         self.chats: list[str] = []
         self.reconnects = 0
@@ -269,8 +272,9 @@ class Phone(threading.Thread):
 class Run:
     """The shared clock and log for one soak."""
 
-    def __init__(self, position_s: float) -> None:
+    def __init__(self, position_s: float, run_id: str = "") -> None:
         """Start the clock."""
+        self.run_id = run_id
         self.start = time.monotonic()
         self.position_s = position_s
         self.log = Log()
@@ -526,7 +530,7 @@ def main(argv: list[str]) -> int:
         creds = smoke.enroll_clients(api, host, names, run_id, Path(tmp), results)
         if len(creds) != a.phones:
             raise RuntimeError("could not enroll every synthetic phone")
-        run = Run(a.position_seconds)
+        run = Run(a.position_seconds, run_id)
         phones = [Phone(smoke, host, creds[n], n, run) for n in names]
         run.uids = {ph.uid: ph.name for ph in phones}
         for ph in phones:
