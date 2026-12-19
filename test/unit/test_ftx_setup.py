@@ -2295,7 +2295,7 @@ def test_recover_setup_after_interrupted_publication(
 
     installs = []
 
-    def install(cmd: list[str], **kwargs: object) -> None:
+    def install(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         assert not (conf / su.SETUP_MARKER).exists()
         assert yaml.safe_load((conf / "deployment.yml").read_text()) == dep
         assert yaml.safe_load((conf / "node.yml").read_text()) == node
@@ -2308,6 +2308,7 @@ def test_recover_setup_after_interrupted_publication(
         )
         assert (conf / "secrets.env").stat().st_mode & 0o077 == 0
         installs.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, None, "")
 
     monkeypatch.setattr(su.subprocess, "run", install)
     with monkeypatch.context() as cut:
@@ -2346,7 +2347,9 @@ def test_failed_configuration_is_not_replayed(
 
     monkeypatch.setattr(su, "write_conf", fail)
     assert su.main(["apply", "--conf", str(conf), "--state", str(state)]) == 1
-    assert (conf / su.CONFIG_FAILED).read_bytes() == b""
+    kept = json.loads((conf / su.CONFIG_FAILED).read_text())["chosen"]
+    assert kept["deployment"] == dep
+    assert (conf / su.CONFIG_FAILED).stat().st_mode & 0o077 == 0
     assert not (conf / su.CONFIG_PENDING).exists()
     assert not (state / "staging/request.json").exists()
     assert _req(_serve(_wizard(tmp_path, conf, ask)), "GET", "/setup/")[0] == 503
@@ -2361,15 +2364,14 @@ def test_installer_failure_stays_out_of_setup(
     ask = su.request_apply(state / "staging")
     ask({"configure": {"deployment": dep, "node": node, "secrets": env}})
 
-    def refuse(cmd: list[str], *, check: bool) -> None:
-        assert check
+    def refuse(cmd: list[str], **_k: object) -> subprocess.CompletedProcess[str]:
         assert (conf / su.CONFIG_INSTALLING).exists()
         assert not (conf / su.CONFIG_PENDING).exists()
-        raise su.subprocess.CalledProcessError(1, cmd)
+        return subprocess.CompletedProcess(cmd, 1, None, "")
 
     monkeypatch.setattr(su.subprocess, "run", refuse)
     assert su.main(["apply", "--conf", str(conf), "--state", str(state)]) == 1
-    assert (conf / su.CONFIG_FAILED).read_bytes() == b""
+    assert "chosen" in json.loads((conf / su.CONFIG_FAILED).read_text())
     assert not (conf / su.CONFIG_PENDING).exists()
     assert not (conf / su.SETUP_MARKER).exists()
     with pytest.raises(su.SetupError):
@@ -2731,3 +2733,69 @@ def test_a_copy_the_page_may_not_read_is_not_served(
 
     monkeypatch.setattr(Path, "is_file", denied)
     assert wiz.replica_file("snapshot.json", "synthetic") is None
+
+
+# --- a failed configuration can be tried again (bench bug BB-12) ---------------------
+
+
+def test_a_failed_setup_says_why_and_can_be_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-12: configure.failed made every page say only "Setup failed", for good."""
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    su.setup_mode(conf)
+    dep, node, env = su.host_config("Example", "EXAMPLE", "example-only-password")
+    staging = state / "staging"
+    su.request_apply(staging)(
+        {"configure": {"deployment": dep, "node": node, "secrets": env}}
+    )
+    args = ["apply", "--conf", str(conf), "--state", str(state)]
+    runs: list[list[str]] = []
+    said = "+ secret=example-only-password\ninstall.sh: no space left on the card\n"
+
+    def install(cmd: list[str], **_k: object) -> subprocess.CompletedProcess[str]:
+        runs.append(cmd)
+        return subprocess.CompletedProcess(cmd, 1 if len(runs) == 1 else 0, None, said)
+
+    monkeypatch.setattr(su.subprocess, "run", install)
+    assert su.main(args) == 1
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    wiz.staging = staging
+    port = _serve(wiz)
+    status, _h, body = _req(port, "GET", "/setup/")
+    assert status == 503 and "no space left on the card" in body
+    # Only the installer's own lines reach the page, never what else it printed.
+    assert "example-only-password" not in body
+    assert "Try again with the same settings" in body
+    status, _h, body = _req(port, "POST", "/setup/retry-setup")
+    assert status == 202 and asked == [{"retry_configure": True}]
+    # The root step runs the same configuration again, from the kept copy.
+    su.request_apply(staging)(asked[0])
+    assert su.main(args) == 0
+    assert len(runs) == 2 and runs[1] == runs[0]
+    assert not (conf / su.CONFIG_FAILED).exists()
+    assert not (staging / f"failed-{su.CONFIGURE_STEP}.txt").exists()
+    assert yaml_load(conf / "deployment.yml") == dep
+
+
+def test_a_failed_setup_is_tried_again_only_from_the_setup_wifi(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+    (conf / su.CONFIG_FAILED).write_text(json.dumps({"chosen": {}}))
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    monkeypatch.setattr(su, "on_setup_wifi", lambda _addr: False)
+    port = _serve(wiz)
+    status, _h, body = _req(port, "POST", "/setup/retry-setup")
+    assert status == 503 and asked == []
+    assert "join this node's setup Wi-Fi" in body
+    assert "retry-setup" not in body
+
+
+def yaml_load(path: Path) -> object:
+    import yaml
+
+    return yaml.safe_load(path.read_text())

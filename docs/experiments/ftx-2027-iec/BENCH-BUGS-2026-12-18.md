@@ -32,7 +32,7 @@ the row if it does not fail.
 | [x] | BB-9 | One impossible position stops the LoRa gateway | Run in part |
 | [x] | BB-10 | Setup requests can overwrite or delete each other | Read |
 | [x] | BB-11 | The page says saved or requested when the step failed | Read |
-| [ ] | BB-12 | A failed configuration locks the node | Read |
+| [x] | BB-12 | A failed configuration locks the node | Read |
 | [x] | BB-13 | The setup page cannot read the duplicate callsign report | Run |
 | [x] | BB-14 | Setting the clock back stops phone positions over LoRa | Run |
 | [x] | BB-15 | Adding users while TAK restarts loses the new passwords | Run in part |
@@ -207,6 +207,12 @@ request 332) rewrites. Do them after it merges, or on its branch.
   this node isolated and check storage." Nothing in the code clears it except the
   teardown, which also deletes the deployment.
 - **Fix:** show what failed and offer a retry that keeps the entered settings.
+- **Done:** the failed record keeps the chosen settings (root only), and the page says
+  where configuring stopped: the installer's own `install.sh:` line, or the stage and
+  kind of error, never other output. "Try again with the same settings" answers only
+  on the setup Wi-Fi and runs the same configuration again. Not tried on a Pi: if the
+  installer stops after the Wi-Fi has already changed, the setup Wi-Fi may be gone,
+  and the page then cannot offer the retry.
 
 ## BB-13: the setup page cannot read the duplicate callsign report
 
