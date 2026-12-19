@@ -28,7 +28,7 @@ supply either, because it runs on the host's kernel.
 | File | What it does |
 | --- | --- |
 | `build-bundle.sh` | On a build machine: fetches Morse release 1.17.9 at pinned commits, cross-compiles Morse's Raspberry Pi 4 kernel (6.12.21) and the driver, and packs them with the firmware, the overlay and the sources of `morse_cli` and Morse's `hostap` |
-| `install-on-pi.sh` | On the Pi 4: installs the bundle beside the stock kernel, adds a marked block to `config.txt`, sets the driver's board file and country, and builds `morse_cli`, `wpa_supplicant_s1g` and `hostapd_s1g` natively. `--remove` undoes the boot change |
+| `install-on-pi.sh` | On the Pi 4: installs the bundle beside the stock kernel, adds a marked block to `config.txt`, sets the driver's board file and country, and builds `morse_cli`, `wpa_supplicant_s1g` and `hostapd_s1g` natively. It changes the boot files last, so without internet it stops with the stock kernel still in use. `--remove` undoes the boot change |
 | `mm610x-spi-overlay.dts` | Morse's SPI overlay for its EKH01 evaluation HAT, whose pinout the HT-HC01P shares |
 | `halow-mesh.conf.example` | An 802.11s mesh profile for the bench test |
 
@@ -70,23 +70,26 @@ with the file `sudo python3 os/ftx-2027-iec/ftx_collect.py` prints on each node.
 
 3. **Driver loads.** Go if `uname -r` ends in `-v8-halow+`,
    `dmesg | grep -i morse` shows the firmware and board file loaded with no
-   `CMD63` error, and `iw dev` lists a new interface (`wlan1`). If CMD63 fails,
+   `CMD63` error, and `iw dev` lists a new interface: `halow0` on a node that
+   `install.sh` set up, or else `wlan1` (then use that name below). If CMD63 fails,
    try once: `sudo modprobe -r morse; sleep 60; sudo modprobe morse` (a
    workaround reported on the Morse forum), and note whether it helped.
-4. **Repeat steps 2 and 3 on node B.**
+4. **Repeat steps 2 and 3 on node B.** If it has no internet, copy
+   `halow-programs.tar.gz`, which step 2 wrote beside the bundle on node A, and add
+   `--programs ~/halow-programs.tar.gz`.
 5. **Link.** On each node, copy `halow-mesh.conf.example` to
    `/etc/fml-ftx/halow-mesh.conf`, fill in the channel, operating class and a
    test passphrase (`chmod 600`), then:
 
    ```sh
-   sudo wpa_supplicant_s1g -D nl80211 -i wlan1 -c /etc/fml-ftx/halow-mesh.conf -B
-   sudo ip addr add 192.168.254.1/24 dev wlan1   # .2 on node B
-   iw dev wlan1 station dump                      # shows the other node
+   sudo wpa_supplicant_s1g -D nl80211 -i halow0 -c /etc/fml-ftx/halow-mesh.conf -B
+   sudo ip addr add 192.168.254.1/24 dev halow0  # .2 on node B
+   iw dev halow0 station dump                     # shows the other node
    ping -c 20 192.168.254.2                       # from node A
    ```
 
    Go if the peer appears and the ping loses nothing.
-6. **Mesh.** On each node: `sudo ip addr flush dev wlan1; sudo ip link set wlan1
+6. **Mesh.** On each node: `sudo ip addr flush dev halow0; sudo ip link set halow0
    master bat0`. A node installed by `install.sh` has `bat0` in `br0` already,
    with `bat0anchor` as its primary; `sudo batctl meshif bat0 originators |
    head -1` should name it as `MainIF`. Remove any cable between the nodes for
