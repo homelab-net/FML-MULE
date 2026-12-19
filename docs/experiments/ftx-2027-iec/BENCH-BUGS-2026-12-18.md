@@ -12,11 +12,11 @@ installed commit reading `unknown`. Do not fix those again here.
 
 | Done | ID | Bug | Why this order |
 | --- | --- | --- | --- |
-| [ ] | BB-1 | The clock goes back at every restart without internet | Wrong time breaks certificates and dates positions wrongly |
+| [x] | BB-1 | The clock goes back at every restart without internet | Wrong time breaks certificates and dates positions wrongly |
 | [x] | BB-2 | The status page hides a service that keeps failing | It hid a dead radio gateway |
 | [ ] | BB-3 | The same password is accepted for the Wi-Fi and the administrator | Every participant gets the Wi-Fi password |
 | [ ] | BB-4 | A refused host form loses what was typed | Costs time on a phone |
-| [ ] | BB-5 | A mistyped setup address opens the OpenTAKServer login | Sends a new user to a login they do not have |
+| [x] | BB-5 | A mistyped setup address opens the OpenTAKServer login | Sends a new user to a login they do not have |
 
 Then the second list, found later the same day by a radio test and a review of
 the code from eight user and application viewpoints. "Run" means the fault was
@@ -41,12 +41,12 @@ the row if it does not fail.
 | [x] | BB-18 | A takeover that fails part way blocks every later one | Read |
 | [x] | BB-19 | The end-of-exercise wipe stops at its first step on a client node | Run in part |
 | [x] | BB-20 | The gateway loses messages without a log line | Read |
-| [ ] | BB-21 | The participant page is wrong or silent on points people need | Read |
-| [ ] | BB-22 | The exercise name is not escaped on the participant page | Run |
+| [part] | BB-21 | The participant page is wrong or silent on points people need | Read |
+| [x] | BB-22 | The exercise name is not escaped on the participant page | Run |
 | [ ] | BB-23 | Approved nodes cannot be removed, and a standby without a radio is not flagged | Read |
 | [x] | BB-24 | The HaLow installer changes the boot files before it needs the internet | Read |
-| [ ] | BB-25 | OpenTAKServer lists phones as connected after they have gone | Run |
-| [ ] | BB-26 | The status page confirms a clock that is 44 s slow | Run |
+| [x] | BB-25 | OpenTAKServer lists phones as connected after they have gone | Run |
+| [part] | BB-26 | The status page confirms a clock that is 44 s slow | Run |
 | [x] | BB-27 | A HaLow HAT and a USB mesh radio can swap interface names | Read |
 
 A tick means the code is changed and its unit test failed before and passes after.
@@ -256,6 +256,8 @@ request 332) rewrites. Do them after it merges, or on its branch.
 - It does not give the settings a personal radio needs, such as full position
   precision, without which the guide says markers are about 3 km off.
 - A phone whose clock is ahead is told to ask about the node's clock.
+- **Now:** all but the mobile data step for iPhone, which waits for a test on one. The
+  record wording is the participant card's.
 
 ## BB-22 and BB-23
 
@@ -280,6 +282,9 @@ request 332) rewrites. Do them after it merges, or on its branch.
   gateway on port 8089. Their rows also stayed after the accounts were deleted.
 - **Fix:** do not use `last_status` for phone routing (backlog B-34) or a people
   list (B-36). Use the open connections on port 8089.
+- **Checked:** only the participant map reads it, and it fades people by the age of
+  their position, so a stale `Connected` does not make anyone look present. No code
+  change; the rule is recorded with B-34.
 
 ## BB-26: a clock that is 44 s slow reads as confirmed
 
@@ -287,6 +292,9 @@ request 332) rewrites. Do them after it merges, or on its branch.
   source `administrator` and the row `ok`. How it became slow is not known.
 - **Fix:** show when and by whom the clock was set, and compare it with each phone
   that opens the setup page. Warn above a few seconds.
+- **Now:** the status row says who set the clock and when, and turns bad when three
+  phones agree that it is more than 5 s off. The participant page tells a phone when
+  its clock differs from the node. Left for the setup page: the same comparison there.
 
 ## BB-27: a HaLow HAT and a USB mesh radio can swap interface names
 

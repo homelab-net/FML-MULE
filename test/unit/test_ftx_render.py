@@ -1086,3 +1086,51 @@ def test_a_mesh_supplicant_is_restarted_when_it_fails(tmp_path: Path) -> None:
     unit = "etc/systemd/system/wpa_supplicant@wmesh0.service.d/ftx-restart.conf"
     lines = (out / unit).read_text().splitlines()
     assert "Restart=always" in lines and "StartLimitIntervalSec=0" in lines
+
+
+def test_typed_names_are_escaped_on_the_participant_page(tmp_path: Path) -> None:
+    """BB-22."""
+    out = tmp_path / "out"
+    d = {**dep(), "deployment": "<b>Winter</b> & co"}
+    key = next(k for k in ("name", "exercise", "deployment") if k in dep())
+    r.render({**d, key: "<b>Winter</b> & co"}, node(), MESH_TEST, out)
+    page = (out / "var/lib/fml-ftx/www/index.html").read_text()
+    assert "<b>Winter</b>" not in page
+    assert "&lt;b&gt;Winter&lt;/b&gt; &amp; co" in page
+
+
+def test_a_mistyped_address_goes_to_setup_only_in_setup_mode(tmp_path: Path) -> None:
+    """BB-5: it opened an OpenTAKServer login nobody has yet."""
+    out = tmp_path / "out"
+    r.render(dep(), node(), MESH_TEST, out)
+    conf = (out / "etc/nginx/sites-available/ftx-ots").read_text()
+    web = conf.split("listen 8443")[0]
+    root = web.split("    location / {")[1].split("\n    }")[0]
+    assert "if (-f /etc/fml-ftx/setup-mode) { return 302 /setup/; }" in root
+    assert "try_files $uri /index.html;" in root
+    assert conf.count("setup-mode") == 1  # the API, /setup/ and maps are untouched
+    setup = (EX.parent / "ftx_setup.py").read_text()
+    assert 'SETUP_MARKER = "setup-mode"' in setup
+
+
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_every_node_saves_the_time_it_starts_from(tmp_path: Path, name: str) -> None:
+    """BB-1."""
+    out = tmp_path / name
+    r.render(dep(), node(name), MESH_TEST, out)
+    unit = (out / "etc/systemd/system/ftx-clock-save.service").read_text()
+    assert "/opt/fml-ftx/ftx_clock.py save" in unit
+    install = (EX.parent / "install.sh").read_text()
+    assert "ftx-clock-save.timer" in install.split('units="systemd-networkd')[1][:300]
+
+
+def test_the_participant_page_matches_the_approved_record_wording(
+    tmp_path: Path,
+) -> None:
+    """BB-21: it said "deleted after the exercise"; the record stays 30 days."""
+    out = tmp_path / "out"
+    r.render(dep(), node(), MESH_TEST, out)
+    page = " ".join((out / "var/lib/fml-ftx/www/index.html").read_text().split())
+    assert "for 30 days after the exercise ends" in page
+    assert "printed card" not in page
+    assert "position precision" in page

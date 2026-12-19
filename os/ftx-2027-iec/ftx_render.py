@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import ipaddress
 import json
 import re
@@ -542,7 +543,15 @@ def read_secrets(path: Path) -> dict[str, str]:
     return out
 
 
+#: Values that are HTML already, built and escaped in values_for.
+HTML_VALUES = frozenset({"map_rows"})
+
+
 def _fill(name: str, values: dict[str, Any]) -> str:
+    if name.endswith(".html"):
+        values = {
+            k: v if k in HTML_VALUES else html.escape(str(v)) for k, v in values.items()
+        }
     try:
         text = Template((TEMPLATES / name).read_text("utf-8")).substitute(values)
     except (KeyError, ValueError) as e:
@@ -580,6 +589,8 @@ def plan(
         "etc/systemd/system/ftx-mesh.service": "units/ftx-mesh.service",
         "etc/systemd/system/ftx-mesh.timer": "units/ftx-mesh.timer",
         "etc/systemd/system/ftx-status.service": "units/ftx-status.service",
+        "etc/systemd/system/ftx-clock-save.service": "units/ftx-clock-save.service",
+        "etc/systemd/system/ftx-clock-save.timer": "units/ftx-clock-save.timer",
         "etc/systemd/system/ftx-status.timer": "units/ftx-status.timer",
         # A hung board reboots itself (backlog B-22).
         "etc/systemd/system.conf.d/50-ftx-watchdog.conf": "system-watchdog.conf",
@@ -692,10 +703,11 @@ def values_for(
     )
     map_rows = (
         "\n".join(
-            f"<li><b>{m['title']}</b> (zoom {m['min_zoom']}-{m['max_zoom']}): "
+            f"<li><b>{html.escape(str(m['title']))}</b> "
+            f"(zoom {m['min_zoom']}-{m['max_zoom']}): "
             f'<a href="/sources/{m["id"]}.xml">live map for ATAK and iTAK</a> | '
             f'<a href="/maps/{m["id"]}.mbtiles">offline copy for ATAK</a>'
-            f"<br><small>{m['attribution']}</small></li>"
+            f"<br><small>{html.escape(str(m['attribution']))}</small></li>"
             for m in maps
         )
         or "<li>No maps are loaded on this node yet.</li>"

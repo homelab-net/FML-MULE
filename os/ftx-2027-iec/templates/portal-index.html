@@ -52,8 +52,8 @@ Settings, Network, Servers, the plus sign, Advanced.
 Host <b>ots.${domain}</b>, port 8089, protocol SSL, then your user name and
 password when asked. Allow "Local Network" access if asked.</p>
 <p>For the iTAK trial, ask the administrator to show <b>iTAK QR Code</b>
-on a separate trusted screen. Check the settings against your printed card.
-The code supplies server details only. Use your own account. Stop at any
+on a separate trusted screen. Check that it shows host <b>ots.${domain}</b>,
+port 8089 and SSL. The code supplies server details only. Use your own account. Stop at any
 certificate warning. Use manual setup for ATAK.</p>
 <p>Native apps must already be installed; this network does not provide an
 app store or an installer.</p>
@@ -87,6 +87,9 @@ Use native TAK for normal operations.</p>
 administrator for the authorized exercise channel QR code and radio
 compatibility instructions. Scan the code inside the Meshtastic app,
 not with the phone camera. The private channel key is not published here.
+Then check two settings, or others see you about 3 km from where you are: in the
+channel, position precision at its most precise; in the device settings, the role
+<b>Client</b>.
 A radio alone does not need an OTS account; if also using native TAK on
 Wi-Fi, use the same exercise account as above. Radio-only access does not
 provide IP services or live map downloads.</p>
@@ -112,8 +115,10 @@ the position is stale: the person may have moved.</li>
 <h2>Privacy</h2>
 <p>Your position is shared with everyone in this exercise while your TAK app
 is connected. Turn off position reporting, or disconnect, when you leave the
-exercise. Positions and messages are kept on the exercise server and deleted
-after the exercise.</p>
+exercise. The exercise server keeps your account, positions, messages and files
+for 30 days after the exercise ends, then they are deleted. The backup node's copy
+is deleted when the exercise ends. Your own phone and radio keep their copies
+until you delete them.</p>
 
 <script>
 // Match OnUnitActiveSec and AccuracySec in units/ftx-status.timer.
@@ -121,6 +126,8 @@ after the exercise.</p>
 const producerMs = 30000;
 const accuracyMs = 5000;
 const observationWindowMs = producerMs + accuracyMs;
+// Above this, the phone and the node disagree about the time.
+const clockWarningMs = 5000;
 const panel = document.getElementById("status");
 let expiry;
 let refresh;
@@ -148,10 +155,15 @@ async function load() {
     const data = await response.json();
     if (request !== generation) return;
     const stamp = data.checked_at;
-    const age = Date.now() - Date.parse(stamp);
+    // Judge the age by the node's own clock, from its reply, so that a phone
+    // with a wrong clock still sees the checks.
+    const nodeNow = Date.parse(response.headers?.get("Date") ?? "");
+    const ahead = Number.isFinite(nodeNow) ? Date.now() - nodeNow : 0;
+    let age = Date.now() - ahead - Date.parse(stamp);
+    if (Number.isFinite(nodeNow) && age < 0 && age > -2000) age = 0; // whole seconds
     if (typeof stamp !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$$/.test(stamp) ||
         !Number.isFinite(age) || age < 0) {
-      unknown("Check the time on this device and the node.");
+      unknown("The node's clock changed. Wait a minute, then tell the administrator.");
       return;
     }
     if (age >= observationWindowMs) return stale();
@@ -167,6 +179,14 @@ async function load() {
     });
     const time = document.createElement("small");
     time.textContent = "Checked " + new Date(stamp).toLocaleString() + " (your local time)";
+    if (Math.abs(ahead) > clockWarningMs) {
+      const note = document.createElement("div");
+      note.className = "unknown";
+      note.textContent = "This device's clock is " + Math.round(Math.abs(ahead) / 1000) +
+        " s " + (ahead > 0 ? "ahead of" : "behind") + " the node. Set this device's time " +
+        "to automatic. If it already is, tell the administrator.";
+      rows.unshift(note);
+    }
     panel.replaceChildren(...rows, time);
     panel.className = "box";
     clearTimeout(expiry);
