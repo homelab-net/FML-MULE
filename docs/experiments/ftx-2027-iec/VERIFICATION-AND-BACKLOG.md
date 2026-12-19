@@ -854,8 +854,9 @@ A signed-in administrator goes to the setup page in rows 4 to 9.
 **What the node can read.** Seen on a Pi 4 host on 2026-12-18 for its own
 gateway's connection; no phone was connected. `ss -ti` on port 8089 gives, for
 each address, the bytes received, the bytes the other end acknowledged and the
-time since data last arrived. OpenTAKServer keeps each device's last status and
-last event time. nginx sees the browser's address, which links the browser to
+time since data last arrived. OpenTAKServer also keeps a last status for each
+device, but do not use it: four synthetic phones still read `Connected` a minute
+after they closed. nginx sees the browser's address, which links the browser to
 the TAK connection on the same phone.
 
 **Limits the design has to handle**
