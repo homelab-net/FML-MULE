@@ -1027,8 +1027,24 @@ met hardware.
   and web ports every 30 seconds and restarts the stuck process after about 90
   seconds of silence. The status page shows "No TAK restarts in the last hour"
   as red for an hour afterwards.
+- **A node's Wi-Fi stops taking phones while the node runs on** (pi-mule-2 on
+  the bench, 2026-12-19): every node checks its access point every 30 seconds
+  (`ftx-ap-health`) and restarts it after about a minute. Its status page shows
+  **Wi-Fi taking phones** in red, with why and how often it was restarted.
+  After three restarts in 15 minutes it stops and leaves the row red: restart
+  the node or replug its radio. It cannot see a radio that reports itself up
+  but sends nothing (*simulated only*).
 - **The whole node hangs:** the board's hardware watchdog reboots it after 15
-  seconds. Owner test O-21 checks the board has one.
+  seconds (`RuntimeWatchdogSec=15s`, on every node since B-22). Owner test O-21
+  checks the board has one. A bench test that it works, on a node with nothing
+  in use and its card synced: `sudo systemctl show -p RuntimeWatchdogUSec`
+  reads 15 s; then `sudo sync; echo 1 | sudo tee /proc/sys/kernel/sysrq; echo c
+  | sudo tee /proc/sysrq-trigger` stops the kernel on purpose (the kernel's
+  sysrq documentation: "c Will perform a system crash"), so nothing pets the
+  watchdog any more. Expected: the Pi restarts by itself within about 15
+  seconds of the screen or LEDs freezing, and comes back as the same node.
+  Time it, and say in the result which board and which card. Not yet run on a
+  Pi.
 - **One mesh path drops.** The other path may keep the node reachable.
   Confirm service and path counters separately. An interface presence
   check alone cannot show a working association. Compare the separate
@@ -1279,6 +1295,7 @@ keep it out of public places and out of this repository.
 | Symptom | Look at |
 | --- | --- |
 | Phone gets no address | `journalctl -u dnsmasq -u ftx-hostapd` on that node; `ip link show br0`. |
+| "Wi-Fi taking phones" is red | The row says why. `journalctl -u ftx-ap-health -u ftx-hostapd -k` on that node shows each check, each restart and any driver error. |
 | Phone joins but `ots.<domain>` does not resolve | The phone is using cellular DNS: turn mobile data off. |
 | Enrollment fails with 401 | User name or password; hyphens are not allowed in user names. |
 | A device never appears | Duplicate callsign: the host's status page shows **No callsign used by two devices** in red and its setup page names the callsign; ask the second person to pick another. Otherwise the clock (positions dated before the server's time look stale). |

@@ -1269,3 +1269,21 @@ def test_a_node_installed_before_identities_gets_one_from_the_installer() -> Non
     assert bad["identity"] == "0a0b0c"
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
     assert "ftx_render.with_identity(ftx_render.pin_mesh_links(node))" in install
+
+
+def test_every_node_runs_the_access_point_check(tmp_path: Path) -> None:
+    """Program Owner, 2026-12-19: restart the Wi-Fi when it stops taking phones."""
+    s = r.read_secrets(secrets_file(tmp_path))
+    for name in ("mule-a", "mule-b"):
+        out = tmp_path / name
+        r.render(dep(), node(name), s, out)
+        unit = (out / "etc/systemd/system/ftx-ap-health.service").read_text()
+        assert "ftx_ap_health.py --node /etc/fml-ftx/node.json" in unit
+        assert (
+            "OnUnitActiveSec=30s"
+            in (out / "etc/systemd/system/ftx-ap-health.timer").read_text()
+        )
+        manifest = json.loads((out / "etc/fml-ftx/node.json").read_text())
+        assert manifest["ap_interface"] == node(name).get("ap_interface", "wlan0")
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert 'units="systemd-networkd ftx-hostapd ftx-ap-health.timer ' in install

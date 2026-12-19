@@ -361,6 +361,8 @@ def with_notes(row: dict[str, str]) -> dict[str, str]:
             "note": "no LoRa radio: this standby cannot tell that the host is gone, "
             "so it never takes over",
         }
+    if row["label"] == AP_ROW and row["state"] == "bad":
+        return {**row, "note": ap_note()}
     if row["label"] == "Clock confirmed":
         return {**row, "note": clock_note()}
     if row["label"] == MAPS_ROW and row["state"] == "unknown":
@@ -381,10 +383,59 @@ def standby_copy_ok(path: Path | None = None) -> Check:
     return run
 
 
+#: What ftx_ap_health.py found at its last check (every 30 s).
+AP_STATE = Path("/run/fml-ftx-ap.json")
+AP_ROW = "Wi-Fi taking phones"
+#: Older than this, the check itself has stopped: say so rather than trust it.
+AP_STALE_S = 120
+
+
+def ap_taking_phones(
+    path: Path = AP_STATE,
+    service: Check | None = None,
+    now: Callable[[], float] = time.time,
+) -> Check:
+    """Whether the access point takes phones, as ftx_ap_health.py last found.
+
+    Bench, 2026-12-19: hostapd's unit stayed active while the access point took
+    no phones, so a row from the unit alone stayed green.
+    """
+
+    def run() -> str:
+        try:
+            found = json.loads(path.read_text("utf-8"))
+        except (OSError, ValueError):
+            # Not checked yet since start: the unit is all there is to go on.
+            return (service or unit_active("ftx-hostapd.service"))()
+        age = now() - float(found.get("checked", 0))
+        if not 0 <= age < AP_STALE_S:
+            return "unknown"
+        return "ok" if found.get("ok") else "bad"
+
+    return run
+
+
+def ap_note(path: Path = AP_STATE) -> str:
+    """Say why the access point is not taking phones, and what was done."""
+    try:
+        found = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return ""
+    restarts = len(found.get("restarts", []))
+    done = (
+        "restarted it as often as allowed; restart the node or replug its radio"
+        if found.get("gave_up")
+        else f"restarted it {restarts} times in 15 minutes"
+        if restarts
+        else "restarting it if this lasts a minute"
+    )
+    return f"{found.get('why', 'not taking phones')}; {done}"
+
+
 def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
     """Return the checks one node runs, from its manifest."""
     out: list[tuple[str, Check]] = [
-        ("Wi-Fi access point", unit_active("ftx-hostapd.service")),
+        (AP_ROW, ap_taking_phones()),
         ("Addresses and names for phones", unit_active("dnsmasq.service")),
         (MAPS_ROW, maps_served()),
         (

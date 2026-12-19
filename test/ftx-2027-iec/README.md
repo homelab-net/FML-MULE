@@ -91,6 +91,10 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   the machine's own networkd, with the host's rendered `br0` files: a lone
   host, a host whose address another holds, and the address race.
 
+- `ap-health-hwsim.sh`, on a Linux VM with `mac80211_hwsim` (not CI): the
+  access point check (BB-42) against a real hostapd, with a phone stand-in
+  that tries to join in each state the check judges.
+
 Every result is `SIMULATED`. No radio, no phone, no Raspberry Pi. The recorded
 run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.
 
