@@ -1536,6 +1536,10 @@ CLOCK_STATE = Path("/run/fml-ftx/clock.json")
 CLOCK_LIMIT_S = 10 * 365 * 86400
 
 
+#: What the host page says while no clock source has been recorded.
+CLOCK_NOT_CHECKED = "not checked yet"
+
+
 def clock_summary(path: Path = CLOCK_STATE) -> str:
     """Say in words where the host's clock came from, for the setup page."""
     try:
@@ -1543,7 +1547,7 @@ def clock_summary(path: Path = CLOCK_STATE) -> str:
         reason = str(state.get("reason") or "")
     except (OSError, ValueError, AttributeError):
         reason = ""
-    return reason or "not checked yet"
+    return reason or CLOCK_NOT_CHECKED
 
 
 #: A Meshtastic node id, as the gateway writes it (test/bench/fml-lora-gw.py).
@@ -1818,36 +1822,85 @@ class NodeRegistry:
 
 #: The two password boxes of the Wi-Fi password form.
 AP_PASSWORD_FIELDS = (
-    f"<p>Wi-Fi password, {MIN_PASSWORD} to {MAX_PASSWORD} characters<br>"
-    "<input name=password type=password size=30 autocomplete=new-password required>"
-    "<br><input name=password2 type=password size=30 autocomplete=new-password "
-    "required> again</p>"
+    f"<label>Wi-Fi password, {MIN_PASSWORD} to {MAX_PASSWORD} characters"
+    "<input name=password type=password autocomplete=new-password required>"
+    "</label><label>Type it again<input name=password2 type=password "
+    "autocomplete=new-password required></label>"
 )
 
+#: The setup pages' look: cards, large controls and the phone's own light or
+#: dark scheme. Everything is inline (PAGE_CSP allows inline style only) and
+#: nothing is fetched, so the pages look the same with no internet.
 STYLE = (
-    "body{font-family:sans-serif;max-width:46em;margin:1em auto;padding:0 1em;"
-    "overflow-wrap:anywhere}"
-    "table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3em .6em}"
-    "input,textarea,select{box-sizing:border-box;max-width:100%;font-size:1em;"
-    "padding:.3em}"
+    ":root{color-scheme:light dark;--bg:#f4f2ee;--card:#fff;--ink:#1b1a18;"
+    "--sub:#5f5b55;--line:#d6d2cb;--acc:#c8371e;--ok:#2f7a3a;--warn:#9a6500;"
+    "--bad:#b3261e;--btn:#1b1a18;--onbtn:#fff;--chip:#f1eee9}"
+    "@media (prefers-color-scheme:dark){:root{--bg:#171513;--card:#22201d;"
+    "--ink:#f1efea;--sub:#b5b0a8;--line:#3a3732;--ok:#6cc47a;--warn:#e0a526;"
+    "--bad:#ff8a7a;--btn:#f1efea;--onbtn:#1b1a18;--chip:#2c2a26}}"
+    "*{box-sizing:border-box}"
+    "body{margin:0;background:var(--bg);color:var(--ink);overflow-wrap:anywhere;"
+    'font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}'
+    "main{max-width:40em;margin:0 auto;padding:16px 12px 40px}"
+    "h1{font-size:1.5em;line-height:1.2;margin:.2em 0 .4em}"
+    "h2{font-size:1.15em;margin:0 0 .3em}h3{font-size:1em;margin:1em 0 .3em}"
+    "p{margin:.4em 0}a{color:inherit}"
+    ".card{background:var(--card);border:1px solid var(--line);border-radius:16px;"
+    "padding:16px;margin:0 0 12px}.card.warn{border:2px solid var(--warn)}"
+    ".card.warn>h2{color:var(--warn)}"
+    ".sub,.hint{color:var(--sub);font-size:.9em}"
+    ".steps{display:flex;gap:6px;margin:0 0 10px}.steps span{flex:1;height:4px;"
+    "border-radius:2px;background:var(--line)}.steps .on{background:var(--acc)}"
+    ".k{color:var(--sub);font-size:.8em;margin:0}"
+    "label{display:block;margin:.8em 0 0;color:var(--sub);font-size:.9em}"
+    "input,textarea,select{display:block;width:100%;max-width:100%;min-height:44px;"
+    "margin:.25em 0 0;padding:.5em .7em;font:inherit;color:var(--ink);"
+    "background:var(--card);border:1px solid var(--line);border-radius:10px}"
+    "input[type=hidden]{display:none}"
     # WCAG 2.2 2.5.8: targets "at least 24 by 24 CSS pixels" (setup_layout.py).
-    "button{font:inherit;padding:.4em .8em}input[type=checkbox]{width:1.5em;"
-    "height:1.5em;vertical-align:middle}"
-    "fieldset{min-width:0;margin:.6em 0}summary,fieldset button{padding:.65em}"
+    "input[type=checkbox]{display:inline-block;width:1.5em;height:1.5em;"
+    "min-height:0;margin:0 .4em 0 0;vertical-align:middle}"
+    "button{font:inherit;min-height:44px;padding:.5em 1em;border-radius:10px;"
+    "border:1px solid var(--line);background:var(--card);color:var(--ink)}"
+    "button.primary{display:block;width:100%;min-height:48px;margin:1em 0 0;"
+    "background:var(--btn);color:var(--onbtn);border:0;font-weight:600}"
+    "table{width:100%;border-collapse:collapse;margin:.5em 0}"
+    "td,th{border-top:1px solid var(--line);padding:.5em .4em;text-align:left}"
+    ".chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;"
+    "margin:0 0 12px}.chip{background:var(--card);border:1px solid var(--line);"
+    "border-radius:10px;padding:10px;font-size:.9em}"
+    ".dot{display:inline-block;width:9px;height:9px;border-radius:50%;"
+    "margin:0 6px 0 0;background:var(--sub)}.dot.ok{background:var(--ok)}"
+    ".dot.bad{background:var(--bad)}"
+    ".choice{display:block;width:100%;text-align:left;margin:8px 0;padding:14px;"
+    "border:1px solid var(--line);border-radius:14px;background:var(--card);"
+    "color:var(--ink);text-decoration:none;white-space:normal;height:auto}"
+    ".choice b{display:block}"
+    ".choice span{display:block;color:var(--sub);font-size:.9em;font-weight:400}"
+    ".code{font-size:2.4em;font-weight:700;letter-spacing:.1em}"
+    ".bad{color:var(--bad)}.ok{color:var(--ok)}"
+    ".note{border-radius:10px;padding:10px 12px;background:var(--chip);"
+    "margin:0 0 12px}"
+    "details{margin:.6em 0}summary{padding:.65em 0;color:var(--sub)}"
+    "fieldset{min-width:0;margin:.6em 0;border:1px solid var(--line);"
+    "border-radius:12px}fieldset button{padding:.65em}"
     ".channel{background:#fff;width:min(280px,100% - 16px);padding:8px}"
-    ".bad{color:#b00}.ok{color:#070}"
-    ".disconnect button{font:inherit;padding:.8em;width:100%}"
-    ".disconnect [value=confirm]{background:#902020;color:white}"
+    ".disconnect button{width:100%;padding:.8em}"
+    ".disconnect [value=confirm]{background:#902020;color:#fff;border:0}"
     "#map{position:relative;width:min(100%,384px);aspect-ratio:1;overflow:hidden;"
     "outline:1px solid #999;cursor:crosshair;background:#ddd}"
     "#map img{position:absolute;width:calc(100% / 3);height:calc(100% / 3)}"
+    ".pan button{display:inline-block;width:auto;margin:4px 4px 0 0;min-width:44px}"
+    ".row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;"
+    "align-items:center;padding:6px 0;border-top:1px solid var(--line)}"
+    ".row form{margin:0}.row button{display:inline-block;width:auto}"
 )
 
 #: A three-by-three tile map: arrows pan, plus and minus zoom, a click fills
 #: the centre field. No library: nothing to vendor or fetch from the internet.
 MAP_JS = """
 <div id=map></div>
-<p><button type=button onclick="mv(0,-1)">&uarr;</button>
+<p class=pan><button type=button onclick="mv(0,-1)">&uarr;</button>
 <button type=button onclick="mv(0,1)">&darr;</button>
 <button type=button onclick="mv(-1,0)">&larr;</button>
 <button type=button onclick="mv(1,0)">&rarr;</button>
@@ -1872,15 +1925,43 @@ draw();
 """
 
 
-def page(title: str, body: str, refresh: bool = False) -> bytes:
-    """Build a whole HTML page."""
+#: The first setup's steps: the Wi-Fi password, host or client, the host's
+#: details. A client's join replaces the third.
+SETUP_STEPS = 3
+
+
+def page(
+    title: str, body: str, refresh: bool = False, *, step: int = 0, sub: str = ""
+) -> bytes:
+    """Build a whole HTML page; step, when given, is its place in the first setup."""
     meta = '<meta http-equiv="refresh" content="5">' if refresh else ""
+    head = ""
+    if step:
+        bars = "".join(
+            f"<span{' class=on' if n <= step else ''}></span>"
+            for n in range(1, SETUP_STEPS + 1)
+        )
+        head = (
+            f"<div class=steps>{bars}</div><p class=k>Step {step} of {SETUP_STEPS}</p>"
+        )
+    under = f"<p class=sub>{html.escape(sub)}</p>" if sub else ""
     return (
         "<!doctype html><html><head><meta charset=utf-8>"
         '<meta name=viewport content="width=device-width">'
         f"{meta}<title>{html.escape(title)}</title><style>{STYLE}</style></head>"
-        f"<body><h1>{html.escape(title)}</h1>{body}</body></html>"
+        f"<body><main>{head}<h1>{html.escape(title)}</h1>{under}{body}</main>"
+        "</body></html>"
     ).encode()
+
+
+def card(body: str, warn: bool = False) -> str:
+    """One white card on the page."""
+    return f'<div class="card{" warn" if warn else ""}">{body}</div>'
+
+
+def problem(note: str) -> str:
+    """Say at the top of a page that something went wrong (note is escaped)."""
+    return f'<p class="note bad">{html.escape(note)}</p>' if note else ""
 
 
 def basemap_tile(
@@ -2040,14 +2121,18 @@ class Wizard:
 
     def ap_password_page(self, note: str = "") -> bytes:
         """Ask for the one thing an open node accepts: its Wi-Fi password."""
-        msg = f"<p class=bad>{html.escape(note)}</p>" if note else ""
         return page(
-            "Set the Wi-Fi password",
-            msg + f"<p>This node is new and its Wi-Fi <b>"
-            f"{html.escape(self.wifi_name())}</b> is open. Set a password now; the "
-            "rest of the setup comes after it.</p>"
-            f"<form method=post action=ap-password>{AP_PASSWORD_FIELDS}"
-            "<button>Set the Wi-Fi password</button></form>",
+            "Lock this node's Wi-Fi",
+            problem(note)
+            + card(
+                f"<p><b>{html.escape(self.wifi_name())}</b> is open right now. Pick "
+                "a password that everyone in the exercise will type.</p>"
+                f"<form method=post action=ap-password>{AP_PASSWORD_FIELDS}"
+                "<button class=primary>Lock the Wi-Fi</button></form>"
+                "<p class=hint>The Wi-Fi restarts with the password. Join it again "
+                "with the new password, then step 2 opens.</p>"
+            ),
+            step=1,
         )
 
     def set_ap_password(self, form: dict[str, str]) -> bytes:
@@ -2061,17 +2146,20 @@ class Wizard:
         self.request({"ap_password": pw})
         return page(
             "Wi-Fi password saved",
-            "<p>The Wi-Fi restarts now, so this phone or laptop drops off. Join "
-            f"<b>{name}</b> again with the new password, then open "
-            '<a href="./">this page</a> again.</p>'
-            + (
-                ""
-                if first
-                else "<p>Every participant has to enter the new password. The other "
-                "nodes take it from this host within a few minutes, if they can "
-                "reach it and <b>Local CA trust</b> in the guide was done; until "
-                "then they keep the old one.</p>"
+            card(
+                "<p>The Wi-Fi restarts now, so this phone or laptop drops off. Join "
+                f"<b>{name}</b> again with the new password, then open "
+                '<a href="./">this page</a> again.</p>'
+                + (
+                    ""
+                    if first
+                    else "<p>Every participant has to enter the new password. The "
+                    "other nodes take it from this host within a few minutes, if "
+                    "they can reach it and <b>Local CA trust</b> in the guide was "
+                    "done; until then they keep the old one.</p>"
+                )
             ),
+            step=1 if first else 0,
         )
 
     def setup_home(self, note: str = "") -> bytes:
@@ -2080,43 +2168,61 @@ class Wizard:
             return self.ap_password_page(note)
         if self.joining:
             return self.setup_client_poll()
-        msg = f"<p class=bad>{html.escape(note)}</p>" if note else ""
         return page(
-            "Set up this node",
-            msg + "<p>Every node is the same. Pick what this one is.</p>"
-            "<h2>TAK host</h2><p>The first node of an exercise: it runs the TAK "
-            "server and the maps. You choose the names and the administrator "
-            "password. It keeps the Wi-Fi password you set; the radio key is made "
-            "for you.</p>"
-            "<form method=post action=host>"
-            "<p>Exercise name<br><input name=exercise size=30 required></p>"
-            "<p>Wi-Fi name participants will see<br><input name=ssid size=30 "
-            "required></p>"
-            f"<p>Administrator password, at least {MIN_ADMIN_PASSWORD} characters"
-            "<br><input name=password type=password size=30 required><br>"
-            "<input name=password2 type=password size=30 required> again</p>"
-            "<p>HaLow channel and operating class, only if this node has a HaLow "
-            "HAT and the bench test chose them (leave empty otherwise)<br>"
-            "<input name=halow_channel size=5> channel "
-            "<input name=halow_op_class size=5> operating class</p>"
-            "<p>How long a participant's TAK certificate lasts before they "
-            "enroll again. A short one needs the node's clock right.<br>"
-            "<select name=cert_days>"
-            + "".join(
-                f"<option value={k}{' selected' if k == DEFAULT_CERT_LIFETIME else ''}>"
-                f"{html.escape(v)}</option>"
-                for k, v in CERT_LIFETIMES.items()
+            "What is this node?",
+            problem(note)
+            + card(
+                "<p class=hint>Every node is the same. Pick what this one is.</p>"
+                "<a class=choice href=host><b>The TAK host</b><span>The first node "
+                "of an exercise. It runs the TAK server and the maps.</span></a>"
+                "<form method=post action=client><button class=choice>"
+                "<b>Join a TAK host</b><span>Any other node. Plug an Ethernet cable "
+                "from this node into the host first, then press here. It takes the "
+                "host's Wi-Fi name and password.</span></button></form>"
             )
-            + "</select></p>"
-            "<button>Make this the TAK host</button></form>"
-            "<h2>Client</h2><p>Any other node. It takes the host's Wi-Fi name and "
-            "password in place of its own. Join it to the host with an "
-            "Ethernet cable between the two, then press the button: the host's "
-            "setup page asks you to approve it. The cable is not a loop, but "
-            "do not count on it as a backup path until the bench has shown it "
-            "carries traffic when HaLow drops.</p>"
-            "<form method=post action=client>"
-            "<button>Join a TAK host</button></form>",
+            + "<p class=hint>The cable is not a loop, but do not count on it as a "
+            "backup path until the bench has shown it carries traffic when HaLow "
+            "drops.</p>",
+            step=2,
+        )
+
+    def host_form_page(self, note: str = "") -> bytes:
+        """Ask for the TAK host's details, the last step of its first setup."""
+        if self.ap_open():
+            return self.ap_password_page(note)
+        lifetimes = "".join(
+            f"<option value={k}{' selected' if k == DEFAULT_CERT_LIFETIME else ''}>"
+            f"{html.escape(v)}</option>"
+            for k, v in CERT_LIFETIMES.items()
+        )
+        default = html.escape(CERT_LIFETIMES[DEFAULT_CERT_LIFETIME])
+        return page(
+            "Name the exercise",
+            problem(note)
+            + card(
+                "<form method=post action=host>"
+                "<label>Exercise name<input name=exercise required></label>"
+                "<label>Wi-Fi name people will see<input name=ssid required></label>"
+                "<label>Administrator password, for TAK and this page, at least "
+                f"{MIN_ADMIN_PASSWORD} characters<input name=password type=password "
+                "autocomplete=new-password required></label>"
+                "<label>Type it again<input name=password2 type=password "
+                "autocomplete=new-password required></label>"
+                f"<details><summary>More options: HaLow, certificate life ({default})"
+                "</summary><label>HaLow channel, only if this node has a HaLow HAT "
+                "and the bench test chose one. Leave it empty otherwise."
+                "<input name=halow_channel inputmode=numeric></label>"
+                "<label>HaLow operating class<input name=halow_op_class "
+                "inputmode=numeric></label>"
+                "<label>How long a participant's TAK certificate lasts before they "
+                "enroll again. A short one needs the node's clock right."
+                f"<select name=cert_days>{lifetimes}</select></label></details>"
+                "<p class=hint>This node keeps the Wi-Fi password you set in step 1. "
+                "The radio key is made for you.</p>"
+                "<button class=primary>Make this the TAK host</button></form>"
+            )
+            + '<p><a href="./">Back</a></p>',
+            step=3,
         )
 
     def setup_host(self, form: dict[str, str]) -> bytes:
@@ -2147,14 +2253,16 @@ class Wizard:
             halow += f"<p>Mesh configured for {names}. Check status after reboot.</p>"
         return page(
             "Setting up the TAK host",
-            "<p>The node is configuring itself and will restart in a few minutes. "
-            "Then join this Wi-Fi and open "
-            f"<b>https://ots.{html.escape(deployment['domain'])}/setup/</b>, signed "
-            "in with your administrator password, to pick the area and approve "
-            "other nodes.</p>"
-            f"<p>Wi-Fi <b>{html.escape(deployment['wifi']['ssid'])}</b>, with the "
-            "Wi-Fi password this node already has. You can change it later on "
-            "this setup page.</p>" + halow,
+            card(
+                "<p>The node is configuring itself and will restart in a few "
+                "minutes. Then join this Wi-Fi and open "
+                f"<b>https://ots.{html.escape(deployment['domain'])}/setup/</b>, "
+                "signed in with your administrator password, to pick the area and "
+                "approve other nodes.</p>"
+                f"<p>Wi-Fi <b>{html.escape(deployment['wifi']['ssid'])}</b>, with "
+                "the Wi-Fi password this node already has. You can change it later "
+                "on this setup page.</p>" + halow
+            ),
         )
 
     def render(self) -> ModuleType:
@@ -2179,10 +2287,13 @@ class Wizard:
         except (OSError, ValueError, KeyError, TypeError):
             return page(
                 "Looking for the TAK host",
-                "<p>No answer from the host yet. Check this node is cabled to the "
-                "host and the host is set up. Trying again every 5 seconds."
-                "</p>",
+                card(
+                    "<p>No answer from the host yet. Check this node is cabled to "
+                    "the host and the host is set up. Trying again every 5 seconds."
+                    "</p>"
+                ),
                 refresh=True,
+                step=3,
             )
         if status == 410:
             self.joining = None
@@ -2201,18 +2312,25 @@ class Wizard:
             self.joining = None
             return page(
                 "Joined",
-                "<p>Approved. This node is configuring itself and will restart "
-                "in a few minutes as part of "
-                f"<b>{html.escape(str(body['deployment']['name']))}</b>, "
-                f"Wi-Fi <b>{html.escape(str(body['deployment']['wifi']['ssid']))}"
-                "</b>.</p>" + (f"<p class=bad>{html.escape(note)}</p>" if note else ""),
+                card(
+                    "<p>Approved. This node is configuring itself and will restart "
+                    "in a few minutes as part of "
+                    f"<b>{html.escape(str(body['deployment']['name']))}</b>, Wi-Fi "
+                    f"<b>{html.escape(str(body['deployment']['wifi']['ssid']))}</b>."
+                    "</p>" + (f"<p class=bad>{html.escape(note)}</p>" if note else "")
+                ),
+                step=3,
             )
         return page(
             "Waiting for approval",
-            f"<p>Code <b style=font-size:2em>{html.escape(str(j['code']))}</b></p>"
-            "<p>On the host's setup page, type this code to approve this node. "
-            "This page checks every 5 seconds.</p>",
+            card(
+                "<p class=k>Code</p>"
+                f"<p class=code>{html.escape(str(j['code']))}</p>"
+                "<p>On the host's setup page, type this code to approve this node. "
+                "This page checks every 5 seconds.</p>"
+            ),
             refresh=True,
+            step=3,
         )
 
     # --- on the host: nodes asking to join ----------------------------------
@@ -2253,6 +2371,16 @@ class Wizard:
 
     def _backup_html(self) -> str:
         """Show only the B-26 host export record, never infer a successful pull."""
+        _, status = self._backup_state()
+        return (
+            f"<h3>Standby backup</h3><p>{status}</p>"
+            "<p><b>Standby receipt unconfirmed.</b> Before handover, confirm "
+            "the standby fetched a copy after the last account change. "
+            "If unsure, keep recovery isolated and use backup communications.</p>"
+        )
+
+    def _backup_state(self) -> tuple[bool, str]:
+        """Whether the host's export record is usable, and the sentence for it."""
         replica = _load("ftx_replica", HERE / "ftx_replica.py")
         folder = self.replica_dir
         try:
@@ -2274,21 +2402,15 @@ class Wizard:
             ):
                 raise ValueError("unusable local export record")
             stamp = datetime.fromtimestamp(created, UTC)
-            status = (
+            return True, (
                 f"Last host export recorded at <b>{stamp:%Y-%m-%d %H:%M:%S UTC}</b>."
             )
         except (OSError, ValueError, OverflowError, SystemExit):
             # epoch() stops command-line operations on an unreadable counter.
-            status = (
+            return False, (
                 "<b class=bad>Host export unavailable.</b> Check the host clock, "
                 "storage and export service. Refresh this page after the next export."
             )
-        return (
-            f"<h2>Standby backup</h2><p>{status}</p>"
-            "<p><b>Standby receipt unconfirmed.</b> Before handover, confirm "
-            "the standby fetched a copy after the last account change. "
-            "If unsure, keep recovery isolated and use backup communications.</p>"
-        )
 
     def _nodes_html(self, csrf: str) -> str:
         waiting = self.registry.pending()
@@ -2303,15 +2425,15 @@ class Wizard:
         # The codes are not listed: the administrator reads the code from the
         # node being set up, so a request someone else made cannot be picked.
         return (
-            f"<h2>Nodes asking to join</h2><ul>{rows}</ul>"
+            f"<h3>Nodes asking to join</h3><ul>{rows}</ul>"
             "<p>The first node approved becomes the standby. It can download "
             "the host backup, including the CA private key and administrator "
             "password. Approve the designated standby first.</p>"
             "<form method=post action=approve>"
             f"<input type=hidden name=csrf value={csrf}>"
-            "<p>Type the six-digit code shown on the node you are setting up"
-            "<br><input name=code inputmode=numeric autocomplete=off size=8 "
-            "required></p><button>Approve</button></form>"
+            "<label>Type the six-digit code shown on the node you are setting up"
+            "<input name=code inputmode=numeric autocomplete=off required></label>"
+            "<button class=primary>Approve</button></form>"
         )
 
     def approve(self, form: dict[str, str]) -> str:
@@ -2320,81 +2442,142 @@ class Wizard:
         role = "standby" if index == self.render().STANDBY_INDEX else "access node"
         return f"Approved: mule-{index} joins as the {role} and restarts."
 
+    def _heading(self) -> tuple[str, str]:
+        """Return the exercise's name and this node's, for the host page."""
+        import yaml
+
+        def read(name: str) -> dict[str, Any]:
+            try:
+                data = yaml.safe_load((self.conf / name).read_text("utf-8"))
+            except (OSError, ValueError, TypeError, yaml.YAMLError):
+                return {}
+            return data if isinstance(data, dict) else {}
+
+        if self.conf is None:
+            return "FTX node setup", ""
+        exercise = str(read("deployment.yml").get("name") or "") or "FTX node setup"
+        node = read("node.yml")
+        role = "TAK host" if node.get("role") == "authority" else "Node"
+        return exercise, f"{role}, {node['name']}" if node.get("name") else role
+
     def home(self, csrf: str, note: str = "") -> bytes:
-        """Status, the AOR form and the users form."""
+        """Show the host page: what needs the administrator first, then each area."""
         online = self.online()
         maps = sorted(p.stem for p in self.maps_dir.glob("*.mbtiles"))
-        parts = [f"<p>{note}</p>" if note else ""]
-        parts.append(
-            "<h2>Node</h2><ul>"
-            f"<li>Internet for a map pull: "
-            f"{'<b class=ok>yes</b>' if online else '<b class=bad>no</b>'}</li>"
-            f"<li>Maps on this node: {html.escape(', '.join(maps) or 'none')}</li>"
-            f"<li>Free space: {shutil.disk_usage(self.maps_dir).free / 1024**3:.1f} GB"
-            "</li></ul>"
-        )
-        parts.append(
-            "<h2>Clock</h2>"
-            f"<p>Host clock: {html.escape(clock_summary(self.clock_state))}. "
-            "With no internet, this host takes its time from three phones that "
-            "agree, or from yours here. The other nodes follow this host.</p>"
+        free = shutil.disk_usage(self.maps_dir).free / 1024**3
+        backup_ok, _ = self._backup_state()
+        clock = clock_summary(self.clock_state)
+        clock_set = clock != CLOCK_NOT_CHECKED
+        clock_form = (
             "<form method=post action=clock "
             'onsubmit="this.phone_ms.value=Date.now()">'
             f"<input type=hidden name=csrf value={csrf}>"
             "<input type=hidden name=phone_ms value=''>"
             "<button>Set the clock from this phone</button></form>"
         )
-        parts.append(
-            "<h2>Wi-Fi password</h2>"
-            "<p>Changing it drops everyone off the Wi-Fi until they enter the new "
-            "one.</p><form method=post action=ap-password>"
-            f"<input type=hidden name=csrf value={csrf}>{AP_PASSWORD_FIELDS}"
-            "<button>Change the Wi-Fi password</button></form>"
+        clock_html = (
+            f"<p>Host clock: {html.escape(clock)}. With no internet, this host takes "
+            "its time from three phones that agree, or from yours here. The other "
+            f"nodes follow this host.</p>{clock_form}"
         )
-        parts.append(self._nodes_html(csrf))
-        parts.append(self._backup_html())
-        parts.append(self._pull_html(csrf))
-        parts.append(
-            "<h2>1. Area of operations</h2>"
-            f"<p>A square {AOR_SIDE_MILES:g} miles a side around the centre. Click "
-            "the map, or type latitude and longitude (<code>38.83, -104.82</code>) "
-            "or MGRS (<code>13S EC 12345 67890</code>). A new area is added beside "
-            "the maps already here; older maps are removed only if the card would "
-            "fill.</p>"
-            f"{MAP_JS}"
-            "<form method=post action=plan>"
-            f"<input type=hidden name=csrf value={csrf}>"
-            "<p><input name=position size=30 required> centre<br>"
-            f"Satellite to zoom <input name=imagery_max value={IMAGERY_MAX_ZOOM} "
-            "size=2>, topographic to zoom "
-            f"<input name=topo_max value={TOPO_MAX_ZOOM} size=2></p>"
-            "<button>Show the area and its size</button></form>"
+
+        chips = (
+            (True if online else None, "Internet" if online else "No internet"),
+            (backup_ok, "Backup exported" if backup_ok else "Backup unavailable"),
+            (clock_set, "Clock set" if clock_set else "Clock not set"),
+            (None, f"{free:.1f} GB free"),
         )
-        parts.append(self._callsign_html())
-        parts.append(
-            "<h2>2. Users</h2>"
-            "<p>Check each participant's identity. Enter one user name per line. "
-            "Give the generated password privately to its owner. It appears once.</p>"
-            "<form method=post action=users>"
-            f"<input type=hidden name=csrf value={csrf}>"
-            "<textarea name=names rows=5 cols=30></textarea><br>"
-            "<button>Create the users</button></form>"
-        )
-        parts.append(self._accounts_html(csrf))
-        parts.append(self._radios_html(csrf))
-        if self.added:
-            parts.append(
-                "<p>Added from this page since the node started: "
-                + html.escape(", ".join(self.added))
-                + "</p>"
+        strip = (
+            "<div class=chips>"
+            + "".join(
+                '<div class=chip><span class="dot'
+                + ("" if ok is None else " ok" if ok else " bad")
+                + f'"></span>{html.escape(text)}</div>'
+                for ok, text in chips
             )
+            + "</div>"
+        )
+
+        needs = [self._nodes_html(csrf), self._callsign_html()]
+        if not clock_set:
+            needs.append(f"<h3>Clock not set</h3>{clock_html}")
+        needs = [n for n in needs if n]
+        parts = [f"<p class=note>{note}</p>" if note else "", strip]
+        if needs:
+            parts.append(
+                card(f"<h2>Needs you ({len(needs)})</h2>" + "".join(needs), warn=True)
+            )
+        if self.pull:
+            parts.append(card(self._pull_html(csrf)))
+        parts.append(
+            card(
+                "<h2>Maps</h2><p class=sub>"
+                + html.escape(
+                    f"{len(maps)} on this node"
+                    + (f": {', '.join(maps)}" if maps else "")
+                    + (". Internet for a map pull: yes" if online else "")
+                )
+                + "</p><h3>Area of operations</h3>"
+                f"<p class=hint>A square {AOR_SIDE_MILES:g} miles a side around the "
+                "centre. A new area is added beside the maps already here; older "
+                "maps are removed only if the card would fill.</p>"
+                f"{MAP_JS}"
+                "<form method=post action=plan>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                "<label>Centre: tap the map, or type latitude and longitude "
+                "(<code>38.83, -104.82</code>) or MGRS (<code>13S EC 12345 67890"
+                "</code>)<input name=position required></label>"
+                "<details><summary>Zoom levels</summary>"
+                f"<label>Satellite to zoom<input name=imagery_max value="
+                f"{IMAGERY_MAX_ZOOM} inputmode=numeric></label>"
+                f"<label>Topographic to zoom<input name=topo_max value="
+                f"{TOPO_MAX_ZOOM} inputmode=numeric></label></details>"
+                "<button class=primary>Show the area and its size</button></form>"
+            )
+        )
+        added = (
+            "<p class=hint>Added from this page since the node started: "
+            + html.escape(", ".join(self.added))
+            + "</p>"
+            if self.added
+            else ""
+        )
+        parts.append(
+            card(
+                "<h2>People</h2>"
+                "<form method=post action=users>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                "<label>Add people: one user name per line. Check each person's "
+                "identity. Each new password shows once; give it to its owner "
+                "privately.<textarea name=names rows=4></textarea></label>"
+                "<button class=primary>Create the users</button></form>"
+                + added
+                + self._accounts_html(csrf)
+            )
+        )
+        parts.append(card("<h2>Nodes</h2>" + self._backup_html()))
+        parts.append(card(self._radios_html(csrf)))
+        parts.append(
+            card(
+                "<details><summary>More: Wi-Fi password"
+                + ("" if not clock_set else ", clock")
+                + "</summary><h3>Wi-Fi password</h3>"
+                "<p>Changing it drops everyone off the Wi-Fi until they enter the "
+                "new one.</p><form method=post action=ap-password>"
+                f"<input type=hidden name=csrf value={csrf}>{AP_PASSWORD_FIELDS}"
+                "<button>Change the Wi-Fi password</button></form>"
+                + ("" if not clock_set else f"<h3>Clock</h3>{clock_html}")
+                + "</details>"
+            )
+        )
+        title, sub = self._heading()
         running = bool(self.pull and self.pull.state["running"])
-        return page("FTX node setup", "".join(parts), refresh=running)
+        return page(title, "".join(parts), refresh=running, sub=sub)
 
     def _radios_html(self, csrf: str) -> str:
         url_file = self.conf / CHANNEL_URL_FILE if self.conf else None
         url = url_file.read_text().strip() if url_file and url_file.exists() else ""
-        out = ["<h2>3. Meshtastic radios</h2>"]
+        out = ["<h2>Radios</h2><p class=sub>Meshtastic</p>"]
         if url:
             svg = qr_svg(url)
             out.append(
@@ -2474,13 +2657,14 @@ class Wizard:
             off = node in refused
             verb, value = ("Allow", "0") if off else ("Refuse", "1")
             rows.append(
-                f"<tr><td>{html.escape(name)}</td><td><code>{html.escape(node)}"
-                f"</code></td><td>{'<b class=bad>refused</b>' if off else 'relayed'}"
-                "</td><td><form method=post action=refuse style=margin:0>"
+                f"<div class=row><span>{html.escape(name)}<br><span class=sub>"
+                f"<code>{html.escape(node)}</code>, "
+                f"{'<b class=bad>refused</b>' if off else 'relayed'}</span></span>"
+                "<form method=post action=refuse>"
                 f"<input type=hidden name=csrf value={csrf}>"
                 f"<input type=hidden name=node value={html.escape(node)}>"
                 f"<input type=hidden name=refused value={value}>"
-                f"<button>{verb}</button></form></td></tr>"
+                f"<button>{verb}</button></form></div>"
             )
         if not rows:
             return ""
@@ -2490,7 +2674,7 @@ class Wizard:
             "relaying a radio, for one that is lost or whose user is blocked. A "
             "radio's number can be copied, so it does not stop someone "
             "determined: only a new channel key does.</p>"
-            f"<table>{''.join(rows)}</table>"
+            f"{''.join(rows)}"
         )
 
     def refuse(self, form: dict[str, str]) -> str:
@@ -2535,13 +2719,13 @@ class Wizard:
         for name, active in accounts:
             verb, value = ("Block", "1") if active else ("Unblock", "0")
             rows.append(
-                f"<tr><td>{html.escape(name)}</td>"
-                f"<td>{'active' if active else '<b class=bad>blocked</b>'}</td><td>"
-                "<form method=post action=block style=margin:0>"
+                f"<div class=row><span>{html.escape(name)}"
+                f"{'' if active else ', <b class=bad>blocked</b>'}</span>"
+                "<form method=post action=block>"
                 f"<input type=hidden name=csrf value={csrf}>"
                 f"<input type=hidden name=name value={html.escape(name)}>"
                 f"<input type=hidden name=blocked value={value}>"
-                f"<button>{verb}</button></form></td></tr>"
+                f"<button>{verb}</button></form></div>"
             )
         pending = self.disconnect_pending()
         control = (
@@ -2556,12 +2740,13 @@ class Wizard:
                 "<button>Review disconnection</button></form>"
             )
         )
+        blocked = sum(1 for _name, active in accounts if not active)
         return (
-            "<h3 id=accounts>Accounts</h3><p>Check the name. Block affects every "
+            f"<details id=accounts><summary>Accounts: {len(accounts)}, {blocked} "
+            "blocked</summary><p class=hint>Check the name. Block affects every "
             "device on that account. Existing connections may continue.</p>"
-            f"<table><tr><th>User</th><th>State</th><th></th></tr>{''.join(rows)}"
-            "</table><p>To end existing TAK connections, review the impact on "
-            f"all users first.</p>{control}"
+            f"{''.join(rows)}<p class=hint>To end existing TAK connections, review "
+            f"the impact on all users first.</p>{control}</details>"
         )
 
     def block(self, form: dict[str, str]) -> str:
@@ -2731,17 +2916,20 @@ class Wizard:
         )
         w, s, e, n = bbox
         body = (
-            f"<p>Centre {lat:.5f}, {lon:.5f}. Corners {s:.4f}, {w:.4f} to "
-            f"{n:.4f}, {e:.4f}.</p>"
-            f"<table><tr><th>Map</th><th>Zooms</th><th>Tiles</th></tr>{rows}</table>"
-            f"{est}"
-            "<p>The maps already here stay in use; the oldest are removed only if "
-            "the card would fill. Other nodes download the same area themselves "
-            "when they have internet, and otherwise copy it from this one over "
-            "HaLow.</p>"
-            "<form method=post action=start>"
-            f"<input type=hidden name=csrf value={csrf}>"
-            "<button>Start the map pull</button></form><p><a href=./>Back</a></p>"
+            card(
+                f"<p>Centre {lat:.5f}, {lon:.5f}. Corners {s:.4f}, {w:.4f} to "
+                f"{n:.4f}, {e:.4f}.</p>"
+                f"<table><tr><th>Map</th><th>Zooms</th><th>Tiles</th></tr>{rows}</table>"
+                f"{est}"
+                "<p class=hint>The maps already here stay in use; the oldest are "
+                "removed only if the card would fill. Other nodes download the same "
+                "area themselves when they have internet, and otherwise copy it from "
+                "this one over HaLow.</p>"
+                "<form method=post action=start>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                "<button class=primary>Start the map pull</button></form>"
+            )
+            + "<p><a href=./>Back</a></p>"
         )
         return page("Check the area", body)
 
@@ -2804,10 +2992,12 @@ class Wizard:
             for n, pw, o in rows
         )
         body = (
-            "<p>Print or note these now: the passwords are not stored and are not "
-            "shown again.</p>"
-            f"<table><tr><th>User</th><th>Password</th><th></th></tr>{trs}</table>"
-            "<p><a href=./>Back</a></p>"
+            card(
+                "<p>Print or note these now: the passwords are not stored and are not "
+                "shown again.</p>"
+                f"<table><tr><th>User</th><th>Password</th><th></th></tr>{trs}</table>"
+            )
+            + "<p><a href=./>Back</a></p>"
         )
         return page("New users", body)
 
@@ -2816,9 +3006,10 @@ def disconnect_page(csrf: str, review: str) -> bytes:
     """Show the scope of a native service restart before requesting it."""
     return page(
         "Disconnect everyone?",
-        "<p>This restarts the TAK connection service. <strong>Every connected "
-        "native TAK client on this host loses its connection</strong>, including "
-        "the gateway. Messages sent during the interruption may be missed.</p>"
+        '<div class="card warn"><p>This restarts the TAK connection service. '
+        "<strong>Every connected native TAK client on this host loses its "
+        "connection</strong>, including the gateway. Messages sent during the "
+        "interruption may be missed.</p>"
         "<p>Check the blocked account first. Warn participants using the "
         "fallback channel. After the restart, verify that the blocked device "
         "cannot reconnect and another participant receives a new message.</p>"
@@ -2827,7 +3018,7 @@ def disconnect_page(csrf: str, review: str) -> bytes:
         f"<input type=hidden name=review value={review}>"
         "<p><button name=decision value=cancel>Cancel</button></p>"
         "<p><button name=decision value=confirm>Disconnect everyone now</button></p>"
-        "</form>",
+        "</form></div>",
     )
 
 
@@ -2880,13 +3071,17 @@ def make_handler(wiz: Wizard) -> type:
             return self.headers.get("X-Real-IP") or self.client_address[0]
 
         def _login_page(self, note: str = "") -> None:
-            msg = f"<p class=bad>{html.escape(note)}</p>" if note else ""
+            msg = problem(note)
             self._send(
                 page(
                     "FTX node setup",
-                    msg + "<p>Sign in with the TAK administrator's password.</p>"
-                    "<form method=post action=login><input name=password "
-                    "type=password size=24 required> <button>Sign in</button></form>",
+                    msg
+                    + card(
+                        "<form method=post action=login><label>The TAK "
+                        "administrator's password<input name=password "
+                        "type=password autocomplete=current-password required>"
+                        "</label><button class=primary>Sign in</button></form>"
+                    ),
                 ),
                 401 if note else 200,
             )
@@ -2946,6 +3141,8 @@ def make_handler(wiz: Wizard) -> type:
             if wiz.in_setup_mode():
                 if not on_setup_wifi(self._client()):
                     return self._not_setup_wifi()
+                if self.path.rstrip("/").rsplit("/", 1)[-1] == "host":
+                    return self._send(wiz.host_form_page())
                 return self._send(wiz.setup_home())
             if self.path == SETUP_PREFIX + "node/status":
                 values = self.headers.get_all("Authorization", [])
@@ -3003,7 +3200,11 @@ def make_handler(wiz: Wizard) -> type:
                             return self._send(wiz.set_ap_password(form))
                         return self._send(wiz.setup_home(), 409)
                     if action == "host":
-                        return self._send(wiz.setup_host(form))
+                        try:
+                            return self._send(wiz.setup_host(form))
+                        except SetupError as e:
+                            # Stay on the host's step: the details were just typed.
+                            return self._send(wiz.host_form_page(str(e)), 400)
                     if action == "client":
                         return self._send(wiz.setup_client_start())
                 except SetupError as e:

@@ -117,6 +117,7 @@ def pages(root: Path) -> dict[str, bytes]:
     return {
         "first Wi-Fi password": w.ap_password_page("the two passwords differ"),
         "setup mode": w.setup_home(),
+        "host details": w.host_form_page("the two passwords do not match"),
         "host": w.home("example"),
         "new users": w.users({"names": "alpha_team_lead\nbravo\ncharlie_long_name"}),
         "disconnect review": setup.disconnect_page("example", "example-review"),
@@ -189,7 +190,14 @@ def pages_pass(driver: Any, browser: Any, forms: dict[str, bytes]) -> None:  # n
         for decision in ("cancel", "confirm"):
             if not page.locator(f"button[value={decision}]").is_visible():
                 raise RuntimeError(f"missing {decision} on {screen}")
+        page.set_content(forms["host details"].decode())
+        page.locator("summary", has_text="More options").click()
+        check_layout(page, f"host options open on {screen}")
         page.set_content(forms["host"].decode())
+        # Everything folded away opens without breaking the layout.
+        for summary in ("Zoom levels", "More:"):
+            page.locator("summary", has_text=summary).click()
+            check_layout(page, f"{summary} open on {screen}")
         page.get_by_text("Change radio settings").click()
         check_layout(page, f"radio settings open on {screen}")
         button = page.get_by_role("button", name="Set up this radio")

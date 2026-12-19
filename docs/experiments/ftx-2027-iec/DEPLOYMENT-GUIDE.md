@@ -124,10 +124,14 @@ anyone in range can set the password before you. If the node refuses your
 password or is already locked when you arrive, someone else set it; install
 that node again from a fresh image.
 In setup mode the page answers only on that setup Wi-Fi, never on the HaLow
-side. Once the Wi-Fi has its password, it offers two buttons:
+side. The first setup is three steps, each on its own page: the Wi-Fi password
+(step 1), **What is this node?** (step 2), then the host's details (step 3) or
+the join code. Step 2 offers two choices:
 
-1. **Make this the TAK host**, on the first node: type the exercise name, the
-   Wi-Fi name participants will see, and the administrator password twice.
+1. **The TAK host**, on the first node. Its page, **Name the exercise**, asks
+   for the exercise name, the Wi-Fi name participants will see, and the
+   administrator password twice; the HaLow channel and the certificate life
+   are under **More options**. Then press **Make this the TAK host**.
    The Wi-Fi keeps the password you set. A Meshtastic channel key is made for
    you, and radios are set to it (section 7).
    The node configures itself with no internet
@@ -168,10 +172,10 @@ the same network opens the page at `https://localhost:9443/setup/`. Once the nod
 is a host or client that port becomes the node-to-node link and this stops
 working; use the node's Wi-Fi.
 
-**Changing the Wi-Fi password later:** sign in to the host's setup page and use
-**Wi-Fi password**. Everyone drops off until they enter the new one. Each other
-node asks the host for it once a minute over HTTPS and then restarts its own
-Wi-Fi; this needs **Local CA trust** (section 8) done on the host, and a node
+**Changing the Wi-Fi password later:** sign in to the host's setup page, open
+**More** at the bottom and use **Wi-Fi password**. Everyone drops off until
+they enter the new one. Each other node asks the host for it once a minute
+over HTTPS and then restarts its own Wi-Fi; this needs **Local CA trust** (section 8) done on the host, and a node
 out of the host's reach keeps the old password until it is back
 (*simulated only*).
 
@@ -451,7 +455,7 @@ simulated 2.7.26 radio exposed as a USB serial port; no real radio yet):
 - **Each node's own radio:** plugged in by USB before the setup button is
   pressed, it is found, set up and used as that node's gateway radio.
 - **Participants' radios:** connect one to the host with a data cable.
-  Open **3. Meshtastic radios** on the administrator setup page. Leave the
+  Open **Radios** on the administrator setup page. Leave the
   reserved gateway connected. Identify the participant's device by plugging
   it in and reloading. A USB name alone cannot identify the model.
   Choose **Check USB response** and reload for the last request result.
@@ -593,7 +597,7 @@ TAK server connection only. With the channel key, their radio still reaches
 the server through a gateway and still hears the mesh. Changing the channel
 key stops that, at the cost of every other radio and phone rescanning the new
 QR code. Short of that, the setup page lists the people heard on LoRa in the
-last hour, by callsign and radio number, under **3. Meshtastic radios**:
+last hour, by callsign and radio number, under **Radios**:
 **Refuse** stops the host's gateway relaying that radio to the server, and
 **Allow** undoes it (*simulated only*, in unit tests; not run against radios).
 It does not stop the radio listening, and a radio's number can be copied.
@@ -614,7 +618,7 @@ participant is out of Wi-Fi range.
    CA procedure below before opening `https://ots.<domain>/setup/`.
    Stop at any certificate warning. If trust cannot be verified, keep
    web sign-in off and resolve the problem with the administrator.
-2. Sign in as administrator. In Users, enter one verified participant
+2. Sign in as administrator. In People, enter one verified participant
    per line and select Create the users. Give each password privately
    to its owner when shown. Reserve `administrator` and the `gw_` prefix
    for service use. Confirm the service name independently with each
@@ -923,7 +927,8 @@ Ethernet port (`eth0`): it is part of the exercise network. On Raspberry Pi OS,
 NetworkManager may also try to manage the tethered link; owner test B-17
 checks the wizard shows "Internet for a map pull: yes".
 
-**Blocking a participant (*lab-tested*).** In the wizard's account list, press
+**Blocking a participant (*lab-tested*).** In the wizard, open **Accounts** under
+**People** and press
 **Block** (or disable or delete the user in OpenTAKServer's web page). The
 phone's certificate stops working the next time it connects to port 8089:
 OpenTAKServer looks the account up by the certificate's name and closes the
@@ -1047,7 +1052,7 @@ again from the host's page. A relay radio in between still repeats the
 heartbeat unless it is a ROUTER left at its default rebroadcast mode
 (section 7).
 
-On the host, sign in to **Setup** and find **Standby backup**. Refresh
+On the host, sign in to **Setup** and find **Standby backup** under **Nodes**. Refresh
 the page to read the local export time in UTC. If unavailable, check
 the host clock, storage and export service. This time comes from the
 host manifest. It does not verify archive contents or receipt on node 2.
