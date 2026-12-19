@@ -387,6 +387,7 @@ def test_apply_refuses_a_bad_store_or_id_and_moves_nothing(
     with pytest.raises(Exception):  # noqa: B017 - validate or sqlite, either refuses
         su.apply(staging, maps_dir, node_conf, mb, render, tmp_path / "r")
     assert not maps_dir.exists() or not list(maps_dir.glob("*.mbtiles"))
+    (staging / su.REQUEST).unlink()  # main() moves a refused request aside
     ask({"add": [{"id": "../etc", "title": "x"}], "remove": []})
     with pytest.raises(su.SetupError, match="refused"):
         su.apply(staging, maps_dir, node_conf, mb, render, tmp_path / "r")
@@ -1554,6 +1555,7 @@ def test_the_wizard_keeps_nginx_in_step_with_blocked_accounts(tmp_path: Path) ->
     wiz.sync_blocked([("alpha", False), ("bravo", False)])
     assert len(asked) == n  # the same list is already waiting
     # Any other waiting request is left alone.
+    (tmp_path / "st" / "request.json").unlink()
     su.request_apply(tmp_path / "st")({"add": []})
     wiz.sync_blocked([("alpha", True), ("bravo", True)])
     assert len(asked) == n
@@ -2464,3 +2466,47 @@ def test_every_page_carries_the_content_security_policy(
     for directive in ("frame-ancestors 'none'", "form-action 'self'"):
         assert directive in policy
     assert "default-src 'none'" in policy
+
+
+# --- one request at a time (bench bug BB-10) ----------------------------------------
+
+
+def test_a_second_request_waits_and_never_replaces_the_first(tmp_path: Path) -> None:
+    ask = su.request_apply(tmp_path, wait_s=0.0)
+    ask({"ap_password": "first example password"})
+    with pytest.raises(su.SetupError, match="pending"):
+        ask({"add": [], "remove": ["old-map"]})
+    waiting = json.loads((tmp_path / su.REQUEST).read_text())
+    assert waiting == {"ap_password": "first example password"}
+    # A blocklist the wizard merged into a waiting one is the exception.
+    (tmp_path / su.REQUEST).unlink()
+    ask({"blocklist": ["a"]})
+    ask({"blocklist": ["a", "b"]})
+    assert json.loads((tmp_path / su.REQUEST).read_text()) == {"blocklist": ["a", "b"]}
+
+
+def test_a_request_made_during_another_is_kept(tmp_path: Path) -> None:
+    """A map install deleted whatever request.json held when it ended."""
+    ask = su.request_apply(tmp_path, wait_s=0.0)
+    ask({"add": [], "remove": ["old-map"]})
+    working = su.claim_request(tmp_path)
+    assert su.request_waiting(tmp_path)
+    ask({"refuse_radios": ["!0000beef"]})
+    working.unlink()  # the install ends
+    assert json.loads((tmp_path / su.REQUEST).read_text()) == {
+        "refuse_radios": ["!0000beef"]
+    }
+    su.claim_request(tmp_path).unlink()
+    assert not su.request_waiting(tmp_path)
+
+
+def test_a_request_goes_through_once_the_root_step_takes_the_first(
+    tmp_path: Path,
+) -> None:
+    ask = su.request_apply(tmp_path, wait_s=5.0)
+    ask({"disconnect": True})
+    taker = threading.Timer(0.2, lambda: su.claim_request(tmp_path).unlink())
+    taker.start()
+    ask({"clock_offset": 1.0})
+    taker.join()
+    assert json.loads((tmp_path / su.REQUEST).read_text()) == {"clock_offset": 1.0}

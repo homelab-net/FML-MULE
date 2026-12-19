@@ -810,35 +810,71 @@ class Pull:
         return data
 
 
-def request_apply(staging: Path) -> Callable[[dict[str, Any]], None]:
+#: The wizard's request to the root step, and the same file once that step has
+#: taken it. A request made meanwhile waits under the first name.
+REQUEST = "request.json"
+WORKING = "request.working"
+#: How long a second request waits for the root step to take the first.
+REQUEST_WAIT_S = 5.0
+
+
+def claim_request(staging: Path) -> Path:
+    """As root: take the waiting request, so nothing can replace or lose it."""
+    working = staging / WORKING
+    os.replace(staging / REQUEST, working)
+    return working
+
+
+def request_waiting(staging: Path) -> bool:
+    """Whether the root step still has a request to take or to finish."""
+    return any((staging / name).exists() for name in (REQUEST, WORKING))
+
+
+def _waiting_blocklist(path: Path) -> bool:
+    try:
+        return set(json.loads(path.read_text())) == {"blocklist"}
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def request_apply(
+    staging: Path,
+    wait_s: float = REQUEST_WAIT_S,
+    clock: Callable[[], float] = time.monotonic,
+) -> Callable[[dict[str, Any]], None]:
     """Return a function that asks the root apply unit to act.
 
     The unit is ftx-maps-apply.path.
 
-    The request is written whole and renamed into place, so the path unit never
-    reads half a file.
+    The request is linked into place whole, so the path unit never reads half a
+    file and a second request never replaces one that is still waiting. The
+    root step takes a request within moments (claim_request), so a second one
+    waits briefly before it is refused.
     """
 
     def ask(req: dict[str, Any]) -> None:
         staging.mkdir(parents=True, exist_ok=True)
-        dest = staging / "request.json"
-        # Publish a completed request. A disconnect cannot replace a
-        # blocklist queued after the wizard checked the staging directory.
-        if "disconnect" in req:
-            with tempfile.NamedTemporaryFile(dir=staging, mode="w") as tmp:
-                json.dump(req, tmp)
-                tmp.flush()
+        dest = staging / REQUEST
+        if set(req) == {"blocklist"} and _waiting_blocklist(dest):
+            # The wizard merged the waiting list into this one.
+            path = staging / f"{REQUEST}.new"
+            path.write_text(json.dumps(req))
+            os.replace(path, dest)
+            return
+        with tempfile.NamedTemporaryFile(dir=staging, mode="w") as tmp:
+            json.dump(req, tmp)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            until = clock() + wait_s
+            while True:
                 try:
                     os.link(tmp.name, dest)
+                    break
                 except FileExistsError as error:
-                    raise SetupError("Another setup action is pending.") from error
-            return
-        if "configure" in req:
-            publish_record(dest, json.dumps(req))
-            return
-        path = staging / "request.json.new"
-        path.write_text(json.dumps(req))
-        os.replace(path, dest)
+                    if clock() >= until:
+                        raise SetupError("Another setup action is pending.") from error
+                    time.sleep(0.1)
+        sync_directory(staging)
 
     return ask
 
@@ -866,8 +902,9 @@ def apply(
     render: ModuleType,
     out_root: Path = Path("/"),
     restart: Callable[[], None] = lambda: None,
+    req_path: Path | None = None,
 ) -> list[str]:
-    """Carry out staging/request.json as root; return the maps now installed.
+    """Carry out the request as root; return the maps now installed.
 
     A request adds stores from staging, removes named stores, or with
     ``replace`` makes the node's maps exactly the added set (an access node
@@ -877,7 +914,7 @@ def apply(
     """
     import yaml  # the node's python3-yaml, as the renderer uses
 
-    req_path = staging / "request.json"
+    req_path = req_path or staging / REQUEST
     req = json.loads(req_path.read_text())
     dep_path, node_path = conf / "deployment.yml", conf / "node.yml"
     dep = yaml.safe_load(dep_path.read_text())
@@ -2658,7 +2695,7 @@ class Wizard:
         """Explain why it is too early to disconnect all native clients."""
         if self.conf and (self.conf / RELOAD_PENDING).exists():
             return "Certificate blocklist reload unconfirmed. Wait and retry."
-        if (self.staging / "request.json").exists():
+        if request_waiting(self.staging):
             return "A setup action is pending. Wait for it to finish."
         return ""
 
@@ -2698,7 +2735,7 @@ class Wizard:
             raise SetupError("This phone did not send its time.") from None
         if not math.isfinite(offset) or abs(offset) > CLOCK_LIMIT_S:
             raise SetupError("This phone's time is not usable. Check its clock.")
-        if (self.staging / "request.json").exists():
+        if request_waiting(self.staging):
             raise SetupError("A setup action is pending. Retry after it finishes.")
         self.request({"clock_offset": round(offset, 3)})
         return f"Clock change requested ({offset:+.0f} s). Reload to see the result."
@@ -3176,15 +3213,18 @@ def main(argv: list[str]) -> int:
         publish_manifest(a.maps, list(dep.get("maps") or []))
         return 0
     if a.command == "apply":
-        req = staging / "request.json"
+        req = staging / REQUEST
         if (a.conf / CONFIG_PENDING).exists():
             return apply_configuration(a.conf, req, {})
+        body = json.loads(req.read_text())
+        if body.get("configure"):
+            # Stays in place until its private copy is durable.
+            return apply_configuration(a.conf, req, body["configure"])
+        req = claim_request(staging)
         body = json.loads(req.read_text())
         if body.get("uplink"):
             req.unlink()
             return join_uplink(staging)
-        if body.get("configure"):
-            return apply_configuration(a.conf, req, body["configure"])
         if "ap_password" in body:
             req.unlink()
             try:
@@ -3301,10 +3341,10 @@ def main(argv: list[str]) -> int:
                     ["/usr/bin/systemctl", "restart", "ftx-martin.service"],
                     check=False,
                 ),
+                req_path=req,
             )
         except Exception as e:
-            # Moved aside, or the path unit would run this again at once.
-            req = staging / "request.json"
+            # Kept for a person to read; a later request may already wait.
             if req.exists():
                 os.replace(req, staging / "request.failed")
             (staging / "apply-error.txt").write_text(f"{e}\n")
@@ -3326,6 +3366,8 @@ def main(argv: list[str]) -> int:
         )
         print("copied" if done else "current")
         return 0
+    # Left by a power cut in the middle of a root step: nothing will finish it.
+    (staging / WORKING).unlink(missing_ok=True)
     api = lambda: OtsApi(a.api)  # noqa: E731
     wiz = Wizard(
         Gate(admin_verifier(api)),
