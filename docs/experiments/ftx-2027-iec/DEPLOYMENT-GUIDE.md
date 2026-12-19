@@ -301,11 +301,17 @@ git clone ftx.bundle /opt/fml-ftx/src
 sudo FML_FTX_KIT=/media/usb/ftx-kit /opt/fml-ftx/src/os/ftx-2027-iec/install.sh --standard
 ```
 
-Tested: the kit made on the cloud lab machine for x86, and the TAK host's and
-gateway's Python packages installed from it with the network cut off, giving
-exactly the lab's versions; the Pi kit's downloads (*simulated*). Not tested:
-the Debian packages, and a whole rebuild on a Pi. The HaLow HAT's driver build
-(`halow-hat/`) is not in the kit.
+Tested (*simulated*): the kit made on the cloud lab machine for x86, and the
+TAK host's and gateway's Python packages installed from it with the network
+cut off, giving exactly the lab's versions. Since 2026-12-18 the Pis'
+processor and system too: on Debian 13 arm64 in a container on GitHub's arm64
+runner, the kit was made with `--debs`, a TAK host installed and passed the
+smoke test, then a fresh container with no network installed the kit's Debian
+packages, cloned the bundle, installed with `FML_FTX_KIT` and got the same
+Python packages and the same smoke result (CI job "FTX host on Debian 13
+arm64"). That used `install.sh --lab`, not `--standard`. Not tested: a Pi, its
+kernel, systemd starting the services, and the rebuild above on a card. The
+HaLow HAT's driver build (`halow-hat/`) is not in the kit.
 
 ## 5. Connect the HaLow link (*untested on HaLow; the mesh is simulated*)
 
@@ -1249,6 +1255,7 @@ keep it out of public places and out of this repository.
 | A radio is plugged in but does not answer | On a Raspberry Pi 4, `sudo /opt/fml-ftx/gw-venv/bin/python /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_radio.py power-cycle` says what it would do; add `--yes` to cut USB power for 10 s. Every USB device drops, so a USB mesh link goes down for up to a minute, and an ALFA adapter can come back at USB 2 speed until the next restart. It does not help a radio with its own battery. |
 | The LoRa gateway keeps restarting | `journalctl -u ftx-lora-gw`: "no Meshtastic radio plugged in" means no radio answered on USB. |
 | "No TAK restarts in the last hour" is red | `journalctl -u ftx-heal` names the process restarted; `/var/lib/fml-ftx/heal.json` keeps the last 20. |
+| Phones show connected to TAK but nothing new arrives, after RabbitMQ restarted | OpenTAKServer's connection handler does not reconnect to RabbitMQ. Within 30 s `ftx-heal` restarts OpenTAKServer and its two helpers, and the phones reconnect by themselves; the status page then shows "TAK services, after RabbitMQ restarted" as a restart (*simulated only*). If it does not, `sudo systemctl restart opentakserver.service`. |
 
 ## 13. After the exercise (*lab-tested on one node*)
 

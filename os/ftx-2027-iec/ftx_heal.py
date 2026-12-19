@@ -9,6 +9,18 @@ recorded deviation for ``TBR-HA-01`` (INITIAL-CAPABILITY.md section 3), made on
 the Program Owner's 2026-12-14 direction, and decides nothing that trade decides:
 no failover, no second server, one restart of one local process.
 
+It also covers a third case found by the exercise-day soak (2026-12-18): when
+RabbitMQ restarts, OpenTAKServer's connection handler stops relaying for every
+phone already connected, and starts again only when each phone reconnects.
+OpenTAKServer 1.8.4 eud_handler/EudHandler.py: its broker connection's
+on_close only stops that connection's loop, and publish_cot then logs
+"RabbitMQ channel is closed, not publishing cot" and keeps the event. Nothing
+reconnects. The phone's own TCP connection stays up, so it shows connected
+and receives nothing. When RabbitMQ became active after OpenTAKServer did,
+this restarts OpenTAKServer, which systemd carries to the connection handler
+and the CoT parser (their units' PartOf=opentakserver.service); every phone
+then reconnects by itself.
+
 A systemd timer on the TAK host runs it every 30 s, as root. For each watched
 process: if its unit has been active for at least STARTUP_GRACE_S and its port
 has not answered FAILS_BEFORE_RESTART runs in a row, the unit is restarted once
@@ -154,6 +166,26 @@ def active_for(unit: str) -> float | None:
     return time.monotonic() - int(since) / 1_000_000
 
 
+#: The broker the TAK services publish through, and the unit whose restart
+#: systemd carries to the connection handler and the CoT parser.
+BROKER_UNIT = "rabbitmq-server.service"
+TAK_UNIT = "opentakserver.service"
+BROKER_LABEL = "TAK services, after RabbitMQ restarted"
+
+
+def broker_restarted(broker_up_for: float | None, tak_up_for: float | None) -> bool:
+    """Whether RabbitMQ became active after OpenTAKServer did.
+
+    Both are seconds active; None for a unit that is not active, which is left
+    to systemd. A broker active for less time than OpenTAKServer started after
+    it, so every connection OpenTAKServer opened at its start was to the old
+    broker.
+    """
+    if broker_up_for is None or tak_up_for is None:
+        return False
+    return broker_up_for < tak_up_for
+
+
 def step(
     state: dict[str, Any],
     w: Watched,
@@ -195,7 +227,16 @@ def run_once(
     except (OSError, ValueError):
         state = {}
     now = datetime.now(UTC).isoformat(timespec="seconds")
-    done = {w.unit: step(state, w, up(w.unit), restart, now) for w in items}
+    done = {}
+    if broker_restarted(up(BROKER_UNIT), up(TAK_UNIT)):
+        restart(TAK_UNIT)
+        restarts = state.setdefault("restarts", [])
+        restarts.append({"unit": TAK_UNIT, "label": BROKER_LABEL, "at": now})
+        del restarts[:-KEEP_RESTARTS]
+        done[BROKER_UNIT] = "restarted"
+        # Its own probes run at the next timer run, once it is back up.
+        items = [w for w in items if w.unit != TAK_UNIT]
+    done.update({w.unit: step(state, w, up(w.unit), restart, now) for w in items})
     for unit, what in done.items():
         if what == "restarted":
             print(json.dumps({"ev": "restarted", "unit": unit, "at": now}), flush=True)

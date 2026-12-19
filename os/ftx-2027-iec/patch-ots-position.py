@@ -249,13 +249,41 @@ EUD_MARKER = """                    # FTX: report a callsign another device hold
 """
 
 
+#: OpenTAKServer 1.8.4's EudHandler.setup, where it starts its broker loop.
+CHANNEL_ANCHOR = """            self.iothread.start()
+            self.is_consuming = False
+"""
+#: Seconds a new connection waits for its broker channel. Locally it opens in
+#: milliseconds; a broker that never answers leaves the connection as before.
+CHANNEL_WAIT_S = 10
+CHANNEL_MARKER = f"""            # FTX: wait for the broker channel first.
+            # handle_cot binds and consumes this phone's queues only for its
+            # first event (parse_device_info runs while self.uid is unset), and
+            # only if the channel is already open. A first position that wins
+            # that race leaves the phone receiving nothing for the rest of the
+            # connection (exercise-day soak, 2026-12-18).
+            import time as ftx_time
+
+            ftx_deadline = ftx_time.monotonic() + {CHANNEL_WAIT_S}
+            while not (self.rabbit_channel and self.rabbit_channel.is_open):
+                if ftx_time.monotonic() > ftx_deadline:
+                    break
+                ftx_time.sleep(0.05)
+"""
+
+
 def patch_eud_handler(source: str) -> str:
-    """Report, without changing, OTS 1.8.4's drop of a reused callsign."""
-    if EUD_MARKER in source:
-        return source
-    if source.count(EUD_ANCHOR) != 1:
-        raise ValueError("pinned OTS EUD handler source differs")
-    return source.replace(EUD_ANCHOR, EUD_ANCHOR + EUD_MARKER, 1)
+    """Report OTS 1.8.4's drop of a reused callsign; close its first-event race."""
+    for anchor, marker in (
+        (EUD_ANCHOR, EUD_MARKER),
+        (CHANNEL_ANCHOR, CHANNEL_MARKER),
+    ):
+        if marker in source:
+            continue
+        if source.count(anchor) != 1:
+            raise ValueError("pinned OTS EUD handler source differs")
+        source = source.replace(anchor, anchor + marker, 1)
+    return source
 
 
 def main() -> None:
