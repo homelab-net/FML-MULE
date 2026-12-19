@@ -419,6 +419,23 @@ def resolve_mesh(
     return out
 
 
+#: The administrator's address on a node's Ethernet port: 169.254.77.<index>.
+ADMIN_PREFIX = "169.254.77."
+
+
+def admin_address(n: Node) -> str:
+    """Return this node's address on its Ethernet port, for SSH by cable.
+
+    The Program Owner, 2026-12-19: "SSH with the device credentials is
+    acceptable over any means". The port carries the mesh, so it had no
+    address and a laptop cabled to it reached nothing. An IPv4 link-local
+    address, so a laptop that gets no DHCP answer and takes one in
+    169.254.0.0/16 reaches the node with nothing set. By index, so two nodes
+    cabled together differ; Duplicate Address Detection covers the rest.
+    """
+    return f"{ADMIN_PREFIX}{n.index}"
+
+
 #: A node's own identity, written once by ftx_setup.write_conf (BB-37).
 NODE_IDENTITY = re.compile(r"[0-9a-f]{6}")
 
@@ -909,6 +926,7 @@ def values_for(
         "authority": str(n.authority),
         "ap_interface": n.ap_interface,
         "uplink_interface": n.uplink_interface,
+        "admin_address": admin_address(n),
         "ssid": deployment["wifi"]["ssid"],
         "wifi_security": wifi_security(secrets.get("WIFI_PSK", "")),
         "country": ap["country"],

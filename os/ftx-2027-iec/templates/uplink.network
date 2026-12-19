@@ -24,3 +24,16 @@ MTUBytes=1560
 # ActivationPolicy= is left at "up" ("the default"): networkd "will set the
 # link up ... when the interface is (re)configured".
 KeepMaster=yes
+
+[Address]
+# The administrator's way in by cable (ftx_render.admin_address): a laptop on
+# this port that gets no DHCP answer takes an address in 169.254.0.0/16 (by
+# default on Windows and macOS; NetworkManager's "link-local" method on
+# Linux) and reaches the node with `ssh USER@${admin_address}` and the node's
+# own login. The Program Owner, 2026-12-19: "SSH with the device credentials
+# is acceptable over any means". The port still carries the mesh beside it
+# (test/ftx-2027-iec/admin-cable.sh).
+Address=${admin_address}/16
+# systemd.network(5): DuplicateAddressDetection= "Defaults to "ipv4" for IPv4
+# link-local addresses (169.254.0.0/16)": a node or laptop already using the
+# address keeps it, and this node goes without it.

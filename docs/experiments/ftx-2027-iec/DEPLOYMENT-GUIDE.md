@@ -172,6 +172,17 @@ the same network opens the page at `https://localhost:9443/setup/`. Once the nod
 is a host or client that port becomes the node-to-node link and this stops
 working; use the node's Wi-Fi.
 
+**SSH to a set-up node by cable:** plug a laptop into the node's Ethernet port
+and run `ssh USER@169.254.77.N`, where N is the node's number (1 for the TAK
+host, 2 for the standby) and USER the login set when the card was imaged. The
+laptop needs no address set: one that gets no DHCP answer takes a 169.254
+address by itself (Windows and macOS by default; on Linux set the connection's
+IPv4 method to link-local). The port still carries the mesh, so unplug the
+other node's cable only if HaLow is up. Over the exercise Wi-Fi, `ssh
+USER@<node address>` also works, for anyone with the Wi-Fi password and the
+login (Program Owner, 2026-12-19: "SSH with the device credentials is
+acceptable over any means"). `SIMULATED`; not yet on a Pi.
+
 **Changing the Wi-Fi password later:** sign in to the host's setup page, open
 **More** at the bottom and use **Wi-Fi password**. Everyone drops off until
 they enter the new one. Each other node asks the host for it once a minute
