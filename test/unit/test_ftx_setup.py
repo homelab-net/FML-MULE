@@ -2880,6 +2880,56 @@ def test_a_copy_the_page_may_not_read_is_not_served(
     assert wiz.replica_file("snapshot.json", "synthetic") is None
 
 
+def test_the_host_page_says_when_this_phone_and_the_host_disagree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-26: the host was 44 s slow and read as confirmed; the page never said."""
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node runs the page's own script")
+    conf = tmp_path / "conf"
+    su.write_conf(conf, *su.host_config("Ex", "EX-WIFI", "a-long-admin-pw"))
+    wiz = _wizard(tmp_path, conf, [].append)
+    now = 1_800_000_000.0
+    wiz.clock = lambda: now
+    wiz.clock_state = tmp_path / "clock.json"
+    monkeypatch.setattr(su, "list_users", lambda *_a: [])
+    assert "clockdiff" not in wiz.home("tok").decode()  # not set: Needs you says so
+    wiz.clock_state.write_text(json.dumps({"reason": "set from the phones"}))
+    body = wiz.home("tok").decode()
+    assert f"data-node-ms={int(now * 1000)}" in body
+    script = body.split("<script>")[1].split("</script>")[0]
+    # The page's own script, with this phone's clock off by phone_s.
+    harness = """
+const els = {clockdiff: {dataset: {nodeMs: process.argv[2]}, hidden: true},
+             clockdifftext: {textContent: ""}, nothingneeds: {hidden: false}};
+global.document = {getElementById: id => els[id]};
+Date.now = () => Number(process.argv[2]) + Number(process.argv[3]) * 1000;
+eval(process.argv[1]);
+console.log(JSON.stringify([els.clockdiff.hidden, els.clockdifftext.textContent,
+                            els.nothingneeds.hidden]));
+"""
+    seen = {}
+    for phone_s in (44.2, -12, 3, 0):
+        out = subprocess.run(  # noqa: S603 - node and this test's own script
+            [node, "-e", harness, script, str(int(now * 1000)), str(phone_s)],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        seen[phone_s] = json.loads(out)
+    # It needs the administrator, so "Nothing needs you" goes.
+    assert seen[44.2] == [False, "This phone is 44 s ahead of the host.", True]
+    assert seen[-12] == [False, "This phone is 12 s behind the host.", True]
+    assert seen[3] == [True, "", False] and seen[0] == [True, "", False]
+    assert body.index("id=nothingneeds") < body.index("<script>")
+    # The same limit as the status page's clock row.
+    status = _load("ftx_status_bb26", FTX / "ftx_status.py")
+    assert su.CLOCK_DIFFERS_S == status.CLOCK_DIFFERS_S
+
+
 # --- removing a node frees its number (bench bug BB-23) ------------------------------
 
 
