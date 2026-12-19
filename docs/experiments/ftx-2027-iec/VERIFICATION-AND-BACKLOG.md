@@ -306,7 +306,11 @@ tags.
   Not explained yet: after the CoT parser was killed, one phone received no
   positions for 242 s and missed four chats sent outside any fault, without
   reconnecting. Investigate before the soak gates a merge; until then a red
-  soak is a finding, not a test fault. No hardware test.
+  soak is a finding, not a test fault. In CI the same day (#326, 30 minutes,
+  8 phones, every fault) all six passed: connection service 18 s, CoT parser
+  14 s, OpenTAKServer 10 s, RabbitMQ 26 s, PostgreSQL 14 s, a cut to every
+  phone 17 s, and none of 105 chats sent outside a fault was lost. One pass
+  does not clear the local loss. No hardware test.
 
 - Setup page security review, 2026-12-18. Checked and left as they
   are: sessions, the form token and the cookie (HttpOnly, Secure,
