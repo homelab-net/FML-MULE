@@ -1858,7 +1858,8 @@ STYLE = (
     "background:var(--card);border:1px solid var(--line);border-radius:10px}"
     "input[type=hidden]{display:none}"
     # WCAG 2.2 2.5.8: targets "at least 24 by 24 CSS pixels" (setup_layout.py).
-    "input[type=checkbox]{display:inline-block;width:1.5em;height:1.5em;"
+    # In px, not em: inside a label's smaller text 1.5em came to 22 px (CI).
+    "input[type=checkbox]{display:inline-block;width:24px;height:24px;"
     "min-height:0;margin:0 .4em 0 0;vertical-align:middle}"
     "button{font:inherit;min-height:44px;padding:.5em 1em;border-radius:10px;"
     "border:1px solid var(--line);background:var(--card);color:var(--ink)}"
