@@ -341,7 +341,6 @@ def maps_served(folder: Path = MAPS_DIR, service: Check | None = None) -> Check:
 
     The service does not start without a map, which is not a fault (BB-39).
     """
-
     served = service or unit_active("ftx-martin.service")
 
     def run() -> str:
