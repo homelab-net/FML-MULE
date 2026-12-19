@@ -141,7 +141,11 @@ request 332) rewrites. Do them after it merges, or on its branch.
   open setup Wi-Fi off the host's network. Turn bridge loop avoidance off when
   `bat0` has to be created: left on, the host did not answer at 10 s and did at
   45 s. Check each command's result and show a failure on the waiting page.
-- **Proof:** a namespace test with the rendered setup files, then two Pis.
+- **This fix did not hold.** Three virtual nodes with the real installer and
+  `systemd-networkd`, same evening: 40 ms after the cable attached, networkd put
+  `bat0` back in `br0` and dropped the join address. The namespace test had no
+  networkd. The corrected fix is in the bug hunt pull request that follows.
+- **Proof:** a join on running nodes with networkd, then two Pis.
 - **Left to do:** the root step now writes the reason to `uplink-error.txt` and exits
   with an error. The waiting page does not show it yet: that page belongs to pull
   request 332.
