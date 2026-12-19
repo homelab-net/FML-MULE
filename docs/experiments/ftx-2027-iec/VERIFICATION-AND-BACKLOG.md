@@ -326,18 +326,28 @@ tags.
   accepts only a first Wi-Fi password, once. The browser side is HTTPS (nginx
   on 443; plain HTTP only between nginx and the page on loopback). The setup
   mode forms still carry no form token.
-- RabbitMQ, found on a Pi 4 on 2026-12-18 and fixed in `install.sh`; the
-  fixed installer itself has not run on a Pi. The same settings applied by
-  hand there worked. Two faults: `rabbitmqctl` could not reach the broker
+- RabbitMQ, found on a Pi 4 on 2026-12-18 and fixed in `install.sh`. The
+  fixed installer (`442fe29`) then ran on that Pi with the hand-made settings
+  removed first: after its restart `rabbitmqctl` answered and ports 4369, 5672
+  and 25672 were on loopback only. A teardown with the fixed installer has not
+  been run; one with the same settings made by hand finished. Two faults:
+  `rabbitmqctl` could not reach the broker
   (Debian maps the host name to 127.0.1.1, the broker listens on 127.0.0.1), so
   `ftx_teardown.py run` stopped after dropping the database and before deleting
   the keys and records; and the port mapper (TCP 4369) listened on every
   interface. The node name is now `rabbit@localhost`, so an updated node starts
   with an empty broker: messages queued for phones that are away are lost once,
   and the old broker's files stay in `/var/lib/rabbitmq/mnesia`.
+- RAK4631 after a Pi restart, bench note 2026-12-18, firmware 2.7.26, one
+  Pi 4, three software restarts. Each time the radio was on USB but did not
+  answer at about 40, 60 and 80 s of uptime, left USB and came back at 90 to
+  91 s, and answered every later try, about every 17 s up to 4 minutes (10, 10
+  and 10 tries). No power cycle was needed. The cause is not known. Not tested:
+  a cold power-on, and the LoRa gateway service, which was not enabled.
 - Open setup Wi-Fi, bench note 2026-12-18, one Pi 4 at `ab7d0ff`, not formal
   evidence. Client: the node's own ALFA in a separate network namespace, over
-  the air, both radios on the one node. It joined with no password and got an address;
+  the air, both radios on the one node. It joined with no password and got an
+  address;
   the page refused a role (409) and short or mismatched passwords (400), took a
   valid one, and the access point restarted as WPA2. An open join and a wrong
   password then failed, the right one worked, and a second password did not
@@ -345,8 +355,9 @@ tags.
   could not join before or after the password was set; cause not established.
 - `test_one_setup_page_makes_a_host_and_a_client_joins_it` fails on a machine
   with a real `mt76x2u` adapter (`MESH_SAE` missing), because the test reads
-  the machine's own `/sys`. It passed with `/sys` hidden. A fault in the test,
-  not in the setup page.
+  the machine's own `/sys`. A fault in the test, not in the setup page. Fixed
+  2026-12-18: the test now gets an empty interface list. On a Pi 4 with the
+  adapter it failed before the change and the whole file passed after it.
 - B-9 and B-16, December 17, `SIMULATED`. The setup HTTP tests cover
   administrator sign-in, session-bound review, cancellation, replay,
   expired forms, a waiting action and an unconfirmed certificate
