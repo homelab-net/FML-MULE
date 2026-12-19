@@ -2902,11 +2902,12 @@ def test_the_host_page_says_when_this_phone_and_the_host_disagree(
     # The page's own script, with this phone's clock off by phone_s.
     harness = """
 const els = {clockdiff: {dataset: {nodeMs: process.argv[2]}, hidden: true},
-             clockdifftext: {textContent: ""}};
+             clockdifftext: {textContent: ""}, nothingneeds: {hidden: false}};
 global.document = {getElementById: id => els[id]};
 Date.now = () => Number(process.argv[2]) + Number(process.argv[3]) * 1000;
 eval(process.argv[1]);
-console.log(JSON.stringify([els.clockdiff.hidden, els.clockdifftext.textContent]));
+console.log(JSON.stringify([els.clockdiff.hidden, els.clockdifftext.textContent,
+                            els.nothingneeds.hidden]));
 """
     seen = {}
     for phone_s in (44.2, -12, 3, 0):
@@ -2917,9 +2918,11 @@ console.log(JSON.stringify([els.clockdiff.hidden, els.clockdifftext.textContent]
             check=True,
         ).stdout
         seen[phone_s] = json.loads(out)
-    assert seen[44.2] == [False, "This phone is 44 s ahead of the host."]
-    assert seen[-12] == [False, "This phone is 12 s behind the host."]
-    assert seen[3] == [True, ""] and seen[0] == [True, ""]
+    # It needs the administrator, so "Nothing needs you" goes.
+    assert seen[44.2] == [False, "This phone is 44 s ahead of the host.", True]
+    assert seen[-12] == [False, "This phone is 12 s behind the host.", True]
+    assert seen[3] == [True, "", False] and seen[0] == [True, "", False]
+    assert body.index("id=nothingneeds") < body.index("<script>")
     # The same limit as the status page's clock row.
     status = _load("ftx_status_bb26", FTX / "ftx_status.py")
     assert su.CLOCK_DIFFERS_S == status.CLOCK_DIFFERS_S

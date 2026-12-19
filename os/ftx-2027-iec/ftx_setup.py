@@ -2869,7 +2869,8 @@ class Wizard:
             f"if(!isFinite(d)||Math.abs(d)<={CLOCK_DIFFERS_S}*1000)return;"
             "var s=Math.round(Math.abs(d)/1000);"
             "document.getElementById('clockdifftext').textContent='This phone is '"
-            "+s+' s '+(d>0?'ahead of':'behind')+' the host.';b.hidden=false;})();"
+            "+s+' s '+(d>0?'ahead of':'behind')+' the host.';b.hidden=false;"
+            "var n=document.getElementById('nothingneeds');if(n)n.hidden=true;})();"
             "</script>"
         )
 
@@ -2884,16 +2885,18 @@ class Wizard:
                 f"your phone; the other nodes follow this host.</p>{clock_form}"
             )
         needs = [n for n in needs if n]
-        parts = [
-            f"<p class=note>{note}</p>" if note else "",
-            clock_check if clock_set else "",
-        ]
+        parts = [f"<p class=note>{note}</p>" if note else ""]
         if needs:
             parts.append(
                 card(f"<h2>Needs you ({len(needs)})</h2>" + "".join(needs), warn=True)
             )
         else:
-            parts.append(card('<p><span class="dot ok"></span>Nothing needs you.</p>'))
+            parts.append(
+                "<div class=card id=nothingneeds>"
+                '<p><span class="dot ok"></span>Nothing needs you.</p></div>'
+            )
+        if clock_set:
+            parts.append(clock_check)
 
         chips = (
             (True if online else None, "Internet" if online else "No internet"),
