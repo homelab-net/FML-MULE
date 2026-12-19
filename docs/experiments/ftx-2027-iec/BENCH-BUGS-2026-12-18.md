@@ -415,7 +415,7 @@ The third node is a spare computer with a USB Wi-Fi adapter and an SDR:
 - A host had no SSH over its Ethernet port, because that port carries
   batman-adv and had no address. The Program Owner decided on 2026-12-19: "SSH
   with the device credentials is acceptable over any means". Each node's port
-  now also holds 169.254.77.<node number> for a laptop on the cable
+  now also holds 169.254.77.N, where N is the node number, for a laptop on the cable
   (`SIMULATED`; see `DEPLOYMENT-GUIDE.md` section 4).
 - The RAK4631 stays silent for about 90 s after a Pi restart and then recovers.
   Cause unknown.
