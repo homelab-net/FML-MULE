@@ -247,7 +247,11 @@ for cmd in su.radio_join_commands(link, su.parse_join_code(code), region, Path(w
 PY
 sleep 12
 check "a new node joins the mesh by radio with the join code alone" in_node c sh -c 'iw dev mesh0 station dump | grep -q "mesh plink:.*ESTAB"'
-check "the new node reaches the host from its join address" in_node c ping -c 3 -W 3 "$host_ip"
+# batman-adv's link quality and the new node's entry in the host's table of
+# clients take some seconds to build: allow 30, as a node waits for approval.
+check "the new node reaches the host from its join address" in_node c sh -c \
+  "for i in \$(seq 15); do ping -c 1 -W 2 $host_ip && exit 0; sleep 2; done; exit 1"
+in_node c sh -c 'ip -br addr; ip route; batctl meshif bat0 interface; batctl meshif bat0 neighbors; batctl meshif bat0 originators; ip neigh' >"$WORK/c/state.txt" 2>&1 || true
 
 # --- the cable as a second path: a veth pair standing in for eth0 ----------------
 # Plugged in only now, so the checks above went over the radio mesh alone.

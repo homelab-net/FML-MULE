@@ -188,12 +188,22 @@ Not tested: the open Wi-Fi and setting its password on a node, a phone,
 `--standard` from a fresh image, and a client reaching the host over real HaLow
 (backlog B-16).
 
-**Known gap:** a client in setup mode asks the host over its Ethernet port
-(`eth0`) only, speaking batman-adv on it because the host's port is a mesh
-link. Join each client over a short Ethernet cable between the two Pis. The
-cable is not a loop for batman-adv, but do not count on it as a backup path
-until the bench has shown it carries traffic when HaLow drops (see section 5).
-Joining over HaLow with no cable is the rest of backlog B-13.
+**By cable or by radio.** A client in setup mode asks the host over its
+Ethernet port (`eth0`), speaking batman-adv on it because the host's port is a
+mesh link, or over its mesh radio. For the cable, join each client over a short
+Ethernet cable between the two Pis. The cable is not a loop for batman-adv, but
+do not count on it as a backup path until the bench has shown it carries
+traffic when HaLow drops (see section 5).
+
+For the radio (*simulated only*), the host's page shows a **Join code** under
+**Nodes**: the mesh ID, the mesh passphrase and, where the exercise has HaLow,
+its channel and operating class. On a new node whose mesh radio is found
+(a HaLow HAT or the ALFA adapter), step 2 offers **Join a TAK host by radio**;
+type the code there. The node joins the host's 802.11s mesh with it, takes a
+join address on `bat0`, and asks for approval as over the cable. The code lets
+a node onto the exercise network as the Wi-Fi password lets a phone on, so
+show it only to people setting up nodes; each node still needs your approval.
+An exercise set up before join codes (2026-12-19) has none: join by cable.
 
 Join and backup requests go directly to the configured host. They do
 not follow redirects. If a request fails, check the cable, the node

@@ -57,7 +57,7 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | O-1 is only partly done: one Pi installed and restarted into setup mode on 2026-12-18, before the open setup Wi-Fi was built; no node has been made host or client | Services under a real role, and the open Wi-Fi with a phone, are unknown on hardware | The bench session ([BENCH-CHECKLIST](BENCH-CHECKLIST.md)) |
 | A RAK4631 gateway radio went silent on USB after the Pi restarted (2026-12-18, firmware 2.7.15; after the update to 2.7.26 it was silent, restarted itself 90 s after the Pi started, then answered, in three of three restarts) | A node has no LoRa for about the first 90 s after a restart | `ftx_radio.py power-cycle`, by hand; repeat restarts on 2.7.26 at the bench (O-21) |
 | HaLow driver and boot path never run (O-15, B-13); the HATs are not fitted yet (2026-12-18) | HaLow may not form, or not come back after a restart | O-15; the fallback decision above |
-| A client joins only over a cable (B-13 step 4) | Each node joins the host over a short Ethernet cable | Join both nodes before deployment |
+| A client joins by radio only in simulation (B-13 step 4) | The join code has not met a real HaLow HAT or ALFA adapter | Join by cable; O-15 and bearer acceptance test the radio join |
 | The join cable as a second path: fixed in simulation on 2026-12-18 (#316) | Unproven on hardware | Bearer acceptance D9 |
 | The ALFA 5 GHz path (B-24) | Built in simulation; shutdown timeouts still open; no channel set | Channel decision above, then N3 and D2 |
 | Radio firmware 2.7.26 role behaviour (O-3) | If wrong, the radio settings in the guide are wrong | O-3 on the bench |
