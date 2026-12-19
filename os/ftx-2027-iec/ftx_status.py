@@ -332,6 +332,31 @@ def link_checks(
 
 
 STANDBY_COPY = "Standby holds a copy of the host"
+MAPS_ROW = "Maps on this node"
+MAPS_DIR = Path("/var/lib/fml-ftx/maps")
+
+
+def maps_served(folder: Path = MAPS_DIR, service: Check | None = None) -> Check:
+    """Whether the map service runs; ``unknown`` while there is nothing to serve.
+
+    The service does not start without a map, which is not a fault (BB-39).
+    """
+
+    served = service or unit_active("ftx-martin.service")
+
+    def run() -> str:
+        return served() if any(folder.glob("*.mbtiles")) else "unknown"
+
+    return run
+
+
+def with_notes(row: dict[str, str]) -> dict[str, str]:
+    """Add the sentence that says what a row's state means, where one is needed."""
+    if row["label"] == "Clock confirmed":
+        return {**row, "note": clock_note()}
+    if row["label"] == MAPS_ROW and row["state"] == "unknown":
+        return {**row, "note": "no maps installed yet"}
+    return row
 
 
 def standby_copy_ok(path: Path | None = None) -> Check:
@@ -352,7 +377,7 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
     out: list[tuple[str, Check]] = [
         ("Wi-Fi access point", unit_active("ftx-hostapd.service")),
         ("Addresses and names for phones", unit_active("dnsmasq.service")),
-        ("Maps on this node", unit_active("ftx-martin.service")),
+        (MAPS_ROW, maps_served()),
         (
             "TAK server reachable",
             tcp_open(authority, OTS_SSL_PORT),
@@ -518,8 +543,7 @@ def main(argv: list[str]) -> int:
     node = json.loads(a.node.read_text("utf-8"))
     authority = a.authority or f"ots.{node.get('domain', 'invalid')}"
     results = [
-        {**r, "note": clock_note()} if r["label"] == "Clock confirmed" else r
-        for r in evaluate(checks_for(node, authority))
+        with_notes(r) for r in evaluate(checks_for(node, authority))
     ] + mesh_presence(node)
     results += power_row(output([VCGENCMD, "get_throttled"]))
     results += mesh_state(node) + link_checks(peers(node))

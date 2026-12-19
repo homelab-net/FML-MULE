@@ -338,3 +338,13 @@ def test_a_weak_power_supply_is_shown() -> None:
     assert st.power_row("throttled=0x0\n") == [{"label": "Power supply", "state": "ok"}]
     assert st.power_row("throttled=?")[0]["state"] == "unknown"
     assert st.power_row(None) == []  # not a Raspberry Pi
+
+
+def test_a_node_without_maps_is_not_at_fault(tmp_path: Path) -> None:
+    """BB-39: every new node showed a red row for maps nobody had installed."""
+    row = {"label": st.MAPS_ROW, "state": st.maps_served(tmp_path, lambda: "bad")()}
+    assert row["state"] == "unknown"
+    assert st.with_notes(row)["note"] == "no maps installed yet"
+    (tmp_path / "area.mbtiles").touch()
+    assert st.maps_served(tmp_path, lambda: "bad")() == "bad"
+    assert st.maps_served(tmp_path, lambda: "ok")() == "ok"

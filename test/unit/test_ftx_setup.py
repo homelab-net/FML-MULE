@@ -2715,3 +2715,19 @@ def test_a_root_step_that_failed_is_on_the_host_page(
     su.request_apply(staging)({"ap_password": AP_PASSWORD})
     assert su.main(argv) == 0
     assert "was not changed" not in wiz.home("t").decode()
+
+
+def test_a_copy_the_page_may_not_read_is_not_served(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-38: right after a takeover the request ended without an answer."""
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+    (conf / su.JOIN_SECRETS).write_text("REPLICA_TOKEN=synthetic\n")
+    wiz = _wizard(tmp_path, conf, lambda _req: None)
+
+    def denied(*_a: object, **_k: object) -> bool:
+        raise PermissionError
+
+    monkeypatch.setattr(Path, "is_file", denied)
+    assert wiz.replica_file("snapshot.json", "synthetic") is None

@@ -2543,7 +2543,12 @@ class Wizard:
             if k.strip() == "REPLICA_TOKEN":
                 expected = v.strip()
         replica = _load("ftx_replica", HERE / "ftx_replica.py")
-        return replica.serve(name, token, expected, self.replica_dir)
+        try:
+            return replica.serve(name, token, expected, self.replica_dir)
+        except PermissionError:
+            # BB-38: after a takeover the copy this node pulled as standby is
+            # root's, until its own first export replaces it.
+            return None
 
     def _backup_html(self) -> str:
         """Show only the B-26 host export record, never infer a successful pull."""
