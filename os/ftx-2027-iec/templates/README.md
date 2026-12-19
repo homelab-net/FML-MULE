@@ -26,4 +26,5 @@ sets its MTU and leaves its membership to `ftx_mesh.py`, `mesh-halow.conf` or
 unit, and `wpa-s1g.conf` points that unit at Morse Micro's `wpa_supplicant_s1g`
 for the HaLow HAT (backlog B-13). `mesh-radio.link` names each mesh radio by its
 driver (`halow0`, `wmesh0`), and `wpa-restart.conf` starts a failed supplicant
-again.
+again. `ftx-clock-save` keeps the time a node starts from current, because a Pi 4 has
+no battery clock.

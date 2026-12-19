@@ -141,6 +141,10 @@ def clock_plausible(now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> 
 CLOCK_STATE = Path("/run/fml-ftx/clock.json")
 
 
+#: Phones that agree on a larger difference than this make the clock row bad.
+CLOCK_DIFFERS_S = 5.0
+
+
 def clock_confirmed(path: Path = CLOCK_STATE) -> Check:
     """Check that network time, three phones or the administrator set the clock.
 
@@ -153,9 +157,42 @@ def clock_confirmed(path: Path = CLOCK_STATE) -> Check:
             source = json.loads(path.read_text("utf-8")).get("source")
         except (OSError, ValueError, AttributeError):
             return "unknown"
-        return "ok" if source in {"network", "phones", "administrator"} else "bad"
+        if source not in {"network", "phones", "administrator"}:
+            return "bad"
+        return "bad" if clock_differs(path) else "ok"
 
     return run
+
+
+def clock_differs(path: Path = CLOCK_STATE) -> float | None:
+    """Seconds by which enough agreeing phones differ from this clock, if many."""
+    try:
+        offset = json.loads(path.read_text("utf-8")).get("phones_offset")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if isinstance(offset, int | float) and abs(offset) > CLOCK_DIFFERS_S:
+        return float(offset)
+    return None
+
+
+def clock_note(path: Path = CLOCK_STATE) -> str:
+    """Say who set the clock and when, and how far off the phones say it is."""
+    try:
+        state = json.loads(path.read_text("utf-8"))
+        source, set_at = state.get("source"), state.get("set_at")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    if source == "network":
+        note = "follows network time"
+    elif source in {"phones", "administrator"} and set_at:
+        when = time.strftime("%H:%M on %d %b", time.localtime(set_at))
+        note = f"set by the {source} at {when} node time"
+    else:
+        return "set it from the setup page"
+    if (offset := clock_differs(path)) is not None:
+        way = "ahead of" if offset > 0 else "behind"
+        note += f"; the phones are {abs(offset):.0f} s {way} it"
+    return note
 
 
 #: Written by OpenTAKServer's patched EUD handler (ftx_callsign.py) when a
@@ -449,7 +486,10 @@ def main(argv: list[str]) -> int:
     a = p.parse_args(argv)
     node = json.loads(a.node.read_text("utf-8"))
     authority = a.authority or f"ots.{node.get('domain', 'invalid')}"
-    results = evaluate(checks_for(node, authority)) + mesh_presence(node)
+    results = [
+        {**r, "note": clock_note()} if r["label"] == "Clock confirmed" else r
+        for r in evaluate(checks_for(node, authority))
+    ] + mesh_presence(node)
     results += mesh_state(node) + link_checks(peers(node))
     write(node, results, a.out)
     return 0

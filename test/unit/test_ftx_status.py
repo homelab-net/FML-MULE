@@ -310,3 +310,19 @@ def test_the_standby_shows_a_refused_copy(tmp_path: Path) -> None:
     assert check() == "bad"
     path.write_text('{"refused": false, "result": "unchanged"}')
     assert check() == "ok"
+
+
+def test_the_clock_row_says_who_set_it_and_fails_when_phones_differ(
+    tmp_path: Path,
+) -> None:
+    """BB-26."""
+    path = tmp_path / "clock.json"
+    state = {"source": "administrator", "set_at": 1_800_000_000, "phones_offset": 1.2}
+    path.write_text(json.dumps(state))
+    assert st.clock_confirmed(path)() == "ok"
+    assert st.clock_note(path).startswith("set by the administrator at ")
+    path.write_text(json.dumps({**state, "phones_offset": 44.1}))
+    assert st.clock_confirmed(path)() == "bad"
+    assert st.clock_note(path).endswith("the phones are 44 s ahead of it")
+    path.write_text(json.dumps({"source": "none"}))
+    assert "setup page" in st.clock_note(path)
