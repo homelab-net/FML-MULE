@@ -1032,26 +1032,28 @@ def test_setup_mode_is_a_lone_host_on_its_own_subnet(tmp_path: Path) -> None:
         su.setup_mode(conf)
 
 
-def test_a_joining_client_takes_an_address_outside_every_node() -> None:
-    cmds = su.uplink_for_join(lambda n: bytes([7] * n), mesh_exists=True)
-    # Over batman-adv: the host's uplink port is a hard interface (FML-ADR-056).
-    assert cmds[-1][-3:] == ["10.77.255.9/16", "dev", su.JOIN_MESH]
-    assert [su.UPLINK_PORT, "master", su.JOIN_MESH] == cmds[-3][-3:]
-    for k in range(1, 10):
-        assert su.node_for(k)["address"] != "10.77.255.9"
-
-
-def test_the_join_address_is_never_on_a_bridge_port() -> None:
-    """BB-6: replies to an address on a port of br0 are not delivered to it."""
+def test_join_runs_batman_on_the_cable() -> None:
     present = su.uplink_for_join(mesh_exists=True)
-    assert present[0][-3:] == ["set", su.JOIN_MESH, "nomaster"]
-    assert not any("add" in c and "batadv" in c for c in present)
     absent = su.uplink_for_join(mesh_exists=False)
-    assert absent[0][-2:] == ["type", "batadv"]
-    for cmds in (present, absent):
-        loops = next(i for i, c in enumerate(cmds) if "bridge_loop_avoidance" in c)
-        assert cmds[loops][-1] == "0"
-        assert loops < next(i for i, c in enumerate(cmds) if "addr" in c)
+    assert ["/usr/sbin/ip", "link", "set", "eth0", "master", "bat0"] in present
+    assert ["/usr/sbin/ip", "link", "add", "bat0", "type", "batadv"] not in present
+    assert absent[0] == ["/usr/sbin/ip", "link", "add", "bat0", "type", "batadv"]
+    # networkd has to know before the cable makes bat0 change carrier.
+    reload = present.index(["/usr/bin/networkctl", "reload"])
+    assert reload < present.index(
+        ["/usr/sbin/ip", "link", "set", "eth0", "master", "bat0"]
+    )
+
+
+def test_join_holds_bat0_out_of_the_bridge_through_networkd(tmp_path: Path) -> None:
+    """BB-6 again: networkd put bat0 back in br0 when the cable attached."""
+    text = su.join_network_file(su.join_address(lambda n: bytes([7] * n)))
+    assert "Name=bat0" in text and "Address=10.77.255.9/16" in text
+    assert "Bridge=" not in text and "KeepMaster" not in text
+    assert su.in_join_network("10.77.255.9")
+    assert all(su.node_for(k)["address"] != "10.77.255.9" for k in range(1, 10))
+    # networkd takes the first matching file by name, whatever its folder.
+    assert su.JOIN_NETWORK_FILE < "14-ftx-bat0.network"
 
 
 def test_a_failed_uplink_command_is_reported(tmp_path: Path) -> None:
@@ -1060,11 +1062,45 @@ def test_a_failed_uplink_command_is_reported(tmp_path: Path) -> None:
         return subprocess.CompletedProcess(cmd, int(bad), "", "no such device\n")
 
     failed = tmp_path / su.UPLINK_ERROR
-    assert su.join_uplink(tmp_path, run=run, mesh_exists=True) == 1
+    nmcli = tmp_path / "nmcli"
+    kw = {"mesh_exists": True, "runtime": tmp_path / "run", "nmcli": nmcli}
+    assert su.join_uplink(tmp_path, run=run, **kw) == 1
     assert "no such device" in failed.read_text()
-    ok = lambda cmd, **_k: subprocess.CompletedProcess(cmd, 0, "", "")  # noqa: E731
-    assert su.join_uplink(tmp_path, run=ok, mesh_exists=True) == 0
+    assert (tmp_path / "run" / su.JOIN_NETWORK_FILE).stat().st_mode & 0o777 == 0o644
+    seen: list[list[str]] = []
+
+    def ok(cmd: list[str], **_k: object) -> subprocess.CompletedProcess[str]:
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    nmcli.touch()
+    assert su.join_uplink(tmp_path, run=ok, **kw) == 0
+    assert seen[0] == [str(nmcli), "device", "set", "eth0", "managed", "no"]
     assert not failed.exists()
+
+
+def test_two_new_nodes_do_not_share_mesh_addresses(tmp_path: Path) -> None:
+    """BB-31: two nodes in setup mode on one switch had the same bat0 address."""
+    import yaml
+
+    render = su._load("ftx_render", su.HERE / "ftx_render.py")
+    macs = set()
+    for n in (1, 2):
+        conf = tmp_path / str(n)
+        su.setup_mode(conf, lambda k, n=n: bytes([n] * k))
+        dep = yaml.safe_load((conf / "deployment.yml").read_text())
+        macs.add(render.node_mac(dep, 1, 2))
+    assert len(macs) == 2
+
+
+@pytest.mark.parametrize(
+    "bad", ["with@sign-12345", "with:colon-1234", "ends-in-a-space ", " starts-with-1"]
+)
+def test_the_page_refuses_a_password_the_tak_server_would(bad: str) -> None:
+    """BB-30: OpenTAKServer refused it after the restart: no setup page left."""
+    with pytest.raises(su.SetupError):
+        su.host_config("Lab", "LAB", bad)
+    su.host_config("Lab", "LAB", "p-ss 'w$rd\" \\ #1")
 
 
 def _wizard(
@@ -2557,3 +2593,141 @@ def test_a_request_goes_through_once_the_root_step_takes_the_first(
     ask({"clock_offset": 1.0})
     taker.join()
     assert json.loads((tmp_path / su.REQUEST).read_text()) == {"clock_offset": 1.0}
+
+
+def test_accounts_already_made_are_shown_when_the_tak_server_stops() -> None:
+    """BB-15: the error lost passwords that are shown only once."""
+
+    class Stops(FakeApi):
+        def post(self, path: str, body: dict[str, Any]) -> tuple[int, dict]:
+            if body["username"] == "bravo":
+                raise ConnectionResetError
+            return super().post(path, body)
+
+    api = Stops()
+    rows = su.add_users(["alpha", "bravo", "charlie"], "right", api)
+    assert rows[0] == ("alpha", api.users["alpha"], "created")
+    assert rows[1][1] and rows[1][2].startswith("no answer")
+    assert rows[2] == ("charlie", "", "not tried: add again")
+
+
+def _setup_mode_wizard(tmp_path: Path) -> su.Wizard:
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+    wiz = _wizard(tmp_path, conf, lambda _req: None)
+    wiz.set_ap_password({"password": AP_PASSWORD, "password2": AP_PASSWORD})
+    (conf / su.AP_OPEN).unlink(missing_ok=True)  # what the root step does
+    return wiz
+
+
+def test_the_admin_and_wifi_passwords_must_differ(tmp_path: Path) -> None:
+    """BB-3: every participant gets the Wi-Fi password."""
+    wiz = _setup_mode_wizard(tmp_path)
+    form = {"exercise": "Lab", "ssid": "LAB", "cert_days": "30"}
+    with pytest.raises(su.SetupError, match="different passwords"):
+        wiz.setup_host({**form, "password": AP_PASSWORD, "password2": AP_PASSWORD})
+    other = "another example one"
+    assert b"Setting up" in wiz.setup_host(
+        {**form, "password": other, "password2": other}
+    )
+
+
+def test_a_wifi_password_change_cannot_reuse_the_admin_one(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+    (conf / su.SETUP_MARKER).unlink()
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    wiz.admin_password = lambda: AP_PASSWORD
+    with pytest.raises(su.SetupError, match="different passwords"):
+        wiz.set_ap_password({"password": AP_PASSWORD, "password2": AP_PASSWORD})
+    assert asked == []
+
+
+def test_a_refused_host_form_keeps_all_but_the_passwords(tmp_path: Path) -> None:
+    """BB-4: a short password emptied the names."""
+    wiz = _setup_mode_wizard(tmp_path)
+    typed = {
+        "exercise": 'Lab "one" <x>',
+        "ssid": "LAB",
+        "halow_channel": "46",
+        "password": "synthetic-short",
+        "password2": "synthetic-short",
+        "cert_days": "30",
+    }
+    text = wiz.host_form_page("too short", typed).decode()
+    assert 'value="Lab &quot;one&quot; &lt;x&gt;"' in text
+    assert 'value="LAB"' in text and 'value="46"' in text
+    assert "<details open>" in text
+    assert "synthetic-short" not in text
+    assert "<details open>" not in wiz.host_form_page().decode()
+
+
+def test_the_waiting_page_says_why_the_cable_link_failed(tmp_path: Path) -> None:
+    """BB-6: the reason was written down, but not shown."""
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+
+    def nobody(*_a: object, **_k: object) -> tuple[int, object]:
+        raise OSError
+
+    wiz = _wizard(tmp_path, conf, lambda _req: None, nobody)
+    wiz.joining = {"token": None, "code": None, "tries": 0}
+    assert b"did not start" not in wiz.setup_client_poll()
+    wiz.staging.mkdir(parents=True, exist_ok=True)
+    (wiz.staging / su.UPLINK_ERROR).write_text("link set eth0 up: <no device>\n")
+    text = wiz.setup_client_poll().decode()
+    assert "did not start" in text and "&lt;no device&gt;" in text
+
+
+def test_a_root_step_that_failed_is_on_the_host_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-11: the page said saved or requested, and only the journal knew."""
+    state, conf = tmp_path / "state", tmp_path / "conf"
+    su.setup_mode(conf)
+    (conf / su.SETUP_MARKER).unlink()
+    staging = state / "staging"
+    argv = ["apply", "--state", str(state), "--conf", str(conf)]
+
+    def refuse(*_a: object) -> None:
+        raise su.PasswordError("hostapd <refused> it")
+
+    monkeypatch.setattr(su, "apply_password", refuse)
+
+    def broken(cmd: list[str], **_k: object) -> None:
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(su.subprocess, "run", broken)
+    su.request_apply(staging)({"ap_password": AP_PASSWORD})
+    assert su.main(argv) == 1
+    su.request_apply(staging)({"disconnect": True})
+    with pytest.raises(subprocess.CalledProcessError):
+        su.main(argv)
+    wiz = _wizard(tmp_path, conf, lambda _req: None)
+    wiz.staging = staging
+    text = wiz.home("t").decode()
+    assert "Wi-Fi password was not changed: hostapd &lt;refused&gt; it" in text
+    assert "phones were not disconnected" in text
+    assert AP_PASSWORD not in text
+
+    monkeypatch.setattr(su, "apply_password", lambda *_a: None)
+    su.request_apply(staging)({"ap_password": AP_PASSWORD})
+    assert su.main(argv) == 0
+    assert "was not changed" not in wiz.home("t").decode()
+
+
+def test_a_copy_the_page_may_not_read_is_not_served(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-38: right after a takeover the request ended without an answer."""
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+    (conf / su.JOIN_SECRETS).write_text("REPLICA_TOKEN=synthetic\n")
+    wiz = _wizard(tmp_path, conf, lambda _req: None)
+
+    def denied(*_a: object, **_k: object) -> bool:
+        raise PermissionError
+
+    monkeypatch.setattr(Path, "is_file", denied)
+    assert wiz.replica_file("snapshot.json", "synthetic") is None

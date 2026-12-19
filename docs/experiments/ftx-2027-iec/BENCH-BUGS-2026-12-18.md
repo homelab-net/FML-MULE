@@ -14,8 +14,8 @@ installed commit reading `unknown`. Do not fix those again here.
 | --- | --- | --- | --- |
 | [x] | BB-1 | The clock goes back at every restart without internet | Wrong time breaks certificates and dates positions wrongly |
 | [x] | BB-2 | The status page hides a service that keeps failing | It hid a dead radio gateway |
-| [ ] | BB-3 | The same password is accepted for the Wi-Fi and the administrator | Every participant gets the Wi-Fi password |
-| [ ] | BB-4 | A refused host form loses what was typed | Costs time on a phone |
+| [x] | BB-3 | The same password is accepted for the Wi-Fi and the administrator | Every participant gets the Wi-Fi password |
+| [x] | BB-4 | A refused host form loses what was typed | Costs time on a phone |
 | [x] | BB-5 | A mistyped setup address opens the OpenTAKServer login | Sends a new user to a login they do not have |
 
 Then the second list, found later the same day by a radio test and a review of
@@ -26,16 +26,16 @@ the row if it does not fail.
 
 | Done | ID | Bug | Known by |
 | --- | --- | --- | --- |
-| [part] | BB-6 | A second node cannot join the host by cable | Run |
+| [x] | BB-6 | A second node cannot join the host by cable | Run |
 | [x] | BB-7 | NetworkManager takes the mesh radio down at start, and nothing retries | Run |
 | [x] | BB-8 | The status page reads `ok` for a mesh radio that is down | Run |
 | [x] | BB-9 | One impossible position stops the LoRa gateway | Run in part |
 | [x] | BB-10 | Setup requests can overwrite or delete each other | Read |
-| [ ] | BB-11 | The page says saved or requested when the step failed | Read |
+| [x] | BB-11 | The page says saved or requested when the step failed | Read |
 | [ ] | BB-12 | A failed configuration locks the node | Read |
 | [x] | BB-13 | The setup page cannot read the duplicate callsign report | Run |
 | [x] | BB-14 | Setting the clock back stops phone positions over LoRa | Run |
-| [ ] | BB-15 | Adding users while TAK restarts loses the new passwords | Run in part |
+| [x] | BB-15 | Adding users while TAK restarts loses the new passwords | Run in part |
 | [x] | BB-16 | A client node that fails to take a new Wi-Fi password never retries | Read |
 | [x] | BB-17 | A standby can take over with an old copy and not say so | Read |
 | [x] | BB-18 | A takeover that fails part way blocks every later one | Read |
@@ -104,6 +104,9 @@ request 332) rewrites. Do them after it merges, or on its branch.
   OpenTAKServer's login.
 - **Proof:** a unit test for each refusal, and for two different passwords
   being accepted.
+- **Done**, with one limit: the Wi-Fi password is readable by root only, so if the
+  node restarts between the Wi-Fi password and the host's form, the form cannot
+  compare them. A later Wi-Fi password change is always compared.
 
 ## BB-4: a refused host form loses what was typed
 
@@ -114,6 +117,7 @@ request 332) rewrites. Do them after it merges, or on its branch.
   options" if something in it was filled in.
 - **Proof:** a unit test that a refused form returns the names, escaped, and
   never a password.
+- **Done** in the redesigned page.
 
 ## BB-5: a mistyped setup address opens the OpenTAKServer login
 
@@ -146,9 +150,8 @@ request 332) rewrites. Do them after it merges, or on its branch.
   `bat0` back in `br0` and dropped the join address. The namespace test had no
   networkd. The corrected fix is in the bug hunt pull request that follows.
 - **Proof:** a join on running nodes with networkd, then two Pis.
-- **Left to do:** the root step now writes the reason to `uplink-error.txt` and exits
-  with an error. The waiting page does not show it yet: that page belongs to pull
-  request 332.
+- **The waiting page** now shows the reason the root step wrote to
+  `uplink-error.txt`.
 
 ## BB-7: NetworkManager takes the mesh radio down at start
 
@@ -223,6 +226,8 @@ request 332) rewrites. Do them after it merges, or on its branch.
   does not catch it, so the reply is lost together with the passwords of the
   accounts already made, and there is no reset (backlog B-36).
 - **Fix:** record the outcome for each name and always show the ones created.
+- **Done:** accounts already made are always shown. The one that got no answer is
+  shown with its password and "may exist"; the rest say "not tried".
 
 ## BB-16 to BB-18: copies, passwords and takeover
 

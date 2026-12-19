@@ -588,6 +588,10 @@ def test_every_node_joins_the_mesh_by_batman_adv_not_by_bridging_its_port(
     # Both default the wrong way in systemd-networkd (networkd.conf.template).
     assert "RoutingAlgorithm=batman-iv" in netdev
     assert "BridgeLoopAvoidance=false" in netdev
+    # BB-35: a phone takes its address from the node it is on.
+    assert "GatewayMode=server" in netdev
+    unit = out / "etc/systemd/system/dnsmasq.service.d/ftx-restart.conf"
+    assert "Restart=on-failure" in unit.read_text()
     assert "Bridge=br0" in (net / "14-ftx-bat0.network").read_text()
     uplink = (net / "12-ftx-uplink.network").read_text()
     # FML-ADR-056: a wired field link is a hard interface, never a bridge port.
@@ -1134,3 +1138,17 @@ def test_the_participant_page_matches_the_approved_record_wording(
     assert "for 30 days after the exercise ends" in page
     assert "printed card" not in page
     assert "position precision" in page
+
+
+def test_a_node_finds_its_own_service_names() -> None:
+    """BB-32: the node asked the internet's resolver for ots.<domain>."""
+    domain = dep()["domain"]
+    n = r.resolve_node(dep(), node("mule-b"))
+    names = r.service_names(domain, n)
+    assert names[f"ots.{domain}"] == str(n.authority)
+    assert names[f"maps.{domain}"] == str(n.address)
+    once = r.hosts_file("127.0.0.1 localhost\n", names)
+    assert once.startswith("127.0.0.1 localhost\n")
+    assert r.hosts_file(once, names) == once  # installing again adds nothing
+    moved = {**names, f"ots.{domain}": "10.9.9.9"}
+    assert str(n.authority) not in r.hosts_file(once, moved)

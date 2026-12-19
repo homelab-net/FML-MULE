@@ -404,20 +404,29 @@ def add_users(
     api: OtsApi,
     token: Callable[[], str] = lambda: secrets.token_urlsafe(9),
 ) -> list[tuple[str, str, str]]:
-    """Create each user; return (name, password or "", outcome) rows."""
+    """Create each user; return (name, password or "", outcome) rows.
+
+    BB-15: a server that stops answering half way must not lose the passwords
+    of the accounts already made, which are shown only once.
+    """
     admin_login(admin_password, api)
     rows = []
-    for name in names:
+    for i, name in enumerate(names):
         pw = token()
-        status, body = api.post(
-            "/api/user/add",
-            {
-                "username": name,
-                "password": pw,
-                "confirm_password": pw,
-                "roles": ["user"],
-            },
-        )
+        try:
+            status, body = api.post(
+                "/api/user/add",
+                {
+                    "username": name,
+                    "password": pw,
+                    "confirm_password": pw,
+                    "roles": ["user"],
+                },
+            )
+        except (OSError, http.client.HTTPException, ValueError):
+            rows.append((name, pw, "no answer: may exist with this password"))
+            rows += [(n, "", "not tried: add again") for n in names[i + 1 :]]
+            break
         if status == 200:
             rows.append((name, pw, "created"))
         elif "exist" in json.dumps(body).lower():
@@ -835,6 +844,36 @@ def _waiting_blocklist(path: Path) -> bool:
         return set(json.loads(path.read_text())) == {"blocklist"}
     except (OSError, ValueError, TypeError):
         return False
+
+
+#: BB-11: root steps whose failure only reached the journal, and what to say.
+ROOT_STEPS = {
+    "wifi-password": "The Wi-Fi password was not changed",
+    "disconnect": "The phones were not disconnected",
+}
+
+
+def report_step(staging: Path, step: str, error: str | None) -> None:
+    """As root: leave why a step failed for the host page, or clear it."""
+    path = staging / f"failed-{step}.txt"
+    if error is None:
+        path.unlink(missing_ok=True)
+    else:
+        publish_record(path, error + "\n", public=True)
+
+
+def failed_steps(staging: Path) -> list[str]:
+    """Return what the administrator asked for that did not happen."""
+    out = []
+    for step, text in ROOT_STEPS.items():
+        try:
+            why = (staging / f"failed-{step}.txt").read_text("utf-8").strip()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            why = "the reason could not be read"
+        out.append(f"{text}: {why}")
+    return out
 
 
 def request_apply(
@@ -1267,6 +1306,14 @@ def host_config(
             f"the administrator password must be at least {MIN_ADMIN_PASSWORD} "
             "characters"
         )
+    if set("@:") & set(admin_password):
+        # OpenTAKServer 1.8.4, PasswordValidator.py: "Passwords should not
+        # include @ or : characters". Found only after the restart, it left a
+        # host with no setup page to correct it on.
+        raise SetupError("the administrator password cannot contain @ or :")
+    if not admin_password.isprintable() or admin_password != admin_password.strip():
+        # Kept as one line in ots-admin.env, which loses spaces at the ends.
+        raise SetupError("the administrator password cannot start or end with a space")
     if cert_days not in CERT_LIFETIMES:
         raise SetupError("pick how long participants' certificates last")
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
@@ -1325,6 +1372,10 @@ UPLINK_PORT = "eth0"
 JOIN_MESH = "bat0"
 #: In the staging directory: why the last try to reach the host failed.
 UPLINK_ERROR = "uplink-error.txt"
+#: networkd's files that last until the next restart (systemd.network(5)).
+NETWORKD_RUNTIME = Path("/run/systemd/network")
+JOIN_NETWORK_FILE = "05-ftx-join.network"
+NMCLI = Path("/usr/bin/nmcli")
 #: The wizard reads the host's join inputs. NodeRegistry.bundle limits
 #: each response to the approved node's role (B-26, TBR-SEC-01).
 JOIN_SECRETS = "join-secrets.env"
@@ -1342,41 +1393,50 @@ def join_network(prefix: str = DEFAULT_PREFIX) -> ipaddress.IPv4Network:
     return ipaddress.IPv4Network(f"{base}/24")
 
 
-def uplink_for_join(
-    rand: Callable[[int], bytes] = os.urandom, *, mesh_exists: bool
-) -> list[list[str]]:
-    """Return the commands that put a client in setup mode on the host's network.
-
-    A temporary address in the deployment's subnet, outside the node indexes,
-    on a batman-adv interface over the uplink port; the node's own setup Wi-Fi
-    stays as it is. The host's uplink port is a batman-adv hard interface
-    (FML-ADR-056, templates/uplink.network), which passes no plain IP, so the
-    client speaks batman-adv on the cable too. The kernel module's default
-    routing algorithm is BATMAN_IV, the one FML-ADR-053 selects and the host's
-    bat0.netdev sets.
-
-    Setup mode already has a bat0, as a port of br0 (templates/bat0.network).
-    It leaves the bridge first: an address on a bridge port gets no replies,
-    and the open setup Wi-Fi must not reach the host's network. Bridge loop
-    avoidance goes off as in bat0.netdev; left on, the host did not answer for
-    the first 10 s (network namespaces on a Pi 4, 2026-12-18).
-    """
+def join_address(rand: Callable[[int], bytes] = os.urandom) -> str:
+    """Return a temporary address in the deployment's subnet, with its prefix."""
     host = 2 + rand(1)[0] % 250
     addr = join_network().network_address + host
-    net = ipaddress.IPv4Network(DEFAULT_PREFIX).prefixlen
-    ip = "/usr/sbin/ip"
-    first = (
-        [ip, "link", "set", JOIN_MESH, "nomaster"]
-        if mesh_exists
-        else [ip, "link", "add", "name", JOIN_MESH, "type", "batadv"]
+    return f"{addr}/{ipaddress.IPv4Network(DEFAULT_PREFIX).prefixlen}"
+
+
+def join_network_file(address: str) -> str:
+    """Return the networkd file that takes bat0 out of br0 while joining.
+
+    Commands alone do not last: attaching the cable makes bat0 lose and gain
+    carrier, and networkd then applies bat0's own file again, which puts it
+    back in br0 and drops the address (virtual node, 2026-12-18). An address
+    on a bridge port gets no replies, and the open setup Wi-Fi must not reach
+    the host's network.
+    """
+    return (
+        "# Written by ftx_setup.py while this node asks to join a TAK host.\n"
+        "# systemd.network(5): the file that sorts first wins; /run is empty\n"
+        "# after a restart.\n"
+        f"[Match]\nName={JOIN_MESH}\n\n"
+        f"[Network]\nAddress={address}\nLinkLocalAddressing=no\n"
     )
+
+
+def uplink_for_join(*, mesh_exists: bool) -> list[list[str]]:
+    """Return the commands that put a client in setup mode on the host's network.
+
+    The host's uplink port is a batman-adv hard interface (FML-ADR-056,
+    templates/uplink.network), which passes no plain IP, so the client speaks
+    batman-adv on the cable too. The kernel module's default routing algorithm
+    is BATMAN_IV, the one FML-ADR-053 selects and the host's bat0.netdev sets.
+    Bridge loop avoidance goes off as in bat0.netdev; left on, the host did
+    not answer for the first 10 s (network namespaces on a Pi 4, 2026-12-18).
+    """
+    ip = "/usr/sbin/ip"
+    add = [] if mesh_exists else [[ip, "link", "add", JOIN_MESH, "type", "batadv"]]
     return [
-        first,
+        *add,
         ["/usr/sbin/batctl", "meshif", JOIN_MESH, "bridge_loop_avoidance", "0"],
+        ["/usr/bin/networkctl", "reload"],
         [ip, "link", "set", UPLINK_PORT, "up"],
         [ip, "link", "set", UPLINK_PORT, "master", JOIN_MESH],
         [ip, "link", "set", JOIN_MESH, "up"],
-        [ip, "addr", "replace", f"{addr}/{net}", "dev", JOIN_MESH],
     ]
 
 
@@ -1384,10 +1444,19 @@ def join_uplink(
     staging: Path,
     run: Callable[..., Any] = subprocess.run,
     mesh_exists: bool | None = None,
+    runtime: Path = NETWORKD_RUNTIME,
+    nmcli: Path = NMCLI,
 ) -> int:
     """As root: reach the host's network, or leave the reason for the page."""
     if mesh_exists is None:
         mesh_exists = (SYS_NET / JOIN_MESH).exists()
+    runtime.mkdir(parents=True, exist_ok=True)
+    out = runtime / JOIN_NETWORK_FILE
+    out.write_text(join_network_file(join_address()), "utf-8")
+    out.chmod(0o644)  # networkd reads it as its own user
+    if nmcli.exists():
+        # Raspberry Pi OS: in setup mode NetworkManager still runs this port.
+        run([str(nmcli), "device", "set", UPLINK_PORT, "managed", "no"], check=False)
     report = staging / UPLINK_ERROR
     for cmd in uplink_for_join(mesh_exists=mesh_exists):
         r = run(cmd, capture_output=True, text=True, check=False)
@@ -1466,7 +1535,11 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
         return {"ssid": kept["SETUP_SSID"]}
     suffix = rand(2).hex().upper()
     ssid = f"FTX-SETUP-{suffix}"
-    deployment, node, env = host_config("FTX setup", ssid, rand(16).hex(), rand)
+    # The suffix is in the name because the mesh addresses come from it
+    # (ftx_render.node_mac): nodes with one name cannot join a host together.
+    deployment, node, env = host_config(
+        f"FTX setup {suffix}", ssid, rand(16).hex(), rand
+    )
     # A subnet apart from the deployment's, so a client in setup mode can reach
     # the host at 10.77.0.1 over its uplink port without its own address in the way.
     deployment["lan"] = {"prefix": SETUP_LAN, "authority_address": SETUP_ADDRESS}
@@ -1894,6 +1967,12 @@ class NodeRegistry:
 
 # --- the pages ----------------------------------------------------------------
 
+#: BB-3: what the page says when one password is given for both.
+REUSED_NOTE = (
+    "use different passwords: everyone in the exercise gets the Wi-Fi one, and "
+    "the admin one controls this host"
+)
+
 #: The two password boxes of the Wi-Fi password form.
 AP_PASSWORD_FIELDS = (
     f"<label>Wi-Fi password ({MIN_PASSWORD} to {MAX_PASSWORD} characters)"
@@ -2172,6 +2251,10 @@ class Wizard:
         self.pull: Pull | None = None
         self.plan: dict[str, Any] | None = None
         self.added: list[str] = []
+        #: The Wi-Fi password set from this page since it started (BB-3). The
+        #: stored one is readable by root only, so after a restart in setup mode
+        #: the host form cannot compare.
+        self.wifi_password: str | None = None
 
     # --- setup mode: one page on every node --------------------------------
 
@@ -2217,8 +2300,13 @@ class Wizard:
         except PasswordError as e:
             raise SetupError(str(e)) from e
         first = self.in_setup_mode()
+        if not first and hmac.compare_digest(
+            pw.encode(), self.admin_password().encode()
+        ):
+            raise SetupError(REUSED_NOTE)
         name = html.escape(self.wifi_name())
         self.request({"ap_password": pw})
+        self.wifi_password = pw
         return page(
             "Password saved",
             card(
@@ -2231,6 +2319,8 @@ class Wizard:
                     "nodes take it from this host within a few minutes, if "
                     "they can reach it and <b>Local CA trust</b> in the guide was "
                     "done; until then they keep the old one.</p>"
+                    "<p>If the old password still works after a minute, nothing "
+                    "changed: this page then says why.</p>"
                 )
             ),
             step=1 if first else 0,
@@ -2253,31 +2343,45 @@ class Wizard:
             step=2,
         )
 
-    def host_form_page(self, note: str = "") -> bytes:
-        """Ask for the TAK host's details, the last step of its first setup."""
+    def host_form_page(
+        self, note: str = "", form: dict[str, str] | None = None
+    ) -> bytes:
+        """Ask for the TAK host's details, the last step of its first setup.
+
+        ``form`` is what was typed before a refusal: all but the passwords is
+        put back (BB-4).
+        """
         if self.ap_open():
             return self.ap_password_page(note)
+        typed = form or {}
+        days = typed.get("cert_days", DEFAULT_CERT_LIFETIME)
         lifetimes = "".join(
-            f"<option value={k}{' selected' if k == DEFAULT_CERT_LIFETIME else ''}>"
+            f"<option value={k}{' selected' if k == days else ''}>"
             f"{html.escape(v)}</option>"
             for k, v in CERT_LIFETIMES.items()
         )
+        extra = any(typed.get(k) for k in ("halow_channel", "halow_op_class"))
+        opened = " open" if extra or days != DEFAULT_CERT_LIFETIME else ""
+
+        def put(name: str) -> str:
+            return f'name={name} value="{html.escape(typed.get(name, ""))}"'
+
         return page(
             "Name the exercise",
             problem(note)
             + card(
                 "<form method=post action=host>"
-                "<label>Exercise name<input name=exercise required></label>"
-                "<label>Wi-Fi name<input name=ssid required></label>"
+                f"<label>Exercise name<input {put('exercise')} required></label>"
+                f"<label>Wi-Fi name<input {put('ssid')} required></label>"
                 f"<label>Admin password ({MIN_ADMIN_PASSWORD} or more characters)"
                 "<input name=password type=password autocomplete=new-password "
                 "required></label>"
                 "<label>Same password again<input name=password2 type=password "
                 "autocomplete=new-password required></label>"
-                "<details><summary>More options</summary>"
+                f"<details{opened}><summary>More options</summary>"
                 "<label>HaLow channel (only with a HaLow HAT; leave empty "
-                "otherwise)<input name=halow_channel inputmode=numeric></label>"
-                "<label>HaLow operating class<input name=halow_op_class "
+                f"otherwise)<input {put('halow_channel')} inputmode=numeric></label>"
+                f"<label>HaLow operating class<input {put('halow_op_class')} "
                 "inputmode=numeric></label>"
                 "<label>Phone certificates last"
                 f"<select name=cert_days>{lifetimes}</select></label>"
@@ -2294,6 +2398,10 @@ class Wizard:
         pw = form.get("password", "")
         if pw != form.get("password2", ""):
             raise SetupError("the two passwords do not match")
+        if self.wifi_password and hmac.compare_digest(
+            pw.encode(), self.wifi_password.encode()
+        ):
+            raise SetupError(REUSED_NOTE)
         deployment, node, env = host_config(
             form.get("exercise", ""),
             form.get("ssid", ""),
@@ -2349,9 +2457,15 @@ class Wizard:
                 j["token"], j["code"] = body["token"], body["code"]
             status, body = self.host("/setup/node/status", token=j["token"])
         except (OSError, ValueError, KeyError, TypeError):
+            try:
+                reason = (self.staging / UPLINK_ERROR).read_text("utf-8").strip()
+            except OSError:
+                reason = ""
+            failed = f"The cable link did not start: {reason}" if reason else ""
             return page(
                 "Looking for the TAK host",
-                card(
+                problem(failed)
+                + card(
                     "<p>No answer yet. Check the cable to the host, and that the "
                     "host is set up. This page tries again every 5 seconds.</p>"
                 ),
@@ -2429,7 +2543,12 @@ class Wizard:
             if k.strip() == "REPLICA_TOKEN":
                 expected = v.strip()
         replica = _load("ftx_replica", HERE / "ftx_replica.py")
-        return replica.serve(name, token, expected, self.replica_dir)
+        try:
+            return replica.serve(name, token, expected, self.replica_dir)
+        except PermissionError:
+            # BB-38: after a takeover the copy this node pulled as standby is
+            # root's, until its own first export replaces it.
+            return None
 
     def _backup_html(self) -> str:
         """Show only the B-26 host export record, never infer a successful pull."""
@@ -2538,7 +2657,11 @@ class Wizard:
             "<button>Set the clock from this phone</button></form>"
         )
 
-        needs = [self._nodes_html(csrf), self._callsign_html()]
+        needs = [
+            f"<h3>Did not work</h3><p class=bad>{html.escape(line)}. Try again.</p>"
+            for line in failed_steps(self.staging)
+        ]
+        needs += [self._nodes_html(csrf), self._callsign_html()]
         if not clock_set:
             needs.append(
                 "<h3>Clock not set</h3><p>Host clock: not checked yet. Set it from "
@@ -3052,7 +3175,10 @@ class Wizard:
     def users(self, form: dict[str, str]) -> bytes:
         """Create users and show their passwords once."""
         names = parse_usernames(form.get("names", ""))
-        rows = add_users(names, self.admin_password(), self.api())
+        try:
+            rows = add_users(names, self.admin_password(), self.api())
+        except (OSError, http.client.HTTPException) as e:
+            raise SetupError("the TAK server did not answer; nobody was added") from e
         self.added += [n for n, _pw, outcome in rows if outcome == "created"]
         trs = "".join(
             f"<tr><td>{html.escape(n)}</td><td><code>{html.escape(pw)}</code></td>"
@@ -3272,7 +3398,7 @@ def make_handler(wiz: Wizard) -> type:
                             return self._send(wiz.setup_host(form))
                         except SetupError as e:
                             # Stay on the host's step: the details were just typed.
-                            return self._send(wiz.host_form_page(str(e)), 400)
+                            return self._send(wiz.host_form_page(str(e), form), 400)
                     if action == "client":
                         return self._send(wiz.setup_client_start())
                 except SetupError as e:
@@ -3426,7 +3552,9 @@ def main(argv: list[str]) -> int:
                 apply_password(a.conf, str(body["ap_password"]), SETUP_MARKER)
             except (PasswordError, OSError, subprocess.CalledProcessError) as e:
                 print(f"Wi-Fi password not changed: {e}", file=sys.stderr)
+                report_step(staging, "wifi-password", str(e))
                 return 1
+            report_step(staging, "wifi-password", None)
             print("Wi-Fi password changed")
             if Path(REPLICA_EXPORT_UNIT).exists():
                 # The standby's copy of this host holds the password too.
@@ -3515,11 +3643,17 @@ def main(argv: list[str]) -> int:
                     "Disconnect refused. Check the blocklist and retry.",
                     file=sys.stderr,
                 )
+                report_step(staging, "disconnect", "the blocklist is still loading")
                 return 1
-            subprocess.run(
-                ["/usr/bin/systemctl", "restart", "eud_handler_ssl.service"],
-                check=True,
-            )
+            try:
+                subprocess.run(
+                    ["/usr/bin/systemctl", "restart", "eud_handler_ssl.service"],
+                    check=True,
+                )
+            except subprocess.CalledProcessError:
+                report_step(staging, "disconnect", "the TAK service did not restart")
+                raise
+            report_step(staging, "disconnect", None)
             print("CoT service restarted. Check client reconnection.")
             return 0
         render = _load("ftx_render", HERE / "ftx_render.py")

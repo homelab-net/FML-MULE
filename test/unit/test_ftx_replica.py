@@ -466,7 +466,18 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
     )[0]
     (tmp_path / "ca").mkdir()
     (tmp_path / "ca/ca.pem").write_bytes(cert.read_bytes())
-    env = {"ROLE": "authority", "CONF": str(conf), "OTS_HOME": str(tmp_path)}
+    (tmp_path / "ca/ca-do-not-share.key").write_bytes(key.read_bytes())
+    (conf / "deployment.yml").write_text("domain: example.test\n")
+    (conf / "ots.env").write_text("OTS_CA_PASSWORD=synthetic\n")
+    env = {
+        "ROLE": "authority",
+        "CONF": str(conf),
+        "OTS_HOME": str(tmp_path),
+        "HERE": str(ROOT / "os/ftx-2027-iec"),
+        "tmp": str(tmp_path),
+        "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
+    }
+    fragment = 'say() { echo "$*"; }\n' + fragment
     private = conf / "secrets.env"
     private.chmod(0o600)
     for _ in range(2):
@@ -479,6 +490,26 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
     assert private.stat().st_mode & 0o077 == 0
     assert rp.read_env(private)["WIFI_PSK"] == "x"
     assert rp.read_env(conf / "join-secrets.env")["HOST_CA_PEM_B64"] == b64
+    # BB-33: the host makes the certificate the standby's copy needs, whose
+    # name a client that trusts only the exercise CA accepts.
+    leaf = tmp_path / "ca/ftx-browser/server.pem"
+    for name, accepted in (("ots.example.test", True), ("opentakserver", False)):
+        verify = subprocess.run(  # noqa: S603 (fixed argv, a test CA)
+            [
+                "/usr/bin/openssl",
+                "verify",
+                "-CAfile",
+                str(cert),
+                "-purpose",
+                "sslserver",
+                "-verify_hostname",
+                name,
+                str(leaf),
+            ],
+            check=False,
+            capture_output=True,
+        )
+        assert (verify.returncode == 0) is accepted
 
 
 def test_disposable_restore_never_targets_the_authority(tmp_path: Path) -> None:

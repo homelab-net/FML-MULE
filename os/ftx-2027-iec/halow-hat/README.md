@@ -47,12 +47,15 @@ OpenWrt image).
   issued 2026-05-22, lists HT-HC01P among its models, and Heltec keeps both with its
   HT-HC01P V2 files. Neither names V2, so check that the card's label
   reads `2A2GJ-HT-HC01` before the first transmission.
-- **Channel:** the HaLow channel is not settled (`regions/us-915/profile.yml`,
-  `halow.default_channel: TBD`, trade `TBR-RF-02`). Read the Meshtastic radios'
-  LoRa frequency in the Meshtastic app and choose a HaLow channel from Morse's
-  US table that does not overlap it. Use the same channel on both nodes.
-  Proposed, not decided: channel 46, operating class 2 (2 MHz at 925.0 MHz). The
-  report tested 2 MHz up to that frequency, and it is 17 MHz clear of LoRa on 906.875.
+- **Card and antennas:** the cards on the bench are marked V2 (Program Owner, 2026-12-18).
+  Their antennas have not arrived, so nothing may transmit on HaLow yet.
+- **Channel:** the region file has no default yet (`regions/us-915/profile.yml`,
+  `halow.default_channel: TBD`, trade `TBR-RF-02`). Read the Meshtastic radios' LoRa
+  frequency in the Meshtastic app and choose a HaLow channel from Morse's US table
+  that does not overlap it. Use the same channel on both nodes. Decided by the
+  Program Owner, 2026-12-18: channel 46, operating class 2 (2 MHz at 925.0 MHz). The
+  report tested 2 MHz up to that frequency, and it is 17 MHz clear of LoRa on
+  906.875.
 - **Pins:** the HAT uses GPIO3 and GPIO7, so an I2C clock module on the standard
   pins cannot share the header. Heltec's HT-HC01PHAT V1.0 schematic gives the same
   pins as the overlay here: reset 5, wake 3, busy 7, interrupt 25, SPI 8 to 11.
