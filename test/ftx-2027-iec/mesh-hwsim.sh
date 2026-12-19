@@ -33,6 +33,8 @@
 # (ftx_setup.radio_join_commands). The host takes its address through its
 # start-up gate, and a host that comes back while another serves finds it
 # over the mesh and holds the address back (BB-37, host-gate-hwsim.py).
+# Each node's Ethernet port holds its administrator address beside the mesh,
+# and the other node reaches port 22 on it over the cable.
 # `SIMULATED`: no propagation, no real driver, no HaLow.
 
 set -eu
@@ -289,6 +291,15 @@ sleep 10
 after=$(in_node a cat /sys/class/net/br0/statistics/rx_packets)
 check "no loop: br0 on node A sees almost no traffic while idle" test "$((after - before))" -lt 200
 check "with the cable in, the phone still reaches the host" ip netns exec ftxphone ping -c 3 -W 3 "$host_ip"
+# The administrator's address on the Ethernet port, from the rendered
+# uplink.network (Program Owner, 2026-12-19: SSH "over any means"): node B
+# opens a TCP connection to port 22 on node A's address over the cable, where a
+# stand-in listener answers (no sshd runs inside these namespaces).
+check "networkd gives node A's Ethernet port its administrator address" in_node a sh -c 'ip -br addr show eth0 | grep -q "169.254.77.1/16"'
+in_node a python3 -c 'import socket; s = socket.socket(); s.settimeout(30); s.bind(("169.254.77.1", 22)); s.listen(); c, _ = s.accept(); c.close()' &
+sleep 1
+check "node B reaches port 22 on node A's administrator address over the cable" in_node b python3 -c 'import socket; socket.create_connection(("169.254.77.1", 22), 5).close()'
+wait
 in_node a ip link set mesh0 down
 sleep 8
 check "with the radio mesh down, node A's originator address is still the anchor's" in_node a sh -c 'batctl meshif bat0 originators | head -1 | grep -q "MainIF/MAC: bat0anchor/"'
