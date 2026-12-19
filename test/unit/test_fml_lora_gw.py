@@ -1495,6 +1495,8 @@ def test_an_impossible_position_is_refused(bad: str) -> None:
     for xml in (_pli_at(bad), _pli_at("38.8", bad if bad != "-90.01" else "181")):
         assert isinstance(only(t.from_tak(xml, 1.0)), gw.Refused)
     out = only(t.from_tak(_pli_at("38.8"), 1.0))  # the next good one still goes
+    assert not isinstance(out, gw.Refused)
+    pytest.importorskip("meshtastic")
     assert gw.encode(out, "gw")[0]
 
 

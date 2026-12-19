@@ -887,7 +887,7 @@ device, but do not use it: four synthetic phones still read `Connected` a minute
 after they closed. nginx sees the browser's address, which links the browser to
 the TAK connection on the same phone.
 
-**Limits the design has to handle**
+#### Limits the design has to handle
 
 - A phone may suspend its TAK app when the person switches to the browser, so a
   closed connection is not proof of a fault. Use the last few minutes, not this
