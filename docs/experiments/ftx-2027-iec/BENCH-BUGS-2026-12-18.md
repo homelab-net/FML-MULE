@@ -48,6 +48,7 @@ the row if it does not fail.
 | [x] | BB-25 | OpenTAKServer lists phones as connected after they have gone | Run |
 | [part] | BB-26 | The status page confirms a clock that is 44 s slow | Run |
 | [x] | BB-27 | A HaLow HAT and a USB mesh radio can swap interface names | Read |
+| [x] | BB-28 | Nothing on the status page shows a weak power supply | Run |
 
 A tick means the code is changed and its unit test failed before and passes after.
 No fix here has run on a Pi yet unless its section says so.
@@ -64,6 +65,12 @@ request 332) rewrites. Do them after it merges, or on its branch.
   /var/lib/systemd/timesync/clock: Fri 2026-12-18 14:25:03 MST". systemd reads
   that file's time at start. The installer replaced `systemd-timesyncd` with
   chrony, so nothing updates the file any more.
+- **Worse than it looked:** the TAK certificates are made during setup, so a clock that
+  goes back to before then makes them not valid yet. After the 20:04 restart the Pi
+  read 14:37 and its certificates began at 17:03. The gateway failed its certificate
+  check 38 times, and a phone has to pass the same check. The gateway collects the
+  phones' clock samples, so the host could not correct itself either. Setting the
+  clock fixed it at once.
 - **Fix:** keep that file's time current, for example from the existing
   `ftx-clock` timer and at shutdown. Update it only while the clock is not
   behind the file, so that a wrong clock cannot pull it back. The clock must
@@ -304,6 +311,16 @@ request 332) rewrites. Do them after it merges, or on its branch.
 - **Fix:** name the radios by their driver: `halow0` and `wmesh0`. The installer moves
   a node file that has the old names.
 - **Proof:** render tests; then a Pi with both radios, restarted several times.
+
+## BB-28: nothing on the status page shows a weak power supply
+
+- **Run:** after a restart at about 20:04 the host's kernel logged "Undervoltage
+  detected!" 20 times in 10 minutes. The Pi carried a RAK4631 and a USB mesh radio.
+  Its supply and cable were not recorded.
+- **Fix:** a power row, from `vcgencmd get_throttled`.
+- **Left to do:** find a supply that stays above the limit with every radio sending. A
+  HaLow HAT takes its power from the Pi too. Whether the weak supply has anything to
+  do with the RAK4631's silence after a start is not known.
 
 ## For the setup redesign (pull request 332)
 

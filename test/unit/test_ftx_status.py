@@ -326,3 +326,14 @@ def test_the_clock_row_says_who_set_it_and_fails_when_phones_differ(
     assert st.clock_note(path).endswith("the phones are 44 s ahead of it")
     path.write_text(json.dumps({"source": "none"}))
     assert "setup page" in st.clock_note(path)
+
+
+def test_a_weak_power_supply_is_shown() -> None:
+    """BB-28: 20 undervoltage events in 10 minutes, and nothing on the page."""
+    (now,) = st.power_row("throttled=0x50005\n")
+    (before,) = st.power_row("throttled=0x50000\n")
+    assert now["state"] == before["state"] == "bad"
+    assert "now" in now["note"] and "since the last start" in before["note"]
+    assert st.power_row("throttled=0x0\n") == [{"label": "Power supply", "state": "ok"}]
+    assert st.power_row("throttled=?")[0]["state"] == "unknown"
+    assert st.power_row(None) == []  # not a Raspberry Pi

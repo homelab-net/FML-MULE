@@ -67,6 +67,7 @@ RESTART_LOOP = 3
 IP = "/usr/sbin/ip"
 IW = "/usr/sbin/iw"
 BATCTL = "/usr/sbin/batctl"
+VCGENCMD = "/usr/bin/vcgencmd"
 
 Check = Callable[[], str]
 
@@ -393,6 +394,27 @@ def mesh_presence(
     return rows
 
 
+def power_row(text: str | None) -> list[dict[str, str]]:
+    """Report undervoltage since start, from ``vcgencmd get_throttled``.
+
+    Raspberry Pi documentation, vcgencmd: bit 0 is "Undervoltage detected" and
+    bit 16 "Undervoltage has occurred". No row on a board without the command.
+    """
+    if text is None or "=" not in text:
+        return []
+    try:
+        bits = int(text.strip().split("=", 1)[1], 16)
+    except ValueError:
+        return [{"label": "Power supply", "state": "unknown"}]
+    if bits & 0x1:
+        note = "too weak now: use the official supply and cable"
+    elif bits & 0x10000:
+        note = "was too weak since the last start: check the supply and cable"
+    else:
+        return [{"label": "Power supply", "state": "ok"}]
+    return [{"label": "Power supply", "state": "bad", "note": note}]
+
+
 def mesh_joined(
     name: str, links: object, info: str | None, neighbours: str | None
 ) -> dict[str, str]:
@@ -490,6 +512,7 @@ def main(argv: list[str]) -> int:
         {**r, "note": clock_note()} if r["label"] == "Clock confirmed" else r
         for r in evaluate(checks_for(node, authority))
     ] + mesh_presence(node)
+    results += power_row(output([VCGENCMD, "get_throttled"]))
     results += mesh_state(node) + link_checks(peers(node))
     write(node, results, a.out)
     return 0

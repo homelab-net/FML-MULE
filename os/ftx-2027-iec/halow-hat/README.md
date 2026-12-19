@@ -33,20 +33,30 @@ supply either, because it runs on the host's kernel.
 | `halow-mesh.conf.example` | An 802.11s mesh profile for the bench test |
 
 Not in the repository: Morse's firmware (fetched by the build) and Heltec's board
-file `bcf_HC01P-V2.bin` (download it from Heltec's HT-HC01P V2 page, under BCF,
-or copy it from `/lib/firmware/morse/` on Heltec's OpenWrt image).
+file `bcf_HC01P-V2.bin` (download it from
+<https://resource.heltec.cn/download/HT-HC01P_V2/BCF/driver_1_15_3>; on 2026-12-18 it
+was 1,113 bytes, SHA-256 starting `cfff9880cae774b6`; a V1 card needs the other file,
+`bcf_HC0P.bin`; Heltec names driver 1.15.3 and this bundle has 1.17.9, so the first
+start shows whether they match; or copy it from `/lib/firmware/morse/` on Heltec's OpenWrt image).
 
 ## Before transmitting
 
 - **FCC:** Heltec's grant 2A2GJ-HT-HC01 names model HT-HC01 (903.5-926.5 MHz,
-  antenna up to 2.5 dBi). Whether it covers the HC01P V2 card is not confirmed.
-  Check the card's label for an FCC ID before the first transmission.
+  antenna up to 2.5 dBi, 20 cm from people). The test report behind it,
+  TBR-C-202601-0040-1, lists HT-HC01P among its models, and Heltec keeps both with its
+  HT-HC01P V2 files. Neither names V2, so check that the card's label
+  reads `2A2GJ-HT-HC01` before the first transmission.
 - **Channel:** the HaLow channel is not settled (`regions/us-915/profile.yml`,
   `halow.default_channel: TBD`, trade `TBR-RF-02`). Read the Meshtastic radios'
   LoRa frequency in the Meshtastic app and choose a HaLow channel from Morse's
   US table that does not overlap it. Use the same channel on both nodes.
+  Proposed, not decided: channel 46, operating class 2 (2 MHz at 925.0 MHz). The
+  report tested 2 MHz up to that frequency, and it is 17 MHz clear of LoRa on 906.875.
 - **Pins:** the HAT uses GPIO3 and GPIO7, so an I2C clock module on the standard
-  pins cannot share the header.
+  pins cannot share the header. Heltec's HT-HC01PHAT V1.0 schematic gives the same
+  pins as the overlay here: reset 5, wake 3, busy 7, interrupt 25, SPI 8 to 11.
+- **Power:** the HAT runs from the Pi's 5 V pins. Check
+  `vcgencmd get_throttled` before and after fitting it: `0x0` is good.
 - **Measurement record:** before any throughput or signal figure, record
   antenna, separation, orientation and transmit power
   (`docs/evidence/README.md`).
