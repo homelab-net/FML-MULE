@@ -10,6 +10,7 @@ import http.client
 import importlib.util
 import json
 import stat
+import subprocess
 import sys
 import threading
 import types
@@ -309,3 +310,28 @@ def test_access_nodes_check_every_minute_and_the_host_does_not(
     install = (HERE / "install.sh").read_text()
     assert "ftx-map-sync.timer ftx-ap-sync.timer" in install
     assert "systemctl disable ftx-ap-sync.timer" in install
+
+
+def test_a_password_change_that_stops_half_way_is_tried_again(
+    pair: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """BB-16: secrets.env already had the new password, so no check retried it."""
+    _host, client = pair
+    restarts: list[list[str]] = []
+
+    def apply(where: Path, password: str) -> None:
+        def run(cmd: list[str], **_k: object) -> None:
+            restarts.append(cmd)
+            if len(restarts) == 1:
+                raise subprocess.CalledProcessError(1, cmd)
+
+        ap.set_password(where, password, tmp_path / "root", run, quiet)
+
+    def fetch(_conf: Path, _token: str) -> str:
+        return NEW
+
+    with pytest.raises(subprocess.CalledProcessError):
+        ap.pull(client, fetch, apply)
+    assert ap.pull(client, fetch, apply) is True
+    assert len(restarts) == 2
+    assert ap.pull(client, fetch, apply) is False  # done: not restarted again
