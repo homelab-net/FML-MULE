@@ -9,13 +9,16 @@ it is absent (CI); the bench host runs it.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import base64
 import importlib.util
 import json
 import random
+import socket
 import sys
 import time
+import types
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -128,7 +131,7 @@ def test_pli_without_a_point_is_refused_not_fatal() -> None:
 
 def test_oversize_message_is_refused_not_truncated() -> None:
     xml = chat_xml("IP1", IP_UID, ROOM, ROOM, "x" * 300)
-    out = only(tr().from_tak(xml, 0))
+    out, _notice = tr().from_tak(xml, 0)
     assert isinstance(out, gw.Refused)
     assert "231" in out.reason
 
@@ -372,9 +375,9 @@ def test_the_echo_of_a_relayed_real_uid_is_dropped() -> None:
 def test_a_carried_uid_shrinks_the_chat_budget() -> None:
     t = tr()
     text = "y" * 150
-    assert isinstance(t._lora_chat("^all", "IP1", ROOM, text), gw.LoraOut)
+    assert isinstance(only(t._lora_chat("^all", "IP1", ROOM, text)), gw.LoraOut)
     long_uid = "S-1-5-21-" + "1" * 60
-    out = t._lora_chat("^all", "IP1", ROOM, text, long_uid)
+    out = t._lora_chat("^all", "IP1", ROOM, text, long_uid)[0]
     assert isinstance(out, gw.Refused)
 
 
@@ -1473,3 +1476,124 @@ def test_a_heartbeat_with_a_malformed_blocklist_digest_is_dropped() -> None:
         ).encode()
         raw = gw.HEARTBEAT_MAGIC + body + b" " + gw._heartbeat_tag(HB_KEY, body)
         assert gw.read_heartbeat(_hb_packet(raw), 1, HB_KEY, {}) is None, bad
+
+
+# --- bench bugs of 2026-12-18 (BENCH-BUGS-2026-12-18.md) --------------------------
+
+
+def _pli_at(lat: str, lon: str = "-104.8", uid: str = IP_UID) -> bytes:
+    ev = ET.fromstring(pli_xml("IP1", uid))  # noqa: S314 - built by this test
+    ev.find("point").set("lat", lat)
+    ev.find("point").set("lon", lon)
+    return ET.tostring(ev)
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf", "500", "-90.01"])
+def test_an_impossible_position_is_refused(bad: str) -> None:
+    """BB-9: encode() raised, and the gateway process ended."""
+    t = tr()
+    for xml in (_pli_at(bad), _pli_at("38.8", bad if bad != "-90.01" else "181")):
+        assert isinstance(only(t.from_tak(xml, 1.0)), gw.Refused)
+    out = only(t.from_tak(_pli_at("38.8"), 1.0))  # the next good one still goes
+    assert gw.encode(out, "gw")[0]
+
+
+def _bare_gateway() -> object:
+    ns = argparse.Namespace(
+        uid="gw", room=["All Chat Rooms"], lora_format="tak", pli_interval=60.0
+    )
+    return gw.Gateway(ns)
+
+
+def test_one_bad_message_costs_only_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    g = _bare_gateway()
+    sent: list = []
+
+    def send(out: object) -> None:
+        if not sent:
+            sent.append("raised")
+            raise OverflowError("value too large")
+        sent.append(out)
+
+    monkeypatch.setattr(g, "lora_send", send)
+    g.take(_pli_at("38.8", uid="ANDROID-one"), "tak")
+    g.take(_pli_at("38.8", uid="ANDROID-two"), "tak")
+    assert sent[1].uid == "ANDROID-two"
+    assert g.stats["refused"] == 1
+
+
+def test_setting_the_clock_back_does_not_stop_positions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BB-14: the interval was measured with the time of day."""
+    g, sent = _bare_gateway(), []
+    monkeypatch.setattr(g, "lora_send", sent.append)
+    wall, ticks = [1_000_000.0], [50.0]
+    monkeypatch.setattr(gw.time, "time", lambda: wall[0])
+    monkeypatch.setattr(gw.time, "monotonic", lambda: ticks[0])
+    g.take(_pli_at("38.8"), "tak")
+    wall[0] -= 4 * 3600
+    ticks[0] += 61
+    g.take(_pli_at("38.9"), "tak")
+    assert len(sent) == 2
+
+
+def test_dropped_held_messages_are_counted_and_logged(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """BB-20."""
+    g, ticks = _bare_gateway(), [0.0]
+    monkeypatch.setattr(gw.time, "monotonic", lambda: ticks[0])
+    asyncio.run(g.tak_send(b"one"))
+    ticks[0] = gw.QUEUE_AGE_S + 1
+    asyncio.run(g.tak_send(b"two"))
+    assert [d for _t, d in g.pending] == [b"two"]
+    assert g.stats["expired"] == 1
+    assert "held too long" in capsys.readouterr().out
+
+
+def test_a_failed_background_task_ends_the_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BB-20: the watchdog alone kept a dead relay looking healthy."""
+    exits: list[int] = []
+    monkeypatch.setattr(gw.os, "_exit", exits.append)
+
+    async def fails() -> None:
+        raise RuntimeError("serial port gone")
+
+    async def finishes() -> None:
+        return
+
+    async def run() -> None:
+        for coro in (finishes(), fails()):
+            task = asyncio.create_task(coro)
+            task.add_done_callback(gw.task_ended)
+            await asyncio.wait([task])
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert exits == [gw.TASK_FAILED_EXIT]
+
+
+def test_the_sender_of_a_chat_that_is_too_long_is_told() -> None:
+    """BB-20."""
+    t = tr()
+    xml = chat_xml("IP1", IP_UID, ROOM, ROOM, "x" * 400)
+    refused, notice = t.from_tak(xml, 1.0)
+    assert isinstance(refused, gw.Refused)
+    chat = ET.fromstring(notice.xml).find("detail/__chat")  # noqa: S314
+    assert (notice.to_uid, chat.get("id")) == (IP_UID, IP_UID)
+    # The server sends it back to us too; that must not start a loop.
+    assert t.from_tak(notice.xml, 2.0) == []
+
+
+def test_a_silent_server_connection_is_dropped_by_the_kernel() -> None:
+    """BB-20: data to a host that lost power counted as sent for minutes."""
+    if not hasattr(socket, "TCP_USER_TIMEOUT"):
+        pytest.skip("Linux only")
+    with socket.socket() as sock:
+        writer = types.SimpleNamespace(get_extra_info=lambda _name: sock)
+        gw.lose_silent_server(writer)
+        got = sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT)
+    assert got == gw.SERVER_SILENT_MS

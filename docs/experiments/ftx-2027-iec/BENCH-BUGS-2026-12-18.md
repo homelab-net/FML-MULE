@@ -29,18 +29,18 @@ the row if it does not fail.
 | [part] | BB-6 | A second node cannot join the host by cable | Run |
 | [x] | BB-7 | NetworkManager takes the mesh radio down at start, and nothing retries | Run |
 | [x] | BB-8 | The status page reads `ok` for a mesh radio that is down | Run |
-| [ ] | BB-9 | One impossible position stops the LoRa gateway | Run in part |
+| [x] | BB-9 | One impossible position stops the LoRa gateway | Run in part |
 | [ ] | BB-10 | Setup requests can overwrite or delete each other | Read |
 | [ ] | BB-11 | The page says saved or requested when the step failed | Read |
 | [ ] | BB-12 | A failed configuration locks the node | Read |
 | [ ] | BB-13 | The setup page cannot read the duplicate callsign report | Run |
-| [ ] | BB-14 | Setting the clock back stops phone positions over LoRa | Run |
+| [x] | BB-14 | Setting the clock back stops phone positions over LoRa | Run |
 | [ ] | BB-15 | Adding users while TAK restarts loses the new passwords | Run in part |
 | [ ] | BB-16 | A client node that fails to take a new Wi-Fi password never retries | Read |
 | [ ] | BB-17 | A standby can take over with an old copy and not say so | Read |
 | [ ] | BB-18 | A takeover that fails part way blocks every later one | Read |
 | [ ] | BB-19 | The end-of-exercise wipe stops at its first step on a client node | Run in part |
-| [ ] | BB-20 | The gateway loses messages without a log line | Read |
+| [x] | BB-20 | The gateway loses messages without a log line | Read |
 | [ ] | BB-21 | The participant page is wrong or silent on points people need | Read |
 | [ ] | BB-22 | The exercise name is not escaped on the participant page | Run |
 | [ ] | BB-23 | Approved nodes cannot be removed, and a standby without a radio is not flagged | Read |
@@ -235,6 +235,10 @@ request 332) rewrites. Do them after it merges, or on its branch.
 - A background task that ends with an error is never noticed, and the watchdog
   keeps reporting a healthy service.
 - A chat too long for LoRa is refused in the log only. The sender is not told.
+- **Fix:** drops are logged and counted, and a failed task ends the process so that
+  systemd starts it again. The kernel drops a server connection whose data stays
+  unacknowledged for 30 s. The sender of a long chat gets a notice from the gateway.
+  Messages sent in the time before a dead server is noticed are still lost.
 
 ## BB-21: the participant page
 
