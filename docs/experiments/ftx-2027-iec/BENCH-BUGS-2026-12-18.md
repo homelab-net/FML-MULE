@@ -311,6 +311,30 @@ batman-adv, bridge, dummy and `mt76x2u` modules. It has not been started on a Pi
 The Pis run 6.18.50, and Morse publishes no 6.18 branch of its Raspberry Pi kernel,
 so repeat the basic checks after the change.
 
+One 30 s SDR scan of 902 to 928 MHz, uncalibrated and indoors, had the fewest strong
+bursts from 923 to 928 MHz. Use it as a starting point for the HaLow channel, not as
+the choice.
+
+## Proposed next test: three nodes with phones behind each
+
+The Program Owner asked for this on 2026-12-18. The steps are a proposal.
+
+The third node is a spare computer with a USB Wi-Fi adapter and an SDR:
+
+| Part | Use as a node |
+| --- | --- |
+| USB Wi-Fi adapter (RTL8812AU) | Access point for its own phones. Its driver has no mesh mode |
+| Ethernet | The only link to the other nodes |
+| SDR, LoRa | Receive only: signal power, not message content |
+| SDR, HaLow | Receive only: signal and channel, not data |
+
+1. Fix BB-6. No second node can join by cable before that.
+2. Install this build on the second Pi.
+3. Run the third node in a virtual machine, apart from the computer's other services.
+4. Put synthetic phones behind each node. Send chat and positions between all three,
+   then cut one link at a time and record what still arrives.
+5. Repeat with an iPhone and an Android phone, and over HaLow once it is fitted.
+
 ## Not a bug to fix here
 
 - A host has no SSH over its Ethernet port, because that port carries
