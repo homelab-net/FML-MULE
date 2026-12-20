@@ -147,3 +147,43 @@ def test_a_mesh_radio_that_stays_without_carrier_is_restarted() -> None:
     assert stuck(["wmesh0"], [down], {}.get) == []
     assert stuck(["wmesh0"], [member("wmesh0", UP)], ages.get) == []
     assert stuck(["wmesh0"], [], ages.get) == []
+
+
+def test_the_mesh_prefers_5_ghz_over_halow() -> None:
+    """Program Owner, 2026-12-19: 5 GHz first, HaLow when it fails."""
+    rank = runpy.run_path(str(SCRIPT))["rank"]
+    node = {
+        "mesh_links": ["halow0", "wmesh0"],
+        "mesh_drivers": {"halow0": "morse", "wmesh0": "mt76x2u"},
+        "uplink_interface": "eth0",
+    }
+    links = anchored(*(member(n, UP) for n in ("halow0", "wmesh0", "eth0")))
+    current: dict[str, int | None] = {"halow0": 0, "wmesh0": 0}
+    for _ in range(2):  # a second run changes nothing
+        calls: list[tuple[str, int]] = []
+        rank(node, links, current.get, lambda *a, out=calls: out.append(a))
+        current.update(calls)
+        assert current == {"halow0": 128, "wmesh0": 0}
+    assert calls == []
+
+
+@pytest.mark.parametrize(("master", "penalty"), [(None, 0), ("bat0", None)])
+def test_ranking_leaves_absent_or_unreadable_members_alone(
+    master: str | None, penalty: int | None
+) -> None:
+    rank = runpy.run_path(str(SCRIPT))["rank"]
+    node = {"mesh_links": ["halow0"], "mesh_drivers": {"halow0": "morse"}}
+    calls: list[tuple[str, int]] = []
+    links = anchored(member("halow0", UP, master))
+    rank(node, links, lambda _: penalty, lambda *a: calls.append(a))
+    assert calls == []
+
+
+def test_the_halow_driver_name_matches_the_rendered_one() -> None:
+    import sys
+
+    sys.path.insert(0, str(SCRIPT.parent))
+    import ftx_render
+
+    penalties = runpy.run_path(str(SCRIPT))["HOP_PENALTY"]
+    assert set(penalties) == {ftx_render.MESH_DRIVERS["halow"]}

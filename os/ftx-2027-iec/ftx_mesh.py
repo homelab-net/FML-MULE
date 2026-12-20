@@ -41,6 +41,13 @@ SYSTEMCTL = "/usr/bin/systemctl"
 #: A supplicant that has run this long without its radio gaining carrier is
 #: started again. A mesh point has carrier once it has joined, even alone.
 STUCK_S = 60.0
+#: batman-adv's per-interface hop penalty (0 to 255), by radio driver; every
+#: other member keeps 0. BATMAN_IV ranks links by packet loss, not speed, so a
+#: clean HaLow link beat a 5 GHz link that lost 5 %. The Program Owner's order
+#: (2026-12-19) is 5 GHz, then HaLow. In virtual links on a Pi (batman-adv
+#: 2025.4), 128 kept the fast link at 20 % loss and left it at 35 %; 64 left it
+#: at 20 %. A bench value: no HaLow radio has run yet (O-15).
+HOP_PENALTY = {"morse": 128}
 Inventory = list[dict[str, Any]]
 
 
@@ -164,6 +171,51 @@ def apply(args: list[str]) -> None:
     subprocess.run([IP, "link", "set", "dev", *args], check=True)  # noqa: S603
 
 
+def hop_penalty(name: str) -> int | None:
+    """Return the interface's hop penalty, or None when batctl cannot say."""
+    result = subprocess.run(  # noqa: S603
+        [BATCTL, "hardif", name, "hop_penalty"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    text = result.stdout.strip()
+    return int(text) if result.returncode == 0 and text.isdigit() else None
+
+
+def set_hop_penalty(name: str, value: int) -> None:
+    """Rank one mesh member; a refusal is printed and tried again next run."""
+    result = subprocess.run(  # noqa: S603
+        [BATCTL, "hardif", name, "hop_penalty", str(value)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        print(f"{name}: hop penalty {value} refused: {result.stderr.strip()}")
+
+
+def rank(
+    node: dict[str, Any],
+    links: Inventory,
+    read: Callable[[str], int | None] = hop_penalty,
+    update: Callable[[str, int], None] = set_hop_penalty,
+) -> None:
+    """Give each radio in bat0 its place in the link order (HOP_PENALTY).
+
+    The kernel forgets the value when an interface goes away, so every run
+    checks it.
+    """
+    members = {x.get("ifname") for x in links if x.get("master") == MESH}
+    drivers = node.get("mesh_drivers", {})
+    for name in node.get("mesh_links", []):
+        if name not in members:
+            continue
+        wanted = HOP_PENALTY.get(drivers.get(name, ""), 0)
+        if read(name) not in (None, wanted):
+            update(name, wanted)
+
+
 def reconcile(
     manifest: Path,
     read: Callable[[], Inventory] = inventory,
@@ -193,3 +245,4 @@ if __name__ == "__main__":
     ):
         restart(radio)
     reconcile(MANIFEST)
+    rank(json.loads(MANIFEST.read_text()), inventory())

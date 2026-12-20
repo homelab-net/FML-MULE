@@ -49,6 +49,8 @@ ADR, trade or CONOPS text.
 - **One layer 2 segment.** Each node bridges its access point and
   `bat0` in `br0`. HaLow and Alfa are separate mesh members. The
   provisioning cable also joins through the mesh (`FML-ADR-056`).
+  The mesh prefers the Alfa's 5 GHz link and moves to HaLow when it gets
+  poor or stops (`ftx_mesh.py`; Program Owner, 2026-12-19).
   Remove the cable for radio acceptance. All nodes share the deployment
   prefix and issue addresses from disjoint pools.
 - **One authority.** Node A hosts OpenTAKServer initially. Node B is
