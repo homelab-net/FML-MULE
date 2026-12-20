@@ -1315,4 +1315,5 @@ def test_a_phone_s_internet_check_reaches_the_common_page(tmp_path: Path) -> Non
         assert "error_page 502 504 =200 /index.html;" in root
         assert "ftx_go.py" in (out / "etc/systemd/system/ftx-go.service").read_text()
         join = (out / "var/lib/fml-ftx/www/join.html").read_text()
+        assert 'href="https://ots.ftx.lan/setup/">Administrator</a>' in join
         assert "<code>ots.ftx.lan</code>" in join and "<form" not in join

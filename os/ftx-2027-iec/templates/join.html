@@ -10,11 +10,13 @@ h1 { font-size: 1.5rem; } h2 { font-size: 1.2rem; margin-top: 1.6rem; }
 li { margin: .5rem 0; } small { color: #555; }
 .tabs a, .button { display: inline-block; padding: .7rem 1rem; margin: .2rem .3rem .2rem 0; border: 2px solid #1a4f8a; border-radius: 8px; text-decoration: none; color: #1a4f8a; }
 .tabs a.on, .button { background: #1a4f8a; color: #fff; }
+.admin { float: right; margin: .3rem 0 0 .6rem; padding: .35rem .7rem; border: 1px solid #555; border-radius: 6px; color: #555; font-size: .85rem; text-decoration: none; }
 .note { border-left: 4px solid #b26a00; padding: .3rem .8rem; }
 code { font-size: 1.05em; }
 </style>
 </head>
 <body>
+<a class="admin" href="https://ots.${domain}/setup/">Administrator</a>
 <h1>Join ${deployment_name}</h1>
 <p>You are on MULE <b>${node_name}</b>. This is an exercise system. It does
 <b>not</b> replace your radio or 911.</p>
