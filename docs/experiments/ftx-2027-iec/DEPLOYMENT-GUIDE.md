@@ -1004,10 +1004,11 @@ time the wizard's page is opened, so block from the wizard.
   to `atak/imagery/` (or opens it with ATAK). It then works with no network.
 - **iTAK, live map:** save the map source file from the portal. In iTAK open
   Settings, Map Source, the plus sign, Add Map Source, and pick the file. These
-  steps are `UNVERIFIED` on this build. An iTAK phone did stream tiles from an
-  earlier bench node (`docs/evidence/TBR-MAP-01/`, 2026-09-04 and 2026-09-05).
-  The imagery on the Program Owner's iPhone on 2026-12-19 came from a package
-  uploaded earlier, so it is not evidence for this build.
+  steps are `UNVERIFIED` on this build. In September 2026 the Program Owner's
+  iPhone used the same kind of file. The file held only an address, over plain
+  `http`; the phone then fetched the tiles from the bench node and kept copies
+  (`docs/evidence/TBR-MAP-01/`, 2026-09-04 and 2026-09-05). How that file
+  reached the phone was not recorded.
 - **iTAK, offline copy:** with the live map selected and the phone on the MULE's
   Wi-Fi, use iTAK's download-area tool. iTAK does not document MBTiles import.
   Its menu has "Import Saved Maps"; what that accepts is not known. Record the

@@ -65,6 +65,13 @@ HANDLER += (
 """
     + patch.CONSUME.format(queue="callsign")
     + patch.CONSUME.format(queue="uid")
+    + """
+    def handle_cot(self, event):
+        if event and not self.uid:
+            self.parse_device_info(event)
+            with self.app.app_context():
+"""
+    + patch.PUBLISH
 )
 
 
@@ -219,3 +226,55 @@ def test_a_phones_newest_session_reads_and_an_old_one_leaves_its_routes() -> Non
     assert out.count("arguments=ftx_newest_first()") == 2
     assert "self.unbind_rabbitmq_queues()" not in out and out.count("end_session(") == 1
     assert patch.patch_eud_handler(out) == out
+
+
+def _early_handler(sent: list, warned: list) -> object:
+    """Return a patched handler whose phone is known once it sends a position."""
+    import contextlib
+    import types
+
+    out = patch.patch_eud_handler(HANDLER)
+    assert patch.patch_eud_handler(out) == out
+    session = types.SimpleNamespace(close=lambda: None)
+    db = types.SimpleNamespace(
+        session=session, engine=types.SimpleNamespace(dispose=lambda: None)
+    )
+    scope: dict = {}
+    names = {"sqlalchemy": None, "db": db}
+    exec(compile(out, "synthetic-EudHandler.py", "exec"), names, scope)  # noqa: S102
+    handler = scope["EudHandler"]()
+    handler.uid, handler.is_ssl = None, True
+    handler.app = types.SimpleNamespace(app_context=contextlib.nullcontext)
+    handler.logger = types.SimpleNamespace(warning=warned.append)
+
+    def identify(event: str) -> None:
+        if event.startswith("position"):
+            handler.uid = "PHONE-1"
+
+    handler.parse_device_info = identify
+    handler.publish_cot = lambda event: sent.append((handler.uid, event))
+    return handler
+
+
+def test_a_message_sent_before_the_first_position_is_kept() -> None:
+    """BB-57: an iPhone's first chat came 27 s after joining and was lost."""
+    sent: list = []
+    handler = _early_handler(sent, [])
+    handler.handle_cot("chat 1")  # type: ignore[attr-defined]
+    handler.handle_cot("chat 2")  # type: ignore[attr-defined]
+    assert sent == []
+    handler.handle_cot("position")  # type: ignore[attr-defined]
+    handler.handle_cot("chat 3")  # type: ignore[attr-defined]
+    # The position goes first, so receivers know the sender; each event once.
+    assert sent == [("PHONE-1", e) for e in ("position", "chat 1", "chat 2", "chat 3")]
+
+
+def test_a_phone_that_never_says_who_it_is_cannot_fill_memory() -> None:
+    sent: list = []
+    warned: list = []
+    handler = _early_handler(sent, warned)
+    for n in range(patch.EARLY_EVENTS + 2):
+        handler.handle_cot(f"chat {n}")  # type: ignore[attr-defined]
+    handler.handle_cot("position")  # type: ignore[attr-defined]
+    assert len(sent) == patch.EARLY_EVENTS + 1 and len(warned) == 2
+    assert sent[1] == ("PHONE-1", "chat 2")

@@ -241,11 +241,15 @@ class Phone:
         self.context.load_cert_chain(str(files["certificateLocation"]))
         self.link: ssl.SSLSocket | None = None
 
-    def connect(self, check_name: bool = True) -> None:
-        """Connect to the address in the file."""
+    def connect(self, check_name: bool = True, first: str = "") -> None:
+        """Connect to the address in the file, perhaps with a message first."""
         self.context.check_hostname = check_name
         raw = socket.create_connection((self.host, self.port), timeout=8)
         self.link = self.context.wrap_socket(raw, server_hostname=self.host)
+        if first:
+            # A person can type before the phone knows where it is (BB-57).
+            self.link.sendall(event(self.uid, self.callsign, first))
+            time.sleep(2)
         self.link.sendall(event(self.uid, self.callsign))
 
     def hears(self, text: str, seconds: float) -> bool:
@@ -572,6 +576,17 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
                 text = f"check {secrets.token_hex(4)}"
                 sender.link.sendall(event(sender.uid, sender.callsign, text))
                 report.add("a message to everyone arrives", reader.hears(text, 12))
+            sender, reader = live
+            assert sender.link is not None
+            sender.link.close()
+            text = f"early {secrets.token_hex(4)}"
+            # A new phone to the server: it has never sent a position.
+            sender.uid = f"RUN-{uuid.uuid4()}"
+            sender.connect(check_name=False, first=text)
+            report.add(
+                "a message typed before the first position arrives",
+                reader.hears(text, 12),
+            )
             report.attempt("the common page now opens the web map", page_is("/map"))
         for phone in live:
             if phone.link:

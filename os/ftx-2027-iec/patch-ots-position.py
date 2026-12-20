@@ -340,7 +340,34 @@ END_SESSION = """            # FTX: a newer session of this phone keeps its rout
                 ),
             )
 """  # noqa: E501
+#: EudHandler.handle_cot, where it passes an event on. A phone is known from its
+#: first position; OpenTAKServer drops what it sends before that (BB-57).
+PUBLISH = """                db.session.close()
+                db.engine.dispose()
+
+        self.publish_cot(event)
+"""
+#: Events kept for a phone that has not said who it is. A person types only a few
+#: messages in that minute; the limit stops one connection from filling memory.
+EARLY_EVENTS = 50
+PUBLISH_KNOWN = f"""                db.session.close()
+                db.engine.dispose()
+
+        # FTX: keep what a phone sends before its first position.
+        ftx_early = self.__dict__.setdefault("ftx_early", [])
+        if event and self.is_ssl and not self.uid:
+            ftx_early.append(event)
+            if len(ftx_early) > {EARLY_EVENTS}:
+                self.logger.warning("phone not identified, dropping its oldest event")
+                del ftx_early[0]
+            return
+
+        self.publish_cot(event)
+        while ftx_early:
+            self.publish_cot(ftx_early.pop(0))
+"""
 REPLACEMENTS = (
+    (PUBLISH, PUBLISH_KNOWN),
     (
         CONSUME.format(queue="callsign"),
         CONSUME_IMPORT + CONSUME_NEWEST.format(queue="callsign"),
