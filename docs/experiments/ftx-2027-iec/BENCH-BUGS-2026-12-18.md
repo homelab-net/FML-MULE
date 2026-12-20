@@ -405,7 +405,7 @@ No real phone, distance or HaLow was involved.
 | [x] | BB-47 | Heavy chat stops the LoRa gateway | 48 chats a minute: up to 142 s between heartbeats | Up to 83 s, no message dropped |
 | [part] | BB-48 | A join stops if the joining node's page is closed | The approved node did nothing until its page was opened again | The page now says to keep it open. The node should finish by itself |
 | [x] | BB-49 | After a takeover the new host still copies maps from itself | A failed service on the status of a working host | The installer turns the timer off, as it does the other two |
-| [x] | BB-50 | A phone that reconnects loses messages | With its old session still open it got 5 of 12 positions. When the old one closed, its group and mission routes went too. The LoRa gateway's session for a phone did the same once the phone connected itself | RETEST |
+| [x] | BB-50 | A phone that reconnects loses messages | With its old session still open it got 5 of 12 positions. When the old one closed, its group and mission routes went too. The LoRa gateway's session for a phone did the same once the phone connected itself | 12 of 12 with the old session open, after it closed, and after connecting again |
 
 A first takeover left phones without a TAK server for about 11 minutes. A second,
 with these fixes, took 7 minutes 53 seconds: 3 minutes of silence, 2 to set the

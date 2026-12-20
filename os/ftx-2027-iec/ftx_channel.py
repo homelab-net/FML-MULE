@@ -102,28 +102,29 @@ def end_session(
         tell()
         channel.close()
         return
-    # dict.fromkeys: each queue once, in order.
-    queues = list(dict.fromkeys([uid, *(b["queue"] for b in bindings)]))
+    # The broker takes one of these at a time and drops what still waits when the
+    # channel closes, so each step starts from the last one's answer.
+    # The direct-message routes stay, as they did before this (the close overtook
+    # them): what is sent to a phone out of reach waits in its queue.
+    shared = [b for b in bindings if b["queue"] == uid and b["exchange"] != "dms"]
 
-    def look(left: list[str]) -> None:
+    def unbind(left: list[dict[str, str]]) -> None:
         if not left:
             channel.close()
             return
+        channel.queue_unbind(
+            queue=left[0]["queue"],
+            exchange=left[0]["exchange"],
+            routing_key=left[0]["routing_key"],
+            callback=lambda _frame: unbind(left[1:]),
+        )
 
-        def found(frame: Any) -> None:  # noqa: ANN401
-            # Its own reader counts as one.
-            if frame.method.consumer_count <= 1:
-                for b in bindings:
-                    if b["queue"] == left[0]:
-                        channel.queue_unbind(
-                            queue=b["queue"],
-                            exchange=b["exchange"],
-                            routing_key=b["routing_key"],
-                        )
-                if left[0] == uid:
-                    tell()
-            look(left[1:])
+    def found(frame: Any) -> None:  # noqa: ANN401
+        # Its own reader counts as one.
+        if frame.method.consumer_count > 1:
+            channel.close()
+            return
+        tell()
+        unbind(shared)
 
-        channel.queue_declare(queue=left[0], passive=True, callback=found)
-
-    look(queues)
+    channel.queue_declare(queue=uid, passive=True, callback=found)

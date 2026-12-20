@@ -117,8 +117,12 @@ class _Broker:
         method = SimpleNamespace(consumer_count=self.readers[queue])
         callback(SimpleNamespace(method=method))  # type: ignore[operator]
 
-    def queue_unbind(self, queue: str, exchange: str, routing_key: str) -> None:
+    def queue_unbind(
+        self, queue: str, exchange: str, routing_key: str, callback: object
+    ) -> None:
+        assert not self.closed  # the broker drops what waits at the close
         self.unbound.append((queue, exchange, routing_key))
+        callback(None)  # type: ignore[operator]
 
     def close(self) -> None:
         self.closed += 1
@@ -126,6 +130,7 @@ class _Broker:
 
 BINDINGS = [
     {"queue": "UID", "exchange": "groups", "routing_key": "__ANON__.OUT"},
+    {"queue": "UID", "exchange": "missions", "routing_key": "missions"},
     {"queue": "UID", "exchange": "dms", "routing_key": "UID"},
     {"queue": "CALL", "exchange": "dms", "routing_key": "CALL"},
 ]
@@ -134,7 +139,9 @@ BINDINGS = [
 def test_the_last_session_of_a_phone_removes_its_routes() -> None:
     broker, told = _Broker({"UID": 1, "CALL": 1}), []
     fc.end_session(broker, "UID", BINDINGS, lambda: told.append(1))
-    assert len(broker.unbound) == 3 and told == [1] and broker.closed == 1
+    # Direct messages to a phone out of reach wait in its queue.
+    assert [e for _, e, _ in broker.unbound] == ["groups", "missions"]
+    assert told == [1] and broker.closed == 1
 
 
 def test_an_old_session_leaves_the_routes_a_newer_one_reads() -> None:
@@ -144,10 +151,6 @@ def test_an_old_session_leaves_the_routes_a_newer_one_reads() -> None:
     assert broker.unbound == [] and told == [] and broker.closed == 1
     fc.end_session(broker, "UID", BINDINGS, lambda: told.append(1))
     assert broker.closed == 1  # the handler's other thread got here too
-    # Another phone's session under the same callsign: only that queue is kept.
-    broker = _Broker({"UID": 1, "CALL": 2})
-    fc.end_session(broker, "UID", BINDINGS, lambda: told.append(1))
-    assert {q for q, _, _ in broker.unbound} == {"UID"} and told == [1]
 
 
 def test_a_session_that_never_named_a_phone_just_closes() -> None:
