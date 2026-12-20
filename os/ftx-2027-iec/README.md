@@ -29,6 +29,7 @@ change any production decision. Every place it departs from one is listed in
 | `ots_config.py` | Sets the few OpenTAKServer options an offline node needs. |
 | `ots_bootstrap.py` | Replaces OpenTAKServer's published default administrator password, once. |
 | `ftx_setup.py` | The setup wizard: sign-in with the TAK administrator's password, the area of operations and its map pull, issuing and blocking participant accounts, reviewing a native client disconnect, and copying maps between nodes. Installed by `install.sh`: the wizard on the host, the map copy on access nodes, and the root map install (`ftx-maps-apply`) on both. **In progress** (backlog B-16). |
+| `ftx_person.py` | One person's TAK connection file and the short-lived private link to it, for `ftx_setup.py` (B-36). |
 | `templates/` | The configuration files the renderer fills: network, access point, DNS and DHCP, nginx, Martin, and the systemd units in `templates/units/`. |
 | `examples/` | An example deployment and two example nodes in `examples/nodes/`, with fake values only. |
 | `ftx_radio.py` | Checks for a local Meshtastic response without changing settings. Separately sets a Meshtastic radio plugged in by USB to the exercise's channel, region and settings (and, on a node's own gateway radio, the nodes' channel for the TAK host's heartbeat), and writes the channel as the Meshtastic apps' share link for the setup page's QR code. Runs as root in the LoRa gateway's environment. Before each gateway start it finds the node's radio, or sets up a replacement plugged in its place. |

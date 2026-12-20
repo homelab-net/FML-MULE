@@ -1,10 +1,11 @@
 #!/bin/sh
 # Optional FTX browser TLS leaf, using the existing OTS exercise CA.
-# Never replace the native TAK certificate or export any private key.
+# 'tak' renews the TAK server's own certificate, with the same key, for the name
+# phones are given. No private key is exported.
 set -eu
 
 usage() {
-  echo 'usage: ftx-browser-tls.sh issue|select|export-root CA_DIR ots.DOMAIN' >&2
+  echo 'usage: ftx-browser-tls.sh issue|tak|select|export-root CA_DIR ots.DOMAIN' >&2
   exit 2
 }
 [ "$#" -eq 3 ] || usage
@@ -51,6 +52,38 @@ case "$mode" in
     rm "$temp/extensions" "$temp/server.csr"
     chmod 0600 "$temp/server.key"
     mv -T "$temp" "$pair"
+    ;;
+  tak)
+    # OpenTAKServer makes this certificate for "opentakserver" and 10 years. A
+    # phone told ots.DOMAIN refuses it, and an iPhone takes 825 days at most
+    # (BB-56). Same key and authority, so nothing enrolled before is affected.
+    tak="$ca/certs/opentakserver/opentakserver"
+    days=800
+    if openssl verify -CAfile "$ca/ca.pem" -verify_hostname "$host" "$tak.pem" >/dev/null 2>&1; then
+      echo 'TAK certificate already suits this name.' >&2
+      exit 0
+    fi
+    umask 077
+    temp=$(mktemp -d "$ca/.ftx-tak.XXXXXX")
+    trap 'rm -rf "$temp"' EXIT
+    printf '%s\n' 'basicConstraints=critical,CA:FALSE' \
+      'keyUsage=critical,digitalSignature,keyEncipherment' \
+      'extendedKeyUsage=serverAuth,clientAuth' \
+      "subjectAltName=DNS:$host,DNS:opentakserver" >"$temp/extensions"
+    subject=$(openssl x509 -in "$tak.pem" -noout -subject -nameopt compat | sed 's/^subject=//')
+    openssl req -new -sha256 -key "$tak.nopass.key" -subj "$subject" -out "$temp/tak.csr"
+    openssl x509 -req -sha256 -days "$days" -in "$temp/tak.csr" \
+      -CA "$ca/ca.pem" -CAkey "$ca/ca-do-not-share.key" -passin stdin \
+      -set_serial "0x$(openssl rand -hex 16)" -extfile "$temp/extensions" \
+      -out "$temp/tak.pem"
+    openssl verify -CAfile "$ca/ca.pem" -verify_hostname "$host" "$temp/tak.pem" >/dev/null
+    # The authority follows its certificate, as OpenTAKServer writes it.
+    cat "$ca/ca.pem" >>"$temp/tak.pem"
+    # Kept once, to go back to.
+    [ -e "$tak.pem.before-ftx" ] || cp -p "$tak.pem" "$tak.pem.before-ftx"
+    chown --reference="$tak.pem" "$temp/tak.pem"
+    chmod 0644 "$temp/tak.pem"
+    mv -T "$temp/tak.pem" "$tak.pem"
     ;;
   select)
     # Print a replacement nginx snippet only for a valid name, chain and key.

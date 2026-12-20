@@ -123,6 +123,8 @@ JOIN_WINDOW_S = 10 * 60
 #: Where nginx forwards the administrator wizard.
 SETUP_PREFIX = "/setup/"
 JOIN_PREFIX = "/join/"
+#: A person's own connection file, by a link only they are shown (ftx_person.py).
+FILE_PREFIX = SETUP_PREFIX + "file/"
 #: Where the internet check connects: the map source itself.
 MAP_HOST = ("basemap.nationalmap.gov", 443)
 
@@ -1200,6 +1202,7 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
 
 
 sys.path.insert(0, str(HERE))
+import ftx_person  # noqa: E402
 from ftx_ap import (  # noqa: E402
     AP_OPEN,
     MAX_PASSWORD,
@@ -2499,6 +2502,7 @@ class Wizard:
         self.pull: Pull | None = None
         self.plan: dict[str, Any] | None = None
         self.added: list[str] = []
+        self.links = ftx_person.Links()
         #: The Wi-Fi password set from this page since it started (BB-3). The
         #: stored one is readable by root only, so after a restart in setup mode
         #: the host form cannot compare.
@@ -3380,7 +3384,11 @@ class Wizard:
                 f"<input type=hidden name=csrf value={csrf}>"
                 f"<input type=hidden name=name value={html.escape(name)}>"
                 f"<input type=hidden name=blocked value={value}>"
-                f"<button>{verb}</button></form></div>"
+                f"<button>{verb}</button></form>"
+                "<form method=post action=phone-file>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                f"<input type=hidden name=name value={html.escape(name)}>"
+                "<button>Phone file</button></form></div>"
             )
         pending = self.disconnect_pending()
         control = (
@@ -3403,6 +3411,35 @@ class Wizard:
             f"{''.join(rows)}<p class=hint>To end existing TAK connections, review "
             f"the impact on all users first.</p>{control}</details>"
         )
+
+    def phone_file(self, form: dict[str, str]) -> bytes:
+        """Make one person's connection file and show the link to it (B-36)."""
+        name = form.get("name", "")
+        api, host = self.api(), self.service_host()
+        try:
+            active = dict(list_users(self.admin_password(), api))
+            if not active.get(name):
+                raise SetupError("that account is blocked or does not exist")
+            files = ftx_person.connection_files(api, name, host)
+        except (OSError, http.client.HTTPException, ftx_person.PersonError) as e:
+            raise SetupError(f"no phone file was made: {e}") from e
+        url = f"https://{host}{FILE_PREFIX}{self.links.add(name, files)}"
+        return page(
+            f"Phone file for {name}",
+            card(
+                f"<p>Show this only to <b>{html.escape(name)}</b>. Whoever opens it "
+                "becomes that person on TAK. It ends in an hour, or 10 minutes "
+                "after the download.</p>"
+                + (qr_svg(url) or "<p class=bad>The QR code could not be drawn.</p>")
+                + f"<p><code>{html.escape(url)}</code></p>"
+            )
+            + "<p><a href=./#accounts>Back</a></p>",
+        )
+
+    def service_host(self) -> str:
+        """Return the TAK host's name, as a phone is told it."""
+        node = json.loads(((self.conf or Path()) / "node.json").read_text("utf-8"))
+        return f"ots.{node['domain']}"
 
     def block(self, form: dict[str, str]) -> str:
         """Block or unblock the named account."""
@@ -3654,6 +3691,9 @@ class Wizard:
                 "<p>Print or note these now: the passwords are not stored and are not "
                 "shown again.</p>"
                 f"<table><tr><th>User</th><th>Password</th><th></th></tr>{trs}</table>"
+                "<p>Next, under People, open the accounts and select <b>Phone "
+                "file</b> for each person: iTAK joins with the file, not with the "
+                "password.</p>"
             )
             + "<p><a href=./>Back</a></p>"
         )
@@ -3744,6 +3784,30 @@ def make_handler(wiz: Wizard) -> type:
                 401 if note else 200,
             )
 
+        def _person_file(self, rest: str) -> None:
+            """Answer a person's own link: the steps, or the file for their app."""
+            token, _, wanted = rest.partition("/")
+            app = wanted.removesuffix(".zip")
+            if wanted and (data := wiz.links.take(token, app)) is not None:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header(
+                    "Content-Disposition", f'attachment; filename="tak-{app}.zip"'
+                )
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            name = None if wanted else wiz.links.name(token)
+            if name is None:
+                return self._send(
+                    page("Link ended", "<p>Ask the administrator for a new one.</p>"),
+                    410,
+                )
+            steps = ftx_person.STEPS.format(token=html.escape(token))
+            self._send(page(f"Connect as {name}", card(steps)))
+
         def _form(self) -> dict[str, str]:
             # A negative length would read until the client closes, and text
             # would raise before any answer (security review, 2026-12-18).
@@ -3832,6 +3896,8 @@ def make_handler(wiz: Wizard) -> type:
                 if path is None:
                     return self._send(b"", 403, ctype="text/plain")
                 return self._send(path.read_bytes(), ctype="application/octet-stream")
+            if self.path.startswith(FILE_PREFIX):
+                return self._person_file(self.path[len(FILE_PREFIX) :])
             csrf = wiz.gate.csrf(self._sid())
             if csrf is None:
                 return self._login_page()
@@ -3940,6 +4006,8 @@ def make_handler(wiz: Wizard) -> type:
                     return self._redirect()
                 if action == "users":
                     return self._send(wiz.users(form))
+                if action == "phone-file":
+                    return self._send(wiz.phone_file(form))
                 if action == "block":
                     return self._send(wiz.home(csrf, html.escape(wiz.block(form))))
                 if action == "review-disconnect":

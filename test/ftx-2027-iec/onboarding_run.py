@@ -1,0 +1,517 @@
+#!/usr/bin/env python3
+"""Go through onboarding as a new person with a phone would, and report each step.
+
+The first real iPhone (2026-12-19) found faults the synthetic phones had hidden,
+because those knew things a person does not: the server's internal name, its
+certificate authority, a lower-case account. This run uses only what the
+participant's instructions say, and is as strict as a phone:
+
+- it looks up the IPv4, IPv6 and HTTPS records, and fails on "no such name";
+- it checks every certificate against the name that was typed, and the age an
+  iPhone accepts;
+- the administrator's browser capitalizes the first letter, as a phone does;
+- it joins TAK with only what is in the person's own connection file;
+- a second person tries to take the first person's file.
+
+It cannot tell how iTAK or ATAK itself behaves, or a phone's radio. Run it as root
+on the TAK host, or anywhere with --password-file. It makes two accounts with the
+prefix run_ and deletes them and their files.
+
+    onboarding_run.py [--domain ftx.lan] [--out result.json]
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import datetime as dt
+import html
+import http.cookiejar
+import io
+import json
+import re
+import secrets
+import socket
+import ssl
+import struct
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import zipfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+#: Apple, "Requirements for trusted certificates in iOS 13 and macOS 10.15"
+#: (support 103769): a TLS server certificate must be valid 825 days or fewer.
+APPLE_MAX_DAYS = 825
+IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)"
+RECORDS = {"IPv4": 1, "IPv6": 28, "HTTPS": 65}
+PORTS = {"web": 443, "sign-up": 8446, "files": 8443, "TAK": 8089}
+
+
+class Report:
+    """Each step's outcome, printed as it happens."""
+
+    def __init__(self) -> None:
+        """Start empty."""
+        self.rows: list[dict[str, Any]] = []
+
+    def add(self, step: str, ok: bool, note: str = "") -> bool:
+        """Record one step."""
+        self.rows.append({"step": step, "ok": ok, "note": note})
+        print(f"{'PASS' if ok else 'FAIL'}  {step}" + (f": {note}" if note else ""))
+        return ok
+
+    def attempt(self, step: str, do: Callable[[], str]) -> bool:
+        """Record a step that raises when it fails and returns a note if not."""
+        try:
+            return self.add(step, True, do())
+        except Exception as e:
+            return self.add(step, False, f"{type(e).__name__}: {e}"[:200])
+
+    def note(self, text: str) -> None:
+        """Print something a person meets that is neither right nor wrong."""
+        print(f"NOTE  {text}")
+
+
+def lookup(server: str, name: str, record: int) -> tuple[int, int]:
+    """(response code, answers) for one DNS question."""
+    labels = b"".join(bytes([len(p)]) + p.encode() for p in name.split("."))
+    question = struct.pack(">6H", 7, 256, 1, 0, 0, 0) + labels + b"\0"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(3)
+        s.sendto(question + struct.pack(">2H", record, 1), (server, 53))
+        head = struct.unpack(">6H", s.recv(512)[:12])
+    return head[1] & 15, head[3]
+
+
+def certificate(host: str, port: int) -> dict[str, Any]:
+    """Return the names and lifetime of the certificate a phone is shown."""
+    pem = ssl.get_server_certificate((host, port), timeout=6)
+    with tempfile.NamedTemporaryFile("w", suffix=".pem") as f:
+        f.write(pem)
+        f.flush()
+        # CPython's own parser; ssl offers no public one for an untrusted peer.
+        got: dict[str, Any] = ssl._ssl._test_decode_cert(f.name)  # type: ignore[attr-defined]
+    names = [v for k, v in got.get("subjectAltName", ()) if k == "DNS"]
+    ends, starts = (ssl.cert_time_to_seconds(got[k]) for k in ("notAfter", "notBefore"))
+    return {"names": names, "days": round((ends - starts) / 86400)}
+
+
+def note_warning(report: Report, host: str) -> None:
+    """Say if a phone's browser warns, since Browser below taps through it."""
+    raw = socket.create_connection((host, 443), timeout=6)
+    try:
+        ssl.create_default_context().wrap_socket(raw, server_hostname=host).close()
+    except ssl.SSLCertVerificationError as e:
+        report.note(f"the browser shows a certificate warning: {e.verify_message}")
+
+
+class Browser:
+    """A person's browser: cookies, and redirects followed or reported."""
+
+    def __init__(self, base: str) -> None:
+        """Accept the certificate, as a person who tapped through would."""
+        self.base, self.token = base, ""
+        context = ssl._create_unverified_context()  # noqa: S323
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=context),
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+        )
+
+    def ask(
+        self,
+        path: str,
+        body: bytes | None = None,
+        kind: str = "application/json",
+        method: str | None = None,
+    ) -> tuple[int, str, bytes]:
+        """(status, final address, body)."""
+        url = path if path.startswith("http") else self.base + path
+        request = urllib.request.Request(  # noqa: S310
+            url,
+            body,
+            {
+                "User-Agent": IPHONE,
+                "Content-Type": kind,
+                "Accept": "*/*",
+                "Referer": self.base + "/",
+                "X-XSRF-TOKEN": self.token,
+                "X-CSRFToken": self.token,
+            },
+            method=method,
+        )
+        try:
+            with self.opener.open(request, timeout=45) as r:
+                return r.status, r.url, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.url or url, e.read()
+
+    def form(self, path: str, **fields: str) -> tuple[int, str, bytes]:
+        """Submit a web form."""
+        data = urllib.parse.urlencode(fields).encode()
+        return self.ask(path, data, "application/x-www-form-urlencoded")
+
+    def post(self, path: str, fields: dict[str, Any]) -> tuple[int, str, bytes]:
+        """Send JSON, as the server's own web pages do."""
+        return self.ask(path, json.dumps(fields).encode())
+
+    def sign_in(self, name: str, password: str) -> None:
+        """Sign in to OpenTAKServer."""
+        _, _, page = self.ask("/api/login")
+        self.token = json.loads(page)["response"]["csrf_token"]
+        status, _, page = self.post(
+            "/api/login", {"username": name, "password": password}
+        )
+        if status != 200:
+            raise RuntimeError(f"sign-in refused: HTTP {status}")
+        self.token = json.loads(page)["response"].get("csrf_token", self.token)
+
+
+def stamp(offset: float = 0) -> str:
+    """Return a TAK timestamp."""
+    when = dt.datetime.now(dt.UTC) + dt.timedelta(seconds=offset)
+    return when.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def event(uid: str, callsign: str, text: str = "") -> bytes:
+    """Return a position, or a message to All Chat Rooms when text is given."""
+    room, kind, where = "All Chat Rooms", "a-f-G-U-C", uid
+    detail = (
+        f'<contact callsign="{callsign}" endpoint="*:-1:stcp"/>'
+        '<__group name="Cyan" role="Team Member"/>'
+    )
+    if text:
+        message = uuid.uuid4()
+        kind, where = "b-t-f", f"GeoChat.{uid}.{room}.{message}"
+        detail = (
+            f'<__chat parent="RootContactGroup" groupOwner="false" '
+            f'messageId="{message}" chatroom="{room}" id="{room}" '
+            f'senderCallsign="{callsign}">'
+            f'<chatgrp uid0="{uid}" uid1="{room}" id="{room}"/></__chat>'
+            f'<link uid="{uid}" type="a-f-G-U-C" relation="p-p"/>'
+            f'<remarks source="BAO.F.ATAK.{uid}" to="{room}" time="{stamp()}">'
+            f"{text}</remarks>"
+        )
+    return (
+        f'<event version="2.0" uid="{where}" type="{kind}" how="m-g" '
+        f'time="{stamp()}" start="{stamp()}" stale="{stamp(300)}">'
+        '<point lat="0.02" lon="0.02" hae="1" ce="10" le="10"/>'
+        f"<detail>{detail}</detail></event>"
+    ).encode()
+
+
+class Phone:
+    """A TAK app that knows only its connection file."""
+
+    def __init__(self, package: bytes, folder: Path, callsign: str) -> None:
+        """Read the server, the trust and the identity out of the file."""
+        self.callsign, self.uid = callsign, f"RUN-{uuid.uuid4()}"
+        with zipfile.ZipFile(io.BytesIO(package)) as z:
+            settings = z.read("config.pref").decode()
+            entry = dict(re.findall(r'key="(\w+)"[^>]*>([^<]*)<', settings))
+            self.host, port, _ = entry["connectString0"].split(":")
+            self.port = int(port)
+            files = {}
+            for key, secret in (
+                ("caLocation", "caPassword"),
+                ("certificateLocation", "clientPassword"),
+            ):
+                name = entry[key].rsplit("/", 1)[-1]
+                p12, pem = (
+                    folder / f"{callsign}-{name}",
+                    folder / f"{callsign}-{key}.pem",
+                )
+                p12.write_bytes(z.read(name))
+                subprocess.run(  # noqa: S603
+                    ["openssl", "pkcs12", "-legacy", "-in", str(p12), "-nodes",  # noqa: S607
+                     "-passin", "stdin", "-out", str(pem)],
+                    input=html.unescape(entry[secret]).encode(),
+                    check=True,
+                    capture_output=True,
+                )  # fmt: skip
+                files[key] = pem
+        self.context = ssl.create_default_context(cafile=str(files["caLocation"]))
+        self.context.load_cert_chain(str(files["certificateLocation"]))
+        self.link: ssl.SSLSocket | None = None
+
+    def connect(self, check_name: bool = True) -> None:
+        """Connect to the address in the file."""
+        self.context.check_hostname = check_name
+        raw = socket.create_connection((self.host, self.port), timeout=8)
+        self.link = self.context.wrap_socket(raw, server_hostname=self.host)
+        self.link.sendall(event(self.uid, self.callsign))
+
+    def hears(self, text: str, seconds: float) -> bool:
+        """Whether text arrives in time."""
+        assert self.link is not None
+        got, end = b"", time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.link.settimeout(max(0.1, end - time.monotonic()))
+            with contextlib.suppress(TimeoutError):
+                part = self.link.recv(65536)
+                if not part:
+                    return False
+                got += part
+            if text.encode() in got:
+                return True
+        return False
+
+
+def check_names(report: Report, domain: str, servers: list[str]) -> None:
+    """Look up every name a person is told, the way an iPhone does."""
+    for server in servers:
+        for name in ("go", "ots", "enroll"):
+            host, bad = f"{name}.{domain}", []
+            for label, record in RECORDS.items():
+                try:
+                    code, answers = lookup(server, host, record)
+                except OSError as e:
+                    bad.append(f"{label}: {e}")
+                    continue
+                if code or (label == "IPv4" and not answers):
+                    bad.append(f"{label}: " + ("no such name" if code else "nothing"))
+            report.add(f"{host} exists on {server}", not bad, ", ".join(bad))
+
+
+def check_internet_test(report: Report, server: str) -> None:
+    """Check that the phone's own test leads to the page, then passes."""
+
+    def run() -> str:
+        code, answers = lookup(server, "captive.apple.com", 1)
+        if code or not answers:
+            raise RuntimeError("not answered, so a phone with mobile data uses that")
+        return ""
+
+    report.attempt(f"the join page opens by itself on {server}", run)
+
+
+def check_certificates(report: Report, host: str) -> None:
+    """Check each certificate against what was typed."""
+    for label, port in PORTS.items():
+
+        def run(port: int = port) -> str:
+            got = certificate(host, port)
+            wrong = []
+            if host not in got["names"]:
+                wrong.append(f"made out to {', '.join(got['names'])}")
+            if got["days"] > APPLE_MAX_DAYS:
+                wrong.append(f"valid {got['days']} days, an iPhone's limit is 825")
+            if wrong:
+                raise ValueError("; ".join(wrong))
+            return f"{got['days']} days"
+
+        report.attempt(f"the {label} certificate ({port}) suits {host}", run)
+
+
+def add_people(admin: Browser, password: str, names: list[str]) -> dict[str, str]:
+    """Add people on the setup page; return each one's password."""
+    admin.form("/setup/login", password=password)
+    _, _, page = admin.ask("/setup/")
+    csrf = re.search(r"name=csrf value=([\w-]+)", page.decode())
+    if not csrf:
+        raise RuntimeError("the setup page did not open after signing in")
+    _, _, page = admin.form("/setup/users", csrf=csrf[1], names="\n".join(names))
+    rows = re.findall(
+        r"<td>([^<]*)</td><td><code>([^<]*)</code></td><td>([^<]*)</td>", page.decode()
+    )
+    made = {
+        html.unescape(n): html.unescape(p) for n, p, how in rows if how == "created"
+    }
+    if len(made) != len(names):
+        raise RuntimeError(f"made {len(made)} of {len(names)} accounts")
+    return made
+
+
+def phone_file(base: str, password: str, name: str) -> bytes:
+    """Get a person's file: the administrator makes the link, a phone opens it."""
+    admin = Browser(base)
+    admin.form("/setup/login", password=password)
+    _, _, page = admin.ask("/setup/")
+    csrf = re.search(r"name=csrf value=([\w-]+)", page.decode())
+    _, _, page = admin.form(
+        "/setup/phone-file", csrf=csrf[1] if csrf else "", name=name
+    )
+    link = re.search(r"<code>(https://[^<]+/setup/file/[\w-]+)</code>", page.decode())
+    if not link:
+        raise RuntimeError("the setup page gave no link")
+    phone = Browser(base)
+    status, url, page = phone.ask(html.unescape(link[1]))
+    file = re.search(r'href="([^"]+/iphone\.zip)"', page.decode())
+    if status != 200 or not file:
+        raise RuntimeError(f"the link opened no download: HTTP {status}")
+    status, _, data = phone.ask(urllib.parse.urljoin(url, file[1]))
+    if status != 200:
+        raise RuntimeError(f"HTTP {status}")
+    return data
+
+
+def packages(person: Browser) -> list[dict[str, Any]]:
+    """Return every file this person is shown."""
+    _, _, page = person.ask("/api/data_packages?per_page=200")
+    listed: list[dict[str, Any]] = json.loads(page)["results"]
+    return listed
+
+
+def download(person: Browser, owner: str) -> bytes:
+    """Download the owner's iTAK file."""
+    wanted = f"{owner}_CONFIG_iTAK.zip".lower()
+    for item in packages(person):
+        if item["filename"].lower() == wanted:
+            path = "/api/data_packages/download?hash=" + item["hash"]
+            status, _, body = person.ask(path)
+            if status == 200:
+                return body
+            raise RuntimeError(f"HTTP {status}")
+    raise RuntimeError("not in the list")
+
+
+def clean_up(base: str, password: str, prefix: str) -> str:
+    """Delete this run's accounts and files."""
+    admin = Browser(base)
+    admin.sign_in("administrator", password)
+    for item in packages(admin):
+        if item["filename"].lower().startswith(prefix):
+            admin.ask("/api/data_packages?hash=" + item["hash"], method="DELETE")
+    _, _, page = admin.ask("/api/users?per_page=200")
+    for user in json.loads(page)["results"]:
+        if user["username"].lower().startswith(prefix):
+            admin.post("/api/user/delete", {"username": user["username"]})
+    _, _, page = admin.ask("/api/users?per_page=200")
+    left = [
+        u["username"]
+        for u in json.loads(page)["results"]
+        if u["username"].lower().startswith(prefix)
+    ]
+    if left or any(i["filename"].lower().startswith(prefix) for i in packages(admin)):
+        raise RuntimeError(f"left behind: {left}")
+    return ""
+
+
+def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
+    """Two people, from the administrator's page to a message between them."""
+    base, go = f"https://ots.{domain}", f"http://go.{domain}/"
+    prefix = f"run_{secrets.token_hex(3)}_"
+    typed = [prefix + "ann", prefix + "bo"]
+    made: dict[str, str] = {}
+
+    def add() -> str:
+        # A phone's keyboard starts the line with a capital.
+        made.update(
+            add_people(Browser(base), password, [t.capitalize() for t in typed])
+        )
+        return ""
+
+    def page_is(wanted: str) -> Callable[[], str]:
+        def run() -> str:
+            _, url, _ = Browser(base).ask(go)
+            if wanted not in url:
+                raise RuntimeError(f"opened {url}")
+            return url
+
+        return run
+
+    report.attempt(
+        "the common page sends a new phone to the join steps", page_is("/join")
+    )
+    if not report.attempt("the administrator adds two people on a phone", add):
+        return
+    try:
+        people, files, phones = {}, {}, {}
+        for name in typed:
+            secret = next(p for n, p in made.items() if n.lower() == name)
+
+            def sign_in(name: str = name, secret: str = secret) -> str:
+                people[name] = Browser(base)
+                people[name].sign_in(name, secret)
+                return ""
+
+            def get_file(name: str = name) -> str:
+                stored = next(n for n in made if n.lower() == name)
+                files[name] = phone_file(base, password, stored)
+                return ""
+
+            report.attempt(f"{name.rpartition('_')[2]} signs in", sign_in)
+            if not report.attempt(
+                f"{name.rpartition('_')[2]} gets a connection file", get_file
+            ):
+                # Go on as a person could before the page gave links.
+                stored = next(n for n in made if n.lower() == name)
+                with contextlib.suppress(Exception):
+                    people[name].post("/api/certificate", {"username": stored})
+                    files[name] = download(people[name], stored)
+
+        def steal() -> str:
+            status, _, _ = people[typed[1]].post(
+                "/api/certificate", {"username": next(iter(made))}
+            )
+            with contextlib.suppress(RuntimeError):
+                download(people[typed[1]], typed[0])
+                raise PermissionError("downloaded the other person's private key")
+            if status == 200:
+                raise PermissionError("made a new identity for the other person")
+            return ""
+
+        report.attempt("a person cannot take someone else's file", steal)
+        for name, package in files.items():
+
+            def join(name: str = name, package: bytes = package) -> str:
+                phones[name] = Phone(package, folder, name)
+                phones[name].connect()
+                return ""
+
+            if not report.attempt(
+                f"{name.rpartition('_')[2]}'s app connects with the file", join
+            ):
+                with contextlib.suppress(Exception):
+                    phones[name].connect(check_name=False)
+        live = [p for p in phones.values() if p.link]
+        if len(live) == 2:
+            time.sleep(3)
+            for sender, reader in (live, live[::-1]):
+                assert sender.link is not None
+                text = f"check {secrets.token_hex(4)}"
+                sender.link.sendall(event(sender.uid, sender.callsign, text))
+                report.add("a message to everyone arrives", reader.hears(text, 12))
+            report.attempt("the common page now opens the web map", page_is("/map"))
+        for phone in live:
+            if phone.link:
+                phone.link.close()
+    finally:
+        report.attempt("the run's accounts and files are deleted",
+                       lambda: clean_up(base, password, prefix))  # fmt: skip
+
+
+def main() -> int:
+    """Command-line entry point."""
+    p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    p.add_argument("--domain", default="ftx.lan")
+    p.add_argument("--dns", action="append", help="a node's address; repeat for more")
+    p.add_argument(
+        "--password-file", type=Path, default=Path("/etc/fml-ftx/ots-admin.env")
+    )
+    p.add_argument("--out", type=Path)
+    a = p.parse_args()
+    password = a.password_file.read_text().strip().partition("=")[2].strip("'\"")
+    report, servers = Report(), a.dns or ["10.77.0.1", "10.77.0.2"]
+    check_names(report, a.domain, servers)
+    for server in servers:
+        check_internet_test(report, server)
+    check_certificates(report, f"ots.{a.domain}")
+    note_warning(report, f"ots.{a.domain}")
+    with tempfile.TemporaryDirectory() as folder:
+        onboard(report, a.domain, password, Path(folder))
+    failed = [r for r in report.rows if not r["ok"]]
+    print(f"{len(report.rows) - len(failed)} passed, {len(failed)} failed")
+    if a.out:
+        a.out.write_text(json.dumps(report.rows, indent=2) + "\n")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

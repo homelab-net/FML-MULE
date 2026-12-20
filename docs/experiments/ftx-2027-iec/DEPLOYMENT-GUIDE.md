@@ -648,35 +648,29 @@ participant is out of Wi-Fi range.
    to its owner when shown. Reserve `administrator` and the `gw_` prefix
    for service use. Confirm the service name independently with each
    participant. Never enter credentials on the HTTP portal.
-3. Each participant joins the Wi-Fi (with the Wi-Fi password the administrator set), opens
-   `http://enroll.<domain>/` for the instructions and the map files, then in
-   their TAK app adds a server:
-   - **ATAK:** Settings, Network Preferences, TAK Servers, Add. Address
-     `ots.<domain>`, port 8089, SSL, "Use authentication" and "Enroll for client
-     certificate" ticked, the user name and password.
-   - **iTAK:** Settings, Network, Servers, Add Server, Advanced. Host
-     `ots.<domain>`, port 8089, protocol SSL, then the user name and password
-     when asked.
-   The app fetches its certificate from port 8446.
+3. Still under People, open the accounts and select **Phone file** beside the
+   person's name. Show that page only to them: whoever opens its link becomes
+   that person on TAK. The link ends in an hour, or 10 minutes after the
+   download. A new link ends the earlier one.
+4. The participant joins the Wi-Fi (with the Wi-Fi password the administrator
+   set) and scans the code with the phone's camera. Their browser warns that the
+   connection is not private, because the exercise has its own certificate
+   authority. This is the one warning a participant accepts, and only after
+   checking that the address is `ots.<domain>`. They download the file for their
+   app, then:
+   - **iTAK:** Settings, Network, Servers, the plus sign, Upload Server Package,
+     and pick the file from Downloads.
+   - **ATAK:** Import Manager, Local SD, and pick the file from Downloads.
+   The file holds the server's address, its certificate authority and the
+   person's own identity, so nothing is typed. `SIMULATED`: a synthetic phone
+   joined with it on 2026-12-19; no real iTAK or ATAK has yet.
 
-   **Optional iTAK trial.** On a separate trusted screen, sign in to the
-   verified OTS site and select **iTAK QR Code**. Show the code in person.
-   Compare the proposed host, SSL and port with the printed card before
-   proceeding. Keep the entire code and its white margin visible. With
-   an older UI that clips it, use a larger trusted display or manual entry.
-   Use the participant's own account and stop at any certificate
-   warning. OTS 1.8.4 `api.py` returns only connection settings from
-   `/api/itak_qr_string`. Record whether the phone imports the settings
-   and exchanges a test message. Do not retain the code. Use manual entry
-   if scanning is unavailable.
-
-   **ATAK.** Use manual entry. The separate ATAK QR contains an enrollment
-   token. OTS 1.8.4 `token_api.py` says it "only works if your server has a
-   Let's Encrypt certificate." This exercise uses a local CA. Do not generate
-   or share an ATAK token as a substitute for the iTAK settings code.
-4. **Every device needs its own callsign.** OpenTAKServer silently drops a
+   iTAK did not join with a user name and password (BB-54). OpenTAKServer's own
+   pages can no longer make these files, because they let anyone signed in make
+   or download another person's (BB-55).
+5. **Every device needs its own callsign.** OpenTAKServer silently drops a
    second device that reuses a callsign (reproduced in the lab).
-5. **Phones on a network with no internet:** on Android, turn mobile data off,
+6. **Phones on a network with no internet:** on Android, turn mobile data off,
    or accept "stay connected" when Android warns the Wi-Fi has no internet; on
    iOS, allow ATAK or iTAK "Local Network" access when asked.
 

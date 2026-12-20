@@ -52,6 +52,12 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   and `EventReader`; keep one reader per stream across observation windows.
   `matching_chat` matches message IDs and retains duplicate deliveries.
   These helpers are for synthetic lab participants, not a live exercise.
+- `onboarding_run.py` goes through joining as a new person with a phone would,
+  using only what the instructions say, and fails where a phone would: missing
+  names, a certificate for another name, a capitalized account, another person's
+  file. Run it as root on the TAK host before asking anyone to try a phone. It
+  makes two `run_` accounts and deletes them. It cannot tell how iTAK or ATAK
+  itself behaves.
 - `pins-twin.py` passes map pins between two simulated Meshtastic radios
   through the LoRa gateway's code, both apps' forms both ways (backlog B-20).
 - `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway

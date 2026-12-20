@@ -32,12 +32,15 @@ steps below.</p>
 <section id="iphone">
 <h2>iPhone: connect iTAK</h2>
 <ol>
-<li>Open <b>iTAK</b>. It must already be installed: there is no app store here.</li>
-<li>Go to Settings, Network, Servers, the plus sign, then Advanced.</li>
-<li>Enter host <code>ots.${domain}</code>, port <code>8089</code>, protocol
-<b>SSL</b>.</li>
-<li>Enter the user name and password the administrator gave you. iTAK then
-gets its certificate by itself.</li>
+<li><b>iTAK</b> must already be installed: there is no app store here.</li>
+<li>Ask the administrator for your <b>phone file</b>. Scan the code they show
+with the Camera app. It opens <code>ots.${domain}</code> in Safari.</li>
+<li>Safari says the connection is not private, because this network has its own
+certificate. Check that the address is <code>ots.${domain}</code>, then select
+Show Details and visit the website.</li>
+<li>Download the iPhone file.</li>
+<li>Open iTAK. Go to Settings, Network, Servers, the plus sign, then <b>Upload
+Server Package</b>, and pick the file from Downloads.</li>
 <li>Allow <b>Local Network</b> and <b>Location</b> if asked.</li>
 </ol>
 </section>
@@ -48,12 +51,15 @@ gets its certificate by itself.</li>
 <small>Tap this first. If this window closes, open your browser at
 <b>http://go.${domain}</b>.</small></p>
 <ol>
-<li>Open <b>ATAK</b>. It must already be installed: there is no app store here.</li>
-<li>Go to Settings, Network Preferences, TAK Servers, then Add.</li>
-<li>Enter address <code>ots.${domain}</code>, port <code>8089</code>,
-<b>SSL</b>.</li>
-<li>Tick <b>Use authentication</b> and <b>Enroll for client certificate</b>,
-then enter the user name and password the administrator gave you.</li>
+<li><b>ATAK</b> must already be installed: there is no app store here.</li>
+<li>Ask the administrator for your <b>phone file</b>. Scan the code they show.
+It opens <code>ots.${domain}</code> in your browser.</li>
+<li>The browser says the connection is not private, because this network has its
+own certificate. Check that the address is <code>ots.${domain}</code>, then select
+Advanced and continue.</li>
+<li>Download the Android file.</li>
+<li>Open ATAK. Go to Import Manager, Local SD, and pick the file from
+Downloads.</li>
 </ol>
 </section>
 
@@ -64,7 +70,7 @@ then enter the user name and password the administrator gave you.</li>
 </ol>
 <p>Once your app is connected, <b>http://go.${domain}</b> opens the browser map.</p>
 
-<p class="note">Stop and ask the administrator if you have no user name, or if
+<p class="note">Stop and ask the administrator if you have no phone file, or if
 your TAK app shows a certificate warning. Never type a password on this page.</p>
 
 <p><a href="/index.html">Maps, browser access, radios, privacy and service

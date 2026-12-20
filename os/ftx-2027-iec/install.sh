@@ -453,6 +453,13 @@ if [ "$SOFT_ROLE" = authority ]; then
       cat "$tmp/tls.log" >&2
     fi
   fi
+  # The TAK ports' certificate too, for the same name (BB-56).
+  tak_host=$(python3 -c 'import sys,yaml; print("ots."+yaml.safe_load(open(sys.argv[1]))["domain"])' "$CONF/deployment.yml")
+  if ! sed -n 's/^OTS_CA_PASSWORD=//p' "$CONF/ots.env" |
+    sh "$HERE/ftx-browser-tls.sh" tak "$OTS_HOME/ca" "$tak_host" 2>"$tmp/tak-tls.log"; then
+    say "TAK certificate not renewed; phones may refuse to connect"
+    cat "$tmp/tak-tls.log" >&2
+  fi
   if [ "$ROLE" = authority ]; then
     # B-26: keep the public CA with this host's own replica token too.
     # A returning host keeps secrets.env when it becomes the standby.
