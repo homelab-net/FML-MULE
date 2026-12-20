@@ -1409,6 +1409,9 @@ def test_only_a_tak_clients_own_position_gives_a_clock_offset() -> None:
     marker = _phone_position("ANDROID-a", now).replace(b"a-f-G-U-C", b"a-h-G")
     assert gw.clock_sample(marker, now) is None
     assert gw.clock_sample(b"<event", now) is None
+    # BB-63: a test script on the node repeats the node's own clock.
+    script = _phone_position("RUN-a", now).replace(b"<takv ", b'<takv device="test" ')
+    assert b'device="test"' in script and gw.clock_sample(script, now) is None
     naive = _phone_position("ANDROID-a", now).replace(b".500Z", b"")
     assert gw.clock_sample(naive, now) is None
 

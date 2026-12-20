@@ -27,6 +27,7 @@ import argparse
 import contextlib
 import datetime as dt
 import html
+import http.client
 import http.cookiejar
 import io
 import json
@@ -294,6 +295,30 @@ def check_internet_test(report: Report, server: str) -> None:
         return ""
 
     report.attempt(f"the join page opens by itself on {server}", run)
+
+
+def check_one_visit(report: Report, servers: list[str]) -> None:
+    """Check that the page seen once, through any node, counts on all of them."""
+
+    def ask(server: str, host: str, path: str) -> tuple[int, str]:
+        c = http.client.HTTPConnection(server, 80, timeout=10)
+        c.request("GET", path, headers={"Host": host, "User-Agent": IPHONE})
+        r = c.getresponse()
+        r.read()
+        return r.status, r.getheader("Location") or ""
+
+    def run() -> str:
+        probe = ("captive.apple.com", "/hotspot-detect.html")
+        code, where = ask(servers[-1], *probe)
+        if code == 302:
+            page = urllib.parse.urlsplit(where)
+            ask(str(page.hostname), str(page.hostname), page.path)
+        stuck = [s for s in servers if ask(s, *probe)[0] != 200]
+        if stuck:
+            raise RuntimeError(f"the page would open again on {', '.join(stuck)}")
+        return ""
+
+    report.attempt("the page opens once, not again on another node", run)
 
 
 def on_tak_already() -> bool:
@@ -614,6 +639,7 @@ def main() -> int:
     check_names(report, a.domain, servers)
     for server in servers:
         check_internet_test(report, server)
+    check_one_visit(report, servers)
     check_certificates(report, f"ots.{a.domain}")
     note_warning(report, f"ots.{a.domain}")
     with tempfile.TemporaryDirectory() as folder:

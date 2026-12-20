@@ -41,7 +41,7 @@ class Bench:
     def __init__(self, tmp: Path, role: str = "authority") -> None:
         """Start with the TAK server up and nobody connected."""
         self.now, self.table, self.up = 1000.0, HEAD + LISTENING, True
-        self.marker = tmp / "setup-mode"
+        self.marker, self.host_list = tmp / "setup-mode", set[str]()
         node = tmp / "node.json"
         address = "10.77.0.1" if role == "authority" else "10.77.0.2"
         node.write_text(
@@ -60,6 +60,8 @@ class Bench:
             lambda: self.table,
             lambda _a: self.up,
             lambda: self.now,
+            tmp / "phones.json",
+            lambda _host, phone: phone in self.host_list,
         )
 
 
@@ -125,12 +127,48 @@ GOOGLE = "/check/connectivitycheck.gstatic.com/generate_204"
 
 
 def test_an_iphone_passes_once_the_page_was_shown(ask: Ask) -> None:
-    assert ask(APPLE, "CaptiveNetworkSupport")[:2] == (302, "http://go.ftx.lan/welcome")
+    assert ask(APPLE, "CaptiveNetworkSupport")[:2] == (302, "http://10.77.0.1/welcome")
     assert ask("/welcome", IPHONE)[:2] == (302, JOIN)
     status, _, body = ask(APPLE, "CaptiveNetworkSupport")
     assert status == 200 and b"<TITLE>Success</TITLE>" in body
     # Another phone still gets the page.
     assert ask(APPLE, "CaptiveNetworkSupport", "10.77.1.51")[0] == 302
+
+
+def test_one_visit_counts_on_every_node_and_after_a_restart(
+    ask: Ask, bench: Bench, tmp_path: Path
+) -> None:
+    """BB-62: each node kept its own list, and a restart emptied it."""
+    ask("/welcome", IPHONE)
+    bench.table += CONNECTED
+    bench.go.sample()
+    assert ask(f"/through/{PHONE}", "")[0] == 204
+    assert ask("/through/10.77.1.51", "")[0] == 404
+    assert ask("/through/not-an-address", "")[0] == 404
+    # The time since start begins again; what is kept is how long ago it was.
+    again = Bench(tmp_path)
+    again.now = 5.0
+    again.go.passed, again.go.seen = {}, {}
+    again.go._recall()
+    assert again.go.is_through(PHONE) and not again.go.is_through("10.77.1.51")
+    assert again.go.target(PHONE) == MAP
+
+
+def test_another_node_asks_the_host_and_sends_phones_there(tmp_path: Path) -> None:
+    bench = Bench(tmp_path, "access")
+    assert bench.go.welcome() == "http://10.77.0.1/welcome"
+    assert not bench.go.is_through(PHONE)
+    bench.host_list.add(PHONE)
+    assert bench.go.is_through(PHONE)
+    bench.host_list.clear()  # known here from now on, so the host may be away
+    bench.up = False
+    assert bench.go.is_through(PHONE)
+    assert bench.go.welcome() == "http://10.77.0.2/welcome"
+
+
+def test_a_damaged_list_does_not_stop_the_page(tmp_path: Path) -> None:
+    (tmp_path / "phones.json").write_text("[1]")
+    assert not Bench(tmp_path).go.is_through(PHONE)
 
 
 def test_an_android_phone_keeps_the_page_until_it_asks(ask: Ask, bench: Bench) -> None:

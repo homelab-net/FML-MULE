@@ -5,6 +5,8 @@ address whether there is internet; dnsmasq answers with this node, so the phone
 opens the welcome page by itself. Once the person has seen it, the same check is
 answered as passed: without that an iPhone keeps using mobile data for web pages,
 where the names of this network do not exist (Program Owner's phone, 2026-12-19).
+One visit counts on every node and after a restart: the host keeps the list, and
+another node asks it (BB-62).
 
 The order of the steps: a node nobody has set up goes to setup; a node that
 cannot reach the TAK host, or whose TAK server is down, shows its status; a phone
@@ -17,11 +19,15 @@ from __future__ import annotations
 
 import argparse
 import html
+import http.client
+import ipaddress
 import json
+import os
 import socket
 import struct
 import threading
 import time
+import urllib.request
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -62,6 +68,17 @@ def connections(table: str, port: int = TAK_PORT) -> tuple[bool, set[str]]:
     return listening, peers
 
 
+def host_let_through(address: str, phone: str) -> bool:
+    """Whether the TAK host has shown this phone the welcome page."""
+    try:
+        with urllib.request.urlopen(
+            f"http://{address}/through/{phone}", timeout=HOST_TIMEOUT_S
+        ) as r:
+            return bool(r.status == 204)
+    except (OSError, http.client.HTTPException):
+        return False
+
+
 def host_answers(address: str, timeout: float = HOST_TIMEOUT_S) -> bool:
     """Whether the TAK host's web server takes a connection."""
     try:
@@ -81,6 +98,8 @@ class Go:
         read_table: Callable[[], str] = Path("/proc/net/tcp").read_text,
         reach: Callable[[str], bool] = host_answers,
         clock: Callable[[], float] = time.monotonic,
+        memory: Path | None = None,
+        ask_host: Callable[[str, str], bool] = host_let_through,
     ) -> None:
         """Set up; sample() is called on a timer by serve()."""
         self.node_path, self.setup_mode = node, setup_mode
@@ -88,7 +107,57 @@ class Go:
         self.seen: dict[str, float] = {}
         self.passed: dict[str, float] = {}
         self.listening = False
+        self.memory, self.ask_host = memory, ask_host
         self._lock = threading.Lock()
+        self._recall()
+
+    def _recall(self) -> None:
+        """Read back what was known before a restart."""
+        if self.memory is None:
+            return
+        try:
+            kept = json.loads(self.memory.read_text("utf-8"))
+            now = self.clock()
+            self.seen = {a: now - float(s) for a, s in kept["seen"].items()}
+            self.passed = {a: now - float(s) for a, s in kept["passed"].items()}
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, KeyError, AttributeError, TypeError) as e:
+            print(f"earlier phones not read: {e}", flush=True)
+
+    def _remember(self) -> None:
+        """Keep both lists over a restart, as ages: the clock may be wrong then."""
+        if self.memory is None:
+            return
+        now = self.clock()
+        ages = {
+            "seen": {a: round(now - t) for a, t in self.seen.items()},
+            "passed": {a: round(now - t) for a, t in self.passed.items()},
+        }
+        new = self.memory.with_suffix(".new")
+        try:
+            new.write_text(json.dumps(ages), "utf-8")
+            os.replace(new, self.memory)
+        except OSError as e:
+            print(f"phones not kept: {e}", flush=True)
+
+    def other_host(self) -> str | None:
+        """Return the TAK host's address, or None when this node is the host."""
+        node = self.node()
+        if node["role"] == "authority" or node["address"] == node["authority"]:
+            return None
+        return str(node["authority"])
+
+    def welcome(self) -> str:
+        """Return the welcome page's address: on the host, which keeps the list.
+
+        An address, not a name: a phone may ask another node's name server, and
+        the page must be shown by the node that then answers the check.
+        """
+        host = self.other_host()
+        if host is None or self.setup_mode.exists() or not self.reach(host):
+            host = str(self.node()["address"])
+        return f"http://{host}/welcome"
 
     def node(self) -> dict[str, Any]:
         """Return the node's settings as they are now: its role can change."""
@@ -100,9 +169,12 @@ class Go:
         listening, peers = connections(self.read_table())
         now = self.clock()
         with self._lock:
+            before = set(self.seen)
             kept = {a: t for a, t in self.seen.items() if now - t < KNOWN_S}
             self.seen = {**kept, **dict.fromkeys(peers, now)}
             self.listening = listening
+            if set(self.seen) != before:
+                self._remember()
 
     def let_through(self, address: str) -> None:
         """Answer this phone's internet check as passed from now on."""
@@ -110,12 +182,19 @@ class Go:
         with self._lock:
             kept = {a: t for a, t in self.passed.items() if now - t < PASSED_S}
             self.passed = {**kept, address: now}
+            self._remember()
 
     def is_through(self, address: str) -> bool:
-        """Whether this phone has seen the welcome page."""
+        """Whether this phone has seen the welcome page, on this node or the host."""
         with self._lock:
             at = self.passed.get(address)
-        return at is not None and self.clock() - at < PASSED_S
+        if at is not None and self.clock() - at < PASSED_S:
+            return True
+        host = self.other_host()
+        if host is None or not self.ask_host(host, address):
+            return False
+        self.let_through(address)
+        return True
 
     def target(self, address: str) -> str:
         """Return the page the device at this address needs next."""
@@ -154,6 +233,15 @@ SETUP_PAGE = """<!DOCTYPE html>
 """
 
 
+def valid(address: str) -> bool:
+    """Whether this is an IPv4 address."""
+    try:
+        ipaddress.IPv4Address(address)
+    except ValueError:
+        return False
+    return True
+
+
 def handler(go: Go) -> type[BaseHTTPRequestHandler]:
     """Build the request handler around one Go."""
 
@@ -180,11 +268,15 @@ def handler(go: Go) -> type[BaseHTTPRequestHandler]:
             domain = go.node()["domain"]
             if path.startswith("/check/"):
                 if not go.is_through(address):
-                    self._reply(302, location=f"http://go.{domain}/welcome")
+                    self._reply(302, location=go.welcome())
                 elif path.startswith(f"/check/{APPLE_HOST}/"):
                     self._reply(200, APPLE_PASS)
                 else:
                     self._reply(204)
+            elif path.startswith("/through/"):
+                # Another node asks. Only whether a page was shown is told.
+                phone = path.removeprefix("/through/")
+                self._reply(204 if valid(phone) and go.is_through(phone) else 404)
             elif path == "/welcome":
                 # An iPhone leaves the Wi-Fi if its window is closed before the
                 # check passes, so it passes as soon as the page is shown. An
@@ -232,8 +324,9 @@ def main() -> None:
     p.add_argument("--node", type=Path, default=Path("/etc/fml-ftx/node.json"))
     p.add_argument("--setup-mode", type=Path, default=Path("/etc/fml-ftx/setup-mode"))
     p.add_argument("--port", type=int, default=8092)
+    p.add_argument("--memory", type=Path, default=Path("/var/lib/ftx-go/phones.json"))
     a = p.parse_args()
-    serve(Go(a.node, a.setup_mode), ("127.0.0.1", a.port))
+    serve(Go(a.node, a.setup_mode, memory=a.memory), ("127.0.0.1", a.port))
 
 
 if __name__ == "__main__":

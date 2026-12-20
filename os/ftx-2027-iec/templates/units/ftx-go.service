@@ -5,6 +5,8 @@ Description=Send each device to its next step
 
 [Service]
 DynamicUser=yes
+StateDirectory=ftx-go
+StateDirectoryMode=0700
 ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_go.py
 ProtectSystem=strict
 ProtectHome=yes
