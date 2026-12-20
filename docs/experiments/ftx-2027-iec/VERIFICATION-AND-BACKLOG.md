@@ -148,11 +148,12 @@ decoding in the local layout experiment. Verify the actual phone camera
 and app import separately. This gives no ATAK token approval.
 
 December 16 admission change (TBR-SEC-01, exercise only), replaced on
-December 19 by joining with an exercise code. Public signup was retired. Earlier open-join evidence below is historical. Require the
-legacy POST to return 410 and administrator issuance of the same name to
-succeed. Recheck enrollment, browser login and revocation on the installed
-stack. Record separate trusted ATAK and iTAK results and repeat after
-takeover. These new installation and handset results remain UNVERIFIED.
+December 19 by joining with an exercise code. Public signup was retired.
+Earlier open-join evidence below is historical. Require the legacy POST to
+return 410 and administrator issuance of the same name to succeed. Recheck
+enrollment, browser login and revocation on the installed stack. Record
+separate trusted ATAK and iTAK results and repeat after takeover. These new
+installation and handset results remain UNVERIFIED.
 
 Client choice grants no role. Radio onboarding retains its existing
 channel trust boundary. Epic 2.4 protects reserved account names and

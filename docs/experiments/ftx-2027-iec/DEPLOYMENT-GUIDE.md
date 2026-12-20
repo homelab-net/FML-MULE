@@ -1002,10 +1002,16 @@ time the wizard's page is opened, so block from the wizard.
 - **ATAK, for leaving Wi-Fi: the offline copy.** Anyone who may walk out of
   range also downloads `http://maps.<domain>/maps/<id>.mbtiles` and moves it
   to `atak/imagery/` (or opens it with ATAK). It then works with no network.
-- **iTAK:** iTAK does not document MBTiles import. Import the map source XML
-  from the portal (it points at the node), then use iTAK's download-area tool
-  while on the MULE's Wi-Fi to keep the area for offline use. If an iPhone does
-  import the `.mbtiles` file directly, record it (owner test O-6).
+- **iTAK, live map:** save the map source file from the portal. In iTAK open
+  Settings, Map Source, the plus sign, Add Map Source, and pick the file. These
+  steps are `UNVERIFIED` on this build. An iTAK phone did stream tiles from an
+  earlier bench node (`docs/evidence/TBR-MAP-01/`, 2026-09-04 and 2026-09-05).
+  The imagery on the Program Owner's iPhone on 2026-12-19 came from a package
+  uploaded earlier, so it is not evidence for this build.
+- **iTAK, offline copy:** with the live map selected and the phone on the MULE's
+  Wi-Fi, use iTAK's download-area tool. iTAK does not document MBTiles import.
+  Its menu has "Import Saved Maps"; what that accepts is not known. Record the
+  result either way (owner test O-6).
 
 ## 10. Day-of checks
 
