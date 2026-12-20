@@ -366,10 +366,12 @@ def list_users(admin_password: str, api: OtsApi) -> list[tuple[str, bool]]:
             not isinstance(name, str)
             or not USERNAME_PATTERN.fullmatch(name)
             or not isinstance(active, bool)
-            or name.lower() in seen
+            or name in seen
         ):
             raise SetupError("Invalid account record.")
-        seen.add(name.lower())
+        # Two names may differ only in capitals: OpenTAKServer allows it, and
+        # refusing the list for that left nobody able to block anyone (BB-61).
+        seen.add(name)
         if not reserved_account(name):
             rows.append((name, active))
     if "administrator" not in seen:
@@ -416,10 +418,16 @@ def add_users(
 
     BB-15: a server that stops answering half way must not lose the passwords
     of the accounts already made, which are shown only once.
+
+    A name that differs from an account only in capitals counts as that account:
+    otherwise a blocked person could come back by changing one (BB-61).
     """
-    admin_login(admin_password, api)
+    taken = {name.lower() for name, _ in list_users(admin_password, api)}
     rows = []
     for i, name in enumerate(names):
+        if name.lower() in taken:
+            rows.append((name, "", "already exists"))
+            continue
         pw = token()
         try:
             status, body = api.post(

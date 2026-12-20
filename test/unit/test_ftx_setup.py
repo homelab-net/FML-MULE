@@ -160,6 +160,7 @@ class FakeApi:
     def __init__(self, admin: str = "right", users: tuple[str, ...] = ()) -> None:
         """Hold the administrator password and existing users."""
         self.admin, self.users, self.logged_in = admin, dict.fromkeys(users, ""), False
+        self.opener, self.base = self, ""  # urllib's opener too
 
     def post(self, path: str, body: dict[str, Any]) -> tuple[int, dict]:
         """Answer as OpenTAKServer 1.8.4 does, for the two calls used."""
@@ -172,6 +173,14 @@ class FakeApi:
         assert body["password"] == body["confirm_password"]
         self.users[body["username"]] = body["password"]
         return 200, {}
+
+    def open(self, url: str, timeout: float = 10) -> io.BytesIO:
+        """Serve /api/users/all."""
+        assert url == "/api/users/all" and self.logged_in
+        names = ["administrator", *self.users]
+        return io.BytesIO(
+            json.dumps([{"username": n, "active": True} for n in names]).encode()
+        )
 
 
 def test_users_get_random_passwords_and_existing_ones_are_reported() -> None:
@@ -695,8 +704,6 @@ class FakeUserApi(FakeApi):
         """Hold the users; all start active."""
         super().__init__(admin, users)
         self.active = dict.fromkeys(users, True)
-        self.opener = self
-        self.base = ""
 
     def post(self, path: str, body: dict[str, Any]) -> tuple[int, dict]:
         """Answer deactivate and activate as 1.8.4 does; else as FakeApi."""
@@ -728,6 +735,21 @@ def test_blocking_deactivates_and_unblocking_restores() -> None:
         su.set_blocked("administrator", True, "right", api)
     with pytest.raises(su.SetupError):
         su.set_blocked("alpha", True, "wrong", api)
+
+
+def test_names_that_differ_only_in_capitals_keep_the_list_working() -> None:
+    """BB-61: one such pair hid every account, so nobody could be blocked."""
+    api = FakeUserApi(users=("Rescue", "rescue", "bravo"))
+    api.active["Rescue"] = False
+    names = [("Rescue", False), ("bravo", True), ("rescue", True)]
+    assert su.list_users("right", api) == names
+
+
+def test_a_blocked_person_cannot_return_by_changing_a_capital() -> None:
+    api = FakeUserApi(users=("Rescue",))
+    api.active["Rescue"] = False
+    assert su.add_users(["rescue"], "right", api) == [("rescue", "", "already exists")]
+    assert "rescue" not in api.active
 
 
 @pytest.mark.parametrize("name", ["Administrator", "GW_test", "gw_radio"])

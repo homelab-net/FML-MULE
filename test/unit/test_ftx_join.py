@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import importlib.util
+import io
 import json
 import re
 import sys
@@ -43,6 +44,18 @@ class Server:
         elif path == "/api/user/delete":
             self.users.discard(body["username"])
         return 200, {}
+
+    base = ""
+
+    @property
+    def opener(self) -> Server:
+        """Stand in for urllib's opener too."""
+        return self
+
+    def open(self, _url: str, timeout: float = 10) -> io.BytesIO:
+        """Serve the list of accounts."""
+        rows = [{"username": n, "active": True} for n in ("administrator", *self.users)]
+        return io.BytesIO(json.dumps(rows).encode())
 
 
 @pytest.fixture
