@@ -404,6 +404,7 @@ No real phone, distance or HaLow was involved.
 | [x] | BB-46 | The host checks its clock against the phones once only | A clock 155 s slow stood with four phones showing it | A clock set 60 s wrong was corrected within 4 minutes. Twelve phones connecting at once then read 6 s behind, from late messages, so each phone now counts by its quickest recent message |
 | [x] | BB-47 | Heavy chat stops the LoRa gateway | 48 chats a minute: up to 142 s between heartbeats | Up to 83 s, no message dropped |
 | [part] | BB-48 | A join stops if the joining node's page is closed | The approved node did nothing until its page was opened again | The page now says to keep it open. The node should finish by itself |
+| [x] | BB-49 | After a takeover the new host still copies maps from itself | A failed service on the status of a working host | The installer turns the timer off, as it does the other two |
 
 A takeover left phones without a TAK server for about 11 minutes: 3 minutes of
 silence, 3.5 to set the standby up as the host, and the rest its restart, of

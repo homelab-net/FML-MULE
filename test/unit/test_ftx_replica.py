@@ -1472,3 +1472,11 @@ def test_a_takeover_whose_restore_fails_can_run_again(tmp_path: Path) -> None:
     rp.begin_role(conf)
     assert not rp.release_failed_restore(replica, conf)
     assert marker.exists()
+
+
+def test_a_standby_that_took_over_stops_every_timer_that_copies_the_host() -> None:
+    """BB-49: it kept asking itself for maps, and the service read as failed."""
+    text = (ROOT / "os/ftx-2027-iec/install.sh").read_text("utf-8")
+    host = text.split("# A standby that took over as host")[1].split("\nfi\n")[0]
+    for timer in ("ftx-map-sync", "ftx-ap-sync", "ftx-replica-pull"):
+        assert f"systemctl disable {timer}.timer" in host

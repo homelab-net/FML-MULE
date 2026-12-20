@@ -699,7 +699,8 @@ else
   fi
 fi
 if [ "$ROLE" = authority ]; then
-  # A standby that took over as host stops fetching a copy of itself.
+  # A standby that took over as host stops fetching a copy, or maps, of itself.
+  systemctl disable ftx-map-sync.timer 2>/dev/null || true
   systemctl disable ftx-replica-pull.timer 2>/dev/null || true
   systemctl disable ftx-ap-sync.timer 2>/dev/null || true
 fi
