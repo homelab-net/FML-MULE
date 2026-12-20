@@ -1318,3 +1318,16 @@ def test_a_phone_s_internet_check_reaches_the_common_page(tmp_path: Path) -> Non
         join = (out / "var/lib/fml-ftx/www/join.html").read_text()
         assert 'href="https://ots.ftx.lan/setup/">Administrator</a>' in join
         assert "<code>ots.ftx.lan</code>" in join and "<form" not in join
+
+
+def test_the_join_page_ends_with_the_map_once_there_is_one() -> None:
+    maps = [
+        {"id": "aor-topo", "title": "Topographic"},
+        {"id": "aor-imagery", "title": "Satellite <1>"},
+    ]
+    page = r.map_steps(maps, "iphone")
+    assert 'class="button" href="/sources/aor-imagery.xml"' in page
+    assert 'href="/sources/aor-topo.xml">Topographic' in page
+    assert "Satellite &lt;1&gt;" in page and "Add Map Source" in page
+    assert "Import Manager" in r.map_steps(maps, "android")
+    assert r.map_steps([], "iphone") == ""

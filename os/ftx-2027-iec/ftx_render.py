@@ -980,6 +980,8 @@ def values_for(
         "dns_servers": dns,
         "martin_sources": martin_sources or "{}",
         "map_rows": map_rows,
+        "map_steps_iphone": map_steps(maps, "iphone"),
+        "map_steps_android": map_steps(maps, "android"),
         "deployment_name": deployment.get("name", "exercise"),
         "gw_args": gw_args,
         # systemd.exec(5), LoadCredential=: "The data is only accessible to the
@@ -1008,6 +1010,38 @@ def values_for(
         "bootstrap_args": f"--create-user {gw_user}" if n.lora_device else "",
         "prefix": str(n.network),
     }
+
+
+def map_steps(maps: list[dict[str, Any]], phone: str) -> str:
+    """Return the join page's last step for one kind of phone: add the map.
+
+    The same file suits everyone and holds no account (Program Owner, 2026-12-20:
+    "Let's go with step 3"). Nothing is shown while the node has no map.
+    """
+    if not maps:
+        return ""
+    # Satellite is the main map, so it gets the button.
+    first, *others = sorted(maps, key=lambda m: "imagery" not in str(m["id"]))
+    title = html.escape(str(first["title"]))
+    rest = ", ".join(
+        f'<a href="/sources/{m["id"]}.xml">{html.escape(str(m["title"]))}</a>'
+        for m in others
+    )
+    how = {
+        "iphone": "Open iTAK. Go to Settings, Map Source, the plus sign, then <b>Add "
+        "Map Source</b>, and pick the file from Downloads.",
+        "android": "Open ATAK. Go to Import Manager, Local SD, and pick the file "
+        "from Downloads.",
+    }[phone]
+    return (
+        "<h2>Add the map</h2>\n"
+        "<p>This shows the exercise area without internet. You can do it later.</p>\n"
+        f'<ol>\n<li><a class="button" href="/sources/{first["id"]}.xml">Get the map'
+        "</a>"
+        + (f"<br>\n<small>Also: {rest}</small>" if rest else "")
+        + f"</li>\n<li>{how}</li>\n"
+        f"<li>Select <b>{title}</b> in the list of maps.</li>\n</ol>"
+    )
 
 
 def map_source_xml(m: dict[str, Any], domain: str) -> str:
