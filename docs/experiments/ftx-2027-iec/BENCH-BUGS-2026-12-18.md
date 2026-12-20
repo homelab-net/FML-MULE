@@ -406,12 +406,13 @@ No real phone, distance or HaLow was involved.
 | [part] | BB-48 | A join stops if the joining node's page is closed | The approved node did nothing until its page was opened again | The page now says to keep it open. The node should finish by itself |
 | [x] | BB-49 | After a takeover the new host still copies maps from itself | A failed service on the status of a working host | The installer turns the timer off, as it does the other two |
 
-A takeover left phones without a TAK server for about 11 minutes: 3 minutes of
-silence, 3.5 to set the standby up as the host, and the rest its restart, of
-which BB-43 was 2. The data came across, earlier certificates still worked, new
-phones could enroll, and the returning host stepped down at its start. With LoRa
-alone for 5 minutes the standby did not take over. The power was not cut: the
-host's radios and services were stopped instead, so O-22 stays open.
+A first takeover left phones without a TAK server for about 11 minutes. A second,
+with these fixes, took 7 minutes 53 seconds: 3 minutes of silence, 2 to set the
+standby up as the host, and the rest its restart and start-up check. Both times
+the data came across, earlier certificates still worked, and the returning host
+stepped down at its start, so there were never two. With LoRa alone for 5 minutes
+the standby did not take over. The power was not cut: the host's radios and
+services were stopped instead, so O-22 stays open.
 
 ## Proposed next test: three nodes with phones behind each
 
