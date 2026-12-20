@@ -1192,6 +1192,9 @@ JOIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 MIN_ADMIN_PASSWORD = 12
 #: How long a client's join request waits for the administrator's approval.
 JOIN_REQUEST_S = 30 * 60
+#: How often a joining node asks the host, with or without its page open (BB-48).
+#: The waiting page used to be the only thing asking, every 5 s as it refreshed.
+JOIN_POLL_S = 5.0
 #: Digits in a node's join code. Six, typed by the administrator from the
 #: joining node's own screen (audit, 2026-12-14).
 JOIN_CODE_DIGITS = 6
@@ -2496,6 +2499,7 @@ class Wizard:
         clock: Callable[[], float] = time.time,
         clock_state: Path = CLOCK_STATE,
         callsign_report: Path = CALLSIGN_REPORT,
+        join_poll_s: float = JOIN_POLL_S,
     ) -> None:
         """Hold everything a request needs."""
         self.clock, self.clock_state = clock, clock_state
@@ -2505,6 +2509,16 @@ class Wizard:
         self.replica_dir = replica_dir
         self.registry = NodeRegistry(staging.parent / "nodes.json")
         self.joining: dict[str, Any] | None = None
+        #: A join's steps, from its page and from the thread that finishes it
+        #: when nobody has the page open (BB-48), one at a time.
+        self.join_lock = threading.RLock()
+        self.join_poll_s = join_poll_s
+        self.join_stop = threading.Event()
+        self.join_watch: threading.Thread | None = None
+        #: The last join step's page, shown while the node is asking the host.
+        self.join_shown: bytes | None = None
+        #: What the page shows once the host approved, page open or not.
+        self.joined: bytes | None = None
         self.gate, self.mb, self.staging, self.maps_dir = gate, mb, staging, maps_dir
         self.admin_password, self.api, self.online = admin_password, api, online
         self.request = request or request_apply(staging)
@@ -2644,6 +2658,8 @@ class Wizard:
         """Choose TAK host or client, or show a client's join in progress."""
         if self.ap_open():
             return self.ap_password_page(note)
+        if self.joined:
+            return self.joined
         if self.joining:
             return self.setup_client_poll()
         return page(
@@ -2759,6 +2775,8 @@ class Wizard:
             )
         self.request({"radio_join": {"code": form["code"], **link}})
         self.joining = {"token": None, "code": None, "tries": 0}
+        self.join_shown = None
+        self.watch_join()
         return self.setup_client_poll()
 
     def setup_host(self, form: dict[str, str]) -> bytes:
@@ -2813,10 +2831,43 @@ class Wizard:
         """Reach the host over the uplink and ask to join."""
         self.request({"uplink": True})
         self.joining = {"token": None, "code": None, "tries": 0}
+        self.join_shown = None
+        self.watch_join()
         return self.setup_client_poll()
+
+    def watch_join(self) -> None:
+        """Keep asking the host until the join ends, page open or not (BB-48)."""
+        if self.join_watch is not None and self.join_watch.is_alive():
+            return
+
+        def run() -> None:
+            while not self.join_stop.wait(self.join_poll_s):
+                with self.join_lock:
+                    if self.joining is None:
+                        return
+                    try:
+                        self.setup_client_poll()
+                    except Exception as e:  # keep asking; the page can step it too
+                        print(f"join step failed: {type(e).__name__}", file=sys.stderr)
+
+        self.join_watch = threading.Thread(target=run, name="join", daemon=True)
+        self.join_watch.start()
 
     def setup_client_poll(self) -> bytes:
         """One step of a client's join: ask, then wait for approval."""
+        if not self.join_lock.acquire(blocking=False):
+            if self.join_shown:  # the node is asking now: show its last answer
+                return self.join_shown
+            self.join_lock.acquire()
+        try:
+            if self.joined:
+                return self.joined
+            self.join_shown = self._join_step()
+            return self.join_shown
+        finally:
+            self.join_lock.release()
+
+    def _join_step(self) -> bytes:
         j = self.joining or {}
         j["tries"] = j.get("tries", 0) + 1
         try:
@@ -2855,7 +2906,7 @@ class Wizard:
             )
             self.request({"configure": body})
             self.joining = None
-            return page(
+            self.joined = page(
                 "Joined",
                 card(
                     "<p>Approved. This node is configuring itself and will restart "
@@ -2866,13 +2917,14 @@ class Wizard:
                 ),
                 step=3,
             )
+            return self.joined
         return page(
             "Waiting for approval",
             card(
                 f"<p class=code>{html.escape(str(j['code']))}</p>"
                 "<p>Type this code on the host's setup page, under <b>Needs "
-                "you</b>.</p><p><b>Keep this page open</b> until it says Joined: "
-                "it finishes the join. If it was closed, open it again.</p>"
+                "you</b>.</p><p>The node finishes the join by itself once it is "
+                "approved, so this page can be closed.</p>"
             ),
             refresh=True,
             step=3,
