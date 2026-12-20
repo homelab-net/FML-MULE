@@ -190,18 +190,23 @@ def read_json(path: Path) -> dict:
 
 
 def since_set(samples: dict, set_mono: object) -> dict:
-    """Leave out readings taken before the clock was last set.
+    """Return each phone's best reading since the clock was last set.
 
-    They compare a phone with the clock as it was. Told apart by the time since
-    boot, which setting the clock does not move.
+    Readings from before compare a phone with the clock as it was. They are told
+    apart by the time since boot, which setting the clock does not move.
+
+    A position that arrives late makes its phone look behind, never ahead, so
+    the largest offset is the one with the least delay. On the bench
+    (2026-12-19) twelve phones connecting at once read 6 s behind, all agreeing.
     """
-    if not isinstance(set_mono, int | float):
-        return samples
-    return {
-        uid: s
-        for uid, s in samples.items()
-        if isinstance(s.get("mono"), int | float) and s["mono"] > set_mono
-    }
+    after = float(set_mono) if isinstance(set_mono, int | float) else -1.0
+    out = {}
+    for uid, s in samples.items():
+        recent = s.get("recent") or [[s.get("offset"), s.get("mono", 0.0)]]
+        offsets = [float(offset) for offset, mono in recent if mono > after]
+        if offsets:
+            out[uid] = {**s, "offset": max(offsets)}
+    return out
 
 
 def correct_drift(

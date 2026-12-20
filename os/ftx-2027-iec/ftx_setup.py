@@ -2846,7 +2846,8 @@ class Wizard:
             card(
                 f"<p class=code>{html.escape(str(j['code']))}</p>"
                 "<p>Type this code on the host's setup page, under <b>Needs "
-                "you</b>. This page moves on by itself.</p>"
+                "you</b>.</p><p><b>Keep this page open</b> until it says Joined: "
+                "it finishes the join. If it was closed, open it again.</p>"
             ),
             refresh=True,
             step=3,

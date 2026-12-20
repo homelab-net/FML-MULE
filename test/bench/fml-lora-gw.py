@@ -1239,6 +1239,9 @@ def is_person(det: ET.Element) -> bool:
 
 # How often the phones' clock offsets are written for ftx_clock.py, at most.
 CLOCK_WRITE_S = 30
+#: Readings kept for each phone, about two minutes of positions. ftx_clock.py
+#: uses the one that arrived soonest.
+CLOCK_RECENT = 8
 
 
 def clock_sample(xml: bytes, now: float) -> tuple[str, float] | None:
@@ -1530,7 +1533,7 @@ class Gateway:
         # Notices to senders on this side (Translator._too_long).
         self.notices: asyncio.Queue[TakOut] = asyncio.Queue()
         # The phones' clock offsets, for ftx_clock.py on the TAK host.
-        self.clock: dict[str, dict[str, float]] = {}
+        self.clock: dict[str, dict[str, Any]] = {}
         self.clock_written = 0.0
 
     def relaying(self) -> bool:
@@ -2209,12 +2212,15 @@ class Gateway:
         sample = clock_sample(xml, now)
         if sample is None or not sample[0] or self.tr.is_echo(sample[0]):
             return
+        # Time since boot: ftx_clock.py drops readings from before it last set
+        # the clock, and "at" moves with the clock.
+        offset, mono = round(sample[1], 3), round(time.monotonic(), 1)
+        before = self.clock.get(sample[0], {}).get("recent", [])
         self.clock[sample[0]] = {
-            "offset": round(sample[1], 3),
+            "offset": offset,
             "at": int(now),
-            # Time since boot: ftx_clock.py drops readings from before it last
-            # set the clock, and "at" moves with the clock.
-            "mono": round(time.monotonic(), 1),
+            "mono": mono,
+            "recent": [*before, [offset, mono]][-CLOCK_RECENT:],
         }
         if abs(now - self.clock_written) >= CLOCK_WRITE_S:
             self.clock_written = now

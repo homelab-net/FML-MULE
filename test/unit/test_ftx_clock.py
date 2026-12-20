@@ -278,3 +278,20 @@ def test_one_odd_check_or_too_few_phones_does_not_correct(
 def test_the_drift_limit_is_where_the_status_page_turns_bad() -> None:
     status = (Path(clk.__file__).parent / "ftx_status.py").read_text("utf-8")
     assert f"CLOCK_DIFFERS_S = {clk.DRIFT_S}" in status
+
+
+def test_late_messages_do_not_turn_the_clock_back() -> None:
+    """2026-12-19: twelve phones connected at once and all read 6 s behind."""
+    held = {
+        f"p{i}": {
+            "offset": -6.0,
+            "at": NOW,
+            "mono": 500.0,
+            "recent": [[90.0, 100.0], [-0.3, 400.0], [-6.0, 500.0]],
+        }
+        for i in range(4)
+    }
+    best = clk.since_set(held, 200.0)  # the 90 s reading is from before
+    assert {s["offset"] for s in best.values()} == {-0.3}
+    assert clk.correct_drift(best, NOW, clk.DRIFT_CHECKS) == (None, 0)
+    assert clk.since_set(held, 500.0) == {}
