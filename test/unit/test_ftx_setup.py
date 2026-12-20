@@ -150,6 +150,8 @@ def test_user_names_follow_opentakserver_rules() -> None:
         su.parse_usernames("good\nbad-name")
     with pytest.raises(su.SetupError, match="twice"):
         su.parse_usernames("Alpha\nalpha")
+    # BB-53: a phone's keyboard capitalizes; the server then finds no such user.
+    assert su.parse_usernames("Rescue2") == ["rescue2"]
 
 
 class FakeApi:

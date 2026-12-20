@@ -287,10 +287,15 @@ def reserved_account(name: str) -> bool:
 
 
 def parse_usernames(text: str) -> list[str]:
-    """One user name a line; refuse what OpenTAKServer would refuse."""
+    """One user name a line, in lower case; refuse what OpenTAKServer would refuse.
+
+    A phone's keyboard starts a line with a capital. OpenTAKServer ignores case
+    at sign-in but not when it makes a connection file: "Rescue2" signed in as
+    "rescue2" and was then told that name did not exist (BB-53, 2026-12-19).
+    """
     names, bad = [], []
     for line in text.splitlines():
-        name = line.strip()
+        name = line.strip().lower()
         if not name:
             continue
         if reserved_account(name):
@@ -3155,7 +3160,8 @@ class Wizard:
                 "<form method=post action=users>"
                 f"<input type=hidden name=csrf value={csrf}>"
                 "<label>One user name per line. Check who each person is first."
-                "<textarea name=names rows=4></textarea></label>"
+                "<textarea name=names rows=4 autocapitalize=none autocorrect=off "
+                "spellcheck=false></textarea></label>"
                 "<button class=primary>Create the users</button>"
                 "<p class=hint>Each password shows once. Give it to its owner "
                 "privately.</p></form></details>" + added + self._accounts_html(csrf)
