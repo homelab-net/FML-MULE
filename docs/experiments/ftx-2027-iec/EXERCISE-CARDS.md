@@ -24,7 +24,6 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
   silently never appears)
 - Wi-Fi name: ______ Passphrase: from the exercise administrator, read out
   once
-- Your TAK user name: ______ (letters, digits and underscores; no hyphens)
 - **Your normal radio or phone for emergencies stays on and with you.** This
   network is an exercise tool.
 
@@ -33,11 +32,12 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
 1. Join the exercise Wi-Fi. Android: turn mobile data off, or accept "stay
    connected" when it warns there is no internet. iPhone: allow ATAK or iTAK
    "Local Network" access when asked.
-2. Ask the administrator for your **phone file** and scan the code they show.
-   Your browser says the connection is not private. Check that the address is
-   `ots.ftx.lan`, then continue. **Stop at any other certificate warning** and
-   ask the administrator.
-3. Download the file for your app, then open it in the app:
+2. The join page opens by itself. If it does not, open `http://go.ftx.lan`.
+   Select **Join**. Your browser says the connection is not private. Check that
+   the address is `ots.ftx.lan`, then continue. **Stop at any other certificate
+   warning** and ask the administrator. Type your callsign and the exercise code:
+   ______
+3. Your file downloads. Open it in your app:
    - **iTAK:** Settings, Network, Servers, the plus sign, Upload Server Package,
      and pick the file from Downloads.
    - **ATAK:** Import Manager, Local SD, and pick the file from Downloads.

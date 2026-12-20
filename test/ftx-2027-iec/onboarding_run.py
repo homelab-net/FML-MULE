@@ -9,13 +9,14 @@ participant's instructions say, and is as strict as a phone:
 - it looks up the IPv4, IPv6 and HTTPS records, and fails on "no such name";
 - it checks every certificate against the name that was typed, and the age an
   iPhone accepts;
-- the administrator's browser capitalizes the first letter, as a phone does;
+- the callsign is typed with a capital and spaces, as a phone's keyboard does;
 - it joins TAK with only what is in the person's own connection file;
 - a second person tries to take the first person's file.
 
 It cannot tell how iTAK or ATAK itself behaves, or a phone's radio. Run it as root
 on the TAK host, or anywhere with --password-file. It makes two accounts with the
-prefix run_ and deletes them and their files.
+prefix run_ and deletes them and their files. If joining with a code is off, it
+turns it on for the run and off again.
 
     onboarding_run.py [--domain ftx.lan] [--out result.json]
 """
@@ -315,34 +316,81 @@ def check_certificates(report: Report, host: str) -> None:
         report.attempt(f"the {label} certificate ({port}) suits {host}", run)
 
 
-def add_people(admin: Browser, password: str, names: list[str]) -> dict[str, str]:
-    """Add people on the setup page; return each one's password."""
+def admin_page(base: str, password: str) -> tuple[Browser, str, str]:
+    """Sign in on the setup page: (browser, form token, page)."""
+    admin = Browser(base)
     admin.form("/setup/login", password=password)
     _, _, page = admin.ask("/setup/")
     csrf = re.search(r"name=csrf value=([\w-]+)", page.decode())
     if not csrf:
         raise RuntimeError("the setup page did not open after signing in")
-    _, _, page = admin.form("/setup/users", csrf=csrf[1], names="\n".join(names))
-    rows = re.findall(
-        r"<td>([^<]*)</td><td><code>([^<]*)</code></td><td>([^<]*)</td>", page.decode()
-    )
-    made = {
-        html.unescape(n): html.unescape(p) for n, p, how in rows if how == "created"
-    }
-    if len(made) != len(names):
-        raise RuntimeError(f"made {len(made)} of {len(names)} accounts")
-    return made
+    return admin, csrf[1], page.decode()
+
+
+def shown_code(page: str) -> str:
+    """Return the exercise code on the setup page, or "" while joining is off."""
+    code = re.search(r"id=exercise-code>([A-Z0-9-]+)<", page)
+    return code[1] if code else ""
+
+
+def set_joining(base: str, password: str, on: bool) -> str:
+    """Turn joining with a code on or off; return the code."""
+    admin, csrf, _ = admin_page(base, password)
+    _, _, page = admin.form("/setup/signup", csrf=csrf, set="on" if on else "off")
+    return shown_code(page.decode())
+
+
+def join_link(go: str, base: str) -> str:
+    """Return where the Join button on the join page leads."""
+    _, _, page = Browser(base).ask(go + "join.html")
+    link = re.search(r'class="button" href="([^"]+)">Join<', page.decode())
+    if not link:
+        raise RuntimeError("the join page has no Join button")
+    return link[1]
+
+
+def submit(base: str, link: str, callsign: str, code: str) -> tuple[int, str, str, str]:
+    """Fill in the form and tap Join twice: (status, address, page, problem)."""
+    phone = Browser(base)
+    status, _, page = phone.ask(link)
+    once = re.search(r'name=once value="([\w-]+)"', page.decode())
+    if status != 200 or not once:
+        raise RuntimeError(f"no form: HTTP {status}")
+    fields = {"once": once[1], "callsign": callsign, "code": code, "notice": "yes"}
+    status, url, page = phone.form(link, **fields)
+    if status == 200 and phone.form(link, **fields)[1] != url:
+        raise RuntimeError("a second tap on Join gave another answer")
+    note = re.search(r'class="note bad">([^<]*)<', page.decode())
+    return status, url, page.decode(), html.unescape(note[1]) if note else ""
+
+
+def join_with_code(base: str, link: str, callsign: str, code: str) -> tuple[str, bytes]:
+    """Join with the code as a new person: (browser map password, iPhone file)."""
+    status, url, page, problem = submit(base, link, callsign, code)
+    if status != 200:
+        raise RuntimeError(f"HTTP {status}: {problem}")
+    file = re.search(r'href="([^"]+/iphone\.zip)"', page)
+    secret = re.search(r"id=map-password>([^<]+)<", page)
+    if not file or not secret:
+        raise RuntimeError("no file was offered")
+    status, _, data = Browser(base).ask(urllib.parse.urljoin(url, file[1]))
+    if status != 200:
+        raise RuntimeError(f"the file: HTTP {status}")
+    return html.unescape(secret[1]), data
+
+
+def refused(base: str, link: str, callsign: str, code: str, why: str) -> str:
+    """Check that the form says no, for this reason."""
+    status, _, _, problem = submit(base, link, callsign, code)
+    if status == 200 or why not in problem:
+        raise PermissionError(f"HTTP {status}: {problem}")
+    return problem
 
 
 def phone_file(base: str, password: str, name: str) -> bytes:
     """Get a person's file: the administrator makes the link, a phone opens it."""
-    admin = Browser(base)
-    admin.form("/setup/login", password=password)
-    _, _, page = admin.ask("/setup/")
-    csrf = re.search(r"name=csrf value=([\w-]+)", page.decode())
-    _, _, page = admin.form(
-        "/setup/phone-file", csrf=csrf[1] if csrf else "", name=name
-    )
+    admin, csrf, _ = admin_page(base, password)
+    _, _, page = admin.form("/setup/phone-file", csrf=csrf, name=name)
     link = re.search(r"<code>(https://[^<]+/setup/file/[\w-]+)</code>", page.decode())
     if not link:
         raise RuntimeError("the setup page gave no link")
@@ -400,18 +448,12 @@ def clean_up(base: str, password: str, prefix: str) -> str:
 
 
 def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
-    """Two people, from the administrator's page to a message between them."""
+    """Two people, from the page on their phone to a message between them."""
     base, go = f"https://ots.{domain}", f"http://go.{domain}/"
     prefix = f"run_{secrets.token_hex(3)}_"
     typed = [prefix + "ann", prefix + "bo"]
     made: dict[str, str] = {}
-
-    def add() -> str:
-        # A phone's keyboard starts the line with a capital.
-        made.update(
-            add_people(Browser(base), password, [t.capitalize() for t in typed])
-        )
-        return ""
+    exercise: dict[str, str] = {}
 
     def page_is(wanted: str) -> Callable[[], str]:
         def run() -> str:
@@ -429,32 +471,62 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
         report.attempt(
             "the common page sends a new phone to the join steps", page_is("/join")
         )
-    if not report.attempt("the administrator adds two people on a phone", add):
+
+    def turn_on() -> str:
+        exercise["before"] = shown_code(admin_page(base, password)[2])
+        exercise["code"] = exercise["before"] or set_joining(base, password, True)
+        exercise["link"] = join_link(go, base)
+        if not exercise["code"]:
+            raise RuntimeError("no code is shown")
+        return "already on" if exercise["before"] else "off before"
+
+    if not report.attempt("the administrator has an exercise code to give", turn_on):
         return
+    code, link = exercise["code"], exercise["link"]
+
+    def closed() -> str:
+        set_joining(base, password, False)
+        status, _, _ = Browser(base).ask(link)
+        if status != 410:
+            raise PermissionError(f"HTTP {status}")
+        return ""
+
     try:
         people, files, phones = {}, {}, {}
+        report.attempt(
+            "a wrong code is refused",
+            lambda: refused(base, link, typed[0], "AAAA-AAAA", "not right"),
+        )
         for name in typed:
-            secret = next(p for n, p in made.items() if n.lower() == name)
+            short = name.rpartition("_")[2]
 
-            def sign_in(name: str = name, secret: str = secret) -> str:
+            def sign_up(name: str = name) -> str:
+                # As a person types: a capital, a space for "_", a lower-case code.
+                spoken = name.capitalize().replace("_", " ")
+                made[name], files[name] = join_with_code(
+                    base, link, spoken, code.lower()
+                )
+                return ""
+
+            def sign_in(name: str = name) -> str:
                 people[name] = Browser(base)
-                people[name].sign_in(name, secret)
+                people[name].sign_in(name, made[name])
                 return ""
 
-            def get_file(name: str = name) -> str:
-                stored = next(n for n in made if n.lower() == name)
-                files[name] = phone_file(base, password, stored)
-                return ""
+            if report.attempt(f"{short} joins with the code and gets a file", sign_up):
+                report.attempt(f"{short} can sign in to the browser map", sign_in)
+        report.attempt(
+            "a callsign in use is refused",
+            lambda: refused(base, link, typed[0], code, "taken"),
+        )
+        if len(people) < 2:
+            return
 
-            report.attempt(f"{name.rpartition('_')[2]} signs in", sign_in)
-            if not report.attempt(
-                f"{name.rpartition('_')[2]} gets a connection file", get_file
-            ):
-                # Go on as a person could before the page gave links.
-                stored = next(n for n in made if n.lower() == name)
-                with contextlib.suppress(Exception):
-                    people[name].post("/api/certificate", {"username": stored})
-                    files[name] = download(people[name], stored)
+        def replace() -> str:
+            files[typed[0]] = phone_file(base, password, typed[0])
+            return ""
+
+        report.attempt("the administrator can replace a lost file", replace)
 
         def steal() -> str:
             status, _, _ = people[typed[1]].post(
@@ -485,8 +557,7 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
             # The apps' port serves the same pages to anyone with a certificate.
             thief, victim = typed[1], next(iter(made))
             app = Browser(f"https://ots.{domain}:8443", phones[thief].context)
-            stored = next(n for n in made if n.lower() == thief)
-            app.sign_in(thief, made[stored])
+            app.sign_in(thief, made[thief])
             status, _, _ = app.post("/api/certificate", {"username": victim})
             if status == 200:
                 raise PermissionError("made a new identity for the other person")
@@ -506,6 +577,8 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
             if phone.link:
                 phone.link.close()
     finally:
+        if not exercise["before"]:
+            report.attempt("joining is refused once turned off", closed)
         report.attempt("the run's accounts and files are deleted",
                        lambda: clean_up(base, password, prefix))  # fmt: skip
 

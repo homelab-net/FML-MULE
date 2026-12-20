@@ -527,7 +527,8 @@ def test_the_wizard_runs_on_the_host_and_maps_sync_to_access_nodes(
     ots = (tmp_path / "a/etc/nginx/sites-available/ftx-ots").read_text()
     block = ots.split("location /setup/ {", 1)[1].split("}", 1)[0]
     assert "proxy_pass http://127.0.0.1:8090;" in block
-    assert "location /join/ { return 410; }" in ots
+    join = ots.split("location /join/ {")[1].split("}")[0]
+    assert "access_log off;" in join and "127.0.0.1:8090" in join
     portal = (tmp_path / "b/var/lib/fml-ftx/www/index.html").read_text()
     assert "/join/" not in portal
 

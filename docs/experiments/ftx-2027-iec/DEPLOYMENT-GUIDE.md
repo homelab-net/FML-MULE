@@ -643,27 +643,36 @@ participant is out of Wi-Fi range.
    CA procedure below before opening `https://ots.<domain>/setup/`.
    Stop at any certificate warning. If trust cannot be verified, keep
    web sign-in off and resolve the problem with the administrator.
-2. Sign in as administrator. Under People, open Add people, enter one
-   verified participant per line and select Create the users. Give each password privately
-   to its owner when shown. Reserve `administrator` and the `gw_` prefix
-   for service use. Confirm the service name independently with each
-   participant. Never enter credentials on the HTTP portal.
-3. Still under People, open the accounts and select **Phone file** beside the
-   person's name. Show that page only to them: whoever opens its link becomes
-   that person on TAK. The link ends in an hour, or 10 minutes after the
-   download. A new link ends the earlier one.
-4. The participant joins the Wi-Fi (with the Wi-Fi password the administrator
-   set) and scans the code with the phone's camera. Their browser warns that the
+2. Sign in as administrator. Under People, select **Turn on joining with a
+   code**. The page shows one exercise code, and a QR code that fills it in.
+   Give the code to the people who should join.
+3. Each participant joins the Wi-Fi (with the Wi-Fi password the administrator
+   set). The join page opens by itself; if it does not, they open
+   `http://go.<domain>`. They select **Join**. Their browser warns that the
    connection is not private, because the exercise has its own certificate
    authority. This is the one warning a participant accepts, and only after
-   checking that the address is `ots.<domain>`. They download the file for their
-   app, then:
+   checking that the address is `ots.<domain>`.
+4. They type their callsign and the exercise code, and tick that they know the
+   exercise records positions and messages (CONOPS section 57). Their account is
+   made and the file for their phone downloads. They then open it:
    - **iTAK:** Settings, Network, Servers, the plus sign, Upload Server Package,
      and pick the file from Downloads.
    - **ATAK:** Import Manager, Local SD, and pick the file from Downloads.
    The file holds the server's address, its certificate authority and the
-   person's own identity, so nothing is typed. `SIMULATED`: a synthetic phone
-   joined with it on 2026-12-19; no real iTAK or ATAK has yet.
+   person's own identity. The TAK app needs no password. The same page shows,
+   once, a password for the browser map.
+
+   When everyone is in, select **Turn it off**. Accounts already made keep
+   working. **Change the code** if it gets out. Check the accounts list for names
+   you do not know, and block them.
+
+   **A lost file, a new phone or a person without the code:** use **Phone file**
+   beside the person's name, adding them first if needed. Show that page only to
+   them: whoever opens its link becomes that person on TAK. The link ends in an
+   hour, or 10 minutes after the download.
+
+   A real iPhone joined with iTAK 2.12.3 from a Phone file on 2026-12-19. The
+   exercise code is `SIMULATED`, and no real ATAK has joined either way.
 
    iTAK did not join with a user name and password (BB-54). OpenTAKServer's own
    pages can no longer make these files, because they let anyone signed in make
@@ -674,13 +683,15 @@ participant is out of Wi-Fi range.
    or accept "stay connected" when Android warns the Wi-Fi has no internet; on
    iOS, allow ATAK or iTAK "Local Network" access when asked.
 
-**Admission change (December 16).** Retire public registration. Check
-that posting the former `/join/` form returns HTTP 410 and creates no
-account. Check that OTS email remains disabled on the authority and
-after restore. In OTS 1.8.4 enabling email also enables registration.
-Confirm the administrator can issue that name and the participant
-can enroll. Repeat on the standby after takeover. Review existing accounts
-before reuse. Updating the wizard does not revoke earlier credentials.
+**Admission change (December 19).** The Program Owner chose joining with a
+callsign and one exercise code for the FTX, with no administrator. This replaces
+the December 16 rule that only the administrator makes accounts. It is off until
+the administrator turns it on, and `/join/` then answers HTTP 410. It is an
+exercise deviation from CONOPS sections 13 and 14: anyone on the Wi-Fi who has
+the code can join. `FML-ADR-090` (proposed) describes the product. Check that
+OTS email remains disabled on the host and after a restore: in OTS 1.8.4
+enabling email also enables registration without the code. The standby keeps the
+code, so after a takeover check whether joining is on or off.
 
 **How long a certificate lasts.** The host page asks when the TAK host is
 set up: 3 days, 7 days, 1 month (preselected), 3 months, 6 months, 1 year, or

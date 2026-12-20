@@ -56,7 +56,8 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   using only what the instructions say, and fails where a phone would: missing
   names, a certificate for another name, a capitalized account, another person's
   file. Run it as root on the TAK host before asking anyone to try a phone. It
-  makes two `run_` accounts and deletes them. It cannot tell how iTAK or ATAK
+  makes two `run_` accounts and deletes them, and turns joining with a code on and
+  off again if it was off. It cannot tell how iTAK or ATAK
   itself behaves.
 - `pins-twin.py` passes map pins between two simulated Meshtastic radios
   through the LoRa gateway's code, both apps' forms both ways (backlog B-20).

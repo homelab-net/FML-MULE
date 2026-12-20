@@ -31,16 +31,19 @@ steps below.</p>
 
 <p class="note">Turn off any VPN on this phone first.</p>
 
+<p id="popup" class="note" hidden>This small window cannot download files. Close
+it (Done or Cancel, then use this Wi-Fi), open <b>Safari</b> and go to
+<b>go.${domain}</b>.</p>
+
 <section id="iphone">
 <h2>iPhone: connect iTAK</h2>
 <ol>
 <li><b>iTAK</b> must already be installed: there is no app store here.</li>
-<li>Ask the administrator for your <b>phone file</b>. Scan the code they show
-with the Camera app. It opens <code>ots.${domain}</code> in Safari.</li>
-<li>Safari says the connection is not private, because this network has its own
+<li><a class="button" href="https://ots.${domain}/join/">Join</a><br>
+Safari says the connection is not private, because this network has its own
 certificate. Check that the address is <code>ots.${domain}</code>, then select
 Show Details and visit the website.</li>
-<li>Download the iPhone file.</li>
+<li>Type your callsign and the <b>exercise code</b>. Your file downloads.</li>
 <li>Open iTAK. Go to Settings, Network, Servers, the plus sign, then <b>Upload
 Server Package</b>, and pick the file from Downloads.</li>
 <li>Allow <b>Local Network</b> and <b>Location</b> if asked.</li>
@@ -54,12 +57,11 @@ Server Package</b>, and pick the file from Downloads.</li>
 <b>http://go.${domain}</b>.</small></p>
 <ol>
 <li><b>ATAK</b> must already be installed: there is no app store here.</li>
-<li>Ask the administrator for your <b>phone file</b>. Scan the code they show.
-It opens <code>ots.${domain}</code> in your browser.</li>
-<li>The browser says the connection is not private, because this network has its
-own certificate. Check that the address is <code>ots.${domain}</code>, then select
+<li><a class="button" href="https://ots.${domain}/join/">Join</a><br>
+The browser says the connection is not private, because this network has its own
+certificate. Check that the address is <code>ots.${domain}</code>, then select
 Advanced and continue.</li>
-<li>Download the Android file.</li>
+<li>Type your callsign and the <b>exercise code</b>. Your file downloads.</li>
 <li>Open ATAK. Go to Import Manager, Local SD, and pick the file from
 Downloads.</li>
 </ol>
@@ -72,7 +74,7 @@ Downloads.</li>
 </ol>
 <p>Once your app is connected, <b>http://go.${domain}</b> opens the browser map.</p>
 
-<p class="note">Stop and ask the administrator if you have no phone file, or if
+<p class="note">Stop and ask the administrator if you have no exercise code, or if
 your TAK app shows a certificate warning. Never type a password on this page.</p>
 
 <p><a href="/index.html">Maps, browser access, radios, privacy and service
@@ -94,6 +96,9 @@ function choose() {
   if (/iPhone|iPad/.test(navigator.userAgent)) return show("iphone");
   if (/Android/.test(navigator.userAgent)) return show("android");
 }
+// An iPhone's Wi-Fi sign-in window is not Safari, and does not say so.
+if (/iPhone|iPad/.test(navigator.userAgent) && !/Safari/.test(navigator.userAgent))
+  document.getElementById("popup").hidden = false;
 addEventListener("hashchange", choose);
 choose();
 </script>
