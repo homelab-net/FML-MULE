@@ -59,6 +59,11 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   makes two `run_` accounts and deletes them, and turns joining with a code on and
   off again if it was off. It cannot tell how iTAK or ATAK
   itself behaves.
+- `live_picture_run.py` checks that people see each other join, move, talk, mark,
+  leave and come back, and that a message to one person reaches only them. Run it
+  as root on the TAK host with `onboarding_run.py` beside it. With `--far` and its
+  relay on another node, two of its three phones are reached across the link
+  between the nodes. It makes three `run_` accounts and deletes them.
 - `pins-twin.py` passes map pins between two simulated Meshtastic radios
   through the LoRa gateway's code, both apps' forms both ways (backlog B-20).
 - `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway
