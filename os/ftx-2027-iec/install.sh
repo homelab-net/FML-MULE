@@ -701,6 +701,9 @@ fi
 if [ "$ROLE" = authority ]; then
   # A standby that took over as host stops fetching a copy, or maps, of itself.
   systemctl disable ftx-map-sync.timer 2>/dev/null || true
+  if [ -L /etc/NetworkManager/dispatcher.d/20-chrony-onoffline ]; then
+    rm -f /etc/NetworkManager/dispatcher.d/20-chrony-onoffline
+  fi
   systemctl disable ftx-replica-pull.timer 2>/dev/null || true
   systemctl disable ftx-ap-sync.timer 2>/dev/null || true
 fi
@@ -712,6 +715,13 @@ for m in $(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1
   units="$units wpa_supplicant@$m"
 done
 if [ "$ROLE" != authority ]; then
+  # chrony's NetworkManager script marks a time source offline while no route
+  # leads to it. Without a cable it ran before br0 had its address, and nothing
+  # ran it again: the node never asked the host for the time (BB-51). A link to
+  # /dev/null in /etc masks it; chrony then keeps asking by itself.
+  install -d /etc/NetworkManager/dispatcher.d
+  ln -sfn /dev/null /etc/NetworkManager/dispatcher.d/20-chrony-onoffline
+  chronyc online >/dev/null 2>&1 || true
   # A node that ran as host before (setup mode, or a changed role) stops the
   # TAK server and the wizard: only the host runs them.
   for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-host-gate; do
