@@ -102,6 +102,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import os
 import random
 import re
@@ -216,6 +217,16 @@ FORWARDER_GAP_S = 2.0
 TEXT_FRAMING_BYTES = 2
 QUEUE_MAX = 50
 QUEUE_AGE_S = 120.0
+#: Places in the radio's send queue kept for the heartbeat and acknowledgements.
+#: With no place left, meshtastic 2.7's sendData() sleeps until there is one, and
+#: this whole program with it: with 48 chats a minute the standby heard no
+#: heartbeat for over 150 s, near the 180 s at which it takes over, and the
+#: phones' clock readings were 85 s late (two Pi 4s, 2026-12-19).
+RADIO_RESERVE = 2
+#: The radio reports its free places after each packet it is given, and by itself
+#: only once it was full. So with the reserve reached, try one packet this often.
+RADIO_RETRY_S = 5.0
+RADIO_POLL_S = 0.25
 #: One server session per EUD behind a remote MULE (see Gateway.proxy). Up to
 #: eight EUDs sit behind a MULE; the totals bound what one gateway will hold open.
 PROXY_PER_NODE = 8
@@ -1514,6 +1525,8 @@ class Gateway:
         # Pins on port 257 (B-20): reassembly, and packets waiting to go out.
         self.forwarder = atak_forwarder.Receiver()
         self.forwarder_out: asyncio.Queue[bytes] = asyncio.Queue()
+        self.for_radio: list[tuple[float, bytes, dict[str, Any]]] = []
+        self.radio_sent = -math.inf
         # Notices to senders on this side (Translator._too_long).
         self.notices: asyncio.Queue[TakOut] = asyncio.Queue()
         # The phones' clock offsets, for ftx_clock.py on the TAK host.
@@ -1623,6 +1636,9 @@ class Gateway:
         """Send queued port 257 packets, spaced for airtime."""
         while True:
             packet = await self.forwarder_out.get()
+            while not self.radio_room(time.monotonic()):
+                await asyncio.sleep(RADIO_POLL_S)
+            self.radio_sent = time.monotonic()
             self.iface.sendData(
                 packet,
                 destinationId="^all",
@@ -1631,6 +1647,43 @@ class Gateway:
                 wantAck=False,
             )
             await asyncio.sleep(FORWARDER_GAP_S)
+
+    def radio_room(self, now: float) -> bool:
+        """Whether a packet can go now without using the reserve or blocking."""
+        status = getattr(self.iface, "queueStatus", None)
+        if status is None:
+            return True  # not reported yet; sendData() does not wait either
+        if status.free > RADIO_RESERVE:
+            return True
+        return status.free > 0 and now - self.radio_sent >= RADIO_RETRY_S
+
+    def to_radio(self, now: float, payload: bytes, **kw: Any) -> None:  # noqa: ANN401
+        """Send a packet, or hold it while the radio has no room."""
+        if len(self.for_radio) >= QUEUE_MAX:
+            self.for_radio.pop(0)
+            self.stats["overflow"] += 1
+            log("lora dropped (queue full)", depth=QUEUE_MAX)
+        self.for_radio.append((now, payload, kw))
+        self.send_held(now)
+
+    def send_held(self, now: float) -> None:
+        """Send what the radio has room for, oldest first; drop what is too old."""
+        kept = [h for h in self.for_radio if now - h[0] < QUEUE_AGE_S]
+        gone = len(self.for_radio) - len(kept)
+        if gone:
+            self.stats["expired"] += gone
+            log("lora dropped (held too long)", count=gone, limit_s=QUEUE_AGE_S)
+        self.for_radio = kept
+        while self.for_radio and self.radio_room(now):
+            _, payload, kw = self.for_radio.pop(0)
+            self.radio_sent = now
+            self.iface.sendData(payload, **kw)
+
+    async def radio_send(self) -> None:
+        """Keep sending held packets as the radio makes room."""
+        while True:
+            await asyncio.sleep(RADIO_POLL_S)
+            self.send_held(time.monotonic())
 
     def lora_send(self, out: LoraOut) -> None:
         """Put one LoraOut on the air, if its encoded payload fits."""
@@ -1649,7 +1702,8 @@ class Gateway:
             reason = f"encoded payload is {len(payload)} bytes"
             log("refused", kind=out.kind, reason=reason)
             return
-        self.iface.sendData(
+        self.to_radio(
+            time.monotonic(),
             payload,
             destinationId=out.dest,
             portNum=port,
@@ -2231,6 +2285,7 @@ class Gateway:
             self.keepalive(),
             self.report(),
             self.forwarder_send(),
+            self.radio_send(),
             self.send_notices(),
             self.watchdog(),
         ]
