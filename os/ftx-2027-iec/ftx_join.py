@@ -120,7 +120,8 @@ def panel(csrf: str, code: str | None, qr: str | None) -> str:
         )
     return (
         "<p class=sub>People join with this exercise code:</p>"
-        f"<p><b><code id=exercise-code>{shown(code)}</code></b></p>"
+        '<p style="font-size:2rem;margin:.3rem 0"><b>'
+        f"<code id=exercise-code>{shown(code)}</code></b></p>"
         "<details><summary>Show a QR code for it</summary>"
         "<p class=hint>For phones already on the exercise Wi-Fi. It fills in the "
         f"code.</p>{qr or ''}</details>"
