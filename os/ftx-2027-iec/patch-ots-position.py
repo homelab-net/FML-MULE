@@ -284,8 +284,77 @@ LOOP_MARKER = """        # FTX: call the broker from its own thread (ftx_channel
 """
 
 
+#: OpenTAKServer 1.8.4's EudHandler.parse_device_info, where it starts reading
+#: the phone's two queues (BB-50: the newest of a phone's sessions gets them).
+CONSUME = """                        self.rabbit_channel.basic_consume(
+                            queue=self.{queue}, on_message_callback=self.on_message, auto_ack=True
+                        )
+"""  # noqa: E501
+CONSUME_NEWEST = """                        self.rabbit_channel.basic_consume(
+                            queue=self.{queue}, on_message_callback=self.on_message, auto_ack=True,
+                            arguments=ftx_newest_first(),  # FTX: ftx_channel.py
+                        )
+"""  # noqa: E501
+CONSUME_IMPORT = """                        from opentakserver.ftx_channel import newest_first as ftx_newest_first
+
+"""  # noqa: E501
+#: EudHandler.close_connection, with its broker channel open.
+END = """            self.rabbit_channel.basic_publish(
+                exchange="cot_parser",
+                body=json.dumps(
+                    {
+                        "uid": self.uid,
+                        "cot": None,
+                        "disconnected": True,
+                        "user_id": self.user.id if self.user else None,
+                    }
+                ),
+                routing_key="cot_parser",
+                properties=pika.BasicProperties(expiration=self.app.config.get("OTS_RABBITMQ_TTL")),
+            )
+
+            self.unbind_rabbitmq_queues()
+            self.rabbit_channel.close()
+"""
+END_SESSION = """            # FTX: a newer session of this phone keeps its routes (ftx_channel.py).
+            from opentakserver.ftx_channel import end_session
+
+            ftx_gone = json.dumps(
+                {
+                    "uid": self.uid,
+                    "cot": None,
+                    "disconnected": True,
+                    "user_id": self.user.id if self.user else None,
+                }
+            )
+            ftx_ttl = pika.BasicProperties(expiration=self.app.config.get("OTS_RABBITMQ_TTL"))
+            end_session(
+                self.rabbit_channel,
+                self.uid,
+                self.bound_queues,
+                lambda: self.rabbit_channel.basic_publish(
+                    exchange="cot_parser",
+                    body=ftx_gone,
+                    routing_key="cot_parser",
+                    properties=ftx_ttl,
+                ),
+            )
+"""  # noqa: E501
+REPLACEMENTS = (
+    (
+        CONSUME.format(queue="callsign"),
+        CONSUME_IMPORT + CONSUME_NEWEST.format(queue="callsign"),
+    ),
+    (CONSUME.format(queue="uid"), CONSUME_NEWEST.format(queue="uid")),
+    (END, END_SESSION),
+)
+
+
 def patch_eud_handler(source: str) -> str:
-    """Report reused callsigns, close the first-event race, call the broker safely."""
+    """Report reused callsigns, close the first-event race, call the broker safely.
+
+    And keep a phone's messages with the newest of its sessions.
+    """
     for anchor, marker in (
         (EUD_ANCHOR, EUD_MARKER),
         (CHANNEL_ANCHOR, CHANNEL_MARKER),
@@ -296,6 +365,12 @@ def patch_eud_handler(source: str) -> str:
         if source.count(anchor) != 1:
             raise ValueError("pinned OTS EUD handler source differs")
         source = source.replace(anchor, anchor + marker, 1)
+    for old, new in REPLACEMENTS:
+        if new in source:
+            continue
+        if source.count(old) != 1:
+            raise ValueError("pinned OTS EUD handler source differs")
+        source = source.replace(old, new, 1)
     return source
 
 

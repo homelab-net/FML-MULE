@@ -17,12 +17,20 @@ reason, such as a heartbeat.
 Calls that send to the broker go through ``add_callback_threadsafe`` from any
 other thread, in the order made; the loop's own thread calls straight through.
 Everything else (``is_open`` and the like) is the channel's own.
+
+Two sessions for one phone (bench, two Pi 4s, 2026-12-19, BB-50). OpenTAKServer
+names a phone's queues after the phone, so a phone that reconnects while its old
+session still looks alive has two sessions reading the same queues: it heard 5 of
+12 positions. When the old one then closed, it deleted the phone's routes, the
+new session's included. ``newest_first`` and ``end_session`` fix the two halves.
 """
 
 from __future__ import annotations
 
 import functools
 import threading
+import time
+from collections.abc import Callable
 from typing import Any
 
 #: The channel calls OpenTAKServer 1.8.4's EUD handler makes (EudHandler.py).
@@ -62,3 +70,60 @@ class LoopChannel:
             return None
 
         return call
+
+
+def newest_first() -> dict[str, int]:
+    """Return the consumer arguments that give the newest session the messages.
+
+    RabbitMQ, "Consumer Priorities": "consumers with a higher priority receive
+    messages while they are active, with messages only going to lower priority
+    consumers when the high priority consumers are blocked". Tenths of a second
+    since boot: setting the clock does not reorder sessions, and it fits the
+    32-bit value for six years.
+    """
+    return {"x-priority": int(time.monotonic() * 10)}
+
+
+def end_session(
+    channel: Any,  # noqa: ANN401
+    uid: str | None,
+    bindings: list[dict[str, str]],
+    tell: Callable[[], None],
+) -> None:
+    """Close a phone's session, leaving its routes if a newer session reads them.
+
+    ``tell`` reports the phone as disconnected; it is not called while another
+    session is reading the phone's queue.
+    """
+    if getattr(channel, "ftx_ending", False):
+        return  # both of the handler's threads can get here
+    channel.ftx_ending = True
+    if not uid:
+        tell()
+        channel.close()
+        return
+    # dict.fromkeys: each queue once, in order.
+    queues = list(dict.fromkeys([uid, *(b["queue"] for b in bindings)]))
+
+    def look(left: list[str]) -> None:
+        if not left:
+            channel.close()
+            return
+
+        def found(frame: Any) -> None:  # noqa: ANN401
+            # Its own reader counts as one.
+            if frame.method.consumer_count <= 1:
+                for b in bindings:
+                    if b["queue"] == left[0]:
+                        channel.queue_unbind(
+                            queue=b["queue"],
+                            exchange=b["exchange"],
+                            routing_key=b["routing_key"],
+                        )
+                if left[0] == uid:
+                    tell()
+            look(left[1:])
+
+        channel.queue_declare(queue=left[0], passive=True, callback=found)
+
+    look(queues)

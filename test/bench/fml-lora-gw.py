@@ -232,6 +232,11 @@ RADIO_POLL_S = 0.25
 PROXY_PER_NODE = 8
 PROXY_TOTAL = 32
 PROXY_IDLE_S = 900.0
+#: After a phone's own position arrives from the server, it is connected itself:
+#: for this long the gateway opens no session on its behalf (BB-50).
+DIRECT_S = 60.0
+#: The platform this program names in the positions it builds.
+GW_PLATFORM = "FML-LORA-GW"
 #: ATAK's default multicast groups, for a gateway with no TAK server behind it
 #: (FTX LoRa fallback, docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md
 #: section 5). ATAK-CIV source at 889eee2 (2024-10-18): CotService
@@ -476,7 +481,7 @@ def build_pli(
         "takv",
         {
             "device": "FML bench",
-            "platform": "FML-LORA-GW",
+            "platform": GW_PLATFORM,
             "os": "linux",
             "version": "0",
         },
@@ -1275,6 +1280,27 @@ def clock_sample(xml: bytes, now: float) -> tuple[str, float] | None:
     return ev.get("uid", ""), stamp.timestamp() - now
 
 
+def own_position(xml: bytes) -> tuple[str, str] | None:
+    """Read a phone's own position from the server as (uid, callsign).
+
+    None for anything else, including the positions this program builds for
+    phones it hears over LoRa.
+    """
+    try:
+        ev = ET.fromstring(xml)  # noqa: S314 (expat; see from_tak)
+    except ET.ParseError:
+        return None
+    takv, contact = ev.find("detail/takv"), ev.find("detail/contact")
+    if (
+        not ev.get("type", "").startswith("a-f-")
+        or takv is None
+        or contact is None
+        or takv.get("platform") == GW_PLATFORM
+    ):
+        return None
+    return ev.get("uid", ""), contact.get("callsign", "")
+
+
 def is_pin_type(typ: str) -> bool:
     """Whether a CoT type is one the gateway relays as a pin (B-20)."""
     return typ.startswith(PIN_TYPE_PREFIXES)
@@ -1439,6 +1465,7 @@ class Proxy:
     point: tuple[float, float, float] | None = None
     writer: asyncio.StreamWriter | None = None
     last_used: float = 0.0
+    released: bool = False  # the phone has connected itself
     ready: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
 
@@ -1508,6 +1535,8 @@ class Gateway:
         self.writer: asyncio.StreamWriter | None = None
         self.pending: list[tuple[float, bytes]] = []
         self.proxies: dict[str, Proxy] = {}
+        #: uid or callsign of a phone connected itself -> when last heard.
+        self.direct: dict[str, float] = {}
         self.stats = dict.fromkeys(
             ("to_tak", "to_lora", "refused", "flushed", "overflow", "connects"), 0
         )
@@ -1822,8 +1851,42 @@ class Gateway:
         """Return the SA a proxy session announces for its EUD."""
         return build_pli(p.callsign, p.uid, p.point or (0.0, 0.0, 0.0), "via LoRa")
 
+    def release_direct(self, xml: bytes) -> None:
+        """Let go of a phone that has connected to the server itself.
+
+        The server gives a phone's messages to whichever session reads them, so
+        one held here as well took half of them (bench, 2026-12-19, BB-50).
+        """
+        who = own_position(xml)
+        if who is None:
+            return
+        uid, callsign = who
+        now = time.monotonic()
+        self.direct = {
+            **{k: t for k, t in self.direct.items() if now - t < DIRECT_S},
+            **{name: now for name in who if name},
+        }
+        self.tr.mesh_eud.pop(uid, None)  # no longer an echo of this gateway
+        for p in self.proxies.values():
+            if p.released or (p.uid != uid and p.callsign != callsign):
+                continue
+            p.released = True
+            log("proxy released: the phone is connected", uid=p.uid)
+            if p.writer is not None:
+                p.writer.close()  # ends the session's read
+
+    def connected_itself(self, out: TakOut) -> bool:
+        """Whether the phone a LoRa message names was just heard directly."""
+        now = time.monotonic()
+        return any(
+            now - self.direct.get(name, -DIRECT_S) < DIRECT_S
+            for name in (out.via, out.callsign)
+        )
+
     async def proxy_send(self, out: TakOut) -> bool:
         """Send on the remote EUD's own session; False means use the main one."""
+        if self.connected_itself(out):
+            return False
         p = self.proxies.get(out.via)
         if p is None:
             node = self.tr.mesh_eud.get(out.via, ("", ""))[0]
@@ -1856,7 +1919,7 @@ class Gateway:
 
     async def proxy_loop(self, p: Proxy) -> None:
         """Hold one remote EUD's session open, reconnecting, until it goes idle."""
-        while time.monotonic() - p.last_used < PROXY_IDLE_S:
+        while not p.released and time.monotonic() - p.last_used < PROXY_IDLE_S:
             try:
                 reader, p.writer = await self.connect()
                 lose_silent_server(p.writer)
@@ -1865,7 +1928,7 @@ class Gateway:
                 p.ready.set()
                 log("proxy connected", uid=p.uid)
                 last_sa = time.monotonic()
-                while time.monotonic() - p.last_used < PROXY_IDLE_S:
+                while not p.released and time.monotonic() - p.last_used < PROXY_IDLE_S:
                     if time.monotonic() - last_sa >= PROXY_SA_REFRESH_S:
                         # On a timer, not on a quiet read: a busy server never
                         # goes quiet, and the SA goes stale after 180 s.
@@ -1895,7 +1958,7 @@ class Gateway:
             p.writer = None
             await asyncio.sleep(2)
         self.proxies.pop(p.uid, None)
-        log("proxy closed (idle)", uid=p.uid)
+        log("proxy closed" if p.released else "proxy closed (idle)", uid=p.uid)
 
     async def connect(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         """Open the TLS stream with PyTAK (FML-ADR-033)."""
@@ -1931,6 +1994,7 @@ class Gateway:
                 raise ConnectionError("server closed") from None
             start = frame.find(b"<event")
             if start >= 0:
+                self.release_direct(frame[start:])
                 self.note_clock(frame[start:], time.time())
             if start >= 0 and self.relaying():
                 self.take(frame[start:], "tak")

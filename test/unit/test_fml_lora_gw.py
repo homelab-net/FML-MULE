@@ -1654,3 +1654,30 @@ def test_chat_the_radio_cannot_carry_in_time_is_dropped_and_counted() -> None:
     assert len(g.for_radio) == gw.QUEUE_MAX and g.stats["overflow"] == 3
     g.send_held(100.0 + gw.QUEUE_AGE_S)
     assert g.for_radio == [] and g.stats["expired"] == gw.QUEUE_MAX and sent == []
+
+
+def test_the_gateway_lets_go_of_a_phone_that_connects_itself() -> None:
+    """BB-50: its session for the phone took half the phone's messages."""
+
+    class Writer:
+        closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    g = _bare_gateway()
+    for uid, callsign in (("ANDROID-a", "ALPHA"), ("MESH-1", "ALPHA"), ("x", "OTHER")):
+        g.proxies[uid] = gw.Proxy(uid, NODE, callsign, writer=Writer())
+        g.tr.mesh_eud[uid] = (NODE, callsign)
+    # This gateway's own position for the phone changes nothing.
+    g.release_direct(gw.build_pli("ALPHA", "ANDROID-a", (1.0, 2.0, 0.0)))
+    assert not any(p.released for p in g.proxies.values())
+    g.release_direct(_phone_position("ANDROID-a", 1_800_000_000.0))
+    assert [p.released for p in g.proxies.values()] == [True, True, False]
+    assert [p.writer.closed for p in g.proxies.values()] == [True, True, False]
+    assert not g.tr.is_echo("ANDROID-a")  # its own traffic counts again
+    g.proxies.clear()
+    late = gw.TakOut(b"<event/>", "ANDROID-a", "ALPHA")
+    assert asyncio.run(g.proxy_send(late)) is False and not g.proxies
+    g.direct = {k: t - gw.DIRECT_S for k, t in g.direct.items()}
+    assert not g.connected_itself(late)  # silent again: LoRa may speak for it
