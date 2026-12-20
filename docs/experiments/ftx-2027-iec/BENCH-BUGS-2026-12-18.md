@@ -407,6 +407,7 @@ No real phone, distance or HaLow was involved.
 | [x] | BB-49 | After a takeover the new host still copies maps from itself | A failed service on the status of a working host | The installer turns the timer off, as it does the other two |
 | [x] | BB-50 | A phone that reconnects loses messages | With its old session still open it got 5 of 12 positions. When the old one closed, its group and mission routes went too. The LoRa gateway's session for a phone did the same once the phone connected itself | 12 of 12 with the old session open, after it closed, and after connecting again |
 | [x] | BB-51 | Without an Ethernet cable a node never takes the host's time | chrony's network script marked the host offline before the node had its address; the clock stayed 149 s behind the host's | Restarted with no cable: the node followed the host within a minute |
+| [x] | BB-52 | Names on the node seem not to exist for some lookups | pi-mule-1 answered an iPhone's IPv6 and HTTPS lookups for `ots.ftx.lan` with "no such name", though the IPv4 one worked, so a phone could give up on it | "None of that type" for every service name, with dnsmasq 2.90 in an isolated network. Not yet on a node |
 
 A first takeover left phones without a TAK server for about 11 minutes. A second,
 with these fixes, took 7 minutes 53 seconds: 3 minutes of silence, 2 to set the

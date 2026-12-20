@@ -1,0 +1,17 @@
+# FTX 2027 experimental node ${node_name}: the common page that sends each
+# device to its next step (os/ftx-2027-iec/ftx_go.py, B-34), behind nginx.
+[Unit]
+Description=Send each device to its next step
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_go.py
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

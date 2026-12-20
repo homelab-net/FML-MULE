@@ -1,0 +1,157 @@
+"""Tests for os/ftx-2027-iec/ftx_go.py: which page each device gets (B-34)."""
+
+from __future__ import annotations
+
+import http.client
+import importlib.util
+import json
+import sys
+import threading
+from collections.abc import Callable, Iterator
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location(
+    "ftx_go", ROOT / "os" / "ftx-2027-iec" / "ftx_go.py"
+)
+assert _spec is not None and _spec.loader is not None
+g = importlib.util.module_from_spec(_spec)
+sys.modules["ftx_go"] = g
+_spec.loader.exec_module(g)
+
+HEAD = "  sl  local_address rem_address   st\n"
+LISTENING = "   0: 00000000:1F99 00000000:0000 0A\n"
+PHONE = "10.77.1.50"
+#: 10.77.1.50 as a little-endian machine prints it.
+CONNECTED = "   1: 01004D0A:1F99 32014D0A:D431 01\n"
+JOIN, STATUS = "/join.html", "/index.html"
+MAP = "https://ots.ftx.lan/map?participant=1"
+IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)"
+ANDROID = "Mozilla/5.0 (Linux; Android 16)"
+
+Ask = Callable[..., tuple[int, str, bytes]]
+
+
+class Bench:
+    """A Go with a pretend node, connection table and clock."""
+
+    def __init__(self, tmp: Path, role: str = "authority") -> None:
+        """Start with the TAK server up and nobody connected."""
+        self.now, self.table, self.up = 1000.0, HEAD + LISTENING, True
+        self.marker = tmp / "setup-mode"
+        node = tmp / "node.json"
+        address = "10.77.0.1" if role == "authority" else "10.77.0.2"
+        node.write_text(
+            json.dumps(
+                {
+                    "role": role,
+                    "address": address,
+                    "authority": "10.77.0.1",
+                    "domain": "ftx.lan",
+                }
+            )
+        )
+        self.go = g.Go(
+            node,
+            self.marker,
+            lambda: self.table,
+            lambda _a: self.up,
+            lambda: self.now,
+        )
+
+
+@pytest.fixture
+def bench(tmp_path: Path) -> Bench:
+    return Bench(tmp_path)
+
+
+@pytest.mark.skipif(sys.byteorder != "little", reason="the table is little-endian")
+def test_connections_reads_only_the_tak_port() -> None:
+    other = "   2: 01004D0A:01BB 33014D0A:D431 01\n"
+    closing = "   3: 01004D0A:1F99 34014D0A:D431 06\n"
+    table = HEAD + LISTENING + CONNECTED + other + closing
+    assert g.connections(table) == (True, {PHONE})
+    assert g.connections(HEAD) == (False, set())
+
+
+def test_each_state_has_its_page(bench: Bench) -> None:
+    go = bench.go
+    assert go.target(PHONE) == JOIN  # never on TAK
+    bench.table += CONNECTED
+    assert go.target(PHONE) == MAP
+    assert go.target("10.77.1.51") == JOIN  # someone else's connection
+    bench.table = HEAD + LISTENING
+    bench.now += g.RECENT_S - 1
+    assert go.target(PHONE) == MAP  # the app is only paused
+    bench.now += 2
+    assert go.target(PHONE) == "/join.html#reconnect"
+    bench.now += g.KNOWN_S
+    assert go.target(PHONE) == JOIN
+    bench.table = HEAD
+    assert go.target(PHONE) == STATUS  # the TAK server is down
+    bench.marker.touch()
+    assert go.target(PHONE) == "https://ots.ftx.lan/setup/"
+
+
+def test_a_client_node_lets_the_host_decide(tmp_path: Path) -> None:
+    bench = Bench(tmp_path, "access")
+    assert bench.go.target(PHONE) == "http://ots.ftx.lan/"
+    bench.up = False
+    assert bench.go.target(PHONE) == STATUS
+
+
+@pytest.fixture
+def ask(bench: Bench) -> Iterator[Ask]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), g.handler(bench.go))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def get(path: str, agent: str, address: str = PHONE) -> tuple[int, str, bytes]:
+        c = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        c.request("GET", path, headers={"User-Agent": agent, "X-Real-IP": address})
+        r = c.getresponse()
+        assert r.getheader("Cache-Control") == "no-store"
+        return r.status, r.getheader("Location") or "", r.read()
+
+    yield get
+    server.shutdown()
+    server.server_close()
+
+
+APPLE = "/check/captive.apple.com/hotspot-detect.html"
+GOOGLE = "/check/connectivitycheck.gstatic.com/generate_204"
+
+
+def test_an_iphone_passes_once_the_page_was_shown(ask: Ask) -> None:
+    assert ask(APPLE, "CaptiveNetworkSupport")[:2] == (302, "http://go.ftx.lan/welcome")
+    assert ask("/welcome", IPHONE)[:2] == (302, JOIN)
+    status, _, body = ask(APPLE, "CaptiveNetworkSupport")
+    assert status == 200 and b"<TITLE>Success</TITLE>" in body
+    # Another phone still gets the page.
+    assert ask(APPLE, "CaptiveNetworkSupport", "10.77.1.51")[0] == 302
+
+
+def test_an_android_phone_keeps_the_page_until_it_asks(ask: Ask, bench: Bench) -> None:
+    assert ask("/welcome", ANDROID)[:2] == (302, JOIN)
+    assert ask(GOOGLE, ANDROID)[0] == 302
+    assert ask("/stay", ANDROID)[:2] == (302, JOIN)
+    assert ask(GOOGLE, ANDROID)[0] == 204
+    bench.now += g.PASSED_S
+    assert ask(GOOGLE, ANDROID)[0] == 302
+
+
+def test_setup_mode_tells_the_address_and_lets_the_phone_through(
+    ask: Ask, bench: Bench
+) -> None:
+    bench.marker.touch()
+    status, _, body = ask("/welcome", ANDROID)
+    assert status == 200 and b"https://ots.ftx.lan/setup/" in body
+    assert ask(GOOGLE, ANDROID)[0] == 204
+
+
+def test_the_common_page_redirects(ask: Ask, bench: Bench) -> None:
+    assert ask("/", IPHONE)[:2] == (302, JOIN)
+    bench.table += CONNECTED
+    assert ask("/", IPHONE)[:2] == (302, MAP)
