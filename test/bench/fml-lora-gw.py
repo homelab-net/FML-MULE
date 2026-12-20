@@ -1247,6 +1247,9 @@ CLOCK_WRITE_S = 30
 #: Readings kept for each phone, about two minutes of positions. ftx_clock.py
 #: uses the one that arrived soonest.
 CLOCK_RECENT = 8
+#: What the test scripts call themselves. They run on a node and repeat its clock,
+#: so three of them once confirmed a clock that was two minutes slow (BB-63).
+TEST_DEVICES = frozenset({"test", "lab"})
 
 
 def clock_sample(xml: bytes, now: float) -> tuple[str, float] | None:
@@ -1264,11 +1267,11 @@ def clock_sample(xml: bytes, now: float) -> tuple[str, float] | None:
         ev = ET.fromstring(xml)  # noqa: S314 (expat; see from_tak)
     except ET.ParseError:
         return None
-    det = ev.find("detail")
+    takv = ev.find("detail/takv")
     if (
         not ev.get("type", "").startswith("a-f-")
-        or det is None
-        or det.find("takv") is None
+        or takv is None
+        or takv.get("device") in TEST_DEVICES
     ):
         return None
     try:

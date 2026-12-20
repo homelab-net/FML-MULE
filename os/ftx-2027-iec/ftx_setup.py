@@ -28,6 +28,7 @@ it. The web process never writes /etc or restarts a service itself.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import hmac
 import html
@@ -123,6 +124,8 @@ JOIN_WINDOW_S = 10 * 60
 #: Where nginx forwards the administrator wizard.
 SETUP_PREFIX = "/setup/"
 JOIN_PREFIX = "/join/"
+#: A person's own connection file, by a link only they are shown (ftx_person.py).
+FILE_PREFIX = SETUP_PREFIX + "file/"
 #: Where the internet check connects: the map source itself.
 MAP_HOST = ("basemap.nationalmap.gov", 443)
 
@@ -287,10 +290,15 @@ def reserved_account(name: str) -> bool:
 
 
 def parse_usernames(text: str) -> list[str]:
-    """One user name a line; refuse what OpenTAKServer would refuse."""
+    """One user name a line, in lower case; refuse what OpenTAKServer would refuse.
+
+    A phone's keyboard starts a line with a capital. OpenTAKServer ignores case
+    at sign-in but not when it makes a connection file: "Rescue2" signed in as
+    "rescue2" and was then told that name did not exist (BB-53, 2026-12-19).
+    """
     names, bad = [], []
     for line in text.splitlines():
-        name = line.strip()
+        name = line.strip().lower()
         if not name:
             continue
         if reserved_account(name):
@@ -358,10 +366,12 @@ def list_users(admin_password: str, api: OtsApi) -> list[tuple[str, bool]]:
             not isinstance(name, str)
             or not USERNAME_PATTERN.fullmatch(name)
             or not isinstance(active, bool)
-            or name.lower() in seen
+            or name in seen
         ):
             raise SetupError("Invalid account record.")
-        seen.add(name.lower())
+        # Two names may differ only in capitals: OpenTAKServer allows it, and
+        # refusing the list for that left nobody able to block anyone (BB-61).
+        seen.add(name)
         if not reserved_account(name):
             rows.append((name, active))
     if "administrator" not in seen:
@@ -408,10 +418,16 @@ def add_users(
 
     BB-15: a server that stops answering half way must not lose the passwords
     of the accounts already made, which are shown only once.
+
+    A name that differs from an account only in capitals counts as that account:
+    otherwise a blocked person could come back by changing one (BB-61).
     """
-    admin_login(admin_password, api)
+    taken = {name.lower() for name, _ in list_users(admin_password, api)}
     rows = []
     for i, name in enumerate(names):
+        if name.lower() in taken:
+            rows.append((name, "", "already exists"))
+            continue
         pw = token()
         try:
             status, body = api.post(
@@ -1195,6 +1211,8 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
 
 
 sys.path.insert(0, str(HERE))
+import ftx_join  # noqa: E402
+import ftx_person  # noqa: E402
 from ftx_ap import (  # noqa: E402
     AP_OPEN,
     MAX_PASSWORD,
@@ -2494,6 +2512,13 @@ class Wizard:
         self.pull: Pull | None = None
         self.plan: dict[str, Any] | None = None
         self.added: list[str] = []
+        self.links = ftx_person.Links()
+        self.sign_up = ftx_join.SignUp(staging.parent / "signup.json")
+        self.sign_up_throttle = Throttle(ftx_join.ATTEMPTS, ftx_join.WINDOW_S)
+        #: One file at a time: OpenTAKServer's authority is one set of files.
+        self.making = threading.Lock()
+        #: Forms already answered, so a second tap on Join gets the same link.
+        self.answered: dict[str, str] = {}
         #: The Wi-Fi password set from this page since it started (BB-3). The
         #: stored one is readable by root only, so after a restart in setup mode
         #: the host form cannot compare.
@@ -3151,11 +3176,13 @@ class Wizard:
         parts.append(
             card(
                 "<h2>People</h2>"
-                "<details><summary>Add people</summary>"
+                + self._sign_up_html(csrf)
+                + "<details><summary>Add people</summary>"
                 "<form method=post action=users>"
                 f"<input type=hidden name=csrf value={csrf}>"
                 "<label>One user name per line. Check who each person is first."
-                "<textarea name=names rows=4></textarea></label>"
+                "<textarea name=names rows=4 autocapitalize=none autocorrect=off "
+                "spellcheck=false></textarea></label>"
                 "<button class=primary>Create the users</button>"
                 "<p class=hint>Each password shows once. Give it to its owner "
                 "privately.</p></form></details>" + added + self._accounts_html(csrf)
@@ -3356,6 +3383,14 @@ class Wizard:
         (self.staging / RADIO_RESULT).unlink(missing_ok=True)
         self.request(request)
 
+    def _sign_up_html(self, csrf: str) -> str:
+        code = self.sign_up.code()
+        qr = None
+        if code:
+            with contextlib.suppress(OSError, ValueError, KeyError):
+                qr = qr_svg(f"https://{self.service_host()}{JOIN_PREFIX}?code={code}")
+        return ftx_join.panel(csrf, code, qr)
+
     def _accounts_html(self, csrf: str) -> str:
         try:
             accounts = list_users(self.admin_password(), self.api())
@@ -3374,7 +3409,11 @@ class Wizard:
                 f"<input type=hidden name=csrf value={csrf}>"
                 f"<input type=hidden name=name value={html.escape(name)}>"
                 f"<input type=hidden name=blocked value={value}>"
-                f"<button>{verb}</button></form></div>"
+                f"<button>{verb}</button></form>"
+                "<form method=post action=phone-file>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                f"<input type=hidden name=name value={html.escape(name)}>"
+                "<button>Phone file</button></form></div>"
             )
         pending = self.disconnect_pending()
         control = (
@@ -3397,6 +3436,87 @@ class Wizard:
             f"{''.join(rows)}<p class=hint>To end existing TAK connections, review "
             f"the impact on all users first.</p>{control}</details>"
         )
+
+    def phone_file(self, form: dict[str, str]) -> bytes:
+        """Make one person's connection file and show the link to it (B-36)."""
+        name = form.get("name", "")
+        api, host = self.api(), self.service_host()
+        try:
+            active = dict(list_users(self.admin_password(), api))
+            if not active.get(name):
+                raise SetupError("that account is blocked or does not exist")
+            with self.making:
+                files = ftx_person.connection_files(api, name, host)
+        except (OSError, http.client.HTTPException, ftx_person.PersonError) as e:
+            raise SetupError(f"no phone file was made: {e}") from e
+        url = f"https://{host}{FILE_PREFIX}{self.links.add(name, files)}"
+        return page(
+            f"Phone file for {name}",
+            card(
+                f"<p>Show this only to <b>{html.escape(name)}</b>. Whoever opens it "
+                "becomes that person on TAK. It ends in an hour, or 10 minutes "
+                "after the download.</p>"
+                + (qr_svg(url) or "<p class=bad>The QR code could not be drawn.</p>")
+                + f"<p><code>{html.escape(url)}</code></p>"
+            )
+            + "<p><a href=./#accounts>Back</a></p>",
+        )
+
+    def join(self, form: dict[str, str]) -> str:
+        """Make an account and its file for whoever has the code; return the token."""
+        if not self.sign_up.accepts(form.get("code", "")):
+            raise SetupError("That exercise code is not right.")
+        if form.get("notice") != "yes":
+            raise SetupError("Tick the box about what the exercise records.")
+        names = parse_usernames(ftx_join.callsign_name(form.get("callsign", "")))
+        if len(names) != 1:
+            raise SetupError("Type one callsign.")
+        name, once = names[0], form.get("once", "")
+        with self.making:
+            if once and once in self.answered:
+                return self.answered[once]
+            token = self._sign_up_person(name)
+            if once:
+                # Enough for a whole exercise; the oldest go first.
+                kept = list(self.answered.items())[-200:]
+                self.answered = {**dict(kept), once: token}
+        self.added.append(name)
+        return token
+
+    def _sign_up_person(self, name: str) -> str:
+        """Create one account and link its files, or leave no account behind."""
+        busy = "The TAK server did not answer. Wait a minute and try again."
+        api = self.api()
+        try:
+            _, password, outcome = add_users([name], self.admin_password(), api)[0]
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            raise SetupError(busy) from e
+        if outcome == "already exists":
+            raise SetupError(
+                f"The callsign {name} is taken. Pick another, or ask the administrator "
+                "for a new file if it is yours."
+            )
+        if outcome != "created":
+            raise SetupError(busy)
+        try:
+            files = ftx_person.connection_files(api, name, self.service_host())
+        except (
+            OSError,
+            http.client.HTTPException,
+            ValueError,
+            KeyError,
+            ftx_person.PersonError,
+        ) as e:
+            # Else the callsign would be taken by an account nobody can use.
+            with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
+                api.post("/api/user/delete", {"username": name})
+            raise SetupError(busy) from e
+        return self.links.add(name, files, password)
+
+    def service_host(self) -> str:
+        """Return the TAK host's name, as a phone is told it."""
+        node = json.loads(((self.conf or Path()) / "node.json").read_text("utf-8"))
+        return f"ots.{node['domain']}"
 
     def block(self, form: dict[str, str]) -> str:
         """Block or unblock the named account."""
@@ -3648,6 +3768,9 @@ class Wizard:
                 "<p>Print or note these now: the passwords are not stored and are not "
                 "shown again.</p>"
                 f"<table><tr><th>User</th><th>Password</th><th></th></tr>{trs}</table>"
+                "<p>Next, under People, open the accounts and select <b>Phone "
+                "file</b> for each person: iTAK joins with the file, not with the "
+                "password.</p>"
             )
             + "<p><a href=./>Back</a></p>"
         )
@@ -3738,6 +3861,70 @@ def make_handler(wiz: Wizard) -> type:
                 401 if note else 200,
             )
 
+        def _join_closed(self) -> None:
+            self._send(
+                page(
+                    "Joining is off",
+                    "<p>Ask the exercise administrator for an account.</p>",
+                ),
+                410,
+            )
+
+        def _join_page(
+            self, note: str = "", typed: dict[str, str] | None = None, status: int = 200
+        ) -> None:
+            """Show the sign-up form, filled in from the code's QR if it was used."""
+            if wiz.in_setup_mode() or wiz.sign_up.code() is None:
+                return self._join_closed()
+            typed = typed or {}
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            code = typed.get("code") or query.get("code", [""])[0][:20]
+            body = ftx_join.form(
+                secrets.token_urlsafe(16), typed.get("callsign", ""), code
+            )
+            self._send(page("Join the exercise", problem(note) + card(body)), status)
+
+        def _join(self, form: dict[str, str]) -> None:
+            """Make the account and go to the person's own link."""
+            if wiz.in_setup_mode() or wiz.sign_up.code() is None:
+                return self._join_closed()
+            if not wiz.sign_up_throttle.allow(self._client()):
+                return self._join_page("Too many tries. Wait 10 minutes.", form, 429)
+            try:
+                token = wiz.join(form)
+            except SetupError as e:
+                return self._join_page(str(e), form, 400)
+            self.log_message("%s joined with the code", wiz.links.name(token))
+            self.send_response(303)
+            self.send_header("Location", FILE_PREFIX + token)
+            self.end_headers()
+
+        def _person_file(self, rest: str) -> None:
+            """Answer a person's own link: the steps, or the file for their app."""
+            token, _, wanted = rest.partition("/")
+            app = wanted.removesuffix(".zip")
+            if wanted and (data := wiz.links.take(token, app)) is not None:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header(
+                    "Content-Disposition", f'attachment; filename="tak-{app}.zip"'
+                )
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            name = None if wanted else wiz.links.name(token)
+            if name is None:
+                return self._send(
+                    page("Link ended", "<p>Ask the administrator for a new one.</p>"),
+                    410,
+                )
+            steps = ftx_person.steps(
+                token, name, self.headers.get("User-Agent", ""), wiz.links.note(token)
+            )
+            self._send(page(f"Connect as {name}", card(steps)))
+
         def _form(self) -> dict[str, str]:
             # A negative length would read until the client closes, and text
             # would raise before any answer (security review, 2026-12-18).
@@ -3786,9 +3973,7 @@ def make_handler(wiz: Wizard) -> type:
 
         def do_GET(self) -> None:
             if self.path.startswith(JOIN_PREFIX):
-                return self._send(
-                    b"Ask the exercise administrator for an account.", 410
-                )
+                return self._join_page()
             if self._configuring():
                 return
             if wiz.in_setup_mode():
@@ -3826,6 +4011,8 @@ def make_handler(wiz: Wizard) -> type:
                 if path is None:
                     return self._send(b"", 403, ctype="text/plain")
                 return self._send(path.read_bytes(), ctype="application/octet-stream")
+            if self.path.startswith(FILE_PREFIX):
+                return self._person_file(self.path[len(FILE_PREFIX) :])
             csrf = wiz.gate.csrf(self._sid())
             if csrf is None:
                 return self._login_page()
@@ -3882,6 +4069,8 @@ def make_handler(wiz: Wizard) -> type:
                 except SetupError as e:
                     return self._send(wiz.setup_home(str(e)), 400)
                 return self._send(wiz.setup_home())
+            if self.path.startswith(JOIN_PREFIX):
+                return self._join(form)
             if self.path == SETUP_PREFIX + "node/request":
                 origin = self._client()
                 if not in_join_network(origin):
@@ -3890,10 +4079,6 @@ def make_handler(wiz: Wizard) -> type:
                 if not wiz.join_throttle.allow("node:" + origin):
                     return self._json(429, {"error": "too many requests"})
                 return self._json(200, wiz.node_request(origin))
-            if self.path.startswith(JOIN_PREFIX):
-                return self._send(
-                    b"Ask the exercise administrator for an account.", 410
-                )
             action = self.path.rstrip("/").rsplit("/", 1)[-1]
             if action == "login":
                 try:
@@ -3934,6 +4119,15 @@ def make_handler(wiz: Wizard) -> type:
                     return self._redirect()
                 if action == "users":
                     return self._send(wiz.users(form))
+                if action == "signup":
+                    if form.get("set") == "on":
+                        wiz.sign_up.turn_on()
+                    else:
+                        wiz.sign_up.turn_off()
+                    self.log_message("joining with a code: %s", form.get("set") == "on")
+                    return self._redirect()
+                if action == "phone-file":
+                    return self._send(wiz.phone_file(form))
                 if action == "block":
                     return self._send(wiz.home(csrf, html.escape(wiz.block(form))))
                 if action == "review-disconnect":

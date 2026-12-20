@@ -147,12 +147,13 @@ views. Constraining the canvas to its container and viewport restored
 decoding in the local layout experiment. Verify the actual phone camera
 and app import separately. This gives no ATAK token approval.
 
-December 16 admission change (TBR-SEC-01, exercise only). Public signup
-is retired. Earlier open-join evidence below is historical. Require the
-legacy POST to return 410 and administrator issuance of the same name to
-succeed. Recheck enrollment, browser login and revocation on the installed
-stack. Record separate trusted ATAK and iTAK results and repeat after
-takeover. These new installation and handset results remain UNVERIFIED.
+December 16 admission change (TBR-SEC-01, exercise only), replaced on
+December 19 by joining with an exercise code. Public signup was retired.
+Earlier open-join evidence below is historical. Require the legacy POST to
+return 410 and administrator issuance of the same name to succeed. Recheck
+enrollment, browser login and revocation on the installed stack. Record
+separate trusted ATAK and iTAK results and repeat after takeover. These new
+installation and handset results remain UNVERIFIED.
 
 Client choice grants no role. Radio onboarding retains its existing
 channel trust boundary. Epic 2.4 protects reserved account names and
@@ -875,7 +876,7 @@ orientation and power where the test asks for them, which no log holds.
 
 ### Phone routing (B-34)
 
-A proposal from the Program Owner's request; nothing here is built. The node
+From the Program Owner's request. The node
 checks three things in order and stops at the first row that fits.
 
 | Order | Checked | State | Page |
@@ -889,6 +890,16 @@ checks three things in order and stops at the first row that fits.
 | 7 | TAK link | Connected, nothing arriving from the phone | Location permission and position reporting |
 | 8 | TAK link | Data arriving, the phone confirms none back | Connection check |
 | 9 | TAK link | Data both ways | The browser map, or "Open your TAK app" |
+
+**Built on 2026-12-19, not yet on a node or tried with a phone**
+(`os/ftx-2027-iec/ftx_go.py`): one address, `http://go.ftx.lan`, and the root page
+of every node. Rows 1, 3, 4, 6 and 9 are told apart. Rows 2, 5, 7 and 8 are not:
+a phone there gets the join page (5) or the browser map (7 and 8). The join page
+opens by itself when a phone joins the Wi-Fi, because the node answers the phone's
+internet check. After the page was shown, the check is answered as passed, or an
+iPhone with mobile data on keeps looking these names up there and finds nothing
+(seen 2026-12-19). The cost to test: the phone then believes this Wi-Fi has
+internet, so its other apps may get none until it leaves.
 
 A signed-in administrator goes to the setup page in rows 4 to 9.
 

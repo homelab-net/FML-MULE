@@ -83,7 +83,16 @@ SECRET_KEY_PATTERN = re.compile(r"(psk|passphrase|password|secret|token|key)$", 
 
 #: Hostnames the deployment publishes on its local DNS. Fixed names, because the
 #: participant guide tells people what to type; the domain is deployment data.
-SERVICE_NAMES = ("ots", "maps", "enroll", "status")
+SERVICE_NAMES = ("ots", "maps", "enroll", "status", "go")
+#: What phones ask to learn whether a Wi-Fi has internet: iPhone, then Android.
+#: Each node answers for them itself, so the phone opens the join page
+#: (ftx_go.py, B-34). Plain HTTP only; nothing else of these companies is.
+PROBE_HOSTS = (
+    "captive.apple.com",
+    "connectivitycheck.gstatic.com",
+    "connectivitycheck.android.com",
+    "clients3.google.com",
+)
 
 #: A map id becomes a URL path segment and a Martin source id.
 MAP_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
@@ -751,6 +760,9 @@ def plan(
         # A hung board reboots itself (backlog B-22).
         "etc/systemd/system.conf.d/50-ftx-watchdog.conf": "system-watchdog.conf",
         "var/lib/fml-ftx/www/index.html": "portal-index.html",
+        # The common page and the join steps it leads to (B-34).
+        "var/lib/fml-ftx/www/join.html": "join.html",
+        "etc/systemd/system/ftx-go.service": "units/ftx-go.service",
         "var/lib/fml-ftx/www/browser-check.html": "browser-check.html",
         "etc/systemd/system/ftx-maps-apply.path": "units/ftx-maps-apply.path",
         "etc/systemd/system/ftx-maps-apply.service": "units/ftx-maps-apply.service",
@@ -852,9 +864,16 @@ def values_for(
     # ots is the one authority (tasking section 3). The portal, maps and status
     # resolve to the node answering the query: every node serves the same
     # portal and map files and its own status, so they survive the authority.
+    # local= answers a phone's other record types for the same name as "none".
+    # With address= alone dnsmasq said the name did not exist, and refused them
+    # for the phones' own internet checks (dnsmasq 2.90, 2026-12-19).
+    answers = {
+        **service_names(domain, n),
+        **dict.fromkeys(PROBE_HOSTS, str(n.address)),
+    }
     names = "\n".join(
-        f"address=/{name}/{address}"
-        for name, address in service_names(domain, n).items()
+        f"address=/{name}/{address}\nlocal=/{name}/"
+        for name, address in answers.items()
     )
     # This node first, then the authority: a phone keeps a name server when
     # one of the two is down.
@@ -957,9 +976,12 @@ def values_for(
         "dhcp_last": str(last),
         "domain": domain,
         "dns_names": names,
+        "probe_hosts": " ".join(PROBE_HOSTS),
         "dns_servers": dns,
         "martin_sources": martin_sources or "{}",
         "map_rows": map_rows,
+        "map_steps_iphone": map_steps(maps, "iphone"),
+        "map_steps_android": map_steps(maps, "android"),
         "deployment_name": deployment.get("name", "exercise"),
         "gw_args": gw_args,
         # systemd.exec(5), LoadCredential=: "The data is only accessible to the
@@ -988,6 +1010,38 @@ def values_for(
         "bootstrap_args": f"--create-user {gw_user}" if n.lora_device else "",
         "prefix": str(n.network),
     }
+
+
+def map_steps(maps: list[dict[str, Any]], phone: str) -> str:
+    """Return the join page's last step for one kind of phone: add the map.
+
+    The same file suits everyone and holds no account (Program Owner, 2026-12-20:
+    "Let's go with step 3"). Nothing is shown while the node has no map.
+    """
+    if not maps:
+        return ""
+    # Satellite is the main map, so it gets the button.
+    first, *others = sorted(maps, key=lambda m: "imagery" not in str(m["id"]))
+    title = html.escape(str(first["title"]))
+    rest = ", ".join(
+        f'<a href="/sources/{m["id"]}.xml">{html.escape(str(m["title"]))}</a>'
+        for m in others
+    )
+    how = {
+        "iphone": "Open iTAK. Go to Settings, Map Source, the plus sign, then <b>Add "
+        "Map Source</b>, and pick the file from Downloads.",
+        "android": "Open ATAK. Go to Import Manager, Local SD, and pick the file "
+        "from Downloads.",
+    }[phone]
+    return (
+        "<h2>Add the map</h2>\n"
+        "<p>This shows the exercise area without internet. You can do it later.</p>\n"
+        f'<ol>\n<li><a class="button" href="/sources/{first["id"]}.xml">Get the map'
+        "</a>"
+        + (f"<br>\n<small>Also: {rest}</small>" if rest else "")
+        + f"</li>\n<li>{how}</li>\n"
+        f"<li>Select <b>{title}</b> in the list of maps.</li>\n</ol>"
+    )
 
 
 def map_source_xml(m: dict[str, Any], domain: str) -> str:

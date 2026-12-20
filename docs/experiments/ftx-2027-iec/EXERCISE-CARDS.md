@@ -24,7 +24,6 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
   silently never appears)
 - Wi-Fi name: ______ Passphrase: from the exercise administrator, read out
   once
-- Your TAK user name: ______ (letters, digits and underscores; no hyphens)
 - **Your normal radio or phone for emergencies stays on and with you.** This
   network is an exercise tool.
 
@@ -33,21 +32,16 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
 1. Join the exercise Wi-Fi. Android: turn mobile data off, or accept "stay
    connected" when it warns there is no internet. iPhone: allow ATAK or iTAK
    "Local Network" access when asked.
-2. Ask the administrator for your account and confirm the server address.
-   Use `http://enroll.ftx.lan/` for instructions and maps only. Never enter
-   a password there. **Stop at a certificate warning.** Ask the administrator
-   to check the address, device time and trust setup before you sign in.
-3. Add the server:
-   - **ATAK:** Settings, Network Preferences, TAK Servers, Add. Address
-     `ots.ftx.lan`, port `8089`, SSL, tick "Use authentication" and "Enroll
-     for client certificate", then your user name and password.
-   - **iTAK:** Settings, Network, Servers, Add Server, Advanced. Host
-     `ots.ftx.lan`, port `8089`, protocol SSL, then your user name and
-     password when asked.
-   - Optional iTAK trial only. Use **iTAK QR Code** from a verified
-     administrator screen. Match host, port and SSL to the card before
-     continuing. Use your own account. Stop at certificate warnings.
-     Use manual entry for ATAK.
+2. The join page opens by itself. If it does not, open `http://go.ftx.lan`.
+   Select **Get your iTAK file** (or ATAK). Your browser says the connection is not private. Check that
+   the address is `ots.ftx.lan`, then continue. **Stop at any other certificate
+   warning** and ask the administrator. Type your callsign and the exercise code:
+   ______
+3. Your file downloads. Open it in your app:
+   - **iTAK:** Settings, Network, Servers, the plus sign, Upload Server Package,
+     and pick the file from Downloads.
+   - **ATAK:** Import Manager, Local SD, and pick the file from Downloads.
+   Do not send the file to anyone. Delete it once your app is connected.
 4. Check: the server shows connected and you see another participant on the
    map.
 

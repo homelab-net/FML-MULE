@@ -643,50 +643,56 @@ participant is out of Wi-Fi range.
    CA procedure below before opening `https://ots.<domain>/setup/`.
    Stop at any certificate warning. If trust cannot be verified, keep
    web sign-in off and resolve the problem with the administrator.
-2. Sign in as administrator. Under People, open Add people, enter one
-   verified participant per line and select Create the users. Give each password privately
-   to its owner when shown. Reserve `administrator` and the `gw_` prefix
-   for service use. Confirm the service name independently with each
-   participant. Never enter credentials on the HTTP portal.
-3. Each participant joins the Wi-Fi (with the Wi-Fi password the administrator set), opens
-   `http://enroll.<domain>/` for the instructions and the map files, then in
-   their TAK app adds a server:
-   - **ATAK:** Settings, Network Preferences, TAK Servers, Add. Address
-     `ots.<domain>`, port 8089, SSL, "Use authentication" and "Enroll for client
-     certificate" ticked, the user name and password.
-   - **iTAK:** Settings, Network, Servers, Add Server, Advanced. Host
-     `ots.<domain>`, port 8089, protocol SSL, then the user name and password
-     when asked.
-   The app fetches its certificate from port 8446.
+2. Sign in as administrator. Under People, select **Turn on joining with a
+   code**. The page shows one exercise code, and a QR code that fills it in.
+   Give the code to the people who should join.
+3. Each participant joins the Wi-Fi (with the Wi-Fi password the administrator
+   set). The join page opens by itself; if it does not, they open
+   `http://go.<domain>`. They select **Get your iTAK file** or **Get
+   your ATAK file**. Their browser warns that the
+   connection is not private, because the exercise has its own certificate
+   authority. This is the one warning a participant accepts, and only after
+   checking that the address is `ots.<domain>`.
+4. They type their callsign and the exercise code, and tick that they know the
+   exercise records positions and messages (CONOPS section 57). Their account is
+   made and the file for their phone downloads. They then open it:
+   - **iTAK:** Settings, Network, Servers, the plus sign, Upload Server Package,
+     and pick the file from Downloads.
+   - **ATAK:** Import Manager, Local SD, and pick the file from Downloads.
+   The file holds the server's address, its certificate authority and the
+   person's own identity. The TAK app needs no password. The same page shows,
+   once, a password for the browser map.
 
-   **Optional iTAK trial.** On a separate trusted screen, sign in to the
-   verified OTS site and select **iTAK QR Code**. Show the code in person.
-   Compare the proposed host, SSL and port with the printed card before
-   proceeding. Keep the entire code and its white margin visible. With
-   an older UI that clips it, use a larger trusted display or manual entry.
-   Use the participant's own account and stop at any certificate
-   warning. OTS 1.8.4 `api.py` returns only connection settings from
-   `/api/itak_qr_string`. Record whether the phone imports the settings
-   and exchanges a test message. Do not retain the code. Use manual entry
-   if scanning is unavailable.
+   When everyone is in, select **Turn it off**. Accounts already made keep
+   working. **Change the code** if it gets out. Check the accounts list for names
+   you do not know, and block them.
 
-   **ATAK.** Use manual entry. The separate ATAK QR contains an enrollment
-   token. OTS 1.8.4 `token_api.py` says it "only works if your server has a
-   Let's Encrypt certificate." This exercise uses a local CA. Do not generate
-   or share an ATAK token as a substitute for the iTAK settings code.
-4. **Every device needs its own callsign.** OpenTAKServer silently drops a
+   **A lost file, a new phone or a person without the code:** use **Phone file**
+   beside the person's name, adding them first if needed. Show that page only to
+   them: whoever opens its link becomes that person on TAK. The link ends in an
+   hour, or 10 minutes after the download.
+
+   A real iPhone joined with iTAK 2.12.3 from a Phone file on 2026-12-19. The
+   exercise code is `SIMULATED`, and no real ATAK has joined either way.
+
+   iTAK did not join with a user name and password (BB-54). OpenTAKServer's own
+   pages can no longer make these files, because they let anyone signed in make
+   or download another person's (BB-55).
+5. **Every device needs its own callsign.** OpenTAKServer silently drops a
    second device that reuses a callsign (reproduced in the lab).
-5. **Phones on a network with no internet:** on Android, turn mobile data off,
+6. **Phones on a network with no internet:** on Android, turn mobile data off,
    or accept "stay connected" when Android warns the Wi-Fi has no internet; on
    iOS, allow ATAK or iTAK "Local Network" access when asked.
 
-**Admission change (December 16).** Retire public registration. Check
-that posting the former `/join/` form returns HTTP 410 and creates no
-account. Check that OTS email remains disabled on the authority and
-after restore. In OTS 1.8.4 enabling email also enables registration.
-Confirm the administrator can issue that name and the participant
-can enroll. Repeat on the standby after takeover. Review existing accounts
-before reuse. Updating the wizard does not revoke earlier credentials.
+**Admission change (December 19).** The Program Owner chose joining with a
+callsign and one exercise code for the FTX, with no administrator. This replaces
+the December 16 rule that only the administrator makes accounts. It is off until
+the administrator turns it on, and `/join/` then answers HTTP 410. It is an
+exercise deviation from CONOPS sections 13 and 14: anyone on the Wi-Fi who has
+the code can join. `FML-ADR-090` (proposed) describes the product. Check that
+OTS email remains disabled on the host and after a restore: in OTS 1.8.4
+enabling email also enables registration without the code. The standby keeps the
+code, so after a takeover check whether joining is on or off.
 
 **How long a certificate lasts.** The host page asks when the TAK host is
 set up: 3 days, 7 days, 1 month (preselected), 3 months, 6 months, 1 year, or
@@ -996,10 +1002,17 @@ time the wizard's page is opened, so block from the wizard.
 - **ATAK, for leaving Wi-Fi: the offline copy.** Anyone who may walk out of
   range also downloads `http://maps.<domain>/maps/<id>.mbtiles` and moves it
   to `atak/imagery/` (or opens it with ATAK). It then works with no network.
-- **iTAK:** iTAK does not document MBTiles import. Import the map source XML
-  from the portal (it points at the node), then use iTAK's download-area tool
-  while on the MULE's Wi-Fi to keep the area for offline use. If an iPhone does
-  import the `.mbtiles` file directly, record it (owner test O-6).
+- **iTAK, live map:** save the map source file from the portal. In iTAK open
+  Settings, Map Source, the plus sign, Add Map Source, and pick the file. These
+  steps are `UNVERIFIED` on this build. In September 2026 the Program Owner's
+  iPhone used the same kind of file. The file held only an address, over plain
+  `http`; the phone then fetched the tiles from the bench node and kept copies
+  (`docs/evidence/TBR-MAP-01/`, 2026-09-04 and 2026-09-05). How that file
+  reached the phone was not recorded.
+- **iTAK, offline copy:** with the live map selected and the phone on the MULE's
+  Wi-Fi, use iTAK's download-area tool. iTAK does not document MBTiles import.
+  Its menu has "Import Saved Maps"; what that accepts is not known. Record the
+  result either way (owner test O-6).
 
 ## 10. Day-of checks
 

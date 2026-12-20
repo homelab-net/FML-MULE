@@ -340,7 +340,45 @@ END_SESSION = """            # FTX: a newer session of this phone keeps its rout
                 ),
             )
 """  # noqa: E501
+#: EudHandler.handle_cot, where it passes an event on. A phone is known from its
+#: first position; OpenTAKServer drops what it sends before that (BB-57).
+PUBLISH = """                db.session.close()
+                db.engine.dispose()
+
+        self.publish_cot(event)
+"""
+#: Events kept for a phone that has not said who it is. A person types only a few
+#: messages in that minute; the limit stops one connection from filling memory.
+EARLY_EVENTS = 50
+PUBLISH_KNOWN = f"""                db.session.close()
+                db.engine.dispose()
+
+        # FTX: keep what a phone sends before its first position.
+        ftx_early = self.__dict__.setdefault("ftx_early", [])
+        if event and self.is_ssl and not self.uid:
+            ftx_early.append(event)
+            if len(ftx_early) > {EARLY_EVENTS}:
+                self.logger.warning("phone not identified, dropping its oldest event")
+                del ftx_early[0]
+            return
+
+        self.publish_cot(event)
+        while ftx_early:
+            self.publish_cot(ftx_early.pop(0))
+"""
+#: The end of PUBLISH_KNOWN: the phone is known, and others have its position.
+ARRIVED_ANCHOR = """        while ftx_early:
+            self.publish_cot(ftx_early.pop(0))
+"""
+ARRIVED_MARKER = """        # FTX: show a phone who is there when it arrives (ftx_presence.py).
+        if self.is_ssl and self.uid and not self.__dict__.get("ftx_arrived"):
+            self.ftx_arrived = True
+            from opentakserver.ftx_presence import arrived
+
+            arrived(self, db)
+"""  # noqa: E501
 REPLACEMENTS = (
+    (PUBLISH, PUBLISH_KNOWN),
     (
         CONSUME.format(queue="callsign"),
         CONSUME_IMPORT + CONSUME_NEWEST.format(queue="callsign"),
@@ -371,7 +409,38 @@ def patch_eud_handler(source: str) -> str:
         if source.count(old) != 1:
             raise ValueError("pinned OTS EUD handler source differs")
         source = source.replace(old, new, 1)
+    if ARRIVED_MARKER not in source:
+        source = source.replace(ARRIVED_ANCHOR, ARRIVED_ANCHOR + ARRIVED_MARKER, 1)
     return source
+
+
+#: CoTController.send_disconnect_cot: it tells a user's groups that they left, and
+#: tells nobody about a user without one, which is everyone here (BB-59).
+GONE_ANCHOR = """                    groups = db.session.execute(group_query).all()
+"""
+GONE_MARKER = """                    # FTX: tell everyone, as for everything else they send.
+                    if not groups:
+                        self.rabbit_channel.basic_publish(
+                            exchange="groups",
+                            routing_key=f"__ANON__.{Group.OUT}",
+                            body=message,
+                            properties=pika.BasicProperties(
+                                expiration=app.config.get("OTS_RABBITMQ_TTL")
+                            ),
+                        )
+"""  # noqa: E501
+
+
+def patch_gone(source: str) -> str:
+    """Tell people without a group that someone left."""
+    if GONE_MARKER in source:
+        return source
+    start = source.find("    def send_disconnect_cot(")
+    if start < 0 or source.count(GONE_ANCHOR, start) != 1:
+        raise ValueError("pinned OTS disconnect source differs")
+    return source[:start] + source[start:].replace(
+        GONE_ANCHOR, GONE_ANCHOR + GONE_MARKER, 1
+    )
 
 
 def main() -> None:
@@ -380,7 +449,7 @@ def main() -> None:
         raise SystemExit("requires the pinned OTS 1.8.4 installation")
     site = Path(sys.argv[1])
     parser = site / "cot_parser/cot_parser.py"
-    parser_source = patch_parser(parser.read_text("utf-8"))
+    parser_source = patch_gone(patch_parser(parser.read_text("utf-8")))
     compile(parser_source, str(parser), "exec")
     install_geochat_migration(site)
     parser.write_text(parser_source, "utf-8")

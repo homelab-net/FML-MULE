@@ -421,6 +421,8 @@ if [ "$SOFT_ROLE" = authority ]; then
   # Keeps the EUD handler's broker calls on the broker loop's thread, where
   # pika requires them; phones went silent after reconnecting without it.
   install -m 0644 "$HERE/ftx_channel.py" "$site/ftx_channel.py"
+  # Shows a joining phone who is there, and notices one that goes out of range.
+  install -m 0644 "$HERE/ftx_presence.py" "$site/ftx_presence.py"
   # Set-group-ID: the report OpenTAKServer writes there as ots takes the
   # directory's group, so the setup page can read it.
   install -d -m 2750 -o ots -g ftx-setup "$STATE/ots-reports"
@@ -452,6 +454,13 @@ if [ "$SOFT_ROLE" = authority ]; then
       say "web certificate not made; the standby cannot copy this host"
       cat "$tmp/tls.log" >&2
     fi
+  fi
+  # The TAK ports' certificate too, for the same name (BB-56).
+  tak_host=$(python3 -c 'import sys,yaml; print("ots."+yaml.safe_load(open(sys.argv[1]))["domain"])' "$CONF/deployment.yml")
+  if ! sed -n 's/^OTS_CA_PASSWORD=//p' "$CONF/ots.env" |
+    sh "$HERE/ftx-browser-tls.sh" tak "$OTS_HOME/ca" "$tak_host" 2>"$tmp/tak-tls.log"; then
+    say "TAK certificate not renewed; phones may refuse to connect"
+    cat "$tmp/tak-tls.log" >&2
   fi
   if [ "$ROLE" = authority ]; then
     # B-26: keep the public CA with this host's own replica token too.
@@ -688,7 +697,7 @@ systemctl enable systemd-networkd
 # pick it up now. Owner test O-21 reads the value back.
 systemctl daemon-reexec
 systemctl daemon-reload
-units="systemd-networkd ftx-hostapd ftx-ap-health.timer dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-clock-save.timer ftx-mesh.timer ftx-maps-apply.path"
+units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-clock-save.timer ftx-mesh.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer ftx-host-gate"
 else

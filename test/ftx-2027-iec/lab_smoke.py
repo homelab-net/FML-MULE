@@ -664,7 +664,7 @@ def main(argv: list[str]) -> int:
                 (r.headers.get("Content-Disposition") or "").startswith("attachment"),
             )
 
-    with urllib.request.urlopen(f"http://{a.maps_host}/", timeout=10) as r:
+    with urllib.request.urlopen(f"http://{a.maps_host}/index.html", timeout=10) as r:
         res.add("participant portal serves", r.status == 200)
 
     if a.out:

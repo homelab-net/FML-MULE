@@ -527,7 +527,8 @@ def test_the_wizard_runs_on_the_host_and_maps_sync_to_access_nodes(
     ots = (tmp_path / "a/etc/nginx/sites-available/ftx-ots").read_text()
     block = ots.split("location /setup/ {", 1)[1].split("}", 1)[0]
     assert "proxy_pass http://127.0.0.1:8090;" in block
-    assert "location /join/ { return 410; }" in ots
+    join = ots.split("location /join/ {")[1].split("}")[0]
+    assert "access_log off;" in join and "127.0.0.1:8090" in join
     portal = (tmp_path / "b/var/lib/fml-ftx/www/index.html").read_text()
     assert "/join/" not in portal
 
@@ -788,6 +789,8 @@ def test_browser_check_uses_existing_tls_listener(tmp_path: Path) -> None:
     assert "include /etc/nginx/snippets/ftx-browser-tls.conf;" in nginx
     assert "opentakserver.pem;" in browser_tls
     assert nginx.count("opentakserver.pem;") == 2
+    # BB-55: on both ports that pass on the server's API.
+    assert nginx.count("location = /api/certificate { return 403; }") == 2
     assert "/join/portal" not in nginx
     assert "include /etc/nginx/snippets/ftx-map-service.conf;" in nginx
     assert "location = /ftx-map-config.json {" in nginx
@@ -1289,4 +1292,42 @@ def test_every_node_runs_the_access_point_check(tmp_path: Path) -> None:
         manifest = json.loads((out / "etc/fml-ftx/node.json").read_text())
         assert manifest["ap_interface"] == node(name).get("ap_interface", "wlan0")
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
-    assert 'units="systemd-networkd ftx-hostapd ftx-ap-health.timer ' in install
+    assert 'units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go ' in install
+
+
+def test_a_phone_s_internet_check_reaches_the_common_page(tmp_path: Path) -> None:
+    """B-34: the join page opens by itself, on every node, from its own address."""
+    s = r.read_secrets(secrets_file(tmp_path))
+    for name, address in (("mule-a", "10.77.0.1"), ("mule-b", "10.77.0.2")):
+        out = tmp_path / name
+        r.render(dep(), node(name), s, out)
+        dns = (out / "etc/dnsmasq.d/ftx.conf").read_text()
+        portal = (out / "etc/nginx/sites-available/ftx-portal").read_text()
+        # An iPhone also asks for an HTTPS record. Without local= for the name
+        # itself the answer was "no such name", for a name that exists.
+        assert f"address=/go.ftx.lan/{address}\nlocal=/go.ftx.lan/" in dns
+        assert "address=/ots.ftx.lan/10.77.0.1\nlocal=/ots.ftx.lan/" in dns
+        for host in r.PROBE_HOSTS:
+            assert f"address=/{host}/{address}\nlocal=/{host}/" in dns
+            assert host in portal.split("server_name")[1].split(";")[0]
+        root = portal.split("location = / {")[1].split("\n    }")[0]
+        # Setup mode first, and a page even while the service is down.
+        assert root.index("setup-mode") < root.index("proxy_pass")
+        assert "error_page 502 504 =200 /index.html;" in root
+        assert "ftx_go.py" in (out / "etc/systemd/system/ftx-go.service").read_text()
+        join = (out / "var/lib/fml-ftx/www/join.html").read_text()
+        assert 'href="https://ots.ftx.lan/setup/">Administrator</a>' in join
+        assert "<code>ots.ftx.lan</code>" in join and "<form" not in join
+
+
+def test_the_join_page_ends_with_the_map_once_there_is_one() -> None:
+    maps = [
+        {"id": "aor-topo", "title": "Topographic"},
+        {"id": "aor-imagery", "title": "Satellite <1>"},
+    ]
+    page = r.map_steps(maps, "iphone")
+    assert 'class="button" href="/sources/aor-imagery.xml"' in page
+    assert 'href="/sources/aor-topo.xml">Topographic' in page
+    assert "Satellite &lt;1&gt;" in page and "Add Map Source" in page
+    assert "Import Manager" in r.map_steps(maps, "android")
+    assert r.map_steps([], "iphone") == ""

@@ -48,6 +48,11 @@ CALLS = frozenset(
 )
 
 
+#: Seconds a closing session may take. The broker is on this host and answers in
+#: milliseconds; one that does not must not hold the process.
+FINISH_S = 5
+
+
 class LoopChannel:
     """A pika channel whose sending calls run on its I/O loop's thread."""
 
@@ -70,6 +75,11 @@ class LoopChannel:
             return None
 
         return call
+
+    def finish(self) -> None:
+        """Wait for the loop to send what is left and stop, unless it is calling."""
+        if threading.current_thread() is not self._thread:
+            self._thread.join(FINISH_S)
 
 
 def newest_first() -> dict[str, int]:
@@ -94,10 +104,27 @@ def end_session(
 
     ``tell`` reports the phone as disconnected; it is not called while another
     session is reading the phone's queue.
+
+    OpenTAKServer runs each connection in its own process, which ends as soon as
+    the handler returns, so this returns only when the broker has been told. It
+    did not at first: a phone that went silent was reported gone in two of five
+    tries (virtual node, 2026-12-19, BB-59).
     """
-    if getattr(channel, "ftx_ending", False):
-        return  # both of the handler's threads can get here
-    channel.ftx_ending = True
+    if not getattr(channel, "ftx_ending", False):
+        # Both of the handler's threads can get here.
+        channel.ftx_ending = True
+        _end(channel, uid, bindings, tell)
+    if isinstance(channel, LoopChannel):
+        channel.finish()
+
+
+def _end(
+    channel: Any,  # noqa: ANN401
+    uid: str | None,
+    bindings: list[dict[str, str]],
+    tell: Callable[[], None],
+) -> None:
+    """Start the steps; each waits for the broker's answer to the last."""
     if not uid:
         tell()
         channel.close()
