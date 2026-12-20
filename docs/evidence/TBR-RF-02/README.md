@@ -13,9 +13,14 @@ an artifact's presence is not owner acceptance.
 - [2026-08-30-sx1262-usb-modem-identified.md][artifact-1]
 - [2026-10-16-lora-channel-rf-witness.md][artifact-2], with the three raw
   `rtl_power` captures and the transmit log it cites.
+- [2026-12-20-halow-width-rate-control-sim.md][artifact-3], `SIMULATED`: what
+  the HaLow driver's rate control does with channel width, read from source and
+  run in user space against a link model, with its harness, shim, runner and
+  results. No radio.
 
 [artifact-1]: 2026-08-30-sx1262-usb-modem-identified.md
 [artifact-2]: 2026-10-16-lora-channel-rf-witness.md
+[artifact-3]: 2026-12-20-halow-width-rate-control-sim.md
 
 The two are complementary and neither is a coexistence result. The first
 identifies a sub-GHz modem and transmitted nothing. The second measures the

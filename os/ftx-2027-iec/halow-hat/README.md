@@ -55,7 +55,10 @@ OpenWrt image).
   that does not overlap it. Use the same channel on both nodes. Decided by the
   Program Owner, 2026-12-18: channel 46, operating class 2 (2 MHz at 925.0 MHz). The
   report tested 2 MHz up to that frequency, and it is 17 MHz clear of LoRa on
-  906.875.
+  906.875. 2 MHz is provisional until step 9 below: it keeps
+  about 3 dB more mesh reach than 4 MHz and twice the strong-link speed of
+  1 MHz, as far as source and simulation tell
+  (`docs/evidence/TBR-RF-02/2026-12-20-halow-width-rate-control-sim.md`).
 - **Pins:** the HAT uses GPIO3 and GPIO7, so an I2C clock module on the standard
   pins cannot share the header. Heltec's HT-HC01PHAT V1.0 schematic gives the same
   pins as the overlay here: reset 5, wake 3, busy 7, interrupt 25, SPI 8 to 11.
@@ -113,6 +116,45 @@ with the file `sudo python3 os/ftx-2027-iec/ftx_collect.py` prints on each node.
 7. **Soak.** Leave positions and chat running for one hour. Go if nothing drops.
 8. **Back out** at any time: `sudo os/ftx-2027-iec/halow-hat/install-on-pi.sh --remove`
    and reboot.
+9. **Channel width, by cable** (after step 6; needs the parts below). This
+   decides whether 2 MHz stays the FTX width and whether the driver's options
+   change how far the mesh reaches. Source reading and a simulation of the
+   driver's rate control suggest unicast steps down to 1 MHz by itself on a
+   weak link, but broadcast, which batman-adv uses to find neighbours, stays
+   at the full width (`docs/evidence/TBR-RF-02/2026-12-20-halow-width-rate-control-sim.md`,
+   `SIMULATED`). Nothing has measured it.
+   - **Parts:** two SMA cables, fixed 30 dB attenuators to make at least 60 dB,
+     and a step attenuator of at least 60 dB in 1 dB steps, all rated to 1 GHz
+     and 1 W. **Never join the two cards with less than 60 dB between them:**
+     27 dBm into the other receiver can damage it. Antennas off, both nodes'
+     antenna ports to the cable chain. Record each part's rated loss.
+   - **For each width,** 1, 2 (the provisional choice) and 4 MHz, with channel
+     and operating class from Morse's US table as for channel 46, on channels
+     the card's FCC report covers (check it first; it covered 2 MHz up to
+     925 MHz): set the channel on both nodes, start at 60 dB fixed plus 0 dB
+     stepped, and add 2 dB a minute. At each step record:
+     `iw dev halow0 station dump` (signal, tx bitrate), `sudo batctl meshif bat0
+     neighbors` and `originators` (whether batman-adv still lists the peer, and
+     its TQ), `ping -c 30 -i 0.2` loss across bat0, and the driver's rate-control
+     table, `sudo cat /sys/kernel/debug/ieee80211/phy*/morse/mmrc_table`, which
+     shows width and MCS per peer (`mmrc_table_csv` and `mesh_stats` beside it
+     too).
+     Stop two steps after the peer leaves `station dump`.
+   - **Go** if, at the provisional 2 MHz, the table shows 1 MHz entries before
+     the link drops. Record for each width the attenuation at which batman-adv
+     drops the neighbour and at which unicast ping drops; the gap between them
+     is the range the broadcast rate costs.
+   - **Then at 2 MHz only,** repeat with each driver option, one at a time, in
+     `/etc/modprobe.d/fml-ftx-halow.conf` after `country=US` and a reload:
+     `enable_mcast_rate_control=1`, then `mcs10_mode=2`. Go if either moves the
+     batman-adv drop point closer to the unicast one. Remove them afterwards.
+   - **TAK near the edge:** at 2 dB before the batman-adv drop point, run the
+     bench's simulated phones (positions and chat) for 10 minutes. Record
+     delivered fraction and delay.
+   - **LoRa beside HaLow:** antennas back on, both nodes' LoRa and HaLow
+     radios as mounted in the case, send 30 Meshtastic messages between the
+     LoRa radios with HaLow idle and then with `iperf3` loading HaLow. Record
+     how many arrive each time.
 
 If steps 1 to 7 pass, steps 5 and 6 start at boot by themselves once
 HaLow is permitted (the Program Owner's FTX decision in
