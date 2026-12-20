@@ -1432,9 +1432,14 @@ def test_the_gateway_writes_phone_offsets_and_skips_its_own_events(
     g.note_clock(_phone_position(own, now + 500), now)
     assert not out.exists()
     g.note_clock(_phone_position("ANDROID-a", now - 3), now)
-    assert json.loads(out.read_text()) == {
-        "ANDROID-a": {"offset": -2.5, "at": int(now)}
-    }
+    got = json.loads(out.read_text())
+    mono = got["ANDROID-a"].pop("mono")
+    assert got["ANDROID-a"].pop("recent") == [[-2.5, mono]]
+    assert got == {"ANDROID-a": {"offset": -2.5, "at": int(now)}}
+    for late in range(20):
+        g.note_clock(_phone_position("ANDROID-a", now - late), now)
+    kept = g.clock["ANDROID-a"]["recent"]
+    assert len(kept) == gw.CLOCK_RECENT and kept[-1][0] == -18.5
     # Without the option, nothing is written.
     quiet = gw.Gateway(
         NS(uid=GW_UID, room=[ROOM], lora_format="text", pli_interval=60.0)
@@ -1600,3 +1605,79 @@ def test_a_silent_server_connection_is_dropped_by_the_kernel() -> None:
         gw.lose_silent_server(writer)
         got = sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT)
     assert got == gw.SERVER_SILENT_MS
+
+
+def _busy_gateway(free: int) -> tuple[object, list[bytes]]:
+    """Make a gateway whose radio has ``free`` places and fills as it is given more."""
+    from types import SimpleNamespace as NS
+
+    g = gw.Gateway(NS(uid=GW_UID, room=[ROOM], lora_format="text", pli_interval=60.0))
+    sent: list[bytes] = []
+    status = NS(free=free)
+
+    def send(payload: bytes, **_: object) -> None:
+        assert status.free > 0, "sendData() would sleep here and stop the gateway"
+        status.free -= 1
+        sent.append(payload)
+
+    g.iface = NS(queueStatus=status, sendData=send)
+    return g, sent
+
+
+def test_a_full_radio_neither_stops_the_gateway_nor_takes_the_heartbeats_place() -> (
+    None
+):
+    g, sent = _busy_gateway(free=5)
+    for i in range(20):
+        g.to_radio(100.0, b"chat %d" % i, destinationId="^all")
+    assert len(sent) == 5 - gw.RADIO_RESERVE
+    assert g.iface.queueStatus.free == gw.RADIO_RESERVE
+    # The radio makes room: the rest goes in order.
+    g.iface.queueStatus.free = 6
+    g.send_held(101.0)
+    assert sent == [b"chat %d" % i for i in range(7)]
+
+
+def test_a_radio_at_its_reserve_is_asked_again_so_it_reports_its_room() -> None:
+    g, sent = _busy_gateway(free=gw.RADIO_RESERVE)
+    g.radio_sent = 100.0
+    g.to_radio(100.1, b"chat", destinationId="^all")
+    assert sent == []
+    g.send_held(100.0 + gw.RADIO_RETRY_S)
+    assert sent == [b"chat"]
+
+
+def test_chat_the_radio_cannot_carry_in_time_is_dropped_and_counted() -> None:
+    g, sent = _busy_gateway(free=0)
+    for i in range(gw.QUEUE_MAX + 3):
+        g.to_radio(100.0, b"chat %d" % i, destinationId="^all")
+    assert len(g.for_radio) == gw.QUEUE_MAX and g.stats["overflow"] == 3
+    g.send_held(100.0 + gw.QUEUE_AGE_S)
+    assert g.for_radio == [] and g.stats["expired"] == gw.QUEUE_MAX and sent == []
+
+
+def test_the_gateway_lets_go_of_a_phone_that_connects_itself() -> None:
+    """BB-50: its session for the phone took half the phone's messages."""
+
+    class Writer:
+        closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    g = _bare_gateway()
+    for uid, callsign in (("ANDROID-a", "ALPHA"), ("MESH-1", "ALPHA"), ("x", "OTHER")):
+        g.proxies[uid] = gw.Proxy(uid, NODE, callsign, writer=Writer())
+        g.tr.mesh_eud[uid] = (NODE, callsign)
+    # This gateway's own position for the phone changes nothing.
+    g.release_direct(gw.build_pli("ALPHA", "ANDROID-a", (1.0, 2.0, 0.0)))
+    assert not any(p.released for p in g.proxies.values())
+    g.release_direct(_phone_position("ANDROID-a", 1_800_000_000.0))
+    assert [p.released for p in g.proxies.values()] == [True, True, False]
+    assert [p.writer.closed for p in g.proxies.values()] == [True, True, False]
+    assert not g.tr.is_echo("ANDROID-a")  # its own traffic counts again
+    g.proxies.clear()
+    late = gw.TakOut(b"<event/>", "ANDROID-a", "ALPHA")
+    assert asyncio.run(g.proxy_send(late)) is False and not g.proxies
+    g.direct = {k: t - gw.DIRECT_S for k, t in g.direct.items()}
+    assert not g.connected_itself(late)  # silent again: LoRa may speak for it

@@ -1472,3 +1472,22 @@ def test_a_takeover_whose_restore_fails_can_run_again(tmp_path: Path) -> None:
     rp.begin_role(conf)
     assert not rp.release_failed_restore(replica, conf)
     assert marker.exists()
+
+
+def test_a_standby_that_took_over_stops_every_timer_that_copies_the_host() -> None:
+    """BB-49: it kept asking itself for maps, and the service read as failed."""
+    text = (ROOT / "os/ftx-2027-iec/install.sh").read_text("utf-8")
+    host = text.split("# A standby that took over as host")[1].split("\nfi\n")[0]
+    for timer in ("ftx-map-sync", "ftx-ap-sync", "ftx-replica-pull"):
+        assert f"systemctl disable {timer}.timer" in host
+
+
+def test_a_node_without_a_cable_still_asks_the_host_for_the_time() -> None:
+    """BB-51: chrony's network script left the only time source offline."""
+    text = (ROOT / "os/ftx-2027-iec/install.sh").read_text("utf-8")
+    script = "/etc/NetworkManager/dispatcher.d/20-chrony-onoffline"
+    host, node = text.split("# A standby that took over as host")[1].split(
+        'if [ "$ROLE" != authority ]; then', 1
+    )
+    assert f"rm -f {script}" in host  # the host keeps chrony's own behaviour
+    assert f"ln -sfn /dev/null {script}" in node

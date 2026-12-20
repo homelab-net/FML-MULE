@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -108,11 +109,11 @@ def test_run_steps_once_and_then_leaves_the_clock_to_chrony(tmp_path: Path) -> N
 
     d = clk.run(samples, state, lambda: LOCAL_ONLY, execute, now=lambda: NOW)
     assert d.action == "step"
-    assert calls[0][:2] == [clk.CHRONYC, "settime"]
+    assert [c[1] for c in calls] == ["manual", "settime"]
     assert json.loads(state.read_text())["source"] == "phones"
     # The next run, with the same samples, does not step again.
     d = clk.run(samples, state, lambda: LOCAL_ONLY, execute, now=lambda: NOW + 60)
-    assert d.action == "keep" and len(calls) == 1
+    assert d.action == "keep" and len(calls) == 2
     assert json.loads(state.read_text())["source"] == "phones"
 
 
@@ -144,11 +145,34 @@ def test_the_administrators_phone_sets_the_clock_alone(tmp_path: Path) -> None:
         return 0
 
     d = clk.set_offset(-45.0, state, execute, now=lambda: NOW)
-    assert d.action == "step" and len(calls) == 1
+    assert d.action == "step" and len(calls) == 2
     assert json.loads(state.read_text())["source"] == "administrator"
     back = clk.EARLIEST_PLAUSIBLE - NOW - 1
     d = clk.set_offset(back, state, execute, now=lambda: NOW)
-    assert d.action == "keep" and len(calls) == 1
+    assert d.action == "keep" and len(calls) == 2
+
+
+def test_each_setting_first_clears_what_chrony_remembers(tmp_path: Path) -> None:
+    """Two settings in one run made the host gain 7 s a minute (2026-12-19)."""
+    samples, state = tmp_path / "samples.json", tmp_path / "clock.json"
+    samples.write_text(json.dumps(phones(-85.0, -85.1, -85.2)))
+    calls: list[list[str]] = []
+
+    def execute(cmd: list[str]) -> int:
+        calls.append(cmd)
+        return 0
+
+    clk.run(samples, state, lambda: LOCAL_ONLY, execute, now=lambda: NOW)
+    clk.set_offset(155.5, state, execute, now=lambda: NOW)
+    assert [c[1:3] for c in calls[::2]] == [["manual", "reset"]] * 2
+    assert [c[1] for c in calls[1::2]] == ["settime", "settime"]
+
+
+def test_phone_readings_do_not_outlive_a_restart() -> None:
+    """Readings from before a restart sent the clock the wrong way."""
+    assert clk.SAMPLES.parts[:2] == ("/", "run")
+    render = Path(clk.__file__).parent / "ftx_render.py"
+    assert f"--clock-samples {clk.SAMPLES.as_posix()} " in render.read_text("utf-8")
 
 
 def test_settime_is_given_local_time_to_the_second() -> None:
@@ -181,9 +205,93 @@ def test_the_record_says_when_the_clock_was_set_and_how_phones_differ(
     clk.set_offset(1.0, state, lambda _cmd: 0, lambda: now)
     later = now + 3600
     samples.write_text(
-        json.dumps({f"p{i}": {"offset": 44.0 + i / 10, "at": later} for i in range(3)})
+        json.dumps(
+            {
+                f"p{i}": {"offset": 44.0 + i / 10, "at": later, "mono": math.inf}
+                for i in range(3)
+            }
+        )
     )
     clk.run(samples, state, lambda: "", lambda _cmd: 0, lambda: later)
     got = json.loads(state.read_text())
     assert got["source"] == "administrator" and got["set_at"] == int(now)
     assert got["phones_offset"] == pytest.approx(44.1)
+
+
+def _drift_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple:
+    """Return a clock already set, a way to run a check, and the commands it ran."""
+    samples, state = tmp_path / "samples.json", tmp_path / "clock.json"
+    mono, calls = [1000.0], []
+    monkeypatch.setattr(clk.time, "monotonic", lambda: mono[0])
+    clk.set_offset(1.0, state, lambda _c: 0, now=lambda: NOW)
+
+    def execute(cmd: list[str]) -> int:
+        calls.append(cmd)
+        return 0
+
+    def check(*offsets: float, taken: float | None = None) -> object:
+        mono[0] += 60
+        at = mono[0] - 5 if taken is None else taken
+        samples.write_text(
+            json.dumps(
+                {
+                    f"p{i}": {"offset": o, "at": NOW, "mono": at}
+                    for i, o in enumerate(offsets)
+                }
+            )
+        )
+        return clk.run(samples, state, lambda: LOCAL_ONLY, execute, now=lambda: NOW)
+
+    return state, check, calls
+
+
+def test_phones_correct_a_clock_that_was_set_wrong(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-19: 155 s slow, and the first setting stood until a restart."""
+    state, check, calls = _drift_run(tmp_path, monkeypatch)
+    for _ in range(clk.DRIFT_CHECKS - 1):
+        assert check(155.4, 155.3, 155.6).action == "keep" and calls == []
+    d = check(155.4, 155.3, 155.6)
+    assert d.action == "step" and d.offset == pytest.approx(155.4)
+    assert "+155 s" in d.reason and [c[1] for c in calls] == ["manual", "settime"]
+    assert json.loads(state.read_text())["source"] == "phones"
+    # The readings it acted on are not used against the corrected clock.
+    for _ in range(clk.DRIFT_CHECKS + 1):
+        assert check(155.4, 155.3, 155.6, taken=1100.0).action == "keep"
+    assert len(calls) == 2
+
+
+def test_one_odd_check_or_too_few_phones_does_not_correct(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, check, calls = _drift_run(tmp_path, monkeypatch)
+    far, near = (30.0, 30.1, 30.2), (0.1, 0.2, 0.3)
+    for offsets in (far, far, near, far, far, (30.0, 30.1), far, far):
+        assert check(*offsets).action == "keep"
+    small = (clk.DRIFT_S - 1,) * 3
+    for _ in range(clk.DRIFT_CHECKS + 1):
+        assert check(*small).action == "keep"
+    assert calls == []
+
+
+def test_the_drift_limit_is_where_the_status_page_turns_bad() -> None:
+    status = (Path(clk.__file__).parent / "ftx_status.py").read_text("utf-8")
+    assert f"CLOCK_DIFFERS_S = {clk.DRIFT_S}" in status
+
+
+def test_late_messages_do_not_turn_the_clock_back() -> None:
+    """2026-12-19: twelve phones connected at once and all read 6 s behind."""
+    held = {
+        f"p{i}": {
+            "offset": -6.0,
+            "at": NOW,
+            "mono": 500.0,
+            "recent": [[90.0, 100.0], [-0.3, 400.0], [-6.0, 500.0]],
+        }
+        for i in range(4)
+    }
+    best = clk.since_set(held, 200.0)  # the 90 s reading is from before
+    assert {s["offset"] for s in best.values()} == {-0.3}
+    assert clk.correct_drift(best, NOW, clk.DRIFT_CHECKS) == (None, 0)
+    assert clk.since_set(held, 500.0) == {}

@@ -50,6 +50,22 @@ HANDLER = """class EudHandler:
                     )
                     db.session.commit()
 """
+HANDLER += (
+    """
+    def close_connection(self):
+        if True:
+"""
+    + patch.END
+    + """
+    def parse_device_info(self):
+        if True:
+            if True:
+                if True:
+                    if True:
+"""
+    + patch.CONSUME.format(queue="callsign")
+    + patch.CONSUME.format(queue="uid")
+)
 
 
 def test_the_eud_handler_reports_after_its_failed_insert() -> None:
@@ -194,3 +210,12 @@ def test_the_eud_handler_keeps_its_broker_calls_on_the_loop() -> None:
             del sys.modules["opentakserver"]
     assert type(handler.rabbit_channel).__name__ == "LoopChannel"
     assert handler.rabbit_channel._channel is channel
+
+
+def test_a_phones_newest_session_reads_and_an_old_one_leaves_its_routes() -> None:
+    """BB-50: a phone that reconnected heard 5 of 12, then lost its routes."""
+    out = patch.patch_eud_handler(HANDLER)
+    compile(out, "synthetic-EudHandler.py", "exec")
+    assert out.count("arguments=ftx_newest_first()") == 2
+    assert "self.unbind_rabbitmq_queues()" not in out and out.count("end_session(") == 1
+    assert patch.patch_eud_handler(out) == out

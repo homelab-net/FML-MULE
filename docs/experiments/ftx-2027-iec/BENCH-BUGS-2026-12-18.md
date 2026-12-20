@@ -390,6 +390,32 @@ One 30 s SDR scan of 902 to 928 MHz, uncalibrated and indoors, had the fewest st
 bursts from 923 to 928 MHz. Use it as a starting point for the HaLow channel, not as
 the choice.
 
+## Found by the two-node run, 2026-12-19
+
+Two Raspberry Pi 4 nodes, joined by cable, then linked over 5 GHz and LoRa only,
+with eight to twelve simulated phones. Bench notes, not `HARDWARE-VERIFIED`.
+No real phone, distance or HaLow was involved.
+
+| Done | ID | Bug | Seen | After the fix, same two nodes |
+| --- | --- | --- | --- | --- |
+| [x] | BB-43 | An empty Ethernet port holds every start for 2 minutes | The wait for the network gave up after 120 s. A host restart then comes close to or passes the standby's 3 minutes | 0.4 s. The longest gap between heartbeats in a host restart was 79 s, against 131 s |
+| [x] | BB-44 | A second clock setting changes the clock's speed | chrony corrected by 500000 ppm; the host gained 7 s a minute | Three settings in one run, speed unchanged |
+| [x] | BB-45 | Phone readings from before a restart set the clock | The host went 85 s the wrong way | Old readings not used |
+| [x] | BB-46 | The host checks its clock against the phones once only | A clock 155 s slow stood with four phones showing it | A clock set 60 s wrong was corrected within 4 minutes. Twelve phones connecting at once then read 6 s behind, from late messages, so each phone now counts by its quickest recent message |
+| [x] | BB-47 | Heavy chat stops the LoRa gateway | 48 chats a minute: up to 142 s between heartbeats | Up to 83 s, no message dropped |
+| [part] | BB-48 | A join stops if the joining node's page is closed | The approved node did nothing until its page was opened again | The page now says to keep it open. The node should finish by itself |
+| [x] | BB-49 | After a takeover the new host still copies maps from itself | A failed service on the status of a working host | The installer turns the timer off, as it does the other two |
+| [x] | BB-50 | A phone that reconnects loses messages | With its old session still open it got 5 of 12 positions. When the old one closed, its group and mission routes went too. The LoRa gateway's session for a phone did the same once the phone connected itself | 12 of 12 with the old session open, after it closed, and after connecting again |
+| [x] | BB-51 | Without an Ethernet cable a node never takes the host's time | chrony's network script marked the host offline before the node had its address; the clock stayed 149 s behind the host's | Restarted with no cable: the node followed the host within a minute |
+
+A first takeover left phones without a TAK server for about 11 minutes. A second,
+with these fixes, took 7 minutes 53 seconds: 3 minutes of silence, 2 to set the
+standby up as the host, and the rest its restart and start-up check. Both times
+the data came across, earlier certificates still worked, and the returning host
+stepped down at its start, so there were never two. With LoRa alone for 5 minutes
+the standby did not take over. The power was not cut: the host's radios and
+services were stopped instead, so O-22 stays open.
+
 ## Proposed next test: three nodes with phones behind each
 
 The Program Owner asked for this on 2026-12-18. The steps are a proposal.

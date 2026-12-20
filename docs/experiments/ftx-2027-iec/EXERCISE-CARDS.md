@@ -135,7 +135,8 @@ Changing versions does not invalidate previously issued credentials.
 1. Power the TAK host first, then node 2 and any others. Plug each node's
    Meshtastic radio in before power.
 2. Set the host's clock from your phone on the setup page (**Clock**, "Set the
-   clock from this phone"), unless the host has internet
+   clock from this phone"), unless the host has internet. Once three phones
+   are connected the host checks its own clock and the button goes
    (`DEPLOYMENT-GUIDE.md` section 6).
 3. Disconnect the provisioning cable. Demonstrate HaLow, Alfa and LoRa
    using [nominal cases N1–N9](BEARER-ACCEPTANCE.md).

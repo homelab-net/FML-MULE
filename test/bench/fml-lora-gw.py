@@ -102,6 +102,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import os
 import random
 import re
@@ -216,11 +217,26 @@ FORWARDER_GAP_S = 2.0
 TEXT_FRAMING_BYTES = 2
 QUEUE_MAX = 50
 QUEUE_AGE_S = 120.0
+#: Places in the radio's send queue kept for the heartbeat and acknowledgements.
+#: With no place left, meshtastic 2.7's sendData() sleeps until there is one, and
+#: this whole program with it: with 48 chats a minute the standby heard no
+#: heartbeat for over 150 s, near the 180 s at which it takes over, and the
+#: phones' clock readings were 85 s late (two Pi 4s, 2026-12-19).
+RADIO_RESERVE = 2
+#: The radio reports its free places after each packet it is given, and by itself
+#: only once it was full. So with the reserve reached, try one packet this often.
+RADIO_RETRY_S = 5.0
+RADIO_POLL_S = 0.25
 #: One server session per EUD behind a remote MULE (see Gateway.proxy). Up to
 #: eight EUDs sit behind a MULE; the totals bound what one gateway will hold open.
 PROXY_PER_NODE = 8
 PROXY_TOTAL = 32
 PROXY_IDLE_S = 900.0
+#: After a phone's own position arrives from the server, it is connected itself:
+#: for this long the gateway opens no session on its behalf (BB-50).
+DIRECT_S = 60.0
+#: The platform this program names in the positions it builds.
+GW_PLATFORM = "FML-LORA-GW"
 #: ATAK's default multicast groups, for a gateway with no TAK server behind it
 #: (FTX LoRa fallback, docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md
 #: section 5). ATAK-CIV source at 889eee2 (2024-10-18): CotService
@@ -465,7 +481,7 @@ def build_pli(
         "takv",
         {
             "device": "FML bench",
-            "platform": "FML-LORA-GW",
+            "platform": GW_PLATFORM,
             "os": "linux",
             "version": "0",
         },
@@ -1228,6 +1244,9 @@ def is_person(det: ET.Element) -> bool:
 
 # How often the phones' clock offsets are written for ftx_clock.py, at most.
 CLOCK_WRITE_S = 30
+#: Readings kept for each phone, about two minutes of positions. ftx_clock.py
+#: uses the one that arrived soonest.
+CLOCK_RECENT = 8
 
 
 def clock_sample(xml: bytes, now: float) -> tuple[str, float] | None:
@@ -1259,6 +1278,27 @@ def clock_sample(xml: bytes, now: float) -> tuple[str, float] | None:
     if stamp.tzinfo is None:
         return None
     return ev.get("uid", ""), stamp.timestamp() - now
+
+
+def own_position(xml: bytes) -> tuple[str, str] | None:
+    """Read a phone's own position from the server as (uid, callsign).
+
+    None for anything else, including the positions this program builds for
+    phones it hears over LoRa.
+    """
+    try:
+        ev = ET.fromstring(xml)  # noqa: S314 (expat; see from_tak)
+    except ET.ParseError:
+        return None
+    takv, contact = ev.find("detail/takv"), ev.find("detail/contact")
+    if (
+        not ev.get("type", "").startswith("a-f-")
+        or takv is None
+        or contact is None
+        or takv.get("platform") == GW_PLATFORM
+    ):
+        return None
+    return ev.get("uid", ""), contact.get("callsign", "")
 
 
 def is_pin_type(typ: str) -> bool:
@@ -1425,6 +1465,7 @@ class Proxy:
     point: tuple[float, float, float] | None = None
     writer: asyncio.StreamWriter | None = None
     last_used: float = 0.0
+    released: bool = False  # the phone has connected itself
     ready: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
 
@@ -1494,6 +1535,8 @@ class Gateway:
         self.writer: asyncio.StreamWriter | None = None
         self.pending: list[tuple[float, bytes]] = []
         self.proxies: dict[str, Proxy] = {}
+        #: uid or callsign of a phone connected itself -> when last heard.
+        self.direct: dict[str, float] = {}
         self.stats = dict.fromkeys(
             ("to_tak", "to_lora", "refused", "flushed", "overflow", "connects"), 0
         )
@@ -1514,10 +1557,12 @@ class Gateway:
         # Pins on port 257 (B-20): reassembly, and packets waiting to go out.
         self.forwarder = atak_forwarder.Receiver()
         self.forwarder_out: asyncio.Queue[bytes] = asyncio.Queue()
+        self.for_radio: list[tuple[float, bytes, dict[str, Any]]] = []
+        self.radio_sent = -math.inf
         # Notices to senders on this side (Translator._too_long).
         self.notices: asyncio.Queue[TakOut] = asyncio.Queue()
         # The phones' clock offsets, for ftx_clock.py on the TAK host.
-        self.clock: dict[str, dict[str, float]] = {}
+        self.clock: dict[str, dict[str, Any]] = {}
         self.clock_written = 0.0
 
     def relaying(self) -> bool:
@@ -1623,6 +1668,9 @@ class Gateway:
         """Send queued port 257 packets, spaced for airtime."""
         while True:
             packet = await self.forwarder_out.get()
+            while not self.radio_room(time.monotonic()):
+                await asyncio.sleep(RADIO_POLL_S)
+            self.radio_sent = time.monotonic()
             self.iface.sendData(
                 packet,
                 destinationId="^all",
@@ -1631,6 +1679,43 @@ class Gateway:
                 wantAck=False,
             )
             await asyncio.sleep(FORWARDER_GAP_S)
+
+    def radio_room(self, now: float) -> bool:
+        """Whether a packet can go now without using the reserve or blocking."""
+        status = getattr(self.iface, "queueStatus", None)
+        if status is None:
+            return True  # not reported yet; sendData() does not wait either
+        if status.free > RADIO_RESERVE:
+            return True
+        return status.free > 0 and now - self.radio_sent >= RADIO_RETRY_S
+
+    def to_radio(self, now: float, payload: bytes, **kw: Any) -> None:  # noqa: ANN401
+        """Send a packet, or hold it while the radio has no room."""
+        if len(self.for_radio) >= QUEUE_MAX:
+            self.for_radio.pop(0)
+            self.stats["overflow"] += 1
+            log("lora dropped (queue full)", depth=QUEUE_MAX)
+        self.for_radio.append((now, payload, kw))
+        self.send_held(now)
+
+    def send_held(self, now: float) -> None:
+        """Send what the radio has room for, oldest first; drop what is too old."""
+        kept = [h for h in self.for_radio if now - h[0] < QUEUE_AGE_S]
+        gone = len(self.for_radio) - len(kept)
+        if gone:
+            self.stats["expired"] += gone
+            log("lora dropped (held too long)", count=gone, limit_s=QUEUE_AGE_S)
+        self.for_radio = kept
+        while self.for_radio and self.radio_room(now):
+            _, payload, kw = self.for_radio.pop(0)
+            self.radio_sent = now
+            self.iface.sendData(payload, **kw)
+
+    async def radio_send(self) -> None:
+        """Keep sending held packets as the radio makes room."""
+        while True:
+            await asyncio.sleep(RADIO_POLL_S)
+            self.send_held(time.monotonic())
 
     def lora_send(self, out: LoraOut) -> None:
         """Put one LoraOut on the air, if its encoded payload fits."""
@@ -1649,7 +1734,8 @@ class Gateway:
             reason = f"encoded payload is {len(payload)} bytes"
             log("refused", kind=out.kind, reason=reason)
             return
-        self.iface.sendData(
+        self.to_radio(
+            time.monotonic(),
             payload,
             destinationId=out.dest,
             portNum=port,
@@ -1765,8 +1851,42 @@ class Gateway:
         """Return the SA a proxy session announces for its EUD."""
         return build_pli(p.callsign, p.uid, p.point or (0.0, 0.0, 0.0), "via LoRa")
 
+    def release_direct(self, xml: bytes) -> None:
+        """Let go of a phone that has connected to the server itself.
+
+        The server gives a phone's messages to whichever session reads them, so
+        one held here as well took half of them (bench, 2026-12-19, BB-50).
+        """
+        who = own_position(xml)
+        if who is None:
+            return
+        uid, callsign = who
+        now = time.monotonic()
+        self.direct = {
+            **{k: t for k, t in self.direct.items() if now - t < DIRECT_S},
+            **{name: now for name in who if name},
+        }
+        self.tr.mesh_eud.pop(uid, None)  # no longer an echo of this gateway
+        for p in self.proxies.values():
+            if p.released or (p.uid != uid and p.callsign != callsign):
+                continue
+            p.released = True
+            log("proxy released: the phone is connected", uid=p.uid)
+            if p.writer is not None:
+                p.writer.close()  # ends the session's read
+
+    def connected_itself(self, out: TakOut) -> bool:
+        """Whether the phone a LoRa message names was just heard directly."""
+        now = time.monotonic()
+        return any(
+            now - self.direct.get(name, -DIRECT_S) < DIRECT_S
+            for name in (out.via, out.callsign)
+        )
+
     async def proxy_send(self, out: TakOut) -> bool:
         """Send on the remote EUD's own session; False means use the main one."""
+        if self.connected_itself(out):
+            return False
         p = self.proxies.get(out.via)
         if p is None:
             node = self.tr.mesh_eud.get(out.via, ("", ""))[0]
@@ -1799,7 +1919,7 @@ class Gateway:
 
     async def proxy_loop(self, p: Proxy) -> None:
         """Hold one remote EUD's session open, reconnecting, until it goes idle."""
-        while time.monotonic() - p.last_used < PROXY_IDLE_S:
+        while not p.released and time.monotonic() - p.last_used < PROXY_IDLE_S:
             try:
                 reader, p.writer = await self.connect()
                 lose_silent_server(p.writer)
@@ -1808,7 +1928,7 @@ class Gateway:
                 p.ready.set()
                 log("proxy connected", uid=p.uid)
                 last_sa = time.monotonic()
-                while time.monotonic() - p.last_used < PROXY_IDLE_S:
+                while not p.released and time.monotonic() - p.last_used < PROXY_IDLE_S:
                     if time.monotonic() - last_sa >= PROXY_SA_REFRESH_S:
                         # On a timer, not on a quiet read: a busy server never
                         # goes quiet, and the SA goes stale after 180 s.
@@ -1838,7 +1958,7 @@ class Gateway:
             p.writer = None
             await asyncio.sleep(2)
         self.proxies.pop(p.uid, None)
-        log("proxy closed (idle)", uid=p.uid)
+        log("proxy closed" if p.released else "proxy closed (idle)", uid=p.uid)
 
     async def connect(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         """Open the TLS stream with PyTAK (FML-ADR-033)."""
@@ -1874,6 +1994,7 @@ class Gateway:
                 raise ConnectionError("server closed") from None
             start = frame.find(b"<event")
             if start >= 0:
+                self.release_direct(frame[start:])
                 self.note_clock(frame[start:], time.time())
             if start >= 0 and self.relaying():
                 self.take(frame[start:], "tak")
@@ -2155,7 +2276,16 @@ class Gateway:
         sample = clock_sample(xml, now)
         if sample is None or not sample[0] or self.tr.is_echo(sample[0]):
             return
-        self.clock[sample[0]] = {"offset": round(sample[1], 3), "at": int(now)}
+        # Time since boot: ftx_clock.py drops readings from before it last set
+        # the clock, and "at" moves with the clock.
+        offset, mono = round(sample[1], 3), round(time.monotonic(), 1)
+        before = self.clock.get(sample[0], {}).get("recent", [])
+        self.clock[sample[0]] = {
+            "offset": offset,
+            "at": int(now),
+            "mono": mono,
+            "recent": [*before, [offset, mono]][-CLOCK_RECENT:],
+        }
         if abs(now - self.clock_written) >= CLOCK_WRITE_S:
             self.clock_written = now
             self.clock = {
@@ -2231,6 +2361,7 @@ class Gateway:
             self.keepalive(),
             self.report(),
             self.forwarder_send(),
+            self.radio_send(),
             self.send_notices(),
             self.watchdog(),
         ]

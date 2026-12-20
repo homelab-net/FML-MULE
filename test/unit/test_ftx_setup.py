@@ -1317,6 +1317,16 @@ def test_the_host_page_puts_what_needs_the_administrator_first(
     body = wiz.home("tok").decode()
     assert "Needs you" not in body and "Clock set" in body
     assert body.index("<summary>More") < body.index("Set the clock from this phone")
+    # Enough phones check the clock: nothing for a person to press.
+    for state in (
+        {"reason": "set since this boot", "source": "phones", "phones_offset": 0.2},
+        {"reason": "network time", "source": "network", "phones_offset": None},
+        {"reason": "set from the phones", "source": "phones", "action": "step"},
+    ):
+        wiz.clock_state.write_text(json.dumps(state))
+        body = wiz.home("tok").decode()
+        assert "Set the clock from this phone" not in body
+        assert "corrects it by itself" in body
 
 
 def test_the_setup_pages_follow_the_phones_dark_mode() -> None:

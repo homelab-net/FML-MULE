@@ -433,20 +433,24 @@ we should have a mesh sync or leverage the accurate clocks on EUDs", so no
 clock module is bought. The host takes its time from, in this order:
 
 1. **Network time**, when it has internet.
-2. **Your phone**: on the setup page, under **Clock**, press **Set the clock
-   from this phone**. Do this each exercise day before phones join.
-3. **Three phones that agree**: with neither of the above, once three TAK
-   phones are connected and their clocks agree within 2 seconds, the host sets
-   itself to them (`ftx_clock.py`, once a minute). One or two phones, or phones
-   that disagree, change nothing. This needs the LoRa gateway running on the
-   host, because it is the part that reads the phones' positions.
+2. **Three phones that agree**: once three TAK phones are connected and their
+   clocks agree within 2 seconds, the host sets itself to them
+   (`ftx_clock.py`, once a minute). It keeps checking: more than 5 seconds off
+   on three checks in a row, and it corrects itself again (Program Owner,
+   2026-12-19). One or two phones, or phones that disagree, change nothing.
+   This needs the LoRa gateway running on the host, because it is the part that
+   reads the phones' positions.
+3. **Your phone**: until three phones are connected, the setup page shows
+   **Set the clock from this phone**. Press it each exercise day before phones
+   join. With three phones the button goes: nothing is left to do.
 
-Once one of these has set it, the host leaves the clock to chrony until the
-next boot. If none has, the clock stays where it was, the status page shows
-**Clock confirmed** in red, and you set it by hand:
+If none has set it, the clock stays where it was, the status page shows
+**Clock confirmed** in red, and you set it by hand. `manual reset` comes first
+each time: without it a second setting makes chrony change the clock's speed.
 
 ```sh
 sudo chronyc manual on
+sudo chronyc manual reset
 sudo chronyc settime "2027-01-23 07:00:00"   # local time, now
 chronyc tracking
 ```

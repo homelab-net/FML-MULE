@@ -238,6 +238,7 @@ async def run(gw: Any, tcp: Any, pub: Any) -> int:  # noqa: ANN401
     a_args = SimpleNamespace(uid="twin-gw-a", room=["All Chat Rooms"])
     ga = gw.Gateway.__new__(gw.Gateway)
     ga.a, ga.iface, ga.ch, ga.stats = a_args, ra, 0, {"to_lora": 0, "refused": 0}
+    ga.for_radio, ga.radio_sent = [], float("-inf")
 
     # The phone: a direct port of its own, and its SA naming it.
     phone_got: list[bytes] = []
