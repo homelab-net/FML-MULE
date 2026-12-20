@@ -581,7 +581,8 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
             sender.link.close()
             text = f"early {secrets.token_hex(4)}"
             # A new phone to the server: it has never sent a position.
-            sender.uid = f"RUN-{uuid.uuid4()}"
+            # Its own callsign too: the server refuses one that another device holds.
+            sender.uid, sender.callsign = f"RUN-{uuid.uuid4()}", sender.callsign + "2"
             sender.connect(check_name=False, first=text)
             report.add(
                 "a message typed before the first position arrives",

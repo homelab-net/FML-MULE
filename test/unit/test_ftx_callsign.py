@@ -252,6 +252,7 @@ def _early_handler(sent: list, warned: list) -> object:
             handler.uid = "PHONE-1"
 
     handler.parse_device_info = identify
+    handler.ftx_arrived = True  # test_ftx_presence.py covers the arrival
     handler.publish_cot = lambda event: sent.append((handler.uid, event))
     return handler
 

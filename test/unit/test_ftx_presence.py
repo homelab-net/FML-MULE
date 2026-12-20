@@ -1,0 +1,150 @@
+"""Tests for who a joining phone sees and who is reported as gone (ftx_presence.py)."""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import json
+import socket
+import types
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2] / "os/ftx-2027-iec"
+
+
+def _load(name: str, path: Path) -> Any:  # noqa: ANN401
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+pr = _load("ftx_presence", ROOT / "ftx_presence.py")
+patch = _load("patch_ots_position_pr", ROOT / "patch-ots-position.py")
+
+#: OpenTAKServer 1.8.4's own report, as patch_gone expects it.
+PARSER = (
+    """class CoTController:
+    def send_disconnect_cot(self, uid, user_id):
+        if uid:
+            if user_id:
+                with self.context:
+                    group_query = user_id
+"""
+    + patch.GONE_ANCHOR
+    + """                    for group in groups:
+                        self.told(group)
+"""
+)
+
+
+def _handler(sent: list[dict[str, Any]]) -> Any:  # noqa: ANN401
+    publish = lambda **kw: sent.append(kw)  # noqa: E731
+    return types.SimpleNamespace(
+        uid="PHONE-1",
+        user=types.SimpleNamespace(id=1),
+        rabbit_channel=types.SimpleNamespace(basic_publish=publish),
+        app=types.SimpleNamespace(app_context=contextlib.nullcontext),
+        request=types.SimpleNamespace(setsockopt=lambda *_: None),
+    )
+
+
+@pytest.mark.parametrize(
+    ("reader", "sender", "sees"),
+    [
+        ((), (), True),
+        (("Red",), ("Red", "Blue"), True),
+        (("Red",), ("Blue",), False),
+        ((), ("Blue",), False),
+        (("Red",), (), False),
+    ],
+)
+def test_a_phone_sees_only_whom_it_would_hear_live(
+    reader: tuple[str, ...], sender: tuple[str, ...], sees: bool
+) -> None:
+    assert pr.may_see(reader, sender) is sees
+
+
+def test_an_arriving_phone_is_shown_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[dict[str, Any]] = []
+    others = [("PHONE-2", 2, "<event two/>"), ("PHONE-3", 3, "<event three/>")]
+    groups = {(1, "OUT"): set(), (2, "IN"): set(), (3, "IN"): {"Blue"}}
+    monkeypatch.setattr(pr, "_last_positions", lambda _s, _reader: others)
+    monkeypatch.setattr(pr, "_groups", lambda _s, user, way: groups[(user, way)])
+    assert pr.show_others(_handler(sent), None) == 1
+    # Its own queue, and not marked as its own event, which it would not be sent.
+    assert sent[0]["exchange"] == "" and sent[0]["routing_key"] == "PHONE-1"
+    assert json.loads(sent[0]["body"]) == {"uid": "PHONE-2", "cot": "<event two/>"}
+
+
+def test_a_failure_never_breaks_the_phones_link(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    closed: list[str] = []
+    db = types.SimpleNamespace(
+        session=types.SimpleNamespace(close=lambda: closed.append("session")),
+        engine=types.SimpleNamespace(dispose=lambda: closed.append("engine")),
+    )
+
+    def broken(*_: object) -> int:
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(pr, "show_others", broken)
+    pr.arrived(_handler([]), db)
+    assert closed == ["session", "engine"] and "PHONE-1" in caplog.text
+
+
+@pytest.mark.skipif(not hasattr(socket, "TCP_USER_TIMEOUT"), reason="Linux only")
+def test_a_silent_phone_is_given_up_after_a_minute() -> None:
+    with socket.socket() as link:
+        pr.notice_drop(link)
+        tcp = socket.IPPROTO_TCP
+        assert link.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) == 1
+        idle, gap, tries = (
+            link.getsockopt(tcp, o)
+            for o in (socket.TCP_KEEPIDLE, socket.TCP_KEEPINTVL, socket.TCP_KEEPCNT)
+        )
+        assert idle + gap * tries == pr.GONE_S
+        assert link.getsockopt(tcp, socket.TCP_USER_TIMEOUT) == pr.GONE_S * 1000
+
+
+@pytest.mark.parametrize("groups", [[], ["Blue"]])
+def test_everyone_is_told_when_a_person_without_a_group_leaves(
+    groups: list[str],
+) -> None:
+    out = patch.patch_gone(PARSER)
+    assert patch.patch_gone(out) == out
+    with pytest.raises(ValueError):
+        patch.patch_gone("class CoTController: pass\n")
+    sent: list[dict[str, Any]] = []
+    told: list[str] = []
+    query = types.SimpleNamespace(all=lambda: groups)
+    names = {
+        "db": types.SimpleNamespace(
+            session=types.SimpleNamespace(execute=lambda _q: query)
+        ),
+        "Group": types.SimpleNamespace(OUT="OUT"),
+        "pika": types.SimpleNamespace(BasicProperties=lambda **kw: kw),
+        "app": types.SimpleNamespace(config={}),
+        "message": "gone",
+    }
+    exec(compile(out, "synthetic-cot_parser.py", "exec"), names)  # noqa: S102
+    controller = names["CoTController"]()  # type: ignore[operator]
+    controller.context, controller.told = contextlib.nullcontext(), told.append
+    controller.rabbit_channel = types.SimpleNamespace(
+        basic_publish=lambda **kw: sent.append(kw)
+    )
+    controller.send_disconnect_cot("PHONE-1", 1)
+    assert told == groups
+    assert [s["routing_key"] for s in sent] == ([] if groups else ["__ANON__.OUT"])
+
+
+def test_the_installer_puts_the_module_beside_the_server() -> None:
+    install = (ROOT / "install.sh").read_text()
+    assert install.index("ftx_presence.py") < install.index(
+        'python" "$HERE/patch-ots-position.py"'
+    )

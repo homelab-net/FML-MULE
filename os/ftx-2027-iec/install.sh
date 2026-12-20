@@ -421,6 +421,8 @@ if [ "$SOFT_ROLE" = authority ]; then
   # Keeps the EUD handler's broker calls on the broker loop's thread, where
   # pika requires them; phones went silent after reconnecting without it.
   install -m 0644 "$HERE/ftx_channel.py" "$site/ftx_channel.py"
+  # Shows a joining phone who is there, and notices one that goes out of range.
+  install -m 0644 "$HERE/ftx_presence.py" "$site/ftx_presence.py"
   # Set-group-ID: the report OpenTAKServer writes there as ots takes the
   # directory's group, so the setup page can read it.
   install -d -m 2750 -o ots -g ftx-setup "$STATE/ots-reports"
