@@ -108,11 +108,11 @@ def test_run_steps_once_and_then_leaves_the_clock_to_chrony(tmp_path: Path) -> N
 
     d = clk.run(samples, state, lambda: LOCAL_ONLY, execute, now=lambda: NOW)
     assert d.action == "step"
-    assert calls[0][:2] == [clk.CHRONYC, "settime"]
+    assert [c[1] for c in calls] == ["manual", "settime"]
     assert json.loads(state.read_text())["source"] == "phones"
     # The next run, with the same samples, does not step again.
     d = clk.run(samples, state, lambda: LOCAL_ONLY, execute, now=lambda: NOW + 60)
-    assert d.action == "keep" and len(calls) == 1
+    assert d.action == "keep" and len(calls) == 2
     assert json.loads(state.read_text())["source"] == "phones"
 
 
@@ -144,11 +144,34 @@ def test_the_administrators_phone_sets_the_clock_alone(tmp_path: Path) -> None:
         return 0
 
     d = clk.set_offset(-45.0, state, execute, now=lambda: NOW)
-    assert d.action == "step" and len(calls) == 1
+    assert d.action == "step" and len(calls) == 2
     assert json.loads(state.read_text())["source"] == "administrator"
     back = clk.EARLIEST_PLAUSIBLE - NOW - 1
     d = clk.set_offset(back, state, execute, now=lambda: NOW)
-    assert d.action == "keep" and len(calls) == 1
+    assert d.action == "keep" and len(calls) == 2
+
+
+def test_each_setting_first_clears_what_chrony_remembers(tmp_path: Path) -> None:
+    """Two settings in one run made the host gain 7 s a minute (2026-12-19)."""
+    samples, state = tmp_path / "samples.json", tmp_path / "clock.json"
+    samples.write_text(json.dumps(phones(-85.0, -85.1, -85.2)))
+    calls: list[list[str]] = []
+
+    def execute(cmd: list[str]) -> int:
+        calls.append(cmd)
+        return 0
+
+    clk.run(samples, state, lambda: LOCAL_ONLY, execute, now=lambda: NOW)
+    clk.set_offset(155.5, state, execute, now=lambda: NOW)
+    assert [c[1:3] for c in calls[::2]] == [["manual", "reset"]] * 2
+    assert [c[1] for c in calls[1::2]] == ["settime", "settime"]
+
+
+def test_phone_readings_do_not_outlive_a_restart() -> None:
+    """Readings from before a restart sent the clock the wrong way."""
+    assert clk.SAMPLES.parts[:2] == ("/", "run")
+    render = Path(clk.__file__).parent / "ftx_render.py"
+    assert f"--clock-samples {clk.SAMPLES.as_posix()} " in render.read_text("utf-8")
 
 
 def test_settime_is_given_local_time_to_the_second() -> None:

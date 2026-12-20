@@ -47,7 +47,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 #: Written by the LoRa gateway on the host: {uid: {"offset": s, "at": epoch}}.
-SAMPLES = Path("/var/lib/fml-ftx/gw/clock-samples.json")
+#: In /run, so a restart forgets it: an offset read before a restart says nothing
+#: about the clock the node starts with. On 2026-12-19 the host took readings
+#: from before its restart, went 85 s the wrong way and kept that time.
+SAMPLES = Path("/run/fml-ftx-gw/clock-samples.json")
 #: What this decided last, for the status page. In /run, so a reboot forgets
 #: that the clock was set: a Pi 4 boots at its last saved time again.
 STATE = Path("/run/fml-ftx/clock.json")
@@ -156,6 +159,19 @@ def settime_command(target: float) -> list[str]:
     return [CHRONYC, "settime", stamp]
 
 
+def set_clock(target: float, execute: Callable[[list[str]], int]) -> bool:
+    """Set the clock to ``target``; True if chrony took it.
+
+    chrony compares each settime with the ones before it and corrects the
+    clock's rate to fit. The offsets given here are not a measure of the rate:
+    on 2026-12-19 a second setting in one run made chrony correct by 500000 ppm,
+    and the host gained 7 s a minute. "manual reset" forgets the earlier ones.
+    """
+    if execute([CHRONYC, "manual", "reset"]) != 0:
+        return False
+    return execute(settime_command(target)) == 0
+
+
 def read_json(path: Path) -> dict:
     """Read a JSON object from ``path``; empty when missing or unreadable."""
     try:
@@ -225,7 +241,7 @@ def run(
     already = previous.get("source") in CONFIRMED
     d = decide(read_json(samples), now(), network_time(tracking()), already)
     if d.action == "step" and d.offset is not None:
-        if execute(settime_command(now() + d.offset)) != 0:
+        if not set_clock(now() + d.offset, execute):
             d = Decision("keep", "not confirmed: chrony refused the time", None)
     if d.action in {"step", "confirm"}:
         source = "phones"
@@ -250,7 +266,7 @@ def set_offset(
         d = Decision("keep", "refused: that phone's time is implausible", None)
         write_state(state, d, str(read_json(state).get("source", "none")), now())
         return d
-    if execute(settime_command(now() + offset)) != 0:
+    if not set_clock(now() + offset, execute):
         d = Decision("keep", "not set: chrony refused the time", None)
         write_state(state, d, str(read_json(state).get("source", "none")), now())
         return d

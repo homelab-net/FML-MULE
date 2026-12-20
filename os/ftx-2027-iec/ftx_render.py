@@ -915,7 +915,7 @@ def values_for(
                 "--heard /var/lib/fml-ftx/gw/heard.json "
                 # The phones' clock offsets, which ftx_clock.py may set the
                 # host's clock from (Program Owner, 2026-12-18).
-                "--clock-samples /var/lib/fml-ftx/gw/clock-samples.json "
+                "--clock-samples /run/fml-ftx-gw/clock-samples.json "
                 # Says on LoRa that this node is the TAK host, so the standby
                 # can tell it from a broken HaLow link (B-26).
                 # Each heartbeat names the blocklist, so the standby can tell

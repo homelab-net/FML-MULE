@@ -88,11 +88,11 @@ def test_the_authority_gateway_relays_through_the_tak_server(tmp_path: Path) -> 
     assert "--refused-radios /etc/fml-ftx/refused-radios.txt" in unit
     assert "--heard /var/lib/fml-ftx/gw/heard.json" in unit
     # The phones' clock offsets for ftx_clock.py (Program Owner, 2026-12-18).
-    assert "--clock-samples /var/lib/fml-ftx/gw/clock-samples.json" in unit
+    assert "--clock-samples /run/fml-ftx-gw/clock-samples.json" in unit
     # Each heartbeat names the blocklist for the standby (2026-12-18).
     assert "--blocked-map /etc/fml-ftx/blocked-users.map" in unit
     clock = ROOT / "os" / "ftx-2027-iec" / "ftx_clock.py"
-    assert "/var/lib/fml-ftx/gw/clock-samples.json" in clock.read_text()
+    assert "/run/fml-ftx-gw/clock-samples.json" in clock.read_text()
 
 
 @pytest.mark.parametrize("name", ["mule-a", "mule-b"])
@@ -598,6 +598,9 @@ def test_every_node_joins_the_mesh_by_batman_adv_not_by_bridging_its_port(
     # FML-ADR-056: a wired field link is a hard interface, never a bridge port.
     # ftx_mesh.py adds it to bat0 after the anchor; networkd keeps its hands off.
     assert "KeepMaster=yes" in uplink
+    # An empty port must not hold the start for 2 minutes (2026-12-19).
+    link = uplink.split("[Link]")[1].split("\n[")[0]
+    assert "\nRequiredForOnline=no\n" in link
     assert "\nBatmanAdvanced=" not in uplink and "\nBridge=" not in uplink
     manifest = json.loads((out / "etc/fml-ftx/node.json").read_text())
     assert manifest["uplink_interface"] == "eth0"

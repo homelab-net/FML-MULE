@@ -14,6 +14,12 @@ Name=${uplink_interface}
 # (os/config/networkd.conf.template). A driver that refuses it still carries
 # the mesh, by batman-adv fragmentation.
 MTUBytes=1560
+# The port is normally empty in the field. systemd.network(5),
+# RequiredForOnline=: "When set to 'no', the network is brought online without
+# waiting for this link". Without it an empty port held every start for the
+# 2 minutes systemd-networkd-wait-online gives it (two Pi 4s, 2026-12-19),
+# which takes a restarting host past the standby's 3 minutes of silence.
+RequiredForOnline=no
 
 [Network]
 # ftx_mesh.py owns this link's place in bat0. systemd.network(5),
