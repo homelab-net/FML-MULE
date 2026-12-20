@@ -2209,7 +2209,13 @@ class Gateway:
         sample = clock_sample(xml, now)
         if sample is None or not sample[0] or self.tr.is_echo(sample[0]):
             return
-        self.clock[sample[0]] = {"offset": round(sample[1], 3), "at": int(now)}
+        self.clock[sample[0]] = {
+            "offset": round(sample[1], 3),
+            "at": int(now),
+            # Time since boot: ftx_clock.py drops readings from before it last
+            # set the clock, and "at" moves with the clock.
+            "mono": round(time.monotonic(), 1),
+        }
         if abs(now - self.clock_written) >= CLOCK_WRITE_S:
             self.clock_written = now
             self.clock = {

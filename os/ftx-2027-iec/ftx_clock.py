@@ -17,12 +17,14 @@ Two sources set it, and nothing else:
   iTAK stamp each position with the phone's clock, which the phone keeps from
   the cellular network or GPS. The LoRa gateway, a TAK client on the host,
   records each phone's offset from the host's clock as the position arrives
-  (``--clock-samples``). This acts only while the host has no network time and
-  its clock has not been set since boot, and only when at least
-  ``MIN_PHONES`` phones agree within ``AGREE_S``.
+  (``--clock-samples``). This acts only while the host has no network time, and
+  only when at least ``MIN_PHONES`` phones agree within ``AGREE_S``. Once the
+  clock is set, the same phones keep checking it: more than ``DRIFT_S`` off on
+  ``DRIFT_CHECKS`` runs in a row sets it again (Program Owner, 2026-12-19: "We
+  can use phones to hard check drifts and reset as needed").
 - ``set-offset`` (the setup page's "Set the clock from this phone", run by the
-  root step): one signed-in administrator's phone. Deliberate, so one source is
-  enough.
+  root step): one signed-in administrator's phone, offered while too few phones
+  are connected to check the clock. Deliberate, so one source is enough.
 - ``save`` (``ftx-clock-save.timer``, on every node): keep the time systemd starts
   from current, so a restart without internet loses a minute, not hours.
 
@@ -74,6 +76,12 @@ AGREE_S = 2.0
 #: parsed by getdate", which is precise to one second, so a smaller step is
 #: noise.
 STEP_S = 2.0
+#: Once set, the clock is corrected only when the phones put it further off than
+#: this, on this many runs (minutes) in a row: one late or odd reading must not
+#: move a running exercise's clock. The limit is ftx_status.CLOCK_DIFFERS_S,
+#: where the status page turns bad.
+DRIFT_S = 5.0
+DRIFT_CHECKS = 3
 #: A sample older than this was taken against a clock that may since have
 #: moved, so it is not used.
 SAMPLE_AGE_S = 600
@@ -181,6 +189,34 @@ def read_json(path: Path) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def since_set(samples: dict, set_mono: object) -> dict:
+    """Leave out readings taken before the clock was last set.
+
+    They compare a phone with the clock as it was. Told apart by the time since
+    boot, which setting the clock does not move.
+    """
+    if not isinstance(set_mono, int | float):
+        return samples
+    return {
+        uid: s
+        for uid, s in samples.items()
+        if isinstance(s.get("mono"), int | float) and s["mono"] > set_mono
+    }
+
+
+def correct_drift(
+    samples: dict[str, dict[str, float]], now: float, earlier: int
+) -> tuple[Decision | None, int]:
+    """Check a clock already set; return a correction if due, and the count."""
+    seen = decide(samples, now, network=False, already_set=False)
+    if seen.action != "step" or seen.offset is None or abs(seen.offset) <= DRIFT_S:
+        return None, 0
+    if earlier + 1 < DRIFT_CHECKS:
+        return None, earlier + 1
+    reason = f"corrected by {seen.offset:+.0f} s from the phones"
+    return Decision("step", reason, seen.offset, seen.phones), 0
+
+
 def phones_offset(samples: dict[str, dict[str, float]], now: float) -> float | None:
     """Return how far ahead enough agreeing phones are, or None."""
     d = decide(samples, now, network=False, already_set=False)
@@ -210,17 +246,23 @@ def write_state(
     source: str,
     now: float,
     phones: float | None = None,
+    drift_checks: int = 0,
 ) -> None:
     """Record what was decided, for the status page and the next run."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    set_at = read_json(path).get("set_at")
+    previous = read_json(path)
+    set_at, set_mono = previous.get("set_at"), previous.get("set_mono")
     if decision.action in {"step", "confirm"}:
         set_at = int(now)
+    if decision.action == "step":
+        set_mono = time.monotonic()
     body = asdict(decision) | {
         "source": source,
         "checked_at": int(now),
         "set_at": set_at,
+        "set_mono": set_mono,
         "phones_offset": phones,
+        "drift_checks": drift_checks,
     }
     tmp = path.with_suffix(".new")
     tmp.write_text(json.dumps(body), "utf-8")
@@ -237,9 +279,14 @@ def run(
     """One timer run: read, decide, step if decided, record."""
     previous = read_json(state)
     # A clock that network time, phones or the administrator set this boot is
-    # left to chrony: the phones only fill in when nothing has set it.
+    # left to chrony, unless the phones keep saying it is wrong.
     already = previous.get("source") in CONFIRMED
-    d = decide(read_json(samples), now(), network_time(tracking()), already)
+    network = network_time(tracking())
+    held = since_set(read_json(samples), previous.get("set_mono"))
+    d, checks = decide(held, now(), network, already), 0
+    if already and not network:
+        due, checks = correct_drift(held, now(), int(previous.get("drift_checks") or 0))
+        d = due or d
     if d.action == "step" and d.offset is not None:
         if not set_clock(now() + d.offset, execute):
             d = Decision("keep", "not confirmed: chrony refused the time", None)
@@ -250,8 +297,8 @@ def run(
     else:
         source = str(previous.get("source", "none")) if already else "none"
     # Against the clock as it is now: after a step the old samples mean nothing.
-    differ = None if d.action == "step" else phones_offset(read_json(samples), now())
-    write_state(state, d, source, now(), differ)
+    differ = None if d.action == "step" else phones_offset(held, now())
+    write_state(state, d, source, now(), differ, checks)
     return d
 
 

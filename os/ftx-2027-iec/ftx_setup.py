@@ -1903,6 +1903,23 @@ def clock_summary(path: Path = CLOCK_STATE) -> str:
     return reason or CLOCK_NOT_CHECKED
 
 
+def clock_keeps_itself(path: Path = CLOCK_STATE) -> bool:
+    """Whether network time or enough agreeing phones check the host's clock.
+
+    While they do, the setup page offers no button for it (Program Owner,
+    2026-12-19: "a backend check rather than a user action").
+    """
+    try:
+        state = json.loads(path.read_text("utf-8"))
+        if state.get("source") == "network":
+            return True
+        # Just set from the phones: they are compared again within a minute.
+        stepped = state.get("source") == "phones" and state.get("action") == "step"
+        return stepped or state.get("phones_offset") is not None
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 #: A Meshtastic node id, as the gateway writes it (test/bench/fml-lora-gw.py).
 NODE_ID = re.compile(r"![0-9a-f]{8}")
 
@@ -3045,6 +3062,7 @@ class Wizard:
         backup_ok, _ = self._backup_state()
         clock = clock_summary(self.clock_state)
         clock_set = clock != CLOCK_NOT_CHECKED
+        automatic = clock_keeps_itself(self.clock_state)
         clock_form = (
             "<form method=post action=clock "
             'onsubmit="this.phone_ms.value=Date.now()">'
@@ -3061,8 +3079,15 @@ class Wizard:
         clock_check = (
             f"<div class='card warn' id=clockdiff hidden data-node-ms={node_ms}>"
             "<h2>Clock check</h2><p id=clockdifftext></p>"
-            "<p class=hint>If this phone shows the right time, set the host's "
-            "clock from it under More. If not, fix the phone's clock first.</p>"
+            "<p class=hint>"
+            + (
+                "The host checks its clock by itself and corrects it within a few "
+                "minutes. If this stays, fix this phone's clock."
+                if automatic
+                else "If this phone shows the right time, set the host's "
+                "clock from it under More. If not, fix the phone's clock first."
+            )
+            + "</p>"
             "</div><script>(function(){var b=document.getElementById('clockdiff');"
             "var d=Date.now()-Number(b.dataset.nodeMs);"
             f"if(!isFinite(d)||Math.abs(d)<={CLOCK_DIFFERS_S}*1000)return;"
@@ -3185,7 +3210,11 @@ class Wizard:
                     ""
                     if not clock_set
                     else f"<h3>Clock</h3><p>Host clock: {html.escape(clock)}.</p>"
-                    + clock_form
+                    + (
+                        "<p class=hint>The host checks and corrects it by itself.</p>"
+                        if automatic
+                        else clock_form
+                    )
                 )
                 + "</details>"
             )

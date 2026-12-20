@@ -1432,9 +1432,9 @@ def test_the_gateway_writes_phone_offsets_and_skips_its_own_events(
     g.note_clock(_phone_position(own, now + 500), now)
     assert not out.exists()
     g.note_clock(_phone_position("ANDROID-a", now - 3), now)
-    assert json.loads(out.read_text()) == {
-        "ANDROID-a": {"offset": -2.5, "at": int(now)}
-    }
+    got = json.loads(out.read_text())
+    assert isinstance(got["ANDROID-a"].pop("mono"), float)
+    assert got == {"ANDROID-a": {"offset": -2.5, "at": int(now)}}
     # Without the option, nothing is written.
     quiet = gw.Gateway(
         NS(uid=GW_UID, room=[ROOM], lora_format="text", pli_interval=60.0)
