@@ -167,3 +167,38 @@ def test_a_newer_session_outranks_an_older_one_and_fits_the_field(
         monkeypatch.setattr(fc.time, "monotonic", lambda at=since_boot: at)
         ranks.append(fc.newest_first()["x-priority"])
     assert ranks == sorted(set(ranks)) and ranks[-1] < 2**31
+
+
+def test_a_session_ends_only_once_the_broker_has_been_told() -> None:
+    """The connection's process exits when end_session returns (BB-59)."""
+    import queue
+    import time
+
+    work: queue.Queue = queue.Queue()
+    loop = SimpleNamespace(add_callback_threadsafe=work.put)
+
+    def run() -> None:
+        while (job := work.get()) is not None:
+            time.sleep(0.05)  # the broker's answer takes a moment
+            job()
+
+    class Slow:
+        def queue_declare(self, callback: object, **_: object) -> None:
+            count = SimpleNamespace(method=SimpleNamespace(consumer_count=1))
+            work.put(lambda: callback(count))  # type: ignore[operator]
+
+        def queue_unbind(self, callback: object, **_: object) -> None:
+            work.put(lambda: callback(None))  # type: ignore[operator]
+
+        def close(self) -> None:
+            work.put(None)  # closing the connection stops the loop
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    told: list[int] = []
+    channel = fc.LoopChannel(Slow(), loop, thread)
+    fc.end_session(channel, "UID", BINDINGS, lambda: told.append(1))
+    assert told == [1] and not thread.is_alive()
+    # The loop's own thread must not wait for itself.
+    own = fc.LoopChannel(Slow(), loop, threading.current_thread())
+    own.finish()
