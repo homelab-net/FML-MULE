@@ -32,6 +32,9 @@ installs the toolchain the others are checked by, so it needs `apt-get`,
 | `gen-traceability.sh` | Generate the requirement traceability matrix. |
 | `validate-mission.py` | Validate mission packages against the schema and the repository rules. |
 | `ftx-mbtiles.py` | Experimental (FTX 2027): build a raster MBTiles from a public-domain or licensed tile source, size one, or check one against what ATAK reads. |
+| `ftx-map-places.py` | Experimental (FTX 2027): list the places that matter in an area (hospitals, towns, helipads) from an OpenStreetMap file on this computer, for `ftx-map-plan.py`. |
+| `ftx-map-plan.py` | Experimental (FTX 2027): choose which squares of the area get satellite zooms 17 to 19, most important first, within a size limit. |
+| `ftx-map-photos.py` | Experimental (FTX 2027): cut NAIP aerial photos into the zoom 17 to 19 tiles the plan chose, adding them to the file `ftx-mbtiles.py` made, and stop before the size limit. |
 
 ## Before opening a pull request
 

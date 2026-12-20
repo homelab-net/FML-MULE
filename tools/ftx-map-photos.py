@@ -11,9 +11,15 @@ Computer, so nothing but the parts needed is downloaded.
 The tiles go into the same file as the zoom 10 to 16 tiles, which ftx-mbtiles.py
 makes first. A stopped run continues where it ended. Needs rasterio and pillow.
 
-Zooms 17 and 18 are made for every square first. Their real sizes then say how big
-each square's zoom 19 will be, and zoom 19 is added in order of importance until
---limit-gb is reached. No square is left with a gap under its deepest zoom.
+Zooms 17 and 18 are made first, for every square the plan gives them. Their real
+sizes then say how big each square's zoom 19 will be, and zoom 19 is added in order
+of importance until --limit-gb is reached (the plan's own limit when it is not
+given). The file is not let past the limit, and no square is left with a gap
+under its deepest zoom.
+
+Each worker holds one square's picture: about 1.4 GB at zoom 19, measured on one
+square on 2026-12-20, so 8 workers want about 11 GB of memory. Use fewer on a
+smaller computer.
 """
 
 from __future__ import annotations
@@ -53,13 +59,16 @@ TOKEN_S = 20 * 60
 #: Half the side of the Web Mercator square, in metres (EPSG:3857).
 HALF = 20037508.342789244
 RETRIES = 4
-#: Made everywhere, and the closest zoom, made where it fits.
-BASE_DETAIL, CLOSEST = 18, 19
+#: The first detailed zoom, made everywhere; the one made everywhere it fits; and
+#: the closest, made where it fits.
+FIRST_DETAIL, BASE_DETAIL, CLOSEST = 17, 18, 19
 #: Zoom 19 bytes for each zoom 18 byte, until this file has its own: measured on
 #: 40 squares, 2026-12-20; it predicted the other half's total within 2%.
 CLOSEST_RATIO = 3.33
 #: The file's size over its tiles' bytes, measured on the same file.
 FILE_OVERHEAD = 1.055
+#: Room kept under the limit for the metadata, which is written last.
+METADATA_BYTES = 65_536
 
 Job = tuple[int, int, int]
 Tile = tuple[int, int, int, bytes]
@@ -202,9 +211,18 @@ def work(job: tuple[Job, list[str], int]) -> tuple[Job, list[Tile], float, str]:
     return job[0], [], 1.0, why
 
 
-def squares(plan: dict[str, Any]) -> list[tuple[int, int]]:
-    """Every square of the plan, the most important first."""
-    return [(x, y) for x, y in plan["detail"][str(BASE_DETAIL)]]
+def squares(plan: dict[str, Any]) -> list[Job]:
+    """Every square of the plan with its deepest zoom below 19, most important first.
+
+    The plan stops listing zooms at the first that does not fit everywhere, so a
+    square in the zoom 17 list may have no zoom 18, and a plan may list neither.
+    """
+    detail = plan["detail"]
+    deep = {(x, y) for x, y in detail.get(str(BASE_DETAIL), [])}
+    return [
+        (x, y, BASE_DETAIL if (x, y) in deep else FIRST_DETAIL)
+        for x, y in detail.get(str(FIRST_DETAIL), [])
+    ]
 
 
 def tile_size(db: sqlite3.Connection, x: int, y: int, zoom: int) -> int | None:
@@ -228,10 +246,18 @@ def tile_size(db: sqlite3.Connection, x: int, y: int, zoom: int) -> int | None:
     return total
 
 
+def file_bytes(db: sqlite3.Connection) -> int:
+    """Return the database's size, with this connection's unsaved changes."""
+    pages = db.execute("PRAGMA page_count").fetchone()[0]
+    return int(pages * db.execute("PRAGMA page_size").fetchone()[0])
+
+
 def closest(
     db: sqlite3.Connection, order: list[tuple[int, int]], room: int
 ) -> list[Job]:
     """Choose the squares whose zoom 19 fits in room, from their zoom 18 sizes."""
+    if not order:
+        return []
     base = {c: tile_size(db, *c, BASE_DETAIL) or 0 for c in order}
     made = {c: n for c in order if (n := tile_size(db, *c, CLOSEST)) is not None}
     under = sum(base[c] for c in made)
@@ -272,8 +298,16 @@ def make(
                 "INSERT OR REPLACE INTO tiles VALUES (?, ?, ?, ?)",
                 [(z, x, mb.tms_row(z, y), d) for z, x, y, d in tiles],
             )
+            # The size the file will have, read before it is written, so a square
+            # that would pass the limit is undone rather than kept.
+            size = file_bytes(db)
+            if size > limit:
+                db.rollback()
+                print(f"stopped at the limit of {a.limit_gb:g} GB", flush=True)
+                pool.terminate()
+                break
             db.commit()
-            made, size = made + 1, a.out.stat().st_size
+            made += 1
             if empty > 0:
                 print(f"{job}: {empty:.1%} has no photo", flush=True)
             if made % 25 == 0 or made == len(todo):
@@ -284,10 +318,6 @@ def make(
                     f"{left:.0f} min left",
                     flush=True,
                 )
-            if size > limit:
-                print(f"stopped at the limit of {a.limit_gb:g} GB", flush=True)
-                pool.terminate()
-                break
     return made, failed
 
 
@@ -295,15 +325,18 @@ def run(a: argparse.Namespace) -> int:
     """Build every planned square and return the exit code."""
     plan = json.loads(a.plan.read_text("utf-8"))
     first = int(plan["base_zooms"][1]) + 1
+    if a.limit_gb is None:
+        a.limit_gb = float(plan["limit_gb"])
     listed = photos(plan["bbox"])
     db = mb.create(a.out)
     order = squares(plan)
     print(f"{len(listed)} photos, {len(order)} squares", flush=True)
-    limit = int(a.limit_gb * 1e9)
-    todo = [(*c, BASE_DETAIL) for c in order if tile_size(db, *c, BASE_DETAIL) is None]
+    limit = int(a.limit_gb * 1e9) - METADATA_BYTES
+    todo = [j for j in order if tile_size(db, *j) is None]
     made, failed = make(a, db, todo[: a.squares or None], listed, first, limit)
     if not failed and not a.squares:
-        todo = closest(db, order, limit - a.out.stat().st_size)
+        deep = [(x, y) for x, y, z in order if z == BASE_DETAIL]
+        todo = closest(db, deep, limit - file_bytes(db))
         more, failed = make(a, db, todo, listed, CLOSEST, limit)
         made += more
     meta = dict(db.execute("SELECT name, value FROM metadata"))
@@ -336,7 +369,9 @@ def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     p.add_argument("--plan", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--limit-gb", type=float, default=20.0, help="size of the file")
+    p.add_argument(
+        "--limit-gb", type=float, default=None, help="size of the file (the plan's)"
+    )
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--squares", type=int, default=0, help="stop after this many")
     a = p.parse_args(argv)
