@@ -291,6 +291,12 @@ def check_internet_test(report: Report, server: str) -> None:
     report.attempt(f"the join page opens by itself on {server}", run)
 
 
+def on_tak_already() -> bool:
+    """Say if this machine has a connection to a TAK port, as a gateway does."""
+    rows = [r.split() for r in Path("/proc/net/tcp").read_text().splitlines()[1:]]
+    return any(r[2].endswith(f":{8089:04X}") and r[3] == "01" for r in rows)
+
+
 def check_certificates(report: Report, host: str) -> None:
     """Check each certificate against what was typed."""
     for label, port in PORTS.items():
@@ -416,9 +422,13 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
 
         return run
 
-    report.attempt(
-        "the common page sends a new phone to the join steps", page_is("/join")
-    )
+    if on_tak_already():
+        # Its radio gateway is a TAK client, so the page rightly opens the map.
+        report.note("new phone to the join steps: not checked, this node is on TAK")
+    else:
+        report.attempt(
+            "the common page sends a new phone to the join steps", page_is("/join")
+        )
     if not report.attempt("the administrator adds two people on a phone", add):
         return
     try:
