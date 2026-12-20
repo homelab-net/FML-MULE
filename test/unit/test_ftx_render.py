@@ -788,6 +788,8 @@ def test_browser_check_uses_existing_tls_listener(tmp_path: Path) -> None:
     assert "include /etc/nginx/snippets/ftx-browser-tls.conf;" in nginx
     assert "opentakserver.pem;" in browser_tls
     assert nginx.count("opentakserver.pem;") == 2
+    # BB-55: on both ports that pass on the server's API.
+    assert nginx.count("location = /api/certificate { return 403; }") == 2
     assert "/join/portal" not in nginx
     assert "include /etc/nginx/snippets/ftx-map-service.conf;" in nginx
     assert "location = /ftx-map-config.json {" in nginx

@@ -115,10 +115,10 @@ def note_warning(report: Report, host: str) -> None:
 class Browser:
     """A person's browser: cookies, and redirects followed or reported."""
 
-    def __init__(self, base: str) -> None:
+    def __init__(self, base: str, context: ssl.SSLContext | None = None) -> None:
         """Accept the certificate, as a person who tapped through would."""
         self.base, self.token = base, ""
-        context = ssl._create_unverified_context()  # noqa: S323
+        context = context or ssl._create_unverified_context()  # noqa: S323
         self.opener = urllib.request.build_opener(
             urllib.request.HTTPSHandler(context=context),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
@@ -470,6 +470,19 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
             ):
                 with contextlib.suppress(Exception):
                     phones[name].connect(check_name=False)
+
+        def steal_by_app() -> str:
+            # The apps' port serves the same pages to anyone with a certificate.
+            thief, victim = typed[1], next(iter(made))
+            app = Browser(f"https://ots.{domain}:8443", phones[thief].context)
+            stored = next(n for n in made if n.lower() == thief)
+            app.sign_in(thief, made[stored])
+            status, _, _ = app.post("/api/certificate", {"username": victim})
+            if status == 200:
+                raise PermissionError("made a new identity for the other person")
+            return f"HTTP {status}"
+
+        report.attempt("nor through the apps' own port", steal_by_app)
         live = [p for p in phones.values() if p.link]
         if len(live) == 2:
             time.sleep(3)
