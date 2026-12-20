@@ -343,9 +343,9 @@ def set_joining(base: str, password: str, on: bool) -> str:
 def join_link(go: str, base: str) -> str:
     """Return where the Join button on the join page leads."""
     _, _, page = Browser(base).ask(go + "join.html")
-    link = re.search(r'class="button" href="([^"]+)">Join<', page.decode())
+    link = re.search(r'class="button" href="([^"]+/join/)">Get your', page.decode())
     if not link:
-        raise RuntimeError("the join page has no Join button")
+        raise RuntimeError("the join page has no button to get a file")
     return link[1]
 
 

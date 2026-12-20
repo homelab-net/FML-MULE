@@ -648,7 +648,8 @@ participant is out of Wi-Fi range.
    Give the code to the people who should join.
 3. Each participant joins the Wi-Fi (with the Wi-Fi password the administrator
    set). The join page opens by itself; if it does not, they open
-   `http://go.<domain>`. They select **Join**. Their browser warns that the
+   `http://go.<domain>`. They select **Get your iTAK file** or **Get
+   your ATAK file**. Their browser warns that the
    connection is not private, because the exercise has its own certificate
    authority. This is the one warning a participant accepts, and only after
    checking that the address is `ots.<domain>`.

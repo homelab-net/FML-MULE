@@ -33,7 +33,7 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
    connected" when it warns there is no internet. iPhone: allow ATAK or iTAK
    "Local Network" access when asked.
 2. The join page opens by itself. If it does not, open `http://go.ftx.lan`.
-   Select **Join**. Your browser says the connection is not private. Check that
+   Select **Get your iTAK file** (or ATAK). Your browser says the connection is not private. Check that
    the address is `ots.ftx.lan`, then continue. **Stop at any other certificate
    warning** and ask the administrator. Type your callsign and the exercise code:
    ______
