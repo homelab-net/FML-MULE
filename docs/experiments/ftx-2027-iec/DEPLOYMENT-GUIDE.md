@@ -552,7 +552,8 @@ access node's file; the installer configures both gateways.
   nodes use OpenTAKServer as usual.
 - **Both IP paths down** after about 30 s node B's gateway starts relaying between
   LoRa and ATAK's mesh multicast on node B's Wi-Fi. ATAK phones on node B see
-  node A's people and All Chat, at most one position per person every 120 s.
+  node A's people and All Chat, at most one position per person every 120 s
+  and 25 positions in all in that time, from either side.
   Direct chats cross both ways: node B's gateway gives node A's people its
   own address on port 4242 as their direct address, so a node B phone's
   direct chat goes to the gateway and over LoRa, and a direct chat for one

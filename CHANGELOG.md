@@ -38,6 +38,11 @@ this program needs them visible:
   node's clock, and a floor already stored further ahead is brought back on
   start. A lost node can still forge heartbeats while it holds the key; keys
   of each node's own would end that and are not built.
+- Positions from made-up uids, sent to the multicast group on a node's
+  Wi-Fi or to the server, each got a position on LoRa and an entry in every
+  table the gateway keeps, without limit. Positions on the air now share one
+  budget of 25 per position interval (half the radio queue, so chat is never
+  pushed out), and each table keeps the 1,024 people heard most recently.
 
 ### Gateway: faults from a code hunt
 

@@ -1929,3 +1929,60 @@ def test_a_counter_file_set_far_ahead_is_brought_back_on_start(
     later = int(HB_NOW + gw.HEARTBEAT_AHEAD_S) + 1
     real = gw.heartbeat_payload(7, "up", HB_KEY, "!host0002", later)
     assert g.accept_heartbeat(_hb_packet(real, frm="!host0002")) is not None
+
+
+def test_every_per_uid_table_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bug hunt: 20,000 spoofed positions kept 20,000 entries in each table."""
+    monkeypatch.setattr(gw, "UID_TABLE_MAX", 8)
+    t = tr()
+    n = 3 * gw.UID_TABLE_MAX
+    for i in range(n):
+        endpoint = f"10.77.1.{i + 1}:4242:tcp"
+        t.from_tak(
+            gw.build_pli(f"cs{i}", f"spoof-{i}", (1.0, 2.0, 3.0), "", endpoint), 0
+        )
+        t.from_tak(chat_xml(f"cs{i}", f"spoof-{i}", ROOM, ROOM, "hi"), 0)
+        t.from_tak(pin_xml(uid=f"pin-{i}"), i * gw.PIN_WINDOW_S)
+        point = (1.0, 2.0, 3.0)
+        t.from_lora(gw.LoraIn("pli", NODE, f"R{i}", point=point, uid=f"far-{i}"), 0, 0)
+        t.from_lora(gw.LoraIn("cot", NODE, "R", cot=pin_xml(uid=f"lora-pin-{i}")), 0, 0)
+    tables = (
+        t.roster,
+        t.callsign_key,
+        t.current_callsign,
+        t.endpoints,
+        t.last_pli,
+        t.sent_uid,
+        t.seen_chat,
+        t.mesh_eud,
+        t.pin_sent,
+        t.pin_from_lora,
+    )
+    assert [len(table) for table in tables] == [gw.UID_TABLE_MAX] * len(tables)
+    assert f"spoof-{n - 1}" in t.roster and "spoof-0" not in t.roster
+
+
+def test_positions_from_every_sender_share_one_airtime_budget() -> None:
+    """Bug hunt: each spoofed uid got its own position on the air."""
+    t = tr()
+    acts = [
+        only(t.from_tak(pli_xml(f"cs{i}", f"uid-{i}"), 0))
+        for i in range(gw.PLI_BUDGET + 3)
+    ]
+    assert all(isinstance(a, gw.LoraOut) for a in acts[: gw.PLI_BUDGET])
+    assert all(isinstance(a, gw.Refused) for a in acts[gw.PLI_BUDGET :])
+    late = only(t.from_tak(pli_xml("cs-late", "uid-late"), t.pli_interval_s))
+    assert isinstance(late, gw.LoraOut)
+
+
+def test_the_gateways_own_per_phone_tables_are_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gw, "UID_TABLE_MAX", 8)
+    g = _bare_gateway()
+    g.a.clock_samples = str(tmp_path / "clock-samples.json")
+    now = 1_800_000_000.0
+    for i in range(3 * gw.UID_TABLE_MAX):
+        g.release_direct(_local_phone_sa(f"ANDROID-{i}", f"cs{i}"))
+        g.note_clock(_phone_position(f"ANDROID-{i}", now), now)
+    assert len(g.direct) == gw.UID_TABLE_MAX and len(g.clock) == gw.UID_TABLE_MAX

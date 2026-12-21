@@ -240,6 +240,15 @@ FORWARDER_GAP_S = 2.0
 TEXT_FRAMING_BYTES = 2
 QUEUE_MAX = 50
 QUEUE_AGE_S = 120.0
+#: Entries each per-uid table holds at most; the least recently set goes first.
+#: Positions from made-up uids, on the access network or the server, grew them
+#: without limit (bug hunt: 20,000 in one instant). Far above the people an
+#: exercise has, so a real one is evicted only by a flood.
+UID_TABLE_MAX = 1024
+#: Positions put on LoRa per pli_interval_s, every sender together: half the
+#: held-packet queue, so positions alone never fill it and push chat out. Each
+#: made-up uid used to get its own position on the air (bug hunt).
+PLI_BUDGET = QUEUE_MAX // 2
 #: Places in the radio's send queue kept for the heartbeat and acknowledgements.
 #: With no place left, meshtastic 2.7's sendData() sleeps until there is one, and
 #: this whole program with it: with 48 chats a minute the standby heard no
@@ -809,6 +818,8 @@ class Translator:
     pin_from_lora: dict[str, float] = field(default_factory=dict)
     pin_sent: dict[str, tuple[str, float]] = field(default_factory=dict)
     pin_times: list[tuple[float, int]] = field(default_factory=list)
+    # When each position went on the air, for PLI_BUDGET.
+    pli_times: list[float] = field(default_factory=list)
 
     def mesh_uid(self, node: str, callsign: str) -> str:
         """Return the uid this gateway mints for one EUD behind a remote MULE.
@@ -930,7 +941,7 @@ class Translator:
             # Meshtastic path, say) re-sent what this gateway transmitted.
             return [Refused("echo of a uid this gateway put on LoRa")]
         uid = self.remote_uid(m)
-        self.mesh_eud[uid] = (m.node, m.callsign)
+        remember(self.mesh_eud, uid, (m.node, m.callsign))
         if m.kind == "pli":
             if m.point is None:
                 return [Refused("LoRa PLI without a position")]
@@ -996,7 +1007,7 @@ class Translator:
         sent = self.pin_sent.get(uid)
         if sent and now - sent[1] < PIN_REPEAT_S:
             return [Refused("echo of a pin this gateway put on LoRa")]
-        self.pin_from_lora[uid] = now
+        remember(self.pin_from_lora, uid, now)
         return [TakOut(ET.tostring(ev), "", m.callsign)]
 
     def _pin(self, ev: ET.Element, uid: str, now: float) -> list[Action]:
@@ -1023,7 +1034,7 @@ class Translator:
         if sum(n for _t, n in self.pin_times) + packets > PIN_PACKET_BUDGET:
             return [Refused("pin airtime budget used up")]
         self.pin_times.append((now, packets))
-        self.pin_sent[uid] = (content, now)
+        remember(self.pin_sent, uid, (content, now))
         contact = det.find("contact") if det is not None else None
         callsign = contact.get("callsign", uid) if contact is not None else uid
         return [LoraOut("cot", "^all", callsign, uid=uid, cot=body)]
@@ -1048,12 +1059,10 @@ class Translator:
             key = f"{sender_uid or ''}{SMUGGLE_SEPARATOR}{mid}"
             if key in self.seen_chat:
                 return []
-            self.seen_chat[key] = now
+            remember(self.seen_chat, key, now)
         sender = chat.get("senderCallsign", "?")
         if sender_uid:
-            self.roster[sender_uid] = sender_uid
-            self.callsign_key[sender] = sender_uid
-            self.current_callsign[sender_uid] = sender
+            self._know(sender_uid, sender)
         room, chat_id = chat.get("chatroom", ""), chat.get("id", "")
         text = rem.text.strip()
         if chat_id in self.rooms:
@@ -1082,7 +1091,7 @@ class Translator:
         if any(len(v.encode()) > limit for v, limit in fields):
             return self._too_long(sender, uid)
         if uid:
-            self.sent_uid[uid] = time.monotonic()
+            remember(self.sent_uid, uid, time.monotonic())
         return [LoraOut("chat", dest, sender, to=to, text=text, uid=uid)]
 
     def _too_long(self, sender: str, uid: str) -> list[Action]:
@@ -1101,14 +1110,12 @@ class Translator:
             return []  # an echo: expected on every session the gateway holds
         contact = det.find("contact")
         callsign = contact.get("callsign", uid) if contact is not None else uid
-        self.roster[uid] = uid
-        self.callsign_key[callsign] = uid
-        self.current_callsign[uid] = callsign
+        self._know(uid, callsign)
         direct = (
             parse_endpoint(contact.get("endpoint", "")) if contact is not None else None
         )
         if direct is not None:
-            self.endpoints[uid] = direct
+            remember(self.endpoints, uid, direct)
         if self.lora_format == "text":
             return []  # the stock app cannot show a TAK position
         last = self.last_pli.get(uid)
@@ -1125,9 +1132,19 @@ class Translator:
             return [Refused("PLI without a usable point")]
         if not on_globe(*point[:2]):
             return [Refused("PLI position is not on the globe")]
-        self.last_pli[uid] = now
-        self.sent_uid[uid] = now
+        self.pli_times = [t for t in self.pli_times if now - t < self.pli_interval_s]
+        if len(self.pli_times) >= PLI_BUDGET:
+            return [Refused("position airtime budget used up")]
+        self.pli_times.append(now)
+        remember(self.last_pli, uid, now)
+        remember(self.sent_uid, uid, now)
         return [LoraOut("pli", "^all", callsign, point=point, uid=uid)]
+
+    def _know(self, uid: str, callsign: str) -> None:
+        """Record a client of this side: its uid, and the name it goes by now."""
+        remember(self.roster, uid, uid)
+        remember(self.callsign_key, callsign, uid)
+        remember(self.current_callsign, uid, callsign)
 
 
 # ---------------------------------------------------------------- runtime
@@ -1418,6 +1435,14 @@ def content_key(ev: ET.Element) -> str:
 def is_minted(uid: str) -> bool:
     """Whether a uid is one this gateway made up for a remote EUD (mesh_uid)."""
     return uid.startswith(MESH_PREFIX)
+
+
+def remember(table: dict[str, Any], key: str, value: object) -> None:
+    """Set ``table[key]``, keeping UID_TABLE_MAX entries, the oldest going first."""
+    table.pop(key, None)  # re-inserted, so the order is by when it was last set
+    table[key] = value
+    while len(table) > UID_TABLE_MAX:
+        table.pop(next(iter(table)))
 
 
 def node_uid(node: str) -> str:
@@ -1966,10 +1991,10 @@ class Gateway:
             return
         uid, callsign = who
         now = time.monotonic()
-        self.direct = {
-            **{k: t for k, t in self.direct.items() if now - t < DIRECT_S},
-            **{name: now for name in who if name},
-        }
+        self.direct = {k: t for k, t in self.direct.items() if now - t < DIRECT_S}
+        for name in who:
+            if name:
+                remember(self.direct, name, now)
         self.tr.mesh_eud.pop(uid, None)  # no longer an echo of this gateway
         for p in self.proxies.values():
             # A remote EUD that carried its own uid is that uid; only a minted
@@ -2396,12 +2421,16 @@ class Gateway:
         # the clock, and "at" moves with the clock.
         offset, mono = round(sample[1], 3), round(time.monotonic(), 1)
         before = self.clock.get(sample[0], {}).get("recent", [])
-        self.clock[sample[0]] = {
-            "offset": offset,
-            "at": int(now),
-            "mono": mono,
-            "recent": [*before, [offset, mono]][-CLOCK_RECENT:],
-        }
+        remember(
+            self.clock,
+            sample[0],
+            {
+                "offset": offset,
+                "at": int(now),
+                "mono": mono,
+                "recent": [*before, [offset, mono]][-CLOCK_RECENT:],
+            },
+        )
         if abs(now - self.clock_written) >= CLOCK_WRITE_S:
             self.clock_written = now
             self.clock = {
