@@ -805,8 +805,9 @@ upgraded to `HARDWARE-VERIFIED`. After each test, run
 `sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_collect.py --since 2h` on
 every node and send back the files it names: the node's version, settings,
 service states, logs and network and mesh state in one file each, with secrets,
-callsigns, uids and phones' MAC addresses and host names taken out (lab run in a container, 2026-12-15; unit tests in
-`test/unit/test_ftx_collect.py`). Also send the antenna, separation,
+callsigns, uids and phones' MAC addresses and host names taken out (lab run
+in a container, 2026-12-15; unit tests in `test/unit/test_ftx_collect.py`).
+Also send the antenna, separation,
 orientation and power where the test asks for them, which no log holds.
 
 | ID | Test | Pass condition |
