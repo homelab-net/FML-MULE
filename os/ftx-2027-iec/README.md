@@ -69,5 +69,6 @@ change any production decision. Every place it departs from one is listed in
 `test_ftx_clock.py`, `test_ftx_freeze.py`, `test_ftx_callsign.py`, `test_ftx_channel.py`,
 `test_ftx_collect.py`, `test_ftx_halow_hat.py`, `test_ftx_ap.py`,
 `test_ftx_usb_power.py` and
-the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`. The end
+the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`;
+`ftx_browser_tls.bats` and `ftx_install_db.bats` with `bats test/unit`. The end
 to end laboratory run is `test/ftx-2027-iec/`.

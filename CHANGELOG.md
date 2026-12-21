@@ -26,6 +26,9 @@ this program needs them visible:
   they were, with each phone's MAC address and the name it sent, which is
   often its owner's. Those now read `[mac]` and `[hostname]`; the rest of each
   line, which says why a phone got no address, stays.
+- `install.sh` gave PostgreSQL the OpenTAKServer database password on the
+  `psql` command line, which any local user can read while it runs. It now
+  goes to `psql` on standard input.
 
 ### Gateway: faults from a code hunt
 
