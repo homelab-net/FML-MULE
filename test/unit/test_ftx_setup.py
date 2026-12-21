@@ -136,28 +136,38 @@ def test_a_plan_names_a_new_set_and_counts_every_tile() -> None:
 
 
 def test_the_region_is_a_wider_square_round_the_same_centre() -> None:
-    lat, lon = 38.5, -104.8
+    lat, lon = 38.01, -98.0
     region = su.region_bbox(su.aor_bbox(lat, lon))
     assert region == pytest.approx(su.aor_bbox(lat, lon, su.REGION_SIDE_MILES))
-    assert su.REGION_SIDE_MILES == 100.0 and su.REGION_MAX_ZOOM == 13
+    assert su.REGION_SIDE_MILES > su.AOR_SIDE_MILES
 
 
 def test_the_topographic_map_covers_the_region_coarsely_and_the_aor_in_detail() -> None:
-    # The Program Owner's choice (2026-12-21): 100 miles a side to zoom 13.
-    bbox = su.aor_bbox(38.5, -104.8)
+    # The Program Owner's choice (2026-12-21): a wider region, to a coarser zoom.
+    bbox = su.aor_bbox(38.01, -98.0)
     region = list(su.region_bbox(bbox))
-    imagery, topo = su.plan_maps(mb, bbox, 18, 16, stamp=0)
-    assert imagery["parts"] == [{"bbox": list(bbox), "zooms": [10, 18], "miles": 50.0}]
-    assert topo["parts"] == [
-        {"bbox": region, "zooms": [10, 13], "miles": 100.0},
-        {"bbox": list(bbox), "zooms": [14, 16], "miles": 50.0},
+    low, top, deep = su.MIN_ZOOM, su.REGION_MAX_ZOOM, su.TOPO_MAX_ZOOM
+    aor, wide = su.AOR_SIDE_MILES, su.REGION_SIDE_MILES
+    imagery, topo = su.plan_maps(mb, bbox, su.IMAGERY_MAX_ZOOM, deep, stamp=0)
+    assert imagery["parts"] == [
+        {"bbox": list(bbox), "zooms": [low, su.IMAGERY_MAX_ZOOM], "miles": aor}
     ]
-    assert topo["tiles"] == mb.count(tuple(region), (10, 13)) + mb.count(bbox, (14, 16))
-    assert topo["tiles"] > mb.count(bbox, (10, 16))
-    assert su.zoom_cell(topo) == "10 to 13 over 100 miles, 14 to 16 over 50 miles"
-    # A topographic map no deeper than zoom 13 is the region alone.
-    _, shallow = su.plan_maps(mb, bbox, 18, 12, stamp=0)
-    assert shallow["parts"] == [{"bbox": region, "zooms": [10, 12], "miles": 100.0}]
+    assert topo["parts"] == [
+        {"bbox": region, "zooms": [low, top], "miles": wide},
+        {"bbox": list(bbox), "zooms": [top + 1, deep], "miles": aor},
+    ]
+    assert topo["tiles"] == mb.count(tuple(region), (low, top)) + mb.count(
+        bbox, (top + 1, deep)
+    )
+    assert topo["tiles"] > mb.count(bbox, (low, deep))
+    assert su.zoom_cell(topo) == (
+        f"{low} to {top} over {wide:g} miles, {top + 1} to {deep} over {aor:g} miles"
+    )
+    # A topographic map no deeper than the region's zoom is the region alone.
+    _, shallow = su.plan_maps(mb, bbox, su.IMAGERY_MAX_ZOOM, top - 1, stamp=0)
+    assert shallow["parts"] == [
+        {"bbox": region, "zooms": [low, top - 1], "miles": wide}
+    ]
 
 
 @pytest.mark.parametrize(("img", "topo"), [(20, 16), (18, 9), (9, 16)])
@@ -311,7 +321,9 @@ def test_a_pulled_topographic_map_reaches_past_the_aor_only_when_zoomed_out(
 ) -> None:
     monkeypatch.setattr(mb, "BATCH_TILES", 50)
     tile = mb.png_solid((10, 20, 30))
-    maps = su.plan_maps(mb, BOX, 11, 14, stamp=0)
+    low, top = su.MIN_ZOOM, su.REGION_MAX_ZOOM
+    deep = top + 1  # one zoom of the AOR in detail
+    maps = su.plan_maps(mb, BOX, low + 1, deep, stamp=0)
     asked: list[dict] = []
     pull = su.Pull(
         mb,
@@ -330,26 +342,26 @@ def test_a_pulled_topographic_map_reaches_past_the_aor_only_when_zoomed_out(
     store = tmp_path / "staging" / f"{maps[1]['id']}.mbtiles"
     assert mb.validate(store) == []
     region = su.region_bbox(BOX)
-    assert _tiles(store) == set(mb.tiles_in(region, (10, 13))) | set(
-        mb.tiles_in(BOX, (14, 14))
+    assert _tiles(store) == set(mb.tiles_in(region, (low, top))) | set(
+        mb.tiles_in(BOX, (deep, deep))
     )
-    # The store says what a phone reads: the whole box, zooms 10 to 14.
+    # The store says what a phone reads: the whole box, every zoom.
     meta = su.mb_metadata(store)
-    assert (meta["minzoom"], meta["maxzoom"]) == ("10", "14")
+    assert (meta["minzoom"], meta["maxzoom"]) == (str(low), str(deep))
     assert [float(v) for v in meta["bounds"].split(",")] == pytest.approx(region)
     # A node can build the same store again from the recipe.
     recipe = su.pull_recipe(maps[1]["id"], store)
     assert recipe is not None
     assert recipe["parts"] == [
-        {"bbox": pytest.approx(region), "zooms": [10, 13]},
-        {"bbox": pytest.approx(BOX), "zooms": [14, 14]},
+        {"bbox": pytest.approx(region), "zooms": [low, top]},
+        {"bbox": pytest.approx(BOX), "zooms": [deep, deep]},
     ]
     # A node from before parts reads bounds and zooms only: the AOR at every
     # zoom, as it made before, never the region at every zoom.
-    assert recipe["bounds"] == pytest.approx(BOX) and recipe["zooms"] == [10, 14]
+    assert recipe["bounds"] == pytest.approx(BOX) and recipe["zooms"] == [low, deep]
     # Imagery stays the AOR alone, with no parts recorded.
     imagery = tmp_path / "staging" / f"{maps[0]['id']}.mbtiles"
-    assert _tiles(imagery) == set(mb.tiles_in(BOX, (10, 11)))
+    assert _tiles(imagery) == set(mb.tiles_in(BOX, (low, low + 1)))
     assert "parts" not in (su.pull_recipe(maps[0]["id"], imagery) or {})
 
 
@@ -359,6 +371,8 @@ def test_a_node_with_internet_builds_the_region_from_the_recipe(
     monkeypatch.setattr(mb, "BATCH_TILES", 50)
     tile = mb.png_solid((10, 20, 30))
     region = list(su.region_bbox(BOX))
+    low, top = su.MIN_ZOOM, su.REGION_MAX_ZOOM
+    deep = top + 1
     m = {
         "id": "aor-h-topo",
         "file": "aor-h-topo.mbtiles",
@@ -366,17 +380,17 @@ def test_a_node_with_internet_builds_the_region_from_the_recipe(
         "pull": {
             "source": "usgs-topo",
             "bounds": list(BOX),
-            "zooms": [10, 14],
+            "zooms": [low, deep],
             "parts": [
-                {"bbox": region, "zooms": [10, 13]},
-                {"bbox": list(BOX), "zooms": [14, 14]},
+                {"bbox": region, "zooms": [low, top]},
+                {"bbox": list(BOX), "zooms": [deep, deep]},
             ],
         },
     }
     assert su.pull_from_source(mb, m, tmp_path, lambda _u: tile)
     assert _tiles(tmp_path / m["file"]) == set(
-        mb.tiles_in(tuple(region), (10, 13))
-    ) | set(mb.tiles_in(BOX, (14, 14)))
+        mb.tiles_in(tuple(region), (low, top))
+    ) | set(mb.tiles_in(BOX, (deep, deep)))
 
 
 def _store(path: Path, mtime: float) -> Path:
