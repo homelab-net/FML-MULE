@@ -883,7 +883,7 @@ Use the deployment's actual service name, not the example below.
 
 ```sh
 cd /opt/fml-ftx/repo/os/ftx-2027-iec
-sudo sh ftx-browser-tls.sh issue /var/lib/ots/ca ots.ftx.lan
+sudo sh ftx-browser-tls.sh renew /var/lib/ots/ca ots.ftx.lan
 sudo sh install.sh --configure
 sudo nginx -t
 sudo sh ftx-browser-tls.sh export-root /var/lib/ots/ca ots.ftx.lan > exercise-root.cer
@@ -892,7 +892,11 @@ openssl x509 -inform DER -in exercise-root.cer -noout -fingerprint -sha256
 
 OpenSSL prompts locally for the existing CA key passphrase if required.
 The leaf has the exact service DNS SAN and serverAuth usage, a separate
-private key and a locally renewable 90-day prototype validity. Only 443
+private key and a 90-day prototype validity. Every `install.sh` run,
+`--configure` included, renews it (`ftx-browser-tls.sh renew`) when it is
+missing, no longer verifies, or ends within 30 days. Nothing renews it
+between runs, so run `sudo sh install.sh --configure` again in the month
+before the exercise. Only 443
 selects it; the native 8089, 8443 and 8446 certificates and OTS JWT key
 are unchanged. Configure selects a valid existing pair or retains the
 legacy certificate with a warning; an invalid pair is not treated as
