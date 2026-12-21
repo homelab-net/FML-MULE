@@ -71,6 +71,25 @@ def test_peer_carrier_loss_is_not_packet_loss() -> None:
     assert repair(CONFIG, [peer, member(CONFIG[1], UP)]) == [[CONFIG[0], "nomaster"]]
 
 
+#: A link the kernel holds dormant, as while its supplicant authenticates:
+#: lower layer up, not running, so ip prints both (iproute2 print_link_flags).
+DORMANT = ["NO-CARRIER", "BROADCAST", "MULTICAST", "UP", "LOWER_UP"]
+
+
+def test_a_dormant_link_is_neither_joined_nor_a_survivor() -> None:
+    repair = runpy.run_path(str(SCRIPT))["changes"]
+    # Out of bat0: it is not joined until it runs.
+    assert repair(CONFIG, [member(CONFIG[0], DORMANT, None)]) == []
+    # In bat0 beside a running link: it leaves, as any link without carrier.
+    links = [member(CONFIG[0], DORMANT), member(CONFIG[1], UP)]
+    assert repair(CONFIG, links) == [[CONFIG[0], "nomaster"]]
+    # In bat0 alone: it is the last link, so it stays, and it does not make
+    # itself the survivor that lets it be removed (it left, joined and left
+    # again on every run).
+    links = [member(CONFIG[0], DORMANT), member(CONFIG[1], ["NO-CARRIER", "UP"])]
+    assert repair(CONFIG, links) == []
+
+
 def test_nothing_joins_bat0_before_the_anchor(tmp_path: Path) -> None:
     """A member added before the anchor would take the originator address."""
     script = runpy.run_path(str(SCRIPT))

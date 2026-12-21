@@ -300,6 +300,11 @@ def test_a_mesh_radio_that_is_fitted_but_down_is_bad() -> None:
     assert state([]) == "bad"
     assert state(None) == "unknown"
     assert state([up], None) == "unknown"
+    # Held dormant (lower layer up, not running) has not joined.
+    dormant = ["NO-CARRIER", "BROADCAST", "MULTICAST", "UP", "LOWER_UP"]
+    assert state([{**up, "flags": dormant}]) == "bad"
+    # A radio that is gone: iw cannot read it, and the link list lacks it.
+    assert state([], None) == "bad"
 
 
 def test_the_standby_shows_a_refused_copy(tmp_path: Path) -> None:

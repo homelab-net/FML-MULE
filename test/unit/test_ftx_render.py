@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -382,6 +383,16 @@ def test_map_source_points_at_the_local_tile_route() -> None:
     assert "http://maps.ftx.lan/tiles/usgs-imagery/{$z}/{$x}/{$y}" in xml
 
 
+def test_a_map_title_cannot_break_its_map_source() -> None:
+    """The source goes to phones, inside their connection files too (B-7)."""
+    title = 'Roads & Rivers <draft> "B"'
+    m = {**r.resolve_maps(dep())[0], "title": title}
+    parsed = ET.fromstring(r.map_source_xml(m, "ftx.lan"))  # noqa: S314 (built here)
+    assert parsed.findtext("name") == title
+    assert [c.tag for c in parsed] == [c.tag for c in ET.fromstring(  # noqa: S314
+        r.map_source_xml(r.resolve_maps(dep())[0], "ftx.lan"))]  # fmt: skip
+
+
 def test_an_unreadable_node_file_stops_install_before_mesh_files_go(
     tmp_path: Path,
 ) -> None:
@@ -495,7 +506,7 @@ def test_a_store_that_disagrees_with_the_deployment_is_refused(tmp_path: Path) -
     sys.modules["ftx_mbtiles_r"] = mb
     mb_spec.loader.exec_module(mb)
     mb.synthetic(
-        tmp_path / "usgs-imagery.mbtiles", (-105.0, 38.8, -104.9, 38.9), (10, 12)
+        tmp_path / "usgs-imagery.mbtiles", (-98.2, 38.0, -98.1, 38.1), (10, 12)
     )
     maps = r.resolve_maps(dep())[:1]  # jpg, 10-16 in the example
     with pytest.raises(r.DeploymentError, match="disagree"):

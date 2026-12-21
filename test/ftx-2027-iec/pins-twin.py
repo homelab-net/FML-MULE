@@ -38,8 +38,8 @@ P1, P2 = int(os.environ.get("P1", "14421")), int(os.environ.get("P2", "14422"))
 PIN = (
     b'<event version="2.0" uid="twin-pin-%d" type="b-m-p-s-m" how="h-g-i-g-o" '
     b'time="2026-12-14T19:00:00Z" start="2026-12-14T19:00:00Z" '
-    b'stale="2027-12-14T19:00:00Z"><point lat="38.8339" lon="-104.8214" '
-    b'hae="1839" ce="9" le="9"/><detail><contact callsign="Rally"/>%s</detail>'
+    b'stale="2027-12-14T19:00:00Z"><point lat="38.0339" lon="-98.0214" '
+    b'hae="439" ce="9" le="9"/><detail><contact callsign="Rally"/>%s</detail>'
     b"</event>"
 )
 
@@ -206,7 +206,7 @@ def main() -> int:
     def same(b: bytes) -> bool:
         # The gateway re-serialises a pin after taking server-only details out,
         # so compare what it says, not its exact bytes.
-        return all(x in b for x in (b'uid="twin-pin-3"', b'lat="38.8339"'))
+        return all(x in b for x in (b'uid="twin-pin-3"', b'lat="38.0339"'))
 
     check(
         "the phone radio hears the iOS form",

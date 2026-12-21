@@ -96,7 +96,7 @@ def test_position_in_committed_evidence_is_refused(tmp_path: Path) -> None:
     """
     root = _sandbox(tmp_path)
     (root / "docs/evidence/TBR-X/lora.json").write_text(
-        '{"position": {"latitude": 38.94836, "longitude": -104.73636}}\n'
+        '{"position": {"latitude": 38.14836, "longitude": -97.93636}}\n'
     )
     found = checker.findings(root)
     assert len(found) == 2
