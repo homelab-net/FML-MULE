@@ -88,12 +88,12 @@ refuses any other source unless you state the permission you hold.
 ```sh
 # Size first. Bounding box is west,south,east,north in decimal degrees.
 # A negative longitude must be written with "=", as shown.
-python3 tools/ftx-mbtiles.py estimate --bbox=-105.30,39.90,-105.10,40.05 --zooms 10-16
+python3 tools/ftx-mbtiles.py estimate --bbox=-98.50,39.10,-98.30,39.25 --zooms 10-16
 
 python3 tools/ftx-mbtiles.py build maps/usgs-imagery.mbtiles --source usgs-imagery \
-  --bbox=-105.30,39.90,-105.10,40.05 --zooms 10-16 --name "Exercise imagery"
+  --bbox=-98.50,39.10,-98.30,39.25 --zooms 10-16 --name "Exercise imagery"
 python3 tools/ftx-mbtiles.py build maps/usgs-topo.mbtiles --source usgs-topo \
-  --bbox=-105.30,39.90,-105.10,40.05 --zooms 10-16 --name "Exercise topo"
+  --bbox=-98.50,39.10,-98.30,39.25 --zooms 10-16 --name "Exercise topo"
 python3 tools/ftx-mbtiles.py validate maps/usgs-imagery.mbtiles
 ```
 
