@@ -1116,6 +1116,9 @@ def render(
             f"etc/systemd/system/wpa_supplicant@{iface}.service.d/ftx-restart.conf": (
                 "wpa-restart.conf"
             ),
+            f"etc/systemd/system/wpa_supplicant@{iface}.service.d/ftx-device.conf": (
+                "wpa-device.conf"
+            ),
         }
         if link["bearer"] == "halow":
             files[

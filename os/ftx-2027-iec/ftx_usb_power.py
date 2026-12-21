@@ -108,8 +108,10 @@ def power_cycle(
     """Cut USB power, check the radio answers, and put the services back.
 
     The gateway is stopped first, so it does not hold the radio's port. A USB
-    mesh adapter's wpa_supplicant@ unit "Requires=" its device, so it stops
-    with the adapter and nothing else starts it again.
+    mesh adapter's wpa_supplicant@ unit is bound to its device
+    (templates/wpa-device.conf), so it stops with the adapter; the device's
+    .wants/ link starts it when the adapter is back, and starting the units
+    again here covers a node installed before that link.
     """
     check_board(root)
     listed = ctl(

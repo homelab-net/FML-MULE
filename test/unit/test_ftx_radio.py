@@ -241,19 +241,27 @@ class FakeIface:
 
 
 @pytest.mark.parametrize("version", ["2.8.4.e2075ee", "2.6.11.60ec05e", "", None])
-def test_a_radio_on_other_firmware_is_refused_before_anything_is_written(
+def test_a_radio_on_other_firmware_is_set_up_with_a_warning(
     version: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     iface = FakeIface(version)
-    with pytest.raises(SystemExit) as e:
+    applied: list[object] = []
+    monkeypatch.setattr(fr, "apply", lambda node, _w: applied.append(node))
+    monkeypatch.setattr(fr, "try_connect", lambda *_a: None)  # no readback radio
+    monkeypatch.setattr(fr, "READBACK_S", 0)
+    with pytest.raises(SystemExit, match="did not come back"):
         fr.configure(want(), dev="/dev/serial/by-id/x", iface=iface)
-    said = str(e.value.code)
-    assert fr.FIRMWARE in said and (not version or version[:5] in said)
-    assert iface.localNode.calls == [] and iface.closed
+    assert applied == [iface.localNode] and iface.closed  # written all the same
+    said = capsys.readouterr().err
+    assert "warning" in said and fr.FIRMWARE in said
+    assert not version or version[:5] in said
 
 
 def test_a_radio_on_the_exercise_firmware_is_set_up(
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     iface = FakeIface(f"{fr.FIRMWARE}.54e0d8d")
     assert fr.firmware(iface) == fr.FIRMWARE
@@ -264,6 +272,7 @@ def test_a_radio_on_the_exercise_firmware_is_set_up(
     with pytest.raises(SystemExit, match="did not come back"):
         fr.configure(want(), dev="/dev/serial/by-id/x", iface=iface)
     assert applied == [iface.localNode]  # it got past the check and was written
+    assert "warning" not in capsys.readouterr().err  # the baseline: no warning
 
 
 def test_detect_takes_the_first_radio_and_names_it_the_gateway(
