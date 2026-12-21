@@ -14,6 +14,14 @@ this program needs them visible:
 
 ## Unreleased
 
+### A cold-boot test holds the web port closed until bootstrap (B-6)
+
+`test/ftx-2027-iec/bootstrap-cold-boot.sh` boots the rendered nginx drop-in,
+the bootstrap unit and the real `ots_bootstrap.py` under systemd in a container
+and checks four cases: bootstrap fails, the server fails, both succeed, and a
+live restart fails. 16 of 16 checks pass with the drop-in and 9 fail without
+it. A Pi boot (O-1) is still to do.
+
 ### The Android connection file carries the node's maps (B-7)
 
 `ftx_person` adds the node's map sources to the inner package of the ATAK
