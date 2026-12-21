@@ -316,6 +316,66 @@ def test_guessing_from_many_addresses_still_meets_a_ceiling() -> None:
     assert gate.login("right", "10.78.2.1")
 
 
+class MeetingFailures(dict[str, list[float]]):
+    """A failure table that runs `meanwhile` once, just before one kind of use."""
+
+    def __init__(self, use: str, meanwhile: Callable[[], None]) -> None:
+        """Remember which use to interrupt: "read" or "write"."""
+        super().__init__()
+        self.use, self.meanwhile = use, meanwhile
+        self.armed = False
+
+    def _meet(self, use: str) -> None:
+        if self.armed and use == self.use:
+            self.armed = False
+            self.meanwhile()
+
+    def __getitem__(self, client: str) -> list[float]:
+        """Read one address's failures."""
+        self._meet("read")
+        return super().__getitem__(client)
+
+    def __setitem__(self, client: str, times: list[float]) -> None:
+        """Write one address's failures."""
+        self._meet("write")
+        super().__setitem__(client, times)
+
+
+@pytest.mark.parametrize(
+    ("use", "other_client", "age"),
+    [
+        # The other sign-in clears this address's old entry before it is read.
+        ("read", "10.78.0.51", su.LOCKOUT_S + 1),
+        # The other sign-in adds a failure before the tidied list is written.
+        ("write", "10.78.0.50", 0),
+    ],
+)
+def test_drawing_the_sign_in_page_does_not_cross_a_sign_in(
+    use: str, other_client: str, age: float
+) -> None:
+    # Codex review of the per-address lockout: locked() tidied the table without
+    # the lock, so it raised KeyError in the first case and lost the other
+    # sign-in's failure in the second.
+    clock, client = Clock(), "10.78.0.50"
+    gate = su.Gate(lambda pw: pw == "right", clock)
+    other = threading.Thread(target=gate.login, args=("wrong", other_client))
+
+    def sign_in_meanwhile() -> None:
+        other.start()
+        other.join(0.5)  # done by then without the lock; waits for it with it
+
+    table = MeetingFailures(use, sign_in_meanwhile)
+    gate.failures = table
+    assert gate.login("wrong", client) is None
+    clock.t += age
+    kept = 0 if age else 1
+    table.armed = True
+    assert not gate.locked(client)
+    other.join(5)
+    assert not other.is_alive() and not table.armed
+    assert sum(len(times) for times in gate.failures.values()) == kept + 1
+
+
 def test_the_admin_verifier_asks_opentakserver() -> None:
     verify = su.admin_verifier(lambda: FakeApi(admin="s3cret"))
     assert verify("s3cret") and not verify("nope")
@@ -854,7 +914,10 @@ def test_sync_copies_only_the_maps_this_node_lacks(
     assert su.sync("http://host", here, staging, asked.append, served, route=wifi_route)
     assert sorted(p.name for p in staging.glob("*.mbtiles")) == ["aor-i-topo.mbtiles"]
     assert asked[-1] == {
-        "add": [{"id": "aor-h-topo", "title": "h"}, {"id": "aor-i-topo", "title": "i"}],
+        "add": [
+            {"id": "aor-h-topo", "title": "h", "keep": True},
+            {"id": "aor-i-topo", "title": "i"},
+        ],
         "remove": [],
         "replace": True,
     }
@@ -865,6 +928,30 @@ def test_sync_copies_only_the_maps_this_node_lacks(
     ]
     assert (here / "aor-h-topo.mbtiles").stat().st_ino == kept.st_ino
     assert not su.sync("http://host", here, staging, asked.append, served)
+
+
+def test_an_abandoned_pull_does_not_replace_an_installed_map(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    # Codex review of finding setup-6's fix: the sync asked for a map this node
+    # has by id only, and apply took a part-made store of that id from staging.
+    host_maps = _host_with(tmp_path, node_conf)
+    here, staging, asked = tmp_path / "here", tmp_path / "st", []
+    served = Served(host_maps)
+    assert su.sync("http://host", here, staging, asked.append, served, route=wifi_route)
+    su.request_apply(staging)(asked[-1])
+    su.apply(staging, here, node_conf, mb, render, tmp_path / "r")
+    good = su.file_sha256(here / "aor-h-topo.mbtiles")
+    abandoned = staging / "aor-h-topo.mbtiles"
+    mb.synthetic(abandoned, BOX, (10, 10))  # valid, but one zoom short
+    _stage(tmp_path / "hst", "aor-i-topo")
+    su.request_apply(tmp_path / "hst")({"add": [{"id": "aor-i-topo", "title": "i"}]})
+    su.apply(tmp_path / "hst", host_maps, node_conf, mb, render, tmp_path / "hr")
+    assert su.sync("http://host", here, staging, asked.append, served, route=wifi_route)
+    su.request_apply(staging)(asked[-1])
+    got = su.apply(staging, here, node_conf, mb, render, tmp_path / "r")
+    assert got == ["aor-h-topo", "aor-i-topo"]
+    assert su.file_sha256(here / "aor-h-topo.mbtiles") == good
 
 
 def test_a_node_with_internet_downloads_the_maps_itself(

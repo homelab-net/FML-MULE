@@ -544,8 +544,9 @@ class Gate:
 
     def locked(self, client: str = "") -> bool:
         """Whether this address, or everyone together, tried too many recently."""
-        self._forget_old()
-        return self._over(client, pending=False)
+        with self.lock:
+            self._forget_old()
+            return self._over(client, pending=False)
 
     def login(self, password: str, client: str = "") -> str | None:
         """Return a session or None for a refusal. Report outages separately.
@@ -1219,11 +1220,11 @@ def apply(
 
     A request adds stores from staging, removes named stores, or with
     ``replace`` makes the node's maps exactly the added set (an access node
-    copying the host). An added map with no store in staging that is already
-    installed stays where it is, so the map sync need not copy the maps the
-    node has. Every added store is validated as ATAK reads it before
-    anything moves, and the map list is rebuilt from the stores' own metadata,
-    so the renderer's store check cannot disagree with them.
+    copying the host). An added map marked ``keep`` stays as installed, whatever
+    staging holds under its id (a pull somebody left part-made), so the map sync
+    need not copy the maps the node has. Every added store is validated as ATAK
+    reads it before anything moves, and the map list is rebuilt from the stores'
+    own metadata, so the renderer's store check cannot disagree with them.
     """
     import yaml  # the node's python3-yaml, as the renderer uses
 
@@ -1237,10 +1238,7 @@ def apply(
         mid = str(a["id"])
         if not render.MAP_ID_PATTERN.fullmatch(mid):
             raise SetupError(f"map id {mid!r} refused")
-        store = staging / f"{mid}{STORE_SUFFIX}"
-        installed = maps_dir / f"{mid}{STORE_SUFFIX}"
-        if not store.exists() and installed.exists():
-            store = installed
+        store = (maps_dir if a.get("keep") else staging) / f"{mid}{STORE_SUFFIX}"
         problems = mb.validate(store)
         if problems:
             raise SetupError(f"{mid}: " + "; ".join(problems))
@@ -1537,7 +1535,7 @@ def sync(
     before the apply; a download is checked as ATAK reads it, since tiles
     fetched at another time need not match byte for byte. The sets are
     compared by map id, so a store made here is not copied again, and a map
-    this node already has is asked for by id only: apply keeps it where it
+    this node already has is asked for with ``keep``: apply leaves it where it
     is rather than having it copied into staging each time. An entry
     whose id is not a map id, or whose file is not that id's store, is
     refused, copied nowhere, and named in SYNC_REFUSED with the reason.
@@ -1565,7 +1563,7 @@ def sync(
     add = []
     for m in remote["maps"]:
         if m["id"] in have_here:
-            add.append({"id": m["id"], "title": m["title"]})
+            add.append({"id": m["id"], "title": m["title"], "keep": True})
             continue
         if use_wan and from_source is not None and m.get("pull"):
             if not from_source(m, staging):
