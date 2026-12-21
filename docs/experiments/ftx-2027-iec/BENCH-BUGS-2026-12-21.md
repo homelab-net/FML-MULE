@@ -44,8 +44,9 @@ A row is ticked once the fix has been retested on both nodes.
   a host that comes back unaware of another. A node that has just taken over got
   there only after 3 minutes of silence on both links.
 - **Fix:** that one start asks for 15 s after its mesh radios have joined, and
-  for a minute at most. If it is cut short, the next start asks for the minute. Every other start keeps the full minute, and the
-  3 minutes of silence are unchanged.
+  for a minute at most. If it is cut short, the next start asks for the minute.
+  Every other start keeps the full minute, and the 3 minutes of silence are
+  unchanged.
 - **Retest:** three takeovers in a row, timed from the loss of the host to a
   phone's reconnection.
 
