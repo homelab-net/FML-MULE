@@ -84,13 +84,13 @@ def test_mgrs_matches_an_independent_implementation(
 
 
 def test_mgrs_accepts_spaces_and_lower_case() -> None:
-    assert su.parse_position("13s ec 12345 67890") == pytest.approx(
-        su.mgrs_to_latlon("13SEC1234567890")
+    assert su.parse_position("14s nh 12345 67890") == pytest.approx(
+        su.mgrs_to_latlon("14SNH1234567890")
     )
 
 
 @pytest.mark.parametrize(
-    "bad", ["13SEC123", "61SEC1234567890", "13IEC12345", "13SEW1234567890", "nowhere"]
+    "bad", ["14SNH123", "61SNH1234567890", "14INH12345", "14SNW1234567890", "nowhere"]
 )
 def test_bad_positions_are_refused(bad: str) -> None:
     with pytest.raises(su.SetupError):
