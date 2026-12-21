@@ -1976,6 +1976,52 @@ def test_positions_from_every_sender_share_one_airtime_budget() -> None:
     assert isinstance(late, gw.LoraOut)
 
 
+@pytest.mark.parametrize("sends_per_interval", [1, 6])
+def test_every_phone_over_the_airtime_budget_gets_a_turn(
+    sends_per_interval: int,
+) -> None:
+    """Codex review: phones sending in a steady order starved the last ones."""
+    t = tr()
+    uids = [f"uid-{i}" for i in range(gw.PLI_BUDGET + 5)]
+    intervals = 10
+    sent: dict[str, list[float]] = {uid: [] for uid in uids}
+    for n in range(intervals * sends_per_interval):
+        for i, uid in enumerate(uids):
+            now = n * t.pli_interval_s / sends_per_interval + i / 8
+            acts = t.from_tak(pli_xml(uid, uid), now)
+            sent[uid] += [now for a in acts if isinstance(a, gw.LoraOut)]
+    fair = intervals * gw.PLI_BUDGET / len(uids)
+    assert min(len(times) for times in sent.values()) >= fair / 2
+    every = sorted(at for times in sent.values() for at in times)
+    assert len(every) >= intervals * gw.PLI_BUDGET / 2  # the air is not left idle
+    for start in every:
+        inside = [at for at in every if start <= at < start + t.pli_interval_s]
+        assert len(inside) <= gw.PLI_BUDGET
+
+
+def test_phones_that_left_the_queue_hold_no_airtime_for_long() -> None:
+    t = tr()
+    for i in range(4 * gw.PLI_BUDGET):  # sent once each, then gone
+        t.from_tak(pli_xml(f"cs{i}", f"gone-{i}"), 0)
+    # A budget later half of it is still first come, first served.
+    now = t.pli_interval_s
+    acts = [
+        only(t.from_tak(pli_xml(f"cs{i}", f"here-{i}"), now))
+        for i in range(gw.PLI_BUDGET)
+    ]
+    first_come = gw.PLI_BUDGET - gw.PLI_RESERVED
+    assert all(isinstance(a, gw.LoraOut) for a in acts[:first_come])
+    assert all(isinstance(a, gw.Refused) for a in acts[first_come:])
+    # And once the waits are stale, all of it is.
+    now = gw.PLI_WAIT_INTERVALS * t.pli_interval_s
+    acts = [
+        only(t.from_tak(pli_xml(f"cs{i}", f"next-{i}"), now + t.pli_interval_s))
+        for i in range(gw.PLI_BUDGET)
+    ]
+    assert all(isinstance(a, gw.LoraOut) for a in acts)
+    assert len(t.pli_waiting) == 0
+
+
 def test_the_gateways_own_per_phone_tables_are_bounded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

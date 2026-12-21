@@ -250,6 +250,13 @@ UID_TABLE_MAX = 1024
 #: held-packet queue, so positions alone never fill it and push chat out. Each
 #: made-up uid used to get its own position on the air (bug hunt).
 PLI_BUDGET = QUEUE_MAX // 2
+#: Of those, the places kept for phones already refused, in the order they were
+#: refused: with more phones than places, sending in a steady order, the same
+#: ones got every place. The rest stay first come, first served, so made-up uids
+#: that send once and go cannot hold the whole budget idle. Half is a judgement.
+PLI_RESERVED = PLI_BUDGET // 2
+#: A refused phone keeps its turn this many pli_interval_s after it last sent.
+PLI_WAIT_INTERVALS = 3
 #: Places in the radio's send queue kept for the heartbeat and acknowledgements.
 #: With no place left, meshtastic 2.7's sendData() sleeps until there is one, and
 #: this whole program with it: with 48 chats a minute the standby heard no
@@ -840,6 +847,8 @@ class Translator:
     pin_times: list[tuple[float, int]] = field(default_factory=list)
     # When each position went on the air, for PLI_BUDGET.
     pli_times: list[float] = field(default_factory=list)
+    # Phones refused a place, first refused first: uid -> when it last sent.
+    pli_waiting: dict[str, float] = field(default_factory=dict)
 
     def mesh_uid(self, node: str, callsign: str) -> str:
         """Return the uid this gateway mints for one EUD behind a remote MULE.
@@ -1155,13 +1164,30 @@ class Translator:
             return [Refused("PLI without a usable point")]
         if not on_globe(*point[:2]):
             return [Refused("PLI position is not on the globe")]
-        self.pli_times = [t for t in self.pli_times if now - t < self.pli_interval_s]
-        if len(self.pli_times) >= PLI_BUDGET:
+        if not self._pli_turn(uid, now):
             return [Refused("position airtime budget used up")]
-        self.pli_times.append(now)
         remember(self.last_pli, uid, now)
         remember(self.sent_uid, uid, now)
         return [LoraOut("pli", "^all", callsign, point=point, uid=uid)]
+
+    def _pli_turn(self, uid: str, now: float) -> bool:
+        """Take a place in PLI_BUDGET for uid, or note that it waits for one."""
+        self.pli_times = [t for t in self.pli_times if now - t < self.pli_interval_s]
+        stale = PLI_WAIT_INTERVALS * self.pli_interval_s
+        self.pli_waiting = {
+            u: sent for u, sent in self.pli_waiting.items() if now - sent < stale
+        }
+        ahead = len(self.pli_waiting)
+        if uid in self.pli_waiting:
+            ahead = list(self.pli_waiting).index(uid)
+        if PLI_BUDGET - len(self.pli_times) > min(ahead, PLI_RESERVED):
+            self.pli_waiting.pop(uid, None)
+            self.pli_times.append(now)
+            return True
+        # A full queue takes nobody new: evicting its head would starve it.
+        if uid in self.pli_waiting or len(self.pli_waiting) < UID_TABLE_MAX:
+            self.pli_waiting[uid] = now
+        return False
 
     def _know(self, uid: str, callsign: str) -> None:
         """Record a client of this side: its uid, and the name it goes by now."""
