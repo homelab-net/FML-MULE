@@ -13,6 +13,7 @@ import argparse
 import asyncio
 import base64
 import importlib.util
+import itertools
 import json
 import random
 import socket
@@ -1715,7 +1716,8 @@ def test_the_gateway_lets_go_of_a_phone_that_connects_itself() -> None:
             self.closed = True
 
     g = _bare_gateway()
-    for uid, callsign in (("ANDROID-a", "ALPHA"), ("MESH-1", "ALPHA"), ("x", "OTHER")):
+    minted = g.tr.mesh_uid(NODE, "ALPHA")  # the phone's uid while it was on LoRa
+    for uid, callsign in (("ANDROID-a", "ALPHA"), (minted, "ALPHA"), ("x", "OTHER")):
         g.proxies[uid] = gw.Proxy(uid, NODE, callsign, writer=Writer())
         g.tr.mesh_eud[uid] = (NODE, callsign)
     # This gateway's own position for the phone changes nothing.
@@ -1792,3 +1794,412 @@ def test_a_lora_direct_message_reaches_a_phone_under_its_new_name(asked: str) ->
     assert ev.find("detail/__chat").get("id") == IP_UID
     assert ev.find("detail/__chat").get("chatroom") == "IP9"
     assert ev.find("detail/marti/dest").get("callsign") == "IP9"
+
+
+# --- second code hunt -------------------------------------------------------
+
+
+def _nested_pin(depth: int) -> bytes:
+    """Return a pin whose deepest element is ``depth`` down, the event being 1."""
+    extra = depth - 3  # event, detail and contact are three
+    inner = b"<a>" * extra + b"</a>" * extra
+    return pin_xml().replace(
+        b'<contact callsign="Rally"/>', b"<contact>" + inner + b"</contact>"
+    )
+
+
+def test_deeply_nested_cot_costs_only_itself_from_either_side() -> None:
+    """Bug hunt: a 142-byte LoRa transfer of nested tags ended the gateway.
+
+    Parsing worked; writing the pin out again recursed past Python's limit, and
+    RecursionError is not a bad message, so it ended the process.
+    """
+    deep = _nested_pin(sys.getrecursionlimit() + 10)
+    lora = gw.LoraIn("cot", NODE, "LORA1", cot=deep)
+    assert isinstance(only(tr().from_lora(lora)), gw.Refused)
+    g, sent = _bare_gateway(), []
+    g.lora_send = sent.append
+    g.take(deep, "tak")
+    assert sent == [] and g.stats["refused"] == 1
+
+
+def test_cot_nested_past_the_limit_is_refused_and_within_it_is_not() -> None:
+    ok = gw.LoraIn("cot", NODE, "LORA1", cot=_nested_pin(gw.COT_DEPTH_MAX))
+    assert isinstance(only(tr().from_lora(ok)), gw.TakOut)
+    deep = gw.LoraIn("cot", NODE, "LORA1", cot=_nested_pin(gw.COT_DEPTH_MAX + 1))
+    assert isinstance(only(tr().from_lora(deep)), gw.Refused)
+    assert isinstance(only(tr().from_tak(deep.cot, 0)), gw.Refused)
+
+
+def test_a_recursion_error_is_a_bad_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whatever the depth check misses still costs only its own frame."""
+    g, sent = _bare_gateway(), []
+
+    def deep(xml: bytes, now: float) -> list:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(g.tr, "from_tak", deep)
+    g.lora_send = sent.append
+    g.take(b"<event/>", "tak")
+    assert g.stats["refused"] == 1
+
+
+def _local_phone_sa(
+    uid: str, callsign: str, endpoint: str = "10.77.0.50:4242:tcp"
+) -> bytes:
+    """Return a phone's own SA as ATAK puts it on the multicast group."""
+    return (
+        f'<event version="2.0" uid="{uid}" type="a-f-G-U-C" how="m-g">'
+        '<point lat="1" lon="2" hae="0" ce="9" le="9"/>'
+        f'<detail><contact callsign="{callsign}" endpoint="{endpoint}"/>'
+        '<takv platform="ATAK-CIV" device="x" os="1" version="5.2"/></detail></event>'
+    ).encode()
+
+
+def test_a_lora_claim_on_a_local_phones_uid_ends_when_the_phone_is_heard() -> None:
+    """Bug hunt: a radio that sent first under a phone's uid silenced the phone.
+
+    In multicast mode the claimed uid counted as a remote EUD from then on, so
+    the real phone's own SA and chat were dropped as echoes for good.
+    """
+    g, on_air, to_phones = _multicast_gateway(None)
+    claim = gw.LoraIn(
+        "pli", "!0badbad0", "PHONE1", point=(1.0, 2.0, 3.0), uid=PHONE_UID
+    )
+    _pump(g, claim)
+    g.on_multicast(_local_phone_sa(PHONE_UID, "PHONE1"))
+    assert [(o.kind, o.uid) for o in on_air] == [("pli", PHONE_UID)]
+    to_phones.clear()
+    fake = gw.LoraIn("chat", "!0badbad0", "PHONE1", to=ROOM, text="fake", uid=PHONE_UID)
+    _pump(g, fake)  # refused at first: this gateway just sent that uid to LoRa
+    g.tr.sent_uid.clear()  # SEEN_MESSAGE_TTL_S later
+    _pump(g, fake)
+    sent = ET.fromstring(only(to_phones))  # noqa: S314 (built by the module under test)
+    sender = sent.find("detail/__chat/chatgrp").get("uid0")
+    assert sender != PHONE_UID and sender.startswith(gw.MESH_PREFIX)
+
+
+def test_a_local_phone_with_the_same_name_keeps_a_remote_euds_session() -> None:
+    """Bug hunt: a phone here that shared a remote EUD's name let it go.
+
+    A remote EUD that carried its own uid is told apart by that uid; only one
+    with a minted uid, which has nothing but its name, is matched by name.
+    """
+    g = _bare_gateway()
+    minted = g.tr.mesh_uid(NODE, "MEDIC")
+    for uid in ("ANDROID-remote-1", minted):
+        g.tr.mesh_eud[uid] = (NODE, "MEDIC")
+        g.proxies[uid] = gw.Proxy(uid, NODE, "MEDIC")
+    g.release_direct(_local_phone_sa("ANDROID-local-9", "MEDIC", gw.SERVER_ENDPOINT))
+    assert not g.proxies["ANDROID-remote-1"].released
+    assert not g.connected_itself(gw.TakOut(b"", "ANDROID-remote-1", "MEDIC"))
+    assert g.proxies[minted].released
+    assert g.connected_itself(gw.TakOut(b"", minted, "MEDIC"))
+
+
+#: A wall clock for the heartbeat tests, in the exercise's era.
+HB_NOW = 1_800_000_000.0
+
+
+def test_a_forged_far_future_counter_holds_the_host_off_only_briefly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bug hunt: one heartbeat at 2**53 - 1 refused the real host's for good.
+
+    Anyone with the nodes' key can make one; the real host's counter is its
+    clock, so it never caught up.
+    """
+    clock = [HB_NOW]
+    monkeypatch.setattr(gw.time, "time", lambda: clock[0])
+    seen: dict[str, int] = {}
+    forged = gw.heartbeat_payload(7, "up", HB_KEY, "!host0001", (1 << 53) - 1)
+    assert gw.read_heartbeat(_hb_packet(forged), 1, HB_KEY, seen) is not None
+    clock[0] += gw.HEARTBEAT_AHEAD_S + 1
+    real = gw.heartbeat_payload(7, "up", HB_KEY, "!host0001", int(clock[0]))
+    assert gw.read_heartbeat(_hb_packet(real), 1, HB_KEY, seen) is not None
+    # A counter within the bound still refuses its own replay.
+    assert gw.read_heartbeat(_hb_packet(real), 1, HB_KEY, seen) is None
+
+
+def test_a_counter_file_set_far_ahead_is_brought_back_on_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gw.time, "time", lambda: HB_NOW)
+    (tmp_path / "seen.json").write_text(json.dumps({"!host0002": (1 << 53) - 1}))
+    g = _gw_with_channels(tmp_path, [(0, 1, "exercise"), (1, 2, "ftx-nodes")])
+    later = int(HB_NOW + gw.HEARTBEAT_AHEAD_S) + 1
+    real = gw.heartbeat_payload(7, "up", HB_KEY, "!host0002", later)
+    assert g.accept_heartbeat(_hb_packet(real, frm="!host0002")) is not None
+
+
+def test_every_per_uid_table_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bug hunt: 20,000 spoofed positions kept 20,000 entries in each table."""
+    monkeypatch.setattr(gw, "UID_TABLE_MAX", 8)
+    t = tr()
+    n = 3 * gw.UID_TABLE_MAX
+    for i in range(n):
+        endpoint = f"10.77.1.{i + 1}:4242:tcp"
+        t.from_tak(
+            gw.build_pli(f"cs{i}", f"spoof-{i}", (1.0, 2.0, 3.0), "", endpoint), 0
+        )
+        t.from_tak(chat_xml(f"cs{i}", f"spoof-{i}", ROOM, ROOM, "hi"), 0)
+        t.from_tak(pin_xml(uid=f"pin-{i}"), i * gw.PIN_WINDOW_S)
+        point = (1.0, 2.0, 3.0)
+        t.from_lora(gw.LoraIn("pli", NODE, f"R{i}", point=point, uid=f"far-{i}"), 0, 0)
+        t.from_lora(gw.LoraIn("cot", NODE, "R", cot=pin_xml(uid=f"lora-pin-{i}")), 0, 0)
+    tables = (
+        t.roster,
+        t.callsign_key,
+        t.current_callsign,
+        t.endpoints,
+        t.last_pli,
+        t.sent_uid,
+        t.seen_chat,
+        t.mesh_eud,
+        t.pin_sent,
+        t.pin_from_lora,
+    )
+    assert [len(table) for table in tables] == [gw.UID_TABLE_MAX] * len(tables)
+    assert f"spoof-{n - 1}" in t.roster and "spoof-0" not in t.roster
+
+
+def test_positions_from_every_sender_share_one_airtime_budget() -> None:
+    """Bug hunt: each spoofed uid got its own position on the air."""
+    t = tr()
+    acts = [
+        only(t.from_tak(pli_xml(f"cs{i}", f"uid-{i}"), 0))
+        for i in range(gw.PLI_BUDGET + 3)
+    ]
+    assert all(isinstance(a, gw.LoraOut) for a in acts[: gw.PLI_BUDGET])
+    assert all(isinstance(a, gw.Refused) for a in acts[gw.PLI_BUDGET :])
+    late = only(t.from_tak(pli_xml("cs-late", "uid-late"), t.pli_interval_s))
+    assert isinstance(late, gw.LoraOut)
+
+
+def test_the_gateways_own_per_phone_tables_are_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gw, "UID_TABLE_MAX", 8)
+    g = _bare_gateway()
+    g.a.clock_samples = str(tmp_path / "clock-samples.json")
+    now = 1_800_000_000.0
+    for i in range(3 * gw.UID_TABLE_MAX):
+        g.release_direct(_local_phone_sa(f"ANDROID-{i}", f"cs{i}"))
+        g.note_clock(_phone_position(f"ANDROID-{i}", now), now)
+    assert len(g.direct) == gw.UID_TABLE_MAX and len(g.clock) == gw.UID_TABLE_MAX
+
+
+@pytest.mark.parametrize("loopback", ["127.0.0.1", "127.8.9.10"])
+def test_a_phone_cannot_point_direct_messages_at_the_gateways_own_host(
+    loopback: str,
+) -> None:
+    """Bug hunt: an SA naming a loopback endpoint made the gateway connect there.
+
+    Any device on the access network can send an SA, so it could have the
+    gateway write LoRa traffic into a service that listens only on its own
+    host. A phone is never on the gateway's loopback.
+    """
+    assert gw.parse_endpoint(f"{loopback}:6379:tcp") is None
+    g, _, to_phones = _multicast_gateway(None)
+    g.on_multicast(_local_phone_sa(PHONE_UID, "PHONE1", f"{loopback}:6379:tcp"))
+    sent: list = []
+
+    async def direct_send(direct: tuple[str, int], xml: bytes) -> bool:
+        sent.append(direct)
+        return True
+
+    g.direct_send = direct_send
+    _pump(g, gw.LoraIn("chat", NODE, "HOST1", to="PHONE1", text="hi", uid=HOST_UID))
+    assert sent == [] and len(to_phones) == 1
+
+
+def test_a_lab_twin_on_loopback_still_reaches_its_played_phone() -> None:
+    """dm-twin.py runs the access network on loopback; its phone is there."""
+    assert gw.parse_endpoint("127.0.0.1:6379:tcp", loopback=True) == ("127.0.0.1", 6379)
+    g, _, _ = _multicast_gateway(None)
+    lab = gw.Gateway(argparse.Namespace(**{**vars(g.a), "multicast_if": "127.0.0.1"}))
+    lab.lora_send = [].append
+    lab.on_multicast(_local_phone_sa(PHONE_UID, "PHONE1", "127.0.0.1:6379:tcp"))
+    assert lab.tr.endpoints[PHONE_UID] == ("127.0.0.1", 6379)
+
+
+class _QuietWriter:
+    """A server connection's writer that takes everything and says nothing."""
+
+    def write(self, data: bytes) -> None:
+        pass
+
+    async def drain(self) -> None:
+        pass
+
+    def get_extra_info(self, name: str) -> None:
+        return None
+
+    def close(self) -> None:
+        pass
+
+
+#: A small stream limit for the test reader; PyTAK's is asyncio's default.
+READ_LIMIT = 1024
+
+
+@pytest.mark.parametrize("chunk", [None, READ_LIMIT // 2])
+def test_an_event_over_the_read_limit_costs_only_itself(
+    monkeypatch: pytest.MonkeyPatch, chunk: int | None
+) -> None:
+    """Bug hunt: one event over the stream limit ended the server session.
+
+    readuntil() raised LimitOverrunError, which dropped the connection, and the
+    same event came again after the reconnect. ``chunk`` None has the whole
+    event in the buffer at once; otherwise it arrives in pieces.
+    """
+    g, taken = _bare_gateway(), []
+    g.a.host, g.a.callsign = "tak.field", "GW"
+    monkeypatch.setattr(g, "take", lambda xml, source: taken.append(xml))
+    big = pin_xml(uid="big").replace(
+        b"<detail>", b"<detail><remarks>" + b"x" * (3 * READ_LIMIT) + b"</remarks>"
+    )
+    data = big + pin_xml(uid="after")
+
+    async def run() -> None:
+        reader = asyncio.StreamReader(limit=READ_LIMIT)
+
+        async def connect() -> tuple:
+            return reader, _QuietWriter()
+
+        async def feed() -> None:
+            step = chunk or len(data)
+            for i in range(0, len(data), step):
+                reader.feed_data(data[i : i + step])
+                await asyncio.sleep(0)
+            reader.feed_eof()
+
+        g.connect = connect
+        feeder = asyncio.create_task(feed())
+        with pytest.raises(ConnectionError):
+            await g.session()
+        await feeder
+
+    asyncio.run(run())
+    assert len(taken) == 1 and b'uid="after"' in taken[0]
+    assert g.stats["refused"] == 1
+
+
+def test_a_proxy_session_reads_past_an_event_over_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    g, taken = _bare_gateway(), []
+    p = gw.Proxy("ANDROID-far-1", NODE, "FAR1", last_used=time.monotonic())
+
+    def take(xml: bytes, source: str) -> None:
+        taken.append(xml)
+        p.released = True  # done: end the session
+
+    monkeypatch.setattr(g, "take", take)
+    big = pin_xml(uid="big").replace(b"<detail>", b"<detail>" + b" " * 3 * READ_LIMIT)
+    real_sleep = asyncio.sleep
+
+    async def no_wait(delay: float, *args: object) -> None:
+        await real_sleep(0)
+
+    monkeypatch.setattr(gw.asyncio, "sleep", no_wait)
+
+    async def run() -> None:
+        reader = asyncio.StreamReader(limit=READ_LIMIT)
+        reader.feed_data(big + pin_xml(uid="after"))
+        readers = [reader]
+
+        async def connect() -> tuple:
+            if not readers:
+                p.released = True
+                raise OSError("no server")
+            return readers.pop(), _QuietWriter()
+
+        g.connect = connect
+        await asyncio.wait_for(g.proxy_loop(p), 5)
+
+    asyncio.run(run())
+    assert len(taken) == 1 and b'uid="after"' in taken[0]
+
+
+def test_reconnect_waits_double_up_to_a_cap() -> None:
+    """Bug hunt: every session retried a server that was down every 2 s."""
+    waits = [gw.reconnect_delay(n) for n in range(1, 12)]
+    assert waits[0] == gw.RECONNECT_FIRST_S
+    for before, after in itertools.pairwise(waits):
+        assert after == min(2 * before, gw.RECONNECT_MAX_S)
+    assert waits[-1] == gw.RECONNECT_MAX_S
+    assert gw.reconnect_delay(10**6) == gw.RECONNECT_MAX_S  # no overflow
+
+
+def test_the_server_session_backs_off_and_starts_over_once_connected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    g = _bare_gateway()
+    calls, waits = [0], []
+
+    async def session() -> None:
+        calls[0] += 1
+        if calls[0] == 5:  # connects, then the server goes away
+            g.stats["connects"] += 1
+            raise ConnectionError("server closed")
+        raise OSError("connection refused")
+
+    async def sleep(delay: float, *args: object) -> None:
+        waits.append(delay)
+        if len(waits) == 7:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(g, "session", session)
+    monkeypatch.setattr(gw.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(g.tak_loop())
+    first = gw.RECONNECT_FIRST_S
+    assert waits == [gw.reconnect_delay(n) for n in (1, 2, 3, 4, 1, 2, 3)]
+    assert waits[:2] == [first, 2 * first]
+
+
+def test_a_proxy_session_backs_off_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    g, waits = _bare_gateway(), []
+    p = gw.Proxy("ANDROID-far-1", NODE, "FAR1", last_used=time.monotonic())
+
+    tries = [0]
+
+    async def connect() -> tuple:
+        tries[0] += 1
+        if tries[0] != 4:
+            raise OSError("connection refused")
+        reader = asyncio.StreamReader()
+        reader.feed_eof()  # connects, then the server goes away
+        return reader, _QuietWriter()
+
+    async def sleep(delay: float, *args: object) -> None:
+        waits.append(delay)
+        p.released = len(waits) == 6
+
+    g.connect = connect
+    monkeypatch.setattr(gw.asyncio, "sleep", sleep)
+    asyncio.run(g.proxy_loop(p))
+    assert waits == [gw.reconnect_delay(n) for n in (1, 2, 3, 1, 2, 3)]
+    assert waits[1] == 2 * gw.RECONNECT_FIRST_S
+
+
+def _without_message_id(xml: bytes) -> bytes:
+    ev = ET.fromstring(xml)  # noqa: S314 (built by the module under test)
+    del ev.find("detail/__chat").attrib["messageId"]
+    return ET.tostring(ev)
+
+
+def test_a_chat_without_a_message_id_is_relayed_once() -> None:
+    """Bug hunt: a chat with no messageId went on the air once per session.
+
+    The server gives a room chat to the gateway's own session and to every one
+    it holds for someone behind another node; only the messageId told them
+    apart. Not every TAK client sends one.
+    """
+    t = tr()
+    xml = _without_message_id(chat_xml("IP1", IP_UID, ROOM, ROOM, "once"))
+    assert isinstance(only(t.from_tak(xml, 0)), gw.LoraOut)
+    assert t.from_tak(xml, 0) == []
+    other = _without_message_id(chat_xml("IP1", IP_UID, ROOM, ROOM, "twice"))
+    assert isinstance(only(t.from_tak(other, 0)), gw.LoraOut)

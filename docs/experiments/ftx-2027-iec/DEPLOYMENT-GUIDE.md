@@ -498,9 +498,10 @@ simulated 2.7.26 radio exposed as a USB serial port; no real radio yet):
 What the nodes set, and what to set by hand on the file path:
 
 - **Firmware 2.7.26 on every radio**, phone radios, trackers and the gateway
-  radio alike. Do not mix in 2.8.x. A node refuses to set up a new gateway
-  radio that reports any other release, and says so; flash it and plug it in
-  again.
+  radio alike. Do not mix in 2.8.x. A node still sets up a gateway radio that
+  reports any other release, but warns that it is off the pinned baseline (in
+  the install output and `journalctl -u ftx-lora-gw`); flash 2.7.26 and plug it
+  in again to be on the tested baseline.
 - **Primary channel:** a private name (the `channel_name` in
   `deployment.yml`) and a new random 32-byte key, shared by QR from the app.
   The gateway refuses to start on a default channel.
@@ -552,7 +553,8 @@ access node's file; the installer configures both gateways.
   nodes use OpenTAKServer as usual.
 - **Both IP paths down** after about 30 s node B's gateway starts relaying between
   LoRa and ATAK's mesh multicast on node B's Wi-Fi. ATAK phones on node B see
-  node A's people and All Chat, at most one position per person every 120 s.
+  node A's people and All Chat, at most one position per person every 120 s
+  and 25 positions in all in that time, from either side.
   Direct chats cross both ways: node B's gateway gives node A's people its
   own address on port 4242 as their direct address, so a node B phone's
   direct chat goes to the gateway and over LoRa, and a direct chat for one
@@ -947,9 +949,11 @@ the host, but only over the Wi-Fi mesh or an Ethernet cable, never HaLow
 of 2026-12-14). So stage the maps before the nodes spread out: with the nodes
 side by side on the Wi-Fi mesh, or joined by cable. A node that reaches the host
 only over HaLow copies nothing and says why in
-`/var/lib/fml-ftx/setup/sync-waiting.txt`; it carries on from where it stopped
-once a Wi-Fi or cable path is back. The node checks only its first hop: on a
-line of three nodes, a Wi-Fi first hop with HaLow beyond it is not caught
+`/var/lib/fml-ftx/setup/staging/sync-waiting.txt`; it carries on from where it stopped
+once a Wi-Fi or cable path is back. An entry in the host's map list whose
+file is not its map id's own store (`<id>.mbtiles`) is copied nowhere, and the
+reason is in `/var/lib/fml-ftx/setup/staging/sync-refused.txt`. The node checks only
+its first hop: on a line of three nodes, a Wi-Fi first hop with HaLow beyond it is not caught
 (`UNVERIFIED`). What the wizard does not do yet is in backlog item B-16.
 
 If the wizard reports **Administrator sign-in unavailable**, wait for
@@ -1055,6 +1059,11 @@ met hardware.
   the gateway on the status page. A listed USB device alone does not show
   that Meshtastic answered. Check replacement in O-21 and test delivery
   with a second radio before relying on the link.
+- **A mesh radio is unplugged:** its `wpa_supplicant@` stops with it, rather
+  than running on with no radio, and starts again by itself when that radio, or
+  another on the same driver, is plugged back in (`SIMULATED`: a container with
+  systemd and udev, no radio). A supplicant that crashes is still restarted
+  after 5 seconds, and one stopped by hand stays stopped.
 - **The gateway hangs:** it stops telling systemd it is alive, and systemd
   restarts it within 3 minutes.
 - **The TAK server hangs but keeps running:** the host checks its connection
@@ -1117,7 +1126,11 @@ HaLow link. The heartbeat goes on the nodes' own LoRa channel (channel 1,
 `ftx-nodes`), which only the nodes' gateway radios carry, and with a keyed
 hash and a counter, so a participant's radio cannot forge or replay it
 (Program Owner, 2026-12-18). The key, `NODES_KEY`, is made on the host and
-handed to each node it approves. A node joined before 2026-12-18 has no key,
+handed to each node it approves. Every node holds it, so a lost node can
+still forge a heartbeat. A forged counter far ahead of the receiving node's
+clock holds the host's own heartbeats off for 10 minutes at most; a counter
+more than 10 minutes ahead is taken but not refused again as a replay until
+that clock catches up (unit tests only). A node joined before 2026-12-18 has no key,
 sends and accepts no heartbeat, and so never takes over by itself: set it up
 again from the host's page. A relay radio in between still repeats the
 heartbeat unless it is a ROUTER left at its default rebroadcast mode

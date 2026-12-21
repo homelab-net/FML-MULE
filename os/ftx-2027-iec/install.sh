@@ -736,6 +736,12 @@ fi
 mesh_links=$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1])).get("mesh_links", [])))' "$CONF/node.json")
 for m in $mesh_links; do
   units="$units wpa_supplicant@$m"
+  # Started again when its radio comes back: the rendered ftx-device.conf
+  # stops it when the radio goes. This is the link systemctl enable makes for
+  # WantedBy=; systemctl add-wants refuses a device that is not plugged in.
+  install -d "/etc/systemd/system/sys-subsystem-net-devices-$m.device.wants"
+  ln -sfn /usr/lib/systemd/system/wpa_supplicant@.service \
+    "/etc/systemd/system/sys-subsystem-net-devices-$m.device.wants/wpa_supplicant@$m.service"
 done
 if [ "$ROLE" != authority ]; then
   # chrony's NetworkManager script marks a time source offline while no route
@@ -761,6 +767,7 @@ for old in /etc/systemd/network/15-ftx-mesh-*.network; do
   systemctl disable "wpa_supplicant@$m" 2>/dev/null || true
   rm -f "$old" "/etc/wpa_supplicant/wpa_supplicant-$m.conf"
   rm -rf "/etc/systemd/system/wpa_supplicant@$m.service.d"
+  rm -f "/etc/systemd/system/sys-subsystem-net-devices-$m.device.wants/wpa_supplicant@$m.service"
 done
 # Word splitting is intended: systemctl takes a unit list.
 # shellcheck disable=SC2086
