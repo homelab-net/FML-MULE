@@ -22,6 +22,7 @@ from meshtastic.protobuf import (
     channel_pb2,
     config_pb2,
     localonly_pb2,
+    mesh_pb2,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -219,6 +220,50 @@ def test_usb_check_closes_without_configuring(
     monkeypatch.setattr(fr, "configure", lambda *a, **kw: pytest.fail("radio write"))
     assert (fr.main(["check", "--dev", dev]) == 0) == (response == "complete")
     assert closed == [dev]
+
+
+class FakeIface:
+    """An open radio: its settings and the metadata it sent on connecting."""
+
+    def __init__(self, version: str | None) -> None:
+        """Hold a factory radio that reported this firmware_version, or none."""
+        self.localNode = FakeNode()
+        self.metadata = (
+            None
+            if version is None
+            else mesh_pb2.DeviceMetadata(firmware_version=version)
+        )
+        self.closed = False
+
+    def close(self) -> None:
+        """Record the close."""
+        self.closed = True
+
+
+@pytest.mark.parametrize("version", ["2.8.4.e2075ee", "2.6.11.60ec05e", "", None])
+def test_a_radio_on_other_firmware_is_refused_before_anything_is_written(
+    version: str | None,
+) -> None:
+    iface = FakeIface(version)
+    with pytest.raises(SystemExit) as e:
+        fr.configure(want(), dev="/dev/serial/by-id/x", iface=iface)
+    said = str(e.value.code)
+    assert fr.FIRMWARE in said and (not version or version[:5] in said)
+    assert iface.localNode.calls == [] and iface.closed
+
+
+def test_a_radio_on_the_exercise_firmware_is_set_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    iface = FakeIface(f"{fr.FIRMWARE}.54e0d8d")
+    assert fr.firmware(iface) == fr.FIRMWARE
+    applied: list[object] = []
+    monkeypatch.setattr(fr, "apply", lambda node, _w: applied.append(node))
+    monkeypatch.setattr(fr, "try_connect", lambda *_a: None)  # no readback radio
+    monkeypatch.setattr(fr, "READBACK_S", 0)
+    with pytest.raises(SystemExit, match="did not come back"):
+        fr.configure(want(), dev="/dev/serial/by-id/x", iface=iface)
+    assert applied == [iface.localNode]  # it got past the check and was written
 
 
 def test_detect_takes_the_first_radio_and_names_it_the_gateway(

@@ -40,6 +40,7 @@ import base64
 import hashlib
 import hmac
 import logging
+import re
 import stat
 import subprocess
 import sys
@@ -66,6 +67,11 @@ MODEM_PRESET = "LONG_FAST"
 HOP_LIMIT = 3
 #: Full precision. The default 13 puts markers about 3 km off (section 7).
 POSITION_PRECISION = 32
+#: The firmware every radio runs (DEPLOYMENT-GUIDE.md section 7). The role,
+#: TAK packet and position behaviour this file and the gateway rely on were
+#: read from its source; from 2.8.0 the apps send TAK traffic in a format the
+#: gateway does not read (B-19). A radio on any other release is refused (B-5).
+FIRMWARE = "2.7.26"
 #: TAK and TAK_TRACKER send empty TAK packets on 2.7.26 (section 7, owner
 #: test O-3), so every radio this sets up is a CLIENT.
 DEVICE_ROLE = "CLIENT"
@@ -192,6 +198,30 @@ def apply(node: Any, want: Wanted) -> None:  # noqa: ANN401 - meshtastic is unty
     node.commitSettingsTransaction()
 
 
+def firmware(iface: Any) -> str | None:  # noqa: ANN401 - an open meshtastic interface
+    """Return the radio's firmware release, as 2.7.26, or None if it did not say.
+
+    The firmware sends its DeviceMetadata while the library connects
+    (PhoneAPI STATE_SEND_METADATA); firmware_version is the release and the
+    build's commit, as 2.7.26.abc1234 (bin/readprops.py).
+    """
+    version = getattr(getattr(iface, "metadata", None), "firmware_version", "")
+    release = ".".join(str(version).split(".")[:3])
+    return release if re.fullmatch(r"\d+\.\d+\.\d+", release) else None
+
+
+def firmware_problem(iface: Any) -> str | None:  # noqa: ANN401 - as firmware()
+    """Return why this radio's firmware is refused, or None if it is the one."""
+    have = firmware(iface)
+    if have == FIRMWARE:
+        return None
+    return (
+        f"the radio runs firmware {have or 'of a version it did not report'}; "
+        f"the exercise needs {FIRMWARE} on every radio. Flash {FIRMWARE} "
+        "(DEPLOYMENT-GUIDE.md section 7) and plug the radio in again"
+    )
+
+
 def mismatches(node: Any, want: Wanted) -> list[str]:  # noqa: ANN401 - as apply()
     """Return what on the radio differs from the deployment; empty when none."""
     from meshtastic.protobuf import config_pb2
@@ -310,6 +340,9 @@ def configure(
     if iface is None:
         raise SystemExit(f"no Meshtastic radio answered on {dev or tcp}")
     try:
+        problem = firmware_problem(iface)
+        if problem:
+            raise SystemExit(problem)  # before anything is written to it
         if not mismatches(iface.localNode, want):
             print("already set up for this exercise")
             return

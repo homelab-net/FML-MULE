@@ -14,6 +14,14 @@ this program needs them visible:
 
 ## Unreleased
 
+### A node refuses a radio on other firmware (B-5)
+
+`ftx_radio` reads the firmware release the radio reports while it connects and
+refuses anything but 2.7.26 before writing a setting, saying what to flash. A
+radio already named in `node.yml` keeps its old path; a new or replacement one
+is refused. Shown on the simulated 2.7.26 radio only; a real RAK4631 and Heltec
+wait on owner test O-3.
+
 ### A cold-boot test holds the web port closed until bootstrap (B-6)
 
 `test/ftx-2027-iec/bootstrap-cold-boot.sh` boots the rendered nginx drop-in,
