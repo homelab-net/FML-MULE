@@ -60,16 +60,22 @@ start) writes these files from the setup page.
 
 1. Copy `os/ftx-2027-iec/examples/deployment.yml` and the two files in
    `examples/nodes/` to a private folder.
-2. In `deployment.yml` set the `domain` (not `.local`), the `lan.prefix` (a /22
-   or larger that no participant's home network uses), the `wifi.ssid`, the
-   Meshtastic `channel_name` you will give the radios, and the maps. Keep
-   `region: us-915` in the United States.
+2. In `deployment.yml` set the `domain` (not `local` or `.local`), the
+   `lan.prefix` (a /22 or larger that no participant's home network uses), the
+   `wifi.ssid` (1 to 32 bytes, printable, on one line), the Meshtastic
+   `channel_name` you will give the radios (up to 11 letters, digits, `_` or
+   `-`, not starting with `-`), and the maps. Keep `region: us-915` in the
+   United States.
 3. In each node file set `name`, `role` (one `authority`, the rest `access`),
    `index` (1 for the authority, then 2, 3 and so on), `address` (the authority
    uses `lan.authority_address`), the Wi-Fi interface (`wlan0`), the uplink
    interface (`halow0`, the HAT's HaLow interface; `eth0` only for an Ethernet
-   bench link) and, where the node has a radio, `lora_device`.
-4. Check the files before going further (*lab-tested*):
+   bench link) and, where the node has a radio, `lora_device`. Interface names
+   are lowercase letters and digits. No fixed address may fall in a node's DHCP
+   range (`.10` to `.250` of the /24 at the node's index inside the prefix):
+   keep them in the first /24, as the examples do.
+4. Check the files before going further (*lab-tested*). With `--secrets` the
+   check also reads the secrets file, as the render does:
 
    ```sh
    python3 os/ftx-2027-iec/ftx_render.py check --deployment PRIVATE/deployment.yml \
@@ -664,8 +670,9 @@ participant is out of Wi-Fi range.
      and pick the file from Downloads.
    - **ATAK:** Import Manager, Local SD, and pick the file from Downloads.
    The file holds the server's address, its certificate authority and the
-   person's own identity. The TAK app needs no password. The same page shows,
-   once, a password for the browser map.
+   person's own identity. The TAK app needs no password. The same page shows a
+   password for the browser map, until its link ends (an hour, or ten minutes
+   after the file is downloaded).
 
    When everyone is in, select **Turn it off**. Accounts already made keep
    working. **Change the code** if it gets out. Check the accounts list for names
@@ -1132,7 +1139,11 @@ clock holds the host's own heartbeats off for 10 minutes at most; a counter
 more than 10 minutes ahead is taken but not refused again as a replay until
 that clock catches up (unit tests only). A node joined before 2026-12-18 has no key,
 sends and accepts no heartbeat, and so never takes over by itself: set it up
-again from the host's page. A relay radio in between still repeats the
+again from the host's page. Node 2 counts the host's silence on LoRa only
+while its own gateway has been running without a break: if its radio is
+unplugged, or its gateway hangs or keeps restarting, it waits until the
+gateway has run for the full 3 minutes, rather than take a deafness of its own
+for a dead host (*simulated only*). A relay radio in between still repeats the
 heartbeat unless it is a ROUTER left at its default rebroadcast mode
 (section 7).
 

@@ -78,6 +78,9 @@ NODES_SECRET = "NODES_KEY"  # noqa: S105 (a key name, not a secret)
 NODES_KEY_FILE = "/etc/fml-ftx/nodes.key"
 #: The nodes' channel name on a gateway radio (ftx_radio.NODES_CHANNEL).
 NODES_CHANNEL = "ftx-nodes"
+#: Meshtastic's channel name limit: protobufs channel.options,
+#: "*ChannelSettings.name max_size:12", a C string, so 11 bytes and its end.
+CHANNEL_NAME_MAX_BYTES = 11
 
 #: Keys that would put a secret into a file meant to be copied between nodes.
 #: The check is by key name, which is the mistake that actually happens.
@@ -116,6 +119,21 @@ HEARTBEAT_FILE = "/run/fml-ftx-gw/heartbeat.json"
 
 #: hostapd ssid limit (IEEE 802.11: SSID is 0-32 octets).
 SSID_MAX_BYTES = 32
+#: An interface name as it goes into hostapd, networkd and a unit's device
+#: name (sys-subsystem-net-devices-<name>.device). Linux allows 15 bytes
+#: (IFNAMSIZ 16, with its end). Lowercase letters and digits only. systemd.unit(5),
+#: String Escaping: "all other characters which are not ASCII alphanumerics,
+#: ":", "_" or "." are replaced by C-style "\x2d" escapes", so wl-ap0 bound the
+#: access point to a device unit that never appears; and "%" starts a specifier.
+INTERFACE_PATTERN = re.compile(r"[a-z][a-z0-9]{0,14}")
+#: A Meshtastic channel name as it goes into the gateway's ExecStart= as one
+#: argument: no space, no "%" specifier, no leading "-" an option parser reads.
+CHANNEL_NAME_PATTERN = re.compile(
+    rf"[A-Za-z0-9][A-Za-z0-9_-]{{0,{CHANNEL_NAME_MAX_BYTES - 1}}}"
+)
+#: hostapd.conf: "This can be either entered as a 256-bit secret in hex format
+#: (64 hex digits), wpa_psk, or as an ASCII passphrase (8..63 characters)".
+WIFI_PSK_MIN, WIFI_PSK_MAX = 8, 63
 
 #: Seconds between relayed positions per TAK identity. A TAKPacket of about
 #: 100 bytes takes about 1 s on air at US LongFast (SF11, 250 kHz, CR 4/5,
@@ -272,11 +290,17 @@ def resolve_node(deployment: dict[str, Any], node: dict[str, Any]) -> Node:
             "the authority node, and only it, shall hold lan.authority_address"
         )
     index = node.get("index")
-    if not isinstance(index, int) or not 1 <= index <= 9:
+    if not isinstance(index, int) or index not in NODE_INDEXES:
         raise DeploymentError("node index must be an integer from 1 to 9")
     name = str(node.get("name", ""))
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", name):
         raise DeploymentError(f"node name {name!r} is not a valid hostname label")
+    for field, default in (("ap_interface", "wlan0"), ("uplink_interface", "eth0")):
+        iface = node.get(field, default)
+        if not (isinstance(iface, str) and INTERFACE_PATTERN.fullmatch(iface)):
+            raise DeploymentError(
+                f"{field} {iface!r} must match {INTERFACE_PATTERN.pattern}"
+            )
     identity = node.get("identity")
     if identity is not None and not (
         isinstance(identity, str) and NODE_IDENTITY.fullmatch(identity)
@@ -303,7 +327,7 @@ def _mesh_links(node: dict[str, Any]) -> list[dict[str, str]]:
     for link in node.get("mesh_links") or []:
         iface = str((link or {}).get("interface", ""))
         bearer = (link or {}).get("bearer")
-        if not re.fullmatch(r"[a-z][a-z0-9]{0,14}", iface):
+        if not INTERFACE_PATTERN.fullmatch(iface):
             raise DeploymentError(f"mesh link interface {iface!r} is not a usable name")
         if bearer not in MESH_BEARERS:
             raise DeploymentError(
@@ -514,11 +538,29 @@ def dhcp_slice(n: Node) -> tuple[ipaddress.IPv4Address, ipaddress.IPv4Address]:
     two servers can never hand out the same address. Node i owns the /24 at
     offset i inside the prefix, hosts .10 to .250.
     """
-    base = int(n.network.network_address) + 256 * n.index
-    first, last = ipaddress.IPv4Address(base + 10), ipaddress.IPv4Address(base + 250)
-    if last not in n.network:
+    found = _slice(n.network, n.index)
+    if found is None:
         raise DeploymentError(f"node index {n.index} has no DHCP slice in {n.network}")
-    return first, last
+    return found
+
+
+#: The node indexes resolve_node accepts, and so the DHCP slices there can be.
+NODE_INDEXES = range(1, 10)
+
+
+def _slice(
+    network: ipaddress.IPv4Network, index: int
+) -> tuple[ipaddress.IPv4Address, ipaddress.IPv4Address] | None:
+    base = int(network.network_address) + 256 * index
+    first, last = ipaddress.IPv4Address(base + 10), ipaddress.IPv4Address(base + 250)
+    return (first, last) if last in network else None
+
+
+def dhcp_ranges(
+    network: ipaddress.IPv4Network,
+) -> list[tuple[ipaddress.IPv4Address, ipaddress.IPv4Address]]:
+    """Return every node's DHCP range in the prefix, whichever nodes exist yet."""
+    return [s for i in NODE_INDEXES if (s := _slice(network, i)) is not None]
 
 
 def resolve_maps(deployment: dict[str, Any]) -> list[dict[str, Any]]:
@@ -578,23 +620,49 @@ def check_map_stores(maps: list[dict[str, Any]], maps_dir: Path) -> None:
 
 
 def check(deployment: dict[str, Any], node: dict[str, Any], root: Path = REPO) -> Node:
-    """Every refusal the renderer makes, without writing anything."""
+    """Every refusal the renderer makes, without writing anything.
+
+    All but the secrets file's, which _check_secrets makes (main runs it when
+    check is given --secrets; render runs both).
+    """
     leaked = find_secret_keys(deployment) + find_secret_keys(node)
     if leaked:
         raise DeploymentError(
             "secret-bearing keys belong in secrets.env, not here: " + ", ".join(leaked)
         )
     n = resolve_node(deployment, node)
-    ssid = str((deployment.get("wifi") or {}).get("ssid", ""))
-    if not ssid or len(ssid.encode("utf-8")) > SSID_MAX_BYTES:
-        raise DeploymentError("wifi.ssid must be 1 to 32 bytes")
+    # Every slice must exist (render() writes this node's), and no fixed
+    # address may sit in one: a node would hand it to a phone.
+    dhcp_slice(n)
+    fixed = (("lan.authority_address", n.authority), ("node address", n.address))
+    for what, a in fixed:
+        for first, last in dhcp_ranges(n.network):
+            if first <= a <= last:
+                raise DeploymentError(
+                    f"{what} {a} is inside the DHCP range {first} to {last}"
+                )
+    ssid = (deployment.get("wifi") or {}).get("ssid", "")
+    if (
+        not isinstance(ssid, str)
+        or not 1 <= len(ssid.encode("utf-8")) <= SSID_MAX_BYTES
+        or not ssid.isprintable()
+    ):
+        # hostapd.conf takes the rest of the line as the name: a line break
+        # in it would add settings of the name's choosing.
+        raise DeploymentError(
+            f"wifi.ssid must be 1 to {SSID_MAX_BYTES} bytes of printable text"
+        )
     domain = str(deployment.get("domain", ""))
-    if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*", domain) or domain.endswith(
-        ".local"
+    if (
+        not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*", domain)
+        or domain == "local"
+        or domain.endswith(".local")
     ):
         # .local is mDNS's (RFC 6762); a unicast name there resolves unreliably
         # on iOS and Android.
         raise DeploymentError(f"domain {domain!r} is not a usable local DNS suffix")
+    if not isinstance(deployment.get("browser_map_local_https", False), bool):
+        raise DeploymentError("browser_map_local_https must be a boolean")
     region = load_region(str(deployment.get("region", "")), root)
     resolve_ap(deployment, region)
     resolve_mesh(deployment, region, n)
@@ -602,6 +670,14 @@ def check(deployment: dict[str, Any], node: dict[str, Any], root: Path = REPO) -
     lora = deployment.get("meshtastic") or {}
     if n.lora_device and not lora.get("channel_name"):
         raise DeploymentError("a node with a lora_device needs meshtastic.channel_name")
+    channel = lora.get("channel_name")
+    if channel is not None and not (
+        isinstance(channel, str) and CHANNEL_NAME_PATTERN.fullmatch(channel)
+    ):
+        raise DeploymentError(
+            f"meshtastic.channel_name {channel!r} must match "
+            f"{CHANNEL_NAME_PATTERN.pattern}"
+        )
     return n
 
 
@@ -637,10 +713,24 @@ def join_secrets(index: int, values: dict[str, str]) -> dict[str, str]:
 
 
 def _check_secrets(node: Node, values: dict[str, str]) -> None:
-    if not values.get("WIFI_PSK") and node.uplink_interface != SETUP_UPLINK:
+    psk = values.get("WIFI_PSK", "")
+    if not psk and node.uplink_interface != SETUP_UPLINK:
         raise DeploymentError(
             "no WIFI_PSK: only a node in setup mode may have an open access point"
         )
+    if psk and not (
+        WIFI_PSK_MIN <= len(psk) <= WIFI_PSK_MAX and psk.isascii() and psk.isprintable()
+    ):
+        raise DeploymentError(
+            f"WIFI_PSK must be {WIFI_PSK_MIN} to {WIFI_PSK_MAX} printable ASCII "
+            "characters"
+        )
+    if node.mesh_links and not values.get(MESH_SECRET):
+        raise DeploymentError(f"a mesh link needs {MESH_SECRET} in secrets.env")
+    for key in (MESH_SECRET, NODES_SECRET):
+        if not str(values.get(key, "")).isprintable():
+            # Each goes into one line of a radio config or the key file.
+            raise DeploymentError(f"{key} must be printable text on one line")
     if node.role == "access" and values != join_secrets(node.index, values):
         raise DeploymentError(
             "credentials exceed this node's role. Use the approved join "
@@ -663,8 +753,10 @@ def read_secrets(path: Path) -> dict[str, str]:
     psk = out.get("WIFI_PSK", "")
     if not psk and out.get("SETUP_OPEN_AP") == "1":
         return out  # a new node; _check_secrets refuses it outside setup mode
-    if not 8 <= len(psk) <= 63:
-        raise DeploymentError("WIFI_PSK must be 8 to 63 characters")
+    if not WIFI_PSK_MIN <= len(psk) <= WIFI_PSK_MAX:
+        raise DeploymentError(
+            f"WIFI_PSK must be {WIFI_PSK_MIN} to {WIFI_PSK_MAX} characters"
+        )
     return out
 
 
@@ -1098,8 +1190,6 @@ def render(
         written.append(p)
     region = load_region(deployment["region"], root)
     links = resolve_mesh(deployment, region, n)
-    if links and not secrets.get(MESH_SECRET):
-        raise DeploymentError(f"a mesh link needs {MESH_SECRET} in secrets.env")
     for link in links:
         lv = {
             "node_name": n.name,
@@ -1147,9 +1237,7 @@ def render(
     # Browser map ingress is a runtime deployment setting, not compiled into
     # the frontend. The optional local HTTPS service requires independently
     # provisioned node TLS and CORS; do not turn it on by default.
-    local_https = deployment.get("browser_map_local_https", False)
-    if not isinstance(local_https, bool):
-        raise DeploymentError("browser_map_local_https must be a boolean")
+    local_https = deployment.get("browser_map_local_https", False)  # check()ed
     config = out / "var/lib/fml-ftx/www/ftx-map-config.json"
     config.write_text(
         json.dumps(

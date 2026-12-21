@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -226,3 +227,85 @@ def test_only_the_android_file_gets_the_maps_and_a_bad_one_still_connects(
     broken = person.connection_files(Server(), "ann", "ots.ftx.lan")
     assert broken["android"] == person.APPS["android"].encode()  # handed over as made
     assert "no maps" in capsys.readouterr().err
+
+
+class PagedServer(Server):
+    """OpenTAKServer 1.8.4's listing: filters, pages, oldest first.
+
+    blueprints/ots_api/data_package_api.py data_packages(): search() on
+    filename, hash and others ("query.where(getattr(model, field) == arg)"),
+    then api.paginate(): "page" (default 1) and "per_page" (default 10),
+    answering "results", "total_pages", "current_page", "per_page" and
+    "total". No ORDER BY unless asked, so here the oldest come first.
+    """
+
+    def __init__(self, old: int, filters: bool = True) -> None:
+        """Hold old packages of other people, listed before any new one."""
+        super().__init__()
+        self.files = {f"mission{i}.zip": b"x" for i in range(old)} | self.files
+        self.filters = filters
+
+    def open(self, request, timeout: float) -> object:  # noqa: ANN001
+        """Answer a listing as OpenTAKServer does; the rest as Server does."""
+        url = urllib.parse.urlsplit(request.full_url)
+        if request.get_method() != "GET" or "download" in url.path:
+            return super().open(request, timeout)
+        q = dict(urllib.parse.parse_qsl(url.query))
+        page, per = int(q.get("page", 1)), int(q.get("per_page", 10))
+        names = list(self.files)
+        if self.filters and "filename" in q:
+            names = [n for n in names if n == q["filename"]]
+        pages = max(1, -(-len(names) // per))
+        if page > pages and page != 1:
+            raise urllib.error.HTTPError(request.full_url, 404, "", None, None)  # type: ignore[arg-type]
+        rows = names[(page - 1) * per : page * per]
+        body = {
+            "results": [{"filename": n, "hash": n} for n in rows],
+            "total_pages": pages,
+            "current_page": page,
+            "per_page": per,
+            "total": len(names),
+        }
+        return io.BytesIO(json.dumps(body).encode())
+
+
+#: More old packages than one listing page holds, at any page size used.
+MANY = 2500
+
+
+@pytest.mark.parametrize("filters", [True, False])
+def test_a_new_file_past_the_first_page_is_found_and_taken_back(
+    filters: bool,
+) -> None:
+    """Finding 2 (BB-55): it stayed listed for every signed-in user."""
+    server = PagedServer(MANY, filters)
+    got = person.connection_files(server, "ann", "ots.ftx.lan")
+    assert set(got) == set(person.APPS)
+    assert not [n for n in server.files if n.startswith("ann")]
+    assert len(server.files) == MANY + 1  # nobody else's file was touched
+
+
+def test_a_file_never_found_is_still_looked_for_on_every_page() -> None:
+    server = PagedServer(MANY, filters=False)
+    server.broken = "download"
+    with pytest.raises(person.PersonError):
+        person.connection_files(server, "ann", "ots.ftx.lan")
+    assert not [n for n in server.files if n.startswith("ann")]
+
+
+def test_the_page_says_truly_how_long_the_map_password_is_shown() -> None:
+    """Finding 11: it said "not shown again", and a reload showed it again.
+
+    The link that shows it also hands over the person's identity file, so it
+    is shown for as long as the link lasts (a phone reloads a page it left
+    for the TAK app) and the page now says so.
+    """
+    now = SimpleNamespace(t=0.0)
+    links = person.Links(lambda: now.t)
+    token = links.add("ann", {"iphone": b"1"}, "example-map-pass")
+    first = person.steps(token, "ann", password=links.note(token))
+    again = person.steps(token, "ann", password=links.note(token))
+    assert "example-map-pass" in first and "example-map-pass" in again
+    assert "not shown again" not in first  # the old, untrue promise
+    now.t += person.LINK_S
+    assert links.note(token) == ""
