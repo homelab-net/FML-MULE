@@ -42,6 +42,10 @@ this program needs them visible:
   from every tile done, counting the tiles it already had as costing nothing,
   so it guessed far too little and could fill the card. It now projects from
   the tiles it has fetched itself.
+- Each time the host's maps changed, an access node copied every map it
+  already had into its staging directory again before installing the set,
+  which needs as much free space again as all its maps. It now copies only
+  the maps it lacks; the ones it has stay where they are.
 
 ### Gateway: faults from a code hunt
 

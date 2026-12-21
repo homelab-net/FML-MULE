@@ -836,6 +836,37 @@ def test_sync_copies_the_host_resumes_and_then_stays_quiet(
     )
 
 
+def test_sync_copies_only_the_maps_this_node_lacks(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    # Finding setup-6: every map already here was copied into staging again
+    # on each change, which can need as much free space as all of them.
+    host_maps = _host_with(tmp_path, node_conf)
+    here, staging, asked = tmp_path / "here", tmp_path / "st", []
+    served = Served(host_maps)
+    assert su.sync("http://host", here, staging, asked.append, served, route=wifi_route)
+    su.request_apply(staging)(asked[-1])
+    su.apply(staging, here, node_conf, mb, render, tmp_path / "r")
+    kept = (here / "aor-h-topo.mbtiles").stat()
+    _stage(tmp_path / "hst", "aor-i-topo")
+    su.request_apply(tmp_path / "hst")({"add": [{"id": "aor-i-topo", "title": "i"}]})
+    su.apply(tmp_path / "hst", host_maps, node_conf, mb, render, tmp_path / "hr")
+    assert su.sync("http://host", here, staging, asked.append, served, route=wifi_route)
+    assert sorted(p.name for p in staging.glob("*.mbtiles")) == ["aor-i-topo.mbtiles"]
+    assert asked[-1] == {
+        "add": [{"id": "aor-h-topo", "title": "h"}, {"id": "aor-i-topo", "title": "i"}],
+        "remove": [],
+        "replace": True,
+    }
+    su.request_apply(staging)(asked[-1])
+    assert su.apply(staging, here, node_conf, mb, render, tmp_path / "r") == [
+        "aor-h-topo",
+        "aor-i-topo",
+    ]
+    assert (here / "aor-h-topo.mbtiles").stat().st_ino == kept.st_ino
+    assert not su.sync("http://host", here, staging, asked.append, served)
+
+
 def test_a_node_with_internet_downloads_the_maps_itself(
     tmp_path: Path, node_conf: Path
 ) -> None:

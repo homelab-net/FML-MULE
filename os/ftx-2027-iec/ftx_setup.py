@@ -1195,6 +1195,8 @@ def file_sha256(path: Path) -> str:
 
 #: The metadata each installed store's entry in the map list is built from.
 MAP_LIST_KEYS = ("format", "minzoom", "maxzoom", "attribution")
+#: The one file name a map's store has, beside its map id (ftx_render.py).
+STORE_SUFFIX = ".mbtiles"
 
 
 def mb_metadata(path: Path) -> dict[str, str]:
@@ -1217,7 +1219,9 @@ def apply(
 
     A request adds stores from staging, removes named stores, or with
     ``replace`` makes the node's maps exactly the added set (an access node
-    copying the host). Every added store is validated as ATAK reads it before
+    copying the host). An added map with no store in staging that is already
+    installed stays where it is, so the map sync need not copy the maps the
+    node has. Every added store is validated as ATAK reads it before
     anything moves, and the map list is rebuilt from the stores' own metadata,
     so the renderer's store check cannot disagree with them.
     """
@@ -1233,12 +1237,16 @@ def apply(
         mid = str(a["id"])
         if not render.MAP_ID_PATTERN.fullmatch(mid):
             raise SetupError(f"map id {mid!r} refused")
-        problems = mb.validate(staging / f"{mid}.mbtiles")
+        store = staging / f"{mid}{STORE_SUFFIX}"
+        installed = maps_dir / f"{mid}{STORE_SUFFIX}"
+        if not store.exists() and installed.exists():
+            store = installed
+        problems = mb.validate(store)
         if problems:
             raise SetupError(f"{mid}: " + "; ".join(problems))
         # Read before anything moves: a store without its zooms was moved in
         # and then failed, leaving it installed but off the map list.
-        meta = mb_metadata(staging / f"{mid}.mbtiles")
+        meta = mb_metadata(store)
         lacking = [k for k in MAP_LIST_KEYS if k not in meta]
         if lacking:
             raise SetupError(f"{mid}: no {', '.join(lacking)} in its metadata")
@@ -1246,12 +1254,13 @@ def apply(
             zooms = int(meta["minzoom"]), int(meta["maxzoom"])
         except ValueError as e:
             raise SetupError(f"{mid}: its zooms are not numbers") from e
-        added.append((mid, str(a.get("title", mid)), meta, zooms))
+        added.append((mid, str(a.get("title", mid)), meta, zooms, store))
     keep = [] if req.get("replace") else list(dep.get("maps") or [])
     entries = [m for m in keep if m["id"] not in remove | {a[0] for a in added}]
     maps_dir.mkdir(parents=True, exist_ok=True)
-    for mid, title, meta, (min_zoom, max_zoom) in added:
-        os.replace(staging / f"{mid}.mbtiles", maps_dir / f"{mid}.mbtiles")
+    for mid, title, meta, (min_zoom, max_zoom), store in added:
+        if store.parent == staging:
+            os.replace(store, maps_dir / f"{mid}{STORE_SUFFIX}")
         entries.append(
             {
                 "id": mid,
@@ -1408,8 +1417,6 @@ ROUTE_MAX_AGE_S = 30.0
 SYNC_WAITING = "sync-waiting.txt"
 #: Which of the host's map entries the last sync refused, and why (staging).
 SYNC_REFUSED = "sync-refused.txt"
-#: The one file name a map's store has, beside its map id (ftx_render.py).
-STORE_SUFFIX = ".mbtiles"
 
 
 class PathRefused(SetupError):
@@ -1529,7 +1536,9 @@ def sync(
     with an HTTP range request and is checked against the host's SHA-256
     before the apply; a download is checked as ATAK reads it, since tiles
     fetched at another time need not match byte for byte. The sets are
-    compared by map id, so a store made here is not copied again. An entry
+    compared by map id, so a store made here is not copied again, and a map
+    this node already has is asked for by id only: apply keeps it where it
+    is rather than having it copied into staging each time. An entry
     whose id is not a map id, or whose file is not that id's store, is
     refused, copied nowhere, and named in SYNC_REFUSED with the reason.
     """
@@ -1556,7 +1565,6 @@ def sync(
     add = []
     for m in remote["maps"]:
         if m["id"] in have_here:
-            shutil.copyfile(maps_dir / m["file"], staging / m["file"])
             add.append({"id": m["id"], "title": m["title"]})
             continue
         if use_wan and from_source is not None and m.get("pull"):
