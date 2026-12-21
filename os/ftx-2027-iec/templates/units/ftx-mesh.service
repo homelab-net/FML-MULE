@@ -6,4 +6,10 @@ After=systemd-networkd.service
 
 [Service]
 Type=oneshot
+# systemd.service(5), TimeoutStartSec= defaults to DefaultTimeoutStartSec=
+# "except when Type=oneshot is used, in which case the timeout is disabled by
+# default": a run that hung stayed "activating" and the timer started no other,
+# so the mesh went unrepaired. A run takes about a second; each command in it
+# has its own limit (ftx_mesh.py), so this is only the backstop.
+TimeoutStartSec=2min
 ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_mesh.py

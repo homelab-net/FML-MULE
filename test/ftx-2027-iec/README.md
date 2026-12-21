@@ -109,6 +109,12 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   PID 1: a failed bootstrap, a failed server, a working one, and a failed
   restart on a running host. OpenTAKServer is a stand-in.
 
+- `mesh-device-bind.sh`, with Docker that can run a privileged container (not
+  CI, never a node): a mesh radio's supplicant stops when the radio is unplugged
+  and starts again when it is plugged back in (PR #296), with systemd 255 and
+  udev, a veth standing in for the radio. `--without-device-conf` and
+  `--without-wants` leave one half out.
+
 - `ap-health-hwsim.sh`, on a Linux VM with `mac80211_hwsim` (not CI): the
   access point check (BB-42) against a real hostapd, with a phone stand-in
   that tries to join in each state the check judges.

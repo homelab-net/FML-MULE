@@ -1,0 +1,32 @@
+#!/usr/bin/env bats
+# install.sh's database step, run with a stand-in for runuser and psql. No
+# PostgreSQL needed; the password is made up.
+
+setup() {
+  install_sh="$BATS_TEST_DIRNAME/../../os/ftx-2027-iec/install.sh"
+  bin="$BATS_TEST_TMPDIR/bin"
+  mkdir "$bin"
+  # Records each command line and what came on standard input; answers no
+  # role and no database yet, so every statement runs.
+  cat >"$bin/runuser" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"$BATS_TEST_TMPDIR/argv"
+[ -t 0 ] || cat >>"$BATS_TEST_TMPDIR/stdin"
+STUB
+  chmod +x "$bin/runuser"
+  password=example0password0not0real
+  printf 'SQLALCHEMY_DATABASE_URI=postgresql+psycopg://ots:%s@127.0.0.1/ots\n' \
+    "$password" >"$BATS_TEST_TMPDIR/ots.env"
+  # The function alone, as install.sh defines it.
+  eval "$(sed -n '/^ots_database() {$/,/^}$/p' "$install_sh")"
+}
+
+@test "the database password is never on a command line" {
+  # proc(5): /proc/<pid>/cmdline, the arguments, is readable by every local
+  # user while psql runs.
+  PATH="$bin:$PATH" ots_database "$BATS_TEST_TMPDIR/ots.env" </dev/null
+  grep -q 'CREATE ROLE ots' "$BATS_TEST_TMPDIR/argv" "$BATS_TEST_TMPDIR/stdin"
+  run grep -F "$password" "$BATS_TEST_TMPDIR/argv"
+  [ "$status" -eq 1 ]
+  grep -qF "PASSWORD '$password'" "$BATS_TEST_TMPDIR/stdin"
+}

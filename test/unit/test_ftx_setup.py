@@ -6,6 +6,7 @@ synthetic map stores. Nothing here has met a Pi, a phone or the USGS servers.
 
 from __future__ import annotations
 
+import functools
 import http.client
 import importlib.util
 import io
@@ -277,6 +278,44 @@ def test_the_gate_uses_the_admin_password_and_locks_out_guessing() -> None:
     assert gate.csrf(sid) is None
 
 
+def test_a_stranger_s_wrong_passwords_do_not_lock_the_administrator_out(
+    server: tuple[int, FakeApi],
+) -> None:
+    # Finding setup-8: the attempt limit was one count for everyone.
+    port, _api = server
+    stranger, admin = "10.78.0.50", "10.78.0.20"  # made-up setup Wi-Fi addresses
+    for _ in range(su.MAX_FAILED_LOGINS):
+        status, _h, _b = _req(
+            port, "POST", "/setup/login", {"password": "no"}, "", stranger
+        )
+        assert status == http.client.UNAUTHORIZED
+    status, _h, body = _req(
+        port, "POST", "/setup/login", {"password": "right"}, "", stranger
+    )
+    assert status == http.client.UNAUTHORIZED and "Too many attempts" in body
+    status, headers, _b = _req(
+        port, "POST", "/setup/login", {"password": "right"}, "", admin
+    )
+    assert status == http.client.SEE_OTHER and "ftxsetup=" in headers["Set-Cookie"]
+
+
+def test_guessing_from_many_addresses_still_meets_a_ceiling() -> None:
+    clock = Clock()
+    gate = su.Gate(lambda pw: pw == "right", clock)
+    per = su.MAX_FAILED_LOGINS - 1  # each address stays under its own limit
+    addresses = [f"10.78.1.{n}" for n in range(su.MAX_FAILED_LOGINS_ALL // per + 1)]
+    tried = 0
+    for addr in addresses:
+        for _ in range(per):
+            if tried < su.MAX_FAILED_LOGINS_ALL:
+                assert gate.login("wrong", addr) is None
+                tried += 1
+    assert gate.locked("10.78.2.1")
+    assert gate.login("right", "10.78.2.1") is None
+    clock.t += su.LOCKOUT_S + 1
+    assert gate.login("right", "10.78.2.1")
+
+
 def test_the_admin_verifier_asks_opentakserver() -> None:
     verify = su.admin_verifier(lambda: FakeApi(admin="s3cret"))
     assert verify("s3cret") and not verify("nope")
@@ -485,6 +524,128 @@ def test_failed_tiles_hold_the_maps_back(tmp_path: Path) -> None:
     assert "failed to download" in pull.state["error"] and asked == []
 
 
+def _no_wait(_s: float) -> None:
+    """Sleep for no time: the build's politeness delay, in a test."""
+
+
+def test_a_resumed_pull_projects_its_size_from_the_tiles_it_fetches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Finding setup-4: tiles a resumed pull already had counted as done with
+    # no bytes, so the size still to come was projected far too small and a
+    # pull that could not fit was let run.
+    monkeypatch.setattr(mb, "BATCH_TILES", 5)
+    monkeypatch.setattr(su, "PROJECTION_SAMPLE_TILES", 10)
+    monkeypatch.setattr(mb, "build", functools.partial(mb.build, sleep=_no_wait))
+    tile = mb.png_solid((10, 20, 30))
+    bbox = su.aor_bbox(38.03, -98.02)
+    maps = su.plan_maps(mb, bbox, 12, 11, stamp=0)
+    (tmp_path / "maps").mkdir()
+
+    def pull(free: int) -> su.Pull:
+        p = su.Pull(
+            mb,
+            tmp_path / "staging",
+            tmp_path / "maps",
+            maps,
+            bbox,
+            [].append,
+            workers=1,
+            fetch=lambda _u: tile,
+            free_bytes=lambda: free,
+        )
+        p.run()
+        return p
+
+    def interrupt(share: float) -> int:
+        """Keep the first share of each store; return the bytes still to fetch."""
+        kept = 0
+        for m in maps:
+            db = sqlite3.connect(tmp_path / "staging" / f"{m['id']}.mbtiles")
+            n = db.execute("SELECT count(*) FROM tiles").fetchone()[0]
+            db.execute("DELETE FROM tiles WHERE rowid > ?", (int(n * share),))
+            db.commit()
+            kept += db.execute("SELECT count(*) FROM tiles").fetchone()[0]
+            db.close()
+        return (sum(m["tiles"] for m in maps) - kept) * len(tile)
+
+    assert pull(10**12).state["finished"]
+    need = interrupt(0.8)
+    short = pull(su.DISK_RESERVE_BYTES + need // 2)
+    assert "not enough space" in short.state["error"]
+    assert not short.state["finished"]
+    need = interrupt(0.8)
+    room = pull(su.DISK_RESERVE_BYTES + 2 * need)
+    assert room.state["finished"] and not room.state["error"]
+
+
+def test_a_resumed_pull_waits_for_its_own_sample_before_projecting(
+    tmp_path: Path,
+) -> None:
+    pull = _pull(tmp_path, tmp_path / "maps", su.DISK_RESERVE_BYTES, [].append)
+    # Nearly all done from an earlier run; too few fetched now to judge size.
+    pull.state.update(
+        done=pull.state["total"] - 1,
+        fetched=su.PROJECTION_SAMPLE_TILES - 1,
+        bytes=10**9,
+    )
+    pull._make_room()
+    assert not pull.state["error"]
+    pull.state["fetched"] = su.PROJECTION_SAMPLE_TILES
+    pull._make_room()
+    assert "not enough space" in pull.state["error"]
+
+
+def test_two_taps_on_start_run_one_pull(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Finding setup-3: the running check and the new Pull were not one step,
+    # and the internet check between them takes up to seconds, so two taps
+    # both passed the check and two pulls built the same stores at once.
+    started: list[su.Pull] = []
+
+    def start(self: su.Pull) -> None:
+        self.state["running"] = True
+        started.append(self)
+
+    monkeypatch.setattr(su.Pull, "start", start)
+    first_in, go, second_in = threading.Event(), threading.Event(), threading.Event()
+    calls: list[None] = []
+
+    def online() -> bool:
+        calls.append(None)
+        if len(calls) == 1:
+            first_in.set()
+            go.wait(5)
+        else:
+            second_in.set()
+        return True
+
+    wiz = su.Wizard(
+        su.Gate(lambda pw: pw == "right"),
+        mb,
+        tmp_path / "st",
+        tmp_path / "maps",
+        admin_password=lambda: "right",
+        api=FakeUserApi,
+        online=online,
+        request=[].append,
+    )
+    wiz.plan = {"bbox": BOX, "maps": su.plan_maps(mb, BOX, 12, 12, stamp=0)}
+    answers: list[str] = []
+    first = threading.Thread(target=lambda: answers.append(wiz.start()))
+    second = threading.Thread(target=lambda: answers.append(wiz.start()))
+    first.start()
+    assert first_in.wait(5)
+    second.start()
+    second_in.wait(1)  # the second tap reaches here only while unguarded
+    go.set()
+    first.join(5)
+    second.join(5)
+    assert len(started) == 1 and wiz.pull is started[0]
+    assert sorted(answers) == ["A pull is already running.", "Map pull started."]
+
+
 # --- applying -------------------------------------------------------------------
 
 
@@ -675,6 +836,37 @@ def test_sync_copies_the_host_resumes_and_then_stays_quiet(
     )
 
 
+def test_sync_copies_only_the_maps_this_node_lacks(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    # Finding setup-6: every map already here was copied into staging again
+    # on each change, which can need as much free space as all of them.
+    host_maps = _host_with(tmp_path, node_conf)
+    here, staging, asked = tmp_path / "here", tmp_path / "st", []
+    served = Served(host_maps)
+    assert su.sync("http://host", here, staging, asked.append, served, route=wifi_route)
+    su.request_apply(staging)(asked[-1])
+    su.apply(staging, here, node_conf, mb, render, tmp_path / "r")
+    kept = (here / "aor-h-topo.mbtiles").stat()
+    _stage(tmp_path / "hst", "aor-i-topo")
+    su.request_apply(tmp_path / "hst")({"add": [{"id": "aor-i-topo", "title": "i"}]})
+    su.apply(tmp_path / "hst", host_maps, node_conf, mb, render, tmp_path / "hr")
+    assert su.sync("http://host", here, staging, asked.append, served, route=wifi_route)
+    assert sorted(p.name for p in staging.glob("*.mbtiles")) == ["aor-i-topo.mbtiles"]
+    assert asked[-1] == {
+        "add": [{"id": "aor-h-topo", "title": "h"}, {"id": "aor-i-topo", "title": "i"}],
+        "remove": [],
+        "replace": True,
+    }
+    su.request_apply(staging)(asked[-1])
+    assert su.apply(staging, here, node_conf, mb, render, tmp_path / "r") == [
+        "aor-h-topo",
+        "aor-i-topo",
+    ]
+    assert (here / "aor-h-topo.mbtiles").stat().st_ino == kept.st_ino
+    assert not su.sync("http://host", here, staging, asked.append, served)
+
+
 def test_a_node_with_internet_downloads_the_maps_itself(
     tmp_path: Path, node_conf: Path
 ) -> None:
@@ -778,6 +970,55 @@ def test_sync_refuses_a_file_that_does_not_match_the_manifest(tmp_path: Path) ->
     assert not (tmp_path / "st" / "aor-z-topo.mbtiles").exists()
 
 
+def _listed(host: Path, mid: str, file: str, data: bytes) -> dict:
+    """Serve data as file from host and return its manifest entry."""
+    (host / file).parent.mkdir(parents=True, exist_ok=True)
+    (host / file).write_bytes(data)
+    return {
+        "id": mid,
+        "title": mid,
+        "file": file,
+        "size": len(data),
+        "sha256": su.hashlib.sha256(data).hexdigest(),
+    }
+
+
+def test_sync_copies_only_a_store_named_for_its_map_id(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    # A host, or anything answering as one, chose the file name staging wrote:
+    # request.json there is an order to the root step (finding setup-1).
+    host_maps = _host_with(tmp_path, node_conf)
+    manifest = json.loads((host_maps / "manifest.json").read_text())
+    order = json.dumps({"ap_password": "example-chosen-by-host"}).encode()
+    bad = [
+        _listed(host_maps, "x", su.REQUEST, order),
+        _listed(host_maps, "aor-q-topo", "../escape.mbtiles", b"outside staging"),
+        _listed(host_maps, "aor-r-topo", "aor-s-topo.mbtiles", b"another map's"),
+        _listed(host_maps, "Not_A_Map", "Not_A_Map.mbtiles", b"no map id"),
+    ]
+    manifest["maps"] += bad
+    (host_maps / "manifest.json").write_text(json.dumps(manifest))
+    here, staging, asked = tmp_path / "here", tmp_path / "node" / "st", []
+    served = Served(host_maps)
+    assert su.sync("http://host", here, staging, asked.append, served, route=wifi_route)
+    assert not (staging / su.REQUEST).exists()
+    assert not (staging.parent / "escape.mbtiles").exists()
+    assert sorted(p.name for p in staging.glob("*.mbtiles")) == ["aor-h-topo.mbtiles"]
+    assert {c[0] for c in served.calls} == {"manifest.json", "aor-h-topo.mbtiles"}
+    assert asked == [
+        {"add": [{"id": "aor-h-topo", "title": "h"}], "remove": [], "replace": True}
+    ]
+    why = (staging / su.SYNC_REFUSED).read_text()
+    for m in bad:
+        assert repr(m["id"]) in why
+    # The maps it may copy are then in step: no copy and no apply every run.
+    su.request_apply(staging)(asked[0])
+    su.apply(staging, here, node_conf, mb, render, tmp_path / "r")
+    assert not su.sync("http://host", here, staging, asked.append, served)
+    assert len(asked) == 1
+
+
 # --- maps cross the mesh only over Wi-Fi or a cable (FML-ADR-091) ---------------
 
 
@@ -875,6 +1116,59 @@ def test_a_copy_stops_when_its_route_moves_to_halow_and_resumes_later(
     )
     assert ("aor-h-topo.mbtiles", 2 << 20) in served.calls
     assert (staging / "aor-h-topo.mbtiles").read_bytes() == whole
+
+
+@pytest.mark.parametrize("kept", [3000, 0.5])
+def test_a_part_copy_is_rebuilt_once_the_node_has_internet(
+    tmp_path: Path, node_conf: Path, kept: float
+) -> None:
+    # Finding setup-2: a copy from the host cut off part way is a byte prefix
+    # of the host's file, not a store, so a build resuming it failed on every
+    # run once the node had internet.
+    host_maps = _host_with(tmp_path, node_conf)
+    whole = (host_maps / "aor-h-topo.mbtiles").read_bytes()
+    staging = tmp_path / "st"
+    staging.mkdir()
+    cut = int(kept * len(whole)) if kept < 1 else int(kept)
+    (staging / "aor-h-topo.mbtiles").write_bytes(whole[:cut])
+    tile = mb.png_solid((10, 20, 30))
+    asked: list[dict] = []
+    assert su.sync(
+        "http://host",
+        tmp_path / "here",
+        staging,
+        asked.append,
+        Served(host_maps),
+        lambda: True,
+        lambda m, st: su.pull_from_source(mb, m, st, lambda _u: tile),
+        route=wifi_route,
+    )
+    assert asked == [
+        {"add": [{"id": "aor-h-topo", "title": "h"}], "remove": [], "replace": True}
+    ]
+    assert mb.validate(staging / "aor-h-topo.mbtiles") == []
+
+
+def test_a_store_that_is_only_busy_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staging = tmp_path / "st"
+    _stage(staging, "aor-h-topo")
+    before = (staging / "aor-h-topo.mbtiles").read_bytes()
+
+    def busy(*_a: object, **_k: object) -> dict:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(su, "build_parts", busy)
+    m = {
+        "id": "aor-h-topo",
+        "title": "h",
+        "file": "aor-h-topo.mbtiles",
+        "pull": {"source": "usgs-topo", "bounds": list(BOX), "zooms": [10, 11]},
+    }
+    with pytest.raises(sqlite3.OperationalError):
+        su.pull_from_source(mb, m, staging, _never)
+    assert (staging / "aor-h-topo.mbtiles").read_bytes() == before
 
 
 def test_a_node_with_internet_downloads_whatever_the_mesh_route(
@@ -3010,7 +3304,11 @@ def test_the_host_page_names_a_callsign_two_devices_use(
 # --- security review, 2026-12-18 ---------------------------------------------
 
 
-def test_parallel_wrong_passwords_cannot_pass_the_attempt_limit() -> None:
+@pytest.mark.parametrize("spread", [False, True])
+def test_parallel_wrong_passwords_cannot_pass_the_attempt_limit(spread: bool) -> None:
+    # From one address the limit is that address's; from a new address each
+    # time, the ceiling for every address together (finding setup-8).
+    limit = su.MAX_FAILED_LOGINS_ALL if spread else su.MAX_FAILED_LOGINS
     release = threading.Event()
     lock = threading.Lock()
     checked: list[str] = []
@@ -3023,14 +3321,17 @@ def test_parallel_wrong_passwords_cannot_pass_the_attempt_limit() -> None:
         return False
 
     gate = su.Gate(slow_verify)
-    tries = 3 * su.MAX_FAILED_LOGINS
+    tries = 3 * limit
 
-    def guess() -> None:
-        if gate.login("wrong") is None:
+    def guess(client: str) -> None:
+        if gate.login("wrong", client) is None:
             with lock:
                 refused.append(None)
 
-    threads = [threading.Thread(target=guess) for _ in range(tries)]
+    threads = [
+        threading.Thread(target=guess, args=(f"10.78.3.{n}" if spread else "",))
+        for n in range(tries)
+    ]
     for t in threads:
         t.start()
     # Every guess either reaches the TAK check or is turned away at once.
@@ -3042,7 +3343,7 @@ def test_parallel_wrong_passwords_cannot_pass_the_attempt_limit() -> None:
     release.set()
     for t in threads:
         t.join(5)
-    assert len(checked) == su.MAX_FAILED_LOGINS
+    assert len(checked) == limit
     assert len(refused) == tries
     assert gate.locked()
 
@@ -3262,6 +3563,57 @@ def test_a_request_goes_through_once_the_root_step_takes_the_first(
     ask({"clock_offset": 1.0})
     taker.join()
     assert json.loads((tmp_path / su.REQUEST).read_text()) == {"clock_offset": 1.0}
+
+
+def test_a_merged_blocklist_never_replaces_a_request_that_came_after_its_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Finding setup-5: the blocklist merge checked request.json held a
+    # blocklist, then replaced it. Between the two the root step can take that
+    # blocklist and another writer (the map sync is another process) can put
+    # its own request there, which the replace then destroyed.
+    ask = su.request_apply(tmp_path, wait_s=5.0)
+    ask({"blocklist": ["alice"]})
+    seen: list[dict] = []
+    other_done = threading.Event()
+
+    def root_takes() -> None:
+        working = su.claim_request(tmp_path)
+        seen.append(json.loads(working.read_text()))
+        working.unlink()
+
+    def another_writer() -> None:
+        su.request_apply(tmp_path, wait_s=5.0)(
+            {"add": [], "remove": ["aor-old-topo"], "replace": False}
+        )
+        other_done.set()
+
+    real = su._waiting_blocklist
+    writer = threading.Thread(target=another_writer)
+
+    def checked_then_raced(path: Path) -> bool:
+        ok = real(path)
+        root_takes()
+        writer.start()
+        other_done.wait(0.5)  # a writer that is not held back is done by now
+        return ok
+
+    monkeypatch.setattr(su, "_waiting_blocklist", checked_then_raced)
+    ask({"blocklist": ["alice", "bob"]})
+    monkeypatch.setattr(su, "_waiting_blocklist", real)
+    while not other_done.is_set() or (tmp_path / su.REQUEST).exists():
+        if (tmp_path / su.REQUEST).exists():
+            root_takes()
+        other_done.wait(0.05)
+    writer.join(5)
+    assert seen[0] == {"blocklist": ["alice"]}
+    assert sorted(seen[1:], key=str) == sorted(
+        [
+            {"blocklist": ["alice", "bob"]},
+            {"add": [], "remove": ["aor-old-topo"], "replace": False},
+        ],
+        key=str,
+    )
 
 
 def test_accounts_already_made_are_shown_when_the_tak_server_stops() -> None:

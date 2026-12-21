@@ -64,6 +64,25 @@ die() {
 }
 say() { printf '\n== %s ==\n' "$*"; }
 
+# OpenTAKServer's database role, its database and PostGIS, made once, with the
+# role's password from the database URI in ENV_FILE (ots.env).
+# The password goes to psql on standard input, from printf, a shell builtin, so
+# it is on no command line: proc(5), /proc/[pid]/cmdline "holds the complete
+# command line for the process", which any local user can read. psql(1):
+# "ON_ERROR_STOP ... By default, command processing continues after an error";
+# set, a refused statement still fails the install as -c did.
+ots_database() {
+  dbpass=$(sed -n 's|^SQLALCHEMY_DATABASE_URI=.*ots:\([^@]*\)@.*|\1|p' "$1")
+  if ! runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='ots'" | grep -q 1; then
+    printf "CREATE ROLE ots LOGIN PASSWORD '%s';\n" "$dbpass" |
+      runuser -u postgres -- psql -q -v ON_ERROR_STOP=1
+  fi
+  if ! runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_database WHERE datname='ots'" | grep -q 1; then
+    runuser -u postgres -- psql -q -c "CREATE DATABASE ots OWNER ots;"
+  fi
+  runuser -u postgres -- psql -q -d ots -c "CREATE EXTENSION IF NOT EXISTS postgis;"
+}
+
 DEPLOYMENT='' NODE='' SECRETS='' MAPS='' LAB=0 STANDARD=0 OFFLINE=0
 BROWSER_UI='' BROWSER_UI_SHA256=''
 while [ $# -gt 0 ]; do
@@ -371,14 +390,7 @@ if [ "$SOFT_ROLE" = authority ]; then
     pg_ctlcluster "$PG" main start
   fi
   [ "$LAB" -eq 1 ] || systemctl enable --now postgresql
-  dbpass=$(sed -n 's|^SQLALCHEMY_DATABASE_URI=.*ots:\([^@]*\)@.*|\1|p' "$CONF/ots.env")
-  if ! runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='ots'" | grep -q 1; then
-    runuser -u postgres -- psql -q -c "CREATE ROLE ots LOGIN PASSWORD '$dbpass';"
-  fi
-  if ! runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_database WHERE datname='ots'" | grep -q 1; then
-    runuser -u postgres -- psql -q -c "CREATE DATABASE ots OWNER ots;"
-  fi
-  runuser -u postgres -- psql -q -d ots -c "CREATE EXTENSION IF NOT EXISTS postgis;"
+  ots_database "$CONF/ots.env"
 
   # RabbitMQ is OpenTAKServer's internal bus; nothing on the Wi-Fi may reach it.
   # rabbitmq-env.conf(5): NODE_IP_ADDRESS binds AMQP and ERL_EPMD_ADDRESS the
@@ -724,6 +736,12 @@ fi
 mesh_links=$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1])).get("mesh_links", [])))' "$CONF/node.json")
 for m in $mesh_links; do
   units="$units wpa_supplicant@$m"
+  # Started again when its radio comes back: the rendered ftx-device.conf
+  # stops it when the radio goes. This is the link systemctl enable makes for
+  # WantedBy=; systemctl add-wants refuses a device that is not plugged in.
+  install -d "/etc/systemd/system/sys-subsystem-net-devices-$m.device.wants"
+  ln -sfn /usr/lib/systemd/system/wpa_supplicant@.service \
+    "/etc/systemd/system/sys-subsystem-net-devices-$m.device.wants/wpa_supplicant@$m.service"
 done
 if [ "$ROLE" != authority ]; then
   # chrony's NetworkManager script marks a time source offline while no route
@@ -749,6 +767,7 @@ for old in /etc/systemd/network/15-ftx-mesh-*.network; do
   systemctl disable "wpa_supplicant@$m" 2>/dev/null || true
   rm -f "$old" "/etc/wpa_supplicant/wpa_supplicant-$m.conf"
   rm -rf "/etc/systemd/system/wpa_supplicant@$m.service.d"
+  rm -f "/etc/systemd/system/sys-subsystem-net-devices-$m.device.wants/wpa_supplicant@$m.service"
 done
 # Word splitting is intended: systemctl takes a unit list.
 # shellcheck disable=SC2086

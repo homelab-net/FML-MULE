@@ -62,11 +62,13 @@ THE RULES IT HOLDS, and where they come from:
   same uid whether a client reaches it over IP or LoRa. A uid that already
   belongs to a client on this gateway's own server is refused as a claim and
   replaced by a minted one (``FMLR-<node>-<callsign>``), as is a sender that
-  carried none.
+  carried none. A LoRa radio that used a phone's uid before the phone was heard
+  speaks for it only until the phone's own position arrives on this side.
 - **Loop prevention** is by sender: anything whose sender uid is this gateway's
   own, or a remote EUD's uid it relays for, is an echo and is dropped; a
-  chat reaching several of its sessions is acted on once (by messageId). This
-  does NOT dedupe across two gateways attached to one server: with the IP mesh
+  chat reaching several of its sessions is acted on once (by messageId, or by
+  what its sender put in it where it has none). This does NOT dedupe across
+  two gateways attached to one server: with the IP mesh
   up, two gateways would each relay the same traffic. ``--standby-while-reachable``
   is the fix (plan S3): such a gateway relays nothing, either way, while it can
   open a TCP connection to the authority, and only after FAILOVER_AFTER failed
@@ -215,7 +217,20 @@ TASK_FAILED_EXIT = 70
 # every 30 s, so a server that lost power is noticed within about a minute.
 SERVER_SILENT_MS = 30_000
 # What one malformed or impossible message can raise while it is translated.
-BAD_MESSAGE = (ValueError, OverflowError, TypeError, AttributeError, LookupError)
+# RecursionError too: a frame the depth check missed must still cost only itself.
+BAD_MESSAGE = (
+    ValueError,
+    OverflowError,
+    TypeError,
+    AttributeError,
+    LookupError,
+    RecursionError,
+)
+#: Deepest element nesting a CoT event may have, the event itself being 1. Real
+#: CoT goes four or five deep (event/detail/__chat/chatgrp); ElementTree writes
+#: an event out again by recursion, so a deeply nested one, which fits in one
+#: 142-byte LoRa transfer once compressed, ended the gateway (bug hunt).
+COT_DEPTH_MAX = 32
 # How often the gateway tells systemd it is alive, when started with
 # Type=notify and WatchdogSec= (templates/units/ftx-lora-gw.service).
 WATCHDOG_PING_S = 30.0
@@ -226,6 +241,15 @@ FORWARDER_GAP_S = 2.0
 TEXT_FRAMING_BYTES = 2
 QUEUE_MAX = 50
 QUEUE_AGE_S = 120.0
+#: Entries each per-uid table holds at most; the least recently set goes first.
+#: Positions from made-up uids, on the access network or the server, grew them
+#: without limit (bug hunt: 20,000 in one instant). Far above the people an
+#: exercise has, so a real one is evicted only by a flood.
+UID_TABLE_MAX = 1024
+#: Positions put on LoRa per pli_interval_s, every sender together: half the
+#: held-packet queue, so positions alone never fill it and push chat out. Each
+#: made-up uid used to get its own position on the air (bug hunt).
+PLI_BUDGET = QUEUE_MAX // 2
 #: Places in the radio's send queue kept for the heartbeat and acknowledgements.
 #: With no place left, meshtastic 2.7's sendData() sleeps until there is one, and
 #: this whole program with it: with 48 chats a minute the standby heard no
@@ -244,6 +268,13 @@ PROXY_IDLE_S = 900.0
 #: After a phone's own position arrives from the server, it is connected itself:
 #: for this long the gateway opens no session on its behalf (BB-50).
 DIRECT_S = 60.0
+#: The wait before reconnecting to the server, doubled after each try that does
+#: not connect, up to RECONNECT_MAX_S, and back to the first once one connects.
+#: A fixed 2 s had the gateway and each of its sessions for people behind
+#: another node (up to PROXY_TOTAL) retry a server that was down every 2 s (bug
+#: hunt). The cap stays short of QUEUE_AGE_S, so held items outlive one wait.
+RECONNECT_FIRST_S = 2.0
+RECONNECT_MAX_S = 30.0
 #: The platform this program names in the positions it builds.
 GW_PLATFORM = "FML-LORA-GW"
 #: ATAK's default multicast groups, for a gateway with no TAK server behind it
@@ -291,6 +322,15 @@ HEARTBEAT_S = 60.0
 #: A host handing over sends three heartbeats this far apart, then stops.
 HANDOVER_REPEAT_S = 10.0
 HEARTBEAT_MAX = 120
+#: How far ahead of this node's clock the floor for a sender's next counter may
+#: be set. A sender's counter is its clock (next_heartbeat_seq), so one further
+#: ahead is a wrong clock or a forgery by a holder of NODES_KEY: it is still
+#: taken, but the floor kept is at most this far ahead of now. One forged
+#: counter near 2**53 used to refuse the real host's heartbeats for good (bug
+#: hunt); now for this long at most. A judgement, not a measurement: well over
+#: the skew between two clocks chrony keeps together, and short of the hours a
+#: lock-out used to last at least.
+HEARTBEAT_AHEAD_S = 600.0
 #: Hex digits of the SHA-256 of the host's blocked-users.map that a heartbeat
 #: carries, so a standby can tell whether its copy has the host's latest
 #: blocks (Program Owner, 2026-12-18). The same rule as
@@ -414,6 +454,22 @@ def cot_bytes(ev: ET.Element) -> bytes:
         for key, value in list(el.attrib.items()):
             el.attrib[key] = XML_ILLEGAL.sub("", value)
     return ET.tostring(ev)
+
+
+def parse_cot(xml: bytes) -> ET.Element:
+    """Parse one CoT event, refusing one nested deeper than COT_DEPTH_MAX.
+
+    Raises ET.ParseError for both, so every caller's refusal covers both.
+    Expat resolves no external entities, so this is not an XXE path.
+    """
+    ev = ET.fromstring(xml)  # noqa: S314
+    level, depth = [ev], 1  # the elements at one depth, without recursion
+    while level:
+        if depth > COT_DEPTH_MAX:
+            raise ET.ParseError(f"CoT nested deeper than {COT_DEPTH_MAX}")
+        level = [child for el in level for child in el]
+        depth += 1
+    return ev
 
 
 def build_node_position(
@@ -579,7 +635,10 @@ def read_heartbeat(
     It counts only on that channel, with a tag made with the nodes' key, from
     the radio it names, and with a counter above the last one accepted from
     that radio, which ``seen`` holds and this updates. Anything else,
-    malformed or oversized included, is dropped.
+    malformed or oversized included, is dropped. The floor kept is no more
+    than HEARTBEAT_AHEAD_S ahead of this node's clock, so a counter further
+    ahead than that is not refused again as a replay until the clock nears it:
+    the price of a forged counter not shutting the real host out.
     """
     d = packet.get("decoded") or {}
     if packet.get("channel", 0) != channel or d.get("portnum") not in (
@@ -615,18 +674,28 @@ def read_heartbeat(
         and all(c in "0123456789abcdef" for c in blocked)
     ):
         return None
-    seen[sender] = seq
+    seen[sender] = max(seen.get(sender, 0), min(seq, ahead_floor(time.time())))
     out = {"from": sender, "epoch": epoch, "state": state}
     if blocked is not None:
         out["blocked"] = blocked
     return out
 
 
-def parse_endpoint(endpoint: str) -> tuple[str, int] | None:
+def ahead_floor(wall: float) -> int:
+    """Return the highest counter floor a heartbeat may leave at time ``wall``."""
+    return int(wall + HEARTBEAT_AHEAD_S)
+
+
+def parse_endpoint(endpoint: str, loopback: bool = False) -> tuple[str, int] | None:
     """Return (IPv4 address, port) for a phone's "host:port:tcp" SA endpoint.
 
     Anything else (a server contact's "*:-1:stcp", UDP, a name) is None: the
     gateway sends direct messages only to an address it can open by itself.
+    So is its own host (loopback, or 0.0.0.0, which Linux opens as loopback):
+    a phone is never there, and any device on the access network can send an
+    SA, so it would have the gateway write into a local-only service (bug
+    hunt). ``loopback`` allows it, for a lab twin whose access network is
+    loopback.
     """
     parts = endpoint.split(":")
     if len(parts) != 3 or parts[2].lower() != "tcp":
@@ -636,7 +705,12 @@ def parse_endpoint(endpoint: str) -> tuple[str, int] | None:
         port = int(parts[1])
     except ValueError:
         return None
-    if addr.is_unspecified or addr.is_multicast or not 0 < port < 65536:
+    if (
+        addr.is_unspecified
+        or (addr.is_loopback and not loopback)
+        or addr.is_multicast
+        or not 0 < port < 65536
+    ):
         return None
     return str(addr), port
 
@@ -735,6 +809,8 @@ class Translator:
     # Multicast mode: the endpoint remote contacts carry, so a phone sends their
     # direct messages to this gateway ("" means via the server).
     own_endpoint: str = ""
+    # A lab twin whose "access network" is loopback: its phones are there too.
+    loopback_phones: bool = False
     # The name on a notice to a sender whose message did not go out.
     own_callsign: str = "FML gateway"
     roster: dict[str, str] = field(default_factory=dict)  # uid -> uid (IP side)
@@ -762,6 +838,8 @@ class Translator:
     pin_from_lora: dict[str, float] = field(default_factory=dict)
     pin_sent: dict[str, tuple[str, float]] = field(default_factory=dict)
     pin_times: list[tuple[float, int]] = field(default_factory=list)
+    # When each position went on the air, for PLI_BUDGET.
+    pli_times: list[float] = field(default_factory=list)
 
     def mesh_uid(self, node: str, callsign: str) -> str:
         """Return the uid this gateway mints for one EUD behind a remote MULE.
@@ -883,7 +961,7 @@ class Translator:
             # Meshtastic path, say) re-sent what this gateway transmitted.
             return [Refused("echo of a uid this gateway put on LoRa")]
         uid = self.remote_uid(m)
-        self.mesh_eud[uid] = (m.node, m.callsign)
+        remember(self.mesh_eud, uid, (m.node, m.callsign))
         if m.kind == "pli":
             if m.point is None:
                 return [Refused("LoRa PLI without a position")]
@@ -916,9 +994,7 @@ class Translator:
     def from_tak(self, xml: bytes, now: float) -> list[Action]:
         """Decide what one server CoT event becomes on the LoRa side."""
         try:
-            # Expat resolves no external entities, so this is not an XXE path;
-            # a hostile frame can at worst raise, which is handled.
-            ev = ET.fromstring(xml)  # noqa: S314
+            ev = parse_cot(xml)
         except ET.ParseError:
             return [Refused("unparseable CoT")]
         typ, uid = ev.get("type", ""), ev.get("uid", "")
@@ -926,7 +1002,7 @@ class Translator:
         if det is None:
             return []
         if typ == "b-t-f":
-            return self._chat(det)
+            return self._chat(ev, det)
         if typ.startswith("a-f-") and is_person(det):
             return self._pli(ev, det, uid, now)
         if is_pin_type(typ) and not is_person(det):
@@ -937,7 +1013,7 @@ class Translator:
 
     def _lora_pin(self, m: LoraIn, now: float) -> list[Action]:
         try:
-            ev = ET.fromstring(m.cot)  # noqa: S314 - expat, no external entities
+            ev = parse_cot(m.cot)
         except ET.ParseError:
             return [Refused("port 257 CoT does not parse")]
         typ, uid = ev.get("type", ""), ev.get("uid", "")
@@ -951,7 +1027,7 @@ class Translator:
         sent = self.pin_sent.get(uid)
         if sent and now - sent[1] < PIN_REPEAT_S:
             return [Refused("echo of a pin this gateway put on LoRa")]
-        self.pin_from_lora[uid] = now
+        remember(self.pin_from_lora, uid, now)
         return [TakOut(ET.tostring(ev), "", m.callsign)]
 
     def _pin(self, ev: ET.Element, uid: str, now: float) -> list[Action]:
@@ -978,12 +1054,12 @@ class Translator:
         if sum(n for _t, n in self.pin_times) + packets > PIN_PACKET_BUDGET:
             return [Refused("pin airtime budget used up")]
         self.pin_times.append((now, packets))
-        self.pin_sent[uid] = (content, now)
+        remember(self.pin_sent, uid, (content, now))
         contact = det.find("contact") if det is not None else None
         callsign = contact.get("callsign", uid) if contact is not None else uid
         return [LoraOut("cot", "^all", callsign, uid=uid, cot=body)]
 
-    def _chat(self, det: ET.Element) -> list[Action]:
+    def _chat(self, ev: ET.Element, det: ET.Element) -> list[Action]:
         chat, rem = det.find("__chat"), det.find("remarks")
         if chat is None or rem is None or not (rem.text or "").strip():
             return []
@@ -994,21 +1070,20 @@ class Translator:
         if self.is_echo(sender_uid or ""):
             return []  # an echo: expected on every session the gateway holds
         # The same chat reaches every proxy session the gateway holds; act once.
-        mid = chat.get("messageId", "")
-        if mid:
-            now = time.monotonic()
-            self.seen_chat = {
-                k: t for k, t in self.seen_chat.items() if now - t < SEEN_MESSAGE_TTL_S
-            }
-            key = f"{sender_uid or ''}{SMUGGLE_SEPARATOR}{mid}"
-            if key in self.seen_chat:
-                return []
-            self.seen_chat[key] = now
+        # A chat without a messageId (not every client sends one) is told
+        # apart by what its sender put in it, or it went out once per session.
+        mid = chat.get("messageId", "") or chat_digest(ev, chat.get("id", ""), rem.text)
+        now = time.monotonic()
+        self.seen_chat = {
+            k: t for k, t in self.seen_chat.items() if now - t < SEEN_MESSAGE_TTL_S
+        }
+        key = f"{sender_uid or ''}{SMUGGLE_SEPARATOR}{mid}"
+        if key in self.seen_chat:
+            return []
+        remember(self.seen_chat, key, now)
         sender = chat.get("senderCallsign", "?")
         if sender_uid:
-            self.roster[sender_uid] = sender_uid
-            self.callsign_key[sender] = sender_uid
-            self.current_callsign[sender_uid] = sender
+            self._know(sender_uid, sender)
         room, chat_id = chat.get("chatroom", ""), chat.get("id", "")
         text = rem.text.strip()
         if chat_id in self.rooms:
@@ -1037,7 +1112,7 @@ class Translator:
         if any(len(v.encode()) > limit for v, limit in fields):
             return self._too_long(sender, uid)
         if uid:
-            self.sent_uid[uid] = time.monotonic()
+            remember(self.sent_uid, uid, time.monotonic())
         return [LoraOut("chat", dest, sender, to=to, text=text, uid=uid)]
 
     def _too_long(self, sender: str, uid: str) -> list[Action]:
@@ -1056,14 +1131,14 @@ class Translator:
             return []  # an echo: expected on every session the gateway holds
         contact = det.find("contact")
         callsign = contact.get("callsign", uid) if contact is not None else uid
-        self.roster[uid] = uid
-        self.callsign_key[callsign] = uid
-        self.current_callsign[uid] = callsign
+        self._know(uid, callsign)
         direct = (
-            parse_endpoint(contact.get("endpoint", "")) if contact is not None else None
+            parse_endpoint(contact.get("endpoint", ""), self.loopback_phones)
+            if contact is not None
+            else None
         )
         if direct is not None:
-            self.endpoints[uid] = direct
+            remember(self.endpoints, uid, direct)
         if self.lora_format == "text":
             return []  # the stock app cannot show a TAK position
         last = self.last_pli.get(uid)
@@ -1080,9 +1155,19 @@ class Translator:
             return [Refused("PLI without a usable point")]
         if not on_globe(*point[:2]):
             return [Refused("PLI position is not on the globe")]
-        self.last_pli[uid] = now
-        self.sent_uid[uid] = now
+        self.pli_times = [t for t in self.pli_times if now - t < self.pli_interval_s]
+        if len(self.pli_times) >= PLI_BUDGET:
+            return [Refused("position airtime budget used up")]
+        self.pli_times.append(now)
+        remember(self.last_pli, uid, now)
+        remember(self.sent_uid, uid, now)
         return [LoraOut("pli", "^all", callsign, point=point, uid=uid)]
+
+    def _know(self, uid: str, callsign: str) -> None:
+        """Record a client of this side: its uid, and the name it goes by now."""
+        remember(self.roster, uid, uid)
+        remember(self.callsign_key, callsign, uid)
+        remember(self.current_callsign, uid, callsign)
 
 
 # ---------------------------------------------------------------- runtime
@@ -1280,6 +1365,36 @@ def task_ended(task: asyncio.Task) -> None:
     os._exit(TASK_FAILED_EXIT)
 
 
+EVENT_END = b"</event>"
+
+
+async def read_frame(reader: asyncio.StreamReader) -> bytes | None:
+    """Return the server's next frame, up to and including ``</event>``.
+
+    None for an event longer than the reader's limit (PyTAK's is asyncio's
+    default, 64 KiB): it is read past and dropped, so it costs only itself.
+    readuntil() raised LimitOverrunError, which ended the session, and the
+    server sent the same event after the reconnect (bug hunt). That error
+    leaves the data in the buffer and says how much of it can go.
+    """
+    try:
+        return await reader.readuntil(EVENT_END)
+    except asyncio.LimitOverrunError as e:
+        await reader.readexactly(e.consumed)
+    while True:  # the rest of the long event, up to its end
+        try:
+            await reader.readuntil(EVENT_END)
+            return None
+        except asyncio.LimitOverrunError as e:
+            await reader.readexactly(e.consumed)
+
+
+def reconnect_delay(failures: int) -> float:
+    """Return the wait after ``failures`` tries in a row that did not connect."""
+    doublings = min(max(failures - 1, 0), 32)  # 2**32 is past any cap
+    return min(RECONNECT_FIRST_S * 2**doublings, RECONNECT_MAX_S)
+
+
 def lose_silent_server(writer: asyncio.StreamWriter) -> None:
     """Have the kernel drop a connection whose data stays unacknowledged."""
     sock, option = writer.get_extra_info("socket"), "TCP_USER_TIMEOUT"
@@ -1317,7 +1432,7 @@ def clock_sample(xml: bytes, now: float) -> tuple[str, float] | None:
     anything else.
     """
     try:
-        ev = ET.fromstring(xml)  # noqa: S314 (expat; see from_tak)
+        ev = parse_cot(xml)
     except ET.ParseError:
         return None
     takv = ev.find("detail/takv")
@@ -1343,7 +1458,7 @@ def own_position(xml: bytes) -> tuple[str, str] | None:
     phones it hears over LoRa.
     """
     try:
-        ev = ET.fromstring(xml)  # noqa: S314 (expat; see from_tak)
+        ev = parse_cot(xml)
     except ET.ParseError:
         return None
     takv, contact = ev.find("detail/takv"), ev.find("detail/contact")
@@ -1362,12 +1477,31 @@ def is_pin_type(typ: str) -> bool:
     return typ.startswith(PIN_TYPE_PREFIXES)
 
 
+def chat_digest(ev: ET.Element, chat_id: str, text: str) -> str:
+    """Stand in for a chat's missing messageId: what its sender put in it."""
+    parts = (ev.get("uid", ""), ev.get("time", ""), chat_id, text)
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:32]
+
+
 def content_key(ev: ET.Element) -> str:
     """Return what makes a pin different, leaving out its times."""
     keep = ET.Element("k", {"type": ev.get("type", "")})
     for child in ev:
         keep.append(child)
     return ET.tostring(keep).decode()
+
+
+def is_minted(uid: str) -> bool:
+    """Whether a uid is one this gateway made up for a remote EUD (mesh_uid)."""
+    return uid.startswith(MESH_PREFIX)
+
+
+def remember(table: dict[str, Any], key: str, value: object) -> None:
+    """Set ``table[key]``, keeping UID_TABLE_MAX entries, the oldest going first."""
+    table.pop(key, None)  # re-inserted, so the order is by when it was last set
+    table[key] = value
+    while len(table) > UID_TABLE_MAX:
+        table.pop(next(iter(table)))
 
 
 def node_uid(node: str) -> str:
@@ -1585,6 +1719,7 @@ class Gateway:
         if self.multicast:
             # Phones send remote contacts' direct messages here (DIRECT_PORT).
             self.tr.own_endpoint = f"{a.multicast_if}:{DIRECT_PORT}:tcp"
+            self.tr.loopback_phones = ipaddress.IPv4Address(a.multicast_if).is_loopback
         self.direct_open = 0
         self.writer: asyncio.StreamWriter | None = None
         self.pending: list[tuple[float, bytes]] = []
@@ -1916,13 +2051,16 @@ class Gateway:
             return
         uid, callsign = who
         now = time.monotonic()
-        self.direct = {
-            **{k: t for k, t in self.direct.items() if now - t < DIRECT_S},
-            **{name: now for name in who if name},
-        }
+        self.direct = {k: t for k, t in self.direct.items() if now - t < DIRECT_S}
+        for name in who:
+            if name:
+                remember(self.direct, name, now)
         self.tr.mesh_eud.pop(uid, None)  # no longer an echo of this gateway
         for p in self.proxies.values():
-            if p.released or (p.uid != uid and p.callsign != callsign):
+            # A remote EUD that carried its own uid is that uid; only a minted
+            # one, which has nothing else, is matched by name (bug hunt).
+            same = p.uid == uid or (is_minted(p.uid) and p.callsign == callsign)
+            if p.released or not same:
                 continue
             p.released = True
             log("proxy released: the phone is connected", uid=p.uid)
@@ -1930,12 +2068,13 @@ class Gateway:
                 p.writer.close()  # ends the session's read
 
     def connected_itself(self, out: TakOut) -> bool:
-        """Whether the phone a LoRa message names was just heard directly."""
+        """Whether the phone a LoRa message names was just heard directly.
+
+        By name only for a minted uid, as in release_direct.
+        """
         now = time.monotonic()
-        return any(
-            now - self.direct.get(name, -DIRECT_S) < DIRECT_S
-            for name in (out.via, out.callsign)
-        )
+        names = (out.via, out.callsign) if is_minted(out.via) else (out.via,)
+        return any(now - self.direct.get(name, -DIRECT_S) < DIRECT_S for name in names)
 
     async def proxy_send(self, out: TakOut) -> bool:
         """Send on the remote EUD's own session; False means use the main one."""
@@ -1973,9 +2112,12 @@ class Gateway:
 
     async def proxy_loop(self, p: Proxy) -> None:
         """Hold one remote EUD's session open, reconnecting, until it goes idle."""
+        failures = 0
         while not p.released and time.monotonic() - p.last_used < PROXY_IDLE_S:
+            failures += 1
             try:
                 reader, p.writer = await self.connect()
+                failures = 1  # connected: the next wait starts over
                 lose_silent_server(p.writer)
                 p.writer.write(self.proxy_sa(p))
                 await p.writer.drain()
@@ -1991,10 +2133,11 @@ class Gateway:
                         last_sa = time.monotonic()
                     wait = max(1.0, PROXY_SA_REFRESH_S - (time.monotonic() - last_sa))
                     try:
-                        frame = await asyncio.wait_for(
-                            reader.readuntil(b"</event>"), wait
-                        )
+                        frame = await asyncio.wait_for(read_frame(reader), wait)
                     except TimeoutError:
+                        continue
+                    if frame is None:
+                        self.too_long("proxy")
                         continue
                     start = frame.find(b"<event")
                     if start >= 0:
@@ -2010,7 +2153,7 @@ class Gateway:
             if p.writer is not None:
                 p.writer.close()
             p.writer = None
-            await asyncio.sleep(2)
+            await asyncio.sleep(reconnect_delay(failures))
         self.proxies.pop(p.uid, None)
         log("proxy closed" if p.released else "proxy closed (idle)", uid=p.uid)
 
@@ -2043,15 +2186,23 @@ class Gateway:
             await self.tak_send(data)
         while True:
             try:
-                frame = await reader.readuntil(b"</event>")
+                frame = await read_frame(reader)
             except asyncio.IncompleteReadError:
                 raise ConnectionError("server closed") from None
+            if frame is None:
+                self.too_long("tak")
+                continue
             start = frame.find(b"<event")
             if start >= 0:
                 self.release_direct(frame[start:])
                 self.note_clock(frame[start:], time.time())
             if start >= 0 and self.relaying():
                 self.take(frame[start:], "tak")
+
+    def too_long(self, source: str) -> None:
+        """Count and log an event dropped for being over the read limit."""
+        self.stats["refused"] += 1
+        log("bad message dropped", source=source, err="event over the read limit")
 
     async def keepalive(self) -> None:
         """Re-send this gateway's SA every 30 s (server mode only)."""
@@ -2168,6 +2319,12 @@ class Gateway:
         start = data.find(b"<event")
         if start < 0:
             return
+        who = own_position(data[start:])
+        if who is not None:
+            # The phone is here. A LoRa radio that sent under its uid first no
+            # longer speaks for it, and its own traffic is no echo (bug hunt; a
+            # server-mode gateway does the same in release_direct).
+            self.tr.mesh_eud.pop(who[0], None)
         if not self.relaying():
             self.stats["standby_dropped"] += 1
             return
@@ -2281,7 +2438,9 @@ class Gateway:
         self.nodes_ch, self.hb_key = found[0], heartbeat_key(secret)
         try:
             seen = json.loads(Path(self.a.heartbeat_seen).read_text())
-            self.hb_seen = {str(k): int(v) for k, v in seen.items()}
+            # A floor set before HEARTBEAT_AHEAD_S existed may be far ahead.
+            cap = ahead_floor(time.time())
+            self.hb_seen = {str(k): min(int(v), cap) for k, v in seen.items()}
         except (OSError, ValueError, TypeError, AttributeError):
             self.hb_seen = {}
 
@@ -2334,12 +2493,16 @@ class Gateway:
         # the clock, and "at" moves with the clock.
         offset, mono = round(sample[1], 3), round(time.monotonic(), 1)
         before = self.clock.get(sample[0], {}).get("recent", [])
-        self.clock[sample[0]] = {
-            "offset": offset,
-            "at": int(now),
-            "mono": mono,
-            "recent": [*before, [offset, mono]][-CLOCK_RECENT:],
-        }
+        remember(
+            self.clock,
+            sample[0],
+            {
+                "offset": offset,
+                "at": int(now),
+                "mono": mono,
+                "recent": [*before, [offset, mono]][-CLOCK_RECENT:],
+            },
+        )
         if abs(now - self.clock_written) >= CLOCK_WRITE_S:
             self.clock_written = now
             self.clock = {
@@ -2429,7 +2592,13 @@ class Gateway:
         if self.multicast:
             await self.multicast_session()
             return
+        await self.tak_loop()
+
+    async def tak_loop(self) -> None:
+        """Keep the server session up, waiting longer after each failed try."""
+        failures = 0
         while True:
+            connects = self.stats["connects"]
             try:
                 await self.session()
             except (OSError, ConnectionError, asyncio.LimitOverrunError) as e:
@@ -2437,7 +2606,8 @@ class Gateway:
             if self.writer is not None:
                 self.writer.close()
             self.writer = None
-            await asyncio.sleep(2)
+            failures = 1 if self.stats["connects"] != connects else failures + 1
+            await asyncio.sleep(reconnect_delay(failures))
 
 
 def main() -> None:

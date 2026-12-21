@@ -70,6 +70,9 @@ IP = "/usr/sbin/ip"
 IW = "/usr/sbin/iw"
 BATCTL = "/usr/sbin/batctl"
 VCGENCMD = "/usr/bin/vcgencmd"
+#: The longest any command may run. Each answers in well under a second; one
+#: that hangs reads as ``unknown`` instead of holding the page.
+COMMAND_TIMEOUT_S = 5
 
 Check = Callable[[], str]
 
@@ -88,7 +91,7 @@ def unit_active(unit: str) -> Check:
                 ],
                 capture_output=True,
                 text=True,
-                timeout=5,
+                timeout=COMMAND_TIMEOUT_S,
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired):
@@ -552,7 +555,7 @@ def output(cmd: list[str]) -> str | None:
     """Return a command's output, or None when it cannot run or fails."""
     try:
         r = subprocess.run(  # noqa: S603 (fixed argv, no shell)
-            cmd, capture_output=True, text=True, timeout=5, check=False
+            cmd, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, check=False
         )
     except (OSError, subprocess.TimeoutExpired):
         return None

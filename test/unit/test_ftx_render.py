@@ -1159,6 +1159,36 @@ def test_a_mesh_supplicant_is_restarted_when_it_fails(tmp_path: Path) -> None:
     assert "Restart=always" in lines and "StartLimitIntervalSec=0" in lines
 
 
+def test_a_mesh_supplicant_stops_with_its_radio_and_starts_when_it_returns(
+    tmp_path: Path,
+) -> None:
+    """PR #296: a supplicant outlived its radio; BindsTo= alone never restarted it.
+
+    The container test is test/ftx-2027-iec/mesh-device-bind.sh.
+    """
+    links = [
+        {"interface": r.MESH_NAMES["wifi"], "bearer": "wifi"},
+        {"interface": r.MESH_NAMES["halow"], "bearer": "halow"},
+    ]
+    n = {**node("mule-b"), "mesh_links": links}
+    out = tmp_path / "out"
+    r.render(_halow_dep(), n, _mesh_secrets(tmp_path), out)
+    device = "sys-subsystem-net-devices-%i.device"
+    for link in links:
+        d = out / f"etc/systemd/system/wpa_supplicant@{link['interface']}.service.d"
+        lines = (d / "ftx-device.conf").read_text().splitlines()
+        assert f"BindsTo={device}" in lines and f"After={device}" in lines
+        assert "Restart=always" in (d / "ftx-restart.conf").read_text()  # kept
+    install = (EX.parent / "install.sh").read_text()
+    loop = install.split("for m in $mesh_links; do")[1].split("\ndone\n")[0]
+    wants = "/etc/systemd/system/sys-subsystem-net-devices-$m.device.wants"
+    assert f'install -d "{wants}"' in loop
+    assert f'"{wants}/wpa_supplicant@$m.service"' in loop
+    assert "/usr/lib/systemd/system/wpa_supplicant@.service" in loop
+    cleanup = install.split("for old in /etc/systemd/network/15-ftx-mesh-*")[1]
+    assert f'rm -f "{wants}/wpa_supplicant@$m.service"' in cleanup.split("done")[0]
+
+
 def test_typed_names_are_escaped_on_the_participant_page(tmp_path: Path) -> None:
     """BB-22."""
     out = tmp_path / "out"
