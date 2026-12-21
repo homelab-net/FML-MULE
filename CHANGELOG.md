@@ -22,6 +22,20 @@ A file laid out otherwise is handed over as made, with a warning; the iPhone
 file is unchanged. A map title can no longer break its source file. ATAK
 importing it on a phone waits on owner test O-4.
 
+### Setup page and mesh links: faults from a code hunt
+
+- A map store without its zooms, format or attribution is refused before it
+  moves. It used to be moved in and then fail, installed but off the map list.
+- The area picker's tile route answers only for tiles inside the world down to
+  the picker's own zoom; a zoom of 64 overflowed sqlite and failed the request.
+- An MGRS column letter from another zone's set is refused instead of placing
+  the square far outside its zone.
+- A mesh link the kernel holds dormant (lower layer up, not running) is no
+  longer read as joined. It joined bat0 and left it again on every run, and
+  the status page called it joined.
+- A mesh radio missing from the node's links reads bad on the status page, not
+  unknown.
+
 ### Map tools and install: faults from a code hunt
 
 - A store with NAIP photo tiles is marked copy-only, so a node copies it and

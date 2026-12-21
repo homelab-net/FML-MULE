@@ -26,10 +26,10 @@ spec.loader.exec_module(rec)
 POSITIONS = (
     "time_utc,callsign,device_uid,latitude,longitude,height_m,speed_mps,"
     "course_deg,battery,fix_source\n"
-    "2027-01-23T15:00:00Z,ALPHA,uid-a,38.80,-104.80,1800,,,90,GPS\n"
-    "2027-01-23T15:01:00Z,ALPHA,uid-a,38.81,-104.81,1801,1.2,45,89,GPS\n"
-    "2027-01-23T15:00:30Z,BRAVO,uid-b,38.90,-104.90,1900,,,,GPS\n"
-    "2027-01-23T15:02:00Z,BRAVO,uid-b,999,-104.90,1900,,,,GPS\n"
+    "2027-01-23T15:00:00Z,ALPHA,uid-a,38.00,-98.00,400,,,90,GPS\n"
+    "2027-01-23T15:01:00Z,ALPHA,uid-a,38.01,-98.01,401,1.2,45,89,GPS\n"
+    "2027-01-23T15:00:30Z,BRAVO,uid-b,38.10,-98.10,500,,,,GPS\n"
+    "2027-01-23T15:02:00Z,BRAVO,uid-b,999,-98.10,500,,,,GPS\n"
 )
 CHAT = (
     "time_utc,sender,sender_uid,room,message,latitude,longitude\n"
@@ -67,14 +67,14 @@ def test_coordinates_are_longitude_first_and_impossible_ones_dropped(
     rec.export(out, fake_query)
     geo = json.loads((out / "positions.geojson").read_text())
     assert len(geo["features"]) == 3  # the latitude 999 row is dropped
-    assert geo["features"][0]["geometry"]["coordinates"] == [-104.8, 38.8]
+    assert geo["features"][0]["geometry"]["coordinates"] == [-98.0, 38.0]
     kml = ET.parse(out / "tracks.kml").getroot()  # noqa: S314 - written by this test
     ns = {"k": rec.KML_NS}
     marks = {
         m.find("k:name", ns).text: m.find("k:LineString/k:coordinates", ns).text
         for m in kml.iter(f"{{{rec.KML_NS}}}Placemark")
     }
-    assert marks == {"ALPHA": "-104.8,38.8 -104.81,38.81", "BRAVO": "-104.9,38.9"}
+    assert marks == {"ALPHA": "-98.0,38.0 -98.01,38.01", "BRAVO": "-98.1,38.1"}
 
 
 def test_only_a_devices_own_positions_count_and_the_query_is_read_only() -> None:

@@ -126,19 +126,19 @@ def test_the_null_address_is_not_an_equipment_identifier() -> None:
 def test_position_is_redacted_even_though_it_is_a_number() -> None:
     """Latitude arrives as a JSON number, which no string pass can see."""
     document = _doc(x="noise")
-    document["position"] = {"latitude": 38.94836, "longitude": -104.73636}
+    document["position"] = {"latitude": 38.14836, "longitude": -97.93636}
     out = scrub.scrub_document(document)
     rendered = str(out)
-    assert "38.94836" not in rendered
-    assert "104.73636" not in rendered
+    assert "38.14836" not in rendered
+    assert "97.93636" not in rendered
     assert out["scrub_manifest"]["redacted"]["POSITION"] == 2
 
 
 def test_position_is_redacted_inside_a_text_blob() -> None:
     """`--info` is text with JSON in it, so walk() never sees these fields."""
-    out = scrub.scrub_document(_doc(info='"latitudeI": 389483600, "altitude": 2098'))
-    assert "389483600" not in str(out)
-    assert "2098" not in str(out)
+    out = scrub.scrub_document(_doc(info='"latitudeI": 381483600, "altitude": 698'))
+    assert "381483600" not in str(out)
+    assert "698" not in str(out)
 
 
 def test_secret_psk_is_redacted_but_the_public_default_is_kept() -> None:
