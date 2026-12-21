@@ -14,6 +14,27 @@ this program needs them visible:
 
 ## Unreleased
 
+### FTX renderer: values that reach a configuration line (code hunt)
+
+- A Wi-Fi name with a line break in it, typed on the setup page, became extra
+  lines in the access point's hostapd.conf, so whoever named the network could
+  set any access point setting. `ftx_render.py check` and `render` now refuse a
+  Wi-Fi name that is not 1 to 32 bytes of printable text, and `render` refuses
+  a Wi-Fi password, mesh passphrase or nodes' key with a line break in it.
+- The access point and uplink interface names and the Meshtastic channel name
+  went into systemd units unchecked: `wl-ap0` bound the access point to a
+  device that never appears, and `%` or a leading `-` changed the gateway's
+  command line. They are now checked: interfaces lowercase letters and digits,
+  the channel name up to 11 letters, digits, `_` or `-`.
+- A fixed address (the host's or a node's) inside a node's DHCP range was
+  accepted, so a node could hand it to a phone. `check` now refuses it.
+- `check` passed some files `render` then refused: a node index with no DHCP
+  range in a small prefix, a `browser_map_local_https` that is not true or
+  false, and (with `--secrets`) a mesh link with no `MESH_SAE`. `check` now
+  refuses each, so the mistake shows before anything is written.
+- The domain `local` itself was accepted, though `.local` names were refused
+  (mDNS owns both). It is now refused too.
+
 ### Gateway: faults from a code hunt
 
 - A radio name or LoRa message with control characters (NUL, bell, escape)

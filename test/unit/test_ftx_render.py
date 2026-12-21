@@ -1362,3 +1362,153 @@ def test_the_join_page_ends_with_the_map_once_there_is_one() -> None:
     assert "Satellite &lt;1&gt;" in page and "Add Map Source" in page
     assert "Import Manager" in r.map_steps(maps, "android")
     assert r.map_steps([], "iphone") == ""
+
+
+# Hunt 2 (render): values that reach a configuration line, and what check() and
+# render() each refuse.
+
+#: Text that ends a configuration line, or that a reader may take as one.
+LINE_BREAKS = ("\n", "\r", "\x00", "\x0b", "\u2028")
+
+
+@pytest.mark.parametrize("brk", LINE_BREAKS)
+def test_a_wifi_name_cannot_add_lines_to_the_access_point(
+    tmp_path: Path, brk: str
+) -> None:
+    """Finding 1: the setup page's Wi-Fi name went into hostapd.conf as is."""
+    d = dep()
+    d["wifi"]["ssid"] = f"Net{brk}ignore_broadcast_ssid=1"
+    assert len(d["wifi"]["ssid"].encode()) <= r.SSID_MAX_BYTES  # only the break
+    with pytest.raises(r.DeploymentError, match=r"wifi\.ssid"):
+        r.check(d, node())
+    out = tmp_path / "root"
+    with pytest.raises(r.DeploymentError, match=r"wifi\.ssid"):
+        r.render(d, node(), r.read_secrets(secrets_file(tmp_path)), out)
+    assert not out.exists()
+
+
+def test_a_wifi_name_of_32_bytes_in_any_script_is_kept(tmp_path: Path) -> None:
+    d = dep()
+    d["wifi"]["ssid"] = "é" * (r.SSID_MAX_BYTES // 2)
+    out = tmp_path / "root"
+    r.render(d, node(), r.read_secrets(secrets_file(tmp_path)), out)
+    lines = (out / "etc/hostapd/ftx.conf").read_text().splitlines()
+    assert f"ssid={d['wifi']['ssid']}" in lines
+    d["wifi"]["ssid"] += "x"
+    with pytest.raises(r.DeploymentError, match=r"wifi\.ssid"):
+        r.check(d, node())
+
+
+@pytest.mark.parametrize("key", ["WIFI_PSK", r.MESH_SECRET])
+def test_a_secret_cannot_add_lines_to_a_radio_config(tmp_path: Path, key: str) -> None:
+    """Finding 1: render() takes its secrets as a mapping, not only from the file."""
+    n = {**node("mule-b"), "mesh_links": [{"interface": "wmesh0", "bearer": "wifi"}]}
+    s = _mesh_secrets(tmp_path)
+    s[key] = s[key] + "\nwpa=0"
+    out = tmp_path / "root"
+    with pytest.raises(r.DeploymentError, match=key):
+        r.render(dep(), n, s, out)
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("ap_interface", "wl-ap0"),  # systemd escapes "-" in a device unit's name
+        ("ap_interface", "wlan%h"),  # a unit specifier
+        ("ap_interface", "wlan0\nExecStartPre=/bin/true"),
+        ("uplink_interface", "-eth0"),
+        ("uplink_interface", "eth 0"),
+    ],
+)
+def test_interface_names_are_checked_before_they_reach_a_unit(
+    field: str, value: str
+) -> None:
+    """Finding 10."""
+    with pytest.raises(r.DeploymentError, match=field):
+        r.check(dep(), {**node(), field: value})
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["FTX %h x", "-FTX", "FTX X", "FTX\nY", "A" * (r.CHANNEL_NAME_MAX_BYTES + 1)],
+)
+def test_the_meshtastic_channel_name_is_checked_before_it_reaches_a_unit(
+    value: str,
+) -> None:
+    """Finding 10: it goes into the gateway's ExecStart= as one argument."""
+    d = dep()
+    d["meshtastic"]["channel_name"] = value
+    with pytest.raises(r.DeploymentError, match="channel_name"):
+        r.check(d, node())
+
+
+def test_the_example_and_setup_page_channel_names_pass() -> None:
+    d = dep()
+    for name in ("FTXEXAMPLE", "A" * r.CHANNEL_NAME_MAX_BYTES, "FTX"):
+        d["meshtastic"]["channel_name"] = name
+        r.check(d, node())
+
+
+def test_domain_local_itself_is_refused() -> None:
+    """Finding 8: .local was refused, and local itself was not."""
+    d = dep()
+    d["domain"] = "local"
+    with pytest.raises(r.DeploymentError, match="local DNS suffix"):
+        r.check(d, node())
+
+
+def _slice(index: int) -> tuple:
+    n = {**node("mule-b"), "index": index}
+    return r.dhcp_slice(r.resolve_node(dep(), n))
+
+
+@pytest.mark.parametrize("index", [1, 2, 9])
+def test_a_fixed_address_inside_a_dhcp_range_is_refused(index: int) -> None:
+    """Finding 6: a node could hand a phone the host's or a node's address."""
+    first, last = _slice(index)
+    for inside in (first, last):
+        d = dep()
+        d["lan"]["authority_address"] = str(inside)
+        with pytest.raises(r.DeploymentError, match="DHCP range"):
+            r.check(d, {**node(), "address": str(inside)})
+        with pytest.raises(r.DeploymentError, match="DHCP range"):
+            r.check(dep(), {**node("mule-b"), "address": str(inside)})
+
+
+def test_fixed_addresses_just_outside_the_ranges_pass() -> None:
+    first, last = _slice(2)
+    for outside in (first - 1, last + 1):
+        r.check(dep(), {**node("mule-b"), "address": str(outside)})
+
+
+def test_check_refuses_an_index_with_no_dhcp_range() -> None:
+    """Finding 7: render() refused it, check() let it through."""
+    d = dep()
+    d["lan"] = {"prefix": "10.77.0.0/22", "authority_address": "10.77.0.1"}
+    n = {**node("mule-b"), "index": 4, "address": "10.77.0.4"}
+    with pytest.raises(r.DeploymentError, match="DHCP"):
+        r.check(d, n)
+
+
+def test_check_refuses_a_browser_map_setting_that_is_not_a_boolean() -> None:
+    """Finding 7."""
+    d = dep()
+    d["browser_map_local_https"] = "yes"
+    with pytest.raises(r.DeploymentError, match="must be a boolean"):
+        r.check(d, node())
+
+
+def test_check_with_secrets_refuses_a_mesh_link_without_its_passphrase(
+    tmp_path: Path,
+) -> None:
+    """Finding 7: only render() said MESH_SAE was missing, after writing files."""
+    path = tmp_path / "node.yml"
+    links = [{"interface": "wmesh0", "bearer": "wifi"}]
+    path.write_text(yaml.safe_dump({**node("mule-b"), "mesh_links": links}))
+    args = ["check", "--deployment", str(EX / "deployment.yml"), "--node", str(path)]
+    assert r.main([*args, "--secrets", str(secrets_file(tmp_path))]) != 0
+    sae = tmp_path / "with-sae.env"
+    sae.write_text("WIFI_PSK=example-only-passphrase\nMESH_SAE=example-mesh-pass\n")
+    sae.chmod(0o600)
+    assert r.main([*args, "--secrets", str(sae)]) == 0

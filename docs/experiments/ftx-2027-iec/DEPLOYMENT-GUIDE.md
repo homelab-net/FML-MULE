@@ -60,16 +60,22 @@ start) writes these files from the setup page.
 
 1. Copy `os/ftx-2027-iec/examples/deployment.yml` and the two files in
    `examples/nodes/` to a private folder.
-2. In `deployment.yml` set the `domain` (not `.local`), the `lan.prefix` (a /22
-   or larger that no participant's home network uses), the `wifi.ssid`, the
-   Meshtastic `channel_name` you will give the radios, and the maps. Keep
-   `region: us-915` in the United States.
+2. In `deployment.yml` set the `domain` (not `local` or `.local`), the
+   `lan.prefix` (a /22 or larger that no participant's home network uses), the
+   `wifi.ssid` (1 to 32 bytes, printable, on one line), the Meshtastic
+   `channel_name` you will give the radios (up to 11 letters, digits, `_` or
+   `-`, not starting with `-`), and the maps. Keep `region: us-915` in the
+   United States.
 3. In each node file set `name`, `role` (one `authority`, the rest `access`),
    `index` (1 for the authority, then 2, 3 and so on), `address` (the authority
    uses `lan.authority_address`), the Wi-Fi interface (`wlan0`), the uplink
    interface (`halow0`, the HAT's HaLow interface; `eth0` only for an Ethernet
-   bench link) and, where the node has a radio, `lora_device`.
-4. Check the files before going further (*lab-tested*):
+   bench link) and, where the node has a radio, `lora_device`. Interface names
+   are lowercase letters and digits. No fixed address may fall in a node's DHCP
+   range (`.10` to `.250` of the /24 at the node's index inside the prefix):
+   keep them in the first /24, as the examples do.
+4. Check the files before going further (*lab-tested*). With `--secrets` the
+   check also reads the secrets file, as the render does:
 
    ```sh
    python3 os/ftx-2027-iec/ftx_render.py check --deployment PRIVATE/deployment.yml \
