@@ -1715,7 +1715,8 @@ def test_the_gateway_lets_go_of_a_phone_that_connects_itself() -> None:
             self.closed = True
 
     g = _bare_gateway()
-    for uid, callsign in (("ANDROID-a", "ALPHA"), ("MESH-1", "ALPHA"), ("x", "OTHER")):
+    minted = g.tr.mesh_uid(NODE, "ALPHA")  # the phone's uid while it was on LoRa
+    for uid, callsign in (("ANDROID-a", "ALPHA"), (minted, "ALPHA"), ("x", "OTHER")):
         g.proxies[uid] = gw.Proxy(uid, NODE, callsign, writer=Writer())
         g.tr.mesh_eud[uid] = (NODE, callsign)
     # This gateway's own position for the phone changes nothing.
@@ -1875,3 +1876,21 @@ def test_a_lora_claim_on_a_local_phones_uid_ends_when_the_phone_is_heard() -> No
     sent = ET.fromstring(only(to_phones))  # noqa: S314 (built by the module under test)
     sender = sent.find("detail/__chat/chatgrp").get("uid0")
     assert sender != PHONE_UID and sender.startswith(gw.MESH_PREFIX)
+
+
+def test_a_local_phone_with_the_same_name_keeps_a_remote_euds_session() -> None:
+    """Bug hunt: a phone here that shared a remote EUD's name let it go.
+
+    A remote EUD that carried its own uid is told apart by that uid; only one
+    with a minted uid, which has nothing but its name, is matched by name.
+    """
+    g = _bare_gateway()
+    minted = g.tr.mesh_uid(NODE, "MEDIC")
+    for uid in ("ANDROID-remote-1", minted):
+        g.tr.mesh_eud[uid] = (NODE, "MEDIC")
+        g.proxies[uid] = gw.Proxy(uid, NODE, "MEDIC")
+    g.release_direct(_local_phone_sa("ANDROID-local-9", "MEDIC", gw.SERVER_ENDPOINT))
+    assert not g.proxies["ANDROID-remote-1"].released
+    assert not g.connected_itself(gw.TakOut(b"", "ANDROID-remote-1", "MEDIC"))
+    assert g.proxies[minted].released
+    assert g.connected_itself(gw.TakOut(b"", minted, "MEDIC"))

@@ -1398,6 +1398,11 @@ def content_key(ev: ET.Element) -> str:
     return ET.tostring(keep).decode()
 
 
+def is_minted(uid: str) -> bool:
+    """Whether a uid is one this gateway made up for a remote EUD (mesh_uid)."""
+    return uid.startswith(MESH_PREFIX)
+
+
 def node_uid(node: str) -> str:
     """MESHTASTIC-%08X for a node id such as "!22509c08"."""
     try:
@@ -1950,7 +1955,10 @@ class Gateway:
         }
         self.tr.mesh_eud.pop(uid, None)  # no longer an echo of this gateway
         for p in self.proxies.values():
-            if p.released or (p.uid != uid and p.callsign != callsign):
+            # A remote EUD that carried its own uid is that uid; only a minted
+            # one, which has nothing else, is matched by name (bug hunt).
+            same = p.uid == uid or (is_minted(p.uid) and p.callsign == callsign)
+            if p.released or not same:
                 continue
             p.released = True
             log("proxy released: the phone is connected", uid=p.uid)
@@ -1958,12 +1966,13 @@ class Gateway:
                 p.writer.close()  # ends the session's read
 
     def connected_itself(self, out: TakOut) -> bool:
-        """Whether the phone a LoRa message names was just heard directly."""
+        """Whether the phone a LoRa message names was just heard directly.
+
+        By name only for a minted uid, as in release_direct.
+        """
         now = time.monotonic()
-        return any(
-            now - self.direct.get(name, -DIRECT_S) < DIRECT_S
-            for name in (out.via, out.callsign)
-        )
+        names = (out.via, out.callsign) if is_minted(out.via) else (out.via,)
+        return any(now - self.direct.get(name, -DIRECT_S) < DIRECT_S for name in names)
 
     async def proxy_send(self, out: TakOut) -> bool:
         """Send on the remote EUD's own session; False means use the main one."""

@@ -26,6 +26,11 @@ this program needs them visible:
   position and chat were dropped as echoes of the radio. The phone's own
   position now ends the radio's claim, as a server-mode gateway already did,
   and the radio's later traffic arrives under a uid of its own.
+- A phone connecting to the server under the same name as someone behind
+  another node closed the gateway's session for that person, so direct
+  messages to them stopped reaching the server's routing. Someone who sent
+  their own uid over LoRa is now matched by that uid only; only someone the
+  gateway gave a made-up uid is still matched by name.
 
 ### Gateway: faults from a code hunt
 
