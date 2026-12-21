@@ -45,7 +45,8 @@ this program needs them visible:
 - Each time the host's maps changed, an access node copied every map it
   already had into its staging directory again before installing the set,
   which needs as much free space again as all its maps. It now copies only
-  the maps it lacks; the ones it has stay where they are.
+  the maps it lacks; the ones it has stay where they are, whatever an
+  abandoned pull left in staging under the same id.
 
 ### A mesh radio's supplicant stops and starts with the radio (PR #296)
 

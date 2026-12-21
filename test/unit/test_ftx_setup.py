@@ -914,7 +914,10 @@ def test_sync_copies_only_the_maps_this_node_lacks(
     assert su.sync("http://host", here, staging, asked.append, served, route=wifi_route)
     assert sorted(p.name for p in staging.glob("*.mbtiles")) == ["aor-i-topo.mbtiles"]
     assert asked[-1] == {
-        "add": [{"id": "aor-h-topo", "title": "h"}, {"id": "aor-i-topo", "title": "i"}],
+        "add": [
+            {"id": "aor-h-topo", "title": "h", "keep": True},
+            {"id": "aor-i-topo", "title": "i"},
+        ],
         "remove": [],
         "replace": True,
     }
@@ -925,6 +928,30 @@ def test_sync_copies_only_the_maps_this_node_lacks(
     ]
     assert (here / "aor-h-topo.mbtiles").stat().st_ino == kept.st_ino
     assert not su.sync("http://host", here, staging, asked.append, served)
+
+
+def test_an_abandoned_pull_does_not_replace_an_installed_map(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    # Codex review of finding setup-6's fix: the sync asked for a map this node
+    # has by id only, and apply took a part-made store of that id from staging.
+    host_maps = _host_with(tmp_path, node_conf)
+    here, staging, asked = tmp_path / "here", tmp_path / "st", []
+    served = Served(host_maps)
+    assert su.sync("http://host", here, staging, asked.append, served, route=wifi_route)
+    su.request_apply(staging)(asked[-1])
+    su.apply(staging, here, node_conf, mb, render, tmp_path / "r")
+    good = su.file_sha256(here / "aor-h-topo.mbtiles")
+    abandoned = staging / "aor-h-topo.mbtiles"
+    mb.synthetic(abandoned, BOX, (10, 10))  # valid, but one zoom short
+    _stage(tmp_path / "hst", "aor-i-topo")
+    su.request_apply(tmp_path / "hst")({"add": [{"id": "aor-i-topo", "title": "i"}]})
+    su.apply(tmp_path / "hst", host_maps, node_conf, mb, render, tmp_path / "hr")
+    assert su.sync("http://host", here, staging, asked.append, served, route=wifi_route)
+    su.request_apply(staging)(asked[-1])
+    got = su.apply(staging, here, node_conf, mb, render, tmp_path / "r")
+    assert got == ["aor-h-topo", "aor-i-topo"]
+    assert su.file_sha256(here / "aor-h-topo.mbtiles") == good
 
 
 def test_a_node_with_internet_downloads_the_maps_itself(
