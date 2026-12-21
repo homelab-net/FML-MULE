@@ -678,11 +678,16 @@ def ahead_floor(wall: float) -> int:
     return int(wall + HEARTBEAT_AHEAD_S)
 
 
-def parse_endpoint(endpoint: str) -> tuple[str, int] | None:
+def parse_endpoint(endpoint: str, loopback: bool = False) -> tuple[str, int] | None:
     """Return (IPv4 address, port) for a phone's "host:port:tcp" SA endpoint.
 
     Anything else (a server contact's "*:-1:stcp", UDP, a name) is None: the
     gateway sends direct messages only to an address it can open by itself.
+    So is its own host (loopback, or 0.0.0.0, which Linux opens as loopback):
+    a phone is never there, and any device on the access network can send an
+    SA, so it would have the gateway write into a local-only service (bug
+    hunt). ``loopback`` allows it, for a lab twin whose access network is
+    loopback.
     """
     parts = endpoint.split(":")
     if len(parts) != 3 or parts[2].lower() != "tcp":
@@ -692,7 +697,12 @@ def parse_endpoint(endpoint: str) -> tuple[str, int] | None:
         port = int(parts[1])
     except ValueError:
         return None
-    if addr.is_unspecified or addr.is_multicast or not 0 < port < 65536:
+    if (
+        addr.is_unspecified
+        or (addr.is_loopback and not loopback)
+        or addr.is_multicast
+        or not 0 < port < 65536
+    ):
         return None
     return str(addr), port
 
@@ -791,6 +801,8 @@ class Translator:
     # Multicast mode: the endpoint remote contacts carry, so a phone sends their
     # direct messages to this gateway ("" means via the server).
     own_endpoint: str = ""
+    # A lab twin whose "access network" is loopback: its phones are there too.
+    loopback_phones: bool = False
     # The name on a notice to a sender whose message did not go out.
     own_callsign: str = "FML gateway"
     roster: dict[str, str] = field(default_factory=dict)  # uid -> uid (IP side)
@@ -1112,7 +1124,9 @@ class Translator:
         callsign = contact.get("callsign", uid) if contact is not None else uid
         self._know(uid, callsign)
         direct = (
-            parse_endpoint(contact.get("endpoint", "")) if contact is not None else None
+            parse_endpoint(contact.get("endpoint", ""), self.loopback_phones)
+            if contact is not None
+            else None
         )
         if direct is not None:
             remember(self.endpoints, uid, direct)
@@ -1660,6 +1674,7 @@ class Gateway:
         if self.multicast:
             # Phones send remote contacts' direct messages here (DIRECT_PORT).
             self.tr.own_endpoint = f"{a.multicast_if}:{DIRECT_PORT}:tcp"
+            self.tr.loopback_phones = ipaddress.IPv4Address(a.multicast_if).is_loopback
         self.direct_open = 0
         self.writer: asyncio.StreamWriter | None = None
         self.pending: list[tuple[float, bytes]] = []

@@ -1986,3 +1986,37 @@ def test_the_gateways_own_per_phone_tables_are_bounded(
         g.release_direct(_local_phone_sa(f"ANDROID-{i}", f"cs{i}"))
         g.note_clock(_phone_position(f"ANDROID-{i}", now), now)
     assert len(g.direct) == gw.UID_TABLE_MAX and len(g.clock) == gw.UID_TABLE_MAX
+
+
+@pytest.mark.parametrize("loopback", ["127.0.0.1", "127.8.9.10"])
+def test_a_phone_cannot_point_direct_messages_at_the_gateways_own_host(
+    loopback: str,
+) -> None:
+    """Bug hunt: an SA naming a loopback endpoint made the gateway connect there.
+
+    Any device on the access network can send an SA, so it could have the
+    gateway write LoRa traffic into a service that listens only on its own
+    host. A phone is never on the gateway's loopback.
+    """
+    assert gw.parse_endpoint(f"{loopback}:6379:tcp") is None
+    g, _, to_phones = _multicast_gateway(None)
+    g.on_multicast(_local_phone_sa(PHONE_UID, "PHONE1", f"{loopback}:6379:tcp"))
+    sent: list = []
+
+    async def direct_send(direct: tuple[str, int], xml: bytes) -> bool:
+        sent.append(direct)
+        return True
+
+    g.direct_send = direct_send
+    _pump(g, gw.LoraIn("chat", NODE, "HOST1", to="PHONE1", text="hi", uid=HOST_UID))
+    assert sent == [] and len(to_phones) == 1
+
+
+def test_a_lab_twin_on_loopback_still_reaches_its_played_phone() -> None:
+    """dm-twin.py runs the access network on loopback; its phone is there."""
+    assert gw.parse_endpoint("127.0.0.1:6379:tcp", loopback=True) == ("127.0.0.1", 6379)
+    g, _, _ = _multicast_gateway(None)
+    lab = gw.Gateway(argparse.Namespace(**{**vars(g.a), "multicast_if": "127.0.0.1"}))
+    lab.lora_send = [].append
+    lab.on_multicast(_local_phone_sa(PHONE_UID, "PHONE1", "127.0.0.1:6379:tcp"))
+    assert lab.tr.endpoints[PHONE_UID] == ("127.0.0.1", 6379)
