@@ -181,22 +181,25 @@ def test_photos_over_a_square_nearest_middle_first() -> None:
     assert ph.over(x, y, listed) == ["centred", "edge"]
 
 
-def test_only_the_newest_year_of_photos_is_used(
+def test_each_square_takes_its_newest_photos_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def feature(year: int, href: str) -> dict[str, Any]:
+    """Bug hunt: the newest year over the whole box left older-flown squares bare."""
+
+    def feature(year: int, href: str, box: list[float]) -> dict[str, Any]:
         return {
-            "bbox": [0, 0, 1, 1],
+            "bbox": box,
             "properties": {"naip:year": str(year)},
             "assets": {"image": {"href": href}},
         }
 
+    whole, west = [0.0, 0.0, 1.0, 1.0], [-1.0, 0.0, 0.0, 1.0]
     pages = {
         ph.SEARCH: {
-            "features": [feature(2021, "old"), feature(2023, "new-1")],
+            "features": [feature(2021, "old", whole), feature(2023, "new-1", whole)],
             "links": [{"rel": "next", "href": "page-2", "body": {"token": "t"}}],
         },
-        "page-2": {"features": [feature(2023, "new-2")], "links": []},
+        "page-2": {"features": [feature(2019, "west-only", west)], "links": []},
     }
     asked: list[tuple[str, Any]] = []
 
@@ -205,8 +208,13 @@ def test_only_the_newest_year_of_photos_is_used(
         return pages[url]
 
     monkeypatch.setattr(ph, "ask", ask)
-    assert [p["href"] for p in ph.photos([0, 0, 1, 1])] == ["new-1", "new-2"]
+    listed = ph.photos([-1, 0, 1, 1])
+    assert [p["href"] for p in listed] == ["old", "new-1", "west-only"]
     assert asked[1] == ("page-2", {"token": "t"})
+    # Inside the newer flights: the newest first, an older one only fills gaps.
+    assert ph.over(*ph.mb.tile_xy(0.5, 0.5, ph.CELL_ZOOM), listed) == ["new-1", "old"]
+    # Flown only in 2019: that photo, not nothing.
+    assert ph.over(*ph.mb.tile_xy(-0.5, 0.5, ph.CELL_ZOOM), listed) == ["west-only"]
 
 
 # One square.
@@ -303,6 +311,15 @@ def test_zoom_19_goes_in_order_until_it_does_not_fit(tmp_path: Path) -> None:
     each = int(256 * 100 * 4 * ph.FILE_OVERHEAD)
     assert ph.closest(db, order, 2 * each + 1) == [(*c, 19) for c in order[1:3]]
     assert ph.closest(db, [], 10**9) == []
+
+
+def test_zoom_19_skips_a_square_whose_zoom_18_was_never_made(tmp_path: Path) -> None:
+    """Bug hunt: such a square cost nothing, so it came first, with a gap under it."""
+    db = ph.mb.create(tmp_path / "t.mbtiles")
+    order = [(3000 + i, 6000) for i in range(3)]
+    _fill(db, *order[2], 18, 100)  # the first two were cut off by the limit
+    each = int(256 * 100 * ph.CLOSEST_RATIO * ph.FILE_OVERHEAD)
+    assert ph.closest(db, order, each + 1) == [(*order[2], 19)]
 
 
 def _fill(db: sqlite3.Connection, x: int, y: int, z: int, size: int) -> None:
@@ -416,6 +433,8 @@ def test_a_failed_square_leaves_zoom_19_for_the_next_run(
     assert 19 not in set().union(*zooms_of(out).values())
     meta = dict(sqlite3.connect(out).execute("SELECT name, value FROM metadata"))
     assert meta["maxzoom"] == "18" and meta["format"] == "jpg"
+    # The photos cannot be fetched again from the map server: nodes copy it.
+    assert ph.mb.COPY_ONLY_KEY in meta
 
 
 def test_a_real_plan_s_squares_are_what_the_tool_reads() -> None:
