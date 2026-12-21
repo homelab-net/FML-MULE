@@ -553,7 +553,8 @@ access node's file; the installer configures both gateways.
   nodes use OpenTAKServer as usual.
 - **Both IP paths down** after about 30 s node B's gateway starts relaying between
   LoRa and ATAK's mesh multicast on node B's Wi-Fi. ATAK phones on node B see
-  node A's people and All Chat, at most one position per person every 120 s.
+  node A's people and All Chat, at most one position per person every 120 s
+  and 25 positions in all in that time, from either side.
   Direct chats cross both ways: node B's gateway gives node A's people its
   own address on port 4242 as their direct address, so a node B phone's
   direct chat goes to the gateway and over LoRa, and a direct chat for one
@@ -1125,7 +1126,11 @@ HaLow link. The heartbeat goes on the nodes' own LoRa channel (channel 1,
 `ftx-nodes`), which only the nodes' gateway radios carry, and with a keyed
 hash and a counter, so a participant's radio cannot forge or replay it
 (Program Owner, 2026-12-18). The key, `NODES_KEY`, is made on the host and
-handed to each node it approves. A node joined before 2026-12-18 has no key,
+handed to each node it approves. Every node holds it, so a lost node can
+still forge a heartbeat. A forged counter far ahead of the receiving node's
+clock holds the host's own heartbeats off for 10 minutes at most; a counter
+more than 10 minutes ahead is taken but not refused again as a replay until
+that clock catches up (unit tests only). A node joined before 2026-12-18 has no key,
 sends and accepts no heartbeat, and so never takes over by itself: set it up
 again from the host's page. A relay radio in between still repeats the
 heartbeat unless it is a ROUTER left at its default rebroadcast mode

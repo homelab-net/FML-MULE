@@ -14,6 +14,55 @@ this program needs them visible:
 
 ## Unreleased
 
+### Gateway: faults from a second code hunt
+
+- A LoRa pin of deeply nested tags, 142 bytes on the air, ended the gateway:
+  writing it out again ran past Python's recursion limit, which was not
+  handled as a bad message, so systemd restarted it into the same fault. CoT
+  nested deeper than 32 elements is now refused, from LoRa and from the TAK
+  side, and a recursion error costs only its own message.
+- With no TAK server (multicast mode), a LoRa radio that sent first under the
+  uid of a phone on this node silenced that phone for good: the phone's own
+  position and chat were dropped as echoes of the radio. The phone's own
+  position now ends the radio's claim, as a server-mode gateway already did,
+  and the radio's later traffic arrives under a uid of its own.
+- A phone connecting to the server under the same name as someone behind
+  another node closed the gateway's session for that person, so direct
+  messages to them stopped reaching the server's routing. Someone who sent
+  their own uid over LoRa is now matched by that uid only; only someone the
+  gateway gave a made-up uid is still matched by name.
+- One forged heartbeat with a counter near 2^53, which any node holding the
+  nodes' key can make, refused the real host's heartbeats for good, even
+  after a restart, so the standby took over beside a live host. The counter
+  floor a heartbeat leaves is now at most 10 minutes ahead of the receiving
+  node's clock, and a floor already stored further ahead is brought back on
+  start. A lost node can still forge heartbeats while it holds the key; keys
+  of each node's own would end that and are not built.
+- Positions from made-up uids, sent to the multicast group on a node's
+  Wi-Fi or to the server, each got a position on LoRa and an entry in every
+  table the gateway keeps, without limit. Positions on the air now share one
+  budget of 25 per position interval (half the radio queue, so chat is never
+  pushed out), and each table keeps the 1,024 people heard most recently.
+  A phone refused a place goes ahead of later ones for half of the next
+  places, so with more than 25 phones each still gets a turn.
+- Any device on a node's Wi-Fi could send a position naming a loopback
+  address as its direct-message endpoint, and the gateway then opened a
+  connection to that port on its own host and wrote LoRa direct messages
+  into it. A loopback endpoint is now refused, except by a lab twin whose
+  access network is loopback (`dm-twin.py`).
+- One event from the server longer than 64 KiB, the read limit, dropped the
+  gateway's server session (or a session it holds for someone behind
+  another node), and the server could send the same event again after the
+  reconnect. The long event is now read past, counted and logged, and the
+  session carries on.
+- While the server was down, the gateway and each session it holds for
+  people behind another node tried again every 2 s. The wait now doubles
+  after each try that fails, from 2 s up to 30 s, and starts again at 2 s
+  once a try connects.
+- A room chat without a messageId, which not every TAK client sends, went on
+  the air once for each session the gateway holds on the server. It is now
+  told apart by its event, time, room and text, and goes out once.
+
 ### Setup wizard: map sync and sign-in faults from a code hunt
 
 - An access node copying the host's maps wrote each one under the file name
