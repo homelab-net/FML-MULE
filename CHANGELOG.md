@@ -14,6 +14,56 @@ this program needs them visible:
 
 ## Unreleased
 
+### Setup wizard: map sync and sign-in faults from a code hunt
+
+- An access node copying the host's maps wrote each one under the file name
+  the host's map list gave, so the host, or anything answering as it, could
+  write any file in the node's staging directory, such as the request the
+  root step acts on, or a file outside it. A map is now copied only to its
+  own store, its map id with `.mbtiles`; any other entry is copied nowhere and
+  the reason is in `sync-refused.txt`.
+- Ten wrong passwords in 15 minutes from anyone locked everyone out of the
+  setup page, the administrator included. The limit now counts per address,
+  so a stranger's guesses lock out only the stranger; a looser ceiling for
+  every address together still stops guessing from many addresses.
+- A blocklist change could destroy a request made at the same moment, such as
+  a map install from the map sync, if the root step took the earlier
+  blocklist in between: the page checked what was waiting, then replaced it.
+  The check and the replace now happen under a lock every request writer
+  takes, and each request is written under a name of its own.
+- An access node whose copy from the host was cut off, and which later had
+  internet, tried to finish that copy as a download and failed on every run:
+  a part copy is not a map store. A file SQLite cannot read is now removed and
+  the map downloaded from the start.
+- Two taps on Start could start two map pulls building the same files at
+  once: both passed the "already running" check while the first was still
+  checking for internet. Starting a pull is now one step at a time.
+- A map pull started again after a stop projected the space it still needed
+  from every tile done, counting the tiles it already had as costing nothing,
+  so it guessed far too little and could fill the card. It now projects from
+  the tiles it has fetched itself.
+- Each time the host's maps changed, an access node copied every map it
+  already had into its staging directory again before installing the set,
+  which needs as much free space again as all its maps. It now copies only
+  the maps it lacks; the ones it has stay where they are, whatever an
+  abandoned pull left in staging under the same id.
+
+### A mesh radio's supplicant stops and starts with the radio (PR #296)
+
+Unplugging a mesh radio left its `wpa_supplicant@` running with no radio, as
+PR #296 found. It is now bound to the radio's device and stops with it, and
+`install.sh` links it to the device so it starts again when the radio is
+plugged back in; #296's binding alone never started it again. The restart
+after a crash and the check for a supplicant stuck outside the mesh are kept.
+`SIMULATED` in a container with systemd and udev; no radio.
+
+### A radio on other firmware is set up with a warning (B-5)
+
+The firmware check no longer refuses a radio that reports a release other than
+2.7.26, or none: it sets the radio up and warns that it is off the pinned
+baseline, naming what to flash (Program Owner, 2026-12-21). TAK traffic from
+2.8.0 radios still does not reach the gateway (B-19).
+
 ### Gateway: faults from a code hunt
 
 - A radio name or LoRa message with control characters (NUL, bell, escape)

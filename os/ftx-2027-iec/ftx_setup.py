@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import hmac
 import html
@@ -60,7 +61,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -108,8 +109,15 @@ ESTIMATE_SAMPLE_TILES = 24
 #: OpenTAKServer user names: letters, digits, underscores, periods
 #: (defaultconfig.py, 1.8.4), no hyphens.
 USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_.]{1,64}")
-#: Failed setup-code attempts allowed in LOCKOUT_S before the page refuses.
+#: Failed sign-ins allowed from one address in LOCKOUT_S before the page
+#: refuses that address. Counted per address, so a stranger's guesses do not
+#: lock the administrator out (finding setup-8).
 MAX_FAILED_LOGINS = 10
+#: Failed sign-ins from every address together in LOCKOUT_S before the page
+#: refuses everyone: the ceiling on guessing from many addresses. A judgement,
+#: five addresses' worth, not a measured figure. It also bounds the per-address
+#: table, as no sign-in is checked, so none is counted, past it.
+MAX_FAILED_LOGINS_ALL = 5 * MAX_FAILED_LOGINS
 LOCKOUT_S = 15 * 60
 #: A wizard session lasts an exercise day.
 SESSION_S = 12 * 3600
@@ -509,37 +517,61 @@ class Gate:
         """verify(password) asks OpenTAKServer; sessions live in memory only."""
         self.verify = verify
         self.clock = clock
-        self.failures: list[float] = []
+        #: When each recent failure was, by the address it came from.
+        self.failures: dict[str, list[float]] = {}
         self.sessions: dict[str, tuple[float, str]] = {}
         self.disconnect_reviews: dict[str, str] = {}
-        self.checking = 0
+        #: Sign-ins being checked now, by address.
+        self.checking: dict[str, int] = {}
         self.lock = threading.Lock()
 
-    def locked(self) -> bool:
-        """Whether too many wrong passwords were tried recently."""
+    def _forget_old(self) -> None:
         now = self.clock()
-        self.failures = [t for t in self.failures if now - t < LOCKOUT_S]
-        return len(self.failures) >= MAX_FAILED_LOGINS
+        for client in list(self.failures):
+            kept = [t for t in self.failures[client] if now - t < LOCKOUT_S]
+            if kept:
+                self.failures[client] = kept
+            else:
+                del self.failures[client]
 
-    def login(self, password: str) -> str | None:
-        """Return a session or None for a refusal. Report outages separately."""
+    def _over(self, client: str, pending: bool) -> bool:
+        mine = len(self.failures.get(client, []))
+        everyone = sum(len(times) for times in self.failures.values())
+        if pending:
+            mine += self.checking.get(client, 0)
+            everyone += sum(self.checking.values())
+        return mine >= MAX_FAILED_LOGINS or everyone >= MAX_FAILED_LOGINS_ALL
+
+    def locked(self, client: str = "") -> bool:
+        """Whether this address, or everyone together, tried too many recently."""
+        with self.lock:
+            self._forget_old()
+            return self._over(client, pending=False)
+
+    def login(self, password: str, client: str = "") -> str | None:
+        """Return a session or None for a refusal. Report outages separately.
+
+        client is the address the sign-in came from; failures count against
+        it and against the ceiling for every address together.
+        """
         with self.lock:
             # Count guesses still being checked as failures, or parallel
             # requests all pass this test before the first failure is noted
             # (security review, 2026-12-18).
-            if self.locked() or (
-                len(self.failures) + self.checking >= MAX_FAILED_LOGINS
-            ):
+            self._forget_old()
+            if self._over(client, pending=True):
                 return None
-            self.checking += 1
+            self.checking[client] = self.checking.get(client, 0) + 1
         try:
             ok = bool(password) and self.verify(password)
         finally:
             with self.lock:
-                self.checking -= 1
+                self.checking[client] -= 1
+                if not self.checking[client]:
+                    del self.checking[client]
         with self.lock:
             if not ok:
-                self.failures.append(self.clock())
+                self.failures.setdefault(client, []).append(self.clock())
                 # TBR-HA-01: preserve the attempt limit through a TAK outage.
                 if ok is None:
                     raise SignInUnavailable
@@ -846,6 +878,9 @@ class Pull:
             "done": 0,
             "total": sum(m["tiles"] for m in maps),
             "bytes": 0,
+            # Tiles fetched in this run: those a resumed pull already had
+            # are done but bring no bytes, so they are no sample of size.
+            "fetched": 0,
             "failed": 0,
             "removed": [],
             "error": "",
@@ -867,9 +902,10 @@ class Pull:
 
     def _make_room(self) -> None:
         done, have = self.state["done"], self.state["bytes"]
-        if done < PROJECTION_SAMPLE_TILES or not have:
+        fetched = self.state["fetched"]
+        if fetched < PROJECTION_SAMPLE_TILES or not have:
             return
-        need = (self.state["total"] - done) * have / done
+        need = (self.state["total"] - done) * have / fetched
         short = need - (self.free_bytes() - DISK_RESERVE_BYTES)
         if short <= 0:
             return
@@ -942,6 +978,7 @@ class Pull:
         data = self.fetch(url)
         with self._lock:
             self.state["bytes"] += len(data)
+            self.state["fetched"] += 1
         return data
 
 
@@ -1035,6 +1072,10 @@ REQUEST = "request.json"
 WORKING = "request.working"
 #: How long a second request waits for the root step to take the first.
 REQUEST_WAIT_S = 5.0
+#: Held by every process putting a request in place (the wizard, the map
+#: sync), so nothing but the root step's claim comes between the blocklist
+#: merge's check and its replace (finding setup-5).
+REQUEST_LOCK = "request.lock"
 
 
 def claim_request(staging: Path) -> Path:
@@ -1047,6 +1088,16 @@ def claim_request(staging: Path) -> Path:
 def request_waiting(staging: Path) -> bool:
     """Whether the root step still has a request to take or to finish."""
     return any((staging / name).exists() for name in (REQUEST, WORKING))
+
+
+@contextlib.contextmanager
+def _request_lock(staging: Path) -> Iterator[None]:
+    with (staging / REQUEST_LOCK).open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def _waiting_blocklist(path: Path) -> bool:
@@ -1098,31 +1149,37 @@ def request_apply(
     The request is linked into place whole, so the path unit never reads half a
     file and a second request never replaces one that is still waiting. The
     root step takes a request within moments (claim_request), so a second one
-    waits briefly before it is refused.
+    waits briefly before it is refused. A blocklist replaces a waiting
+    blocklist, which the wizard merged into it; the check and the replace are
+    made under REQUEST_LOCK, so no other writer's request can arrive between
+    them and be replaced instead.
     """
 
     def ask(req: dict[str, Any]) -> None:
         staging.mkdir(parents=True, exist_ok=True)
         dest = staging / REQUEST
-        if set(req) == {"blocklist"} and _waiting_blocklist(dest):
-            # The wizard merged the waiting list into this one.
-            path = staging / f"{REQUEST}.new"
-            path.write_text(json.dumps(req))
-            os.replace(path, dest)
-            return
         with tempfile.NamedTemporaryFile(dir=staging, mode="w") as tmp:
             json.dump(req, tmp)
             tmp.flush()
             os.fsync(tmp.fileno())
             until = clock() + wait_s
             while True:
-                try:
-                    os.link(tmp.name, dest)
-                    break
-                except FileExistsError as error:
-                    if clock() >= until:
-                        raise SetupError("Another setup action is pending.") from error
-                    time.sleep(0.1)
+                with _request_lock(staging):
+                    if set(req) == {"blocklist"} and _waiting_blocklist(dest):
+                        # The wizard merged the waiting list into this one.
+                        merged = Path(f"{tmp.name}.merged")
+                        os.link(tmp.name, merged)
+                        os.replace(merged, dest)
+                        break
+                    try:
+                        os.link(tmp.name, dest)
+                        break
+                    except FileExistsError as error:
+                        if clock() >= until:
+                            raise SetupError(
+                                "Another setup action is pending."
+                            ) from error
+                time.sleep(0.1)
         sync_directory(staging)
 
     return ask
@@ -1139,6 +1196,8 @@ def file_sha256(path: Path) -> str:
 
 #: The metadata each installed store's entry in the map list is built from.
 MAP_LIST_KEYS = ("format", "minzoom", "maxzoom", "attribution")
+#: The one file name a map's store has, beside its map id (ftx_render.py).
+STORE_SUFFIX = ".mbtiles"
 
 
 def mb_metadata(path: Path) -> dict[str, str]:
@@ -1161,9 +1220,11 @@ def apply(
 
     A request adds stores from staging, removes named stores, or with
     ``replace`` makes the node's maps exactly the added set (an access node
-    copying the host). Every added store is validated as ATAK reads it before
-    anything moves, and the map list is rebuilt from the stores' own metadata,
-    so the renderer's store check cannot disagree with them.
+    copying the host). An added map marked ``keep`` stays as installed, whatever
+    staging holds under its id (a pull somebody left part-made), so the map sync
+    need not copy the maps the node has. Every added store is validated as ATAK
+    reads it before anything moves, and the map list is rebuilt from the stores'
+    own metadata, so the renderer's store check cannot disagree with them.
     """
     import yaml  # the node's python3-yaml, as the renderer uses
 
@@ -1177,12 +1238,13 @@ def apply(
         mid = str(a["id"])
         if not render.MAP_ID_PATTERN.fullmatch(mid):
             raise SetupError(f"map id {mid!r} refused")
-        problems = mb.validate(staging / f"{mid}.mbtiles")
+        store = (maps_dir if a.get("keep") else staging) / f"{mid}{STORE_SUFFIX}"
+        problems = mb.validate(store)
         if problems:
             raise SetupError(f"{mid}: " + "; ".join(problems))
         # Read before anything moves: a store without its zooms was moved in
         # and then failed, leaving it installed but off the map list.
-        meta = mb_metadata(staging / f"{mid}.mbtiles")
+        meta = mb_metadata(store)
         lacking = [k for k in MAP_LIST_KEYS if k not in meta]
         if lacking:
             raise SetupError(f"{mid}: no {', '.join(lacking)} in its metadata")
@@ -1190,12 +1252,13 @@ def apply(
             zooms = int(meta["minzoom"]), int(meta["maxzoom"])
         except ValueError as e:
             raise SetupError(f"{mid}: its zooms are not numbers") from e
-        added.append((mid, str(a.get("title", mid)), meta, zooms))
+        added.append((mid, str(a.get("title", mid)), meta, zooms, store))
     keep = [] if req.get("replace") else list(dep.get("maps") or [])
     entries = [m for m in keep if m["id"] not in remove | {a[0] for a in added}]
     maps_dir.mkdir(parents=True, exist_ok=True)
-    for mid, title, meta, (min_zoom, max_zoom) in added:
-        os.replace(staging / f"{mid}.mbtiles", maps_dir / f"{mid}.mbtiles")
+    for mid, title, meta, (min_zoom, max_zoom), store in added:
+        if store.parent == staging:
+            os.replace(store, maps_dir / f"{mid}{STORE_SUFFIX}")
         entries.append(
             {
                 "id": mid,
@@ -1300,21 +1363,37 @@ def http_get(url: str, start: int = 0, timeout: float = 30) -> http.client.HTTPR
     return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310
 
 
+#: SQLite's result codes for a file that is not a whole database, as a copy
+#: from the host cut off part way is (sqlite.org/rescode.html: SQLITE_CORRUPT
+#: "the database file has been corrupted", SQLITE_NOTADB "the file being
+#: opened does not appear to be an SQLite database file").
+BROKEN_STORE_CODES = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
+
+
 def pull_from_source(
     mb: ModuleType, m: dict[str, Any], staging: Path, fetch: Callable[[str], bytes]
 ) -> bool:
     """Download one of the host's stores from its source over WAN; True if whole.
 
     A partial store is kept in staging and finished on the next run, as on
-    the host (ftx-mbtiles.py build resumes).
+    the host (ftx-mbtiles.py build resumes). A file there that SQLite cannot
+    read as a database, such as a copy from the host cut off part way, cannot
+    be resumed: it is removed and the store built again from the start.
     """
     recipe = m["pull"]
     template, attribution = mb.SOURCES[recipe["source"]]
     parts = plan_parts(recipe, _box(recipe["bounds"]))
-    stats = build_parts(
-        mb, staging / m["file"], template, attribution, m["title"], parts, fetch
-    )
-    return not stats["failed"] and not mb.validate(staging / m["file"])
+    path = staging / m["file"]
+    try:
+        stats = build_parts(mb, path, template, attribution, m["title"], parts, fetch)
+    except sqlite3.DatabaseError as e:
+        if getattr(e, "sqlite_errorcode", None) not in BROKEN_STORE_CODES:
+            raise
+        print(f"{m['file']}: {e}; removed and built again", file=sys.stderr)
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            Path(f"{path}{suffix}").unlink(missing_ok=True)
+        stats = build_parts(mb, path, template, attribution, m["title"], parts, fetch)
+    return not stats["failed"] and not mb.validate(path)
 
 
 #: The bearers a node may copy the host's maps over: the 2.4/5 GHz Wi-Fi mesh
@@ -1334,6 +1413,8 @@ ROUTE_FILE = Path("/run/fml-ftx/route-to-host.json")
 ROUTE_MAX_AGE_S = 30.0
 #: Why the last sync copied nothing, for a person to read (staging directory).
 SYNC_WAITING = "sync-waiting.txt"
+#: Which of the host's map entries the last sync refused, and why (staging).
+SYNC_REFUSED = "sync-refused.txt"
 
 
 class PathRefused(SetupError):
@@ -1413,6 +1494,25 @@ def copy_checked(
             since = 0
 
 
+def refused_entry(m: object) -> str | None:
+    """Why a host's manifest entry may not be copied, or None if it may.
+
+    Its id is a map id and its file is that id's store, so the name staging
+    writes is one only a map can have: not request.json, which the root step
+    acts on, and nothing outside staging (finding setup-1).
+    """
+    import ftx_render  # python3-yaml, as apply's renderer; only when syncing
+
+    if not isinstance(m, dict):
+        return "not a map entry"
+    mid, file = m.get("id"), m.get("file")
+    if not isinstance(mid, str) or not ftx_render.MAP_ID_PATTERN.fullmatch(mid):
+        return f"map id {mid!r} is not a map id"
+    if file != mid + STORE_SUFFIX:
+        return f"map {mid!r} names the file {file!r}, not {mid + STORE_SUFFIX!r}"
+    return None
+
+
 def sync(
     base: str,
     maps_dir: Path,
@@ -1434,10 +1534,24 @@ def sync(
     with an HTTP range request and is checked against the host's SHA-256
     before the apply; a download is checked as ATAK reads it, since tiles
     fetched at another time need not match byte for byte. The sets are
-    compared by map id, so a store made here is not copied again.
+    compared by map id, so a store made here is not copied again, and a map
+    this node already has is asked for with ``keep``: apply leaves it where it
+    is rather than having it copied into staging each time. An entry
+    whose id is not a map id, or whose file is not that id's store, is
+    refused, copied nowhere, and named in SYNC_REFUSED with the reason.
     """
     with opener(f"{base}/maps/manifest.json") as r:
         remote = json.loads(r.read())
+    checked = [(m, refused_entry(m)) for m in remote["maps"]]
+    remote["maps"] = [m for m, why in checked if why is None]
+    refused = [why for _m, why in checked if why is not None]
+    staging.mkdir(parents=True, exist_ok=True)
+    if refused:
+        note = "".join(f"Refused from the host's map list: {w}\n" for w in refused)
+        (staging / SYNC_REFUSED).write_text(note)
+        print(note, end="", file=sys.stderr)
+    else:
+        (staging / SYNC_REFUSED).unlink(missing_ok=True)
     local_path = maps_dir / "manifest.json"
     local = json.loads(local_path.read_text()) if local_path.exists() else {"maps": []}
     if [m["id"] for m in remote["maps"]] == [m["id"] for m in local["maps"]]:
@@ -1449,8 +1563,7 @@ def sync(
     add = []
     for m in remote["maps"]:
         if m["id"] in have_here:
-            shutil.copyfile(maps_dir / m["file"], staging / m["file"])
-            add.append({"id": m["id"], "title": m["title"]})
+            add.append({"id": m["id"], "title": m["title"], "keep": True})
             continue
         if use_wan and from_source is not None and m.get("pull"):
             if not from_source(m, staging):
@@ -2848,6 +2961,9 @@ class Wizard:
         self.request = request or request_apply(staging)
         self.join_throttle = join_throttle or Throttle(JOIN_LIMIT, JOIN_WINDOW_S)
         self.pull: Pull | None = None
+        #: Held from the running check to the new pull's start, so two taps
+        #: on Start cannot both pass the check (finding setup-3).
+        self.pull_lock = threading.Lock()
         self.plan: dict[str, Any] | None = None
         self.added: list[str] = []
         self.links = ftx_person.Links()
@@ -4111,23 +4227,25 @@ class Wizard:
         return out
 
     def start(self) -> str:
-        """Start the planned pull, or say why not."""
-        if self.pull and self.pull.state["running"]:
-            return "A pull is already running."
-        if not self.plan:
-            return "Pick the area first."
-        if not self.online():
-            return "This node has no internet. Connect it, then start again."
-        self.pull = Pull(
-            self.mb,
-            self.staging,
-            self.maps_dir,
-            self.plan["maps"],
-            self.plan["bbox"],
-            self.request,
-        )
-        self.pull.start()
-        return "Map pull started."
+        """Start the planned pull, or say why not; one pull at a time."""
+        with self.pull_lock:
+            if self.pull and self.pull.state["running"]:
+                return "A pull is already running."
+            plan = self.plan
+            if not plan:
+                return "Pick the area first."
+            if not self.online():
+                return "This node has no internet. Connect it, then start again."
+            self.pull = Pull(
+                self.mb,
+                self.staging,
+                self.maps_dir,
+                plan["maps"],
+                plan["bbox"],
+                self.request,
+            )
+            self.pull.start()
+            return "Map pull started."
 
     def users(self, form: dict[str, str]) -> bytes:
         """Create users and show their passwords once."""
@@ -4461,7 +4579,7 @@ def make_handler(wiz: Wizard) -> type:
             action = self.path.rstrip("/").rsplit("/", 1)[-1]
             if action == "login":
                 try:
-                    sid = wiz.gate.login(form.get("password", ""))
+                    sid = wiz.gate.login(form.get("password", ""), self._client())
                 except SignInUnavailable:
                     return self._send(
                         page(
@@ -4475,7 +4593,7 @@ def make_handler(wiz: Wizard) -> type:
                 if sid is None:
                     note = (
                         f"Too many attempts. Wait {LOCKOUT_S // 60} minutes."
-                        if wiz.gate.locked()
+                        if wiz.gate.locked(self._client())
                         else "That password is not right."
                     )
                     return self._login_page(note)
