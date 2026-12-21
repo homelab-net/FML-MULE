@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
@@ -40,6 +41,14 @@ MAP_SOURCES = Path("/var/lib/fml-ftx/www/sources")
 SOURCE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 #: A data package's list of what it holds (OpenTAKServer 1.8.4, generate_zip).
 MANIFEST = "MANIFEST/manifest.xml"
+#: Rows asked for per listing page. OpenTAKServer 1.8.4 lists packages with no
+#: order (blueprints/ots_api/api.py paginate: "pagination = db.paginate(query,
+#: page=page, per_page=per_page)", sorted only when asked), so a new file can
+#: be on any page: every page is read, however many there are.
+LIST_PER_PAGE = 100
+#: A bound on the pages read for one file name, against a server that never
+#: says it has reached the last one.
+LIST_MAX_PAGES = 1000
 
 
 class Session(Protocol):
@@ -80,8 +89,7 @@ def connection_files(api: Session, name: str, host: str) -> dict[str, bytes]:
     wanted = {f"{name}{end}": app for app, end in APPS.items()}
 
     def listed() -> list[dict[str, Any]]:
-        page = json.loads(call(api, "/api/data_packages?per_page=1000", host))
-        return [p for p in page["results"] if p["filename"] in wanted]
+        return [p for f in wanted for p in listing(api, host, f)]
 
     files: dict[str, bytes] = {}
     try:
@@ -102,6 +110,33 @@ def connection_files(api: Session, name: str, host: str) -> dict[str, bytes]:
             # The file still connects the person; the maps can be added by hand.
             print(f"ftx-person: the Android file has no maps: {e}", file=sys.stderr)
     return files
+
+
+def listing(api: Session, host: str, filename: str) -> list[dict[str, Any]]:
+    """Return every listed package with this file name, from every page.
+
+    OpenTAKServer 1.8.4 filters by file name on the server
+    (data_package_api.py: "query = search(query, DataPackage, "filename")",
+    an exact match), and answers "total_pages"; every page is read in case a
+    server ignores the filter, and the name is matched here as well. Read
+    with one per_page=1000 page, a file made after the thousandth package was
+    never found, so it was never deleted and stayed listed for every
+    signed-in user with the person's private key in it (hunt finding 2).
+    """
+    found: list[dict[str, Any]] = []
+    for page in range(1, LIST_MAX_PAGES + 1):
+        query = urllib.parse.urlencode(
+            {"filename": filename, "page": page, "per_page": LIST_PER_PAGE}
+        )
+        body = json.loads(call(api, "/api/data_packages?" + query, host))
+        rows = body.get("results") or []
+        found += [p for p in rows if p.get("filename") == filename]
+        total = body.get("total_pages")
+        if not rows or (type(total) is int and page >= total):
+            return found
+        if type(total) is not int and len(rows) < LIST_PER_PAGE:
+            return found
+    raise PersonError(f"the TAK server listed more than {LIST_MAX_PAGES} pages")
 
 
 def map_sources(folder: Path | None = None) -> dict[str, bytes]:
@@ -192,7 +227,12 @@ class Links:
         return held[0] if held and held[2] > self.clock() else None
 
     def note(self, token: str) -> str:
-        """Return what was stored with a live link, such as a password."""
+        """Return what was stored with a live link, such as a password.
+
+        On every call while the link lasts, not once: a phone that left the
+        page for the TAK app may reload it, and the same link hands over the
+        person's identity file anyway, which is worth more than the password.
+        """
         with self._lock:
             held = self._held.get(self._key(token))
         return held[3] if held and held[2] > self.clock() else ""
@@ -256,6 +296,6 @@ def steps(token: str, name: str, agent: str = "", password: str = "") -> str:
             "<details><summary>For the browser map</summary><p>User name "
             f"<code>{html.escape(name)}</code>, password <code id=map-password>"
             f"{html.escape(password)}</code>. Your TAK app does not need them. Note "
-            "them now: they are not shown again.</p></details>"
+            "them now: this page shows them only until this link ends.</p></details>"
         )
     return body + WARNING

@@ -14,6 +14,20 @@ this program needs them visible:
 
 ## Unreleased
 
+### Phone file: a listing past the first page (code hunt)
+
+- The setup page took back a person's TAK connection file by reading one page
+  of 1000 of OpenTAKServer's data package list, which has no order. On a host
+  holding more than that, a new file could be past the first page: it was
+  never found, never deleted, and stayed listed for every signed-in user with
+  the person's private key in it. The page now asks for that file name only
+  and reads every page of the answer.
+- The phone file page said the browser map password was "not shown again",
+  and it was shown again on every reload while the link lasted. That is kept,
+  since the same link hands over the identity file and a phone reloads a page
+  it left for the TAK app; the page now says it shows the password until its
+  link ends.
+
 ### FTX renderer: values that reach a configuration line (code hunt)
 
 - A Wi-Fi name with a line break in it, typed on the setup page, became extra

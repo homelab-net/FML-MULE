@@ -668,8 +668,9 @@ participant is out of Wi-Fi range.
      and pick the file from Downloads.
    - **ATAK:** Import Manager, Local SD, and pick the file from Downloads.
    The file holds the server's address, its certificate authority and the
-   person's own identity. The TAK app needs no password. The same page shows,
-   once, a password for the browser map.
+   person's own identity. The TAK app needs no password. The same page shows a
+   password for the browser map, until its link ends (an hour, or ten minutes
+   after the file is downloaded).
 
    When everyone is in, select **Turn it off**. Accounts already made keep
    working. **Change the code** if it gets out. Check the accounts list for names
