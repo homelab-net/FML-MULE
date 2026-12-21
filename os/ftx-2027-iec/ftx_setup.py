@@ -544,8 +544,9 @@ class Gate:
 
     def locked(self, client: str = "") -> bool:
         """Whether this address, or everyone together, tried too many recently."""
-        self._forget_old()
-        return self._over(client, pending=False)
+        with self.lock:
+            self._forget_old()
+            return self._over(client, pending=False)
 
     def login(self, password: str, client: str = "") -> str | None:
         """Return a session or None for a refusal. Report outages separately.

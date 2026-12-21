@@ -316,6 +316,66 @@ def test_guessing_from_many_addresses_still_meets_a_ceiling() -> None:
     assert gate.login("right", "10.78.2.1")
 
 
+class MeetingFailures(dict[str, list[float]]):
+    """A failure table that runs `meanwhile` once, just before one kind of use."""
+
+    def __init__(self, use: str, meanwhile: Callable[[], None]) -> None:
+        """Remember which use to interrupt: "read" or "write"."""
+        super().__init__()
+        self.use, self.meanwhile = use, meanwhile
+        self.armed = False
+
+    def _meet(self, use: str) -> None:
+        if self.armed and use == self.use:
+            self.armed = False
+            self.meanwhile()
+
+    def __getitem__(self, client: str) -> list[float]:
+        """Read one address's failures."""
+        self._meet("read")
+        return super().__getitem__(client)
+
+    def __setitem__(self, client: str, times: list[float]) -> None:
+        """Write one address's failures."""
+        self._meet("write")
+        super().__setitem__(client, times)
+
+
+@pytest.mark.parametrize(
+    ("use", "other_client", "age"),
+    [
+        # The other sign-in clears this address's old entry before it is read.
+        ("read", "10.78.0.51", su.LOCKOUT_S + 1),
+        # The other sign-in adds a failure before the tidied list is written.
+        ("write", "10.78.0.50", 0),
+    ],
+)
+def test_drawing_the_sign_in_page_does_not_cross_a_sign_in(
+    use: str, other_client: str, age: float
+) -> None:
+    # Codex review of the per-address lockout: locked() tidied the table without
+    # the lock, so it raised KeyError in the first case and lost the other
+    # sign-in's failure in the second.
+    clock, client = Clock(), "10.78.0.50"
+    gate = su.Gate(lambda pw: pw == "right", clock)
+    other = threading.Thread(target=gate.login, args=("wrong", other_client))
+
+    def sign_in_meanwhile() -> None:
+        other.start()
+        other.join(0.5)  # done by then without the lock; waits for it with it
+
+    table = MeetingFailures(use, sign_in_meanwhile)
+    gate.failures = table
+    assert gate.login("wrong", client) is None
+    clock.t += age
+    kept = 0 if age else 1
+    table.armed = True
+    assert not gate.locked(client)
+    other.join(5)
+    assert not other.is_alive() and not table.armed
+    assert sum(len(times) for times in gate.failures.values()) == kept + 1
+
+
 def test_the_admin_verifier_asks_opentakserver() -> None:
     verify = su.admin_verifier(lambda: FakeApi(admin="s3cret"))
     assert verify("s3cret") and not verify("nope")
