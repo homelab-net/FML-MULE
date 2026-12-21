@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -380,6 +381,16 @@ def test_names_resolve_ots_to_the_authority_and_the_rest_locally(
 def test_map_source_points_at_the_local_tile_route() -> None:
     xml = r.map_source_xml(r.resolve_maps(dep())[0], "ftx.lan")
     assert "http://maps.ftx.lan/tiles/usgs-imagery/{$z}/{$x}/{$y}" in xml
+
+
+def test_a_map_title_cannot_break_its_map_source() -> None:
+    """The source goes to phones, inside their connection files too (B-7)."""
+    title = 'Roads & Rivers <draft> "B"'
+    m = {**r.resolve_maps(dep())[0], "title": title}
+    parsed = ET.fromstring(r.map_source_xml(m, "ftx.lan"))  # noqa: S314 (built here)
+    assert parsed.findtext("name") == title
+    assert [c.tag for c in parsed] == [c.tag for c in ET.fromstring(  # noqa: S314
+        r.map_source_xml(r.resolve_maps(dep())[0], "ftx.lan"))]  # fmt: skip
 
 
 def test_an_unreadable_node_file_stops_install_before_mesh_files_go(
