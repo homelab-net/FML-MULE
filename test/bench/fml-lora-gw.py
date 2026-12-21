@@ -66,8 +66,9 @@ THE RULES IT HOLDS, and where they come from:
   speaks for it only until the phone's own position arrives on this side.
 - **Loop prevention** is by sender: anything whose sender uid is this gateway's
   own, or a remote EUD's uid it relays for, is an echo and is dropped; a
-  chat reaching several of its sessions is acted on once (by messageId). This
-  does NOT dedupe across two gateways attached to one server: with the IP mesh
+  chat reaching several of its sessions is acted on once (by messageId, or by
+  what its sender put in it where it has none). This does NOT dedupe across
+  two gateways attached to one server: with the IP mesh
   up, two gateways would each relay the same traffic. ``--standby-while-reachable``
   is the fix (plan S3): such a gateway relays nothing, either way, while it can
   open a TCP connection to the authority, and only after FAILOVER_AFTER failed
@@ -1001,7 +1002,7 @@ class Translator:
         if det is None:
             return []
         if typ == "b-t-f":
-            return self._chat(det)
+            return self._chat(ev, det)
         if typ.startswith("a-f-") and is_person(det):
             return self._pli(ev, det, uid, now)
         if is_pin_type(typ) and not is_person(det):
@@ -1058,7 +1059,7 @@ class Translator:
         callsign = contact.get("callsign", uid) if contact is not None else uid
         return [LoraOut("cot", "^all", callsign, uid=uid, cot=body)]
 
-    def _chat(self, det: ET.Element) -> list[Action]:
+    def _chat(self, ev: ET.Element, det: ET.Element) -> list[Action]:
         chat, rem = det.find("__chat"), det.find("remarks")
         if chat is None or rem is None or not (rem.text or "").strip():
             return []
@@ -1069,16 +1070,17 @@ class Translator:
         if self.is_echo(sender_uid or ""):
             return []  # an echo: expected on every session the gateway holds
         # The same chat reaches every proxy session the gateway holds; act once.
-        mid = chat.get("messageId", "")
-        if mid:
-            now = time.monotonic()
-            self.seen_chat = {
-                k: t for k, t in self.seen_chat.items() if now - t < SEEN_MESSAGE_TTL_S
-            }
-            key = f"{sender_uid or ''}{SMUGGLE_SEPARATOR}{mid}"
-            if key in self.seen_chat:
-                return []
-            remember(self.seen_chat, key, now)
+        # A chat without a messageId (not every client sends one) is told
+        # apart by what its sender put in it, or it went out once per session.
+        mid = chat.get("messageId", "") or chat_digest(ev, chat.get("id", ""), rem.text)
+        now = time.monotonic()
+        self.seen_chat = {
+            k: t for k, t in self.seen_chat.items() if now - t < SEEN_MESSAGE_TTL_S
+        }
+        key = f"{sender_uid or ''}{SMUGGLE_SEPARATOR}{mid}"
+        if key in self.seen_chat:
+            return []
+        remember(self.seen_chat, key, now)
         sender = chat.get("senderCallsign", "?")
         if sender_uid:
             self._know(sender_uid, sender)
@@ -1473,6 +1475,12 @@ def own_position(xml: bytes) -> tuple[str, str] | None:
 def is_pin_type(typ: str) -> bool:
     """Whether a CoT type is one the gateway relays as a pin (B-20)."""
     return typ.startswith(PIN_TYPE_PREFIXES)
+
+
+def chat_digest(ev: ET.Element, chat_id: str, text: str) -> str:
+    """Stand in for a chat's missing messageId: what its sender put in it."""
+    parts = (ev.get("uid", ""), ev.get("time", ""), chat_id, text)
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:32]
 
 
 def content_key(ev: ET.Element) -> str:

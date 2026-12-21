@@ -57,6 +57,9 @@ this program needs them visible:
   people behind another node tried again every 2 s. The wait now doubles
   after each try that fails, from 2 s up to 30 s, and starts again at 2 s
   once a try connects.
+- A room chat without a messageId, which not every TAK client sends, went on
+  the air once for each session the gateway holds on the server. It is now
+  told apart by its event, time, room and text, and goes out once.
 
 ### Gateway: faults from a code hunt
 

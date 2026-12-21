@@ -2182,3 +2182,24 @@ def test_a_proxy_session_backs_off_too(monkeypatch: pytest.MonkeyPatch) -> None:
     asyncio.run(g.proxy_loop(p))
     assert waits == [gw.reconnect_delay(n) for n in (1, 2, 3, 1, 2, 3)]
     assert waits[1] == 2 * gw.RECONNECT_FIRST_S
+
+
+def _without_message_id(xml: bytes) -> bytes:
+    ev = ET.fromstring(xml)  # noqa: S314 (built by the module under test)
+    del ev.find("detail/__chat").attrib["messageId"]
+    return ET.tostring(ev)
+
+
+def test_a_chat_without_a_message_id_is_relayed_once() -> None:
+    """Bug hunt: a chat with no messageId went on the air once per session.
+
+    The server gives a room chat to the gateway's own session and to every one
+    it holds for someone behind another node; only the messageId told them
+    apart. Not every TAK client sends one.
+    """
+    t = tr()
+    xml = _without_message_id(chat_xml("IP1", IP_UID, ROOM, ROOM, "once"))
+    assert isinstance(only(t.from_tak(xml, 0)), gw.LoraOut)
+    assert t.from_tak(xml, 0) == []
+    other = _without_message_id(chat_xml("IP1", IP_UID, ROOM, ROOM, "twice"))
+    assert isinstance(only(t.from_tak(other, 0)), gw.LoraOut)
