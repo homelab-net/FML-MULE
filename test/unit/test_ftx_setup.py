@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import types
 import urllib.parse
 from collections.abc import Callable, Iterator
@@ -1239,6 +1240,99 @@ def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> No
     assert got["secrets"]["WIFI_PSK"] == sec["WIFI_PSK"]
     assert "OTS_ADMIN_PASSWORD" not in got["secrets"]
     _render_ok(tmp_path, got["deployment"], got["node"], got["secrets"])
+
+
+def test_an_approved_node_finishes_joining_with_its_page_closed(
+    tmp_path: Path,
+) -> None:
+    # BB-48: the waiting page was the only thing that asked the host, so a
+    # node approved after its page was closed never configured itself.
+    hconf = tmp_path / "hconf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(hconf, dep, node, sec)
+    (hconf / su.JOIN_SECRETS).write_text(
+        f"WIFI_PSK={sec['WIFI_PSK']}\nMESHTASTIC_PSK={sec['MESHTASTIC_PSK']}\n"
+    )
+    host = _wizard(tmp_path / "h", hconf, lambda _r: None)
+    hport = _serve(host)
+    tokens: list[str] = []
+
+    def call(
+        path: str, method: str = "GET", *, token: str | None = None
+    ) -> tuple[int, Any]:
+        if path.endswith("/request"):
+            tokens.append(path)
+        c = http.client.HTTPConnection("127.0.0.1", hport, timeout=5)
+        headers = {"X-Real-IP": "10.77.255.40"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        c.request(method, path, headers=headers)
+        r = c.getresponse()
+        return r.status, json.loads(r.read() or b"null")
+
+    cconf = tmp_path / "cconf"
+    _provision(cconf)
+    client_asked: list[dict] = []
+    client = _wizard(tmp_path / "c", cconf, client_asked.append, host=call)
+    client.join_poll_s = 0.05
+    try:
+        cport = _serve(client)
+        body = _req(cport, "POST", "/setup/client")[2]
+        code = body.split("<p class=code>")[1][:6]
+        assert "can be closed" in body and "Keep this page open" not in body
+        # The page is closed now: nobody asks the client for it again.
+        _s, headers, _ = _req(hport, "POST", "/setup/login", {"password": "right"})
+        cookie = headers["Set-Cookie"].split(";")[0]
+        page_ = _req(hport, "GET", "/setup/", cookie=cookie)[2]
+        csrf = page_.split("name=csrf value=")[1].split(">")[0]
+        _req(hport, "POST", "/setup/approve", {"csrf": csrf, "code": code}, cookie)
+        deadline = time.monotonic() + 5
+        while not any("configure" in a for a in client_asked):
+            assert time.monotonic() < deadline, "the node never finished joining"
+            time.sleep(0.02)
+        time.sleep(0.2)  # several more polls: none may configure it twice
+        assert sum("configure" in a for a in client_asked) == 1
+        assert len(tokens) == 1 and client.joining is None
+        # Opened again later, the page says what happened.
+        assert "Joined" in _req(cport, "GET", "/setup/")[2]
+        assert client.join_watch is not None
+        client.join_watch.join(timeout=2)
+        assert not client.join_watch.is_alive()
+    finally:
+        client.join_stop.set()
+
+
+def test_the_join_page_answers_while_the_node_is_asking_the_host(
+    tmp_path: Path,
+) -> None:
+    # The node's own asking (BB-48) can wait up to 10 s on a lost host; the
+    # page shows its last answer meanwhile instead of waiting behind it.
+    stuck, asked = threading.Event(), threading.Event()
+
+    def host(
+        path: str, _method: str = "GET", *, token: str | None = None
+    ) -> tuple[int, Any]:
+        if path.endswith("/request"):
+            return 200, {"token": "t", "code": "123456"}
+        if asked.is_set():
+            stuck.wait(10)
+        asked.set()
+        return 202, None
+
+    cconf = tmp_path / "cconf"
+    _provision(cconf)
+    client = _wizard(tmp_path, cconf, lambda _r: None, host=host)
+    client.join_poll_s = 0.05
+    try:
+        assert b"Waiting for approval" in client.setup_client_start()
+        time.sleep(0.3)  # the node's next ask is now stuck on the host
+        start = time.monotonic()
+        body = client.setup_home()
+        assert time.monotonic() - start < 1
+        assert b"123456" in body and b"Waiting for approval" in body
+    finally:
+        client.join_stop.set()
+        stuck.set()
 
 
 def test_join_requests_come_only_from_the_halow_side(tmp_path: Path) -> None:
