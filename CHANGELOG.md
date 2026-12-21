@@ -14,6 +14,20 @@ this program needs them visible:
 
 ## Unreleased
 
+### Setup page and mesh links: faults from a code hunt
+
+- A map store without its zooms, format or attribution is refused before it
+  moves. It used to be moved in and then fail, installed but off the map list.
+- The area picker's tile route answers only for tiles inside the world down to
+  the picker's own zoom; a zoom of 64 overflowed sqlite and failed the request.
+- An MGRS column letter from another zone's set is refused instead of placing
+  the square far outside its zone.
+- A mesh link the kernel holds dormant (lower layer up, not running) is no
+  longer read as joined. It joined bat0 and left it again on every run, and
+  the status page called it joined.
+- A mesh radio missing from the node's links reads bad on the status page, not
+  unknown.
+
 ### Option A's detection thresholds are set, and the iTAK relay is accepted
 
 The Owner set option A's partition entry at 20 s with no relayed probe and exit

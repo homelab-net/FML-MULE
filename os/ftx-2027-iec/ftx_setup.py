@@ -169,6 +169,8 @@ def tools_module(tools_dir: Path) -> ModuleType:
 # --- position -----------------------------------------------------------------
 
 _MGRS = re.compile(r"(\d{1,2})([C-HJ-NP-X])([A-HJ-NP-Z])([A-HJ-NP-V])(\d*)")
+#: 100 km column letters in one zone; the next zone's set starts after them.
+_MGRS_COLUMNS = 8
 #: Minimum northing of each latitude band (NGA MGRS; as in the proj4js mgrs
 #: module's getMinNorthing).
 _BAND_MIN_NORTHING = dict(
@@ -263,7 +265,10 @@ def mgrs_to_latlon(text: str) -> tuple[float, float]:
     east = int(digits[:half] or 0) * scale
     north = int(digits[half:] or 0) * scale
     sset = z % 6 or 6
-    east += 100000 * (1 + _letter_steps("AJSAJS"[sset - 1], col, "Z"))
+    column = _letter_steps("AJSAJS"[sset - 1], col, "Z")
+    if column >= _MGRS_COLUMNS:  # a letter of another zone's set
+        raise SetupError(f"MGRS letter {col} is not used in zone {z}")
+    east += 100000 * (1 + column)
     north100k = 100000 * _letter_steps("AFAFAF"[sset - 1], row, "V")
     while north100k < _BAND_MIN_NORTHING[band]:
         north100k += 2000000
@@ -1127,6 +1132,10 @@ def file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+#: The metadata each installed store's entry in the map list is built from.
+MAP_LIST_KEYS = ("format", "minzoom", "maxzoom", "attribution")
+
+
 def mb_metadata(path: Path) -> dict[str, str]:
     """Read an MBTiles file's metadata table."""
     with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
@@ -1166,21 +1175,29 @@ def apply(
         problems = mb.validate(staging / f"{mid}.mbtiles")
         if problems:
             raise SetupError(f"{mid}: " + "; ".join(problems))
-        added.append((mid, str(a.get("title", mid))))
+        # Read before anything moves: a store without its zooms was moved in
+        # and then failed, leaving it installed but off the map list.
+        meta = mb_metadata(staging / f"{mid}.mbtiles")
+        lacking = [k for k in MAP_LIST_KEYS if k not in meta]
+        if lacking:
+            raise SetupError(f"{mid}: no {', '.join(lacking)} in its metadata")
+        try:
+            zooms = int(meta["minzoom"]), int(meta["maxzoom"])
+        except ValueError as e:
+            raise SetupError(f"{mid}: its zooms are not numbers") from e
+        added.append((mid, str(a.get("title", mid)), meta, zooms))
     keep = [] if req.get("replace") else list(dep.get("maps") or [])
-    entries = [m for m in keep if m["id"] not in remove | {a for a, _ in added}]
+    entries = [m for m in keep if m["id"] not in remove | {a[0] for a in added}]
     maps_dir.mkdir(parents=True, exist_ok=True)
-    for mid, title in added:
-        dest = maps_dir / f"{mid}.mbtiles"
-        os.replace(staging / f"{mid}.mbtiles", dest)
-        meta = mb_metadata(dest)
+    for mid, title, meta, (min_zoom, max_zoom) in added:
+        os.replace(staging / f"{mid}.mbtiles", maps_dir / f"{mid}.mbtiles")
         entries.append(
             {
                 "id": mid,
                 "title": title,
                 "format": meta["format"],
-                "min_zoom": int(meta["minzoom"]),
-                "max_zoom": int(meta["maxzoom"]),
+                "min_zoom": min_zoom,
+                "max_zoom": max_zoom,
                 "attribution": meta["attribution"],
             }
         )
@@ -2503,6 +2520,9 @@ STYLE = (
     ".row form{margin:0}.row button{display:inline-block;width:auto}"
 )
 
+#: The area picker's deepest zoom: streets read, and it stays within what the
+#: topographic source serves.
+PICKER_MAX_ZOOM = 15
 #: A three-by-three tile map: arrows pan, plus and minus zoom, a click fills
 #: the centre field. No library: nothing to vendor or fetch from the internet.
 MAP_JS = """
@@ -2521,7 +2541,7 @@ y=cy-1+j;if(y<0||y>=n)continue;var im=document.createElement('img');
 im.src='basemap/'+z+'/'+x+'/'+y;im.style.left=i*100/3+'%';im.style.top=j*100/3+'%';
 m.appendChild(im);}}
 function mv(dx,dy){cx+=dx;cy+=dy;draw();}
-function zm(d){if(z+d<1||z+d>15)return;cx=d>0?cx*2+1:cx>>1;cy=d>0?cy*2+1:cy>>1;
+function zm(d){if(z+d<1||z+d>{max_zoom})return;cx=d>0?cx*2+1:cx>>1;cy=d>0?cy*2+1:cy>>1;
 z+=d;draw();}
 document.getElementById('map').onclick=function(e){var r=this.getBoundingClientRect(),
 n=1<<z,tx=cx-1+3*(e.clientX-r.left)/r.width,ty=cy-1+3*(e.clientY-r.top)/r.height,
@@ -2529,7 +2549,7 @@ lon=tx/n*360-180,lat=Math.atan(Math.sinh(Math.PI*(1-2*ty/n)))*180/Math.PI;
 document.getElementsByName('position')[0].value=lat.toFixed(5)+', '+lon.toFixed(5);};
 draw();
 </script>
-"""
+""".replace("{max_zoom}", str(PICKER_MAX_ZOOM))
 
 
 #: The first setup's steps: the Wi-Fi password, host or client, the host's
@@ -2580,6 +2600,10 @@ def basemap_tile(
     local: Callable[[int, int, int], bytes | None],
 ) -> bytes | None:
     """Find a tile for the area picker: this node's maps, else the topo source."""
+    # The page only asks for tiles inside the world down to its own zoom. Others
+    # are refused here: a zoom of 64 overflowed sqlite and failed the request.
+    if not (0 <= z <= PICKER_MAX_ZOOM and 0 <= x < 2**z and 0 <= y < 2**z):
+        return None
     data = local(z, x, y)
     if data is not None:
         return data

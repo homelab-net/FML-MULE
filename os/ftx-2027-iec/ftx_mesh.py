@@ -51,10 +51,13 @@ def changes(configured: Sequence[str], links: Inventory) -> list[list[str]]:
         for link in links
         if link.get("ifname") in configured and isinstance(link.get("flags"), list)
     }
+    # A dormant link has LOWER_UP and NO-CARRIER both: it is not running yet.
+    # Read as ready, it joined bat0 and then, as its own survivor, left it.
     ready = {
         name
         for name, link in known.items()
         if {"UP", "LOWER_UP"}.issubset(link["flags"])
+        and "NO-CARRIER" not in link["flags"]
     }
     survivor = any(known[name].get("master") == MESH for name in ready)
     actions = []

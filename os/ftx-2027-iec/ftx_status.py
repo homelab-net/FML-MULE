@@ -521,11 +521,18 @@ def mesh_joined(
     radio was down. No neighbour is not a fault: the node may be the only one.
     """
     row = {"label": f"Mesh radio {name} joined", "state": "unknown"}
-    if not isinstance(links, list) or info is None:
+    if not isinstance(links, list):
         return row
-    link = next((x for x in links if x.get("ifname") == name), {})
+    link = next((x for x in links if x.get("ifname") == name), None)
+    if link is None:  # unplugged or dead: iw cannot read it either
+        return {**row, "state": "bad"}
+    if info is None:
+        return row
+    flags = link.get("flags", [])
+    # Dormant (LOWER_UP with NO-CARRIER) is not running yet: not joined.
     joined = (
-        "LOWER_UP" in link.get("flags", [])
+        "LOWER_UP" in flags
+        and "NO-CARRIER" not in flags
         and link.get("master") == "bat0"
         and "type mesh point" in info
     )
