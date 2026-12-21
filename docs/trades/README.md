@@ -151,7 +151,7 @@ register drifts from the directory it describes.
 | `TBR-OBS-01` | How a mission observation keeps its age, source, and state | `OPEN` | Mission services | Cameron Zobrist | no | none |
 | `TBR-SENSE-01` | How a profile marks a capability, and how a sensor task ends | `OPEN` | Mission services | Cameron Zobrist | no | `FML-ADR-037` |
 | `TBR-EMCON-01` | Which EMCON transmissions are avoidable, and which layers suppress them | `OPEN` | RF/Spectrum | Cameron Zobrist | no | `FML-ADR-046` |
-| `TBR-DATA-01` | How a US reference-point corpus is built, kept and cut to a node's AOR at setup | `OPEN` | Mission services | Cameron Zobrist | partly | none |
+| `TBR-DATA-01` | How a US reference-point corpus is built, kept and cut to a node's AOR at setup | `OPEN` | Mission services | Cameron Zobrist | partly | `TBR-OBS-01` |
 
 ## What can be worked without hardware
 

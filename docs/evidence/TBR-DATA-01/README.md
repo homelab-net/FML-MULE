@@ -13,11 +13,16 @@ nothing more.** No corpus has been built, no cut tested, and no package has
 reached a phone. The trade stays `OPEN`.
 
 **What closure demands** (the trade's Closure gate, written 2026-12-21 before the
-work): a corpus built for one state with its counts checked against the source;
-tests that the package holds every corpus entity inside `aor_bbox` and none
-outside, across cell edges and corners; a position check of 50 Tier 1 points; the
-package shown on ATAK and iTAK, pushed by OpenTAKServer and imported by hand; a
-log of every host setup fetched from; a build with no WAN; and an ADR.
+work and revised the same day after the Program Owner's direction): a corpus
+built for one state from the six first-build sources, with its counts checked
+against each source; tests that the package holds every corpus entity inside
+`aor_bbox` and none outside, apart from the beyond-AOR layer within 150 miles;
+IDs that stay stable across two builds; 50 tier 1 places checked for position
+and for still operating; one file on ATAK, and the fewest that work on iTAK,
+leaving a phone connected with the map and each layer, which it can show and
+hide; a capture showing the package crossed only the 2.4/5 GHz access point, never HaLow, LoRa
+or the WAN overlay; a cut with no WAN, for the setup AOR and a second one; and an
+ADR.
 
 **Kept out of this directory:** any deployment or exercise location, and any
 count or extract for a particular area. Every figure here is national.

@@ -311,13 +311,16 @@ programme.
     (`docs/evidence/TBR-NET-06/2026-09-29-remote-name-resolution-analysis.md`); it
     selects nothing and closes on a real two-MULE tailnet observation, not here.
 15. **`TBR-DATA-01` reference-point corpus cut to the AOR.** A corpus built
-    for one state from public US sources, and tests that the package a node
-    builds holds every corpus entity inside `aor_bbox` and none outside. Raised
+    for one state from six public sources, OpenStreetMap among them in its own
+    file, and tests that the package a node cuts from the national corpus it
+    carries holds every entity inside `aor_bbox` and none outside, apart from a
+    beyond-AOR layer within 150 miles, with IDs stable across builds. Raised
     2026-12-21 with a source survey
     (`docs/evidence/TBR-DATA-01/2026-12-21-source-survey.md`); nothing built.
-    Showing the package on ATAK and iTAK needs a node and phones and is not
-    part of this campaign. Building it waits on the Program Owner judging it
-    necessary for a hardware demonstration.
+    Showing the package on ATAK and iTAK, and capturing that it crosses only
+    the 2.4/5 GHz access point, need a node and phones and are not part of this
+    campaign. Building it waits on the Program Owner judging it necessary for a
+    hardware demonstration.
 
 **Exit:** `TBR-TAK-01` produces a classification defensible enough for
 `TBR-HA-01` to select a mechanism against. The other items produce written
