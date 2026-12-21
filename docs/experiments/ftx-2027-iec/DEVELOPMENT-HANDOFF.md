@@ -4,6 +4,57 @@ Date: 2026-12-16. Working direction: implementation plan revision 4
 (Agile, upstream-first, preserve capability and offline operation). This
 record is a continuation aid, not a release or a production decision.
 
+## Where to pick up (2026-12-21)
+
+Read `AGENTS.md`, then this section, then the
+[register and backlog](VERIFICATION-AND-BACKLOG.md). Everything below this
+section is older and chronological.
+
+**Landed on `ftx-2027-iec` on 2026-12-21.** `CHANGELOG.md` has a section for
+each; all of it is `SIMULATED` or covered by unit tests only.
+
+- Maps are copied between nodes only over the Wi-Fi mesh or a cable
+  (`FML-ADR-091`).
+- The Android connection file carries the node's map sources (B-7). Whether
+  ATAK imports them waits on O-4.
+- The web port stays closed until bootstrap finishes, shown by a cold boot
+  under systemd (B-6).
+- A radio on other firmware is set up with a warning, not refused (B-5;
+  Program Owner, 2026-12-21).
+- A mesh supplicant stops with its radio and starts when the radio returns.
+  This is the part of PR #296 worth keeping. Its driver check was not taken:
+  `templates/mesh-radio.link` already names radios by driver. The routing
+  failure it recorded after a HaLow stop was fixed earlier by `bat0anchor`.
+- Two code hunts over the setup page, renderer, failover, phone files, LoRa
+  gateway, node tools, map tools and `install.sh`. The confirmed faults,
+  security ones included, are fixed, each with a test that failed first. What
+  was left needs a decision and is B-37 to B-43.
+
+**Next, in order.**
+
+1. B-1: the owner tests on real hardware. O-1, then O-15, then O-3 to O-5.
+   Nothing here replaces them.
+2. B-37: a failed start check leaves no TAK host and nothing takes over.
+3. B-43 and B-39, both small.
+4. B-3 and B-10, a session each.
+5. B-38, B-40 and B-41 need the Program Owner's choice first.
+6. TBR-DATA-01, the US reference points cut to a node's area at setup, has a
+   decision packet and nothing built.
+
+**Running the checks.** `tools/install-deps.sh` makes the environments.
+`tools/lint.sh` takes about 25 minutes and must exit 0. Without the pinned
+Meshtastic library some gateway and radio tests are skipped; run
+`test/unit/test_fml_lora_gw.py` and `test/unit/test_ftx_radio.py` with the
+environment that holds it. `test/ftx-2027-iec/README.md` lists the container
+tests, which need Docker: `bootstrap-cold-boot.sh`, `mesh-device-bind.sh` and
+`failover-twin.py` cover the changes above.
+
+**Not tested anywhere yet:** real radios and adapters (including unplugging
+one), phones, a Pi booting this code, and mesh paths of more than one hop.
+
+**Keep out of the repository:** where the exercise is held. Tests and examples
+use one synthetic point. Ask the Program Owner if a test needs the real area.
+
 ## Winter software review
 
 Start with the [current register](VERIFICATION-AND-BACKLOG.md) and
