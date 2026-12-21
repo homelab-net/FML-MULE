@@ -778,6 +778,55 @@ def test_sync_refuses_a_file_that_does_not_match_the_manifest(tmp_path: Path) ->
     assert not (tmp_path / "st" / "aor-z-topo.mbtiles").exists()
 
 
+def _listed(host: Path, mid: str, file: str, data: bytes) -> dict:
+    """Serve data as file from host and return its manifest entry."""
+    (host / file).parent.mkdir(parents=True, exist_ok=True)
+    (host / file).write_bytes(data)
+    return {
+        "id": mid,
+        "title": mid,
+        "file": file,
+        "size": len(data),
+        "sha256": su.hashlib.sha256(data).hexdigest(),
+    }
+
+
+def test_sync_copies_only_a_store_named_for_its_map_id(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    # A host, or anything answering as one, chose the file name staging wrote:
+    # request.json there is an order to the root step (finding setup-1).
+    host_maps = _host_with(tmp_path, node_conf)
+    manifest = json.loads((host_maps / "manifest.json").read_text())
+    order = json.dumps({"ap_password": "example-chosen-by-host"}).encode()
+    bad = [
+        _listed(host_maps, "x", su.REQUEST, order),
+        _listed(host_maps, "aor-q-topo", "../escape.mbtiles", b"outside staging"),
+        _listed(host_maps, "aor-r-topo", "aor-s-topo.mbtiles", b"another map's"),
+        _listed(host_maps, "Not_A_Map", "Not_A_Map.mbtiles", b"no map id"),
+    ]
+    manifest["maps"] += bad
+    (host_maps / "manifest.json").write_text(json.dumps(manifest))
+    here, staging, asked = tmp_path / "here", tmp_path / "node" / "st", []
+    served = Served(host_maps)
+    assert su.sync("http://host", here, staging, asked.append, served, route=wifi_route)
+    assert not (staging / su.REQUEST).exists()
+    assert not (staging.parent / "escape.mbtiles").exists()
+    assert sorted(p.name for p in staging.glob("*.mbtiles")) == ["aor-h-topo.mbtiles"]
+    assert {c[0] for c in served.calls} == {"manifest.json", "aor-h-topo.mbtiles"}
+    assert asked == [
+        {"add": [{"id": "aor-h-topo", "title": "h"}], "remove": [], "replace": True}
+    ]
+    why = (staging / su.SYNC_REFUSED).read_text()
+    for m in bad:
+        assert repr(m["id"]) in why
+    # The maps it may copy are then in step: no copy and no apply every run.
+    su.request_apply(staging)(asked[0])
+    su.apply(staging, here, node_conf, mb, render, tmp_path / "r")
+    assert not su.sync("http://host", here, staging, asked.append, served)
+    assert len(asked) == 1
+
+
 # --- maps cross the mesh only over Wi-Fi or a cable (FML-ADR-091) ---------------
 
 

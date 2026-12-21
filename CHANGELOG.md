@@ -14,6 +14,15 @@ this program needs them visible:
 
 ## Unreleased
 
+### Setup wizard: map sync and sign-in faults from a code hunt
+
+- An access node copying the host's maps wrote each one under the file name
+  the host's map list gave, so the host, or anything answering as it, could
+  write any file in the node's staging directory, such as the request the
+  root step acts on, or a file outside it. A map is now copied only to its
+  own store, its map id with `.mbtiles`; any other entry is copied nowhere and
+  the reason is in `sync-refused.txt`.
+
 ### Gateway: faults from a code hunt
 
 - A radio name or LoRa message with control characters (NUL, bell, escape)

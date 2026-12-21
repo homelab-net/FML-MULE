@@ -1334,6 +1334,10 @@ ROUTE_FILE = Path("/run/fml-ftx/route-to-host.json")
 ROUTE_MAX_AGE_S = 30.0
 #: Why the last sync copied nothing, for a person to read (staging directory).
 SYNC_WAITING = "sync-waiting.txt"
+#: Which of the host's map entries the last sync refused, and why (staging).
+SYNC_REFUSED = "sync-refused.txt"
+#: The one file name a map's store has, beside its map id (ftx_render.py).
+STORE_SUFFIX = ".mbtiles"
 
 
 class PathRefused(SetupError):
@@ -1413,6 +1417,25 @@ def copy_checked(
             since = 0
 
 
+def refused_entry(m: object) -> str | None:
+    """Why a host's manifest entry may not be copied, or None if it may.
+
+    Its id is a map id and its file is that id's store, so the name staging
+    writes is one only a map can have: not request.json, which the root step
+    acts on, and nothing outside staging (finding setup-1).
+    """
+    import ftx_render  # python3-yaml, as apply's renderer; only when syncing
+
+    if not isinstance(m, dict):
+        return "not a map entry"
+    mid, file = m.get("id"), m.get("file")
+    if not isinstance(mid, str) or not ftx_render.MAP_ID_PATTERN.fullmatch(mid):
+        return f"map id {mid!r} is not a map id"
+    if file != mid + STORE_SUFFIX:
+        return f"map {mid!r} names the file {file!r}, not {mid + STORE_SUFFIX!r}"
+    return None
+
+
 def sync(
     base: str,
     maps_dir: Path,
@@ -1434,10 +1457,22 @@ def sync(
     with an HTTP range request and is checked against the host's SHA-256
     before the apply; a download is checked as ATAK reads it, since tiles
     fetched at another time need not match byte for byte. The sets are
-    compared by map id, so a store made here is not copied again.
+    compared by map id, so a store made here is not copied again. An entry
+    whose id is not a map id, or whose file is not that id's store, is
+    refused, copied nowhere, and named in SYNC_REFUSED with the reason.
     """
     with opener(f"{base}/maps/manifest.json") as r:
         remote = json.loads(r.read())
+    checked = [(m, refused_entry(m)) for m in remote["maps"]]
+    remote["maps"] = [m for m, why in checked if why is None]
+    refused = [why for _m, why in checked if why is not None]
+    staging.mkdir(parents=True, exist_ok=True)
+    if refused:
+        note = "".join(f"Refused from the host's map list: {w}\n" for w in refused)
+        (staging / SYNC_REFUSED).write_text(note)
+        print(note, end="", file=sys.stderr)
+    else:
+        (staging / SYNC_REFUSED).unlink(missing_ok=True)
     local_path = maps_dir / "manifest.json"
     local = json.loads(local_path.read_text()) if local_path.exists() else {"maps": []}
     if [m["id"] for m in remote["maps"]] == [m["id"] for m in local["maps"]]:

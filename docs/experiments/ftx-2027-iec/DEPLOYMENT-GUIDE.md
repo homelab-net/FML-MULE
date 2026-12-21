@@ -948,8 +948,10 @@ of 2026-12-14). So stage the maps before the nodes spread out: with the nodes
 side by side on the Wi-Fi mesh, or joined by cable. A node that reaches the host
 only over HaLow copies nothing and says why in
 `/var/lib/fml-ftx/setup/sync-waiting.txt`; it carries on from where it stopped
-once a Wi-Fi or cable path is back. The node checks only its first hop: on a
-line of three nodes, a Wi-Fi first hop with HaLow beyond it is not caught
+once a Wi-Fi or cable path is back. An entry in the host's map list whose
+file is not its map id's own store (`<id>.mbtiles`) is copied nowhere, and the
+reason is in `/var/lib/fml-ftx/setup/sync-refused.txt`. The node checks only
+its first hop: on a line of three nodes, a Wi-Fi first hop with HaLow beyond it is not caught
 (`UNVERIFIED`). What the wizard does not do yet is in backlog item B-16.
 
 If the wizard reports **Administrator sign-in unavailable**, wait for
