@@ -83,8 +83,8 @@ def build_pli(callsign: str, uid: str) -> bytes:
         ev,
         "point",
         {
-            "lat": "38.8339",
-            "lon": "-104.8214",
+            "lat": "38.0339",
+            "lon": "-98.0214",
             "hae": "1840",
             "ce": "10",
             "le": "10",
@@ -122,8 +122,8 @@ def build_geochat(
         ev,
         "point",
         {
-            "lat": "38.8339",
-            "lon": "-104.8214",
+            "lat": "38.0339",
+            "lon": "-98.0214",
             "hae": "1840",
             "ce": "10",
             "le": "10",

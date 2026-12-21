@@ -121,7 +121,7 @@ def pages(root: Path) -> dict[str, bytes]:
         "host": w.home("example"),
         "new users": w.users({"names": "alpha_team_lead\nbravo\ncharlie_long_name"}),
         "disconnect review": setup.disconnect_page("example", "example-review"),
-        "map plan": w.make_plan({"position": "38.83390, -104.82140"}, "example"),
+        "map plan": w.make_plan({"position": "38.03390, -98.02140"}, "example"),
     }
 
 

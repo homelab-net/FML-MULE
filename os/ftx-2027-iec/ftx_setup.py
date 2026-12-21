@@ -3558,7 +3558,7 @@ class Wizard:
                 "<form method=post action=plan>"
                 f"<input type=hidden name=csrf value={csrf}>"
                 "<label>Centre: tap the map, or type latitude and longitude "
-                "(<code>38.83, -104.82</code>) or MGRS"
+                "(<code>38.03, -98.02</code>) or MGRS"
                 "<input name=position required></label>"
                 f"<label>Satellite to zoom<input name=imagery_max value="
                 f"{IMAGERY_MAX_ZOOM} inputmode=numeric></label>"

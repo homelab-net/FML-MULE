@@ -45,7 +45,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from xml.sax.saxutils import escape
 
-LAT, LON = 38.8339, -104.8214  # the bench's synthetic point (tak-eud-ip.py)
+LAT, LON = 38.0339, -98.0214  # the bench's synthetic point (tak-eud-ip.py)
 SA_GROUP, CHAT_GROUP = ("239.2.3.1", 6969), ("224.10.10.1", 17012)
 ROOM = "All Chat Rooms"
 PING_EVERY = 15
@@ -85,7 +85,7 @@ class Eud:
         return (
             f'<event version="2.0" uid="{self.uid}" type="a-f-G-U-C" how="m-g" '
             f'time="{ts()}" start="{ts()}" stale="{ts(60)}">'
-            f'<point lat="{lat:.7f}" lon="{LON:.7f}" hae="1800.0" ce="10" le="10"/>'
+            f'<point lat="{lat:.7f}" lon="{LON:.7f}" hae="400.0" ce="10" le="10"/>'
             f'<detail><contact callsign="{self.callsign}" endpoint="*:-1:stcp"/>'
             f'<takv device="FML bench" platform="{self.callsign}" os="linux" '
             'version="0"/>'
