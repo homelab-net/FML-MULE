@@ -964,6 +964,59 @@ def test_a_copy_stops_when_its_route_moves_to_halow_and_resumes_later(
     assert (staging / "aor-h-topo.mbtiles").read_bytes() == whole
 
 
+@pytest.mark.parametrize("kept", [3000, 0.5])
+def test_a_part_copy_is_rebuilt_once_the_node_has_internet(
+    tmp_path: Path, node_conf: Path, kept: float
+) -> None:
+    # Finding setup-2: a copy from the host cut off part way is a byte prefix
+    # of the host's file, not a store, so a build resuming it failed on every
+    # run once the node had internet.
+    host_maps = _host_with(tmp_path, node_conf)
+    whole = (host_maps / "aor-h-topo.mbtiles").read_bytes()
+    staging = tmp_path / "st"
+    staging.mkdir()
+    cut = int(kept * len(whole)) if kept < 1 else int(kept)
+    (staging / "aor-h-topo.mbtiles").write_bytes(whole[:cut])
+    tile = mb.png_solid((10, 20, 30))
+    asked: list[dict] = []
+    assert su.sync(
+        "http://host",
+        tmp_path / "here",
+        staging,
+        asked.append,
+        Served(host_maps),
+        lambda: True,
+        lambda m, st: su.pull_from_source(mb, m, st, lambda _u: tile),
+        route=wifi_route,
+    )
+    assert asked == [
+        {"add": [{"id": "aor-h-topo", "title": "h"}], "remove": [], "replace": True}
+    ]
+    assert mb.validate(staging / "aor-h-topo.mbtiles") == []
+
+
+def test_a_store_that_is_only_busy_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staging = tmp_path / "st"
+    _stage(staging, "aor-h-topo")
+    before = (staging / "aor-h-topo.mbtiles").read_bytes()
+
+    def busy(*_a: object, **_k: object) -> dict:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(su, "build_parts", busy)
+    m = {
+        "id": "aor-h-topo",
+        "title": "h",
+        "file": "aor-h-topo.mbtiles",
+        "pull": {"source": "usgs-topo", "bounds": list(BOX), "zooms": [10, 11]},
+    }
+    with pytest.raises(sqlite3.OperationalError):
+        su.pull_from_source(mb, m, staging, _never)
+    assert (staging / "aor-h-topo.mbtiles").read_bytes() == before
+
+
 def test_a_node_with_internet_downloads_whatever_the_mesh_route(
     tmp_path: Path, node_conf: Path
 ) -> None:

@@ -1351,21 +1351,37 @@ def http_get(url: str, start: int = 0, timeout: float = 30) -> http.client.HTTPR
     return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310
 
 
+#: SQLite's result codes for a file that is not a whole database, as a copy
+#: from the host cut off part way is (sqlite.org/rescode.html: SQLITE_CORRUPT
+#: "the database file has been corrupted", SQLITE_NOTADB "the file being
+#: opened does not appear to be an SQLite database file").
+BROKEN_STORE_CODES = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
+
+
 def pull_from_source(
     mb: ModuleType, m: dict[str, Any], staging: Path, fetch: Callable[[str], bytes]
 ) -> bool:
     """Download one of the host's stores from its source over WAN; True if whole.
 
     A partial store is kept in staging and finished on the next run, as on
-    the host (ftx-mbtiles.py build resumes).
+    the host (ftx-mbtiles.py build resumes). A file there that SQLite cannot
+    read as a database, such as a copy from the host cut off part way, cannot
+    be resumed: it is removed and the store built again from the start.
     """
     recipe = m["pull"]
     template, attribution = mb.SOURCES[recipe["source"]]
     parts = plan_parts(recipe, _box(recipe["bounds"]))
-    stats = build_parts(
-        mb, staging / m["file"], template, attribution, m["title"], parts, fetch
-    )
-    return not stats["failed"] and not mb.validate(staging / m["file"])
+    path = staging / m["file"]
+    try:
+        stats = build_parts(mb, path, template, attribution, m["title"], parts, fetch)
+    except sqlite3.DatabaseError as e:
+        if getattr(e, "sqlite_errorcode", None) not in BROKEN_STORE_CODES:
+            raise
+        print(f"{m['file']}: {e}; removed and built again", file=sys.stderr)
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            Path(f"{path}{suffix}").unlink(missing_ok=True)
+        stats = build_parts(mb, path, template, attribution, m["title"], parts, fetch)
+    return not stats["failed"] and not mb.validate(path)
 
 
 #: The bearers a node may copy the host's maps over: the 2.4/5 GHz Wi-Fi mesh

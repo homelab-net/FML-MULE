@@ -31,6 +31,10 @@ this program needs them visible:
   blocklist in between: the page checked what was waiting, then replaced it.
   The check and the replace now happen under a lock every request writer
   takes, and each request is written under a name of its own.
+- An access node whose copy from the host was cut off, and which later had
+  internet, tried to finish that copy as a download and failed on every run:
+  a part copy is not a map store. A file SQLite cannot read is now removed and
+  the map downloaded from the start.
 
 ### Gateway: faults from a code hunt
 
