@@ -40,8 +40,8 @@ The `critical-path` frontmatter field and `STATUS.md` now follow the SAD.
 2. **Filename is `TBR-<AREA>-##-slug.md`.**
 3. **The `id` in frontmatter matches the filename.**
 4. Areas in use: `PWR`, `COMP`, `THERM`, `RF`, `TIME`, `SEC`, `HW`, `LINUX`,
-   `TAK`, `HA`, `REC`, `ID`, `NET`, `CARRIER`, `OBS`, `SENSE`, `EMCON`. A new
-   area is fine; add it here in the same change.
+   `TAK`, `HA`, `REC`, `ID`, `NET`, `CARRIER`, `OBS`, `SENSE`, `EMCON`, `DATA`. A
+   new area is fine; add it here in the same change.
 
 Allocate one with `tools/new-trade.sh RF "Question in sentence case"`.
 
@@ -151,6 +151,7 @@ register drifts from the directory it describes.
 | `TBR-OBS-01` | How a mission observation keeps its age, source, and state | `OPEN` | Mission services | Cameron Zobrist | no | none |
 | `TBR-SENSE-01` | How a profile marks a capability, and how a sensor task ends | `OPEN` | Mission services | Cameron Zobrist | no | `FML-ADR-037` |
 | `TBR-EMCON-01` | Which EMCON transmissions are avoidable, and which layers suppress them | `OPEN` | RF/Spectrum | Cameron Zobrist | no | `FML-ADR-046` |
+| `TBR-DATA-01` | How a US reference-point corpus is built, kept and cut to a node's AOR at setup | `OPEN` | Mission services | Cameron Zobrist | partly | none |
 
 ## What can be worked without hardware
 

@@ -216,7 +216,9 @@ GAP-09E/H), `TBR-NET-06` (no SAD register position; remote name resolution acros
 MULEs, analysis half only; closure observation is on a real two-MULE tailnet),
 `TBR-VOICE-01`, `TBR-VOICE-02` and `TBR-MAP-01` (no SAD register
 position; analysis halves), `TBR-OBS-01`, `TBR-SENSE-01`, and `TBR-EMCON-01` (no
-SAD register position; representation only; not run)
+SAD register position; representation only; not run), `TBR-DATA-01` (no SAD
+register position; corpus build and AOR cut half; delivery needs a node and
+phones)
 
 **Rig:** R0 and R1. **Gate:** none. **Cost:** none.
 **Stages:** 5, 2, 9, 1. **Criteria:** 3, 6, 8, 9, 22, 26, 27.
@@ -224,7 +226,7 @@ SAD register position; representation only; not run)
 **Evidence:** `docs/evidence/TBR-TAK-01/`, `TBR-NET-01/`, `TBR-ID-01/`,
 `TBR-SEC-01/`, `TBR-COMP-01/`, `TBR-NET-02/`, `TBR-NET-03/`, `TBR-NET-04/`,
 `TBR-VOICE-01/`, `TBR-VOICE-02/`, `TBR-MAP-01/`, `TBR-NET-05/`, `TBR-NET-06/`,
-`TBR-OBS-01/`, `TBR-SENSE-01/`, `TBR-EMCON-01/`.
+`TBR-OBS-01/`, `TBR-SENSE-01/`, `TBR-EMCON-01/`, `TBR-DATA-01/`.
 
 **Why this campaign is first.** It requires no purchase, no hardware and no
 gate. `TBR-TAK-01` alone gates `TBR-HA-01`, the `FML-ADR-034` database
@@ -308,6 +310,14 @@ programme.
     local-first), and a contingent recommended direction. Analysis is written
     (`docs/evidence/TBR-NET-06/2026-09-29-remote-name-resolution-analysis.md`); it
     selects nothing and closes on a real two-MULE tailnet observation, not here.
+15. **`TBR-DATA-01` reference-point corpus cut to the AOR.** A corpus built
+    for one state from public US sources, and tests that the package a node
+    builds holds every corpus entity inside `aor_bbox` and none outside. Raised
+    2026-12-21 with a source survey
+    (`docs/evidence/TBR-DATA-01/2026-12-21-source-survey.md`); nothing built.
+    Showing the package on ATAK and iTAK needs a node and phones and is not
+    part of this campaign. Building it waits on the Program Owner judging it
+    necessary for a hardware demonstration.
 
 **Exit:** `TBR-TAK-01` produces a classification defensible enough for
 `TBR-HA-01` to select a mechanism against. The other items produce written
@@ -317,7 +327,8 @@ selected (`docs/evidence/TBR-ID-01/`). Item 11 has a comparison and no
 accepted representation. Item 13 has a written class list, also unaccepted
 (`docs/evidence/TBR-EMCON-01/2026-10-16-avoidable-transmission-class-list.md`);
 its Stage 10 criteria remain unrun, because a class list is not a measurement
-of radio silence. Item 12 has not been started.
+of radio silence. Item 12 has not been started. Item 15 has a source survey and
+nothing built.
 
 **Note:** This campaign can begin today, by one person, with no budget. That it
 has not begun is a programme fact worth recording.
