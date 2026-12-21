@@ -113,7 +113,7 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -169,6 +169,15 @@ TAK_FRAMING_BYTES = 12
 UID_FRAMING_BYTES = 2
 #: What a carried uid may look like: ATAK/iTAK UUIDs, ANDROID-* ids, Windows SIDs.
 UID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}")
+#: The Meshtastic Apple app sends a GeoChat's messageId after the sender's uid
+#: in Contact.device_callsign: "<uid>|<messageId>" (Meshtastic-Apple
+#: TAKMeshtasticBridge.createSmuggledDeviceCallsign, read at 306c0d3,
+#: 2026-11-26; parseDeviceCallsign splits at the first "|"). Without the split
+#: the whole value fails UID_PATTERN, the sender's chats get a minted uid while
+#: their positions keep the real one, and each relay gets a new messageId.
+SMUGGLE_SEPARATOR = "|"
+#: What a carried messageId may look like: ATAK/iTAK use UUIDs.
+MESSAGE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
 # A Meshtastic node id as the python library names it: "!" and the 32-bit node
 # number in eight hex digits (meshtastic mesh_interface: f"!{num:08x}").
 NODE_ID = re.compile(r"![0-9a-f]{8}")
@@ -416,14 +425,19 @@ def build_node_position(
 
 
 def build_geochat(
-    sender: str, sender_uid: str, room: str, chat_id: str, text: str
+    sender: str,
+    sender_uid: str,
+    room: str,
+    chat_id: str,
+    text: str,
+    message_id: str = "",
 ) -> bytes:
     """Build a GeoChat event in the shape ATAK puts on the wire.
 
     For a room, ``room`` and ``chat_id`` are both the room name. For a direct
     message, ``room`` is the recipient's callsign and ``chat_id`` its uid.
     """
-    mid = str(uuid.uuid4())
+    mid = message_id or str(uuid.uuid4())
     ev, det = _event(
         "b-t-f",
         f"GeoChat.{sender_uid}.{chat_id}.{mid}",
@@ -622,6 +636,9 @@ class LoraIn:
     text: str = ""
     point: tuple[float, float, float] | None = None
     uid: str = ""  # Contact.device_callsign: the sender's own uid, if carried
+    # A GeoChat's messageId, when the sender carried it after its uid
+    # (SMUGGLE_SEPARATOR); "" mints a new one.
+    message_id: str = ""
     # Where a position came from: "tak" (a TAK client, usually the phone's GPS),
     # "node" (a plain radio's own POSITION_APP report, from its GPS) or "fixed"
     # (a radio reporting a position its owner typed in). Only "tak" positions
@@ -708,7 +725,9 @@ class Translator:
     # MESH uid -> (node, callsign): one entry per EUD behind a remote MULE
     mesh_eud: dict[str, tuple[str, str]] = field(default_factory=dict)
     last_pli: dict[str, float] = field(default_factory=dict)
-    seen_chat: dict[str, float] = field(default_factory=dict)  # messageId -> t
+    # "<sender uid>|<messageId>" -> t: a messageId is the sender's to choose, so
+    # one sender's id never silences another's chat.
+    seen_chat: dict[str, float] = field(default_factory=dict)
     # node -> (callsign, uid, last seen, ambiguous), from TAKPackets heard on LoRa
     node_seen: dict[str, tuple[str, str, float, bool]] = field(default_factory=dict)
     sent_uid: dict[str, float] = field(default_factory=dict)  # uid put on LoRa -> t
@@ -856,7 +875,7 @@ class Translator:
             return [TakOut(xml, uid, m.callsign, m.point)]
         if m.kind == "text" or m.to in self.rooms:  # text: stock app, room only
             room = self.text_room if m.kind == "text" else m.to
-            xml = build_geochat(m.callsign, uid, room, room, m.text)
+            xml = build_geochat(m.callsign, uid, room, room, m.text, m.message_id)
             return [TakOut(xml, uid, m.callsign)]
         if m.to == ALL_CHAT or m.to == "":
             return [Refused(f"room {m.to or '(none)'!r} is not relayed here")]
@@ -868,7 +887,9 @@ class Translator:
             (c for c, k in self.callsign_key.items() if k == decision.target),
             decision.target,
         )
-        xml = build_geochat(m.callsign, uid, to_callsign, decision.target, m.text)
+        xml = build_geochat(
+            m.callsign, uid, to_callsign, decision.target, m.text, m.message_id
+        )
         return [TakOut(xml, uid, m.callsign, to_uid=decision.target)]
 
     # TAK -> LoRa -------------------------------------------------------------
@@ -960,9 +981,10 @@ class Translator:
             self.seen_chat = {
                 k: t for k, t in self.seen_chat.items() if now - t < SEEN_MESSAGE_TTL_S
             }
-            if mid in self.seen_chat:
+            key = f"{sender_uid or ''}{SMUGGLE_SEPARATOR}{mid}"
+            if key in self.seen_chat:
                 return []
-            self.seen_chat[mid] = now
+            self.seen_chat[key] = now
         sender = chat.get("senderCallsign", "?")
         if sender_uid:
             self.roster[sender_uid] = sender_uid
@@ -1162,8 +1184,11 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
     if any(not ch.isprintable() for ch in callsign):
         raise WireError("callsign is not printable")
     uid = _string(contact.get(2, b""), compressed, UID_MAX)
+    uid, _, message_id = uid.partition(SMUGGLE_SEPARATOR)
     if uid and not UID_PATTERN.fullmatch(uid):
         uid = ""  # not a well-formed uid: the far side mints one instead
+    if not MESSAGE_ID_PATTERN.fullmatch(message_id):
+        message_id = ""  # absent or not an id: a new one is minted
     # payload_variant is a oneof (pli 5, chat 6, detail 7): the last one wins.
     order = list(top)
     variant = max((n for n in (5, 6, 7) if n in top), key=order.index, default=None)
@@ -1171,7 +1196,9 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
         chat = _sub(top, 6)
         text = _string(chat.get(1, b""), compressed, MESSAGE_MAX)
         to = _string(chat.get(2, b""), compressed, TO_MAX)
-        return LoraIn("chat", "", callsign, to=to, text=text, uid=uid)
+        return LoraIn(
+            "chat", "", callsign, to=to, text=text, uid=uid, message_id=message_id
+        )
     if variant == 5:
         pli = _sub(top, 5)
         lat_raw, lon_raw = pli.get(1, b""), pli.get(2, b"")
@@ -1392,9 +1419,7 @@ def decode(
         return None
     if m is None:
         return None
-    return LoraIn(
-        m.kind, node, m.callsign or node, m.to, m.text, m.point, m.uid, m.source
-    )
+    return replace(m, node=node, callsign=m.callsign or node)
 
 
 def forwarder_in(packet: dict[str, Any], channel: int, me: str) -> ForwarderIn | None:

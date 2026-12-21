@@ -97,6 +97,10 @@ a remote node, because a server routes a direct message only to the connection
 bound to the recipient. It carries each sender's own uid in
 `Contact.device_callsign`, so a user is one identity whether reached over IP or
 LoRa, and it refuses a carried uid that already belongs to a local client.
+Meshtastic's iOS app sends a GeoChat's `messageId` after the uid, as
+`<uid>|<messageId>`. The gateway splits the two at the first `|`, keeps that
+`messageId` on the GeoChat it relays, and drops repeats by sender and
+`messageId`. What the Android app sends there has not been checked.
 
 With `--refused-radios`, the gateway tracks atomically replaced files even
 if the timestamp stays the same. A running gateway keeps the last loaded

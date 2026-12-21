@@ -22,6 +22,15 @@ radio already named in `node.yml` keeps its old path; a new or replacement one
 is refused. Shown on the simulated 2.7.26 radio only; a real RAK4631 and Heltec
 wait on owner test O-3.
 
+### The bench gateway keeps the iOS app's GeoChat messageId
+
+Meshtastic's iOS app carries a GeoChat's `messageId` after the sender's uid in
+`Contact.device_callsign`, as `<uid>|<messageId>`. The gateway took the whole
+string as the uid, so it refused it, and each relay minted a new `messageId`.
+It now splits the two, keeps the `messageId`, and drops repeated chats by
+sender and `messageId`, so two senders who happen to reuse an id are both
+relayed. `SIMULATED`: unit tests only. The Android app is unchecked.
+
 ### Option A's detection thresholds are set, and the iTAK relay is accepted
 
 The Owner set option A's partition entry at 20 s with no relayed probe and exit
