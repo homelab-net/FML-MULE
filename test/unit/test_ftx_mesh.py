@@ -166,3 +166,56 @@ def test_a_mesh_radio_that_stays_without_carrier_is_restarted() -> None:
     assert stuck(["wmesh0"], [down], {}.get) == []
     assert stuck(["wmesh0"], [member("wmesh0", UP)], ages.get) == []
     assert stuck(["wmesh0"], [], ages.get) == []
+
+
+# --- the route to the host, for the map sync (FML-ADR-091) ----------------------
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures/radio"
+HOST_ORIGINATOR = "12:50:52:59:c6:bc"  # the one originator in the recording
+
+
+def test_the_best_route_s_interface_is_read_from_a_recorded_table() -> None:
+    script = runpy.run_path(str(SCRIPT))
+    table = (FIXTURES / "batctl-originators.txt").read_text()
+    assert script["originator_interface"](table, HOST_ORIGINATOR) == "wlan0"
+    assert script["originator_interface"](table, "02:00:00:00:00:99") is None
+    # Only the best route ("*") counts, whichever line comes first.
+    second = " ".join(
+        ["  ", HOST_ORIGINATOR, "0.100s", "(200)", "02:00:00:00:00:02", "[    halow0]"]
+    )
+    worse_first = table.replace("[B.A.T", second + "\n[B.A.T", 1)
+    assert script["originator_interface"](worse_first, HOST_ORIGINATOR) == "wlan0"
+
+
+def test_the_route_interface_needs_the_host_s_originator() -> None:
+    script = runpy.run_path(str(SCRIPT))
+    table = (FIXTURES / "batctl-originators.txt").read_text()
+    asked: list[tuple[str, ...]] = []
+
+    def batctl(*args: str) -> str | None:
+        asked.append(args)
+        if args[0] == "translate":
+            return HOST_ORIGINATOR.upper() + "\n"
+        return table
+
+    assert script["route_interface"]("10.77.0.1", batctl) == "wlan0"
+    assert asked == [("translate", "10.77.0.1"), ("originators",)]
+    # batctl could not resolve the host, or answered nothing a MAC.
+    assert script["route_interface"]("10.77.0.1", lambda *a: None) is None
+    assert script["route_interface"]("10.77.0.1", lambda *a: "Error\n") is None
+
+
+def test_only_an_access_node_publishes_its_route_to_the_host(tmp_path: Path) -> None:
+    script = runpy.run_path(str(SCRIPT))
+    path = tmp_path / "run" / "route-to-host.json"
+    access = {"role": "access", "authority": "10.77.0.1"}
+    script["publish_route"](access, path, lambda host: "wlan0", lambda: 123.5)
+    assert json.loads(path.read_text()) == {"interface": "wlan0", "boottime": 123.5}
+    assert path.stat().st_mode & 0o777 == 0o644  # read by user ftx-setup
+    # Unknown is written too, so the sync waits now rather than on a stale route.
+    script["publish_route"](access, path, lambda host: None, lambda: 130.0)
+    assert json.loads(path.read_text())["interface"] is None
+    path.unlink()
+    host = {"role": "authority", "authority": "10.77.0.1"}
+    script["publish_route"](host, path, lambda host: "wlan0", lambda: 1.0)
+    assert not path.exists()
