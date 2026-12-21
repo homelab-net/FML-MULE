@@ -305,6 +305,15 @@ HEARTBEAT_S = 60.0
 #: A host handing over sends three heartbeats this far apart, then stops.
 HANDOVER_REPEAT_S = 10.0
 HEARTBEAT_MAX = 120
+#: How far ahead of this node's clock the floor for a sender's next counter may
+#: be set. A sender's counter is its clock (next_heartbeat_seq), so one further
+#: ahead is a wrong clock or a forgery by a holder of NODES_KEY: it is still
+#: taken, but the floor kept is at most this far ahead of now. One forged
+#: counter near 2**53 used to refuse the real host's heartbeats for good (bug
+#: hunt); now for this long at most. A judgement, not a measurement: well over
+#: the skew between two clocks chrony keeps together, and short of the hours a
+#: lock-out used to last at least.
+HEARTBEAT_AHEAD_S = 600.0
 #: Hex digits of the SHA-256 of the host's blocked-users.map that a heartbeat
 #: carries, so a standby can tell whether its copy has the host's latest
 #: blocks (Program Owner, 2026-12-18). The same rule as
@@ -609,7 +618,10 @@ def read_heartbeat(
     It counts only on that channel, with a tag made with the nodes' key, from
     the radio it names, and with a counter above the last one accepted from
     that radio, which ``seen`` holds and this updates. Anything else,
-    malformed or oversized included, is dropped.
+    malformed or oversized included, is dropped. The floor kept is no more
+    than HEARTBEAT_AHEAD_S ahead of this node's clock, so a counter further
+    ahead than that is not refused again as a replay until the clock nears it:
+    the price of a forged counter not shutting the real host out.
     """
     d = packet.get("decoded") or {}
     if packet.get("channel", 0) != channel or d.get("portnum") not in (
@@ -645,11 +657,16 @@ def read_heartbeat(
         and all(c in "0123456789abcdef" for c in blocked)
     ):
         return None
-    seen[sender] = seq
+    seen[sender] = max(seen.get(sender, 0), min(seq, ahead_floor(time.time())))
     out = {"from": sender, "epoch": epoch, "state": state}
     if blocked is not None:
         out["blocked"] = blocked
     return out
+
+
+def ahead_floor(wall: float) -> int:
+    """Return the highest counter floor a heartbeat may leave at time ``wall``."""
+    return int(wall + HEARTBEAT_AHEAD_S)
 
 
 def parse_endpoint(endpoint: str) -> tuple[str, int] | None:
@@ -2324,7 +2341,9 @@ class Gateway:
         self.nodes_ch, self.hb_key = found[0], heartbeat_key(secret)
         try:
             seen = json.loads(Path(self.a.heartbeat_seen).read_text())
-            self.hb_seen = {str(k): int(v) for k, v in seen.items()}
+            # A floor set before HEARTBEAT_AHEAD_S existed may be far ahead.
+            cap = ahead_floor(time.time())
+            self.hb_seen = {str(k): min(int(v), cap) for k, v in seen.items()}
         except (OSError, ValueError, TypeError, AttributeError):
             self.hb_seen = {}
 

@@ -31,6 +31,13 @@ this program needs them visible:
   messages to them stopped reaching the server's routing. Someone who sent
   their own uid over LoRa is now matched by that uid only; only someone the
   gateway gave a made-up uid is still matched by name.
+- One forged heartbeat with a counter near 2^53, which any node holding the
+  nodes' key can make, refused the real host's heartbeats for good, even
+  after a restart, so the standby took over beside a live host. The counter
+  floor a heartbeat leaves is now at most 10 minutes ahead of the receiving
+  node's clock, and a floor already stored further ahead is brought back on
+  start. A lost node can still forge heartbeats while it holds the key; keys
+  of each node's own would end that and are not built.
 
 ### Gateway: faults from a code hunt
 

@@ -1117,7 +1117,11 @@ HaLow link. The heartbeat goes on the nodes' own LoRa channel (channel 1,
 `ftx-nodes`), which only the nodes' gateway radios carry, and with a keyed
 hash and a counter, so a participant's radio cannot forge or replay it
 (Program Owner, 2026-12-18). The key, `NODES_KEY`, is made on the host and
-handed to each node it approves. A node joined before 2026-12-18 has no key,
+handed to each node it approves. Every node holds it, so a lost node can
+still forge a heartbeat. A forged counter far ahead of the receiving node's
+clock holds the host's own heartbeats off for 10 minutes at most; a counter
+more than 10 minutes ahead is taken but not refused again as a replay until
+that clock catches up (unit tests only). A node joined before 2026-12-18 has no key,
 sends and accepts no heartbeat, and so never takes over by itself: set it up
 again from the host's page. A relay radio in between still repeats the
 heartbeat unless it is a ROUTER left at its default rebroadcast mode

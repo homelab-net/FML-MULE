@@ -1894,3 +1894,38 @@ def test_a_local_phone_with_the_same_name_keeps_a_remote_euds_session() -> None:
     assert not g.connected_itself(gw.TakOut(b"", "ANDROID-remote-1", "MEDIC"))
     assert g.proxies[minted].released
     assert g.connected_itself(gw.TakOut(b"", minted, "MEDIC"))
+
+
+#: A wall clock for the heartbeat tests, in the exercise's era.
+HB_NOW = 1_800_000_000.0
+
+
+def test_a_forged_far_future_counter_holds_the_host_off_only_briefly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bug hunt: one heartbeat at 2**53 - 1 refused the real host's for good.
+
+    Anyone with the nodes' key can make one; the real host's counter is its
+    clock, so it never caught up.
+    """
+    clock = [HB_NOW]
+    monkeypatch.setattr(gw.time, "time", lambda: clock[0])
+    seen: dict[str, int] = {}
+    forged = gw.heartbeat_payload(7, "up", HB_KEY, "!host0001", (1 << 53) - 1)
+    assert gw.read_heartbeat(_hb_packet(forged), 1, HB_KEY, seen) is not None
+    clock[0] += gw.HEARTBEAT_AHEAD_S + 1
+    real = gw.heartbeat_payload(7, "up", HB_KEY, "!host0001", int(clock[0]))
+    assert gw.read_heartbeat(_hb_packet(real), 1, HB_KEY, seen) is not None
+    # A counter within the bound still refuses its own replay.
+    assert gw.read_heartbeat(_hb_packet(real), 1, HB_KEY, seen) is None
+
+
+def test_a_counter_file_set_far_ahead_is_brought_back_on_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gw.time, "time", lambda: HB_NOW)
+    (tmp_path / "seen.json").write_text(json.dumps({"!host0002": (1 << 53) - 1}))
+    g = _gw_with_channels(tmp_path, [(0, 1, "exercise"), (1, 2, "ftx-nodes")])
+    later = int(HB_NOW + gw.HEARTBEAT_AHEAD_S) + 1
+    real = gw.heartbeat_payload(7, "up", HB_KEY, "!host0002", later)
+    assert g.accept_heartbeat(_hb_packet(real, frm="!host0002")) is not None
