@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import hmac
 import html
@@ -60,7 +61,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -1065,6 +1066,10 @@ REQUEST = "request.json"
 WORKING = "request.working"
 #: How long a second request waits for the root step to take the first.
 REQUEST_WAIT_S = 5.0
+#: Held by every process putting a request in place (the wizard, the map
+#: sync), so nothing but the root step's claim comes between the blocklist
+#: merge's check and its replace (finding setup-5).
+REQUEST_LOCK = "request.lock"
 
 
 def claim_request(staging: Path) -> Path:
@@ -1077,6 +1082,16 @@ def claim_request(staging: Path) -> Path:
 def request_waiting(staging: Path) -> bool:
     """Whether the root step still has a request to take or to finish."""
     return any((staging / name).exists() for name in (REQUEST, WORKING))
+
+
+@contextlib.contextmanager
+def _request_lock(staging: Path) -> Iterator[None]:
+    with (staging / REQUEST_LOCK).open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def _waiting_blocklist(path: Path) -> bool:
@@ -1128,31 +1143,37 @@ def request_apply(
     The request is linked into place whole, so the path unit never reads half a
     file and a second request never replaces one that is still waiting. The
     root step takes a request within moments (claim_request), so a second one
-    waits briefly before it is refused.
+    waits briefly before it is refused. A blocklist replaces a waiting
+    blocklist, which the wizard merged into it; the check and the replace are
+    made under REQUEST_LOCK, so no other writer's request can arrive between
+    them and be replaced instead.
     """
 
     def ask(req: dict[str, Any]) -> None:
         staging.mkdir(parents=True, exist_ok=True)
         dest = staging / REQUEST
-        if set(req) == {"blocklist"} and _waiting_blocklist(dest):
-            # The wizard merged the waiting list into this one.
-            path = staging / f"{REQUEST}.new"
-            path.write_text(json.dumps(req))
-            os.replace(path, dest)
-            return
         with tempfile.NamedTemporaryFile(dir=staging, mode="w") as tmp:
             json.dump(req, tmp)
             tmp.flush()
             os.fsync(tmp.fileno())
             until = clock() + wait_s
             while True:
-                try:
-                    os.link(tmp.name, dest)
-                    break
-                except FileExistsError as error:
-                    if clock() >= until:
-                        raise SetupError("Another setup action is pending.") from error
-                    time.sleep(0.1)
+                with _request_lock(staging):
+                    if set(req) == {"blocklist"} and _waiting_blocklist(dest):
+                        # The wizard merged the waiting list into this one.
+                        merged = Path(f"{tmp.name}.merged")
+                        os.link(tmp.name, merged)
+                        os.replace(merged, dest)
+                        break
+                    try:
+                        os.link(tmp.name, dest)
+                        break
+                    except FileExistsError as error:
+                        if clock() >= until:
+                            raise SetupError(
+                                "Another setup action is pending."
+                            ) from error
+                time.sleep(0.1)
         sync_directory(staging)
 
     return ask

@@ -26,6 +26,11 @@ this program needs them visible:
   setup page, the administrator included. The limit now counts per address,
   so a stranger's guesses lock out only the stranger; a looser ceiling for
   every address together still stops guessing from many addresses.
+- A blocklist change could destroy a request made at the same moment, such as
+  a map install from the map sync, if the root step took the earlier
+  blocklist in between: the page checked what was waiting, then replaced it.
+  The check and the replace now happen under a lock every request writer
+  takes, and each request is written under a name of its own.
 
 ### Gateway: faults from a code hunt
 

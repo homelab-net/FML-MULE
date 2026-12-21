@@ -3358,6 +3358,57 @@ def test_a_request_goes_through_once_the_root_step_takes_the_first(
     assert json.loads((tmp_path / su.REQUEST).read_text()) == {"clock_offset": 1.0}
 
 
+def test_a_merged_blocklist_never_replaces_a_request_that_came_after_its_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Finding setup-5: the blocklist merge checked request.json held a
+    # blocklist, then replaced it. Between the two the root step can take that
+    # blocklist and another writer (the map sync is another process) can put
+    # its own request there, which the replace then destroyed.
+    ask = su.request_apply(tmp_path, wait_s=5.0)
+    ask({"blocklist": ["alice"]})
+    seen: list[dict] = []
+    other_done = threading.Event()
+
+    def root_takes() -> None:
+        working = su.claim_request(tmp_path)
+        seen.append(json.loads(working.read_text()))
+        working.unlink()
+
+    def another_writer() -> None:
+        su.request_apply(tmp_path, wait_s=5.0)(
+            {"add": [], "remove": ["aor-old-topo"], "replace": False}
+        )
+        other_done.set()
+
+    real = su._waiting_blocklist
+    writer = threading.Thread(target=another_writer)
+
+    def checked_then_raced(path: Path) -> bool:
+        ok = real(path)
+        root_takes()
+        writer.start()
+        other_done.wait(0.5)  # a writer that is not held back is done by now
+        return ok
+
+    monkeypatch.setattr(su, "_waiting_blocklist", checked_then_raced)
+    ask({"blocklist": ["alice", "bob"]})
+    monkeypatch.setattr(su, "_waiting_blocklist", real)
+    while not other_done.is_set() or (tmp_path / su.REQUEST).exists():
+        if (tmp_path / su.REQUEST).exists():
+            root_takes()
+        other_done.wait(0.05)
+    writer.join(5)
+    assert seen[0] == {"blocklist": ["alice"]}
+    assert sorted(seen[1:], key=str) == sorted(
+        [
+            {"blocklist": ["alice", "bob"]},
+            {"add": [], "remove": ["aor-old-topo"], "replace": False},
+        ],
+        key=str,
+    )
+
+
 def test_accounts_already_made_are_shown_when_the_tak_server_stops() -> None:
     """BB-15: the error lost passwords that are shown only once."""
 
