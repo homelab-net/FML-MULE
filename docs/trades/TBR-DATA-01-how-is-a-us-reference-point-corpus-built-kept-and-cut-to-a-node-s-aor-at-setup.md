@@ -11,7 +11,7 @@ depends-on: []
 feeds: [TBR-OBS-01]
 requires-hardware: partly
 evidence: docs/evidence/TBR-DATA-01/
-adr: [FML-ADR-025, FML-ADR-072, FML-ADR-085]
+adr: [FML-ADR-025, FML-ADR-072, FML-ADR-085, FML-ADR-091]
 target-date: TBD-SRR
 ---
 
@@ -81,8 +81,10 @@ against both ends of the range:
 7. **The closure gate checks that places still exist**, not only where they are.
 8. **The first build uses few sources**, and every layer is independent, so a
    source that closes loses one layer and not the build.
-9. **The package and the maps move only over 2.4 and 5 GHz:** the node's own
-   access point and the 2.4/5 GHz mesh. Never HaLow, LoRa or the WAN overlay.
+9. **The package and the maps move only over 2.4 and 5 GHz, or a cable:** the
+   node's own access point, the 2.4/5 GHz mesh, or the Ethernet uplink. Never
+   HaLow, LoRa or the WAN overlay. `FML-ADR-091` decides this for map copies
+   between nodes, and the code enforces it there; the package has no code yet.
 10. **One download makes a phone ready.** A person signs in on the node's page,
     takes one file, drops it into the TAK app, and has the server connection,
     the map and the points. Where an app cannot take all three from one file,
