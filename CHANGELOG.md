@@ -14,6 +14,19 @@ this program needs them visible:
 
 ## Unreleased
 
+### Node tools: faults from a code hunt
+
+- The test report (`ftx_collect.py`) took out callsigns but left them inside
+  uids: the gateway logs an EUD behind another node as
+  `FMLR-<node>-<callsign>`. Every uid the gateway logs now reads `[uid]`.
+- A callsign with a quote in it (`A "B" C`) came through the report's
+  redaction in part, because the match stopped at the escaped quote. A value
+  is now matched to its real end.
+- The report carried the DHCP server's and the access point's log lines as
+  they were, with each phone's MAC address and the name it sent, which is
+  often its owner's. Those now read `[mac]` and `[hostname]`; the rest of each
+  line, which says why a phone got no address, stays.
+
 ### Gateway: faults from a code hunt
 
 - A radio name or LoRa message with control characters (NUL, bell, escape)

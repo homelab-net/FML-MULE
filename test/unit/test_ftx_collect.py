@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import tarfile
 from pathlib import Path
@@ -227,3 +228,81 @@ def test_report_ignores_outage_from_an_earlier_boot(tmp_path: Path) -> None:
         fc.gather(fake_run, conf, state, outage_file=current)["state/failover.json"]
         == current.read_text()
     )
+
+
+def gateway_line(ev: str, **kw: object) -> str:
+    """One log line as fml-lora-gw.py log() prints it, after journald's prefix."""
+    return "2027-01-23T10:00:00+0000 mule-2 python3[99]: " + json.dumps(
+        {"ev": ev, "t": 1.0, **kw}
+    )
+
+
+def test_a_callsign_inside_a_uid_is_not_reported() -> None:
+    # The gateway mints FMLR-<node>-<callsign> for an EUD behind another node
+    # (fml-lora-gw.py mesh_uid) and logs it as uid, and as via when a proxy
+    # fills up; a direct send logs to_uid.
+    minted = "FMLR-a1b2c3d4-EXAMPLE_4"
+    text = "\n".join(
+        [
+            gateway_line("proxy open", uid=minted, callsign="EXAMPLE 4"),
+            gateway_line("tak->lora", kind="cot", uid=minted, packets=3),
+            gateway_line("proxy cap reached", via=minted),
+            gateway_line("direct send failed", to_uid=minted),
+        ]
+    )
+    out = fc.redact(text, [])
+    assert "EXAMPLE" not in out
+    assert out.count(fc.UID_MARK) == 4
+    assert '"packets": 3' in out
+
+
+def test_an_escaped_quote_does_not_end_the_redaction() -> None:
+    # json.dumps writes a quote inside a value as \" (RFC 8259 section 7).
+    text = gateway_line("lora->tak", kind="chat", sender='EXAMPLE "5" X', to=None)
+    out = fc.redact(text, [])
+    assert "EXAMPLE" not in out and "X" not in out.split('"sender"')[1]
+    assert json.loads(out.split(": ", 1)[1])["sender"] == fc.CALLSIGN_MARK
+    uid = gateway_line("proxy open", uid='FMLR-a1b2c3d4-EX\\"6"_X~0', callsign="z")
+    assert "EX" not in fc.redact(uid, [])
+
+
+# dnsmasq(8) logs every lease with the phone's MAC address and, on DHCPACK,
+# the host name it sent (dnsmasq rfc2131.c log_packet()); hostapd logs each
+# station's MAC address. All made up.
+PHONE_MAC = "02:00:5e:10:00:01"
+PHONE_NAME = "Example-Phone-7"
+DHCP = "2027-01-23T10:00:00+0000 mule-2 dnsmasq-dhcp[812]: "
+AP = "2027-01-23T10:00:00+0000 mule-2 hostapd[640]: wlan0: "
+PHONE_LINES = "".join(
+    line + "\n"
+    for line in (
+        f"{DHCP}DHCPDISCOVER(br0) {PHONE_MAC}",
+        f"{DHCP}DHCPOFFER(br0) 10.0.0.50 {PHONE_MAC}",
+        f"{DHCP}DHCPACK(br0) 10.0.0.50 {PHONE_MAC} {PHONE_NAME}",
+        f"{DHCP}DHCPNAK(br0) 10.0.0.51 {PHONE_MAC} wrong address",
+        f"{DHCP}not giving name {PHONE_NAME} to the DHCP lease of 10.0.0.50 "
+        "because the name exists in config with address 10.0.0.1",
+        f"{AP}STA {PHONE_MAC.upper()} IEEE 802.11: associated",
+        f"{AP}AP-STA-CONNECTED {PHONE_MAC}",
+    )
+)
+
+
+def test_dhcp_and_access_point_logs_do_not_name_a_phone(tmp_path: Path) -> None:
+    conf, state = node_files(tmp_path)
+
+    def run(cmd: list[str]) -> str:
+        return PHONE_LINES if cmd[0] == "journalctl" else ""
+
+    journal = fc.gather(run=run, conf=conf, state=state)["journal.txt"]
+    assert PHONE_MAC not in journal.lower() and PHONE_NAME not in journal
+    assert journal.count(fc.MAC_MARK) == len(PHONE_LINES.splitlines()) - 1
+    # What a test reads them for stays: the kind, the address, the reason.
+    assert "DHCPACK(br0) 10.0.0.50" in journal and "wrong address" in journal
+    assert "AP-STA-CONNECTED" in journal
+
+
+def test_mesh_addresses_outside_the_phone_logs_stay(tmp_path: Path) -> None:
+    # A batman-adv neighbour is another node, needed to read the mesh.
+    line = f"[  12.0] batman_adv: bat0: Adding interface: wlan1 {PHONE_MAC}"
+    assert fc.redact(line, []) == line

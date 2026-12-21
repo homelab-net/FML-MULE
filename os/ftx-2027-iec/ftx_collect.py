@@ -16,9 +16,11 @@ the status, self-repair and takeover files.
 What it leaves out: every secret file (secrets.env, the administrator
 password, OpenTAKServer's secrets, the Wi-Fi and mesh profiles, the radio
 channel link, the CA). It then replaces any secret value from secrets.env that
-still appears in a log with [secret], and callsigns and radio senders in the
-gateway's log lines with [callsign], because a report may be pasted into a chat
-or an evidence note; a report is still not for the repository (CLAUDE.md:
+still appears in a log with [secret], callsigns and radio senders in the
+gateway's log lines with [callsign] and the uids it logs (one it mints carries
+a callsign) with [uid], and phones' MAC addresses and host names in the DHCP
+and access point logs with [mac] and [hostname], because a report may be pasted
+into a chat or an evidence note; a report is still not for the repository (CLAUDE.md:
 nothing real is committed). For synthetic smoke/workload JSON, --evidence
 instead produces a separate allowlisted aggregate summary for review.
 """
@@ -83,8 +85,39 @@ COMMANDS: dict[str, list[str]] = {
     "memory.txt": ["free", "-m"],
     "watchdog.txt": ["systemctl", "show", "-p", "RuntimeWatchdogUSec"],
 }
+#: One JSON string, escapes included. RFC 8259 section 7: "All Unicode
+#: characters may be placed within the quotation marks, except for the
+#: characters that MUST be escaped: quotation mark, reverse solidus, and the
+#: control characters". So a quote inside a value is always \" and the string
+#: ends at the first quote no backslash escapes. "[^"]*" stopped at \" and left
+#: the rest of a callsign such as 'A "B" C' in the report.
+JSON_STRING = r'"(?:[^"\\]|\\.)*"'
 #: Gateway log fields that name a person or their radio (fml-lora-gw.py log()).
-NAME_FIELDS = re.compile(r'("(?:sender|callsign|to|frm|from)":\s*)"[^"]*"')
+NAME_FIELDS = re.compile(r'("(?:sender|callsign|to|frm|from)":\s*)' + JSON_STRING)
+CALLSIGN_MARK = "[callsign]"
+#: Gateway log fields that hold a TAK uid. A uid the gateway mints for an EUD
+#: behind another node carries its callsign (fml-lora-gw.py mesh_uid,
+#: FMLR-<node>-<callsign>), and one an EUD brought is its device's own.
+UID_FIELDS = re.compile(r'("(?:uid|via|to_uid)":\s*)' + JSON_STRING)
+UID_MARK = "[uid]"
+#: The programs whose log lines name a phone: dnsmasq logs every DHCP lease
+#: with the phone's MAC address (dnsmasq rfc2131.c log_packet(); this node's
+#: dnsmasq.conf leaves quiet-dhcp off, so tests can see why a phone got no
+#: address), and hostapd each station's MAC address.
+PHONE_LOGGERS = re.compile(r"\s(?:dnsmasq(?:-dhcp)?|hostapd)(?:\[\d+\])?:\s")
+MAC_ADDRESS = re.compile(r"\b[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}\b")
+MAC_MARK = "[mac]"
+#: Where dnsmasq writes the host name a phone sent: after the MAC address on
+#: DHCPACK (log_packet(), "%s(%s) %s%s%s%s%s%s": type, interface, address,
+#: MAC, then the name), and in two warnings (cache.c "not giving name %s to
+#: the DHCP lease of %s", lease.c "Ignoring domain %s for DHCP host name %s").
+#: A phone's name is often its owner's.
+DHCP_NAMES = re.compile(
+    r"(DHCPACK\([^)]*\) (?:\S+ )?" + re.escape(MAC_MARK) + r" ).+$"
+    r"|(not giving name )\S+"
+    r"|(for DHCP host name )\S+"
+)
+HOSTNAME_MARK = "[hostname]"
 SECRET_MIN_LEN = 6
 
 Run = Callable[[list[str]], str]
@@ -116,11 +149,27 @@ def secret_values(conf: Path = CONF) -> list[str]:
     return out
 
 
+def redact_phones(line: str) -> str:
+    """Hide the MAC addresses and host names of phones in a DHCP or AP log line.
+
+    Only these programs' lines: elsewhere a MAC address is a node's own, or a
+    batman-adv neighbour's, which a mesh test needs.
+    """
+    if not PHONE_LOGGERS.search(line):
+        return line
+    line = MAC_ADDRESS.sub(MAC_MARK, line)
+    return DHCP_NAMES.sub(
+        lambda m: next(g for g in m.groups() if g is not None) + HOSTNAME_MARK, line
+    )
+
+
 def redact(text: str, secrets: list[str]) -> str:
-    """Hide secret values and the names the gateway logs."""
+    """Hide secret values, the names and uids the gateway logs, and phones."""
     for s in sorted(secrets, key=len, reverse=True):
         text = text.replace(s, "[secret]")
-    return NAME_FIELDS.sub(r'\1"[callsign]"', text)
+    text = NAME_FIELDS.sub(rf'\1"{CALLSIGN_MARK}"', text)
+    text = UID_FIELDS.sub(rf'\1"{UID_MARK}"', text)
+    return "".join(redact_phones(line) for line in text.splitlines(keepends=True))
 
 
 def gather(
