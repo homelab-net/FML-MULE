@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 import urllib.error
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,6 +23,12 @@ assert _spec is not None and _spec.loader is not None
 person = importlib.util.module_from_spec(_spec)
 sys.modules["ftx_person"] = person
 _spec.loader.exec_module(person)
+
+
+@pytest.fixture(autouse=True)
+def _no_maps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the node no maps, whatever the machine running the tests holds."""
+    monkeypatch.setattr(person, "MAP_SOURCES", tmp_path / "no-sources")
 
 
 class Server:
@@ -113,3 +121,108 @@ def test_the_tak_certificate_suits_the_name_phones_are_given(tmp_path: Path) -> 
     done = Path(f"{leaf}.pem").read_bytes()
     run(*script)  # a second install needs no password and changes nothing
     assert Path(f"{leaf}.pem").read_bytes() == done
+
+
+# OpenTAKServer 1.8.4's ATAK file (certificate_authority.generate_zip): an
+# outer package listing one inner package, which lists the settings and the two
+# certificates. The folder names are the fixed ones generate_zip uses; the
+# certificate bytes are made up.
+OUTER, INNER = "80b828699e074a239066d454a76284eb", "5c2bfcae3d98c9f4d262172df99ebac5"
+
+
+def _zip(entries: dict[str, bytes]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, data in entries.items():
+            z.writestr(name, data)
+    return out.getvalue()
+
+
+def _contents(manifest: bytes) -> list[str]:
+    root = ET.fromstring(manifest)  # noqa: S314 (built by this test)
+    return [c.get("zipEntry") for c in root.iter("Content")]
+
+
+def _manifest(*entries: str) -> bytes:
+    rows = "".join(f'<Content ignore="false" zipEntry="{e}"/>' for e in entries)
+    return (
+        '<MissionPackageManifest version="2"><Configuration>'
+        '<Parameter name="uid" value="u"/></Configuration>'
+        f"<Contents>{rows}</Contents></MissionPackageManifest>"
+    ).encode()
+
+
+def ots_android_file(name: str = "ann") -> bytes:
+    inner = {
+        f"{INNER}/preference.pref": b"<preferences/>",
+        f"{INNER}/truststore-root.p12": b"made-up authority",
+        f"{INNER}/{name}.p12": b"made-up certificate",
+    }
+    inner[person.MANIFEST] = _manifest(*inner)
+    packed = f"{OUTER}/{name}.zip"
+    return _zip({packed: _zip(inner), person.MANIFEST: _manifest(packed)})
+
+
+def _open(package: bytes) -> tuple[zipfile.ZipFile, zipfile.ZipFile]:
+    outer = zipfile.ZipFile(io.BytesIO(package))
+    return outer, zipfile.ZipFile(io.BytesIO(outer.read(f"{OUTER}/ann.zip")))
+
+
+def test_the_android_file_carries_the_node_s_map_sources() -> None:
+    sources = {"aor-imagery": b"<customMapSource>1</customMapSource>",
+               "aor-topo": b"<customMapSource>2</customMapSource>"}  # fmt: skip
+    before_outer, before_inner = _open(ots_android_file())
+    outer, inner = _open(person.with_map_sources(ots_android_file(), sources))
+    assert outer.read(person.MANIFEST) == before_outer.read(person.MANIFEST)
+    for map_id, data in sources.items():
+        assert inner.read(f"{INNER}/{map_id}.xml") == data
+    listed = _contents(inner.read(person.MANIFEST))
+    assert listed == _contents(before_inner.read(person.MANIFEST)) + [
+        f"{INNER}/{m}.xml" for m in sorted(sources)
+    ]
+    assert set(listed) == set(inner.namelist()) - {person.MANIFEST}
+    for kept in before_inner.namelist():  # the settings and certificates as made
+        if kept != person.MANIFEST:
+            assert inner.read(kept) == before_inner.read(kept)
+
+
+@pytest.mark.parametrize(
+    "package",
+    [b"not a zip", _zip({"MANIFEST/manifest.xml": b"<x/>"}),
+     _zip({f"{OUTER}/a.zip": _zip({"a.p12": b"k"}), f"{OUTER}/b.zip": b""})],
+)  # fmt: skip
+def test_a_file_laid_out_otherwise_is_refused(package: bytes) -> None:
+    with pytest.raises(person.PersonError):
+        person.with_map_sources(package, {"aor-topo": b"<customMapSource/>"})
+
+
+def test_a_node_with_no_maps_hands_the_file_over_as_made() -> None:
+    made = ots_android_file()
+    assert person.with_map_sources(made, {}) == made
+
+
+def test_only_the_android_file_gets_the_maps_and_a_bad_one_still_connects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    (sources / "aor-topo.xml").write_bytes(b"<customMapSource/>")
+    (sources / "-odd.xml").write_bytes(b"<customMapSource/>")  # not a map id
+    (sources / "notes.txt").write_bytes(b"not a source")
+    monkeypatch.setattr(person, "MAP_SOURCES", sources)
+    assert person.map_sources() == {"aor-topo": b"<customMapSource/>"}
+    server, real = Server(), ots_android_file()
+    original_open = server.open
+
+    def serve_real(request, timeout: float) -> object:  # noqa: ANN001
+        if "download" in request.full_url and request.full_url.endswith("_CONFIG.zip"):
+            return io.BytesIO(real)
+        return original_open(request, timeout)
+
+    server.open = serve_real  # type: ignore[method-assign]
+    got = person.connection_files(server, "ann", "ots.ftx.lan")
+    assert got["iphone"] == person.APPS["iphone"].encode()
+    assert f"{INNER}/aor-topo.xml" in _open(got["android"])[1].namelist()
+    broken = person.connection_files(Server(), "ann", "ots.ftx.lan")
+    assert broken["android"] == person.APPS["android"].encode()  # handed over as made
+    assert "no maps" in capsys.readouterr().err

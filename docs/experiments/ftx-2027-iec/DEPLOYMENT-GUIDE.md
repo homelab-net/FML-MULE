@@ -88,12 +88,12 @@ refuses any other source unless you state the permission you hold.
 ```sh
 # Size first. Bounding box is west,south,east,north in decimal degrees.
 # A negative longitude must be written with "=", as shown.
-python3 tools/ftx-mbtiles.py estimate --bbox=-105.30,39.90,-105.10,40.05 --zooms 10-16
+python3 tools/ftx-mbtiles.py estimate --bbox=-98.50,39.10,-98.30,39.25 --zooms 10-16
 
 python3 tools/ftx-mbtiles.py build maps/usgs-imagery.mbtiles --source usgs-imagery \
-  --bbox=-105.30,39.90,-105.10,40.05 --zooms 10-16 --name "Exercise imagery"
+  --bbox=-98.50,39.10,-98.30,39.25 --zooms 10-16 --name "Exercise imagery"
 python3 tools/ftx-mbtiles.py build maps/usgs-topo.mbtiles --source usgs-topo \
-  --bbox=-105.30,39.90,-105.10,40.05 --zooms 10-16 --name "Exercise topo"
+  --bbox=-98.50,39.10,-98.30,39.25 --zooms 10-16 --name "Exercise topo"
 python3 tools/ftx-mbtiles.py validate maps/usgs-imagery.mbtiles
 ```
 
@@ -1006,7 +1006,11 @@ time the wizard's page is opened, so block from the wizard.
 
 ## 9. Offline maps on phones (*untested on phones*)
 
-- **ATAK, main path: the live map.** Tap "live map" on the portal
+- **ATAK, main path: the live map.** The ATAK file a person joins with
+  already holds each map's live source (B-7, *untested on ATAK*), so after
+  joining they pick the map in ATAK's map list. Maps added after the file was
+  made are not in it, and neither is anything in the iTAK file. Otherwise tap
+  "live map" on the portal
   (`http://maps.<domain>/sources/<id>.xml`) and open the file with ATAK's
   Import Manager, or copy it into `atak/mobac/mapsources/` (where ATAK's
   imagery scanner looks for map source files), then pick it in the map list. Each node answers

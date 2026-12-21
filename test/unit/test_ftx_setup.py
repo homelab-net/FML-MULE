@@ -57,10 +57,11 @@ BOX = (-98.01, 38.0, -97.99, 38.02)
 # --- position -----------------------------------------------------------------
 
 #: South-west corners from the independent `mgrs` package 1.5.0 (GeoTrans), read
-#: on 2026-12-14 with MGRS().toLatLon(); this module's own code produced none.
+#: on 2026-12-14 with MGRS().toLatLon(), the zone 14 rows again on 2026-12-21;
+#: this module's own code produced none.
 MGRS_REFERENCE = [
     ("18SUJ2348306479", 38.88946279084268, -77.03524202349628),
-    ("13SEC1234567890", 38.55936312626955, -104.85830910946932),
+    ("14SNH1234567890", 38.55936312626955, -98.85830910946933),
     ("4QFJ1234567890", 21.40979667221744, -157.9160811742076),
     ("33UXP0500044000", 48.24051735665232, 16.414193393176863),
     ("11SMS8000012000", 32.64542573251731, -117.21324738715595),
@@ -68,7 +69,7 @@ MGRS_REFERENCE = [
     ("16TFK4532198765", 40.62694672666277, -85.28176779817257),
     ("34HCH8000060000", -33.793363469944744, 19.703737980990425),
     ("55HFA1234567890", -35.52624373909404, 148.23910965581365),
-    ("13SDD1234", 39.15075450732772, -106.01841673207261),
+    ("14SMH1234", 38.24971337263162, -100.00571612007663),
     ("32VNM0000000000", 59.53834912845794, 9.0),
 ]
 
@@ -83,13 +84,13 @@ def test_mgrs_matches_an_independent_implementation(
 
 
 def test_mgrs_accepts_spaces_and_lower_case() -> None:
-    assert su.parse_position("13s ec 12345 67890") == pytest.approx(
-        su.mgrs_to_latlon("13SEC1234567890")
+    assert su.parse_position("14s nh 12345 67890") == pytest.approx(
+        su.mgrs_to_latlon("14SNH1234567890")
     )
 
 
 @pytest.mark.parametrize(
-    "bad", ["13SEC123", "61SEC1234567890", "13IEC12345", "13SEW1234567890", "nowhere"]
+    "bad", ["14SNH123", "61SNH1234567890", "14INH12345", "14SNW1234567890", "nowhere"]
 )
 def test_bad_positions_are_refused(bad: str) -> None:
     with pytest.raises(su.SetupError):
@@ -97,10 +98,27 @@ def test_bad_positions_are_refused(bad: str) -> None:
 
 
 def test_decimal_degrees_and_their_limits() -> None:
-    assert su.parse_position(" 38.83, -104.82 ") == (38.83, -104.82)
-    assert su.parse_position("38.83 -104.82") == (38.83, -104.82)
+    assert su.parse_position(" 38.03, -98.02 ") == (38.03, -98.02)
+    assert su.parse_position("38.03 -98.02") == (38.03, -98.02)
     with pytest.raises(su.SetupError):
         su.parse_position("91, 0")
+
+
+#: A zone's eight 100 km column letters, by zone number mod 3 (NGA.SIG.0012,
+#: section 2.6): set 1 A to H, set 2 J to R, set 3 S to Z, I and O left out.
+MGRS_COLUMNS = {1: "ABCDEFGH", 2: "JKLMNPQR", 0: "STUVWXYZ"}
+
+
+@pytest.mark.parametrize("zone", [14, 15, 16])
+def test_an_mgrs_column_letter_from_another_zone_is_refused(zone: int) -> None:
+    ours = MGRS_COLUMNS[zone % 3]
+    for col in "ABCDEFGHJKLMNPQRSTUVWXYZ":
+        ref = f"{zone}S{col}D"
+        if col in ours:
+            su.mgrs_to_latlon(ref)
+        else:
+            with pytest.raises(su.SetupError):
+                su.mgrs_to_latlon(ref)
 
 
 def _metres(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -111,7 +129,7 @@ def _metres(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 
 def test_the_aor_is_a_square_of_the_chosen_side() -> None:
-    lat, lon = 38.5, -104.8
+    lat, lon = 37.7, -98.0
     w, s, e, n = su.aor_bbox(lat, lon)
     side = su.AOR_SIDE_MILES * su.METRES_PER_MILE
     assert _metres(s, lon, n, lon) == pytest.approx(side, rel=1e-6)
@@ -549,6 +567,62 @@ def test_apply_refuses_a_bad_store_or_id_and_moves_nothing(
         su.apply(staging, maps_dir, node_conf, mb, render, tmp_path / "r")
 
 
+@pytest.mark.parametrize("missing", ["format", "minzoom", "maxzoom", "attribution"])
+def test_apply_refuses_a_store_without_what_the_map_list_needs(
+    tmp_path: Path, node_conf: Path, missing: str
+) -> None:
+    staging, maps_dir = tmp_path / "st", tmp_path / "maps"
+    _stage(staging, "aor-q-topo")
+    with sqlite3.connect(staging / "aor-q-topo.mbtiles") as db:
+        db.execute("DELETE FROM metadata WHERE name=?", (missing,))
+    before = (node_conf / "deployment.yml").read_text()
+    su.request_apply(staging)(
+        {"add": [{"id": "aor-q-topo", "title": "q"}], "remove": []}
+    )
+    with pytest.raises(su.SetupError, match=missing):
+        su.apply(staging, maps_dir, node_conf, mb, render, tmp_path / "r")
+    # Nothing moved: the store waits in staging and the map list is as it was.
+    assert (staging / "aor-q-topo.mbtiles").exists()
+    assert not maps_dir.exists() or not list(maps_dir.glob("*.mbtiles"))
+    assert (node_conf / "deployment.yml").read_text() == before
+
+
+# --- the area picker's base map ---------------------------------------------------
+
+
+def _never(*_a: object) -> bytes:
+    raise AssertionError("a tile outside the world was looked for")
+
+
+@pytest.mark.parametrize(
+    ("z", "x", "y"),
+    [
+        (64, 0, 0),  # sqlite cannot hold 2**64 - 1: the request failed
+        (su.PICKER_MAX_ZOOM + 1, 0, 0),
+        (3, 8, 0),
+        (3, 0, 8),
+    ],
+)
+def test_the_area_picker_looks_for_no_tile_outside_the_world(
+    z: int, x: int, y: int
+) -> None:
+    fake = types.SimpleNamespace(SOURCES=mb.SOURCES, fetch_http=_never)
+    assert su.basemap_tile(z, x, y, lambda: True, fake, _never) is None
+
+
+def test_the_area_picker_reads_a_tile_inside_the_world(tmp_path: Path) -> None:
+    maps = tmp_path / "maps"
+    maps.mkdir()
+    mb.synthetic(maps / "aor-x-topo.mbtiles", BOX, (10, 10))
+    with sqlite3.connect(maps / "aor-x-topo.mbtiles") as db:
+        _z, x, row = db.execute(
+            "SELECT zoom_level, tile_column, tile_row FROM tiles LIMIT 1"
+        ).fetchone()
+    y = (2**10 - 1) - row
+    fake = types.SimpleNamespace(SOURCES=mb.SOURCES, fetch_http=_never)
+    assert su.basemap_tile(10, x, y, lambda: True, fake, su.local_tile(maps))
+
+
 # --- an access node copying the host's maps -------------------------------------
 
 
@@ -649,7 +723,7 @@ def test_a_node_with_internet_downloads_the_maps_itself(
 def test_the_estimate_samples_the_whole_plan(tmp_path: Path) -> None:
     import random
 
-    bbox = su.aor_bbox(38.83, -104.82)
+    bbox = su.aor_bbox(38.03, -98.02)
     maps = su.plan_maps(mb, bbox, 14, 13)
     every = set(mb.tiles_in(bbox, (10, 14)))
     picked = su.sample_tiles(mb, bbox, (10, 14), 500, random.Random(1))  # noqa: S311 - a test sample
