@@ -126,8 +126,10 @@ Changing versions does not invalidate previously issued credentials.
 
 ### Before participants arrive
 
-1. Power the TAK host first, then node 2 and any others. Plug each node's
-   Meshtastic radio in before power.
+1. Power the TAK host first and wait until its status page is green. Then power
+   node 2 and any others. After a takeover, the host is the node that took
+   over, not the one that started as host. Plug each node's Meshtastic radio in
+   before power.
 2. Set the host's clock from your phone on the setup page (**Clock**, "Set the
    clock from this phone"), unless the host has internet. Once three phones
    are connected the host checks its own clock and the button goes
@@ -147,6 +149,8 @@ Changing versions does not invalidate previously issued credentials.
 Use independent communications until the [O-11 recovery
 checks](DEPLOYMENT-GUIDE.md#battery-swap-trial) pass. Confirm the active
 host, time, last accepted changes and denied access before resuming.
+If both nodes lost power, start the node that was host last, on its own, and
+wait until its status page is green before you power the other (BB-68).
 Check a fresh position and chat. Record any repair or missing change.
 
 ### At enrollment

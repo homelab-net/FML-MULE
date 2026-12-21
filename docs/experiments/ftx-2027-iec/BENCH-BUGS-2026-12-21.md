@@ -84,7 +84,10 @@ A row is ticked once the fix has been retested on both nodes.
   the other's question. The first to finish wins, whatever its number. On
   pi-mule-2 the LoRa gateway started 23 s after the check had ended, so its
   "up" came too late to settle it.
-- **Fix:** open.
+- **Workaround:** start the node that was host last, wait for green, then start
+  the other. The administrator card and the guide (section 10) now say so.
+- **Fix:** open. The nodes would have to compare takeover numbers during the
+  start-up check.
 
 ## B-37: A host whose start-up check fails leaves nobody serving
 

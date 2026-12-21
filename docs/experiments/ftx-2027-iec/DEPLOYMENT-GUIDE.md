@@ -1277,6 +1277,19 @@ with synthetic accounts and use the independent communications plan.
   Each node keeps its log across restarts, 200 MB at most (BB-64), so
   `journalctl -b -1` shows the start before this one.
 
+### Starting both nodes after a takeover
+
+Start the node that was host last, on its own. Wait until its status page is
+green, then power the other node. It finds the running host and becomes the
+standby.
+
+Do not power both together. Until the old host has come back once and stepped
+down, both nodes believe they are the host. The first to finish its start-up
+check wins, even if its copy is older, and changes made since the takeover are
+then missing (BB-68, open). If you do not know which node was host last, power
+one node at a time with the other off, run `cat /var/lib/fml-ftx/epoch` on
+each, and start the node with the higher number first.
+
 ### Power cuts and the SD card (O-11)
 
 The proposed field routine is plug in the USB-C power bank to boot,
