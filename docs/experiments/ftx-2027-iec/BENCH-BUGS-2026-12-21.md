@@ -13,6 +13,9 @@ them. A **minor** one is an annoyance.
 | --- | --- | --- | --- |
 | [ ] | BB-64 | Serious | A node's log is lost at every restart |
 | [ ] | BB-65 | Serious | Phones wait longer than they need to for the new host after a takeover |
+| [ ] | BB-66 | Serious | A takeover the old host beats leaves a node stuck for good |
+| [ ] | BB-67 | Serious | The check that repairs a cut-short takeover never starts |
+| [ ] | BB-68 | Serious | Both nodes started together after a takeover: the older host can win |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -41,10 +44,47 @@ A row is ticked once the fix has been retested on both nodes.
   a host that comes back unaware of another. A node that has just taken over got
   there only after 3 minutes of silence on both links.
 - **Fix:** that one start asks for 15 s after its mesh radios have joined, and
-  for a minute at most. Every other start keeps the full minute, and the
+  for a minute at most. If it is cut short, the next start asks for the minute. Every other start keeps the full minute, and the
   3 minutes of silence are unchanged.
 - **Retest:** three takeovers in a row, timed from the loss of the host to a
   phone's reconnection.
+
+## BB-66: A takeover the old host beats leaves a node stuck for good
+
+- **What the person would see:** nothing at first, since the old host serves.
+  When that host is lost later, nobody takes over.
+- **Steps:** cut the host off for 3 minutes. While the standby restarts to take
+  over, bring the host back so that it finishes its start-up check first.
+- **Evidence:** read from the code (review of 2026-12-21). The new host's check
+  finds the old one and takes no address, so its role change never closes. Every
+  later check stops at "role change unresolved".
+- **Fix:** a node beaten that way goes back to being the standby, with the old
+  host's takeover number so that it accepts that host's heartbeats.
+- **Retest:** the steps above on two nodes, then lose the host again.
+
+## BB-67: The check that repairs a cut-short takeover never starts
+
+- **What the person would see:** no TAK server after a second failure. The
+  standby lost power while it was restoring the host's copy and never tried
+  again.
+- **Evidence:** read from the code. BB-18 made `ftx_failover.py` release that
+  hold, but its service had the same guard as the rest, which fails during any
+  role change. The unit test called the function directly.
+- **Fix:** the guard on this one service no longer stops it. The check makes the
+  same test itself.
+- **Retest:** cut the standby's power during a restore, and see it take over.
+
+## BB-68: Both nodes started together after a takeover: the older host can win
+
+- **What the person would see:** after a night powered off, accounts and markers
+  made since the takeover are missing.
+- **Steps:** take over, change something, power both off, power both on.
+- **Evidence:** read from the code. The old host never came back, so both nodes
+  believe they are the host. Neither has its address yet, so neither answers
+  the other's question. The first to finish wins, whatever its number. On
+  pi-mule-2 the LoRa gateway started 23 s after the check had ended, so its
+  "up" came too late to settle it.
+- **Fix:** open.
 
 ## B-37: A host whose start-up check fails leaves nobody serving
 
@@ -52,6 +92,7 @@ A row is ticked once the fix has been retested on both nodes.
 - **Evidence:** read from the code on 2026-12-21, partly reproduced in the code
   hunt. The host took no address but its LoRa gateway still sent "up", so the
   standby waited.
-- **Fix:** the start-up check marks the host as serving once it has passed, and
-  the gateway says "up" only while that mark exists.
+- **Fix:** while the start-up check has failed, whether it said no, crashed or
+  ran out of time, the gateway says nothing. It still speaks while the check
+  runs: an older host starting at the same moment steps down on hearing it.
 - **Retest:** make the check fail on the host, and see the standby take over.

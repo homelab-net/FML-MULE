@@ -19,8 +19,11 @@ this program needs them visible:
 - A node that has just taken over asks for 15 s, once its mesh radios have
   joined, whether another host answers, not for the full minute. A host that
   comes back still asks for the minute (BB-65).
-- A host whose start-up check fails, or has not finished, no longer says "up" on
-  LoRa, so its standby takes over instead of waiting (B-37).
+- A host whose start-up check failed no longer says "up" on LoRa, so its standby
+  takes over instead of waiting (B-37).
+- A standby that loses the race to its returning host goes back to being the
+  standby, not stuck between the two (BB-66), and a takeover cut short by a
+  power loss is tried again (BB-67).
 - Each node keeps its system log across restarts, 200 MB at most. Raspberry Pi
   OS keeps it in memory, so a takeover erased its own record (BB-64).
 - Shown in unit tests only so far (`SIMULATED`).

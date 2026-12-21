@@ -326,8 +326,8 @@ HEARTBEAT_MAGIC = b"FTXHB2 "
 #: The keyed hash kept, in bytes: 128 bits, sent as 22 base64 characters.
 HEARTBEAT_TAG_BYTES = 16
 HEARTBEAT_S = 60.0
-#: How often a host that is not serving yet looks whether it is (B-37).
-SERVING_POLL_S = 3.0
+#: How often a host that failed its start-up check looks again (B-37).
+FAILED_POLL_S = 3.0
 #: A host handing over sends three heartbeats this far apart, then stops.
 HANDOVER_REPEAT_S = 10.0
 HEARTBEAT_MAX = 120
@@ -2585,12 +2585,13 @@ class Gateway:
 
         While the handover file exists (ftx_failover.py handover), send three
         handover heartbeats and stop, so the standby takes over at once.
-        With --serving-file, say "up" only while that file exists: a host whose
-        start-up check failed serves nobody, and its standby must hear silence
-        (B-37).
+        While --gate-failed-file exists, say nothing: a host whose start-up
+        check failed serves nobody, and its standby must hear silence (B-37).
+        It does speak while the check runs, which is how an older host that is
+        starting at the same time learns that it must step down.
         """
         handover = Path(getattr(self.a, "handover_file", None) or "/nonexistent")
-        serving = getattr(self.a, "serving_file", None)
+        failed = getattr(self.a, "gate_failed_file", None)
         while True:
             if handover.exists():
                 for _ in range(3):
@@ -2598,8 +2599,8 @@ class Gateway:
                     await asyncio.sleep(HANDOVER_REPEAT_S)
                 log("handover sent")
                 return
-            if serving and not Path(serving).exists():
-                await asyncio.sleep(SERVING_POLL_S)
+            if failed and Path(failed).exists():
+                await asyncio.sleep(FAILED_POLL_S)
                 continue
             self.send_heartbeat("up")
             await asyncio.sleep(HEARTBEAT_S)
@@ -2730,7 +2731,7 @@ def main() -> None:
     )
     p.add_argument("--epoch-file", help="the deployment's takeover number")
     p.add_argument("--handover-file", help="if it exists, send handover heartbeats")
-    p.add_argument("--serving-file", help='say "up" only while this file exists')
+    p.add_argument("--gate-failed-file", help="send no heartbeat while this exists")
     a = p.parse_args()
     a.room = a.room or [ALL_CHAT]
     if a.tak == "server" and not (a.cert and a.key and a.ca):

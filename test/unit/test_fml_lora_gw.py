@@ -1429,7 +1429,7 @@ def test_the_host_sends_its_takeover_number_and_hands_over(tmp_path: Path) -> No
     assert states == ["handover"] * 3
 
 
-def test_a_host_that_is_not_serving_does_not_say_it_is_up(
+def test_a_host_that_failed_its_start_up_check_does_not_say_it_is_up(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """B-37: "up" from a host whose start-up check failed held the standby back."""
@@ -1438,15 +1438,16 @@ def test_a_host_that_is_not_serving_does_not_say_it_is_up(
     sent: list = []
     g = _gw_with_channels(tmp_path, [(0, 1, "exercise"), (1, 2, "ftx-nodes")])
     g.iface = NS(sendData=lambda payload, **kw: sent.append(payload))
-    serving = tmp_path / "serving"
-    g.a.serving_file = str(serving)
+    failed = tmp_path / "failed"
+    failed.write_text("")
+    g.a.gate_failed_file = str(failed)
     naps: list[float] = []
 
     async def nap(seconds: float) -> None:
         naps.append(seconds)
         if len(naps) == 3:
             assert sent == []  # three looks, and nothing said
-            serving.write_text("")
+            failed.unlink()
         if len(naps) == 4:
             raise asyncio.CancelledError
 
@@ -1454,7 +1455,7 @@ def test_a_host_that_is_not_serving_does_not_say_it_is_up(
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(g.heartbeat())
     assert len(sent) == 1
-    assert naps == [gw.SERVING_POLL_S] * 3 + [gw.HEARTBEAT_S]
+    assert naps == [gw.FAILED_POLL_S] * 3 + [gw.HEARTBEAT_S]
 
 
 # The host's clock from the phones' clocks (FTX, Program Owner 2026-12-18) ---

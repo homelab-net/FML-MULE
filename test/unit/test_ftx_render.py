@@ -143,14 +143,20 @@ def test_every_node_keeps_its_log_across_a_restart(tmp_path: Path, name: str) ->
     assert lines == ["[Journal]", "Storage=persistent", "SystemMaxUse=200M"]
 
 
-def test_the_host_says_it_is_up_only_once_it_serves(tmp_path: Path) -> None:
-    """B-37: the gate's file and the gateway's option name the same path."""
-    fo = _load("ftx_failover_serving", ROOT / "os/ftx-2027-iec/ftx_failover.py")
-
+def test_a_failed_start_up_check_silences_the_host(tmp_path: Path) -> None:
+    """B-37: the gate's unit and the gateway's option name the same path."""
     s = r.read_secrets(secrets_file(tmp_path))
     r.render(dep(), node("mule-a"), s, tmp_path / "a")
-    unit = (tmp_path / "a/etc/systemd/system/ftx-lora-gw.service").read_text()
-    assert f"--serving-file {fo.SERVING_FILE}" in unit
+    units = tmp_path / "a/etc/systemd/system"
+    path = r.GATE_FAILED_FILE
+    gate = (units / "ftx-host-gate.service").read_text()
+    assert f"\nExecStartPre=/usr/bin/rm -f {path}\n" in gate
+    assert (
+        "\nExecStopPost=/bin/sh -c "
+        f"'[ \"$SERVICE_RESULT\" = success ] || : > {path}'\n" in gate
+    )
+    gateway = (units / "ftx-lora-gw.service").read_text()
+    assert f"--gate-failed-file {path}" in gateway
 
 
 def test_only_the_tak_host_runs_the_tak_health_check(tmp_path: Path) -> None:
@@ -1029,6 +1035,20 @@ def test_role_guard_precedes_host_and_takeover(tmp_path: Path, name: str) -> Non
     for service in guarded:
         guard = units / f"{service}.service.d/ftx-role.conf"
         assert "ftx_replica.py check-role" in guard.read_text()
+
+
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_the_takeover_check_starts_during_a_role_change(
+    tmp_path: Path, name: str
+) -> None:
+    """BB-67: held like the rest, it could not run the repair it exists for."""
+    r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), tmp_path / "o")
+    units = tmp_path / "o/etc/systemd/system"
+    own = (units / "ftx-failover.service.d/ftx-role.conf").read_text()
+    assert "\nExecStartPre=-+/usr/bin/python3 " in own
+    other = "ftx-setup" if name == "mule-a" else "ftx-replica-pull"
+    held = (units / f"{other}.service.d/ftx-role.conf").read_text()
+    assert "\nExecStartPre=+/usr/bin/python3 " in held
 
 
 def test_install_preserves_guards_and_flushes_before_reconciliation() -> None:

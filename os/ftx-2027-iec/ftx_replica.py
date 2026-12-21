@@ -731,6 +731,14 @@ def begin_role(conf: Path, hold: dict[str, Any] | None = None) -> None:
         publish_record(conf / ROLE_PENDING, json.dumps(hold or {}) + "\n")
 
 
+def reopen_role(conf: Path) -> None:
+    """Turn the hold of a takeover that never served into a new role change."""
+    with directory_lock(conf):
+        if not (conf / ROLE_PENDING).exists():
+            raise SystemExit("no role change to give up")
+        publish_record(conf / ROLE_PENDING, json.dumps({}) + "\n")
+
+
 def _release_restore(conf: Path) -> bool:
     """Under the standby lock: drop the hold of a restore that did not finish.
 

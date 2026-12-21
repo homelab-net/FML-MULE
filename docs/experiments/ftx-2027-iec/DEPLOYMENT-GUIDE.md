@@ -1269,9 +1269,9 @@ with synthetic accounts and use the independent communications plan.
   with `journalctl -u ftx-host-gate`.
 - **Every host start waits:** once a standby has been approved, the host
   waits up to a minute after power-on before phones can connect, even when it
-  is the only host. A host with no standby starts at once. Until the check has
-  passed the host says nothing on LoRa, so a host whose check fails is taken
-  over after 3 minutes (B-37).
+  is the only host. A host with no standby starts at once. A host whose
+  check fails says nothing on LoRa, so its standby takes over after 3 minutes
+  (B-37).
 - **Check it:** `journalctl -u ftx-failover` on node 2 says each 15 s why it
   waits or takes over; `cat /var/lib/fml-ftx/epoch` is the takeover number.
   Each node keeps its log across restarts, 200 MB at most (BB-64), so

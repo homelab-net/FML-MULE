@@ -10,6 +10,7 @@ OpenTAKServer's own installer writes them, Martin, the access point, the status
 page timer, the administrator-password bootstrap, the LoRa gateway, the setup
 wizard, the root map install it requests, and access nodes' map copy timer.
 `units/ftx-role.conf` holds service startup during an incomplete host change.
+`units/ftx-role-failover.conf` lets the takeover check run then, to repair one.
 `units/ftx-go.service` runs the common page on every node (B-34); `join.html` is the
 join page it leads to.
 `units/ftx-ap-health.service` and its timer check every node's access point every

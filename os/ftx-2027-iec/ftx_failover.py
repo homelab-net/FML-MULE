@@ -104,10 +104,10 @@ ADDRESS_WAIT_S = 20.0
 ADDRESS_TRIES = 2
 #: What the gate found, for the check that steps the host down (root-only /run).
 GATE_STATE = Path("/run/fml-ftx-host-gate.json")
-#: Exists while this node serves as the host: written once the gate has passed,
-#: gone when it starts, fails or steps down. The LoRa gateway, which runs as
-#: its own user, sends "up" only while it exists (B-37).
-SERVING_FILE = Path("/run/fml-ftx-host-serving")
+#: The start-up check that first finished a takeover: its number and boot. Only
+#: that boot gets the short wait, not a later one that finds the role change
+#: still open (BB-65).
+TAKEOVER_BOOT = "takeover-boot.json"
 #: The host's address, written by the gate. systemd.network(5): "Along with the
 #: network file foo.network, a "drop-in" directory foo.network.d/ may exist.
 #: All files with the suffix ".conf" from this directory will be merged in the
@@ -439,8 +439,8 @@ def mesh_joined(
     return bool(links) and all(carrier(str(x["interface"])) for x in links)
 
 
-def just_took_over(marker: Path, own_epoch: int, boot: str | None) -> bool:
-    """Whether this boot is the one that finishes a takeover by this node.
+def takeover_open(marker: Path, own_epoch: int, boot: str | None) -> bool:
+    """Whether this node took over and has not run as the host yet.
 
     ftx_replica writes marker when the role changes, notes the boot that
     installed it, and removes it once the new host runs (check_role).
@@ -454,6 +454,24 @@ def just_took_over(marker: Path, own_epoch: int, boot: str | None) -> bool:
         and boot is not None
         and installed != boot
     )
+
+
+def just_took_over(
+    marker: Path, own_epoch: int, boot: str | None, state: Path = STATE
+) -> bool:
+    """Whether this is the first boot of a takeover by this node.
+
+    That boot is noted in state, so one that was cut short, or whose gate
+    failed, does not leave every later boot with the short wait.
+    """
+    if not takeover_open(marker, own_epoch, boot):
+        return False
+    note = state / TAKEOVER_BOOT
+    seen = read_json(note) or {}
+    if seen.get("epoch") == own_epoch:
+        return seen.get("boot") == boot
+    note.write_text(json.dumps({"epoch": own_epoch, "boot": boot}) + "\n")
+    return True
 
 
 def bridge_has(address: str) -> bool:
@@ -500,7 +518,6 @@ def run_gate(
     heartbeat_file: Path = HEARTBEAT_FILE,
     gate_file: Path = GATE_STATE,
     dropin: Path = HOST_ADDRESS_DROPIN,
-    serving: Path = SERVING_FILE,
     settled: Callable[[], bool] | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
@@ -508,7 +525,6 @@ def run_gate(
     """Run the gate on one node: decide, then add the address or leave it out."""
     import ipaddress
 
-    serving.unlink(missing_ok=True)
     if node.get("role") != "authority":
         dropin.unlink(missing_ok=True)
         return {"action": "none", "why": "not the host"}
@@ -540,8 +556,6 @@ def run_gate(
             dropin.write_text(host_address_dropin(address, prefixlen))
         reload()
         if wait_until(lambda: has_address(address), ADDRESS_WAIT_S, clock, sleep):
-            serving.write_text("")
-            serving.chmod(0o644)
             return got
         # Duplicate Address Detection refused it, or networkd was slow or
         # failed. Another host that took the address in the seconds since the
@@ -730,8 +744,19 @@ def main(argv: list[str] | None = None) -> int:
         # systemd.unit(5): Requires= and After= keep the TAK server, DHCP and
         # the web server stopped when this fails (units/ftx-host-gate.conf).
         return 0 if got["action"] in ("serve", "none") else 1
-    if (CONF / rp.ROLE_PENDING).exists() and not rp.release_failed_restore(
-        STATE / "replica", CONF
+    own = rp.epoch(STATE)
+    # The old host came back while this node restarted to take over, and the
+    # gate found it. This node never served, so it goes back to being the
+    # standby instead of waiting for a person with no part in either (BB-66).
+    beaten = (
+        a.action == "check"
+        and (read_json(GATE_STATE) or {}).get("action") == "step_down"
+        and takeover_open(CONF / rp.ROLE_PENDING, own, rp._boot_id())
+    )
+    if (
+        not beaten
+        and (CONF / rp.ROLE_PENDING).exists()
+        and not rp.release_failed_restore(STATE / "replica", CONF)
     ):
         raise SystemExit("role change unresolved; reconcile before takeover")
     if a.action == "handover":
@@ -745,7 +770,16 @@ def main(argv: list[str] | None = None) -> int:
     def step_down(heartbeat: dict[str, Any]) -> None:
         # Keep what this host recorded while cut off, then become the standby.
         split = STATE / f"split-{int(time.time())}"
-        rp.begin_role(CONF)
+        number = heartbeat["epoch"]
+        if beaten:
+            rp.reopen_role(CONF)
+            if number == own:
+                # Nobody heard this node's number. Keep the old host's, or its
+                # heartbeats would be refused as older than our own.
+                copied = rp.snapshot_epoch(STATE / "replica")
+                number = own - 1 if copied is None else copied
+        else:
+            rp.begin_role(CONF)
         services = [
             "nginx",
             "ftx-setup",
@@ -764,7 +798,7 @@ def main(argv: list[str] | None = None) -> int:
             CONF,
             STATE,
             standby_node(node, deployment, render.STANDBY_INDEX),
-            heartbeat["epoch"],
+            number,
         )
         rp._run(["/opt/fml-ftx/repo/os/ftx-2027-iec/install.sh", "--configure"])
 

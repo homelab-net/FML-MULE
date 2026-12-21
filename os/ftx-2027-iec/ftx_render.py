@@ -116,8 +116,8 @@ STANDBY_INDEX = 2
 EPOCH_FILE = "/var/lib/fml-ftx/epoch"
 HANDOVER_FILE = "/run/fml-ftx-gw/handover"
 HEARTBEAT_FILE = "/run/fml-ftx-gw/heartbeat.json"
-#: Exists once the host's start-up gate has passed (ftx_failover.SERVING_FILE).
-SERVING_FILE = "/run/fml-ftx-host-serving"
+#: Exists while the host's start-up gate has failed (units/ftx-host-gate.service).
+GATE_FAILED_FILE = "/run/fml-ftx-host-gate-failed"
 
 #: hostapd ssid limit (IEEE 802.11: SSID is 0-32 octets).
 SSID_MAX_BYTES = 32
@@ -941,10 +941,12 @@ def plan(
         "ftx-heal",
         "ftx-replica-export",
         "ftx-replica-pull",
-        "ftx-failover",
     ):
         guard = f"etc/systemd/system/{service}.service.d/ftx-role.conf"
         files[guard] = "units/ftx-role.conf"
+    # The check that repairs a role change must be able to start during one.
+    guard = "etc/systemd/system/ftx-failover.service.d/ftx-role.conf"
+    files[guard] = "units/ftx-role-failover.conf"
     return files
 
 
@@ -1040,8 +1042,8 @@ def values_for(
                 "--blocked-map /etc/fml-ftx/blocked-users.map "
                 f"--heartbeat-send --epoch-file {EPOCH_FILE} "
                 f"--handover-file {HANDOVER_FILE} --heartbeat-file {HEARTBEAT_FILE} "
-                # Silent until the start-up gate has passed (B-37).
-                f"--serving-file {SERVING_FILE}"
+                # Silent once the start-up gate has failed (B-37).
+                f"--gate-failed-file {GATE_FAILED_FILE}"
             )
         else:
             # The LoRa fallback between nodes (INITIAL-CAPABILITY.md section 5):
