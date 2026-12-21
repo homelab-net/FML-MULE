@@ -47,6 +47,22 @@ this program needs them visible:
   which needs as much free space again as all its maps. It now copies only
   the maps it lacks; the ones it has stay where they are.
 
+### A mesh radio's supplicant stops and starts with the radio (PR #296)
+
+Unplugging a mesh radio left its `wpa_supplicant@` running with no radio, as
+PR #296 found. It is now bound to the radio's device and stops with it, and
+`install.sh` links it to the device so it starts again when the radio is
+plugged back in; #296's binding alone never started it again. The restart
+after a crash and the check for a supplicant stuck outside the mesh are kept.
+`SIMULATED` in a container with systemd and udev; no radio.
+
+### A radio on other firmware is set up with a warning (B-5)
+
+The firmware check no longer refuses a radio that reports a release other than
+2.7.26, or none: it sets the radio up and warns that it is off the pinned
+baseline, naming what to flash (Program Owner, 2026-12-21). TAK traffic from
+2.8.0 radios still does not reach the gateway (B-19).
+
 ### Gateway: faults from a code hunt
 
 - A radio name or LoRa message with control characters (NUL, bell, escape)

@@ -70,7 +70,9 @@ POSITION_PRECISION = 32
 #: The firmware every radio runs (DEPLOYMENT-GUIDE.md section 7). The role,
 #: TAK packet and position behaviour this file and the gateway rely on were
 #: read from its source; from 2.8.0 the apps send TAK traffic in a format the
-#: gateway does not read (B-19). A radio on any other release is refused (B-5).
+#: gateway does not read (B-19). A radio on any other release is still set up,
+#: with a warning that it is off the pinned baseline (B-5, Program Owner
+#: 2026-12-21).
 FIRMWARE = "2.7.26"
 #: TAK and TAK_TRACKER send empty TAK packets on 2.7.26 (section 7, owner
 #: test O-3), so every radio this sets up is a CLIENT.
@@ -210,15 +212,17 @@ def firmware(iface: Any) -> str | None:  # noqa: ANN401 - an open meshtastic int
     return release if re.fullmatch(r"\d+\.\d+\.\d+", release) else None
 
 
-def firmware_problem(iface: Any) -> str | None:  # noqa: ANN401 - as firmware()
-    """Return why this radio's firmware is refused, or None if it is the one."""
+def firmware_warning(iface: Any) -> str | None:  # noqa: ANN401 - as firmware()
+    """Return a warning if this radio is off the pinned firmware, else None."""
     have = firmware(iface)
     if have == FIRMWARE:
         return None
     return (
-        f"the radio runs firmware {have or 'of a version it did not report'}; "
-        f"the exercise needs {FIRMWARE} on every radio. Flash {FIRMWARE} "
-        "(DEPLOYMENT-GUIDE.md section 7) and plug the radio in again"
+        f"warning: the radio runs firmware "
+        f"{have or 'of a version it did not report'}, not the pinned baseline "
+        f"{FIRMWARE}; setting it up anyway. TAK traffic from 2.8.0 on does not "
+        f"reach the gateway (B-19); flash {FIRMWARE} (DEPLOYMENT-GUIDE.md "
+        "section 7) to be on the tested baseline"
     )
 
 
@@ -340,9 +344,9 @@ def configure(
     if iface is None:
         raise SystemExit(f"no Meshtastic radio answered on {dev or tcp}")
     try:
-        problem = firmware_problem(iface)
-        if problem:
-            raise SystemExit(problem)  # before anything is written to it
+        warning = firmware_warning(iface)
+        if warning:
+            print(warning, file=sys.stderr)
         if not mismatches(iface.localNode, want):
             print("already set up for this exercise")
             return
