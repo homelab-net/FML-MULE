@@ -351,8 +351,11 @@ tags.
   escaped, and account names and radio numbers are checked against a
   fixed pattern first; replica downloads take only two file names and a
   constant-time token. Open, for the Program Owner: the sign-in limit
-  is for the whole node, so anyone on the participant Wi-Fi can lock the
-  administrator out for 15 minutes with 10 wrong passwords; the page
+  was for the whole node, so anyone on the participant Wi-Fi could lock the
+  administrator out for 15 minutes with 10 wrong passwords (fixed
+  2026-12-21: 10 per address, and a ceiling of 50 for every address
+  together, which someone with five or more addresses can still reach;
+  `SIMULATED`, by the setup unit tests); the page
   has no sign-out, so a shared phone stays signed in for 12 hours; in
   setup mode the unprotected setup page is plain HTTP, so a website open
   on the same phone could submit its form (the setup Wi-Fi limits who

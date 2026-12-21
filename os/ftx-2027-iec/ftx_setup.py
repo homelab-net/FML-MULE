@@ -108,8 +108,15 @@ ESTIMATE_SAMPLE_TILES = 24
 #: OpenTAKServer user names: letters, digits, underscores, periods
 #: (defaultconfig.py, 1.8.4), no hyphens.
 USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_.]{1,64}")
-#: Failed setup-code attempts allowed in LOCKOUT_S before the page refuses.
+#: Failed sign-ins allowed from one address in LOCKOUT_S before the page
+#: refuses that address. Counted per address, so a stranger's guesses do not
+#: lock the administrator out (finding setup-8).
 MAX_FAILED_LOGINS = 10
+#: Failed sign-ins from every address together in LOCKOUT_S before the page
+#: refuses everyone: the ceiling on guessing from many addresses. A judgement,
+#: five addresses' worth, not a measured figure. It also bounds the per-address
+#: table, as no sign-in is checked, so none is counted, past it.
+MAX_FAILED_LOGINS_ALL = 5 * MAX_FAILED_LOGINS
 LOCKOUT_S = 15 * 60
 #: A wizard session lasts an exercise day.
 SESSION_S = 12 * 3600
@@ -509,37 +516,60 @@ class Gate:
         """verify(password) asks OpenTAKServer; sessions live in memory only."""
         self.verify = verify
         self.clock = clock
-        self.failures: list[float] = []
+        #: When each recent failure was, by the address it came from.
+        self.failures: dict[str, list[float]] = {}
         self.sessions: dict[str, tuple[float, str]] = {}
         self.disconnect_reviews: dict[str, str] = {}
-        self.checking = 0
+        #: Sign-ins being checked now, by address.
+        self.checking: dict[str, int] = {}
         self.lock = threading.Lock()
 
-    def locked(self) -> bool:
-        """Whether too many wrong passwords were tried recently."""
+    def _forget_old(self) -> None:
         now = self.clock()
-        self.failures = [t for t in self.failures if now - t < LOCKOUT_S]
-        return len(self.failures) >= MAX_FAILED_LOGINS
+        for client in list(self.failures):
+            kept = [t for t in self.failures[client] if now - t < LOCKOUT_S]
+            if kept:
+                self.failures[client] = kept
+            else:
+                del self.failures[client]
 
-    def login(self, password: str) -> str | None:
-        """Return a session or None for a refusal. Report outages separately."""
+    def _over(self, client: str, pending: bool) -> bool:
+        mine = len(self.failures.get(client, []))
+        everyone = sum(len(times) for times in self.failures.values())
+        if pending:
+            mine += self.checking.get(client, 0)
+            everyone += sum(self.checking.values())
+        return mine >= MAX_FAILED_LOGINS or everyone >= MAX_FAILED_LOGINS_ALL
+
+    def locked(self, client: str = "") -> bool:
+        """Whether this address, or everyone together, tried too many recently."""
+        self._forget_old()
+        return self._over(client, pending=False)
+
+    def login(self, password: str, client: str = "") -> str | None:
+        """Return a session or None for a refusal. Report outages separately.
+
+        client is the address the sign-in came from; failures count against
+        it and against the ceiling for every address together.
+        """
         with self.lock:
             # Count guesses still being checked as failures, or parallel
             # requests all pass this test before the first failure is noted
             # (security review, 2026-12-18).
-            if self.locked() or (
-                len(self.failures) + self.checking >= MAX_FAILED_LOGINS
-            ):
+            self._forget_old()
+            if self._over(client, pending=True):
                 return None
-            self.checking += 1
+            self.checking[client] = self.checking.get(client, 0) + 1
         try:
             ok = bool(password) and self.verify(password)
         finally:
             with self.lock:
-                self.checking -= 1
+                self.checking[client] -= 1
+                if not self.checking[client]:
+                    del self.checking[client]
         with self.lock:
             if not ok:
-                self.failures.append(self.clock())
+                self.failures.setdefault(client, []).append(self.clock())
                 # TBR-HA-01: preserve the attempt limit through a TAK outage.
                 if ok is None:
                     raise SignInUnavailable
@@ -4496,7 +4526,7 @@ def make_handler(wiz: Wizard) -> type:
             action = self.path.rstrip("/").rsplit("/", 1)[-1]
             if action == "login":
                 try:
-                    sid = wiz.gate.login(form.get("password", ""))
+                    sid = wiz.gate.login(form.get("password", ""), self._client())
                 except SignInUnavailable:
                     return self._send(
                         page(
@@ -4510,7 +4540,7 @@ def make_handler(wiz: Wizard) -> type:
                 if sid is None:
                     note = (
                         f"Too many attempts. Wait {LOCKOUT_S // 60} minutes."
-                        if wiz.gate.locked()
+                        if wiz.gate.locked(self._client())
                         else "That password is not right."
                     )
                     return self._login_page(note)

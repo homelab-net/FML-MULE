@@ -277,6 +277,44 @@ def test_the_gate_uses_the_admin_password_and_locks_out_guessing() -> None:
     assert gate.csrf(sid) is None
 
 
+def test_a_stranger_s_wrong_passwords_do_not_lock_the_administrator_out(
+    server: tuple[int, FakeApi],
+) -> None:
+    # Finding setup-8: the attempt limit was one count for everyone.
+    port, _api = server
+    stranger, admin = "10.78.0.50", "10.78.0.20"  # made-up setup Wi-Fi addresses
+    for _ in range(su.MAX_FAILED_LOGINS):
+        status, _h, _b = _req(
+            port, "POST", "/setup/login", {"password": "no"}, "", stranger
+        )
+        assert status == http.client.UNAUTHORIZED
+    status, _h, body = _req(
+        port, "POST", "/setup/login", {"password": "right"}, "", stranger
+    )
+    assert status == http.client.UNAUTHORIZED and "Too many attempts" in body
+    status, headers, _b = _req(
+        port, "POST", "/setup/login", {"password": "right"}, "", admin
+    )
+    assert status == http.client.SEE_OTHER and "ftxsetup=" in headers["Set-Cookie"]
+
+
+def test_guessing_from_many_addresses_still_meets_a_ceiling() -> None:
+    clock = Clock()
+    gate = su.Gate(lambda pw: pw == "right", clock)
+    per = su.MAX_FAILED_LOGINS - 1  # each address stays under its own limit
+    addresses = [f"10.78.1.{n}" for n in range(su.MAX_FAILED_LOGINS_ALL // per + 1)]
+    tried = 0
+    for addr in addresses:
+        for _ in range(per):
+            if tried < su.MAX_FAILED_LOGINS_ALL:
+                assert gate.login("wrong", addr) is None
+                tried += 1
+    assert gate.locked("10.78.2.1")
+    assert gate.login("right", "10.78.2.1") is None
+    clock.t += su.LOCKOUT_S + 1
+    assert gate.login("right", "10.78.2.1")
+
+
 def test_the_admin_verifier_asks_opentakserver() -> None:
     verify = su.admin_verifier(lambda: FakeApi(admin="s3cret"))
     assert verify("s3cret") and not verify("nope")
@@ -3059,7 +3097,11 @@ def test_the_host_page_names_a_callsign_two_devices_use(
 # --- security review, 2026-12-18 ---------------------------------------------
 
 
-def test_parallel_wrong_passwords_cannot_pass_the_attempt_limit() -> None:
+@pytest.mark.parametrize("spread", [False, True])
+def test_parallel_wrong_passwords_cannot_pass_the_attempt_limit(spread: bool) -> None:
+    # From one address the limit is that address's; from a new address each
+    # time, the ceiling for every address together (finding setup-8).
+    limit = su.MAX_FAILED_LOGINS_ALL if spread else su.MAX_FAILED_LOGINS
     release = threading.Event()
     lock = threading.Lock()
     checked: list[str] = []
@@ -3072,14 +3114,17 @@ def test_parallel_wrong_passwords_cannot_pass_the_attempt_limit() -> None:
         return False
 
     gate = su.Gate(slow_verify)
-    tries = 3 * su.MAX_FAILED_LOGINS
+    tries = 3 * limit
 
-    def guess() -> None:
-        if gate.login("wrong") is None:
+    def guess(client: str) -> None:
+        if gate.login("wrong", client) is None:
             with lock:
                 refused.append(None)
 
-    threads = [threading.Thread(target=guess) for _ in range(tries)]
+    threads = [
+        threading.Thread(target=guess, args=(f"10.78.3.{n}" if spread else "",))
+        for n in range(tries)
+    ]
     for t in threads:
         t.start()
     # Every guess either reaches the TAK check or is turned away at once.
@@ -3091,7 +3136,7 @@ def test_parallel_wrong_passwords_cannot_pass_the_attempt_limit() -> None:
     release.set()
     for t in threads:
         t.join(5)
-    assert len(checked) == su.MAX_FAILED_LOGINS
+    assert len(checked) == limit
     assert len(refused) == tries
     assert gate.locked()
 

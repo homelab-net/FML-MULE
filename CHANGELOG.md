@@ -22,6 +22,10 @@ this program needs them visible:
   root step acts on, or a file outside it. A map is now copied only to its
   own store, its map id with `.mbtiles`; any other entry is copied nowhere and
   the reason is in `sync-refused.txt`.
+- Ten wrong passwords in 15 minutes from anyone locked everyone out of the
+  setup page, the administrator included. The limit now counts per address,
+  so a stranger's guesses lock out only the stranger; a looser ceiling for
+  every address together still stops guessing from many addresses.
 
 ### Gateway: faults from a code hunt
 
