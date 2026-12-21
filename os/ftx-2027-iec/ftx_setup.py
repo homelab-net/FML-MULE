@@ -147,6 +147,9 @@ AOR_MAPS = (
     ("imagery", "usgs-imagery", "Satellite"),
     ("topo", "usgs-topo", "Topographic"),
 )
+#: tools/ftx-mbtiles.py COPY_ONLY_KEY: a store marked so has tiles its recipe
+#: cannot fetch again (ftx-map-photos.py's photos), so it gets no recipe.
+COPY_ONLY_KEY = "ftx_copy_only"
 
 
 class SetupError(ValueError):
@@ -1251,6 +1254,8 @@ def pull_recipe(map_id: str, path: Path) -> dict[str, Any] | None:
         parts = json.loads(meta["ftx_parts"]) if "ftx_parts" in meta else None
     except (KeyError, ValueError, sqlite3.Error):
         return None
+    if COPY_ONLY_KEY in meta:
+        return None  # a node built from the recipe would lack the photos
     if not parts:
         return {"source": source, "bounds": bounds, "zooms": zooms}
     # A node from before parts reads only bounds and zooms: give it the deepest

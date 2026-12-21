@@ -382,6 +382,21 @@ def test_a_pulled_topographic_map_reaches_past_the_aor_only_when_zoomed_out(
     assert "parts" not in (su.pull_recipe(maps[0]["id"], imagery) or {})
 
 
+def test_a_store_with_photo_tiles_is_copied_and_never_rebuilt(tmp_path: Path) -> None:
+    """Bug hunt: a zoom 19 photo store offered a recipe the map server cannot meet."""
+    assert su.COPY_ONLY_KEY == mb.COPY_ONLY_KEY  # the tools and the node agree
+    store = tmp_path / "aor-imagery.mbtiles"
+    mb.synthetic(store, BOX, (su.MIN_ZOOM, su.MIN_ZOOM + 1))
+    assert su.pull_recipe("aor-imagery", store) is not None
+    db = sqlite3.connect(store)
+    mb.set_metadata(db, {**su.mb_metadata(store), mb.COPY_ONLY_KEY: "photos"})
+    db.close()
+    assert su.pull_recipe("aor-imagery", store) is None
+    su.publish_manifest(tmp_path, [{"id": "aor-imagery", "title": "Satellite"}])
+    listed = json.loads((tmp_path / "manifest.json").read_text())["maps"]
+    assert [("pull" in f, f["file"]) for f in listed] == [(False, store.name)]
+
+
 def test_a_node_with_internet_builds_the_region_from_the_recipe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

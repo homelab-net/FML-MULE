@@ -382,6 +382,26 @@ def test_map_source_points_at_the_local_tile_route() -> None:
     assert "http://maps.ftx.lan/tiles/usgs-imagery/{$z}/{$x}/{$y}" in xml
 
 
+def test_an_unreadable_node_file_stops_install_before_mesh_files_go(
+    tmp_path: Path,
+) -> None:
+    """Bug hunt: the mesh links were read in a for list, which set -e ignores.
+
+    install.sh then removed every 15-ftx-mesh-*.network and supplicant file.
+    """
+    install = (ROOT / "os/ftx-2027-iec/install.sh").read_text()
+    read = next(x for x in install.splitlines() if x.startswith("mesh_links=$("))
+    assert "for m in $mesh_links; do" in install
+    node = tmp_path / "node.json"
+    script = f'set -eu\nCONF={tmp_path}\n{read}\necho "read [$mesh_links]"\n'
+    node.write_text("{not json")
+    broken = subprocess.run(["bash", "-c", script], capture_output=True, text=True)  # noqa: S603, S607
+    assert broken.returncode != 0 and "read" not in broken.stdout
+    node.write_text(json.dumps({"mesh_links": ["wlan1", "wmesh0"]}))
+    good = subprocess.run(["bash", "-c", script], capture_output=True, text=True)  # noqa: S603, S607
+    assert good.returncode == 0 and "read [wlan1 wmesh0]" in good.stdout
+
+
 def test_the_portal_offers_the_live_map_source_first(tmp_path: Path) -> None:
     # The Program Owner chose the node's live map source as the main ATAK path
     # (2026-12-14), with the offline file for leaving Wi-Fi.

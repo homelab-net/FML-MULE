@@ -47,3 +47,56 @@ setup() {
   [ "$status" -ne 0 ]
   [ ! -e "$ca/ftx-browser" ]
 }
+
+# A pair as an earlier issue made it, but ending in DAYS days.
+leaf_ending_in() {
+  mkdir -p "$ca/ftx-browser"
+  openssl req -x509 -newkey rsa:2048 -noenc -sha256 -days "$1" -subj "/CN=$host" \
+    -CA "$ca/ca.pem" -CAkey "$ca/ca-do-not-share.key" \
+    -addext "subjectAltName=DNS:$host" -addext extendedKeyUsage=serverAuth \
+    -keyout "$ca/ftx-browser/server.key" -out "$ca/ftx-browser/server.pem" >/dev/null 2>&1
+}
+
+@test "renew issues a browser leaf where there is none" {
+  run sh "$helper" renew "$ca" "$host"
+  [ "$status" -eq 0 ]
+  run sh "$helper" select "$ca" "$host"
+  [ "$status" -eq 0 ]
+}
+
+@test "renew keeps a browser leaf with time left" {
+  run sh "$helper" issue "$ca" "$host"
+  [ "$status" -eq 0 ]
+  before=$(openssl x509 -in "$ca/ftx-browser/server.pem" -noout -serial)
+  run sh "$helper" renew "$ca" "$host"
+  [ "$status" -eq 0 ]
+  [ "$(openssl x509 -in "$ca/ftx-browser/server.pem" -noout -serial)" = "$before" ]
+}
+
+@test "renew replaces a browser leaf near its end, and leaves no old key behind" {
+  leaf_ending_in 5
+  run sh "$helper" select "$ca" "$host"
+  [ "$status" -eq 0 ]
+  old_key=$(openssl pkey -in "$ca/ftx-browser/server.key" -pubout)
+  run sh "$helper" renew "$ca" "$host"
+  [ "$status" -eq 0 ]
+  # The new leaf outlasts the renewal margin and has its own key.
+  openssl x509 -in "$ca/ftx-browser/server.pem" -noout -checkend $((60 * 86400))
+  [ "$(openssl pkey -in "$ca/ftx-browser/server.key" -pubout)" != "$old_key" ]
+  run sh "$helper" select "$ca" "$host"
+  [ "$status" -eq 0 ]
+  [ "$(find "$ca" -name '*.key' ! -path "$ca/ftx-browser/*" ! -name ca-do-not-share.key | wc -l)" -eq 0 ]
+}
+
+@test "renew replaces a browser leaf that select no longer trusts" {
+  # Long enough to pass the end-date check: only the name is wrong.
+  mkdir -p "$ca/ftx-browser"
+  openssl req -x509 -newkey rsa:2048 -noenc -sha256 -days 80 -subj /CN=ots.other.test \
+    -CA "$ca/ca.pem" -CAkey "$ca/ca-do-not-share.key" \
+    -addext subjectAltName=DNS:ots.other.test -addext extendedKeyUsage=serverAuth \
+    -keyout "$ca/ftx-browser/server.key" -out "$ca/ftx-browser/server.pem" >/dev/null 2>&1
+  run sh "$helper" renew "$ca" "$host"
+  [ "$status" -eq 0 ]
+  run sh "$helper" select "$ca" "$host"
+  [ "$status" -eq 0 ]
+}

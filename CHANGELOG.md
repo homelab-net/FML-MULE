@@ -28,6 +28,25 @@ this program needs them visible:
 - A mesh radio missing from the node's links reads bad on the status page, not
   unknown.
 
+### Map tools and install: faults from a code hunt
+
+- A store with NAIP photo tiles is marked copy-only, so a node copies it and
+  never rebuilds it from a recipe that cannot make photo tiles.
+- A tile body cut short is one failed tile, not a stopped build. A refused tile
+  (4xx other than 408 and 429) is asked for once, and the last attempt does not
+  wait.
+- A second build into the same store keeps the bounds and zooms of the first,
+  and a resumed build refuses tiles in another format.
+- A store whose path has URI characters (`?`, `#`, `%`) is still checked.
+- Each photo square takes its newest photos first, and zoom 19 skips a square
+  whose zoom 18 was never made.
+- `install.sh` reads the node's mesh links before its loop, so an unreadable
+  node file stops it instead of removing every link's files.
+- The web certificate on 443 lasted 90 days and nothing renewed it. Every
+  install now renews it (`ftx-browser-tls.sh renew`) when it is missing, wrong
+  or ends within 30 days; the guide says to run `--configure` in the month
+  before the exercise.
+
 ### The bench gateway keeps the iOS app's GeoChat messageId
 
 Meshtastic's iOS app carries a GeoChat's `messageId` after the sender's uid in
