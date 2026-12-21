@@ -12,6 +12,7 @@ import io
 import json
 import math
 import re
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -128,8 +129,35 @@ def test_a_plan_names_a_new_set_and_counts_every_tile() -> None:
     ]
     for m in maps:
         assert render.MAP_ID_PATTERN.fullmatch(m["id"])
-        assert m["tiles"] == mb.count(BOX, tuple(m["zooms"]))
+        assert m["tiles"] == sum(
+            mb.count(tuple(p["bbox"]), tuple(p["zooms"])) for p in m["parts"]
+        )
     assert maps[0]["zooms"] == [su.MIN_ZOOM, su.IMAGERY_MAX_ZOOM]
+
+
+def test_the_region_is_a_wider_square_round_the_same_centre() -> None:
+    lat, lon = 38.5, -104.8
+    region = su.region_bbox(su.aor_bbox(lat, lon))
+    assert region == pytest.approx(su.aor_bbox(lat, lon, su.REGION_SIDE_MILES))
+    assert su.REGION_SIDE_MILES == 100.0 and su.REGION_MAX_ZOOM == 13
+
+
+def test_the_topographic_map_covers_the_region_coarsely_and_the_aor_in_detail() -> None:
+    # The Program Owner's choice (2026-12-21): 100 miles a side to zoom 13.
+    bbox = su.aor_bbox(38.5, -104.8)
+    region = list(su.region_bbox(bbox))
+    imagery, topo = su.plan_maps(mb, bbox, 18, 16, stamp=0)
+    assert imagery["parts"] == [{"bbox": list(bbox), "zooms": [10, 18], "miles": 50.0}]
+    assert topo["parts"] == [
+        {"bbox": region, "zooms": [10, 13], "miles": 100.0},
+        {"bbox": list(bbox), "zooms": [14, 16], "miles": 50.0},
+    ]
+    assert topo["tiles"] == mb.count(tuple(region), (10, 13)) + mb.count(bbox, (14, 16))
+    assert topo["tiles"] > mb.count(bbox, (10, 16))
+    assert su.zoom_cell(topo) == "10 to 13 over 100 miles, 14 to 16 over 50 miles"
+    # A topographic map no deeper than zoom 13 is the region alone.
+    _, shallow = su.plan_maps(mb, bbox, 18, 12, stamp=0)
+    assert shallow["parts"] == [{"bbox": region, "zooms": [10, 12], "miles": 100.0}]
 
 
 @pytest.mark.parametrize(("img", "topo"), [(20, 16), (18, 9), (9, 16)])
@@ -270,6 +298,85 @@ def test_a_pull_builds_every_map_then_asks_for_them_to_be_added(
     for m in pull.maps:
         assert mb.validate(tmp_path / "staging" / f"{m['id']}.mbtiles") == []
     assert pull.state["done"] == pull.state["total"]
+
+
+def _tiles(store: Path) -> set[tuple[int, int, int]]:
+    with sqlite3.connect(store) as db:
+        rows = db.execute("SELECT zoom_level, tile_column, tile_row FROM tiles")
+        return {(z, x, mb.tms_row(z, r)) for z, x, r in rows}
+
+
+def test_a_pulled_topographic_map_reaches_past_the_aor_only_when_zoomed_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mb, "BATCH_TILES", 50)
+    tile = mb.png_solid((10, 20, 30))
+    maps = su.plan_maps(mb, BOX, 11, 14, stamp=0)
+    asked: list[dict] = []
+    pull = su.Pull(
+        mb,
+        tmp_path / "staging",
+        tmp_path / "maps",
+        maps,
+        BOX,
+        asked.append,
+        workers=4,
+        fetch=lambda _u: tile,
+        free_bytes=lambda: 10**12,
+    )
+    pull.run()
+    assert pull.state["finished"] and not pull.state["error"]
+    assert pull.state["done"] == pull.state["total"]
+    store = tmp_path / "staging" / f"{maps[1]['id']}.mbtiles"
+    assert mb.validate(store) == []
+    region = su.region_bbox(BOX)
+    assert _tiles(store) == set(mb.tiles_in(region, (10, 13))) | set(
+        mb.tiles_in(BOX, (14, 14))
+    )
+    # The store says what a phone reads: the whole box, zooms 10 to 14.
+    meta = su.mb_metadata(store)
+    assert (meta["minzoom"], meta["maxzoom"]) == ("10", "14")
+    assert [float(v) for v in meta["bounds"].split(",")] == pytest.approx(region)
+    # A node can build the same store again from the recipe.
+    recipe = su.pull_recipe(maps[1]["id"], store)
+    assert recipe is not None
+    assert recipe["parts"] == [
+        {"bbox": pytest.approx(region), "zooms": [10, 13]},
+        {"bbox": pytest.approx(BOX), "zooms": [14, 14]},
+    ]
+    # A node from before parts reads bounds and zooms only: the AOR at every
+    # zoom, as it made before, never the region at every zoom.
+    assert recipe["bounds"] == pytest.approx(BOX) and recipe["zooms"] == [10, 14]
+    # Imagery stays the AOR alone, with no parts recorded.
+    imagery = tmp_path / "staging" / f"{maps[0]['id']}.mbtiles"
+    assert _tiles(imagery) == set(mb.tiles_in(BOX, (10, 11)))
+    assert "parts" not in (su.pull_recipe(maps[0]["id"], imagery) or {})
+
+
+def test_a_node_with_internet_builds_the_region_from_the_recipe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mb, "BATCH_TILES", 50)
+    tile = mb.png_solid((10, 20, 30))
+    region = list(su.region_bbox(BOX))
+    m = {
+        "id": "aor-h-topo",
+        "file": "aor-h-topo.mbtiles",
+        "title": "h",
+        "pull": {
+            "source": "usgs-topo",
+            "bounds": list(BOX),
+            "zooms": [10, 14],
+            "parts": [
+                {"bbox": region, "zooms": [10, 13]},
+                {"bbox": list(BOX), "zooms": [14, 14]},
+            ],
+        },
+    }
+    assert su.pull_from_source(mb, m, tmp_path, lambda _u: tile)
+    assert _tiles(tmp_path / m["file"]) == set(
+        mb.tiles_in(tuple(region), (10, 13))
+    ) | set(mb.tiles_in(BOX, (14, 14)))
 
 
 def _store(path: Path, mtime: float) -> Path:
