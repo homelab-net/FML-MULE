@@ -120,10 +120,14 @@ DHCP_NAMES = re.compile(
 HOSTNAME_MARK = "[hostname]"
 SECRET_MIN_LEN = 6
 
+#: The longest one command of the report may run (journalctl over hours of
+#: logs is the slowest); one that hangs is recorded as timed out.
+COMMAND_TIMEOUT_S = 30.0
+
 Run = Callable[[list[str]], str]
 
 
-def run_cmd(cmd: list[str], timeout: float = 30) -> str:
+def run_cmd(cmd: list[str], timeout: float = COMMAND_TIMEOUT_S) -> str:
     """Run one command; return what it printed, or why it could not run."""
     try:
         r = subprocess.run(  # noqa: S603 (fixed argument lists)

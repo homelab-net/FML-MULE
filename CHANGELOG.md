@@ -29,6 +29,16 @@ this program needs them visible:
 - `install.sh` gave PostgreSQL the OpenTAKServer database password on the
   `psql` command line, which any local user can read while it runs. It now
   goes to `psql` on standard input.
+- When one `ip link set` failed while `ftx_mesh.py` put the mesh members back
+  behind their anchor, the run stopped there, with the members it had already
+  taken out left out of the mesh until the next run. It now reports the
+  failure, carries on, puts back any member that is ready, and still ends
+  with an error so the unit shows it.
+- A command that hung in the mesh repair or the status page held it for good:
+  their units are oneshots, which systemd gives no time limit by default, and
+  their timers start no new run while one is going. Every command in
+  `ftx_mesh.py` now has a time limit, as `ftx_status.py`'s already did, and
+  both units have `TimeoutStartSec=` as a backstop.
 
 ### Gateway: faults from a code hunt
 

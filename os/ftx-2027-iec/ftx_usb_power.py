@@ -33,6 +33,8 @@ PORT_GLOBS = (
 PORT_COUNT = 8
 GATEWAY = "ftx-lora-gw.service"
 MESH_UNITS = "wpa_supplicant@*.service"
+#: systemctl stop waits for the gateway to end; anything longer has hung.
+SYSTEMCTL_TIMEOUT_S = 60
 
 
 class PowerError(Exception):
@@ -95,7 +97,7 @@ def systemctl(*args: str) -> str:
         check=True,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=SYSTEMCTL_TIMEOUT_S,
     ).stdout
 
 
