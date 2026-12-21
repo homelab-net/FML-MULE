@@ -49,7 +49,8 @@ REPO = HERE.parents[1]
 
 #: The roles a node may take. "authority" runs the one predefined OpenTAKServer
 #: (tasking section 3: "One predefined authoritative OTS instance"); "access"
-#: extends the access network and the maps over HaLow. Any node may carry a
+#: extends the access network over HaLow, and the maps over the Wi-Fi mesh or a
+#: cable only (FML-ADR-091). Any node may carry a
 #: LoRa gateway: the authority's relays all the time, an access node's only
 #: while the authority cannot be reached, so each message crosses LoRa once.
 ROLES = ("authority", "access")

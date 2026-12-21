@@ -457,6 +457,52 @@ def test_the_gateways_own_plain_format_still_decodes_without_meshtastic() -> Non
     assert got == ("chat", "IP1", IP_UID, ROOM, "hi")
 
 
+def test_the_apple_app_s_carried_message_id_is_split_from_the_uid() -> None:
+    """Meshtastic-Apple sends "<uid>|<messageId>" in Contact.device_callsign."""
+    chat = _f(6, _f(1, b"hi") + _f(2, ROOM.encode()))
+    sent = f"{IP_UID}{gw.SMUGGLE_SEPARATOR}msg-456".encode()
+    m = _rx(_contact(b"IP1", sent) + chat)
+    assert (m.uid, m.message_id, m.text) == (IP_UID, "msg-456", "hi")
+    # Its positions carry the bare uid: chat and position are one identity.
+    assert _rx(_contact(b"IP1", IP_UID.encode()) + _pli(38.05, -98.15)).uid == IP_UID
+    # Anything after the separator that is not an id is dropped, not kept.
+    odd = f"{IP_UID}{gw.SMUGGLE_SEPARATOR}not an id!".encode()
+    assert (
+        _rx(_contact(b"IP1", odd) + chat).uid,
+        _rx(_contact(b"IP1", odd) + chat).message_id,
+    ) == (IP_UID, "")
+    assert _rx(_contact(b"IP1", IP_UID.encode()) + chat).message_id == ""
+
+
+def test_a_lora_chat_keeps_the_message_id_it_was_sent_with() -> None:
+    t = tr()
+    m = gw.LoraIn(
+        "chat", NODE, "LORA1", to=ROOM, text="x", uid=IP_UID, message_id="m-1"
+    )
+    chat = _parsed(only(t.from_lora(m))).find("detail/__chat")
+    assert chat.get("messageId") == "m-1"
+    assert chat.find("chatgrp").get("uid0") == IP_UID
+    # The same chat heard again is the same event to ATAK, which drops it.
+    again = _parsed(only(tr().from_lora(m)))
+    assert again.get("uid") == _parsed(only(tr().from_lora(m))).get("uid")
+    # With no carried id each relay mints its own.
+    bare = gw.LoraIn("chat", NODE, "LORA1", to=ROOM, text="x", uid=IP_UID)
+    first, second = (_parsed(only(tr().from_lora(bare))) for _ in range(2))
+    assert first.find("detail/__chat").get("messageId") != second.find(
+        "detail/__chat"
+    ).get("messageId")
+
+
+def test_two_senders_reusing_a_message_id_are_both_relayed() -> None:
+    """A messageId is the sender's to choose; it never silences someone else."""
+    t = tr()
+    a = gw.build_geochat("IP1", IP_UID, ROOM, ROOM, "from one", "same-id")
+    b = gw.build_geochat("IP2", "ip-eud-2", ROOM, ROOM, "from two", "same-id")
+    assert isinstance(only(t.from_tak(a, 0)), gw.LoraOut)
+    assert isinstance(only(t.from_tak(b, 0)), gw.LoraOut)
+    assert t.from_tak(a, 0) == []  # the first sender's repeat is still dropped
+
+
 def test_a_plain_string_that_is_not_utf8_is_refused() -> None:
     assert _rx(_contact(b"\xff\xfe") + _f(6, _f(1, b"x") + _f(2, b"R"))) is None
 
