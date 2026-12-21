@@ -2020,3 +2020,102 @@ def test_a_lab_twin_on_loopback_still_reaches_its_played_phone() -> None:
     lab.lora_send = [].append
     lab.on_multicast(_local_phone_sa(PHONE_UID, "PHONE1", "127.0.0.1:6379:tcp"))
     assert lab.tr.endpoints[PHONE_UID] == ("127.0.0.1", 6379)
+
+
+class _QuietWriter:
+    """A server connection's writer that takes everything and says nothing."""
+
+    def write(self, data: bytes) -> None:
+        pass
+
+    async def drain(self) -> None:
+        pass
+
+    def get_extra_info(self, name: str) -> None:
+        return None
+
+    def close(self) -> None:
+        pass
+
+
+#: A small stream limit for the test reader; PyTAK's is asyncio's default.
+READ_LIMIT = 1024
+
+
+@pytest.mark.parametrize("chunk", [None, READ_LIMIT // 2])
+def test_an_event_over_the_read_limit_costs_only_itself(
+    monkeypatch: pytest.MonkeyPatch, chunk: int | None
+) -> None:
+    """Bug hunt: one event over the stream limit ended the server session.
+
+    readuntil() raised LimitOverrunError, which dropped the connection, and the
+    same event came again after the reconnect. ``chunk`` None has the whole
+    event in the buffer at once; otherwise it arrives in pieces.
+    """
+    g, taken = _bare_gateway(), []
+    g.a.host, g.a.callsign = "tak.field", "GW"
+    monkeypatch.setattr(g, "take", lambda xml, source: taken.append(xml))
+    big = pin_xml(uid="big").replace(
+        b"<detail>", b"<detail><remarks>" + b"x" * (3 * READ_LIMIT) + b"</remarks>"
+    )
+    data = big + pin_xml(uid="after")
+
+    async def run() -> None:
+        reader = asyncio.StreamReader(limit=READ_LIMIT)
+
+        async def connect() -> tuple:
+            return reader, _QuietWriter()
+
+        async def feed() -> None:
+            step = chunk or len(data)
+            for i in range(0, len(data), step):
+                reader.feed_data(data[i : i + step])
+                await asyncio.sleep(0)
+            reader.feed_eof()
+
+        g.connect = connect
+        feeder = asyncio.create_task(feed())
+        with pytest.raises(ConnectionError):
+            await g.session()
+        await feeder
+
+    asyncio.run(run())
+    assert len(taken) == 1 and b'uid="after"' in taken[0]
+    assert g.stats["refused"] == 1
+
+
+def test_a_proxy_session_reads_past_an_event_over_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    g, taken = _bare_gateway(), []
+    p = gw.Proxy("ANDROID-far-1", NODE, "FAR1", last_used=time.monotonic())
+
+    def take(xml: bytes, source: str) -> None:
+        taken.append(xml)
+        p.released = True  # done: end the session
+
+    monkeypatch.setattr(g, "take", take)
+    big = pin_xml(uid="big").replace(b"<detail>", b"<detail>" + b" " * 3 * READ_LIMIT)
+    real_sleep = asyncio.sleep
+
+    async def no_wait(delay: float, *args: object) -> None:
+        await real_sleep(0)
+
+    monkeypatch.setattr(gw.asyncio, "sleep", no_wait)
+
+    async def run() -> None:
+        reader = asyncio.StreamReader(limit=READ_LIMIT)
+        reader.feed_data(big + pin_xml(uid="after"))
+        readers = [reader]
+
+        async def connect() -> tuple:
+            if not readers:
+                p.released = True
+                raise OSError("no server")
+            return readers.pop(), _QuietWriter()
+
+        g.connect = connect
+        await asyncio.wait_for(g.proxy_loop(p), 5)
+
+    asyncio.run(run())
+    assert len(taken) == 1 and b'uid="after"' in taken[0]

@@ -48,6 +48,11 @@ this program needs them visible:
   connection to that port on its own host and wrote LoRa direct messages
   into it. A loopback endpoint is now refused, except by a lab twin whose
   access network is loopback (`dm-twin.py`).
+- One event from the server longer than 64 KiB, the read limit, dropped the
+  gateway's server session (or a session it holds for someone behind
+  another node), and the server could send the same event again after the
+  reconnect. The long event is now read past, counted and logged, and the
+  session carries on.
 
 ### Gateway: faults from a code hunt
 

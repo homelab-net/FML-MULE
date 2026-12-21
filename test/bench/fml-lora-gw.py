@@ -1356,6 +1356,30 @@ def task_ended(task: asyncio.Task) -> None:
     os._exit(TASK_FAILED_EXIT)
 
 
+EVENT_END = b"</event>"
+
+
+async def read_frame(reader: asyncio.StreamReader) -> bytes | None:
+    """Return the server's next frame, up to and including ``</event>``.
+
+    None for an event longer than the reader's limit (PyTAK's is asyncio's
+    default, 64 KiB): it is read past and dropped, so it costs only itself.
+    readuntil() raised LimitOverrunError, which ended the session, and the
+    server sent the same event after the reconnect (bug hunt). That error
+    leaves the data in the buffer and says how much of it can go.
+    """
+    try:
+        return await reader.readuntil(EVENT_END)
+    except asyncio.LimitOverrunError as e:
+        await reader.readexactly(e.consumed)
+    while True:  # the rest of the long event, up to its end
+        try:
+            await reader.readuntil(EVENT_END)
+            return None
+        except asyncio.LimitOverrunError as e:
+            await reader.readexactly(e.consumed)
+
+
 def lose_silent_server(writer: asyncio.StreamWriter) -> None:
     """Have the kernel drop a connection whose data stays unacknowledged."""
     sock, option = writer.get_extra_info("socket"), "TCP_USER_TIMEOUT"
@@ -2085,10 +2109,11 @@ class Gateway:
                         last_sa = time.monotonic()
                     wait = max(1.0, PROXY_SA_REFRESH_S - (time.monotonic() - last_sa))
                     try:
-                        frame = await asyncio.wait_for(
-                            reader.readuntil(b"</event>"), wait
-                        )
+                        frame = await asyncio.wait_for(read_frame(reader), wait)
                     except TimeoutError:
+                        continue
+                    if frame is None:
+                        self.too_long("proxy")
                         continue
                     start = frame.find(b"<event")
                     if start >= 0:
@@ -2137,15 +2162,23 @@ class Gateway:
             await self.tak_send(data)
         while True:
             try:
-                frame = await reader.readuntil(b"</event>")
+                frame = await read_frame(reader)
             except asyncio.IncompleteReadError:
                 raise ConnectionError("server closed") from None
+            if frame is None:
+                self.too_long("tak")
+                continue
             start = frame.find(b"<event")
             if start >= 0:
                 self.release_direct(frame[start:])
                 self.note_clock(frame[start:], time.time())
             if start >= 0 and self.relaying():
                 self.take(frame[start:], "tak")
+
+    def too_long(self, source: str) -> None:
+        """Count and log an event dropped for being over the read limit."""
+        self.stats["refused"] += 1
+        log("bad message dropped", source=source, err="event over the read limit")
 
     async def keepalive(self) -> None:
         """Re-send this gateway's SA every 30 s (server mode only)."""
