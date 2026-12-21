@@ -83,6 +83,27 @@ ots_database() {
   runuser -u postgres -- psql -q -d ots -c "CREATE EXTENSION IF NOT EXISTS postgis;"
 }
 
+# Whether the database already holds the newest version in $site's migrations.
+# No for anything unclear, so the upgrade then runs and says what is wrong.
+ots_schema_current() {
+  newest=$(python3 "$HERE/ots_schema_head.py" "$site/migrations/versions") || return 1
+  held=$(runuser -u postgres -- psql -tA -d ots -c 'SELECT version_num FROM alembic_version' 2>/dev/null) || return 1
+  [ -n "$newest" ] && [ "$held" = "$newest" ]
+}
+
+# OpenTAKServer's own set-up steps. Each flask start costs 17.6 s on a Pi 4
+# (2026-12-21), which people wait through on a takeover, so a step whose work
+# is there already is not started. OpenTAKServer 1.8.4 does nothing in those
+# cases: cli.py generate_config returns on "config.yml already exists", and
+# certificate_authority.py create_ca does its work only "if not
+# self.check_if_ca_exists()", which looks for ca.pem.
+ots_steps() {
+  [ -e "$OTS_HOME/config.yml" ] || ots_flask ots generate-config
+  python3 "$HERE/ots_config.py" "$OTS_HOME/config.yml"
+  ots_schema_current || ots_flask db upgrade
+  [ -e "$OTS_HOME/ca/ca.pem" ] || ots_flask ots create-ca
+}
+
 DEPLOYMENT='' NODE='' SECRETS='' MAPS='' LAB=0 STANDARD=0 OFFLINE=0
 BROWSER_UI='' BROWSER_UI_SHA256=''
 while [ $# -gt 0 ]; do
@@ -446,10 +467,7 @@ if [ "$SOFT_ROLE" = authority ]; then
       'set -a; . /etc/fml-ftx/ots.env; set +a; exec "$0" "$@"' \
       "$PREFIX/ots-venv/bin/flask" "$@")
   }
-  ots_flask ots generate-config
-  python3 "$HERE/ots_config.py" "$OTS_HOME/config.yml"
-  ots_flask db upgrade
-  ots_flask ots create-ca
+  ots_steps
   # The web server's own certificate, for ots.<domain>: OpenTAKServer issues its
   # certificate for "opentakserver", so every check against the service name
   # fails. The standby's copy and the nodes' Wi-Fi password both need that

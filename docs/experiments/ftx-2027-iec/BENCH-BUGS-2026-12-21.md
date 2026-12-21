@@ -47,6 +47,12 @@ A row is ticked once the fix has been retested on both nodes.
   for a minute at most. If it is cut short, the next start asks for the minute.
   Every other start keeps the full minute, and the 3 minutes of silence are
   unchanged.
+- **Second cause:** the configure step before that restart started
+  OpenTAKServer's command-line tool four times, at 17.6 s each on a Pi 4. After
+  a takeover, three of the four have nothing to do.
+- **Second fix:** `install.sh` skips a step whose work is already there: the
+  settings file, the database upgrade when the database holds the newest
+  version, and the CA. Anything unclear runs the step as before.
 - **Retest:** three takeovers in a row, timed from the loss of the host to a
   phone's reconnection.
 

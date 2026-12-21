@@ -27,6 +27,7 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_heal.py` | On the TAK host, restarts an OpenTAKServer process that is running but has stopped answering on its port, and restarts OpenTAKServer after RabbitMQ restarts, because its connection handler does not reconnect to it. |
 | `ftx_mesh.py` | On both nodes the status timer also requests a separate check of configured mesh radio membership. A down member can be detached when another has carrier. A returned, unassigned radio with carrier can rejoin. Interface presence alone does not prove connectivity. |
 | `ots_config.py` | Sets the few OpenTAKServer options an offline node needs. |
+| `ots_schema_head.py` | Prints the newest database version, so the installer skips an upgrade with nothing to do. |
 | `ots_bootstrap.py` | Replaces OpenTAKServer's published default administrator password, once. |
 | `ftx_setup.py` | The setup wizard: sign-in with the TAK administrator's password, the area of operations and its map pull, issuing and blocking participant accounts, reviewing a native client disconnect, and copying maps between nodes. Installed by `install.sh`: the wizard on the host, the map copy on access nodes, and the root map install (`ftx-maps-apply`) on both. **In progress** (backlog B-16). |
 | `ftx_join.py` | Joining with a callsign and the exercise code, which the administrator turns on and off. For `ftx_setup.py`. |
