@@ -47,7 +47,7 @@ P1, P2 = int(os.environ.get("P1", "4403")), int(os.environ.get("P2", "4404"))
 # hit this guard on the second marker. Wait after receipt, before each send.
 TEXT_INTERVAL_S = 2.0
 HOST_UID, PHONE_UID = "ANDROID-twin-host", "ANDROID-twin-phone"
-POINT = (38.8339, -104.8214, 1839.0)
+POINT = (38.0339, -98.0214, 439.0)
 
 
 def load_gateway() -> Any:  # noqa: ANN401 - a module loaded from a path

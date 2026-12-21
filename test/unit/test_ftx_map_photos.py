@@ -41,7 +41,7 @@ ph = _load("ftx_map_photos", "ftx-map-photos.py")
 mp = _load("ftx_map_plan", "ftx-map-plan.py")
 
 #: A public example area, not an exercise area: the planner tests' box.
-BOX = (-105.3, 39.9, -105.1, 40.1)
+BOX = (-98.5, 39.1, -98.3, 39.3)
 
 
 class InlinePool:
@@ -158,7 +158,7 @@ def square_bytes(out: Path) -> dict[int, int]:
 # The arithmetic.
 
 
-@pytest.mark.parametrize("lon, lat", [(-105.27, 40.01), (0.1, 0.1), (151.2, -33.9)])
+@pytest.mark.parametrize("lon, lat", [(-98.47, 39.21), (0.1, 0.1), (151.2, -33.9)])
 def test_a_square_s_bounds_hold_its_own_middle(lon: float, lat: float) -> None:
     x, y = ph.mb.tile_xy(lon, lat, ph.CELL_ZOOM)
     west, south, east, north = ph.cell_bounds(x, y)
@@ -168,7 +168,7 @@ def test_a_square_s_bounds_hold_its_own_middle(lon: float, lat: float) -> None:
 
 
 def test_photos_over_a_square_nearest_middle_first() -> None:
-    x, y = ph.mb.tile_xy(-105.2, 40.0, ph.CELL_ZOOM)
+    x, y = ph.mb.tile_xy(-98.4, 39.2, ph.CELL_ZOOM)
     (w, s), (e, n) = (
         ph.to_degrees(*ph.cell_bounds(x, y)[:2]),
         ph.to_degrees(*ph.cell_bounds(x, y)[2:]),

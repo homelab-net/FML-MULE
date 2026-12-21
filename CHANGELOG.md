@@ -26,6 +26,44 @@ this program needs them visible:
   phone's old name, which the server no longer knows. It now goes out under
   the name the phone uses now, whichever name it was sent to.
 
+### A node refuses a radio on other firmware (B-5)
+
+`ftx_radio` reads the firmware release the radio reports while it connects and
+refuses anything but 2.7.26 before writing a setting, saying what to flash. A
+radio already named in `node.yml` keeps its old path; a new or replacement one
+is refused. Shown on the simulated 2.7.26 radio only; a real RAK4631 and Heltec
+wait on owner test O-3.
+
+### A cold-boot test holds the web port closed until bootstrap (B-6)
+
+`test/ftx-2027-iec/bootstrap-cold-boot.sh` boots the rendered nginx drop-in,
+the bootstrap unit and the real `ots_bootstrap.py` under systemd in a container
+and checks four cases: bootstrap fails, the server fails, both succeed, and a
+live restart fails. 16 of 16 checks pass with the drop-in and 9 fail without
+it. A Pi boot (O-1) is still to do.
+
+### The Android connection file carries the node's maps (B-7)
+
+`ftx_person` adds the node's map sources to the inner package of the ATAK
+connection file and to its manifest, so ATAK can list the maps with the server.
+A file laid out otherwise is handed over as made, with a warning; the iPhone
+file is unchanged. A map title can no longer break its source file. ATAK
+importing it on a phone waits on owner test O-4.
+
+### Setup page and mesh links: faults from a code hunt
+
+- A map store without its zooms, format or attribution is refused before it
+  moves. It used to be moved in and then fail, installed but off the map list.
+- The area picker's tile route answers only for tiles inside the world down to
+  the picker's own zoom; a zoom of 64 overflowed sqlite and failed the request.
+- An MGRS column letter from another zone's set is refused instead of placing
+  the square far outside its zone.
+- A mesh link the kernel holds dormant (lower layer up, not running) is no
+  longer read as joined. It joined bat0 and left it again on every run, and
+  the status page called it joined.
+- A mesh radio missing from the node's links reads bad on the status page, not
+  unknown.
+
 ### Map tools and install: faults from a code hunt
 
 - A store with NAIP photo tiles is marked copy-only, so a node copies it and

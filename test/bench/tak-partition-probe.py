@@ -32,7 +32,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 
-LAT, LON = 38.8339, -104.8214  # the bench's synthetic point
+LAT, LON = 38.0339, -98.0214  # the bench's synthetic point
 UIDS = {"tx": "FML-PROBE-TX", "rx": "FML-PROBE-RX"}
 PROBE = re.compile(rb'uid="FML-PROBE-TX".*?<remarks>probe (\d+)</remarks>', re.S)
 
@@ -48,7 +48,7 @@ def sa(uid: str, remarks: str) -> bytes:
     return (
         f'<event version="2.0" uid="{uid}" type="a-f-G-U-C" how="m-g" '
         f'time="{ts()}" start="{ts()}" stale="{ts(30)}">'
-        f'<point lat="{LAT:.7f}" lon="{LON:.7f}" hae="1800.0" ce="10" le="10"/>'
+        f'<point lat="{LAT:.7f}" lon="{LON:.7f}" hae="400.0" ce="10" le="10"/>'
         f'<detail><contact callsign="{uid}"/><remarks>{remarks}</remarks></detail>'
         "</event>"
     ).encode()

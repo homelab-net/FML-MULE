@@ -15,7 +15,7 @@ contributors", ODbL), so the area is not sent to a public search service.
 
     ftx-map-plan.py --bbox W,S,E,N --places places.json --limit-gb 20 --out plan.json
 
-places.json is a list of {"kind": "hospital", "lat": 40.0, "lon": -105.2}.
+places.json is a list of {"kind": "hospital", "lat": 39.2, "lon": -98.4}.
 --add LAT,LON[,KM] puts an area first; --skip LAT,LON[,KM] leaves one out of 17-19.
 """
 
