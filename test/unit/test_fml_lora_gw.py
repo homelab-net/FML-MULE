@@ -1840,3 +1840,38 @@ def test_a_recursion_error_is_a_bad_message(monkeypatch: pytest.MonkeyPatch) -> 
     g.lora_send = sent.append
     g.take(b"<event/>", "tak")
     assert g.stats["refused"] == 1
+
+
+def _local_phone_sa(
+    uid: str, callsign: str, endpoint: str = "10.77.0.50:4242:tcp"
+) -> bytes:
+    """Return a phone's own SA as ATAK puts it on the multicast group."""
+    return (
+        f'<event version="2.0" uid="{uid}" type="a-f-G-U-C" how="m-g">'
+        '<point lat="1" lon="2" hae="0" ce="9" le="9"/>'
+        f'<detail><contact callsign="{callsign}" endpoint="{endpoint}"/>'
+        '<takv platform="ATAK-CIV" device="x" os="1" version="5.2"/></detail></event>'
+    ).encode()
+
+
+def test_a_lora_claim_on_a_local_phones_uid_ends_when_the_phone_is_heard() -> None:
+    """Bug hunt: a radio that sent first under a phone's uid silenced the phone.
+
+    In multicast mode the claimed uid counted as a remote EUD from then on, so
+    the real phone's own SA and chat were dropped as echoes for good.
+    """
+    g, on_air, to_phones = _multicast_gateway(None)
+    claim = gw.LoraIn(
+        "pli", "!0badbad0", "PHONE1", point=(1.0, 2.0, 3.0), uid=PHONE_UID
+    )
+    _pump(g, claim)
+    g.on_multicast(_local_phone_sa(PHONE_UID, "PHONE1"))
+    assert [(o.kind, o.uid) for o in on_air] == [("pli", PHONE_UID)]
+    to_phones.clear()
+    fake = gw.LoraIn("chat", "!0badbad0", "PHONE1", to=ROOM, text="fake", uid=PHONE_UID)
+    _pump(g, fake)  # refused at first: this gateway just sent that uid to LoRa
+    g.tr.sent_uid.clear()  # SEEN_MESSAGE_TTL_S later
+    _pump(g, fake)
+    sent = ET.fromstring(only(to_phones))  # noqa: S314 (built by the module under test)
+    sender = sent.find("detail/__chat/chatgrp").get("uid0")
+    assert sender != PHONE_UID and sender.startswith(gw.MESH_PREFIX)

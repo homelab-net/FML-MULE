@@ -62,7 +62,8 @@ THE RULES IT HOLDS, and where they come from:
   same uid whether a client reaches it over IP or LoRa. A uid that already
   belongs to a client on this gateway's own server is refused as a claim and
   replaced by a minted one (``FMLR-<node>-<callsign>``), as is a sender that
-  carried none.
+  carried none. A LoRa radio that used a phone's uid before the phone was heard
+  speaks for it only until the phone's own position arrives on this side.
 - **Loop prevention** is by sender: anything whose sender uid is this gateway's
   own, or a remote EUD's uid it relays for, is an echo and is dropped; a
   chat reaching several of its sessions is acted on once (by messageId). This
@@ -2195,6 +2196,12 @@ class Gateway:
         start = data.find(b"<event")
         if start < 0:
             return
+        who = own_position(data[start:])
+        if who is not None:
+            # The phone is here. A LoRa radio that sent under its uid first no
+            # longer speaks for it, and its own traffic is no echo (bug hunt; a
+            # server-mode gateway does the same in release_direct).
+            self.tr.mesh_eud.pop(who[0], None)
         if not self.relaying():
             self.stats["standby_dropped"] += 1
             return

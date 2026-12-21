@@ -21,6 +21,11 @@ this program needs them visible:
   handled as a bad message, so systemd restarted it into the same fault. CoT
   nested deeper than 32 elements is now refused, from LoRa and from the TAK
   side, and a recursion error costs only its own message.
+- With no TAK server (multicast mode), a LoRa radio that sent first under the
+  uid of a phone on this node silenced that phone for good: the phone's own
+  position and chat were dropped as echoes of the radio. The phone's own
+  position now ends the radio's claim, as a server-mode gateway already did,
+  and the radio's later traffic arrives under a uid of its own.
 
 ### Gateway: faults from a code hunt
 
