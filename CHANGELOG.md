@@ -14,6 +14,14 @@ this program needs them visible:
 
 ## Unreleased
 
+### The Android connection file carries the node's maps (B-7)
+
+`ftx_person` adds the node's map sources to the inner package of the ATAK
+connection file and to its manifest, so ATAK can list the maps with the server.
+A file laid out otherwise is handed over as made, with a warning; the iPhone
+file is unchanged. A map title can no longer break its source file. ATAK
+importing it on a phone waits on owner test O-4.
+
 ### Option A's detection thresholds are set, and the iTAK relay is accepted
 
 The Owner set option A's partition entry at 20 s with no relayed probe and exit
