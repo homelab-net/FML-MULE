@@ -115,6 +115,14 @@ server for the mesh is a heavier node than a leaf that only serves itself.
   (`FML-ADR-049`).
 - One routable **per-deployment field prefix** (`FML-ADR-063`).
 - **One compute element** bounds it (`FML-ADR-021`, `TBR-COMP-01`).
+- **Maps move only over 2.4 and 5 GHz** (Program Owner, 2026-12-21, recorded
+  in `TBR-DATA-01`; no ADR yet, and nothing enforces it). Tiles, and the
+  reference-point package, cross only a node's own access point and the
+  2.4/5 GHz mesh, never HaLow, LoRa or the WAN overlay. CONOPS section 40 and
+  `FML-ADR-025` already *prefer* the high-throughput bearer for map packages and
+  large files; this makes it the only one. The cost falls on the storage
+  fallback above: a node joined to every holder only by HaLow sources no tiles
+  from a peer, and its EUDs have only what it holds.
 
 **Open (this design surfaces, does not decide):**
 

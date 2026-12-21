@@ -159,6 +159,7 @@ Ordered by the SAD v0.31 section 30.2 priority.
 | 13 | `TBR-REC-01` | Rollback implementation | `OPEN` | Platform + CM | `Cameron Zobrist` | yes |
 | 14 | `TBR-ID-01` | Browser-service identity provider | `OPEN` | Security/Identity | `Cameron Zobrist` | no |
 | 16 | `TBR-CARRIER-01` | Carrier board justification | `OPEN` | Builder + Power + RF | `Cameron Zobrist` | yes |
+| 99 | `TBR-DATA-01` | How is a US reference-point corpus built, kept and cut to a node's AOR at setup | `OPEN` | Mission services | `Cameron Zobrist` | partly |
 | 99 | `TBR-EMCON-01` | Which transmissions does an EMCON posture class as avoidable, and which layers suppress them | `OPEN` | RF/Spectrum | `Cameron Zobrist` | no |
 | 99 | `TBR-MAP-01` | Which local tile store and server serves maps to an EUD offline | `OPEN` | Platform + TAK | `Cameron Zobrist` | partly |
 | 99 | `TBR-NET-04` | How does the mesh elect and pool WAN gateways across multiple uplinks | `OPEN` | TBD | `Cameron Zobrist` | partly |
@@ -169,7 +170,7 @@ Ordered by the SAD v0.31 section 30.2 priority.
 | 99 | `TBR-VOICE-01` | Which RoIP gateway implementation, thin native or an existing framework | `OPEN` | Network | `Cameron Zobrist` | partly |
 | 99 | `TBR-VOICE-02` | How is voice-group authorization expressed and how does it behave across a mesh merge | `OPEN` | Network | `Cameron Zobrist` | no |
 
-23 open trades. 0 have no named owner.
+24 open trades. 0 have no named owner.
 
 ## Critical path
 
