@@ -86,6 +86,13 @@ GATEWAY_UNIT = "ftx-lora-gw.service"
 # Program Owner chose on 2026-12-19 ("Yes to UI and fix") that a returning host
 # waits up to a minute and steps down if a newer host answers.
 GATE_WAIT_S = 60.0
+#: How long a node that has just taken over asks once its mesh radios have
+#: joined (BB-65), and at most GATE_WAIT_S in all. The standby reached this
+#: start only after SILENCE_S of silence on both links, so it is not the host
+#: that comes back unaware of another. Measured on the two Pis (2026-12-21):
+#: the radio joined 13 s after the gate began, and a peer link formed within
+#: 1 s of both radios being on the mesh.
+FRESH_WAIT_S = 15.0
 #: How often the gate asks while it waits.
 GATE_EVERY_S = 3.0
 #: How long one question waits for an answer.
@@ -97,6 +104,10 @@ ADDRESS_WAIT_S = 20.0
 ADDRESS_TRIES = 2
 #: What the gate found, for the check that steps the host down (root-only /run).
 GATE_STATE = Path("/run/fml-ftx-host-gate.json")
+#: Exists while this node serves as the host: written once the gate has passed,
+#: gone when it starts, fails or steps down. The LoRa gateway, which runs as
+#: its own user, sends "up" only while it exists (B-37).
+SERVING_FILE = Path("/run/fml-ftx-host-serving")
 #: The host's address, written by the gate. systemd.network(5): "Along with the
 #: network file foo.network, a "drop-in" directory foo.network.d/ may exist.
 #: All files with the suffix ".conf" from this directory will be merged in the
@@ -362,13 +373,17 @@ def gate(
     own_epoch: int,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    settled: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Decide whether a host that is starting takes its address.
 
     It asks over HaLow, and reads the LoRa heartbeats, every GATE_EVERY_S for
-    up to GATE_WAIT_S when another host can exist, once otherwise.
+    up to GATE_WAIT_S when another host can exist, once otherwise. A node that
+    has just taken over passes ``settled``, whether its mesh radios have
+    joined: FRESH_WAIT_S of asking since they did is enough for it (BB-65).
     """
     start = clock()
+    joined: float | None = None
     while True:
         if answered():
             return {
@@ -380,8 +395,14 @@ def gate(
         action, why = decide_host(clock(), heard, own_epoch)
         if action == "step_down" and heard is not None:
             return {"action": action, "why": why, "epoch": heard["epoch"]}
-        waited = clock() - start
-        if not wait or waited >= GATE_WAIT_S:
+        now = clock()
+        waited = now - start
+        if settled is None or not settled():
+            joined = None
+        elif joined is None:
+            joined = now
+        asked = joined is not None and now - joined >= FRESH_WAIT_S
+        if not wait or asked or waited >= GATE_WAIT_S:
             return {
                 "action": "serve",
                 "why": f"no other host answered in {int(waited)} s"
@@ -404,6 +425,35 @@ def has_carrier(interface: str, sysfs: Path = Path("/sys/class/net")) -> bool:
         return (sysfs / interface / "carrier").read_text().strip() == "1"
     except OSError:
         return False
+
+
+def mesh_joined(
+    node: dict[str, Any], carrier: Callable[[str], bool] = has_carrier
+) -> bool:
+    """Whether every mesh radio of this node has joined its mesh.
+
+    A mesh point has carrier once it has joined, even alone (ftx_mesh.STUCK_S).
+    A node with no mesh radio has nothing to tell by, so the answer is no.
+    """
+    links = node.get("mesh_links") or []
+    return bool(links) and all(carrier(str(x["interface"])) for x in links)
+
+
+def just_took_over(marker: Path, own_epoch: int, boot: str | None) -> bool:
+    """Whether this boot is the one that finishes a takeover by this node.
+
+    ftx_replica writes marker when the role changes, notes the boot that
+    installed it, and removes it once the new host runs (check_role).
+    """
+    target = read_json(marker) or {}
+    installed = target.get("installed_boot")
+    return (
+        target.get("role") == "authority"
+        and target.get("epoch") == own_epoch
+        and bool(installed)
+        and boot is not None
+        and installed != boot
+    )
 
 
 def bridge_has(address: str) -> bool:
@@ -450,12 +500,15 @@ def run_gate(
     heartbeat_file: Path = HEARTBEAT_FILE,
     gate_file: Path = GATE_STATE,
     dropin: Path = HOST_ADDRESS_DROPIN,
+    serving: Path = SERVING_FILE,
+    settled: Callable[[], bool] | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Run the gate on one node: decide, then add the address or leave it out."""
     import ipaddress
 
+    serving.unlink(missing_ok=True)
     if node.get("role") != "authority":
         dropin.unlink(missing_ok=True)
         return {"action": "none", "why": "not the host"}
@@ -473,6 +526,7 @@ def run_gate(
         own_epoch,
         clock,
         sleep,
+        settled,
     )
     if got["action"] == "step_down":
         dropin.unlink(missing_ok=True)
@@ -486,6 +540,8 @@ def run_gate(
             dropin.write_text(host_address_dropin(address, prefixlen))
         reload()
         if wait_until(lambda: has_address(address), ADDRESS_WAIT_S, clock, sleep):
+            serving.write_text("")
+            serving.chmod(0o644)
             return got
         # Duplicate Address Detection refused it, or networkd was slow or
         # failed. Another host that took the address in the seconds since the
@@ -656,15 +712,19 @@ def main(argv: list[str] | None = None) -> int:
     if a.action == "gate":
         # Before the role-change check below: the boot that finishes a
         # takeover needs the address for check-role (ftx_replica) to pass.
+        node = yaml.safe_load((CONF / "node.yml").read_text())
+        own = rp.epoch(STATE)
+        fresh = just_took_over(CONF / rp.ROLE_PENDING, own, rp._boot_id())
         got = run_gate(
-            yaml.safe_load((CONF / "node.yml").read_text()),
+            node,
             yaml.safe_load((CONF / "deployment.yml").read_text()),
-            rp.epoch(STATE),
+            own,
             _load("ftx_render").STANDBY_INDEX,
             answered=lambda address: arp_answered(BRIDGE, address),
             has_address=bridge_has,
             link_up=lambda: has_carrier(BRIDGE),
             reload=lambda: rp._run(["/usr/bin/networkctl", "reload"]),
+            settled=(lambda: mesh_joined(node)) if fresh else None,
         )
         print(json.dumps({"ev": "host gate", **got}))
         # systemd.unit(5): Requires= and After= keep the TAK server, DHCP and

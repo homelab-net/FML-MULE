@@ -18,6 +18,7 @@ life-safety communications.
 | [DECISIONS-AND-GAPS.md](DECISIONS-AND-GAPS.md) | The decisions still open for the Program Owner, decisions made that carry risk, the gaps that remain, and how far TAK host backup and restore is covered. |
 | [BENCH-CHECKLIST.md](BENCH-CHECKLIST.md) | One page for the first real-hardware session: what to bring, the order of the tests, and what to send back after each. |
 | [BENCH-BUGS-2026-12-18.md](BENCH-BUGS-2026-12-18.md) | Bugs found on the first Raspberry Pi host, with cause, fix and the proof wanted for each. |
+| [BENCH-BUGS-2026-12-21.md](BENCH-BUGS-2026-12-21.md) | Bugs found while both nodes were wiped, set up again and used as people would, with severity, evidence, fix and retest. |
 | [BUG-HUNT-2026-12-18.md](BUG-HUNT-2026-12-18.md) | Bugs found by setting up three virtual nodes from the installer, what passed, and what is not tested. |
 | [VERIFICATION-AND-BACKLOG.md](VERIFICATION-AND-BACKLOG.md) | What was tested and how, unresolved defects, hardware requirements, owner-executed tests, the backlog and the continuation prompt. |
 

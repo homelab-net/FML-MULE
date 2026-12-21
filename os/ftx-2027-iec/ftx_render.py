@@ -116,6 +116,8 @@ STANDBY_INDEX = 2
 EPOCH_FILE = "/var/lib/fml-ftx/epoch"
 HANDOVER_FILE = "/run/fml-ftx-gw/handover"
 HEARTBEAT_FILE = "/run/fml-ftx-gw/heartbeat.json"
+#: Exists once the host's start-up gate has passed (ftx_failover.SERVING_FILE).
+SERVING_FILE = "/run/fml-ftx-host-serving"
 
 #: hostapd ssid limit (IEEE 802.11: SSID is 0-32 octets).
 SSID_MAX_BYTES = 32
@@ -853,6 +855,8 @@ def plan(
         "etc/systemd/system/ftx-status.timer": "units/ftx-status.timer",
         # A hung board reboots itself (backlog B-22).
         "etc/systemd/system.conf.d/50-ftx-watchdog.conf": "system-watchdog.conf",
+        # The log survives a restart (BB-64).
+        "etc/systemd/journald.conf.d/50-ftx-journal.conf": "journal.conf",
         "var/lib/fml-ftx/www/index.html": "portal-index.html",
         # The common page and the join steps it leads to (B-34).
         "var/lib/fml-ftx/www/join.html": "join.html",
@@ -1035,7 +1039,9 @@ def values_for(
                 # whether its copy has the latest blocks (2026-12-18).
                 "--blocked-map /etc/fml-ftx/blocked-users.map "
                 f"--heartbeat-send --epoch-file {EPOCH_FILE} "
-                f"--handover-file {HANDOVER_FILE} --heartbeat-file {HEARTBEAT_FILE}"
+                f"--handover-file {HANDOVER_FILE} --heartbeat-file {HEARTBEAT_FILE} "
+                # Silent until the start-up gate has passed (B-37).
+                f"--serving-file {SERVING_FILE}"
             )
         else:
             # The LoRa fallback between nodes (INITIAL-CAPABILITY.md section 5):

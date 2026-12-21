@@ -14,6 +14,17 @@ this program needs them visible:
 
 ## Unreleased
 
+### Takeover: sooner, and never behind a host that is not serving (bench)
+
+- A node that has just taken over asks for 15 s, once its mesh radios have
+  joined, whether another host answers, not for the full minute. A host that
+  comes back still asks for the minute (BB-65).
+- A host whose start-up check fails, or has not finished, no longer says "up" on
+  LoRa, so its standby takes over instead of waiting (B-37).
+- Each node keeps its system log across restarts, 200 MB at most. Raspberry Pi
+  OS keeps it in memory, so a takeover erased its own record (BB-64).
+- Shown in unit tests only so far (`SIMULATED`).
+
 ### Takeover: a standby that cannot hear does not count silence (code hunt)
 
 - The standby took the host's LoRa silence as a sign the host was dead even

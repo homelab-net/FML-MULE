@@ -625,6 +625,80 @@ def test_a_lone_host_asks_once_and_serves_at_once() -> None:
     assert got["action"] == "serve" and len(asked) == 1 and not clock.slept
 
 
+def test_a_node_that_just_took_over_asks_for_15_s_once_the_mesh_is_up() -> None:
+    """BB-65: the minute began before the mesh radio had joined (bench)."""
+    clock = Clock()
+
+    def joined() -> bool:
+        return clock.t - NOW >= 12  # the radio joins 12 s into the wait
+
+    got = fo.gate(
+        True, lambda: False, lambda: None, 1, clock, clock.sleep, settled=joined
+    )
+    assert got["action"] == "serve"
+    assert clock.t - NOW == 12 + fo.FRESH_WAIT_S
+
+
+def test_a_node_that_just_took_over_waits_the_minute_without_a_mesh() -> None:
+    clock = Clock()
+    got = fo.gate(
+        True, lambda: False, lambda: None, 1, clock, clock.sleep, settled=lambda: False
+    )
+    assert got["action"] == "serve" and clock.t - NOW == fo.GATE_WAIT_S
+
+
+def test_a_mesh_radio_that_drops_starts_the_short_wait_again() -> None:
+    clock = Clock()
+
+    def joined() -> bool:
+        return clock.t - NOW != 9  # gone for one question
+
+    fo.gate(True, lambda: False, lambda: None, 1, clock, clock.sleep, settled=joined)
+    assert clock.t - NOW == 12 + fo.FRESH_WAIT_S
+
+
+def test_a_node_that_just_took_over_still_steps_down() -> None:
+    clock = Clock()
+    got = fo.gate(
+        True,
+        lambda: clock.t - NOW >= 9,
+        lambda: None,
+        1,
+        clock,
+        clock.sleep,
+        settled=lambda: True,
+    )
+    assert got["action"] == "step_down"
+
+
+@pytest.mark.parametrize(
+    ("marker", "fresh"),
+    [
+        ({"role": "authority", "epoch": 3, "installed_boot": "old"}, True),
+        ({"role": "authority", "epoch": 3, "installed_boot": "now"}, False),
+        ({"role": "authority", "epoch": 3}, False),
+        ({"role": "authority", "epoch": 2, "installed_boot": "old"}, False),
+        ({"role": "access", "epoch": 3, "installed_boot": "old"}, False),
+        ({"restoring": True}, False),
+        (None, False),
+    ],
+)
+def test_only_the_boot_that_finishes_a_takeover_is_fresh(
+    tmp_path: Path, marker: dict | None, fresh: bool
+) -> None:
+    if marker is not None:
+        (tmp_path / "role.pending").write_text(json.dumps(marker))
+    assert fo.just_took_over(tmp_path / "role.pending", 3, "now") is fresh
+    assert fo.just_took_over(tmp_path / "role.pending", 3, None) is False
+
+
+def test_every_mesh_radio_must_have_joined() -> None:
+    node = {"mesh_links": [{"interface": "wmesh0"}, {"interface": "halow0"}]}
+    assert fo.mesh_joined(node, lambda _name: True)
+    assert not fo.mesh_joined(node, lambda name: name == "wmesh0")
+    assert not fo.mesh_joined({}, lambda _name: True)  # nothing to tell by
+
+
 HOST = {"role": "authority", "index": 1, "name": "mule-a"}
 
 
@@ -644,6 +718,7 @@ def _gate(tmp: Path, node: dict, answered: bool, comes_up: bool = True) -> tuple
         heartbeat_file=files / "hb.json",
         gate_file=files / "gate.json",
         dropin=files / "br0.network.d" / "50-ftx-host-address.conf",
+        serving=files / "serving",
         clock=clock,
         sleep=clock.sleep,
     )
@@ -673,6 +748,39 @@ def test_an_address_that_does_not_come_up_fails_the_gate(tmp_path: Path) -> None
     assert not (files / "br0.network.d" / "50-ftx-host-address.conf").exists()
 
 
+@pytest.mark.parametrize(
+    ("answered", "comes_up", "serves"),
+    [(False, True, True), (True, True, False), (False, False, False)],
+)
+def test_only_a_host_that_passed_the_gate_is_marked_as_serving(
+    tmp_path: Path, answered: bool, comes_up: bool, serves: bool
+) -> None:
+    """B-37: the gateway says "up" on LoRa only while this file exists."""
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "serving").write_text("")  # left by an earlier start
+    _got, _reloads, files = _gate(tmp_path, HOST, answered, comes_up)
+    assert (files / "serving").exists() == serves
+
+
+def test_a_gate_that_finds_no_bridge_marks_no_host(tmp_path: Path) -> None:
+    clock, serving = Clock(), tmp_path / "serving"
+    serving.write_text("")
+    got = fo.run_gate(
+        HOST,
+        DEP,
+        0,
+        2,
+        answered=lambda _a: False,
+        has_address=lambda _a: True,
+        link_up=lambda: False,
+        reload=lambda: None,
+        serving=serving,
+        clock=clock,
+        sleep=clock.sleep,
+    )
+    assert got["action"] == "failed" and not serving.exists()
+
+
 def test_a_host_that_took_the_address_meanwhile_makes_this_one_step_down(
     tmp_path: Path,
 ) -> None:
@@ -698,6 +806,7 @@ def test_a_host_that_took_the_address_meanwhile_makes_this_one_step_down(
         heartbeat_file=files / "hb.json",
         gate_file=files / "gate.json",
         dropin=files / "br0.network.d" / "50-ftx-host-address.conf",
+        serving=files / "serving",
         clock=clock,
         sleep=clock.sleep,
     )
@@ -722,6 +831,7 @@ def test_a_slow_networkd_gets_a_second_go(tmp_path: Path) -> None:
         heartbeat_file=files / "hb.json",
         gate_file=files / "gate.json",
         dropin=files / "br0.network.d" / "50-ftx-host-address.conf",
+        serving=files / "serving",
         clock=clock,
         sleep=clock.sleep,
     )

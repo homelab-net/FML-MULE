@@ -207,7 +207,8 @@ hardware evidence for `docs/evidence/` only with the configuration
 - **Expected:** for about 3 minutes nothing changes and phones on the host's
   Wi-Fi show disconnected. Then node 2 restores its copy and restarts as the
   host, about a minute more, and up to a minute after that before it takes the
-  host's address (it first checks that no other host answers). Phones on node
+  host's address (it first checks that no other host answers, usually for about
+  half that). Phones on node
   2's Wi-Fi reconnect by themselves with their certificates; people who were on
   the host's Wi-Fi reconnect once they are in range of node 2. Anything from the
   last 5 minutes before the cut is lost.

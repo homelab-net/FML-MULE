@@ -133,6 +133,26 @@ def test_every_node_turns_on_the_hardware_watchdog(tmp_path: Path, name: str) ->
     )
 
 
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_every_node_keeps_its_log_across_a_restart(tmp_path: Path, name: str) -> None:
+    """BB-64: Raspberry Pi OS keeps it in memory, so a takeover left no trace."""
+    out = tmp_path / name
+    r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+    conf = (out / "etc/systemd/journald.conf.d/50-ftx-journal.conf").read_text()
+    lines = [x for x in conf.splitlines() if x and not x.startswith("#")]
+    assert lines == ["[Journal]", "Storage=persistent", "SystemMaxUse=200M"]
+
+
+def test_the_host_says_it_is_up_only_once_it_serves(tmp_path: Path) -> None:
+    """B-37: the gate's file and the gateway's option name the same path."""
+    fo = _load("ftx_failover_serving", ROOT / "os/ftx-2027-iec/ftx_failover.py")
+
+    s = r.read_secrets(secrets_file(tmp_path))
+    r.render(dep(), node("mule-a"), s, tmp_path / "a")
+    unit = (tmp_path / "a/etc/systemd/system/ftx-lora-gw.service").read_text()
+    assert f"--serving-file {fo.SERVING_FILE}" in unit
+
+
 def test_only_the_tak_host_runs_the_tak_health_check(tmp_path: Path) -> None:
     for name, wanted in (("mule-a", True), ("mule-b", False)):
         out = tmp_path / name

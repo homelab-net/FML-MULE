@@ -1249,8 +1249,9 @@ with synthetic accounts and use the independent communications plan.
 - **The host is gone** (no answer over IP and no heartbeat on LoRa for 3
   minutes): with a matching copy, node 2 restores it, takes the host's
   address and restarts as
-  the host, about a minute more, then asks for up to a minute whether another
-  host answers before it takes the address (BB-37). Phones reconnect by themselves with the
+  the host, about a minute more, then asks whether another host answers before
+  it takes the address (BB-37): for 15 s once its mesh radios have joined, a
+  minute at most (BB-65). Phones reconnect by themselves with the
   certificates they have; phones that were on the old host's Wi-Fi do so once
   they are in range of node 2's. Anything newer than the last copy is lost.
 - **IP is down but the host is heard on LoRa:** no takeover. The LoRa
@@ -1268,9 +1269,13 @@ with synthetic accounts and use the independent communications plan.
   with `journalctl -u ftx-host-gate`.
 - **Every host start waits:** once a standby has been approved, the host
   waits up to a minute after power-on before phones can connect, even when it
-  is the only host. A host with no standby starts at once.
+  is the only host. A host with no standby starts at once. Until the check has
+  passed the host says nothing on LoRa, so a host whose check fails is taken
+  over after 3 minutes (B-37).
 - **Check it:** `journalctl -u ftx-failover` on node 2 says each 15 s why it
   waits or takes over; `cat /var/lib/fml-ftx/epoch` is the takeover number.
+  Each node keeps its log across restarts, 200 MB at most (BB-64), so
+  `journalctl -b -1` shows the start before this one.
 
 ### Power cuts and the SD card (O-11)
 
