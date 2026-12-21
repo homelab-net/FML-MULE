@@ -215,7 +215,20 @@ TASK_FAILED_EXIT = 70
 # every 30 s, so a server that lost power is noticed within about a minute.
 SERVER_SILENT_MS = 30_000
 # What one malformed or impossible message can raise while it is translated.
-BAD_MESSAGE = (ValueError, OverflowError, TypeError, AttributeError, LookupError)
+# RecursionError too: a frame the depth check missed must still cost only itself.
+BAD_MESSAGE = (
+    ValueError,
+    OverflowError,
+    TypeError,
+    AttributeError,
+    LookupError,
+    RecursionError,
+)
+#: Deepest element nesting a CoT event may have, the event itself being 1. Real
+#: CoT goes four or five deep (event/detail/__chat/chatgrp); ElementTree writes
+#: an event out again by recursion, so a deeply nested one, which fits in one
+#: 142-byte LoRa transfer once compressed, ended the gateway (bug hunt).
+COT_DEPTH_MAX = 32
 # How often the gateway tells systemd it is alive, when started with
 # Type=notify and WatchdogSec= (templates/units/ftx-lora-gw.service).
 WATCHDOG_PING_S = 30.0
@@ -414,6 +427,22 @@ def cot_bytes(ev: ET.Element) -> bytes:
         for key, value in list(el.attrib.items()):
             el.attrib[key] = XML_ILLEGAL.sub("", value)
     return ET.tostring(ev)
+
+
+def parse_cot(xml: bytes) -> ET.Element:
+    """Parse one CoT event, refusing one nested deeper than COT_DEPTH_MAX.
+
+    Raises ET.ParseError for both, so every caller's refusal covers both.
+    Expat resolves no external entities, so this is not an XXE path.
+    """
+    ev = ET.fromstring(xml)  # noqa: S314
+    level, depth = [ev], 1  # the elements at one depth, without recursion
+    while level:
+        if depth > COT_DEPTH_MAX:
+            raise ET.ParseError(f"CoT nested deeper than {COT_DEPTH_MAX}")
+        level = [child for el in level for child in el]
+        depth += 1
+    return ev
 
 
 def build_node_position(
@@ -916,9 +945,7 @@ class Translator:
     def from_tak(self, xml: bytes, now: float) -> list[Action]:
         """Decide what one server CoT event becomes on the LoRa side."""
         try:
-            # Expat resolves no external entities, so this is not an XXE path;
-            # a hostile frame can at worst raise, which is handled.
-            ev = ET.fromstring(xml)  # noqa: S314
+            ev = parse_cot(xml)
         except ET.ParseError:
             return [Refused("unparseable CoT")]
         typ, uid = ev.get("type", ""), ev.get("uid", "")
@@ -937,7 +964,7 @@ class Translator:
 
     def _lora_pin(self, m: LoraIn, now: float) -> list[Action]:
         try:
-            ev = ET.fromstring(m.cot)  # noqa: S314 - expat, no external entities
+            ev = parse_cot(m.cot)
         except ET.ParseError:
             return [Refused("port 257 CoT does not parse")]
         typ, uid = ev.get("type", ""), ev.get("uid", "")
@@ -1317,7 +1344,7 @@ def clock_sample(xml: bytes, now: float) -> tuple[str, float] | None:
     anything else.
     """
     try:
-        ev = ET.fromstring(xml)  # noqa: S314 (expat; see from_tak)
+        ev = parse_cot(xml)
     except ET.ParseError:
         return None
     takv = ev.find("detail/takv")
@@ -1343,7 +1370,7 @@ def own_position(xml: bytes) -> tuple[str, str] | None:
     phones it hears over LoRa.
     """
     try:
-        ev = ET.fromstring(xml)  # noqa: S314 (expat; see from_tak)
+        ev = parse_cot(xml)
     except ET.ParseError:
         return None
     takv, contact = ev.find("detail/takv"), ev.find("detail/contact")

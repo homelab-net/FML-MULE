@@ -1792,3 +1792,51 @@ def test_a_lora_direct_message_reaches_a_phone_under_its_new_name(asked: str) ->
     assert ev.find("detail/__chat").get("id") == IP_UID
     assert ev.find("detail/__chat").get("chatroom") == "IP9"
     assert ev.find("detail/marti/dest").get("callsign") == "IP9"
+
+
+# --- second code hunt -------------------------------------------------------
+
+
+def _nested_pin(depth: int) -> bytes:
+    """Return a pin whose deepest element is ``depth`` down, the event being 1."""
+    extra = depth - 3  # event, detail and contact are three
+    inner = b"<a>" * extra + b"</a>" * extra
+    return pin_xml().replace(
+        b'<contact callsign="Rally"/>', b"<contact>" + inner + b"</contact>"
+    )
+
+
+def test_deeply_nested_cot_costs_only_itself_from_either_side() -> None:
+    """Bug hunt: a 142-byte LoRa transfer of nested tags ended the gateway.
+
+    Parsing worked; writing the pin out again recursed past Python's limit, and
+    RecursionError is not a bad message, so it ended the process.
+    """
+    deep = _nested_pin(sys.getrecursionlimit() + 10)
+    lora = gw.LoraIn("cot", NODE, "LORA1", cot=deep)
+    assert isinstance(only(tr().from_lora(lora)), gw.Refused)
+    g, sent = _bare_gateway(), []
+    g.lora_send = sent.append
+    g.take(deep, "tak")
+    assert sent == [] and g.stats["refused"] == 1
+
+
+def test_cot_nested_past_the_limit_is_refused_and_within_it_is_not() -> None:
+    ok = gw.LoraIn("cot", NODE, "LORA1", cot=_nested_pin(gw.COT_DEPTH_MAX))
+    assert isinstance(only(tr().from_lora(ok)), gw.TakOut)
+    deep = gw.LoraIn("cot", NODE, "LORA1", cot=_nested_pin(gw.COT_DEPTH_MAX + 1))
+    assert isinstance(only(tr().from_lora(deep)), gw.Refused)
+    assert isinstance(only(tr().from_tak(deep.cot, 0)), gw.Refused)
+
+
+def test_a_recursion_error_is_a_bad_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whatever the depth check misses still costs only its own frame."""
+    g, sent = _bare_gateway(), []
+
+    def deep(xml: bytes, now: float) -> list:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(g.tr, "from_tak", deep)
+    g.lora_send = sent.append
+    g.take(b"<event/>", "tak")
+    assert g.stats["refused"] == 1

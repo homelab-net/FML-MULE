@@ -14,6 +14,14 @@ this program needs them visible:
 
 ## Unreleased
 
+### Gateway: faults from a second code hunt
+
+- A LoRa pin of deeply nested tags, 142 bytes on the air, ended the gateway:
+  writing it out again ran past Python's recursion limit, which was not
+  handled as a bad message, so systemd restarted it into the same fault. CoT
+  nested deeper than 32 elements is now refused, from LoRa and from the TAK
+  side, and a recursion error costs only its own message.
+
 ### Gateway: faults from a code hunt
 
 - A radio name or LoRa message with control characters (NUL, bell, escape)
