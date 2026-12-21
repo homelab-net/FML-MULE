@@ -35,6 +35,9 @@ this program needs them visible:
   internet, tried to finish that copy as a download and failed on every run:
   a part copy is not a map store. A file SQLite cannot read is now removed and
   the map downloaded from the start.
+- Two taps on Start could start two map pulls building the same files at
+  once: both passed the "already running" check while the first was still
+  checking for internet. Starting a pull is now one step at a time.
 
 ### Gateway: faults from a code hunt
 

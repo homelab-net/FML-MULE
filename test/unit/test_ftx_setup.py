@@ -523,6 +523,56 @@ def test_failed_tiles_hold_the_maps_back(tmp_path: Path) -> None:
     assert "failed to download" in pull.state["error"] and asked == []
 
 
+def test_two_taps_on_start_run_one_pull(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Finding setup-3: the running check and the new Pull were not one step,
+    # and the internet check between them takes up to seconds, so two taps
+    # both passed the check and two pulls built the same stores at once.
+    started: list[su.Pull] = []
+
+    def start(self: su.Pull) -> None:
+        self.state["running"] = True
+        started.append(self)
+
+    monkeypatch.setattr(su.Pull, "start", start)
+    first_in, go, second_in = threading.Event(), threading.Event(), threading.Event()
+    calls: list[None] = []
+
+    def online() -> bool:
+        calls.append(None)
+        if len(calls) == 1:
+            first_in.set()
+            go.wait(5)
+        else:
+            second_in.set()
+        return True
+
+    wiz = su.Wizard(
+        su.Gate(lambda pw: pw == "right"),
+        mb,
+        tmp_path / "st",
+        tmp_path / "maps",
+        admin_password=lambda: "right",
+        api=FakeUserApi,
+        online=online,
+        request=[].append,
+    )
+    wiz.plan = {"bbox": BOX, "maps": su.plan_maps(mb, BOX, 12, 12, stamp=0)}
+    answers: list[str] = []
+    first = threading.Thread(target=lambda: answers.append(wiz.start()))
+    second = threading.Thread(target=lambda: answers.append(wiz.start()))
+    first.start()
+    assert first_in.wait(5)
+    second.start()
+    second_in.wait(1)  # the second tap reaches here only while unguarded
+    go.set()
+    first.join(5)
+    second.join(5)
+    assert len(started) == 1 and wiz.pull is started[0]
+    assert sorted(answers) == ["A pull is already running.", "Map pull started."]
+
+
 # --- applying -------------------------------------------------------------------
 
 

@@ -2950,6 +2950,9 @@ class Wizard:
         self.request = request or request_apply(staging)
         self.join_throttle = join_throttle or Throttle(JOIN_LIMIT, JOIN_WINDOW_S)
         self.pull: Pull | None = None
+        #: Held from the running check to the new pull's start, so two taps
+        #: on Start cannot both pass the check (finding setup-3).
+        self.pull_lock = threading.Lock()
         self.plan: dict[str, Any] | None = None
         self.added: list[str] = []
         self.links = ftx_person.Links()
@@ -4213,23 +4216,25 @@ class Wizard:
         return out
 
     def start(self) -> str:
-        """Start the planned pull, or say why not."""
-        if self.pull and self.pull.state["running"]:
-            return "A pull is already running."
-        if not self.plan:
-            return "Pick the area first."
-        if not self.online():
-            return "This node has no internet. Connect it, then start again."
-        self.pull = Pull(
-            self.mb,
-            self.staging,
-            self.maps_dir,
-            self.plan["maps"],
-            self.plan["bbox"],
-            self.request,
-        )
-        self.pull.start()
-        return "Map pull started."
+        """Start the planned pull, or say why not; one pull at a time."""
+        with self.pull_lock:
+            if self.pull and self.pull.state["running"]:
+                return "A pull is already running."
+            plan = self.plan
+            if not plan:
+                return "Pick the area first."
+            if not self.online():
+                return "This node has no internet. Connect it, then start again."
+            self.pull = Pull(
+                self.mb,
+                self.staging,
+                self.maps_dir,
+                plan["maps"],
+                plan["bbox"],
+                self.request,
+            )
+            self.pull.start()
+            return "Map pull started."
 
     def users(self, form: dict[str, str]) -> bytes:
         """Create users and show their passwords once."""
