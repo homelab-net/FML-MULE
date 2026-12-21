@@ -20,9 +20,9 @@ sys.modules["ftx_map_plan"] = mp
 _spec.loader.exec_module(mp)
 
 #: A public example area, not an exercise area.
-BOX = (-105.3, 39.9, -105.1, 40.1)
-HOSPITAL = {"kind": "hospital", "lat": 40.02, "lon": -105.25}
-SUBSTATION = {"kind": "substation", "lat": 39.95, "lon": -105.15}
+BOX = (-98.5, 39.1, -98.3, 39.3)
+HOSPITAL = {"kind": "hospital", "lat": 39.22, "lon": -98.45}
+SUBSTATION = {"kind": "substation", "lat": 39.15, "lon": -98.35}
 
 
 def square(p: dict) -> list[int]:
@@ -52,10 +52,10 @@ def test_what_matters_most_comes_first() -> None:
 
 
 def test_added_and_skipped_areas() -> None:
-    spot = (39.92, -105.12, 0.1)
+    spot = (39.12, -98.32, 0.1)
     p = mp.plan(BOX, [HOSPITAL], 50, add=[spot])
     assert p["detail"]["19"][0] == square({"lat": spot[0], "lon": spot[1]})
-    q = mp.plan(BOX, [HOSPITAL], 50, skip=[(40.02, -105.25, 0.1)])
+    q = mp.plan(BOX, [HOSPITAL], 50, skip=[(39.22, -98.45, 0.1)])
     assert all(square(HOSPITAL) not in taken for taken in q["detail"].values())
 
 
@@ -70,7 +70,7 @@ def test_refusals(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     places, out = tmp_path / "p.json", tmp_path / "plan.json"
     places.write_text(json.dumps([HOSPITAL]))
     args = ["--places", str(places), "--out", str(out), "--limit-gb", "1"]
-    assert mp.main(["--bbox=-105.3,39.9,-105.1,40.1", *args]) == 0
+    assert mp.main(["--bbox=-98.5,39.1,-98.3,39.3", *args]) == 0
     assert json.loads(out.read_text())["limit_gb"] == 1
     assert mp.main(["--bbox=5,5,1,1", *args]) == 2
     assert "refused" in capsys.readouterr().err

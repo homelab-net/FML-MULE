@@ -23,14 +23,15 @@ mb = importlib.util.module_from_spec(_spec)
 sys.modules["ftx_mbtiles"] = mb
 _spec.loader.exec_module(mb)
 
-BBOX = (-105.0, 38.8, -104.9, 38.9)
+# Spans a zoom 11 tile edge (-98.086), as the mixed-format test needs.
+BBOX = (-98.15, 38.0, -98.05, 38.1)
 
 
 def test_tile_xy_against_known_values() -> None:
     assert mb.tile_xy(0.0, 0.0, 1) == (1, 1)
     assert mb.tile_xy(-180.0, 85.0, 3) == (0, 0)
-    # z12 by the OSM wiki slippy-map formula worked by hand: x 855.38, y 1567.89.
-    assert mb.tile_xy(-104.82, 38.83, 12) == (855, 1567)
+    # z12 by the OSM wiki slippy-map formula worked by hand: x 932.75, y 1579.51.
+    assert mb.tile_xy(-98.02, 38.03, 12) == (932, 1579)
 
 
 def test_tms_row_flips_y() -> None:
@@ -160,7 +161,7 @@ def test_only_built_in_sources_or_a_named_licence() -> None:
                 "x.mbtiles",
                 "--source",
                 "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-                "--bbox=-105,38.8,-104.9,38.9",
+                "--bbox=-98.15,38.0,-98.05,38.1",
                 "--zooms",
                 "10",
                 "--name",

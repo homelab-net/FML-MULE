@@ -637,14 +637,14 @@ def position_packet(lat_i: int, lon_i: int, frm: str = NODE) -> dict:
         "channel": 0,
         "decoded": {
             "portnum": "POSITION_APP",
-            "position": {"latitudeI": lat_i, "longitudeI": lon_i, "altitude": 1830},
+            "position": {"latitudeI": lat_i, "longitudeI": lon_i, "altitude": 430},
         },
         "_user": {"longName": "Tracker 7"},
     }
 
 
 def test_node_positions_are_ignored_unless_enabled() -> None:
-    p = position_packet(388500000, -1049500000)
+    p = position_packet(380500000, -981500000)
     assert gw.decode(p, 0, "!00000001") is None
     m = gw.decode(p, 0, "!00000001", node_positions=True)
     assert m is not None and (m.kind, m.source, m.callsign) == (
@@ -652,16 +652,16 @@ def test_node_positions_are_ignored_unless_enabled() -> None:
         "node",
         "Tracker 7",
     )
-    assert m.point == pytest.approx((38.85, -104.95, 1830.0))
+    assert m.point == pytest.approx((38.05, -98.15, 430.0))
 
 
 def test_a_position_without_a_fix_or_from_itself_is_dropped() -> None:
     assert gw.decode(position_packet(0, 0), 0, "!00000001", True) is None
-    assert gw.decode(position_packet(388500000, -1049500000), 0, NODE, True) is None
+    assert gw.decode(position_packet(380500000, -981500000), 0, NODE, True) is None
 
 
 def test_a_radio_fix_becomes_a_marker_not_a_contact() -> None:
-    m = gw.decode(position_packet(388500000, -1049500000), 0, "!00000001", True)
+    m = gw.decode(position_packet(380500000, -981500000), 0, "!00000001", True)
     out = only(tr().from_lora(m, now=0))
     assert isinstance(out, gw.TakOut) and out.via == ""  # gateway's own session
     ev = ET.fromstring(out.xml)  # noqa: S314 (built by the module under test)
@@ -684,12 +684,12 @@ def test_a_radio_fix_carries_the_time_the_radio_took_it() -> None:
     assert gw.fix_time({"time": 0}, now) is None  # a radio with no clock
     assert gw.fix_time({"time": int(now + 3600)}, now) is None  # clock far ahead
     assert gw.fix_time({"time": int(now + 30)}, now) == now  # a small step
-    pkt = position_packet(388500000, -1049500000)
+    pkt = position_packet(380500000, -981500000)
     pkt["decoded"]["position"]["time"] = int(time.time()) - 60
     decoded = gw.decode(pkt, 0, "!00000001", True)
     assert decoded is not None and decoded.fix_at == pkt["decoded"]["position"]["time"]
     m = gw.LoraIn(
-        "pli", NODE, "RADIO", point=(38.8, -104.8, 0.0), source="node", fix_at=took
+        "pli", NODE, "RADIO", point=(38.0, -98.0, 0.0), source="node", fix_at=took
     )
     out = only(tr().from_lora(m, now=now))
     ev = ET.fromstring(out.xml)  # noqa: S314 (built by the module under test)
@@ -699,7 +699,7 @@ def test_a_radio_fix_carries_the_time_the_radio_took_it() -> None:
         "pli",
         NODE,
         "RADIO",
-        point=(38.8, -104.8, 0.0),
+        point=(38.0, -98.0, 0.0),
         source="node",
         fix_at=now - gw.NODE_STALE_S,
     )
@@ -732,19 +732,19 @@ def test_a_pli_whose_callsign_equals_its_uid_is_still_a_tak_client() -> None:
     # No tracker guess: on firmware 2.7.26 a TAK_TRACKER's TAKPacket fails to
     # encode (PB_VALIDATE_UTF8, FTX verification record), and the heuristic
     # misfired on TAK clients whose callsign equals their uid.
-    m = _rx(_contact(b"Tracker7", b"Tracker7") + _pli(38.85, -104.95))
+    m = _rx(_contact(b"Tracker7", b"Tracker7") + _pli(38.05, -98.15))
     assert m is not None and (m.kind, m.source) == ("pli", "tak")
 
 
 def test_a_tak_client_pli_keeps_its_own_identity() -> None:
-    m = _rx(_contact(b"ALPHA", b"ANDROID-0123456789ab") + _pli(38.85, -104.95))
+    m = _rx(_contact(b"ALPHA", b"ANDROID-0123456789ab") + _pli(38.05, -98.15))
     assert m is not None and (m.kind, m.source) == ("pli", "tak")
     out = only(tr().from_lora(m, now=0))
     assert ET.fromstring(out.xml).get("uid") == "ANDROID-0123456789ab"  # noqa: S314
 
 
 def test_a_manual_position_is_not_labelled_gps() -> None:
-    p = position_packet(388500000, -1049500000)
+    p = position_packet(380500000, -981500000)
     p["decoded"]["position"]["locationSource"] = "LOC_MANUAL"
     m = gw.decode(p, 0, "!00000001", node_positions=True)
     out = only(tr().from_lora(m, now=0))
@@ -993,8 +993,8 @@ def test_a_refused_radio_reaches_nothing_and_others_still_do() -> None:
     t.refused_nodes = frozenset({NODE})
     for m in (
         gw.LoraIn("chat", NODE, "LORA1", to=ROOM, text="hi"),
-        gw.LoraIn("pli", NODE, "LORA1", point=(38.8, -104.8, 0.0)),
-        gw.LoraIn("pli", NODE, "RADIO", point=(38.8, -104.8, 0.0), source="node"),
+        gw.LoraIn("pli", NODE, "LORA1", point=(38.0, -98.0, 0.0)),
+        gw.LoraIn("pli", NODE, "RADIO", point=(38.0, -98.0, 0.0), source="node"),
     ):
         got = only(t.from_lora(m))
         assert isinstance(got, gw.Refused)
@@ -1046,11 +1046,11 @@ def test_the_gateway_rereads_the_refused_file_and_writes_who_it_heard(
 af = sys.modules["atak_forwarder"]
 
 
-def pin_xml(uid: str = "pin-1", typ: str = "b-m-p-s-m", lat: str = "38.83") -> bytes:
+def pin_xml(uid: str = "pin-1", typ: str = "b-m-p-s-m", lat: str = "38.03") -> bytes:
     return (
         f'<event version="2.0" uid="{uid}" type="{typ}" how="h-g-i-g-o" '
         'time="2026-12-14T19:00:00Z" start="2026-12-14T19:00:00Z" '
-        f'stale="2027-12-14T19:00:00Z"><point lat="{lat}" lon="-104.82" '
+        f'stale="2027-12-14T19:00:00Z"><point lat="{lat}" lon="-98.02" '
         'hae="0" ce="9" le="9"/><detail><contact callsign="Rally"/>'
         '<_flow-tags_ TAK-Server-abc="2026-12-14T19:00:00Z"/>'
         "</detail></event>"
@@ -1075,7 +1075,7 @@ def test_a_server_pin_goes_to_lora_once_stripped_and_not_back() -> None:
     assert isinstance(out, gw.LoraOut) and out.kind == "cot" and out.uid == "pin-1"
     assert b"_flow-tags_" not in out.cot and b'callsign="Rally"' in out.cot
     assert t.from_tak(pin_xml(), 10) == []  # unchanged: not sent again
-    moved = only(t.from_tak(pin_xml(lat="38.90"), 20))
+    moved = only(t.from_tak(pin_xml(lat="38.10"), 20))
     assert isinstance(moved, gw.LoraOut)
     # A pin that came in from LoRa is not sent back when the server relays it.
     t.from_lora(gw.LoraIn("cot", NODE, "L", cot=pin_xml(uid="from-radio")), 30)
@@ -1490,7 +1490,7 @@ def test_a_heartbeat_with_a_malformed_blocklist_digest_is_dropped() -> None:
 # --- bench bugs of 2026-12-18 (BENCH-BUGS-2026-12-18.md) --------------------------
 
 
-def _pli_at(lat: str, lon: str = "-104.8", uid: str = IP_UID) -> bytes:
+def _pli_at(lat: str, lon: str = "-98.0", uid: str = IP_UID) -> bytes:
     ev = ET.fromstring(pli_xml("IP1", uid))  # noqa: S314 - built by this test
     ev.find("point").set("lat", lat)
     ev.find("point").set("lon", lon)
@@ -1501,9 +1501,9 @@ def _pli_at(lat: str, lon: str = "-104.8", uid: str = IP_UID) -> bytes:
 def test_an_impossible_position_is_refused(bad: str) -> None:
     """BB-9: encode() raised, and the gateway process ended."""
     t = tr()
-    for xml in (_pli_at(bad), _pli_at("38.8", bad if bad != "-90.01" else "181")):
+    for xml in (_pli_at(bad), _pli_at("38.0", bad if bad != "-90.01" else "181")):
         assert isinstance(only(t.from_tak(xml, 1.0)), gw.Refused)
-    out = only(t.from_tak(_pli_at("38.8"), 1.0))  # the next good one still goes
+    out = only(t.from_tak(_pli_at("38.0"), 1.0))  # the next good one still goes
     assert not isinstance(out, gw.Refused)
     pytest.importorskip("meshtastic")
     assert gw.encode(out, "gw")[0]
@@ -1527,8 +1527,8 @@ def test_one_bad_message_costs_only_itself(monkeypatch: pytest.MonkeyPatch) -> N
         sent.append(out)
 
     monkeypatch.setattr(g, "lora_send", send)
-    g.take(_pli_at("38.8", uid="ANDROID-one"), "tak")
-    g.take(_pli_at("38.8", uid="ANDROID-two"), "tak")
+    g.take(_pli_at("38.0", uid="ANDROID-one"), "tak")
+    g.take(_pli_at("38.0", uid="ANDROID-two"), "tak")
     assert sent[1].uid == "ANDROID-two"
     assert g.stats["refused"] == 1
 
@@ -1542,10 +1542,10 @@ def test_setting_the_clock_back_does_not_stop_positions(
     wall, ticks = [1_000_000.0], [50.0]
     monkeypatch.setattr(gw.time, "time", lambda: wall[0])
     monkeypatch.setattr(gw.time, "monotonic", lambda: ticks[0])
-    g.take(_pli_at("38.8"), "tak")
+    g.take(_pli_at("38.0"), "tak")
     wall[0] -= 4 * 3600
     ticks[0] += 61
-    g.take(_pli_at("38.9"), "tak")
+    g.take(_pli_at("38.1"), "tak")
     assert len(sent) == 2
 
 

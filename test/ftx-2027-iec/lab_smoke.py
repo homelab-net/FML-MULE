@@ -571,7 +571,7 @@ def main(argv: list[str]) -> int:
     gw_dir = Path("/etc/fml-ftx/gw")
     if (gw_dir / "gw.pem").exists() and len(creds) == 2:
         listener = cot_connect(a.host, *creds["bravo"])
-        listener.sendall(sa(f"lst-{run}", f"LISTEN-{run}", 38.8, -104.9))
+        listener.sendall(sa(f"lst-{run}", f"LISTEN-{run}", 38.0, -98.1))
         g = cot_connect(a.host, gw_dir / "gw.pem", gw_dir / "gw.key")
         guid = f"fml-ftx-gw-{run}"
         g.sendall(sa(guid, f"GW-{run}", 0.0, 0.0))
@@ -591,8 +591,8 @@ def main(argv: list[str]) -> int:
         # UNIQUE, so a second device reusing a callsign is silently dropped
         # (checked separately below).
         ca, cb = f"ALPHA-{run}", f"BRAVO-{run}"
-        sa_.sendall(sa(ua, ca, 38.85, -104.95))
-        sb.sendall(sa(ub, cb, 38.86, -104.94))
+        sa_.sendall(sa(ua, ca, 38.05, -98.15))
+        sb.sendall(sa(ub, cb, 38.06, -98.14))
         time.sleep(3)
         text, mid = f"smoke {secrets.token_hex(4)}", str(uuid.uuid4())
         sa_.sendall(geochat(ua, ca, text, mid))
@@ -617,7 +617,7 @@ def main(argv: list[str]) -> int:
         # defect reproduces, so a fixed upstream shows up as a failure here.
         dup = cot_connect(a.host, *creds["alpha"])
         uc = f"ANDROID-{uuid.uuid4().hex[:12]}"
-        dup.sendall(sa(uc, cb, 38.87, -104.93))
+        dup.sendall(sa(uc, cb, 38.07, -98.13))
         time.sleep(3)
         seen = reader.read(6)
         res.add("bravo stream stays connected", not reader.closed)
