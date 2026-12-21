@@ -219,3 +219,91 @@ def test_only_an_access_node_publishes_its_route_to_the_host(tmp_path: Path) -> 
     host = {"role": "authority", "authority": "10.77.0.1"}
     script["publish_route"](host, path, lambda host: "wlan0", lambda: 1.0)
     assert not path.exists()
+
+
+# --- a change that fails part-way, and commands that hang (hunt mesh 6, 7) ----
+
+
+def test_a_change_that_fails_mid_reorder_leaves_every_member_joined(
+    tmp_path: Path,
+) -> None:
+    """One refused `ip link set` used to stop the run with the radios detached."""
+    import subprocess
+
+    script = runpy.run_path(str(SCRIPT))
+    manifest = tmp_path / "node.json"
+    manifest.write_text(json.dumps({"mesh_links": CONFIG, "uplink_interface": "eth0"}))
+    masters = {script["ANCHOR"]: "bat0", CONFIG[0]: "bat0", CONFIG[1]: "bat0"}
+    masters["eth0"] = "bat0"
+    refuse = [[CONFIG[1], "nomaster"], [CONFIG[0], "master", "bat0"]]
+    done: list[list[str]] = []
+
+    def read() -> list[dict[str, object]]:
+        return [member(n, UP, m) for n, m in masters.items()]
+
+    def update(args: list[str]) -> None:
+        if args in refuse:
+            refuse.remove(args)  # once each: the next try works
+            raise subprocess.CalledProcessError(2, ["ip", "link", "set", *args])
+        done.append(args)
+        masters[args[0]] = args[2] if args[1] == "master" else None
+
+    failed = script["reconcile"](manifest, read, update, lambda: CONFIG[0])
+    assert failed == [[CONFIG[1], "nomaster"], [CONFIG[0], "master", "bat0"]]
+    # The pass after the reorder put back the member whose return was refused.
+    assert done[-1] == [CONFIG[0], "master", "bat0"]
+    assert all(m == "bat0" for m in masters.values())
+    # A clean run reports nothing.
+    assert script["reconcile"](manifest, read, update, lambda: None) == []
+
+
+def test_every_command_has_a_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    script = runpy.run_path(str(SCRIPT))
+    limits: dict[str, object] = {}
+
+    def run(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        limits[" ".join(cmd[:2])] = kw.get("timeout")
+        return subprocess.CompletedProcess(cmd, 0, "[]", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(
+        subprocess, "check_output", lambda cmd, **kw: run(cmd, **kw).stdout
+    )
+    script["apply"](["mesh0", "nomaster"])
+    script["inventory"]()
+    script["supplicant_age"]("mesh0")
+    script["restart"]("mesh0")
+    script["primary_interface"]()
+    assert limits == {
+        f"{script['IP']} link": script["IP_TIMEOUT_S"],
+        f"{script['IP']} -j": script["IP_TIMEOUT_S"],
+        f"{script['SYSTEMCTL']} show": script["SYSTEMCTL_TIMEOUT_S"],
+        f"{script['SYSTEMCTL']} restart": script["SYSTEMCTL_TIMEOUT_S"],
+        f"{script['BATCTL']} meshif": script["BATCTL_TIMEOUT_S"],
+    }
+
+
+def test_a_command_that_hangs_reads_as_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    script = runpy.run_path(str(SCRIPT))
+
+    def hang(cmd: list[str], **kw: object) -> None:
+        raise subprocess.TimeoutExpired(cmd, float(kw["timeout"]))  # type: ignore[arg-type]
+
+    monkeypatch.setattr(subprocess, "run", hang)
+    assert script["supplicant_age"]("mesh0") is None  # so it is not restarted
+    assert script["primary_interface"]() is None  # so nothing is reordered
+    script["restart"]("mesh0")  # said, not raised: reconcile still runs
+
+
+def test_the_mesh_unit_cannot_hang_forever() -> None:
+    # systemd.service(5), TimeoutStartSec=: "except when Type=oneshot is used,
+    # in which case the timeout is disabled by default".
+    unit = SCRIPT.parent / "templates/units/ftx-mesh.service"
+    lines = unit.read_text().splitlines()
+    assert "Type=oneshot" in lines
+    limit = [x.split("=", 1)[1] for x in lines if x.startswith("TimeoutStartSec=")]
+    assert limit and limit[0] not in ("", "0", "infinity")

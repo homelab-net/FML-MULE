@@ -52,6 +52,12 @@ ROUTE_FILE = Path("/run/fml-ftx/route-to-host.json")
 #: batctl translate sends one UDP packet to resolve the host's address and
 #: waits up to five times 200 ms (batctl functions.c, resolve_mac).
 BATCTL_TIMEOUT_S = 10.0
+#: ip and systemctl answer over netlink and D-Bus in well under a second. The
+#: limits only end a call that hangs, so the next timer run can try again:
+#: subprocess.run(): "If the timeout expires, the child process will be killed
+#: and waited for. The TimeoutExpired exception will be re-raised".
+IP_TIMEOUT_S = 10.0
+SYSTEMCTL_TIMEOUT_S = 10.0
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 Inventory = list[dict[str, Any]]
 
@@ -120,20 +126,24 @@ def stuck(
 
 def supplicant_age(name: str) -> float | None:
     """Seconds since this radio's supplicant started; None if it is not active."""
-    out = subprocess.run(  # noqa: S603
-        [
-            SYSTEMCTL,
-            "show",
-            f"wpa_supplicant@{name}.service",
-            "-p",
-            "ActiveState",
-            "-p",
-            "ActiveEnterTimestampMonotonic",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout
+    try:
+        out = subprocess.run(  # noqa: S603
+            [
+                SYSTEMCTL,
+                "show",
+                f"wpa_supplicant@{name}.service",
+                "-p",
+                "ActiveState",
+                "-p",
+                "ActiveEnterTimestampMonotonic",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=SYSTEMCTL_TIMEOUT_S,
+        ).stdout
+    except subprocess.TimeoutExpired:
+        return None
     values = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
     if values.get("ActiveState") != "active":
         return None
@@ -144,15 +154,21 @@ def supplicant_age(name: str) -> float | None:
 def restart(name: str) -> None:
     """Start one radio's supplicant again."""
     print(f"{name}: no mesh after {STUCK_S:.0f} s, restarting its supplicant")
-    subprocess.run(  # noqa: S603
-        [SYSTEMCTL, "restart", "--no-block", f"wpa_supplicant@{name}.service"],
-        check=False,
-    )
+    try:
+        subprocess.run(  # noqa: S603
+            [SYSTEMCTL, "restart", "--no-block", f"wpa_supplicant@{name}.service"],
+            check=False,
+            timeout=SYSTEMCTL_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        print(f"{name}: restart not confirmed in {SYSTEMCTL_TIMEOUT_S:.0f} s")
 
 
 def inventory() -> Inventory:
     """Read flags and master in one iproute2 netlink dump in our namespace."""
-    return json.loads(subprocess.check_output([IP, "-j", "link", "show"]))  # noqa: S603
+    return json.loads(
+        subprocess.check_output([IP, "-j", "link", "show"], timeout=IP_TIMEOUT_S)  # noqa: S603
+    )
 
 
 def primary_interface() -> str | None:
@@ -162,12 +178,16 @@ def primary_interface() -> str | None:
     batman-adv's generic netlink. Package batctl. With no primary interface it
     prints an error instead.
     """
-    result = subprocess.run(  # noqa: S603
-        [BATCTL, "meshif", MESH, "originators"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        result = subprocess.run(  # noqa: S603
+            [BATCTL, "meshif", MESH, "originators"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=BATCTL_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     head = result.stdout.split("\n", 1)[0]
     if result.returncode != 0 or "MainIF/MAC: " not in head:
         return None
@@ -176,7 +196,9 @@ def primary_interface() -> str | None:
 
 def apply(args: list[str]) -> None:
     """Change only the configured interface membership."""
-    subprocess.run([IP, "link", "set", "dev", *args], check=True)  # noqa: S603
+    subprocess.run(  # noqa: S603
+        [IP, "link", "set", "dev", *args], check=True, timeout=IP_TIMEOUT_S
+    )
 
 
 def reconcile(
@@ -184,19 +206,34 @@ def reconcile(
     read: Callable[[], Inventory] = inventory,
     update: Callable[[list[str]], None] = apply,
     primary: Callable[[], str | None] = primary_interface,
-) -> None:
-    """Leave every interface untouched until the anchor is a member of bat0."""
+) -> list[list[str]]:
+    """Leave every interface untouched until the anchor is a member of bat0.
+
+    Return the changes that failed. A change that fails is reported and the
+    rest still run: stopping there left the members the reorder had already
+    detached out of bat0 until the next run. The second pass reads the links
+    again, so it puts back a member whose return failed once it is ready.
+    """
     node = json.loads(manifest.read_text())
     configured = list(node.get("mesh_links", []))
     if node.get("uplink_interface"):
         configured.append(node["uplink_interface"])
     links = read()
     if not any(x.get("ifname") == ANCHOR and x.get("master") == MESH for x in links):
-        return
-    for args in reorder(links, primary()):
-        update(args)
-    for args in changes(configured, read()):
-        update(args)
+        return []
+    failed: list[list[str]] = []
+
+    def run(actions: list[list[str]]) -> None:
+        for args in actions:
+            try:
+                update(args)
+            except (OSError, subprocess.SubprocessError) as e:
+                print(f"ip link set dev {' '.join(args)}: {e}", file=sys.stderr)
+                failed.append(args)
+
+    run(reorder(links, primary()))
+    run(changes(configured, read()))
+    return failed
 
 
 def originator_interface(table: str, originator: str) -> str | None:
@@ -273,8 +310,10 @@ if __name__ == "__main__":
         supplicant_age,
     ):
         restart(radio)
-    reconcile(MANIFEST)
+    FAILED = reconcile(MANIFEST)
     try:
         publish_route(json.loads(MANIFEST.read_text()))
     except OSError as e:  # the sync then reads an old or no route, and waits
         print(f"route to the host not written: {e}", file=sys.stderr)
+    # The unit shows failed, as it did when the first failed change stopped it.
+    sys.exit(1 if FAILED else 0)

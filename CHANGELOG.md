@@ -14,6 +14,32 @@ this program needs them visible:
 
 ## Unreleased
 
+### Node tools: faults from a code hunt
+
+- The test report (`ftx_collect.py`) took out callsigns but left them inside
+  uids: the gateway logs an EUD behind another node as
+  `FMLR-<node>-<callsign>`. Every uid the gateway logs now reads `[uid]`.
+- A callsign with a quote in it (`A "B" C`) came through the report's
+  redaction in part, because the match stopped at the escaped quote. A value
+  is now matched to its real end.
+- The report carried the DHCP server's and the access point's log lines as
+  they were, with each phone's MAC address and the name it sent, which is
+  often its owner's. Those now read `[mac]` and `[hostname]`; the rest of each
+  line, which says why a phone got no address, stays.
+- `install.sh` gave PostgreSQL the OpenTAKServer database password on the
+  `psql` command line, which any local user can read while it runs. It now
+  goes to `psql` on standard input.
+- When one `ip link set` failed while `ftx_mesh.py` put the mesh members back
+  behind their anchor, the run stopped there, with the members it had already
+  taken out left out of the mesh until the next run. It now reports the
+  failure, carries on, puts back any member that is ready, and still ends
+  with an error so the unit shows it.
+- A command that hung in the mesh repair or the status page held it for good:
+  their units are oneshots, which systemd gives no time limit by default, and
+  their timers start no new run while one is going. Every command in
+  `ftx_mesh.py` now has a time limit, as `ftx_status.py`'s already did, and
+  both units have `TimeoutStartSec=` as a backstop.
+
 ### Gateway: faults from a second code hunt
 
 - A LoRa pin of deeply nested tags, 142 bytes on the air, ended the gateway:

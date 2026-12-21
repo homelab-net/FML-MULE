@@ -415,3 +415,14 @@ def test_the_red_access_point_row_says_why_and_what_was_done(tmp_path: Path) -> 
 def test_every_node_shows_whether_its_wi_fi_takes_phones() -> None:
     labels = [label for label, _ in st.checks_for({"role": "access"}, "10.77.0.1")]
     assert st.AP_ROW in labels
+
+
+def test_the_status_unit_cannot_hang_forever() -> None:
+    # systemd.service(5), TimeoutStartSec=: "except when Type=oneshot is used,
+    # in which case the timeout is disabled by default". A run that hung left
+    # the page on its last answer for good, and its timer started no other.
+    unit = ROOT / "os/ftx-2027-iec/templates/units/ftx-status.service"
+    lines = unit.read_text().splitlines()
+    assert "Type=oneshot" in lines
+    limit = [x.split("=", 1)[1] for x in lines if x.startswith("TimeoutStartSec=")]
+    assert limit and limit[0] not in ("", "0", "infinity")

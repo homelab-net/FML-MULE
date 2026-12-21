@@ -41,7 +41,7 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_failover.py` | Times IP and LoRa silence on this boot’s monotonic clock, requires a matching standby takeover number for automatic promotion and decides when a returning old host steps down (backlog B-26). At start the host takes its address only once no other host answers for it over the mesh (`gate`, BB-37). |
 | `ftx_record.py` | At ENDEX on the host, writes the readable exercise record (positions and chat as CSV, tracks as KML, positions as GeoJSON) into a root-only folder in `/root`, which the host's teardown deletes on day 30 (DEPLOYMENT-GUIDE.md section 13). |
 | `ftx_teardown.py` | After the exercise, stops writers, clears exercise files and keys, checks for residual files and returns to setup mode with software and maps retained (DEPLOYMENT-GUIDE.md section 13). |
-| `ftx_collect.py` | After an owner test: one command that gathers the node's version, settings, service states, logs and network and mesh state into one file to send back, with secrets and callsigns taken out. |
+| `ftx_collect.py` | After an owner test: one command that gathers the node's version, settings, service states, logs and network and mesh state into one file to send back, with secrets, callsigns, uids and phones' MAC addresses and host names taken out. |
 | `halow-hat/` | Optional: Wi-Fi HaLow on the node itself with a Heltec HT-HC01P HAT, by a Morse-patched kernel bundle and a bench test. Not used by `install.sh`. |
 
 ## Three kinds of data, kept apart
@@ -69,5 +69,6 @@ change any production decision. Every place it departs from one is listed in
 `test_ftx_clock.py`, `test_ftx_freeze.py`, `test_ftx_callsign.py`, `test_ftx_channel.py`,
 `test_ftx_collect.py`, `test_ftx_halow_hat.py`, `test_ftx_ap.py`,
 `test_ftx_usb_power.py` and
-the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`. The end
+the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`;
+`ftx_browser_tls.bats` and `ftx_install_db.bats` with `bats test/unit`. The end
 to end laboratory run is `test/ftx-2027-iec/`.

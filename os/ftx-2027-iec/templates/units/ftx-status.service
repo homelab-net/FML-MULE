@@ -8,4 +8,10 @@ Wants=ftx-mesh.service
 
 [Service]
 Type=oneshot
+# systemd.service(5), TimeoutStartSec= defaults to DefaultTimeoutStartSec=
+# "except when Type=oneshot is used, in which case the timeout is disabled by
+# default": a run that hung stayed "activating", the timer started no other and
+# the page kept its last answer. Each command and connection in a run has its
+# own limit (ftx_status.py), so this is only the backstop.
+TimeoutStartSec=5min
 ExecStart=/usr/bin/python3 /opt/fml-ftx/ftx_status.py --node /etc/fml-ftx/node.json --out /var/lib/fml-ftx/www

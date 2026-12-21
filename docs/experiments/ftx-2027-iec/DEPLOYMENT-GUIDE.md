@@ -1336,7 +1336,8 @@ gateway relays during loss of IP service as described in section 7.
 To send a problem back, run on each node
 `sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_collect.py --since 2h`
 and send the file it prints. It holds the node's logs and network state with
-secrets and callsigns taken out; it still names the exercise and the nodes, so
+secrets, callsigns, uids and phones' MAC addresses and host names taken out; it
+still names the exercise and the nodes, so
 keep it out of public places and out of this repository.
 
 | Symptom | Look at |
