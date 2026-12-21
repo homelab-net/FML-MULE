@@ -43,6 +43,8 @@ this program needs them visible:
   table the gateway keeps, without limit. Positions on the air now share one
   budget of 25 per position interval (half the radio queue, so chat is never
   pushed out), and each table keeps the 1,024 people heard most recently.
+  A phone refused a place goes ahead of later ones for half of the next
+  places, so with more than 25 phones each still gets a turn.
 - Any device on a node's Wi-Fi could send a position naming a loopback
   address as its direct-message endpoint, and the gateway then opened a
   connection to that port on its own host and wrote LoRa direct messages
