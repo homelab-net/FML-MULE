@@ -181,9 +181,13 @@ S1-local service like the maps (`services/map/serving-across-the-mesh.md`).
   two KML layers and a map source imported on iTAK with no elements, loaded
   neither, and closed the app (survey, 2026-12-21). iTAK appears to take only
   TAK items from a mission package, not files; four smaller tests sent the same
-  day separate the causes. If that holds, iTAK needs the connection file, the
-  layers (as an overlay, or as markers in a package) and the map source as
-  separate imports, and the work is to make that as few steps as iTAK allows.
+  day separate the causes. Public sources agree (survey): none says iTAK
+  installs files from inside a package, and its connection zip is flat. iTAK
+  does, since 2.8.1, import an overlay from a **KML network link** and refresh
+  it on a timer. So the fewest iTAK steps are likely three: the connection file,
+  the map source file, and one network link to the node's points, which then
+  keeps itself up to date with no further step. Whether a link's folders switch
+  on their own, or each type needs its own link, is the remaining test.
 - **The offline map file** (MBTiles, which ATAK is given today) stays a
   separate, optional download, because it is gigabytes. On the access point a
   phone streams and caches tiles from the node through the map source in the

@@ -161,6 +161,31 @@ trade.
   mission package, not files. Four smaller tests were sent the same day to
   separate the causes: CoT markers in a package, one KML in a package, a bare
   KML through Add Overlay, and a bare map source file.
+- **iTAK in public sources.** iTAK's source is not public and there is no public
+  user manual. Its App Store version notes (read 2026-12-21; latest 2.12.3,
+  08/08/2025; `https://apps.apple.com/us/app/itak/id1561656396`) say:
+  - 2.8.1 "Adds the functionality for KML/KMZ files import for a network link to
+    be automatically synced at a user specified interval" and "Adds
+    functionality to import an Overlay from a network link" (checked on the
+    page).
+  - 2.9.4/2.9.5: "Resolved issue where mission packages that only contained a
+    basemap would fail to import" (checked on the page), so a package can carry
+    a basemap.
+  - Other notes found by a research agent and not checked one by one: 2.9.0
+    added a Files tool that loads files from the device or a remote link; 2.9.6
+    fixed a crash parsing certain KML; 2.10.0 reworked Layers into folders by
+    object type; 2.11.0 fixed map objects in received packages not rendering;
+    2.12.3 added QR codes in the TAK registration JSON format.
+
+  The wildland fire TAK programme's iTAK training page
+  (`https://wftak.wildfire.gov/pages/itak-training`, spring 2024; not opened
+  here, found by the research agent) says KML is imported through the Layers
+  tool and is not shared through Data Sync. A third-party guide
+  (`https://mytecknet.com/creating-tak-data-packages-for-enrollment/`, October
+  2024) says the iTAK connection zip "requires the certs and config.pref files
+  only" at its root. No public source says iTAK installs KML, a map source,
+  preferences or certificates from inside a mission package, or that it asks a
+  server for device profiles or packages on connection.
 - **One ATAK file for connection, map and points.** OpenTAKServer's
   `certificate_authority.generate_zip` (1.8.4) makes the ATAK connection file as
   a mission package: a `MANIFEST/manifest.xml` listing `preference.pref` and two
