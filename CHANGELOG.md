@@ -14,6 +14,14 @@ this program needs them visible:
 
 ## Unreleased
 
+### A cold-boot test holds the web port closed until bootstrap (B-6)
+
+`test/ftx-2027-iec/bootstrap-cold-boot.sh` boots the rendered nginx drop-in,
+the bootstrap unit and the real `ots_bootstrap.py` under systemd in a container
+and checks four cases: bootstrap fails, the server fails, both succeed, and a
+live restart fails. 16 of 16 checks pass with the drop-in and 9 fail without
+it. A Pi boot (O-1) is still to do.
+
 ### Option A's detection thresholds are set, and the iTAK relay is accepted
 
 The Owner set option A's partition entry at 20 s with no relayed probe and exit

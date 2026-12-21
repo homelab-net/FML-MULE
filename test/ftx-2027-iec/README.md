@@ -103,6 +103,12 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   the machine's own networkd, with the host's rendered `br0` files: a lone
   host, a host whose address another holds, and the address race.
 
+- `bootstrap-cold-boot.sh`, with Docker that can run a privileged container (not
+  CI, never a node): the TAK host's web front end stays closed until the
+  administrator password is replaced (B-6), through real boots with systemd as
+  PID 1: a failed bootstrap, a failed server, a working one, and a failed
+  restart on a running host. OpenTAKServer is a stand-in.
+
 - `ap-health-hwsim.sh`, on a Linux VM with `mac80211_hwsim` (not CI): the
   access point check (BB-42) against a real hostapd, with a phone stand-in
   that tries to join in each state the check judges.
