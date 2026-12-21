@@ -14,6 +14,15 @@ this program needs them visible:
 
 ## Unreleased
 
+### A mesh radio's supplicant stops and starts with the radio (PR #296)
+
+Unplugging a mesh radio left its `wpa_supplicant@` running with no radio, as
+PR #296 found. It is now bound to the radio's device and stops with it, and
+`install.sh` links it to the device so it starts again when the radio is
+plugged back in; #296's binding alone never started it again. The restart
+after a crash and the check for a supplicant stuck outside the mesh are kept.
+`SIMULATED` in a container with systemd and udev; no radio.
+
 ### Gateway: faults from a code hunt
 
 - A radio name or LoRa message with control characters (NUL, bell, escape)

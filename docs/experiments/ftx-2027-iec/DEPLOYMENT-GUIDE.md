@@ -1055,6 +1055,11 @@ met hardware.
   the gateway on the status page. A listed USB device alone does not show
   that Meshtastic answered. Check replacement in O-21 and test delivery
   with a second radio before relying on the link.
+- **A mesh radio is unplugged:** its `wpa_supplicant@` stops with it, rather
+  than running on with no radio, and starts again by itself when that radio, or
+  another on the same driver, is plugged back in (`SIMULATED`: a container with
+  systemd and udev, no radio). A supplicant that crashes is still restarted
+  after 5 seconds, and one stopped by hand stays stopped.
 - **The gateway hangs:** it stops telling systemd it is alive, and systemd
   restarts it within 3 minutes.
 - **The TAK server hangs but keeps running:** the host checks its connection
