@@ -16,6 +16,10 @@ can one sign-up cover both?
 OpenTAKServer account when a person first makes it, and works without a second
 login.
 
+**Priority (Program Owner, 2026-12-21):** a stretch goal for January 2027, for
+development and test. It is not part of the exercise's required capability, and
+the exercise does not wait for it.
+
 ## How a person would use it
 
 From the Vx user guide, version 1.7.8:
@@ -62,6 +66,23 @@ one file and type nothing more.
    which had no arm64 wheel on PyPI for Python 3.11 or 3.13 on this date.
 5. **The link.** Voice competes with TAK data on HaLow. Nothing is measured.
 
+## Order of work for the stretch goal
+
+Each step is a go or no-go. Stop at the first that fails.
+
+1. **One Android phone and a Mumble server on a PC.** Find out whether an
+   imported file can set the Vx password, and what the phone needs before it
+   trusts the server. This decides the login design.
+2. **The TAK host.** Run Mumble with OpenTAKServer's account check on a Pi 4.
+3. **The join.** Put the voice settings in the Android connection file. Done
+   when a new person joins once, imports one file and talks, typing no second
+   login.
+4. **Two phones on two nodes,** over the link the exercise uses, with TAK
+   traffic running. Done when voice is understood and positions and chat still
+   arrive. If they do not, voice stays off.
+
+Steps 1 and 2 do not need HaLow. Step 4 does, so it follows owner test O-15.
+
 ## Decisions it touches
 
 - `FML-ADR-067` and CONOPS section 45 keep linked radio voice out of the
@@ -69,7 +90,8 @@ one file and type nothing more.
   that while the two are kept apart. Joining a Mumble channel to the gateway
   radio would, and needs a decision first.
 - This is a different job from the radio gateway `TBR-VOICE-01` selects. Whether
-  phone voice belongs in the program at all is the Program Owner's decision.
+  phone voice becomes part of the production baseline is a later decision for
+  the Program Owner; the stretch goal does not make it one.
 
 ## Sources
 
