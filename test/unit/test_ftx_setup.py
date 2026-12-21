@@ -12,6 +12,7 @@ import io
 import json
 import math
 import re
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -128,8 +129,45 @@ def test_a_plan_names_a_new_set_and_counts_every_tile() -> None:
     ]
     for m in maps:
         assert render.MAP_ID_PATTERN.fullmatch(m["id"])
-        assert m["tiles"] == mb.count(BOX, tuple(m["zooms"]))
+        assert m["tiles"] == sum(
+            mb.count(tuple(p["bbox"]), tuple(p["zooms"])) for p in m["parts"]
+        )
     assert maps[0]["zooms"] == [su.MIN_ZOOM, su.IMAGERY_MAX_ZOOM]
+
+
+def test_the_region_is_a_wider_square_round_the_same_centre() -> None:
+    lat, lon = 38.01, -98.0
+    region = su.region_bbox(su.aor_bbox(lat, lon))
+    assert region == pytest.approx(su.aor_bbox(lat, lon, su.REGION_SIDE_MILES))
+    assert su.REGION_SIDE_MILES > su.AOR_SIDE_MILES
+
+
+def test_the_topographic_map_covers_the_region_coarsely_and_the_aor_in_detail() -> None:
+    # The Program Owner's choice (2026-12-21): a wider region, to a coarser zoom.
+    bbox = su.aor_bbox(38.01, -98.0)
+    region = list(su.region_bbox(bbox))
+    low, top, deep = su.MIN_ZOOM, su.REGION_MAX_ZOOM, su.TOPO_MAX_ZOOM
+    aor, wide = su.AOR_SIDE_MILES, su.REGION_SIDE_MILES
+    imagery, topo = su.plan_maps(mb, bbox, su.IMAGERY_MAX_ZOOM, deep, stamp=0)
+    assert imagery["parts"] == [
+        {"bbox": list(bbox), "zooms": [low, su.IMAGERY_MAX_ZOOM], "miles": aor}
+    ]
+    assert topo["parts"] == [
+        {"bbox": region, "zooms": [low, top], "miles": wide},
+        {"bbox": list(bbox), "zooms": [top + 1, deep], "miles": aor},
+    ]
+    assert topo["tiles"] == mb.count(tuple(region), (low, top)) + mb.count(
+        bbox, (top + 1, deep)
+    )
+    assert topo["tiles"] > mb.count(bbox, (low, deep))
+    assert su.zoom_cell(topo) == (
+        f"{low} to {top} over {wide:g} miles, {top + 1} to {deep} over {aor:g} miles"
+    )
+    # A topographic map no deeper than the region's zoom is the region alone.
+    _, shallow = su.plan_maps(mb, bbox, su.IMAGERY_MAX_ZOOM, top - 1, stamp=0)
+    assert shallow["parts"] == [
+        {"bbox": region, "zooms": [low, top - 1], "miles": wide}
+    ]
 
 
 @pytest.mark.parametrize(("img", "topo"), [(20, 16), (18, 9), (9, 16)])
@@ -270,6 +308,89 @@ def test_a_pull_builds_every_map_then_asks_for_them_to_be_added(
     for m in pull.maps:
         assert mb.validate(tmp_path / "staging" / f"{m['id']}.mbtiles") == []
     assert pull.state["done"] == pull.state["total"]
+
+
+def _tiles(store: Path) -> set[tuple[int, int, int]]:
+    with sqlite3.connect(store) as db:
+        rows = db.execute("SELECT zoom_level, tile_column, tile_row FROM tiles")
+        return {(z, x, mb.tms_row(z, r)) for z, x, r in rows}
+
+
+def test_a_pulled_topographic_map_reaches_past_the_aor_only_when_zoomed_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mb, "BATCH_TILES", 50)
+    tile = mb.png_solid((10, 20, 30))
+    low, top = su.MIN_ZOOM, su.REGION_MAX_ZOOM
+    deep = top + 1  # one zoom of the AOR in detail
+    maps = su.plan_maps(mb, BOX, low + 1, deep, stamp=0)
+    asked: list[dict] = []
+    pull = su.Pull(
+        mb,
+        tmp_path / "staging",
+        tmp_path / "maps",
+        maps,
+        BOX,
+        asked.append,
+        workers=4,
+        fetch=lambda _u: tile,
+        free_bytes=lambda: 10**12,
+    )
+    pull.run()
+    assert pull.state["finished"] and not pull.state["error"]
+    assert pull.state["done"] == pull.state["total"]
+    store = tmp_path / "staging" / f"{maps[1]['id']}.mbtiles"
+    assert mb.validate(store) == []
+    region = su.region_bbox(BOX)
+    assert _tiles(store) == set(mb.tiles_in(region, (low, top))) | set(
+        mb.tiles_in(BOX, (deep, deep))
+    )
+    # The store says what a phone reads: the whole box, every zoom.
+    meta = su.mb_metadata(store)
+    assert (meta["minzoom"], meta["maxzoom"]) == (str(low), str(deep))
+    assert [float(v) for v in meta["bounds"].split(",")] == pytest.approx(region)
+    # A node can build the same store again from the recipe.
+    recipe = su.pull_recipe(maps[1]["id"], store)
+    assert recipe is not None
+    assert recipe["parts"] == [
+        {"bbox": pytest.approx(region), "zooms": [low, top]},
+        {"bbox": pytest.approx(BOX), "zooms": [deep, deep]},
+    ]
+    # A node from before parts reads bounds and zooms only: the AOR at every
+    # zoom, as it made before, never the region at every zoom.
+    assert recipe["bounds"] == pytest.approx(BOX) and recipe["zooms"] == [low, deep]
+    # Imagery stays the AOR alone, with no parts recorded.
+    imagery = tmp_path / "staging" / f"{maps[0]['id']}.mbtiles"
+    assert _tiles(imagery) == set(mb.tiles_in(BOX, (low, low + 1)))
+    assert "parts" not in (su.pull_recipe(maps[0]["id"], imagery) or {})
+
+
+def test_a_node_with_internet_builds_the_region_from_the_recipe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mb, "BATCH_TILES", 50)
+    tile = mb.png_solid((10, 20, 30))
+    region = list(su.region_bbox(BOX))
+    low, top = su.MIN_ZOOM, su.REGION_MAX_ZOOM
+    deep = top + 1
+    m = {
+        "id": "aor-h-topo",
+        "file": "aor-h-topo.mbtiles",
+        "title": "h",
+        "pull": {
+            "source": "usgs-topo",
+            "bounds": list(BOX),
+            "zooms": [low, deep],
+            "parts": [
+                {"bbox": region, "zooms": [low, top]},
+                {"bbox": list(BOX), "zooms": [deep, deep]},
+            ],
+        },
+    }
+    assert su.pull_from_source(mb, m, tmp_path, lambda _u: tile)
+    assert _tiles(tmp_path / m["file"]) == set(
+        mb.tiles_in(tuple(region), (low, top))
+    ) | set(mb.tiles_in(BOX, (deep, deep)))
 
 
 def _store(path: Path, mtime: float) -> Path:
@@ -416,6 +537,11 @@ def test_apply_refuses_a_bad_store_or_id_and_moves_nothing(
 # --- an access node copying the host's maps -------------------------------------
 
 
+def wifi_route() -> str:
+    """Answer as a route leaving by the Wi-Fi mesh radio does."""
+    return "wifi"
+
+
 class Served:
     """A fake host: files under a directory, with HTTP range support."""
 
@@ -447,7 +573,7 @@ def test_sync_copies_the_host_resumes_and_then_stays_quiet(
     (staging / "aor-h-topo.mbtiles").write_bytes(whole[:1000])  # interrupted earlier
     served = Served(host_maps)
     asked: list[dict] = []
-    assert su.sync("http://host", here, staging, asked.append, served)
+    assert su.sync("http://host", here, staging, asked.append, served, route=wifi_route)
     assert ("aor-h-topo.mbtiles", 1000) in served.calls
     assert (staging / "aor-h-topo.mbtiles").read_bytes() == whole
     assert asked == [
@@ -455,7 +581,9 @@ def test_sync_copies_the_host_resumes_and_then_stays_quiet(
     ]
     su.request_apply(staging)(asked[0])
     su.apply(staging, here, node_conf, mb, render, tmp_path / "r")
-    assert not su.sync("http://host", here, staging, asked.append, served)
+    assert not su.sync(
+        "http://host", here, staging, asked.append, served, route=wifi_route
+    )
 
 
 def test_a_node_with_internet_downloads_the_maps_itself(
@@ -491,9 +619,14 @@ def test_a_node_with_internet_downloads_the_maps_itself(
     assert not su.sync(
         "http://host", here, staging, asked.append, served, lambda: True, from_source
     )
-    # Without internet the same map would come over HaLow instead.
+    # Without internet the same map is copied from the host, over Wi-Fi.
     assert su.sync(
-        "http://host", tmp_path / "other", tmp_path / "st2", asked.append, served
+        "http://host",
+        tmp_path / "other",
+        tmp_path / "st2",
+        asked.append,
+        served,
+        route=wifi_route,
     )
     assert ("aor-h-topo.mbtiles", 0) in served.calls
 
@@ -546,9 +679,172 @@ def test_sync_refuses_a_file_that_does_not_match_the_manifest(tmp_path: Path) ->
     )
     with pytest.raises(su.SetupError, match="checksum"):
         su.sync(
-            "http://host", tmp_path / "here", tmp_path / "st", [].append, Served(host)
+            "http://host",
+            tmp_path / "here",
+            tmp_path / "st",
+            [].append,
+            Served(host),
+            route=wifi_route,
         )
     assert not (tmp_path / "st" / "aor-z-topo.mbtiles").exists()
+
+
+# --- maps cross the mesh only over Wi-Fi or a cable (FML-ADR-091) ---------------
+
+
+def _host_with(tmp_path: Path, node_conf: Path, size: int = 0) -> Path:
+    """Return a host with one map applied, its store padded to size if given."""
+    host_maps, host_staging = tmp_path / "host", tmp_path / "hst"
+    _stage(host_staging, "aor-h-topo")
+    if size:
+        with (host_staging / "aor-h-topo.mbtiles").open("ab") as f:
+            f.truncate(size)
+    su.request_apply(host_staging)({"add": [{"id": "aor-h-topo", "title": "h"}]})
+    su.apply(host_staging, host_maps, node_conf, mb, render, tmp_path / "hr")
+    return host_maps
+
+
+@pytest.mark.parametrize("bearer", sorted(su.MAP_COPY_BEARERS))
+def test_maps_are_copied_over_wifi_or_a_cable(
+    tmp_path: Path, node_conf: Path, bearer: str
+) -> None:
+    host_maps = _host_with(tmp_path, node_conf)
+    staging, asked = tmp_path / "st", []
+    assert su.sync(
+        "http://host",
+        tmp_path / "here",
+        staging,
+        asked.append,
+        Served(host_maps),
+        route=lambda: bearer,
+    )
+    assert (staging / "aor-h-topo.mbtiles").read_bytes() == (
+        host_maps / "aor-h-topo.mbtiles"
+    ).read_bytes()
+    assert not (staging / su.SYNC_WAITING).exists()
+
+
+@pytest.mark.parametrize("bearer", ["halow", None])
+def test_maps_are_not_copied_over_halow_or_an_unknown_route(
+    tmp_path: Path, node_conf: Path, bearer: str | None
+) -> None:
+    host_maps = _host_with(tmp_path, node_conf)
+    staging, asked = tmp_path / "st", []
+    served = Served(host_maps)
+    with pytest.raises(su.PathRefused):
+        su.sync(
+            "http://host",
+            tmp_path / "here",
+            staging,
+            asked.append,
+            served,
+            route=lambda: bearer,
+        )
+    assert [c for c in served.calls if c[0] != "manifest.json"] == []
+    assert asked == []
+    why = (staging / su.SYNC_WAITING).read_text()
+    assert "Wi-Fi mesh or cable" in why and (bearer or "not known") in why
+    # Once the route is Wi-Fi the next run copies, and the note goes.
+    assert su.sync(
+        "http://host",
+        tmp_path / "here",
+        staging,
+        asked.append,
+        served,
+        route=wifi_route,
+    )
+    assert not (staging / su.SYNC_WAITING).exists()
+
+
+def test_a_copy_stops_when_its_route_moves_to_halow_and_resumes_later(
+    tmp_path: Path, node_conf: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(su, "ROUTE_CHECK_BYTES", 1 << 20)
+    host_maps = _host_with(tmp_path, node_conf, size=5 << 20)
+    whole = (host_maps / "aor-h-topo.mbtiles").read_bytes()
+    answers = iter(["wifi", "wifi", "halow"])  # before, after 1 MiB, after 2 MiB
+    staging, asked = tmp_path / "st", []
+    served = Served(host_maps)
+    with pytest.raises(su.PathRefused):
+        su.sync(
+            "http://host",
+            tmp_path / "here",
+            staging,
+            asked.append,
+            served,
+            route=lambda: next(answers),
+        )
+    kept = (staging / "aor-h-topo.mbtiles").read_bytes()
+    assert len(kept) == 2 << 20 and whole.startswith(kept) and asked == []
+    assert su.sync(
+        "http://host",
+        tmp_path / "here",
+        staging,
+        asked.append,
+        served,
+        route=wifi_route,
+    )
+    assert ("aor-h-topo.mbtiles", 2 << 20) in served.calls
+    assert (staging / "aor-h-topo.mbtiles").read_bytes() == whole
+
+
+def test_a_node_with_internet_downloads_whatever_the_mesh_route(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    host_maps = _host_with(tmp_path, node_conf)
+
+    def from_source(m: dict, staging: Path) -> bool:
+        mb.synthetic(staging / m["file"], BOX, (10, 11))
+        return True
+
+    asked: list[dict] = []
+    assert su.sync(
+        "http://host",
+        tmp_path / "here",
+        tmp_path / "st",
+        asked.append,
+        Served(host_maps),
+        lambda: True,
+        from_source,
+        route=lambda: "halow",
+    )
+
+
+def _route(path: Path, interface: str | None, at: float) -> Path:
+    path.write_text(json.dumps({"interface": interface, "boottime": at}))
+    return path
+
+
+def test_the_bearer_to_the_host_is_read_from_the_mesh_timer_s_route(
+    tmp_path: Path,
+) -> None:
+    net = _sysfs(
+        tmp_path / "sys",
+        {
+            "eth0": "bcmgenet",
+            "mesh0": render.MESH_DRIVERS["wifi"],
+            "mesh1": render.MESH_DRIVERS["halow"],
+        },
+    )
+    node = tmp_path / "node.json"
+    node.write_text(json.dumps({"uplink_interface": "eth0"}))
+    route = tmp_path / "route.json"
+
+    def bearer(interface: str | None, age: float = 1.0) -> str | None:
+        _route(route, interface, 100.0)
+        return su.host_bearer(route, node, net, lambda: 100.0 + age)
+
+    assert bearer("mesh0") == "wifi"
+    assert bearer("mesh1") == "halow"
+    assert bearer("eth0") == "cable"
+    assert bearer("wlan9") is None  # neither a mesh radio nor the cable
+    assert bearer(None) is None
+    assert bearer("mesh0", su.ROUTE_MAX_AGE_S + 1) is None  # the timer stopped
+    assert bearer("mesh0", -1) is None  # from before a reboot's clock
+    route.unlink()
+    assert su.host_bearer(route, node, net, lambda: 1.0) is None
+    route.write_text("not json")
+    assert su.host_bearer(route, node, net, lambda: 1.0) is None
 
 
 # --- the web pages --------------------------------------------------------------

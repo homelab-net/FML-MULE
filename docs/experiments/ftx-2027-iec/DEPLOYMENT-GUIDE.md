@@ -43,7 +43,7 @@ setup mode; a fresh image and the steps after that are owner test O-1.
 | Item | Each node | Notes |
 | --- | --- | --- |
 | Raspberry Pi 4 or 5, 4 GB minimum | 1 | The authority needs 8 GB to be comfortable: the lab used about 1.3 GB of memory with everything running. |
-| microSD or SSD, 64 GB | 1 | The setup page pulls a 50 mile square: satellite to zoom 18 (about 600,000 tiles) and topographic to zoom 16. The page estimates the size from sample tiles before it starts; no real pull has been measured yet (owner test B-17). |
+| microSD or SSD, 64 GB | 1 | The setup page pulls a 50 mile square: satellite to zoom 18 (about 600,000 tiles) and topographic to zoom 16, with the topographic map also covering a 100 mile square round it to zoom 13 for finding the way outside the area (an estimated 30 to 80 MB more). The page estimates the size from sample tiles before it starts; no real pull has been measured yet (owner test B-17). |
 | Official 5 V 3 A supply (Pi 4) | 1 | Commercial power for this exercise. The HaLow HAT draws from the Pi, so use the official supply, not a phone charger. |
 | Heltec HT-HC01P HAT with its HC01P V2 HaLow card and antenna | 1 | Already owned. A Pi 4: the HAT kernel is built for the Pi 4 only (section 5). Owner test O-15 is the go or no-go. |
 | Meshtastic radio with USB | 1 | For the gateway. Same firmware as every other radio. The access node's radio is only for the LoRa fallback between the nodes (section 7); without it, set no `lora_device` in its node file. |
@@ -936,8 +936,15 @@ internet, and makes accounts for others. Before a pull it estimates the size
 and the time from a sample of tiles over the node's connection, and warns when
 the card cannot hold it. Access nodes get the host's maps by themselves: a node
 with internet downloads the same area itself, and one without copies it from
-the host over HaLow (the Program Owner's rule, 2026-12-14). What it does not do
-yet is in backlog item B-16.
+the host, but only over the Wi-Fi mesh or an Ethernet cable, never HaLow
+(`FML-ADR-091`, the Program Owner's rule of 2026-12-21, replacing the HaLow copy
+of 2026-12-14). So stage the maps before the nodes spread out: with the nodes
+side by side on the Wi-Fi mesh, or joined by cable. A node that reaches the host
+only over HaLow copies nothing and says why in
+`/var/lib/fml-ftx/setup/sync-waiting.txt`; it carries on from where it stopped
+once a Wi-Fi or cable path is back. The node checks only its first hop: on a
+line of three nodes, a Wi-Fi first hop with HaLow beyond it is not caught
+(`UNVERIFIED`). What the wizard does not do yet is in backlog item B-16.
 
 If the wizard reports **Administrator sign-in unavailable**, wait for
 the local TAK service to recover. Select **Return to sign-in** and try

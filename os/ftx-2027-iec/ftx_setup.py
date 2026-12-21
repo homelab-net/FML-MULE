@@ -13,11 +13,15 @@ from an area of operations (AOR) the deployer picks, which sets a 50 by 50 mile
 map zone; satellite to zoom 18; users are dynamic, with new onboards in the
 field. Everything else here is a default he may override.
 
+On 2026-12-21 the Program Owner added a coarser ring: the topographic map also
+covers a 100 by 100 mile square round the AOR, to zoom 13.
+
 Commands:
 
   serve   the wizard itself, as user ftx-setup, on 127.0.0.1 behind nginx
   apply   as root: install the maps a pull left in staging (ftx-maps-apply.path)
-  sync    an access node: copy node A's maps into staging, then apply
+  sync    an access node: copy node A's maps into staging, then apply; over
+          the Wi-Fi mesh or a cable only, never HaLow (FML-ADR-091)
   code    write a new setup code's hash and print the code once
 
 Privilege split. The wizard downloads into its own staging directory and asks
@@ -36,6 +40,7 @@ import http.client
 import http.cookiejar
 import http.server
 import importlib.util
+import io
 import ipaddress
 import json
 import math
@@ -78,6 +83,14 @@ IMAGERY_MAX_ZOOM = 18
 TOPO_MAX_ZOOM = 16
 #: Lowest zoom pulled: about 150 m per pixel at the equator, a regional view.
 MIN_ZOOM = 10
+#: The Program Owner's choice on 2026-12-21: the topographic map also covers a
+#: square this many miles a side round the AOR, coarsely, so a team can find its
+#: way to a place outside the AOR (a hospital that still works, an airport).
+REGION_SIDE_MILES = 100.0
+#: The region's deepest zoom, also the Program Owner's choice on 2026-12-21:
+#: about 15 m a pixel at 40 degrees north, where roads and towns read. Deeper
+#: zooms cover the AOR only.
+REGION_MAX_ZOOM = 13
 #: Default parallel requests to the public map server per map. Not measured:
 #: the USGS servers could not be reached from where this was written.
 PULL_WORKERS = 4
@@ -279,6 +292,20 @@ def aor_bbox(
     dlat = math.degrees(half / EARTH_RADIUS_M)
     dlon = math.degrees(half / (EARTH_RADIUS_M * math.cos(math.radians(lat))))
     return lon - dlon, lat - dlat, lon + dlon, lat + dlat
+
+
+def region_bbox(
+    bbox: tuple[float, float, float, float], side_miles: float = REGION_SIDE_MILES
+) -> tuple[float, float, float, float]:
+    """Return the square side_miles a side with the AOR square's centre.
+
+    aor_bbox's offsets grow in step with the side at a given latitude, so
+    scaling the AOR about its centre gives aor_bbox(lat, lon, side_miles).
+    """
+    w, s, e, n = bbox
+    k = side_miles / AOR_SIDE_MILES
+    cx, cy = (w + e) / 2, (s + n) / 2
+    return cx - (cx - w) * k, cy - (cy - s) * k, cx + (e - cx) * k, cy + (n - cy) * k
 
 
 # --- users --------------------------------------------------------------------
@@ -606,7 +633,12 @@ def plan_maps(
     topo_max: int = TOPO_MAX_ZOOM,
     stamp: float | None = None,
 ) -> list[dict[str, Any]]:
-    """List the maps one pull makes, with exact tile counts."""
+    """List the maps one pull makes, with exact tile counts.
+
+    Each map is made of parts, each a box and a zoom range. Imagery is the AOR
+    alone. Topography is the region round it to REGION_MAX_ZOOM, then the AOR
+    alone deeper, so one map reads wide when zoomed out and in detail at home.
+    """
     if not MIN_ZOOM <= topo_max <= 18 or not MIN_ZOOM <= imagery_max <= 19:
         raise SetupError("zoom out of range")
     prefix = map_set_id(time.time() if stamp is None else stamp)
@@ -617,6 +649,7 @@ def plan_maps(
     for kind, source, title in AOR_MAPS:
         zmax = imagery_max if kind == "imagery" else topo_max
         template, attribution = mb.SOURCES[source]
+        parts = map_parts(kind, bbox, zmax)
         out.append(
             {
                 "id": f"{prefix}-{kind}",
@@ -626,10 +659,69 @@ def plan_maps(
                 "title": f"{title} {where} ({day})",
                 "attribution": attribution,
                 "zooms": [MIN_ZOOM, zmax],
-                "tiles": mb.count(bbox, (MIN_ZOOM, zmax)),
+                "parts": parts,
+                "tiles": sum(
+                    mb.count(tuple(p["bbox"]), tuple(p["zooms"])) for p in parts
+                ),
             }
         )
     return out
+
+
+def map_parts(
+    kind: str, bbox: tuple[float, float, float, float], zmax: int
+) -> list[dict[str, Any]]:
+    """List the boxes and zoom ranges one map of an AOR pull is built from.
+
+    The parts never share a zoom, so their tile counts add up and no tile is
+    fetched twice.
+    """
+    if kind != "topo":
+        whole = {"bbox": list(bbox), "zooms": [MIN_ZOOM, zmax]}
+        return [{**whole, "miles": AOR_SIDE_MILES}]
+    top = min(REGION_MAX_ZOOM, zmax)
+    parts = [
+        {
+            "bbox": list(region_bbox(bbox)),
+            "zooms": [MIN_ZOOM, top],
+            "miles": REGION_SIDE_MILES,
+        }
+    ]
+    if zmax > top:
+        parts.append(
+            {"bbox": list(bbox), "zooms": [top + 1, zmax], "miles": AOR_SIDE_MILES}
+        )
+    return parts
+
+
+def _box(v: list[Any]) -> tuple[float, float, float, float]:
+    w, s, e, n = (float(x) for x in v)
+    return w, s, e, n
+
+
+def zoom_cell(m: dict[str, Any]) -> str:
+    """Say a planned map's zooms, part by part where it has more than one."""
+    parts = m.get("parts") or [{"zooms": m["zooms"]}]
+    if len(parts) == 1:
+        return f"{m['zooms'][0]} to {m['zooms'][1]}"
+    return ", ".join(
+        f"{p['zooms'][0]} to {p['zooms'][1]} over {p['miles']:g} miles" for p in parts
+    )
+
+
+def plan_parts(
+    m: dict[str, Any], bbox: tuple[float, float, float, float]
+) -> list[tuple[tuple[float, float, float, float], tuple[int, int]]]:
+    """Return a planned map's parts as (box, zooms); an older plan is one part."""
+    if "parts" not in m:
+        return [(bbox, (int(m["zooms"][0]), int(m["zooms"][1])))]
+    return [
+        (
+            _box(p["bbox"]),
+            (int(p["zooms"][0]), int(p["zooms"][1])),
+        )
+        for p in m["parts"]
+    ]
 
 
 def sample_tiles(
@@ -639,17 +731,27 @@ def sample_tiles(
     n: int,
     rng: random.Random,
 ) -> list[tuple[int, int, int]]:
+    """Pick n tiles at random from one box and zoom range; see sample_parts."""
+    return sample_parts(mb, [(bbox, zooms)], n, rng)
+
+
+def sample_parts(
+    mb: ModuleType,
+    parts: list[tuple[tuple[float, float, float, float], tuple[int, int]]],
+    n: int,
+    rng: random.Random,
+) -> list[tuple[int, int, int]]:
     """Pick n tiles at random from the whole plan, each tile equally likely.
 
     Most tiles of a plan are at its deepest zoom, so a uniform pick over the
     tiles (not over the zooms) is what makes the average tile size fair.
     """
-    w, s, e, n_ = bbox
     ranges = []
-    for z in range(zooms[0], zooms[1] + 1):
-        x0, y0 = mb.tile_xy(w, n_, z)
-        x1, y1 = mb.tile_xy(e, s, z)
-        ranges.append((z, x0, y0, x1 - x0 + 1, y1 - y0 + 1))
+    for (w, s, e, n_), zooms in parts:
+        for z in range(zooms[0], zooms[1] + 1):
+            x0, y0 = mb.tile_xy(w, n_, z)
+            x1, y1 = mb.tile_xy(e, s, z)
+            ranges.append((z, x0, y0, x1 - x0 + 1, y1 - y0 + 1))
     total = sum(cols * rows for *_, cols, rows in ranges)
     out = []
     for _ in range(min(n, total)):
@@ -681,7 +783,7 @@ def estimate_pull(
     total_bytes = total_s = 0.0
     sampled = 0
     for m in maps:
-        tiles = sample_tiles(mb, bbox, tuple(m["zooms"]), n, rng)
+        tiles = sample_parts(mb, plan_parts(m, bbox), n, rng)
         got, spent = 0, 0.0
         for z, x, y in tiles:
             t0 = clock()
@@ -788,17 +890,17 @@ class Pull:
             for m in self.maps:
                 self.state["map"] = m["title"]
 
-                def progress(done: int, _total: int, base: int = base) -> None:
+                def progress(done: int, base: int = base) -> None:
                     self.state["done"] = base + done
                     self._make_room()
 
-                stats = self.mb.build(
+                stats = build_parts(
+                    self.mb,
                     self.staging / f"{m['id']}.mbtiles",
                     m["template"],
                     m["attribution"],
                     m["title"],
-                    self.bbox,
-                    tuple(m["zooms"]),
+                    plan_parts(m, self.bbox),
                     fetch=self._counting_fetch,
                     workers=self.workers,
                     progress=progress,
@@ -833,6 +935,90 @@ class Pull:
         with self._lock:
             self.state["bytes"] += len(data)
         return data
+
+
+def build_parts(
+    mb: ModuleType,
+    path: Path,
+    template: str,
+    attribution: str,
+    title: str,
+    parts: list[tuple[tuple[float, float, float, float], tuple[int, int]]],
+    fetch: Callable[[str], bytes],
+    workers: int = PULL_WORKERS,
+    progress: Callable[[int], None] | None = None,
+    stop: Callable[[], bool] | None = None,
+) -> dict[str, int]:
+    """Build one store from its parts, one ftx-mbtiles.py build each.
+
+    A build resumes the file it is given, so each part adds to the last. Each
+    build writes the metadata for its own part; once all are in, the store's
+    metadata is made to describe the whole of it (record_parts).
+    ``progress(done)`` counts tiles over all the parts.
+    """
+    total = {"fetched": 0, "skipped": 0, "failed": 0, "bytes": 0}
+    base = 0
+    for bbox, zooms in parts:
+
+        def one(done: int, _total: int, base: int = base) -> None:
+            if progress is not None:
+                progress(base + done)
+
+        stats = mb.build(
+            path,
+            template,
+            attribution,
+            title,
+            bbox,
+            zooms,
+            fetch=fetch,
+            workers=workers,
+            progress=one,
+            stop=stop,
+        )
+        for k in total:
+            total[k] += stats.get(k, 0)
+        base += mb.count(bbox, zooms)
+        if stop is not None and stop():
+            return total
+    if len(parts) > 1:
+        record_parts(mb, path, parts)
+    return total
+
+
+def record_parts(
+    mb: ModuleType,
+    path: Path,
+    parts: list[tuple[tuple[float, float, float, float], tuple[int, int]]],
+) -> None:
+    """Make a store's metadata describe all its parts, and list them.
+
+    bounds is the box round every part and the zooms run from the shallowest
+    to the deepest, as a phone reads them. ftx_parts keeps the parts, so a node
+    can build the same store again (pull_recipe).
+    """
+    meta = mb_metadata(path)
+    w = min(b[0] for b, _ in parts)
+    s = min(b[1] for b, _ in parts)
+    e = max(b[2] for b, _ in parts)
+    n = max(b[3] for b, _ in parts)
+    lo = min(z[0] for _, z in parts)
+    meta.update(
+        {
+            "bounds": f"{w},{s},{e},{n}",
+            "center": f"{(w + e) / 2},{(s + n) / 2},{lo}",
+            "minzoom": str(lo),
+            "maxzoom": str(max(z[1] for _, z in parts)),
+            "ftx_parts": json.dumps(
+                [{"bbox": list(b), "zooms": list(z)} for b, z in parts]
+            ),
+        }
+    )
+    db = sqlite3.connect(path)
+    try:
+        mb.set_metadata(db, meta)
+    finally:
+        db.close()
 
 
 #: The wizard's request to the root step, and the same file once that step has
@@ -1045,9 +1231,21 @@ def pull_recipe(map_id: str, path: Path) -> dict[str, Any] | None:
         meta = mb_metadata(path)
         bounds = [float(v) for v in meta["bounds"].split(",")]
         zooms = [int(meta["minzoom"]), int(meta["maxzoom"])]
+        parts = json.loads(meta["ftx_parts"]) if "ftx_parts" in meta else None
     except (KeyError, ValueError, sqlite3.Error):
         return None
-    return {"source": source, "bounds": bounds, "zooms": zooms}
+    if not parts:
+        return {"source": source, "bounds": bounds, "zooms": zooms}
+    # A node from before parts reads only bounds and zooms: give it the deepest
+    # part's box at every zoom, the store it made before, not the whole region
+    # at every zoom, which would be many times the size.
+    deepest = max(parts, key=lambda p: p["zooms"][1])
+    return {
+        "source": source,
+        "bounds": [float(v) for v in deepest["bbox"]],
+        "zooms": zooms,
+        "parts": parts,
+    }
 
 
 def publish_manifest(maps_dir: Path, entries: list[dict[str, Any]]) -> None:
@@ -1090,18 +1288,107 @@ def pull_from_source(
     """
     recipe = m["pull"]
     template, attribution = mb.SOURCES[recipe["source"]]
-    w, s, e, n = (float(v) for v in recipe["bounds"])
-    stats = mb.build(
-        staging / m["file"],
-        template,
-        attribution,
-        m["title"],
-        (w, s, e, n),
-        tuple(recipe["zooms"]),
-        fetch=fetch,
-        workers=PULL_WORKERS,
+    parts = plan_parts(recipe, _box(recipe["bounds"]))
+    stats = build_parts(
+        mb, staging / m["file"], template, attribution, m["title"], parts, fetch
     )
     return not stats["failed"] and not mb.validate(staging / m["file"])
+
+
+#: The bearers a node may copy the host's maps over: the 2.4/5 GHz Wi-Fi mesh
+#: radio or an Ethernet cable, never HaLow or LoRa (Program Owner, 2026-12-21,
+#: FML-ADR-091). A store is up to the 25 GB card limit, which would hold a
+#: HaLow link, and the traffic sharing it, for days.
+MAP_COPY_BEARERS = frozenset({"wifi", "cable"})
+#: Bytes copied between checks that the path to the host is still one of those:
+#: a route can move to HaLow part way through a copy when the Wi-Fi link drops.
+ROUTE_CHECK_BYTES = 64 << 20
+#: Where ftx_mesh.py, which runs as root every 10 s, writes the interface the
+#: best route to the host leaves by. batman-adv's originator and translation
+#: table dumps need CAP_NET_ADMIN (net/batman-adv/netlink.c, GENL_UNS_ADMIN_PERM),
+#: which this process, user ftx-setup, does not have.
+ROUTE_FILE = Path("/run/fml-ftx/route-to-host.json")
+#: A route reading older than this is no reading: ftx_mesh.py has stopped.
+ROUTE_MAX_AGE_S = 30.0
+#: Why the last sync copied nothing, for a person to read (staging directory).
+SYNC_WAITING = "sync-waiting.txt"
+
+
+class PathRefused(SetupError):
+    """The route to the host is not one maps may be copied over."""
+
+
+def host_bearer(
+    route_file: Path = ROUTE_FILE,
+    node_conf: Path = Path("/etc/fml-ftx/node.json"),
+    sys_net: Path | None = None,
+    now: Callable[[], float] = lambda: time.clock_gettime(time.CLOCK_BOOTTIME),
+) -> str | None:
+    """Return the bearer the best route to the host leaves by, or None.
+
+    "cable" for the Ethernet uplink, the mesh radio's bearer ("wifi" or
+    "halow") for a radio, and None when it cannot be said: no reading, one
+    older than ROUTE_MAX_AGE_S, no route, or an interface that is neither. The
+    reading's time is CLOCK_BOOTTIME, which a clock step does not move, and
+    /run is empty after a reboot. Only the first hop is known: batman-adv
+    shows a node its next hop, not the path beyond it.
+    """
+    try:
+        reading = json.loads(route_file.read_text())
+        node = json.loads(node_conf.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(reading, dict) or not isinstance(node, dict):
+        return None
+    taken = reading.get("boottime")
+    if not isinstance(taken, (int, float)) or not 0 <= now() - taken <= ROUTE_MAX_AGE_S:
+        return None
+    interface = reading.get("interface")
+    if not isinstance(interface, str) or not interface:
+        return None
+    if interface == node.get("uplink_interface"):
+        return "cable"
+    for link in detect_mesh_links(sys_net or SYS_NET) or []:
+        if link["interface"] == interface:
+            return link["bearer"]
+    return None
+
+
+def check_path(route: Callable[[], str | None], staging: Path) -> None:
+    """Raise PathRefused, saying why in staging, unless maps may go this way."""
+    bearer = route()
+    if bearer in MAP_COPY_BEARERS:
+        return
+    why = (
+        f"the route to the host leaves by {bearer}"
+        if bearer
+        else "the route to the host is not known"
+    )
+    note = (
+        f"Waiting for a Wi-Fi mesh or cable path to the host: {why}. Maps are "
+        "copied only over the 2.4/5 GHz Wi-Fi mesh or an Ethernet cable "
+        "(FML-ADR-091); a part-copied map is kept and finished later.\n"
+    )
+    staging.mkdir(parents=True, exist_ok=True)
+    (staging / SYNC_WAITING).write_text(note)
+    raise PathRefused(note.strip())
+
+
+def copy_checked(
+    src: io.BufferedIOBase,
+    dst: io.BufferedIOBase,
+    route: Callable[[], str | None],
+    staging: Path,
+) -> None:
+    """Copy src to dst, checking the path every ROUTE_CHECK_BYTES."""
+    since = 0
+    while chunk := src.read(1 << 20):
+        dst.write(chunk)
+        since += len(chunk)
+        if since >= ROUTE_CHECK_BYTES:
+            dst.flush()
+            check_path(route, staging)
+            since = 0
 
 
 def sync(
@@ -1112,21 +1399,27 @@ def sync(
     opener: Callable[..., Any] = http_get,
     online: Callable[[], bool] = lambda: False,
     from_source: Callable[[dict[str, Any], Path], bool] | None = None,
+    route: Callable[[], str | None] = lambda: None,
 ) -> bool:
     """Bring this node's maps to the host's set; True if anything changed.
 
-    The Program Owner's rule (2026-12-14): a node with normal internet
-    downloads each map itself over WAN; without it, it copies the host's store
-    over HaLow. A copy resumes with an HTTP range request and is checked
-    against the host's SHA-256 before the apply; a download is checked as ATAK
-    reads it, since tiles fetched at another time need not match byte for byte.
-    The sets are compared by map id, so a store made here is not copied again.
+    The Program Owner's rules: a node with normal internet downloads each map
+    itself over WAN (2026-12-14); without it, it copies the host's store only
+    over the Wi-Fi mesh or a cable, never HaLow (2026-12-21, FML-ADR-091).
+    route() names the bearer the route to the host leaves by; it is asked
+    before each store is copied and every ROUTE_CHECK_BYTES during it, and any
+    other answer raises PathRefused with the part copied kept. A copy resumes
+    with an HTTP range request and is checked against the host's SHA-256
+    before the apply; a download is checked as ATAK reads it, since tiles
+    fetched at another time need not match byte for byte. The sets are
+    compared by map id, so a store made here is not copied again.
     """
     with opener(f"{base}/maps/manifest.json") as r:
         remote = json.loads(r.read())
     local_path = maps_dir / "manifest.json"
     local = json.loads(local_path.read_text()) if local_path.exists() else {"maps": []}
     if [m["id"] for m in remote["maps"]] == [m["id"] for m in local["maps"]]:
+        (staging / SYNC_WAITING).unlink(missing_ok=True)
         return False
     staging.mkdir(parents=True, exist_ok=True)
     have_here = {m["id"] for m in local["maps"]}
@@ -1151,16 +1444,18 @@ def sync(
                 add.append({"id": m["id"], "title": m["title"]})
                 continue
             dest.unlink()
+        check_path(route, staging)
         have = dest.stat().st_size if dest.exists() else 0
         with opener(f"{base}/maps/{m['file']}", have) as r:
             if have and getattr(r, "status", 206) != 206:
                 have = 0  # the server ignored the range: start over
             with dest.open("ab" if have else "wb") as f:
-                shutil.copyfileobj(r, f, 1 << 20)
+                copy_checked(r, f, route, staging)
         if file_sha256(dest) != m["sha256"]:
             dest.unlink()
             raise SetupError(f"{m['file']} did not match the host's checksum")
         add.append({"id": m["id"], "title": m["title"]})
+    (staging / SYNC_WAITING).unlink(missing_ok=True)
     request({"add": add, "remove": [], "replace": True})
     return True
 
@@ -3731,8 +4026,8 @@ class Wizard:
         self.plan = {"bbox": bbox, "maps": maps}
         est = self._estimate_html(maps, bbox)
         rows = "".join(
-            f"<tr><td>{html.escape(m['title'])}</td><td>{m['zooms'][0]} to "
-            f"{m['zooms'][1]}</td><td>{m['tiles']:,}</td></tr>"
+            f"<tr><td>{html.escape(m['title'])}</td><td>{zoom_cell(m)}</td>"
+            f"<td>{m['tiles']:,}</td></tr>"
             for m in maps
         )
         w, s, e, n = bbox
@@ -3742,10 +4037,13 @@ class Wizard:
                 f"{n:.4f}, {e:.4f}.</p>"
                 f"<table><tr><th>Map</th><th>Zooms</th><th>Tiles</th></tr>{rows}</table>"
                 f"{est}"
+                f"<p class=hint>The topographic map also covers "
+                f"{REGION_SIDE_MILES:g} miles a side round the area to zoom "
+                f"{REGION_MAX_ZOOM}, for finding the way to places outside it.</p>"
                 "<p class=hint>The maps already here stay in use; the oldest are "
                 "removed only if the card would fill. Other nodes download the same "
                 "area themselves when they have internet, and otherwise copy it from "
-                "this one over HaLow.</p>"
+                "this one, over the Wi-Fi mesh or a cable only, never HaLow.</p>"
                 "<form method=post action=start>"
                 f"<input type=hidden name=csrf value={csrf}>"
                 "<button class=primary>Start the map pull</button></form>"
@@ -4457,14 +4755,20 @@ def main(argv: list[str]) -> int:
     if a.command == "sync":
         if not a.source:
             p.error("sync needs --from")
-        done = sync(
-            a.source.rstrip("/"),
-            a.maps,
-            staging,
-            request_apply(staging),
-            online=internet_ok,
-            from_source=lambda m, st: pull_from_source(mb, m, st, mb.fetch_http),
-        )
+        try:
+            done = sync(
+                a.source.rstrip("/"),
+                a.maps,
+                staging,
+                request_apply(staging),
+                online=internet_ok,
+                from_source=lambda m, st: pull_from_source(mb, m, st, mb.fetch_http),
+                route=lambda: host_bearer(node_conf=a.conf / "node.json"),
+            )
+        except PathRefused as e:
+            # Not a failure: the timer asks again, and the part copied is kept.
+            print(e)
+            return 0
         print("copied" if done else "current")
         return 0
     # Left by a power cut in the middle of a root step: nothing will finish it.
