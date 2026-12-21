@@ -20,7 +20,8 @@ Commands:
 
   serve   the wizard itself, as user ftx-setup, on 127.0.0.1 behind nginx
   apply   as root: install the maps a pull left in staging (ftx-maps-apply.path)
-  sync    an access node: copy node A's maps into staging, then apply
+  sync    an access node: copy node A's maps into staging, then apply; over
+          the Wi-Fi mesh or a cable only, never HaLow (FML-ADR-091)
   code    write a new setup code's hash and print the code once
 
 Privilege split. The wizard downloads into its own staging directory and asks
@@ -39,6 +40,7 @@ import http.client
 import http.cookiejar
 import http.server
 import importlib.util
+import io
 import ipaddress
 import json
 import math
@@ -1298,6 +1300,102 @@ def pull_from_source(
     return not stats["failed"] and not mb.validate(staging / m["file"])
 
 
+#: The bearers a node may copy the host's maps over: the 2.4/5 GHz Wi-Fi mesh
+#: radio or an Ethernet cable, never HaLow or LoRa (Program Owner, 2026-12-21,
+#: FML-ADR-091). A store is up to the 25 GB card limit, which would hold a
+#: HaLow link, and the traffic sharing it, for days.
+MAP_COPY_BEARERS = frozenset({"wifi", "cable"})
+#: Bytes copied between checks that the path to the host is still one of those:
+#: a route can move to HaLow part way through a copy when the Wi-Fi link drops.
+ROUTE_CHECK_BYTES = 64 << 20
+#: Where ftx_mesh.py, which runs as root every 10 s, writes the interface the
+#: best route to the host leaves by. batman-adv's originator and translation
+#: table dumps need CAP_NET_ADMIN (net/batman-adv/netlink.c, GENL_UNS_ADMIN_PERM),
+#: which this process, user ftx-setup, does not have.
+ROUTE_FILE = Path("/run/fml-ftx/route-to-host.json")
+#: A route reading older than this is no reading: ftx_mesh.py has stopped.
+ROUTE_MAX_AGE_S = 30.0
+#: Why the last sync copied nothing, for a person to read (staging directory).
+SYNC_WAITING = "sync-waiting.txt"
+
+
+class PathRefused(SetupError):
+    """The route to the host is not one maps may be copied over."""
+
+
+def host_bearer(
+    route_file: Path = ROUTE_FILE,
+    node_conf: Path = Path("/etc/fml-ftx/node.json"),
+    sys_net: Path | None = None,
+    now: Callable[[], float] = lambda: time.clock_gettime(time.CLOCK_BOOTTIME),
+) -> str | None:
+    """Return the bearer the best route to the host leaves by, or None.
+
+    "cable" for the Ethernet uplink, the mesh radio's bearer ("wifi" or
+    "halow") for a radio, and None when it cannot be said: no reading, one
+    older than ROUTE_MAX_AGE_S, no route, or an interface that is neither. The
+    reading's time is CLOCK_BOOTTIME, which a clock step does not move, and
+    /run is empty after a reboot. Only the first hop is known: batman-adv
+    shows a node its next hop, not the path beyond it.
+    """
+    try:
+        reading = json.loads(route_file.read_text())
+        node = json.loads(node_conf.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(reading, dict) or not isinstance(node, dict):
+        return None
+    taken = reading.get("boottime")
+    if not isinstance(taken, (int, float)) or not 0 <= now() - taken <= ROUTE_MAX_AGE_S:
+        return None
+    interface = reading.get("interface")
+    if not isinstance(interface, str) or not interface:
+        return None
+    if interface == node.get("uplink_interface"):
+        return "cable"
+    for link in detect_mesh_links(sys_net or SYS_NET) or []:
+        if link["interface"] == interface:
+            return link["bearer"]
+    return None
+
+
+def check_path(route: Callable[[], str | None], staging: Path) -> None:
+    """Raise PathRefused, saying why in staging, unless maps may go this way."""
+    bearer = route()
+    if bearer in MAP_COPY_BEARERS:
+        return
+    why = (
+        f"the route to the host leaves by {bearer}"
+        if bearer
+        else "the route to the host is not known"
+    )
+    note = (
+        f"Waiting for a Wi-Fi mesh or cable path to the host: {why}. Maps are "
+        "copied only over the 2.4/5 GHz Wi-Fi mesh or an Ethernet cable "
+        "(FML-ADR-091); a part-copied map is kept and finished later.\n"
+    )
+    staging.mkdir(parents=True, exist_ok=True)
+    (staging / SYNC_WAITING).write_text(note)
+    raise PathRefused(note.strip())
+
+
+def copy_checked(
+    src: io.BufferedIOBase,
+    dst: io.BufferedIOBase,
+    route: Callable[[], str | None],
+    staging: Path,
+) -> None:
+    """Copy src to dst, checking the path every ROUTE_CHECK_BYTES."""
+    since = 0
+    while chunk := src.read(1 << 20):
+        dst.write(chunk)
+        since += len(chunk)
+        if since >= ROUTE_CHECK_BYTES:
+            dst.flush()
+            check_path(route, staging)
+            since = 0
+
+
 def sync(
     base: str,
     maps_dir: Path,
@@ -1306,21 +1404,27 @@ def sync(
     opener: Callable[..., Any] = http_get,
     online: Callable[[], bool] = lambda: False,
     from_source: Callable[[dict[str, Any], Path], bool] | None = None,
+    route: Callable[[], str | None] = lambda: None,
 ) -> bool:
     """Bring this node's maps to the host's set; True if anything changed.
 
-    The Program Owner's rule (2026-12-14): a node with normal internet
-    downloads each map itself over WAN; without it, it copies the host's store
-    over HaLow. A copy resumes with an HTTP range request and is checked
-    against the host's SHA-256 before the apply; a download is checked as ATAK
-    reads it, since tiles fetched at another time need not match byte for byte.
-    The sets are compared by map id, so a store made here is not copied again.
+    The Program Owner's rules: a node with normal internet downloads each map
+    itself over WAN (2026-12-14); without it, it copies the host's store only
+    over the Wi-Fi mesh or a cable, never HaLow (2026-12-21, FML-ADR-091).
+    route() names the bearer the route to the host leaves by; it is asked
+    before each store is copied and every ROUTE_CHECK_BYTES during it, and any
+    other answer raises PathRefused with the part copied kept. A copy resumes
+    with an HTTP range request and is checked against the host's SHA-256
+    before the apply; a download is checked as ATAK reads it, since tiles
+    fetched at another time need not match byte for byte. The sets are
+    compared by map id, so a store made here is not copied again.
     """
     with opener(f"{base}/maps/manifest.json") as r:
         remote = json.loads(r.read())
     local_path = maps_dir / "manifest.json"
     local = json.loads(local_path.read_text()) if local_path.exists() else {"maps": []}
     if [m["id"] for m in remote["maps"]] == [m["id"] for m in local["maps"]]:
+        (staging / SYNC_WAITING).unlink(missing_ok=True)
         return False
     staging.mkdir(parents=True, exist_ok=True)
     have_here = {m["id"] for m in local["maps"]}
@@ -1345,16 +1449,18 @@ def sync(
                 add.append({"id": m["id"], "title": m["title"]})
                 continue
             dest.unlink()
+        check_path(route, staging)
         have = dest.stat().st_size if dest.exists() else 0
         with opener(f"{base}/maps/{m['file']}", have) as r:
             if have and getattr(r, "status", 206) != 206:
                 have = 0  # the server ignored the range: start over
             with dest.open("ab" if have else "wb") as f:
-                shutil.copyfileobj(r, f, 1 << 20)
+                copy_checked(r, f, route, staging)
         if file_sha256(dest) != m["sha256"]:
             dest.unlink()
             raise SetupError(f"{m['file']} did not match the host's checksum")
         add.append({"id": m["id"], "title": m["title"]})
+    (staging / SYNC_WAITING).unlink(missing_ok=True)
     request({"add": add, "remove": [], "replace": True})
     return True
 
@@ -3942,7 +4048,7 @@ class Wizard:
                 "<p class=hint>The maps already here stay in use; the oldest are "
                 "removed only if the card would fill. Other nodes download the same "
                 "area themselves when they have internet, and otherwise copy it from "
-                "this one over HaLow.</p>"
+                "this one, over the Wi-Fi mesh or a cable only, never HaLow.</p>"
                 "<form method=post action=start>"
                 f"<input type=hidden name=csrf value={csrf}>"
                 "<button class=primary>Start the map pull</button></form>"
@@ -4654,14 +4760,20 @@ def main(argv: list[str]) -> int:
     if a.command == "sync":
         if not a.source:
             p.error("sync needs --from")
-        done = sync(
-            a.source.rstrip("/"),
-            a.maps,
-            staging,
-            request_apply(staging),
-            online=internet_ok,
-            from_source=lambda m, st: pull_from_source(mb, m, st, mb.fetch_http),
-        )
+        try:
+            done = sync(
+                a.source.rstrip("/"),
+                a.maps,
+                staging,
+                request_apply(staging),
+                online=internet_ok,
+                from_source=lambda m, st: pull_from_source(mb, m, st, mb.fetch_http),
+                route=lambda: host_bearer(node_conf=a.conf / "node.json"),
+            )
+        except PathRefused as e:
+            # Not a failure: the timer asks again, and the part copied is kept.
+            print(e)
+            return 0
         print("copied" if done else "current")
         return 0
     # Left by a power cut in the middle of a root step: nothing will finish it.

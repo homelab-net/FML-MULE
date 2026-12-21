@@ -67,6 +67,7 @@ by a new one, never edited in place. See `docs/adr/README.md`.
 | `FML-ADR-086` | The WAN overlay ACL is deny-by-default grants scoped to the assigned MULE | none |
 | `FML-ADR-087` | The EUD addressing roster is signed enrollment state carried by the Mission Trust Service | none |
 | `FML-ADR-089` | The M1 image carries its access point, ingress and Martin runtime, with Martin pre-seeded | TBR-NET-05, TBR-HA-01, TBR-LINUX-01, TBR-CARRIER-01 |
+| `FML-ADR-091` | Maps cross the mesh only over the Wi-Fi mesh radio or a cable | TBR-RF-01 |
 
 ### SELECTED PRINCIPLE
 
