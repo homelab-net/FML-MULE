@@ -993,7 +993,11 @@ time the wizard's page is opened, so block from the wizard.
 
 ## 9. Offline maps on phones (*untested on phones*)
 
-- **ATAK, main path: the live map.** Tap "live map" on the portal
+- **ATAK, main path: the live map.** The ATAK file a person joins with
+  already holds each map's live source (B-7, *untested on ATAK*), so after
+  joining they pick the map in ATAK's map list. Maps added after the file was
+  made are not in it, and neither is anything in the iTAK file. Otherwise tap
+  "live map" on the portal
   (`http://maps.<domain>/sources/<id>.xml`) and open the file with ATAK's
   Import Manager, or copy it into `atak/mobac/mapsources/` (where ATAK's
   imagery scanner looks for map source files), then pick it in the map list. Each node answers

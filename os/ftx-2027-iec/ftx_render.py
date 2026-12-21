@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from string import Template
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 import yaml
 
@@ -1054,7 +1055,7 @@ def map_source_xml(m: dict[str, Any], domain: str) -> str:
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         "<customMapSource>\n"
-        f"  <name>{m['title']}</name>\n"
+        f"  <name>{xml_escape(str(m['title']))}</name>\n"
         f"  <minZoom>{m['min_zoom']}</minZoom>\n"
         f"  <maxZoom>{m['max_zoom']}</maxZoom>\n"
         f"  <tileType>{m['format']}</tileType>\n"

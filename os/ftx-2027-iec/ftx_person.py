@@ -11,13 +11,19 @@ from __future__ import annotations
 
 import hashlib
 import html
+import io
 import json
+import re
 import secrets
+import sys
 import threading
 import time
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, Protocol
 
 #: The app and the end of OpenTAKServer's file name for it (1.8.4, generate_zip).
@@ -27,6 +33,13 @@ LINK_S = 60 * 60
 AFTER_DOWNLOAD_S = 10 * 60
 #: Making a key takes a Pi a few seconds.
 MAKE_TIMEOUT_S = 60
+#: Each map's ATAK source, as ftx_render.map_source_xml writes it on the node.
+#: They go into the Android file, so ATAK has the maps once it imports it (B-7).
+MAP_SOURCES = Path("/var/lib/fml-ftx/www/sources")
+#: A map id as a source's file name may carry it into the package.
+SOURCE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+#: A data package's list of what it holds (OpenTAKServer 1.8.4, generate_zip).
+MANIFEST = "MANIFEST/manifest.xml"
 
 
 class Session(Protocol):
@@ -81,7 +94,74 @@ def connection_files(api: Session, name: str, host: str) -> dict[str, bytes]:
             call(api, "/api/data_packages?hash=" + item["hash"], host, "DELETE")
     if set(files) != set(APPS):
         raise PersonError("the TAK server did not make the file")
+    sources = map_sources()
+    if sources:
+        try:
+            files["android"] = with_map_sources(files["android"], sources)
+        except PersonError as e:
+            # The file still connects the person; the maps can be added by hand.
+            print(f"ftx-person: the Android file has no maps: {e}", file=sys.stderr)
     return files
+
+
+def map_sources(folder: Path | None = None) -> dict[str, bytes]:
+    """Return each map's ATAK source by map id, or none if there are no maps."""
+    found: dict[str, bytes] = {}
+    for path in sorted((folder or MAP_SOURCES).glob("*.xml")):
+        if not SOURCE_NAME.fullmatch(path.stem):
+            continue
+        try:
+            found[path.stem] = path.read_bytes()
+        except OSError:
+            continue  # being replaced by a map change: the rest still go
+    return found
+
+
+def _zip(entries: dict[str, bytes]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in entries.items():
+            z.writestr(name, data)
+    return out.getvalue()
+
+
+def with_map_sources(package: bytes, sources: dict[str, bytes]) -> bytes:
+    """Return ATAK's connection file with the map sources in its inner package.
+
+    OpenTAKServer's ATAK file is an outer package holding one inner package: the
+    settings, the server's authority and the person's certificate, each listed in
+    the inner MANIFEST/manifest.xml. The sources go beside them and into that
+    list, so one import connects the person and adds the maps. Every other entry
+    is copied unchanged. Raises PersonError if the file is not laid out so.
+    """
+    if not sources:
+        return package
+    try:
+        outer = zipfile.ZipFile(io.BytesIO(package))
+        packed = [n for n in outer.namelist() if n.endswith(".zip")]
+        if len(packed) != 1:
+            raise PersonError("the file does not hold one inner package")
+        inner = zipfile.ZipFile(io.BytesIO(outer.read(packed[0])))
+        names = inner.namelist()
+        prefs = [n for n in names if n.endswith("/preference.pref")]
+        if len(prefs) != 1 or MANIFEST not in names:
+            raise PersonError("the inner package has no settings or no list")
+        listed = ET.fromstring(inner.read(MANIFEST))  # noqa: S314 (our own server)
+        contents = listed.find("Contents")
+        if contents is None:
+            raise PersonError("the inner package's list has no contents")
+        folder = prefs[0].rpartition("/")[0]
+        added = {f"{folder}/{i}.xml": data for i, data in sorted(sources.items())}
+        for entry in added:
+            ET.SubElement(contents, "Content", ignore="false", zipEntry=entry)
+        kept = {n: inner.read(n) for n in names if n != MANIFEST}
+        manifest = ET.tostring(listed, encoding="utf-8")
+        repacked = _zip({**kept, **added, MANIFEST: manifest})
+        return _zip(
+            {n: repacked if n == packed[0] else outer.read(n) for n in outer.namelist()}
+        )
+    except (zipfile.BadZipFile, ET.ParseError, KeyError, ValueError) as e:
+        raise PersonError(f"the file could not be read: {e}") from e
 
 
 class Links:
