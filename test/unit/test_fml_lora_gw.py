@@ -1730,3 +1730,65 @@ def test_the_gateway_lets_go_of_a_phone_that_connects_itself() -> None:
     assert asyncio.run(g.proxy_send(late)) is False and not g.proxies
     g.direct = {k: t - gw.DIRECT_S for k, t in g.direct.items()}
     assert not g.connected_itself(late)  # silent again: LoRa may speak for it
+
+
+#: Characters XML 1.0 refuses even as a reference (section 2.2), as a radio's
+#: name or a LoRa message can carry them: NUL, bell, vertical tab, escape.
+NOT_XML = "\x00\x07\x0b\x1b"
+
+
+def test_a_lora_message_with_control_characters_still_makes_cot() -> None:
+    out = only(
+        tr().from_lora(
+            gw.LoraIn("text", NODE, f"R{NOT_XML}1", text=f"ok{NOT_XML}then"),
+            now=1.0,
+            wall=1.0,
+        )
+    )
+    ev = ET.fromstring(out.xml)  # noqa: S314 (built by the module under test)
+    assert ev.find("detail/remarks").text == "okthen"
+    assert ev.find("detail/__chat").get("senderCallsign") == "R1"
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda s: gw.build_geochat(s, IP_UID, ROOM, ROOM, s),
+        lambda s: gw.build_pli(s, IP_UID, (1.0, 2.0, 3.0), remarks=s),
+        lambda s: gw.build_node_position(s, IP_UID, (1.0, 2.0, 3.0), "node"),
+    ],
+)
+def test_every_cot_the_gateway_builds_is_well_formed(build: Any) -> None:  # noqa: ANN401
+    ET.fromstring(build(f"a{NOT_XML}b\tc\u00e9\U0001f600"))  # noqa: S314
+
+
+def _sent(text: str) -> list:
+    # The shortest room, sender and uid leave the most of the payload for text.
+    tiny = gw.Translator(GW_UID, frozenset({"O"}), "tak", 60.0)
+    return tiny.from_tak(chat_xml("A", "u1", "O", "O", text), 1.0)
+
+
+def test_a_chat_the_far_gateway_would_refuse_is_refused_here() -> None:
+    """Bug hunt: up to 214 bytes fit the payload, but GeoChat.message is 200."""
+    acts = _sent("x" * (gw.MESSAGE_MAX + 1))
+    assert any(isinstance(a, gw.Refused) for a in acts)
+    assert not any(isinstance(a, gw.LoraOut) for a in acts)
+
+
+def test_a_chat_the_far_gateway_reads_is_sent() -> None:
+    out = only([a for a in _sent("x" * gw.MESSAGE_MAX) if isinstance(a, gw.LoraOut)])
+    pytest.importorskip("meshtastic")
+    payload, _port = gw.encode(out, GW_UID)
+    assert gw.read_takpacket(payload).text == "x" * gw.MESSAGE_MAX
+
+
+@pytest.mark.parametrize("asked", ["IP1", "IP9"])
+def test_a_lora_direct_message_reaches_a_phone_under_its_new_name(asked: str) -> None:
+    """Bug hunt: it went out addressed to the name the phone had given up."""
+    t = tr()
+    t.from_tak(pli_xml("IP1", IP_UID), 0)
+    t.from_tak(pli_xml("IP9", IP_UID), 1)  # the phone renames itself
+    ev = _parsed(only(t.from_lora(gw.LoraIn("chat", NODE, "LORA1", asked, "dm"))))
+    assert ev.find("detail/__chat").get("id") == IP_UID
+    assert ev.find("detail/__chat").get("chatroom") == "IP9"
+    assert ev.find("detail/marti/dest").get("callsign") == "IP9"

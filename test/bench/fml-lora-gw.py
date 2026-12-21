@@ -397,6 +397,25 @@ def _event(
     return ev, ET.SubElement(ev, "detail")
 
 
+#: Characters XML 1.0 refuses even as a character reference (section 2.2).
+#: ElementTree writes them as they are, so CoT carrying one does not parse.
+XML_ILLEGAL = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def cot_bytes(ev: ET.Element) -> bytes:
+    """Serialise CoT the gateway built, without characters XML refuses.
+
+    A radio's name or a LoRa message can carry control characters; dropping
+    them keeps the rest of the message rather than losing it at the server.
+    """
+    for el in ev.iter():
+        if el.text:
+            el.text = XML_ILLEGAL.sub("", el.text)
+        for key, value in list(el.attrib.items()):
+            el.attrib[key] = XML_ILLEGAL.sub("", value)
+    return ET.tostring(ev)
+
+
 def build_node_position(
     name: str,
     uid: str,
@@ -421,7 +440,7 @@ def build_node_position(
     ET.SubElement(det, "precisionlocation", {"geopointsrc": src, "altsrc": src})
     what = "fixed position typed into the radio" if fixed else "radio GPS position"
     ET.SubElement(det, "remarks").text = f"Meshtastic radio, {what}, via LoRa"
-    return ET.tostring(ev)
+    return cot_bytes(ev)
 
 
 def build_geochat(
@@ -469,7 +488,7 @@ def build_geochat(
     rem.text = text
     if room != chat_id:  # a direct message: let the server route it
         ET.SubElement(ET.SubElement(det, "marti"), "dest", {"callsign": room})
-    return ET.tostring(ev)
+    return cot_bytes(ev)
 
 
 def build_pli(
@@ -503,7 +522,7 @@ def build_pli(
     ET.SubElement(det, "__group", {"name": "Cyan", "role": "Team Member"})
     if remarks:
         ET.SubElement(det, "remarks").text = remarks
-    return ET.tostring(ev)
+    return cot_bytes(ev)
 
 
 def heartbeat_key(nodes_key: bytes) -> bytes:
@@ -722,6 +741,9 @@ class Translator:
     # uid -> (address, port) a phone named in its SA for its direct messages
     endpoints: dict[str, tuple[str, int]] = field(default_factory=dict)
     callsign_key: dict[str, str] = field(default_factory=dict)  # callsign -> uid
+    # uid -> the callsign it uses now. A renamed phone keeps its old name in
+    # callsign_key, so a message to either name finds it; it goes out under this.
+    current_callsign: dict[str, str] = field(default_factory=dict)
     # MESH uid -> (node, callsign): one entry per EUD behind a remote MULE
     mesh_eud: dict[str, tuple[str, str]] = field(default_factory=dict)
     last_pli: dict[str, float] = field(default_factory=dict)
@@ -883,10 +905,7 @@ class Translator:
         decision = decide_delivery(key, self.roster, default_recipient=None)
         if decision.delivery != "DELIVER" or decision.target is None:
             return [Refused(decision.reason or "unresolved")]
-        to_callsign = next(
-            (c for c, k in self.callsign_key.items() if k == decision.target),
-            decision.target,
-        )
+        to_callsign = self.current_callsign.get(decision.target, decision.target)
         xml = build_geochat(
             m.callsign, uid, to_callsign, decision.target, m.text, m.message_id
         )
@@ -989,6 +1008,7 @@ class Translator:
         if sender_uid:
             self.roster[sender_uid] = sender_uid
             self.callsign_key[sender] = sender_uid
+            self.current_callsign[sender_uid] = sender
         room, chat_id = chat.get("chatroom", ""), chat.get("id", "")
         text = rem.text.strip()
         if chat_id in self.rooms:
@@ -1010,6 +1030,11 @@ class Translator:
         framing = TAK_FRAMING_BYTES + (UID_FRAMING_BYTES if uid else 0)
         budget = LoraPayloadBudget(USABLE_BYTES, framing)
         if not fits_payload(text, sender + uid, to, budget):
+            return self._too_long(sender, uid)
+        # The payload can hold more than a field may: the far gateway's
+        # read_takpacket refuses a field over its limit, so it would be lost.
+        fields = ((text, MESSAGE_MAX), (sender, CALLSIGN_MAX), (to, TO_MAX))
+        if any(len(v.encode()) > limit for v, limit in fields):
             return self._too_long(sender, uid)
         if uid:
             self.sent_uid[uid] = time.monotonic()
@@ -1033,6 +1058,7 @@ class Translator:
         callsign = contact.get("callsign", uid) if contact is not None else uid
         self.roster[uid] = uid
         self.callsign_key[callsign] = uid
+        self.current_callsign[uid] = callsign
         direct = (
             parse_endpoint(contact.get("endpoint", "")) if contact is not None else None
         )

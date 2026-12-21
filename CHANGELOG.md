@@ -14,6 +14,18 @@ this program needs them visible:
 
 ## Unreleased
 
+### Gateway: faults from a code hunt
+
+- A radio name or LoRa message with control characters (NUL, bell, escape)
+  made CoT that does not parse, so the server dropped it. The gateway now
+  leaves out the characters XML refuses and keeps the rest.
+- A chat whose text fits the 231-byte payload but is over GeoChat's 200 bytes
+  is refused at the sending gateway, with the usual reply to its sender. The
+  far gateway refused it, so it was lost without a word.
+- A LoRa direct message to a phone that had renamed itself went out under the
+  phone's old name, which the server no longer knows. It now goes out under
+  the name the phone uses now, whichever name it was sent to.
+
 ### The bench gateway keeps the iOS app's GeoChat messageId
 
 Meshtastic's iOS app carries a GeoChat's `messageId` after the sender's uid in
