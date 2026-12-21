@@ -498,9 +498,10 @@ simulated 2.7.26 radio exposed as a USB serial port; no real radio yet):
 What the nodes set, and what to set by hand on the file path:
 
 - **Firmware 2.7.26 on every radio**, phone radios, trackers and the gateway
-  radio alike. Do not mix in 2.8.x. A node refuses to set up a new gateway
-  radio that reports any other release, and says so; flash it and plug it in
-  again.
+  radio alike. Do not mix in 2.8.x. A node still sets up a gateway radio that
+  reports any other release, but warns that it is off the pinned baseline (in
+  the install output and `journalctl -u ftx-lora-gw`); flash 2.7.26 and plug it
+  in again to be on the tested baseline.
 - **Primary channel:** a private name (the `channel_name` in
   `deployment.yml`) and a new random 32-byte key, shared by QR from the app.
   The gateway refuses to start on a default channel.

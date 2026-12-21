@@ -14,6 +14,13 @@ this program needs them visible:
 
 ## Unreleased
 
+### A radio on other firmware is set up with a warning (B-5)
+
+The firmware check no longer refuses a radio that reports a release other than
+2.7.26, or none: it sets the radio up and warns that it is off the pinned
+baseline, naming what to flash (Program Owner, 2026-12-21). TAK traffic from
+2.8.0 radios still does not reach the gateway (B-19).
+
 ### Gateway: faults from a code hunt
 
 - A radio name or LoRa message with control characters (NUL, bell, escape)
