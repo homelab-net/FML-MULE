@@ -22,6 +22,15 @@ and checks four cases: bootstrap fails, the server fails, both succeed, and a
 live restart fails. 16 of 16 checks pass with the drop-in and 9 fail without
 it. A Pi boot (O-1) is still to do.
 
+### The bench gateway keeps the iOS app's GeoChat messageId
+
+Meshtastic's iOS app carries a GeoChat's `messageId` after the sender's uid in
+`Contact.device_callsign`, as `<uid>|<messageId>`. The gateway took the whole
+string as the uid, so it refused it, and each relay minted a new `messageId`.
+It now splits the two, keeps the `messageId`, and drops repeated chats by
+sender and `messageId`, so two senders who happen to reuse an id are both
+relayed. `SIMULATED`: unit tests only. The Android app is unchecked.
+
 ### Option A's detection thresholds are set, and the iTAK relay is accepted
 
 The Owner set option A's partition entry at 20 s with no relayed probe and exit

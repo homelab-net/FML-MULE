@@ -22,6 +22,8 @@ first member it keeps the originator address fixed whichever radio drops.
 from __future__ import annotations
 
 import json
+import os
+import re
 import subprocess
 import sys
 import time
@@ -41,6 +43,16 @@ SYSTEMCTL = "/usr/bin/systemctl"
 #: A supplicant that has run this long without its radio gaining carrier is
 #: started again. A mesh point has carrier once it has joined, even alone.
 STUCK_S = 60.0
+#: Where an access node's route to the host is written for the map sync
+#: (ftx_setup.py host_bearer), which runs as user ftx-setup: batman-adv's
+#: originator and translation table dumps need CAP_NET_ADMIN
+#: (net/batman-adv/netlink.c, GENL_UNS_ADMIN_PERM). Read with ROUTE_MAX_AGE_S
+#: there, three runs of this timer.
+ROUTE_FILE = Path("/run/fml-ftx/route-to-host.json")
+#: batctl translate sends one UDP packet to resolve the host's address and
+#: waits up to five times 200 ms (batctl functions.c, resolve_mac).
+BATCTL_TIMEOUT_S = 10.0
+MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 Inventory = list[dict[str, Any]]
 
 
@@ -184,6 +196,72 @@ def reconcile(
         update(args)
 
 
+def originator_interface(table: str, originator: str) -> str | None:
+    """Return the interface of the best route to originator, or None.
+
+    table is `batctl meshif bat0 originators`: one line per originator and
+    neighbour, the best marked "*", the outgoing interface last in brackets
+    (batctl originators.c: " %c <originator> <last seen> (<quality>)
+    <next hop> [%10s]").
+    """
+    for line in table.splitlines():
+        parts = line.split()
+        if len(parts) < 2 or parts[0] != "*" or parts[1].lower() != originator:
+            continue
+        tail = line.rstrip()
+        if tail.endswith("]") and "[" in tail:
+            return tail[tail.rindex("[") + 1 : -1].strip() or None
+    return None
+
+
+def _batctl(*args: str) -> str | None:
+    """Return batctl's output for bat0, or None when it cannot answer."""
+    try:
+        result = subprocess.run(  # noqa: S603
+            [BATCTL, "meshif", MESH, *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=BATCTL_TIMEOUT_S,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def route_interface(
+    host: str, batctl: Callable[..., str | None] = _batctl
+) -> str | None:
+    """Return the interface the best route to host leaves by, or None.
+
+    batctl translate names the originator that announces host's address;
+    the originator table names the interface of the best route to it. Only
+    the first hop: the path beyond the next hop is not known here.
+    """
+    words = (batctl("translate", host) or "").split()
+    originator = words[0].lower() if words else ""
+    if not MAC.fullmatch(originator):
+        return None
+    return originator_interface(batctl("originators") or "", originator)
+
+
+def publish_route(
+    node: dict[str, Any],
+    path: Path = ROUTE_FILE,
+    find: Callable[[str], str | None] = route_interface,
+    now: Callable[[], float] = lambda: time.clock_gettime(time.CLOCK_BOOTTIME),
+) -> None:
+    """Write an access node's route to the host for the map sync to read."""
+    if node.get("role") != "access" or not node.get("authority"):
+        return
+    reading = {"interface": find(node["authority"]), "boottime": now()}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(reading) + "\n")
+    tmp.chmod(0o644)
+    os.replace(tmp, path)
+
+
 if __name__ == "__main__":
     MANIFEST = Path(sys.argv[1] if len(sys.argv) > 1 else "/etc/fml-ftx/node.json")
     for radio in stuck(
@@ -193,3 +271,7 @@ if __name__ == "__main__":
     ):
         restart(radio)
     reconcile(MANIFEST)
+    try:
+        publish_route(json.loads(MANIFEST.read_text()))
+    except OSError as e:  # the sync then reads an old or no route, and waits
+        print(f"route to the host not written: {e}", file=sys.stderr)

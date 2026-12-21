@@ -936,8 +936,15 @@ internet, and makes accounts for others. Before a pull it estimates the size
 and the time from a sample of tiles over the node's connection, and warns when
 the card cannot hold it. Access nodes get the host's maps by themselves: a node
 with internet downloads the same area itself, and one without copies it from
-the host over HaLow (the Program Owner's rule, 2026-12-14). What it does not do
-yet is in backlog item B-16.
+the host, but only over the Wi-Fi mesh or an Ethernet cable, never HaLow
+(`FML-ADR-091`, the Program Owner's rule of 2026-12-21, replacing the HaLow copy
+of 2026-12-14). So stage the maps before the nodes spread out: with the nodes
+side by side on the Wi-Fi mesh, or joined by cable. A node that reaches the host
+only over HaLow copies nothing and says why in
+`/var/lib/fml-ftx/setup/sync-waiting.txt`; it carries on from where it stopped
+once a Wi-Fi or cable path is back. The node checks only its first hop: on a
+line of three nodes, a Wi-Fi first hop with HaLow beyond it is not caught
+(`UNVERIFIED`). What the wizard does not do yet is in backlog item B-16.
 
 If the wizard reports **Administrator sign-in unavailable**, wait for
 the local TAK service to recover. Select **Return to sign-in** and try
