@@ -86,7 +86,11 @@ def ask(url: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
 
 
 def photos(bbox: list[float]) -> list[dict[str, Any]]:
-    """List every photo of the area from its newest year, with where it is."""
+    """List every photo of the area, with where it is and the year it was flown.
+
+    Every year is kept: NAIP flies a state at a time, so the newest year over
+    the whole box can miss part of it. over() puts each square's newest first.
+    """
     found: list[dict[str, Any]] = []
     url, body = SEARCH, {"collections": ["naip"], "bbox": bbox, "limit": 250}
     while True:
@@ -96,11 +100,13 @@ def photos(bbox: list[float]) -> list[dict[str, Any]]:
         if link is None or not page["features"]:
             break
         url, body = link["href"], link.get("body") or body
-    years = [int(p["properties"]["naip:year"]) for p in found]
     return [
-        {"bbox": p["bbox"], "href": p["assets"]["image"]["href"]}
-        for p, year in zip(found, years, strict=True)
-        if year == max(years)
+        {
+            "bbox": p["bbox"],
+            "href": p["assets"]["image"]["href"],
+            "year": int(p["properties"]["naip:year"]),
+        }
+        for p in found
     ]
 
 
@@ -122,16 +128,24 @@ def to_degrees(mx: float, my: float) -> tuple[float, float]:
 
 
 def over(x: int, y: int, listed: list[dict[str, Any]]) -> list[str]:
-    """Addresses of the photos touching a square, the nearest middle first."""
+    """Addresses of the photos touching a square: newest year first, then nearest.
+
+    picture() fills the square from each in turn, so an older photo only fills
+    what the newer ones leave empty.
+    """
     west, south, east, north = cell_bounds(x, y)
     (w, s), (e, n) = to_degrees(west, south), to_degrees(east, north)
     hits = [
-        (math.dist(((a + c) / 2, (b + d) / 2), ((w + e) / 2, (s + n) / 2)), p["href"])
+        (
+            -p.get("year", 0),
+            math.dist(((a + c) / 2, (b + d) / 2), ((w + e) / 2, (s + n) / 2)),
+            p["href"],
+        )
         for p in listed
         for a, b, c, d in [p["bbox"]]
         if a < e and c > w and b < n and d > s
     ]
-    return [href for _, href in sorted(hits)]
+    return [href for _, _, href in sorted(hits)]
 
 
 def signed(href: str) -> str:
@@ -258,15 +272,18 @@ def closest(
     """Choose the squares whose zoom 19 fits in room, from their zoom 18 sizes."""
     if not order:
         return []
-    base = {c: tile_size(db, *c, BASE_DETAIL) or 0 for c in order}
+    base = {c: tile_size(db, *c, BASE_DETAIL) for c in order}
     made = {c: n for c in order if (n := tile_size(db, *c, CLOSEST)) is not None}
-    under = sum(base[c] for c in made)
+    under = sum(base[c] or 0 for c in made)
     ratio = sum(made.values()) / under if under else CLOSEST_RATIO
     chosen: list[Job] = []
     for c in order:
         if c in made:
             continue
-        room -= int(base[c] * ratio * FILE_OVERHEAD)
+        size = base[c]
+        if size is None:
+            continue  # no zoom 18 yet: zoom 19 alone would leave a gap under it
+        room -= int(size * ratio * FILE_OVERHEAD)
         if room < 0:
             break
         chosen.append((*c, CLOSEST))
@@ -357,6 +374,9 @@ def run(a: argparse.Namespace) -> int:
             "bounds": f"{w},{s},{e},{n}",
             "minzoom": str(least),
             "maxzoom": str(deepest),
+            # The photos' squares come from NAIP, not the map server a node
+            # with internet would download from, so nodes copy this store.
+            mb.COPY_ONLY_KEY: "NAIP photo tiles at zoom 17 and deeper",
         },
     )
     db.close()
