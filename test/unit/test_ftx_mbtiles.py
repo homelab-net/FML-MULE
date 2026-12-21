@@ -6,10 +6,13 @@ tile in the wrong place and still looks like a working map.
 
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import sqlite3
 import sys
 import threading
+import urllib.error
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -135,6 +138,26 @@ def test_build_refuses_mixed_formats(tmp_path: Path) -> None:
         )
 
 
+def test_a_resumed_build_refuses_tiles_in_another_format(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bug hunt: a resume in a new format made a store phones read only in part."""
+    monkeypatch.setattr(mb, "BATCH_TILES", 2)
+    out, url, jpeg = tmp_path / "r.mbtiles", "https://t/{z}/{y}/{x}", b"\xff\xd8\xff0"
+    stops = iter([False, True])
+
+    def build(tile: bytes, stop: Callable[[], bool] | None = None) -> dict[str, int]:
+        return mb.build(
+            out, url, "S", "R", BBOX, (10, 12),
+            fetch=lambda _u: tile, sleep=lambda _s: None, stop=stop,
+        )  # fmt: skip
+
+    first = build(jpeg, lambda: next(stops))
+    assert 0 < first["fetched"] < mb.count(BBOX, (10, 12))  # stopped part way
+    with pytest.raises(mb.MapError, match="mixed"):
+        build(mb.png_solid((0, 0, 0)))
+
+
 def test_failed_tiles_are_counted_not_hidden(tmp_path: Path) -> None:
     def fetch(_url: str) -> bytes:
         raise OSError("unreachable")
@@ -150,6 +173,69 @@ def test_failed_tiles_are_counted_not_hidden(tmp_path: Path) -> None:
         sleep=lambda _s: None,
     )
     assert stats["failed"] == mb.count(BBOX, (10, 10)) and stats["fetched"] == 0
+
+
+def test_a_body_cut_short_is_one_failed_tile_and_the_rest_are_kept(
+    tmp_path: Path,
+) -> None:
+    """Bug hunt: one IncompleteRead ended the whole build and lost its batch."""
+    tile, seen = mb.png_solid((1, 2, 3)), []
+
+    def fetch(url: str) -> bytes:
+        seen.append(url)
+        if len(seen) == 1:
+            raise http.client.IncompleteRead(b"\x89PNG", 1000)
+        return tile
+
+    slept: list[float] = []
+    out = tmp_path / "cut.mbtiles"
+    stats = mb.build(out, "https://t/{z}/{y}/{x}", "S", "C", BBOX, (10, 11),
+                     fetch=fetch, sleep=slept.append, retries=1)  # fmt: skip
+    total = mb.count(BBOX, (10, 11))
+    assert (stats["failed"], stats["fetched"]) == (1, total - 1)
+    assert mb.validate(out) == []
+    # With one attempt there is nothing to wait for after the failure.
+    assert len(slept) == total - 1
+
+
+@pytest.mark.parametrize(("code", "asks"), [(404, 1), (403, 1), (429, 3), (503, 3)])
+def test_a_refused_tile_is_asked_for_once_and_a_busy_one_again(
+    tmp_path: Path, code: int, asks: int
+) -> None:
+    """Bug hunt: every 404 was asked for three times, with pauses between."""
+    seen: list[str] = []
+
+    def fetch(url: str) -> bytes:
+        seen.append(url)
+        raise urllib.error.HTTPError(url, code, "no", None, None)  # type: ignore[arg-type]
+
+    box = (BBOX[0], BBOX[1], BBOX[0] + 0.001, BBOX[1] + 0.001)  # one tile
+    stats = mb.build(tmp_path / "x.mbtiles", "https://t/{z}/{y}/{x}", "S", "X",
+                     box, (10, 10), fetch=fetch, sleep=lambda _s: None)  # fmt: skip
+    assert stats["failed"] == mb.count(box, (10, 10)) == 1
+    assert len(seen) == asks
+
+
+def test_a_second_build_into_a_file_keeps_its_metadata_whole(tmp_path: Path) -> None:
+    """Bug hunt: a narrower second build rewrote bounds and zooms for the file."""
+    tile = mb.png_solid((1, 2, 3))
+    out, (w, s, e, n) = tmp_path / "two.mbtiles", BBOX
+    corner = (w, s, (w + e) / 2, (s + n) / 2)
+    for box, zooms in ((BBOX, (10, 11)), (corner, (12, 12))):
+        mb.build(out, "https://t/{z}/{y}/{x}", "S", "T", box, zooms,
+                 fetch=lambda _u: tile, sleep=lambda _s: None)  # fmt: skip
+    meta = dict(sqlite3.connect(out).execute("SELECT name, value FROM metadata"))
+    assert [float(v) for v in meta["bounds"].split(",")] == pytest.approx(BBOX)
+    assert (meta["minzoom"], meta["maxzoom"]) == ("10", "12")
+
+
+@pytest.mark.parametrize("name", ["we#ird.mbtiles", "what?.mbtiles"])
+def test_a_store_whose_name_has_uri_characters_is_still_checked(
+    tmp_path: Path, name: str
+) -> None:
+    out = tmp_path / name
+    mb.synthetic(out, BBOX, (10, 10))
+    assert mb.validate(out) == []
 
 
 def test_only_built_in_sources_or_a_named_licence() -> None:

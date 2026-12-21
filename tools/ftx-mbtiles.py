@@ -31,6 +31,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import http.client
 import math
 import sqlite3
 import struct
@@ -56,6 +57,11 @@ SOURCES = {
         "USGS The National Map: US Topo (public domain)",
     ),
 }
+
+#: Metadata set on a store holding tiles no map server here can make again,
+#: such as ftx-map-photos.py's NAIP squares. A node copies such a store instead
+#: of downloading it from its recipe (ftx_setup.py pull_recipe, COPY_ONLY_KEY).
+COPY_ONLY_KEY = "ftx_copy_only"
 
 #: Tiles fetched between commits and progress reports: small enough that an
 #: interrupted build loses little, large enough to keep the workers busy.
@@ -210,7 +216,10 @@ def build(
         (z, c, r)
         for z, c, r in db.execute("SELECT zoom_level, tile_column, tile_row FROM tiles")
     }
-    fmt: str | None = None
+    # A resumed file sets the format: a source that now answers in another one
+    # would leave a store phones read only in part.
+    row = db.execute("SELECT tile_data FROM tiles LIMIT 1").fetchone()
+    fmt: str | None = detect_format(row[0]) if row else None
     stats = {"fetched": 0, "skipped": 0, "failed": 0, "bytes": 0}
     total = count(bbox, zooms)
 
@@ -219,8 +228,20 @@ def build(
         for attempt in range(retries):
             try:
                 data = fetch(template.format(z=z, x=x, y=y))
-            except (urllib.error.URLError, OSError):
-                sleep(delay * (2**attempt) + 1)
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+                # HTTPException: a body cut short (IncompleteRead) is one failed
+                # tile, not the end of the build. A refusal (404, 403) will not
+                # change on asking again; too many requests (429) and a
+                # timeout (408) may.
+                code = getattr(e, "code", None)
+                if (
+                    isinstance(code, int)
+                    and 400 <= code < 500
+                    and code not in (408, 429)
+                ):
+                    break
+                if attempt + 1 < retries:
+                    sleep(delay * (2**attempt) + 1)
                 continue
             sleep(delay)
             return z, x, y, data
@@ -272,6 +293,16 @@ def build(
         row = db.execute("SELECT tile_data FROM tiles LIMIT 1").fetchone()
         fmt = detect_format(row[0]) if row else "jpg"
     w, s, e, n = bbox
+    lo, hi = zooms
+    # A file built before, for another box or zooms, keeps those tiles: the
+    # metadata describes the whole file, not only this call's part.
+    try:
+        old = dict(db.execute("SELECT name, value FROM metadata"))
+        ow, os_, oe, on = (float(v) for v in old["bounds"].split(","))
+        w, s, e, n = min(w, ow), min(s, os_), max(e, oe), max(n, on)
+        lo, hi = min(lo, int(old["minzoom"])), max(hi, int(old["maxzoom"]))
+    except (KeyError, ValueError):
+        pass  # a new file, or one without usable metadata
     set_metadata(
         db,
         {
@@ -282,9 +313,9 @@ def build(
             "description": f"Copied from {template.split('/{z}')[0]}",
             "attribution": attribution,
             "bounds": f"{w},{s},{e},{n}",
-            "center": f"{(w + e) / 2},{(s + n) / 2},{zooms[0]}",
-            "minzoom": str(zooms[0]),
-            "maxzoom": str(zooms[1]),
+            "center": f"{(w + e) / 2},{(s + n) / 2},{lo}",
+            "minzoom": str(lo),
+            "maxzoom": str(hi),
         },
     )
     db.close()
@@ -353,7 +384,8 @@ def validate(path: Path) -> list[str]:
         return [f"{path} does not exist"]
     problems: list[str] = []
     try:
-        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        # as_uri escapes "#" and "?", which a bare file: URI reads as its end.
+        db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
         cols = {r[1] for r in db.execute("PRAGMA table_info(tiles)")}
         if cols not in (TILE_COLUMNS, TILE_COLUMNS_ALPHA):
             problems.append(
