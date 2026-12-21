@@ -115,6 +115,10 @@ server for the mesh is a heavier node than a leaf that only serves itself.
   (`FML-ADR-049`).
 - One routable **per-deployment field prefix** (`FML-ADR-063`).
 - **One compute element** bounds it (`FML-ADR-021`, `TBR-COMP-01`).
+- **Maps cross the mesh only over the Wi-Fi mesh radio or a cable**, never
+  HaLow, LoRa or a WAN overlay (`FML-ADR-091`, the Program Owner, 2026-12-21). A
+  node checks the first hop of its route to the holder before and during a copy;
+  a node reached only by HaLow sources no peer maps.
 
 **Open (this design surfaces, does not decide):**
 
