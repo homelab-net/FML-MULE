@@ -1126,7 +1126,11 @@ hash and a counter, so a participant's radio cannot forge or replay it
 (Program Owner, 2026-12-18). The key, `NODES_KEY`, is made on the host and
 handed to each node it approves. A node joined before 2026-12-18 has no key,
 sends and accepts no heartbeat, and so never takes over by itself: set it up
-again from the host's page. A relay radio in between still repeats the
+again from the host's page. Node 2 counts the host's silence on LoRa only
+while its own gateway has been running without a break: if its radio is
+unplugged, or its gateway hangs or keeps restarting, it waits until the
+gateway has run for the full 3 minutes, rather than take a deafness of its own
+for a dead host (*simulated only*). A relay radio in between still repeats the
 heartbeat unless it is a ROUTER left at its default rebroadcast mode
 (section 7).
 

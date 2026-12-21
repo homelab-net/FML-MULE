@@ -14,6 +14,16 @@ this program needs them visible:
 
 ## Unreleased
 
+### Takeover: a standby that cannot hear does not count silence (code hunt)
+
+- The standby took the host's LoRa silence as a sign the host was dead even
+  when its own radio was unplugged or its own gateway had hung or kept
+  restarting. With the HaLow link down at the same time, it took over while
+  the host still served: two hosts. It now counts silence only while its own
+  LoRa gateway has run without a break (read from systemd), and waits until
+  the gateway has run for the full 3 minutes. A handover heartbeat is still
+  taken at once. Shown in unit tests only (`SIMULATED`).
+
 ### Phone file: a listing past the first page (code hunt)
 
 - The setup page took back a person's TAK connection file by reading one page

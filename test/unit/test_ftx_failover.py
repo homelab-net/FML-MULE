@@ -22,6 +22,12 @@ rp = fo._load("ftx_replica")
 
 S = fo.SILENCE_S
 NOW = 10_000.0
+#: A standby gateway that has listened since long before any test's silence.
+LONG_AGO = NOW - 10 * S
+
+
+def listening() -> float:
+    return LONG_AGO
 
 
 def hb(ago: float, epoch: int = 0, state: str = "up") -> dict:
@@ -49,10 +55,14 @@ def test_no_takeover_while_the_host_is_heard_on_lora() -> None:
 
 
 def test_takeover_after_silence_on_both_for_the_set_time() -> None:
-    assert fo.decide_standby(NOW, NOW - S, hb(S), True, 0)[0] == "promote"
+    def decide(halow: float, lora: float) -> str:
+        got = fo.decide_standby(NOW, halow, hb(lora), True, 0, listening_since=LONG_AGO)
+        return got[0]
+
+    assert decide(NOW - S, S) == "promote"
     # One second short on either path is not enough.
-    assert fo.decide_standby(NOW, NOW - S + 1, hb(S), True, 0)[0] == "wait"
-    assert fo.decide_standby(NOW, NOW - S, hb(S - 1), True, 0)[0] == "wait"
+    assert decide(NOW - S + 1, S) == "wait"
+    assert decide(NOW - S, S - 1) == "wait"
 
 
 def test_no_takeover_without_ever_hearing_the_host_on_lora() -> None:
@@ -141,6 +151,7 @@ def test_the_standby_promotes_after_three_silent_minutes(
             state=state,
             outage_file=state / fo.FAILOVER_STATE.name,
             heartbeat_file=beat,
+            listening=listening,
         )
 
     assert run(NOW)["action"] == "wait"  # HaLow just went down, host heard on LoRa
@@ -273,6 +284,7 @@ def test_wait_for_copy_from_heard_host(tmp_path: Path, planned: bool) -> None:
             state,
             beat,
             outage_file=state / fo.FAILOVER_STATE.name,
+            listening=listening,
         )["action"]
 
     manifest = state / "replica" / rp.MANIFEST
@@ -346,6 +358,7 @@ def test_interrupted_transfer_cannot_count_as_host_silence(
             state,
             beat,
             outage_file=state / fo.FAILOVER_STATE.name,
+            listening=listening,
         )["action"]
 
     beat.write_text(json.dumps(hb(0)))
@@ -387,7 +400,8 @@ def test_wall_clock_step_cannot_manufacture_silence(
     real_step = fo.step
     promotions = []
 
-    def check(now: float, *args: object, outage_file: Path) -> dict:
+    def check(now: float, *args: object, outage_file: Path, listening: object) -> dict:
+        assert listening is fo.gateway_listening_since  # what main passes
         return real_step(
             now,
             STANDBY,
@@ -399,6 +413,7 @@ def test_wall_clock_step_cannot_manufacture_silence(
             state,
             beat,
             outage_file=outage_file,
+            listening=lambda: NOW - S,
         )
 
     monkeypatch.setattr(fo, "step", check)
@@ -785,3 +800,94 @@ def test_the_gate_waits_for_carrier_on_the_bridge(tmp_path: Path) -> None:
     (tmp_path / "br0" / "carrier").write_text("1\n")
     assert fo.has_carrier("br0", tmp_path)
     assert not fo.has_carrier("nothere", tmp_path)
+
+
+# --- Hunt finding 3: the standby's own LoRa path ---------------------------------
+# LoRa silence tells a dead host from a broken HaLow link only while this
+# node's own gateway is listening. A standby whose radio was unplugged, or
+# whose gateway hung or kept restarting, heard nothing because of itself: with
+# HaLow down as well it took over, and there were two hosts.
+
+
+def test_no_takeover_on_silence_this_node_could_not_have_heard() -> None:
+    """The repro: last heartbeat 200 s ago, HaLow down 200 s, gateway just back."""
+    silent = S + 20
+    for listening in (None, NOW - 10, NOW - S + 1):
+        action, why = fo.decide_standby(
+            NOW, NOW - silent, hb(silent), True, 0, listening_since=listening
+        )
+        assert action == "wait", listening
+        assert "LoRa gateway" in why
+
+
+def test_takeover_once_this_node_has_listened_for_the_whole_silence() -> None:
+    for listening in (NOW - S, NOW - 10 * S):
+        got = fo.decide_standby(NOW, NOW - S, hb(S), True, 0, listening_since=listening)
+        assert got[0] == "promote"
+
+
+def test_a_handover_needs_no_proof_of_listening() -> None:
+    """A handover heartbeat was heard, so the path worked."""
+    beat = hb(5, state="handover")
+    assert fo.decide_standby(NOW, None, beat, True, 0)[0] == "promote"
+
+
+def test_a_future_listening_time_proves_nothing() -> None:
+    got = fo.decide_standby(NOW, NOW - S, hb(S), True, 0, listening_since=NOW + 1)
+    assert got[0] == "wait"
+
+
+def _silent_standby(tmp_path: Path, listening: object) -> list[int]:
+    state = _standby_files(tmp_path)
+    beat = tmp_path / "hb.json"
+    beat.write_text(json.dumps(hb(0)))
+    promoted: list[int] = []
+    for now in (NOW, NOW + S + 1):
+        fo.step(
+            now,
+            STANDBY,
+            DEP,
+            probe=lambda _addr: False,
+            rp=rp,
+            promote=lambda n: promoted.append(n) or n + 1,
+            step_down=lambda _hb: pytest.fail("step down"),
+            state=state,
+            outage_file=state / fo.FAILOVER_STATE.name,
+            heartbeat_file=beat,
+            listening=listening,
+        )
+    return promoted
+
+
+def test_the_standby_check_asks_how_long_its_gateway_has_listened(
+    tmp_path: Path,
+) -> None:
+    assert _silent_standby(tmp_path / "dead", lambda: None) == []
+    assert _silent_standby(tmp_path / "back", lambda: NOW + S - 5) == []
+    assert _silent_standby(tmp_path / "up", lambda: NOW - 1) == [0]
+
+
+@pytest.mark.parametrize(
+    ("shown", "want"),
+    [
+        ("ActiveState=active\nActiveEnterTimestampMonotonic=5000000\n", 5.0),
+        ("ActiveEnterTimestampMonotonic=5000000\nActiveState=active\n", 5.0),
+        ("ActiveState=activating\nActiveEnterTimestampMonotonic=5000000\n", None),
+        ("ActiveState=failed\nActiveEnterTimestampMonotonic=5000000\n", None),
+        ("ActiveState=active\nActiveEnterTimestampMonotonic=0\n", None),
+        ("ActiveState=active\nActiveEnterTimestampMonotonic=\n", None),
+        ("ActiveState=active\n", None),
+        ("", None),
+    ],
+)
+def test_the_gateways_listening_time_is_read_from_systemd(
+    shown: str, want: float | None
+) -> None:
+    assert fo.parse_listening_since(shown) == want
+
+
+def test_no_systemd_answer_means_not_listening() -> None:
+    def fails(*_a: object, **_k: object) -> object:
+        raise OSError("no systemctl")
+
+    assert fo.gateway_listening_since(run=fails) is None

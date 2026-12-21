@@ -144,6 +144,9 @@ def main() -> int:
         "both radios carry the nodes' channel",
         all(sides[n].gw.nodes_ch == fr.NODES_CHANNEL_INDEX for n in sides),
     )
+    # The standby's gateway listens from here on, as ftx_failover reads from
+    # systemd on a node (gateway_listening_since).
+    listening_since = time.monotonic()
 
     def send_raw(name: str, payload: bytes) -> None:
         radios[name].sendData(
@@ -187,6 +190,7 @@ def main() -> int:
             state=sides[name].state,
             heartbeat_file=sides[name].heard,
             outage_file=sides[name].state / fo.FAILOVER_STATE.name,
+            listening=lambda: listening_since,
         )
 
     host_node = {"role": "authority", "index": 1}

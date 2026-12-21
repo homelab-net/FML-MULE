@@ -21,7 +21,10 @@ On the standby (ftx_render.STANDBY_INDEX):
     down, not the host: the LoRa fallback carries positions and chat), before
     it holds a copy of the host, or when it has never heard the host's
     heartbeat at all (with no LoRa path a dead host and a broken link look the
-    same, and a takeover would make two hosts).
+    same, and a takeover would make two hosts);
+  - nor on LoRa silence its own gateway could not have heard: the gateway
+    must have run without a break for SILENCE_S (its radio unplugged, or the
+    gateway hung or restarting, the host's heartbeats went unheard here).
 
 On the host:
   - it steps down when it hears another host's heartbeat with a higher
@@ -71,6 +74,10 @@ SILENCE_S = 180.0
 #: The host's TAK port, which phones use: the standby's HaLow check.
 TAK_PORT = 8089
 PROBE_TIMEOUT_S = 5.0
+#: The standby's LoRa gateway (ftx_render plan). It exits when its radio goes
+#: and a hung one is restarted by its watchdog (units/ftx-lora-gw.service), so
+#: while it has stayed active its radio has been connected and its loop alive.
+GATEWAY_UNIT = "ftx-lora-gw.service"
 
 # --- BB-37: a host that starts holds its address back --------------------------
 # A host that comes back after its standby took over used to take the host's
@@ -145,12 +152,16 @@ def decide_standby(
     heartbeat: dict[str, Any] | None,
     have_copy: bool,
     own_epoch: int,
+    *,
+    listening_since: float | None = None,
 ) -> tuple[str, str]:
     """Return ("promote" or "wait", why) for the standby.
 
     ``halow_down_since`` is when the host's TAK port first stopped answering
     over HaLow, None while it answers. ``heartbeat`` is the newest host
     heartbeat heard on LoRa, with "heard_monotonic", "epoch" and "state".
+    ``listening_since`` is when this node's LoRa gateway last started and has
+    run since, None while it is not running: silence counts only from then.
     """
     if not have_copy:
         return "wait", "no copy of the host yet"
@@ -175,6 +186,18 @@ def decide_standby(
         return "wait", "unusable local IP outage time"
     if silent_halow < SILENCE_S:
         return "wait", f"the host has been silent for {int(silent_halow)} s"
+    # Hunt finding 3: a standby whose own radio or gateway died heard nothing
+    # because of itself, and with HaLow down too it made a second host.
+    listened = elapsed(now, listening_since)
+    if listened is None:
+        return "wait", (
+            "this node's LoRa gateway is not running, so the host's silence on "
+            "LoRa says nothing"
+        )
+    if listened < SILENCE_S:
+        return "wait", (
+            f"this node's LoRa gateway has listened for only {int(listened)} s"
+        )
     return "promote", (
         f"the host silent on HaLow for {int(silent_halow)} s and on LoRa for "
         f"{int(silent_lora)} s"
@@ -210,6 +233,49 @@ def standby_node(
     node["address"] = str(net.network_address + standby_index)
     node["authority"] = deployment["lan"]["authority_address"]
     return node
+
+
+def parse_listening_since(shown: str) -> float | None:
+    """Read systemctl show's ActiveState and ActiveEnterTimestampMonotonic.
+
+    org.freedesktop.systemd1(5): "ActiveEnterTimestampMonotonic, ... contain
+    CLOCK_REALTIME and CLOCK_MONOTONIC 64-bit microsecond timestamps of the
+    last time a unit left the inactive state, entered the active state, ...".
+    time.monotonic() reads the same CLOCK_MONOTONIC on Linux. Returns seconds
+    on that clock, or None unless the unit is active now.
+    """
+    props = dict(line.partition("=")[::2] for line in shown.splitlines())
+    if props.get("ActiveState") != "active":
+        return None
+    try:
+        usec = int(props.get("ActiveEnterTimestampMonotonic", ""))
+    except ValueError:
+        return None
+    return usec / 1_000_000 if usec > 0 else None
+
+
+def gateway_listening_since(
+    unit: str = GATEWAY_UNIT,
+    run: Callable[..., Any] = subprocess.run,
+) -> float | None:
+    """When this node's LoRa gateway last became active, if it is active now."""
+    try:
+        shown = run(
+            [
+                "/usr/bin/systemctl",
+                "show",
+                "--property=ActiveState",
+                "--property=ActiveEnterTimestampMonotonic",
+                unit,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=PROBE_TIMEOUT_S,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return parse_listening_since(shown)
 
 
 def tak_port_answers(address: str) -> bool:
@@ -493,8 +559,14 @@ def step(
     *,
     outage_file: Path,
     gate_file: Path = GATE_STATE,
+    listening: Callable[[], float | None] = lambda: None,
 ) -> dict[str, Any]:
-    """Run one check and act on it; return what was decided."""
+    """Run one check and act on it; return what was decided.
+
+    ``listening`` says since when the standby's LoRa gateway has run
+    (gateway_listening_since); by default never, so silence alone moves
+    nothing.
+    """
     own = rp.epoch(state)
     record = read_json(outage_file) or {}
     if node.get("role") == "authority":
@@ -535,7 +607,12 @@ def step(
         (replica / rp.PENDING).is_file() and (replica / rp.MANIFEST).is_file()
     )
     action, why = decide_standby(
-        now, record.get("halow_down_since"), heartbeat, have_copy, own
+        now,
+        record.get("halow_down_since"),
+        heartbeat,
+        have_copy,
+        own,
+        listening_since=listening(),
     )
     if action == "promote":
         if (
@@ -640,6 +717,7 @@ def main(argv: list[str] | None = None) -> int:
         lambda number: try_promote(rp, number, STATE),
         step_down,
         outage_file=FAILOVER_STATE,
+        listening=gateway_listening_since,
     )
     print(json.dumps({"ev": "failover check", **got}))
     return 0
