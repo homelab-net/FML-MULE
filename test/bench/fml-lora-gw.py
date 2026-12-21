@@ -267,6 +267,13 @@ PROXY_IDLE_S = 900.0
 #: After a phone's own position arrives from the server, it is connected itself:
 #: for this long the gateway opens no session on its behalf (BB-50).
 DIRECT_S = 60.0
+#: The wait before reconnecting to the server, doubled after each try that does
+#: not connect, up to RECONNECT_MAX_S, and back to the first once one connects.
+#: A fixed 2 s had the gateway and each of its sessions for people behind
+#: another node (up to PROXY_TOTAL) retry a server that was down every 2 s (bug
+#: hunt). The cap stays short of QUEUE_AGE_S, so held items outlive one wait.
+RECONNECT_FIRST_S = 2.0
+RECONNECT_MAX_S = 30.0
 #: The platform this program names in the positions it builds.
 GW_PLATFORM = "FML-LORA-GW"
 #: ATAK's default multicast groups, for a gateway with no TAK server behind it
@@ -1380,6 +1387,12 @@ async def read_frame(reader: asyncio.StreamReader) -> bytes | None:
             await reader.readexactly(e.consumed)
 
 
+def reconnect_delay(failures: int) -> float:
+    """Return the wait after ``failures`` tries in a row that did not connect."""
+    doublings = min(max(failures - 1, 0), 32)  # 2**32 is past any cap
+    return min(RECONNECT_FIRST_S * 2**doublings, RECONNECT_MAX_S)
+
+
 def lose_silent_server(writer: asyncio.StreamWriter) -> None:
     """Have the kernel drop a connection whose data stays unacknowledged."""
     sock, option = writer.get_extra_info("socket"), "TCP_USER_TIMEOUT"
@@ -2091,9 +2104,12 @@ class Gateway:
 
     async def proxy_loop(self, p: Proxy) -> None:
         """Hold one remote EUD's session open, reconnecting, until it goes idle."""
+        failures = 0
         while not p.released and time.monotonic() - p.last_used < PROXY_IDLE_S:
+            failures += 1
             try:
                 reader, p.writer = await self.connect()
+                failures = 1  # connected: the next wait starts over
                 lose_silent_server(p.writer)
                 p.writer.write(self.proxy_sa(p))
                 await p.writer.drain()
@@ -2129,7 +2145,7 @@ class Gateway:
             if p.writer is not None:
                 p.writer.close()
             p.writer = None
-            await asyncio.sleep(2)
+            await asyncio.sleep(reconnect_delay(failures))
         self.proxies.pop(p.uid, None)
         log("proxy closed" if p.released else "proxy closed (idle)", uid=p.uid)
 
@@ -2568,7 +2584,13 @@ class Gateway:
         if self.multicast:
             await self.multicast_session()
             return
+        await self.tak_loop()
+
+    async def tak_loop(self) -> None:
+        """Keep the server session up, waiting longer after each failed try."""
+        failures = 0
         while True:
+            connects = self.stats["connects"]
             try:
                 await self.session()
             except (OSError, ConnectionError, asyncio.LimitOverrunError) as e:
@@ -2576,7 +2598,8 @@ class Gateway:
             if self.writer is not None:
                 self.writer.close()
             self.writer = None
-            await asyncio.sleep(2)
+            failures = 1 if self.stats["connects"] != connects else failures + 1
+            await asyncio.sleep(reconnect_delay(failures))
 
 
 def main() -> None:

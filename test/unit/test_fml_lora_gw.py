@@ -13,6 +13,7 @@ import argparse
 import asyncio
 import base64
 import importlib.util
+import itertools
 import json
 import random
 import socket
@@ -2119,3 +2120,65 @@ def test_a_proxy_session_reads_past_an_event_over_the_limit(
 
     asyncio.run(run())
     assert len(taken) == 1 and b'uid="after"' in taken[0]
+
+
+def test_reconnect_waits_double_up_to_a_cap() -> None:
+    """Bug hunt: every session retried a server that was down every 2 s."""
+    waits = [gw.reconnect_delay(n) for n in range(1, 12)]
+    assert waits[0] == gw.RECONNECT_FIRST_S
+    for before, after in itertools.pairwise(waits):
+        assert after == min(2 * before, gw.RECONNECT_MAX_S)
+    assert waits[-1] == gw.RECONNECT_MAX_S
+    assert gw.reconnect_delay(10**6) == gw.RECONNECT_MAX_S  # no overflow
+
+
+def test_the_server_session_backs_off_and_starts_over_once_connected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    g = _bare_gateway()
+    calls, waits = [0], []
+
+    async def session() -> None:
+        calls[0] += 1
+        if calls[0] == 5:  # connects, then the server goes away
+            g.stats["connects"] += 1
+            raise ConnectionError("server closed")
+        raise OSError("connection refused")
+
+    async def sleep(delay: float, *args: object) -> None:
+        waits.append(delay)
+        if len(waits) == 7:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(g, "session", session)
+    monkeypatch.setattr(gw.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(g.tak_loop())
+    first = gw.RECONNECT_FIRST_S
+    assert waits == [gw.reconnect_delay(n) for n in (1, 2, 3, 4, 1, 2, 3)]
+    assert waits[:2] == [first, 2 * first]
+
+
+def test_a_proxy_session_backs_off_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    g, waits = _bare_gateway(), []
+    p = gw.Proxy("ANDROID-far-1", NODE, "FAR1", last_used=time.monotonic())
+
+    tries = [0]
+
+    async def connect() -> tuple:
+        tries[0] += 1
+        if tries[0] != 4:
+            raise OSError("connection refused")
+        reader = asyncio.StreamReader()
+        reader.feed_eof()  # connects, then the server goes away
+        return reader, _QuietWriter()
+
+    async def sleep(delay: float, *args: object) -> None:
+        waits.append(delay)
+        p.released = len(waits) == 6
+
+    g.connect = connect
+    monkeypatch.setattr(gw.asyncio, "sleep", sleep)
+    asyncio.run(g.proxy_loop(p))
+    assert waits == [gw.reconnect_delay(n) for n in (1, 2, 3, 1, 2, 3)]
+    assert waits[1] == 2 * gw.RECONNECT_FIRST_S

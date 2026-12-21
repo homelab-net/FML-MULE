@@ -53,6 +53,10 @@ this program needs them visible:
   another node), and the server could send the same event again after the
   reconnect. The long event is now read past, counted and logged, and the
   session carries on.
+- While the server was down, the gateway and each session it holds for
+  people behind another node tried again every 2 s. The wait now doubles
+  after each try that fails, from 2 s up to 30 s, and starts again at 2 s
+  once a try connects.
 
 ### Gateway: faults from a code hunt
 
