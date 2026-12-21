@@ -39,6 +39,7 @@ REQUIRED_CANDIDATES = (
     "chrony",
     "dnsmasq",
     "haproxy",
+    "haven",
     "hostapd",
     "kiwix",
     "kolibri",

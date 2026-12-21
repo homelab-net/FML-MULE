@@ -72,7 +72,16 @@ with the file `sudo python3 os/ftx-2027-iec/ftx_collect.py` prints on each node.
    `dmesg | grep -i morse` shows the firmware and board file loaded with no
    `CMD63` error, and `iw dev` lists a new interface (`wlan1`). If CMD63 fails,
    try once: `sudo modprobe -r morse; sleep 60; sudo modprobe morse` (a
-   workaround reported on the Morse forum), and note whether it helped.
+   workaround reported on the Morse forum), and note whether it helped. For
+   `cmd53` errors with `errno=-71`, power off and check that the HAT sits level
+   and fully down on the header: Haven traced those, on another MM6108 HAT, to
+   case standoffs lifting it (`docs/prior-art/haven.md`).
+
+   **Still no-go: is it the HAT or our kernel?** Boot Heltec's own OpenWrt image
+   for this HAT from a spare SD card on the same Pi. If the radio comes up
+   there, the fault is in this bundle; if it fails there too, suspect the HAT,
+   its seating or the Pi. This only finds the fault; the node goes back to its
+   own card afterwards.
 4. **Repeat steps 2 and 3 on node B.**
 5. **Link.** On each node, copy `halow-mesh.conf.example` to
    `/etc/fml-ftx/halow-mesh.conf`, fill in the channel, operating class and a
@@ -86,6 +95,14 @@ with the file `sudo python3 os/ftx-2027-iec/ftx_collect.py` prints on each node.
    ```
 
    Go if the peer appears and the ping loses nothing.
+
+   **Then compare widths.** Repeat this step at 1 MHz and at 2 MHz, changing
+   the channel and operating class on both nodes to a row of Morse's US table
+   for that width. Record throughput and signal for each, after the measurement
+   record above. A narrower channel is expected to reach further and carry
+   less; map tiles are the load most likely to suffer. Haven's scripts use
+   1 MHz (`docs/prior-art/haven.md`). The result is evidence for the channel
+   choice, which stays with `TBR-RF-02`.
 6. **Mesh.** On each node: `sudo ip addr flush dev wlan1; sudo ip link set wlan1
    master bat0`. A node installed by `install.sh` has `bat0` in `br0` already,
    with the Ethernet port as a second path, so a cable between the nodes may

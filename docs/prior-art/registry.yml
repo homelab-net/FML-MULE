@@ -3022,3 +3022,8 @@ candidates:
       Preserve the Debian snapshot and package manifest contract and replace
       mkosi through a superseding ADR, with debos as the first fallback.
     decision_questions: []
+  - id: haven
+    project: Haven MANET IP mesh radio
+    canonical_upstreams: [https://github.com/buildwithparallel/haven-manet-ip-mesh-radio]
+    state: BASELINED
+    evaluation_document: docs/prior-art/haven.md
