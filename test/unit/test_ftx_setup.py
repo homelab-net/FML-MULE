@@ -6,6 +6,7 @@ synthetic map stores. Nothing here has met a Pi, a phone or the USGS servers.
 
 from __future__ import annotations
 
+import functools
 import http.client
 import importlib.util
 import io
@@ -521,6 +522,78 @@ def test_failed_tiles_hold_the_maps_back(tmp_path: Path) -> None:
     pull.fetch = fail
     pull.run()
     assert "failed to download" in pull.state["error"] and asked == []
+
+
+def _no_wait(_s: float) -> None:
+    """Sleep for no time: the build's politeness delay, in a test."""
+
+
+def test_a_resumed_pull_projects_its_size_from_the_tiles_it_fetches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Finding setup-4: tiles a resumed pull already had counted as done with
+    # no bytes, so the size still to come was projected far too small and a
+    # pull that could not fit was let run.
+    monkeypatch.setattr(mb, "BATCH_TILES", 5)
+    monkeypatch.setattr(su, "PROJECTION_SAMPLE_TILES", 10)
+    monkeypatch.setattr(mb, "build", functools.partial(mb.build, sleep=_no_wait))
+    tile = mb.png_solid((10, 20, 30))
+    bbox = su.aor_bbox(38.03, -98.02)
+    maps = su.plan_maps(mb, bbox, 12, 11, stamp=0)
+    (tmp_path / "maps").mkdir()
+
+    def pull(free: int) -> su.Pull:
+        p = su.Pull(
+            mb,
+            tmp_path / "staging",
+            tmp_path / "maps",
+            maps,
+            bbox,
+            [].append,
+            workers=1,
+            fetch=lambda _u: tile,
+            free_bytes=lambda: free,
+        )
+        p.run()
+        return p
+
+    def interrupt(share: float) -> int:
+        """Keep the first share of each store; return the bytes still to fetch."""
+        kept = 0
+        for m in maps:
+            db = sqlite3.connect(tmp_path / "staging" / f"{m['id']}.mbtiles")
+            n = db.execute("SELECT count(*) FROM tiles").fetchone()[0]
+            db.execute("DELETE FROM tiles WHERE rowid > ?", (int(n * share),))
+            db.commit()
+            kept += db.execute("SELECT count(*) FROM tiles").fetchone()[0]
+            db.close()
+        return (sum(m["tiles"] for m in maps) - kept) * len(tile)
+
+    assert pull(10**12).state["finished"]
+    need = interrupt(0.8)
+    short = pull(su.DISK_RESERVE_BYTES + need // 2)
+    assert "not enough space" in short.state["error"]
+    assert not short.state["finished"]
+    need = interrupt(0.8)
+    room = pull(su.DISK_RESERVE_BYTES + 2 * need)
+    assert room.state["finished"] and not room.state["error"]
+
+
+def test_a_resumed_pull_waits_for_its_own_sample_before_projecting(
+    tmp_path: Path,
+) -> None:
+    pull = _pull(tmp_path, tmp_path / "maps", su.DISK_RESERVE_BYTES, [].append)
+    # Nearly all done from an earlier run; too few fetched now to judge size.
+    pull.state.update(
+        done=pull.state["total"] - 1,
+        fetched=su.PROJECTION_SAMPLE_TILES - 1,
+        bytes=10**9,
+    )
+    pull._make_room()
+    assert not pull.state["error"]
+    pull.state["fetched"] = su.PROJECTION_SAMPLE_TILES
+    pull._make_room()
+    assert "not enough space" in pull.state["error"]
 
 
 def test_two_taps_on_start_run_one_pull(

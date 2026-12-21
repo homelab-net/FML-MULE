@@ -38,6 +38,10 @@ this program needs them visible:
 - Two taps on Start could start two map pulls building the same files at
   once: both passed the "already running" check while the first was still
   checking for internet. Starting a pull is now one step at a time.
+- A map pull started again after a stop projected the space it still needed
+  from every tile done, counting the tiles it already had as costing nothing,
+  so it guessed far too little and could fill the card. It now projects from
+  the tiles it has fetched itself.
 
 ### Gateway: faults from a code hunt
 

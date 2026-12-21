@@ -877,6 +877,9 @@ class Pull:
             "done": 0,
             "total": sum(m["tiles"] for m in maps),
             "bytes": 0,
+            # Tiles fetched in this run: those a resumed pull already had
+            # are done but bring no bytes, so they are no sample of size.
+            "fetched": 0,
             "failed": 0,
             "removed": [],
             "error": "",
@@ -898,9 +901,10 @@ class Pull:
 
     def _make_room(self) -> None:
         done, have = self.state["done"], self.state["bytes"]
-        if done < PROJECTION_SAMPLE_TILES or not have:
+        fetched = self.state["fetched"]
+        if fetched < PROJECTION_SAMPLE_TILES or not have:
             return
-        need = (self.state["total"] - done) * have / done
+        need = (self.state["total"] - done) * have / fetched
         short = need - (self.free_bytes() - DISK_RESERVE_BYTES)
         if short <= 0:
             return
@@ -973,6 +977,7 @@ class Pull:
         data = self.fetch(url)
         with self._lock:
             self.state["bytes"] += len(data)
+            self.state["fetched"] += 1
         return data
 
 
