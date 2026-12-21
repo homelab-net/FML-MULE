@@ -443,17 +443,16 @@ if [ "$SOFT_ROLE" = authority ]; then
   # fails. The standby's copy and the nodes' Wi-Fi password both need that
   # check, and a host set up from the page had no certificate that passes it
   # (virtual nodes, 2026-12-18). Same exercise CA; no phone trusts more than
-  # before. A standby that takes over brings the host's.
-  if [ ! -e "$OTS_HOME/ca/ftx-browser" ]; then
-    web_host=$(python3 -c 'import sys,yaml; print("ots."+yaml.safe_load(open(sys.argv[1]))["domain"])' "$CONF/deployment.yml")
-    # openssl reads the CA key's passphrase from stdin, never from argv.
-    if sed -n 's/^OTS_CA_PASSWORD=//p' "$CONF/ots.env" |
-      sh "$HERE/ftx-browser-tls.sh" issue "$OTS_HOME/ca" "$web_host" 2>"$tmp/tls.log"; then
-      say "web certificate made for $web_host"
-    else
-      say "web certificate not made; the standby cannot copy this host"
-      cat "$tmp/tls.log" >&2
-    fi
+  # before. A standby that takes over brings the host's. It lasts 90 days, so
+  # every install renews it when it is missing, wrong or near its end.
+  web_host=$(python3 -c 'import sys,yaml; print("ots."+yaml.safe_load(open(sys.argv[1]))["domain"])' "$CONF/deployment.yml")
+  # openssl reads the CA key's passphrase from stdin, never from argv.
+  if sed -n 's/^OTS_CA_PASSWORD=//p' "$CONF/ots.env" |
+    sh "$HERE/ftx-browser-tls.sh" renew "$OTS_HOME/ca" "$web_host" 2>"$tmp/tls.log"; then
+    say "web certificate good for $web_host"
+  else
+    say "web certificate not made; the standby cannot copy this host"
+    cat "$tmp/tls.log" >&2
   fi
   # The TAK ports' certificate too, for the same name (BB-56).
   tak_host=$(python3 -c 'import sys,yaml; print("ots."+yaml.safe_load(open(sys.argv[1]))["domain"])' "$CONF/deployment.yml")
@@ -720,7 +719,10 @@ fi
 # Each radio mesh link's association, by the distribution's own template unit
 # (os/config/systemd-units.template); ftx_mesh.py adds the link to bat0 once it
 # has joined (B-13).
-for m in $(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1])).get("mesh_links", [])))' "$CONF/node.json"); do
+# Read before the loop: a command that fails inside a for list does not stop
+# the script, and the cleanup below would then remove every link's files.
+mesh_links=$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1])).get("mesh_links", [])))' "$CONF/node.json")
+for m in $mesh_links; do
   units="$units wpa_supplicant@$m"
 done
 if [ "$ROLE" != authority ]; then
