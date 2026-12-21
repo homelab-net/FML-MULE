@@ -537,6 +537,11 @@ def test_apply_refuses_a_bad_store_or_id_and_moves_nothing(
 # --- an access node copying the host's maps -------------------------------------
 
 
+def wifi_route() -> str:
+    """Answer as a route leaving by the Wi-Fi mesh radio does."""
+    return "wifi"
+
+
 class Served:
     """A fake host: files under a directory, with HTTP range support."""
 
@@ -568,7 +573,7 @@ def test_sync_copies_the_host_resumes_and_then_stays_quiet(
     (staging / "aor-h-topo.mbtiles").write_bytes(whole[:1000])  # interrupted earlier
     served = Served(host_maps)
     asked: list[dict] = []
-    assert su.sync("http://host", here, staging, asked.append, served)
+    assert su.sync("http://host", here, staging, asked.append, served, route=wifi_route)
     assert ("aor-h-topo.mbtiles", 1000) in served.calls
     assert (staging / "aor-h-topo.mbtiles").read_bytes() == whole
     assert asked == [
@@ -576,7 +581,9 @@ def test_sync_copies_the_host_resumes_and_then_stays_quiet(
     ]
     su.request_apply(staging)(asked[0])
     su.apply(staging, here, node_conf, mb, render, tmp_path / "r")
-    assert not su.sync("http://host", here, staging, asked.append, served)
+    assert not su.sync(
+        "http://host", here, staging, asked.append, served, route=wifi_route
+    )
 
 
 def test_a_node_with_internet_downloads_the_maps_itself(
@@ -612,9 +619,14 @@ def test_a_node_with_internet_downloads_the_maps_itself(
     assert not su.sync(
         "http://host", here, staging, asked.append, served, lambda: True, from_source
     )
-    # Without internet the same map would come over HaLow instead.
+    # Without internet the same map is copied from the host, over Wi-Fi.
     assert su.sync(
-        "http://host", tmp_path / "other", tmp_path / "st2", asked.append, served
+        "http://host",
+        tmp_path / "other",
+        tmp_path / "st2",
+        asked.append,
+        served,
+        route=wifi_route,
     )
     assert ("aor-h-topo.mbtiles", 0) in served.calls
 
@@ -667,9 +679,172 @@ def test_sync_refuses_a_file_that_does_not_match_the_manifest(tmp_path: Path) ->
     )
     with pytest.raises(su.SetupError, match="checksum"):
         su.sync(
-            "http://host", tmp_path / "here", tmp_path / "st", [].append, Served(host)
+            "http://host",
+            tmp_path / "here",
+            tmp_path / "st",
+            [].append,
+            Served(host),
+            route=wifi_route,
         )
     assert not (tmp_path / "st" / "aor-z-topo.mbtiles").exists()
+
+
+# --- maps cross the mesh only over Wi-Fi or a cable (FML-ADR-091) ---------------
+
+
+def _host_with(tmp_path: Path, node_conf: Path, size: int = 0) -> Path:
+    """Return a host with one map applied, its store padded to size if given."""
+    host_maps, host_staging = tmp_path / "host", tmp_path / "hst"
+    _stage(host_staging, "aor-h-topo")
+    if size:
+        with (host_staging / "aor-h-topo.mbtiles").open("ab") as f:
+            f.truncate(size)
+    su.request_apply(host_staging)({"add": [{"id": "aor-h-topo", "title": "h"}]})
+    su.apply(host_staging, host_maps, node_conf, mb, render, tmp_path / "hr")
+    return host_maps
+
+
+@pytest.mark.parametrize("bearer", sorted(su.MAP_COPY_BEARERS))
+def test_maps_are_copied_over_wifi_or_a_cable(
+    tmp_path: Path, node_conf: Path, bearer: str
+) -> None:
+    host_maps = _host_with(tmp_path, node_conf)
+    staging, asked = tmp_path / "st", []
+    assert su.sync(
+        "http://host",
+        tmp_path / "here",
+        staging,
+        asked.append,
+        Served(host_maps),
+        route=lambda: bearer,
+    )
+    assert (staging / "aor-h-topo.mbtiles").read_bytes() == (
+        host_maps / "aor-h-topo.mbtiles"
+    ).read_bytes()
+    assert not (staging / su.SYNC_WAITING).exists()
+
+
+@pytest.mark.parametrize("bearer", ["halow", None])
+def test_maps_are_not_copied_over_halow_or_an_unknown_route(
+    tmp_path: Path, node_conf: Path, bearer: str | None
+) -> None:
+    host_maps = _host_with(tmp_path, node_conf)
+    staging, asked = tmp_path / "st", []
+    served = Served(host_maps)
+    with pytest.raises(su.PathRefused):
+        su.sync(
+            "http://host",
+            tmp_path / "here",
+            staging,
+            asked.append,
+            served,
+            route=lambda: bearer,
+        )
+    assert [c for c in served.calls if c[0] != "manifest.json"] == []
+    assert asked == []
+    why = (staging / su.SYNC_WAITING).read_text()
+    assert "Wi-Fi mesh or cable" in why and (bearer or "not known") in why
+    # Once the route is Wi-Fi the next run copies, and the note goes.
+    assert su.sync(
+        "http://host",
+        tmp_path / "here",
+        staging,
+        asked.append,
+        served,
+        route=wifi_route,
+    )
+    assert not (staging / su.SYNC_WAITING).exists()
+
+
+def test_a_copy_stops_when_its_route_moves_to_halow_and_resumes_later(
+    tmp_path: Path, node_conf: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(su, "ROUTE_CHECK_BYTES", 1 << 20)
+    host_maps = _host_with(tmp_path, node_conf, size=5 << 20)
+    whole = (host_maps / "aor-h-topo.mbtiles").read_bytes()
+    answers = iter(["wifi", "wifi", "halow"])  # before, after 1 MiB, after 2 MiB
+    staging, asked = tmp_path / "st", []
+    served = Served(host_maps)
+    with pytest.raises(su.PathRefused):
+        su.sync(
+            "http://host",
+            tmp_path / "here",
+            staging,
+            asked.append,
+            served,
+            route=lambda: next(answers),
+        )
+    kept = (staging / "aor-h-topo.mbtiles").read_bytes()
+    assert len(kept) == 2 << 20 and whole.startswith(kept) and asked == []
+    assert su.sync(
+        "http://host",
+        tmp_path / "here",
+        staging,
+        asked.append,
+        served,
+        route=wifi_route,
+    )
+    assert ("aor-h-topo.mbtiles", 2 << 20) in served.calls
+    assert (staging / "aor-h-topo.mbtiles").read_bytes() == whole
+
+
+def test_a_node_with_internet_downloads_whatever_the_mesh_route(
+    tmp_path: Path, node_conf: Path
+) -> None:
+    host_maps = _host_with(tmp_path, node_conf)
+
+    def from_source(m: dict, staging: Path) -> bool:
+        mb.synthetic(staging / m["file"], BOX, (10, 11))
+        return True
+
+    asked: list[dict] = []
+    assert su.sync(
+        "http://host",
+        tmp_path / "here",
+        tmp_path / "st",
+        asked.append,
+        Served(host_maps),
+        lambda: True,
+        from_source,
+        route=lambda: "halow",
+    )
+
+
+def _route(path: Path, interface: str | None, at: float) -> Path:
+    path.write_text(json.dumps({"interface": interface, "boottime": at}))
+    return path
+
+
+def test_the_bearer_to_the_host_is_read_from_the_mesh_timer_s_route(
+    tmp_path: Path,
+) -> None:
+    net = _sysfs(
+        tmp_path / "sys",
+        {
+            "eth0": "bcmgenet",
+            "mesh0": render.MESH_DRIVERS["wifi"],
+            "mesh1": render.MESH_DRIVERS["halow"],
+        },
+    )
+    node = tmp_path / "node.json"
+    node.write_text(json.dumps({"uplink_interface": "eth0"}))
+    route = tmp_path / "route.json"
+
+    def bearer(interface: str | None, age: float = 1.0) -> str | None:
+        _route(route, interface, 100.0)
+        return su.host_bearer(route, node, net, lambda: 100.0 + age)
+
+    assert bearer("mesh0") == "wifi"
+    assert bearer("mesh1") == "halow"
+    assert bearer("eth0") == "cable"
+    assert bearer("wlan9") is None  # neither a mesh radio nor the cable
+    assert bearer(None) is None
+    assert bearer("mesh0", su.ROUTE_MAX_AGE_S + 1) is None  # the timer stopped
+    assert bearer("mesh0", -1) is None  # from before a reboot's clock
+    route.unlink()
+    assert su.host_bearer(route, node, net, lambda: 1.0) is None
+    route.write_text("not json")
+    assert su.host_bearer(route, node, net, lambda: 1.0) is None
 
 
 # --- the web pages --------------------------------------------------------------
