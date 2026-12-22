@@ -16,6 +16,7 @@ import ssl
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import uuid
 from collections.abc import Callable, Iterator
@@ -474,10 +475,13 @@ def main() -> int:
                 for path in required_maps(MAPS, results):
                     tile_check("maps.ftx.lan", path.stem, results)
                     url = f"http://maps.ftx.lan/maps/{path.name}"
-                    with urllib.request.urlopen(url, timeout=10) as reply:
-                        results.add(
-                            "MULE map to EUD B", reply.read() == path.read_bytes()
-                        )
+                    # Whole files are for a cable; a phone on Wi-Fi is refused.
+                    try:
+                        urllib.request.urlopen(url, timeout=10).close()
+                        code = 200
+                    except urllib.error.HTTPError as e:
+                        code = e.code
+                    results.add("whole map refused to EUD B on Wi-Fi", code == 403)
                 with urllib.request.urlopen(
                     "http://status.ftx.lan/status.json", timeout=10
                 ) as reply:

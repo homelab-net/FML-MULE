@@ -16,7 +16,7 @@ ProtectSystem=strict
 ProtectHome=yes
 NoNewPrivileges=yes
 PrivateTmp=yes
-ReadWritePaths=/var/lib/fml-ftx/setup
+ReadWritePaths=/var/lib/fml-ftx/setup /var/lib/fml-ftx/start
 Restart=on-failure
 RestartSec=5s
 

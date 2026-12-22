@@ -57,8 +57,9 @@ ADR, trade or CONOPS text.
   names, participant access and status.
 - **Time.** Node A is the deployment's clock (chrony, local stratum); the others
   follow it. Its own time comes from network time, else the administrator's
-  phone on the setup page, else three TAK phones that agree (`ftx_clock.py`;
-  Program Owner, 2026-12-18, no RTC module).
+  phone on the setup page, else three TAK phones that agree, or one or two that
+  show it behind after a start (`ftx_clock.py`; Program Owner, 2026-12-18 and
+  2026-12-22, no RTC module).
 - **LoRa.** Both nodes have radios. The access gateway stays on
   standby while the authority is reachable over IP. Section 5 describes
   the limited fallback when both IP paths fail.
@@ -200,10 +201,10 @@ Nothing about it has met a radio or a phone.
 | Node B (access), HaLow up | Its gateway stands by and drops what it hears either way, so each message crosses LoRa once |
 | Node B, HaLow down | It probes `ots.<domain>:8089` every 10 s and becomes active after 3 failures in a row (about 30 s). It then talks to node B's phones over ATAK's default multicast groups: SA on 239.2.3.1:6969 and GeoChat on 224.10.10.1:17012, time-to-live 1, on node B's own address only. Node B has no TAK server, so there is no second authority to reconcile |
 | Failback | Standby again after 6 successful probes in a row (about 60 s); phones reconnect to OpenTAKServer on their own |
-| What crosses | Positions (at most one per person every 120 s) and GeoChat, both ways. Not markers, files, maps or anything else |
+| What crosses | Positions (at most one per person every 120 s), GeoChat, and map pins with their edits (30 packets in 10 minutes), both ways. Not files or maps |
 | Direct messages | Node B's gateway gives each person behind node A the endpoint `<node B address>:4242:tcp` instead of the server's, and listens there, so a node B phone's direct message reaches it and crosses LoRa to node A's radio only. A direct message for one node B phone goes by TCP to the endpoint that phone gave in its own SA, so the other phones on the Wi-Fi do not receive it; the chat group only if the phone gave none. ATAK listens on TCP 4242 and sends direct CoT to a contact's `host:port:tcp` endpoint (ATAK-CIV source at 889eee2); whether it reads the endpoint from SA that way is owner test O-17 |
 | Formats | CoT XML only. A multicast datagram in TAK protocol version 1 (starts with byte `0xbf`) is counted as `multicast_protobuf` and not relayed, because which one ATAK sends on the mesh groups is unconfirmed (owner test O-18) |
-| Duplicates | The gateway drops its own echoes and repeated messages for 10 minutes and does not hear its own multicast; TAK clients replace a position by its identity. A message may show twice while a node switches over |
+| Duplicates | The gateway drops its own echoes and repeated messages for 10 minutes and does not hear its own multicast. A person counts as on the Wi-Fi until their phone has been silent there for 2 minutes; after that their radio's position is theirs (BB-84). A pin is a repeat only when its content is the same (BB-85); TAK clients replace a position by its identity. A message may show twice while a node switches over |
 | Coexistence | Independent antennas (CONOPS section 36), both in 902-928 MHz, so the HaLow channel is chosen clear of the LoRa frequency and the antennas mounted apart. With the HAT, HaLow reconnection is `wpa_supplicant_s1g` on the Pi, so the CONOPS priority for LoRa over aggressive HaLow reconnection could be enforced there; nothing does it yet |
 
 The software digital twin run on 2026-12-13 (`VERIFICATION-AND-BACKLOG.md`

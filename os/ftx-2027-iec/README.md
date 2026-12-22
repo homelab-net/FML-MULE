@@ -18,11 +18,16 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_status.py` | Writes the status page participants and the administrator read, including each HaLow link to the other nodes and when it went down. |
 | `ftx_callsign.py` | Installed into OpenTAKServer on the TAK host: records a callsign that a second device tries to use, which OpenTAKServer drops without a word, so the status and setup pages can name it. |
 | `ftx_channel.py` | Installed into OpenTAKServer on the TAK host: sends each phone connection's message-broker calls from the broker loop's own thread, as pika requires. Without it a phone could go silent after reconnecting. |
+| `ftx_team_points.py` | Installed into OpenTAKServer on the TAK host: when someone edits a place in the mission "Team points", passes the new version to everyone without a Send, and leaves every other note private (BB-82). Nothing changes while there is no such mission. |
+| `ftx_start_points.py` | The administrator's starting points, at most 50: keeps the list, gives new and changed ones to connected phones (`ftx-start-points.service`) and the rest to each phone as it arrives. Somebody's later edit or removal wins, the standby has the list, and none of it goes over LoRa. |
+| `ftx_start_page.py` | The setup page's Starting points step: search and tick places, drop points on the map, then share. For `ftx_setup.py`. |
 | `patch-ots-position.py` | Patches the pinned OpenTAKServer 1.8.4 at install: map positions, GeoChat audience, the callsign report hook, and a new TAK connection waiting for its RabbitMQ channel so a phone's first position cannot leave it receiving nothing. Each patch refuses a source that differs from 1.8.4. |
-| `ftx_clock.py` | On the TAK host, sets its clock from the phones' own clocks (three that agree, read from their TAK positions by the LoRa gateway) or from the administrator's phone on the setup page, only while it has no network time; otherwise changes nothing. |
+| `ftx_heat.py` | On every node, once a minute: records temperature, power warnings, processor speed and load, and keeps a week. `show` prints one line for each day. |
+| `ftx_clock.py` | On the TAK host, sets its clock from the phones' own clocks (three that agree, or one after a start that left it behind; read from their TAK positions by the LoRa gateway) or from the administrator's phone on the setup page, only while it has no network time; otherwise changes nothing. |
 | `ftx_freeze.py` | At the freeze, makes the offline rebuild kit (pinned packages, release files, Debian packages, a repository bundle) and each node's CycloneDX package list. |
 | `requirements-ots.in`, `requirements-ots.txt`, `requirements-ots-build.txt` | The TAK host's Python packages, and the tools to build its four source-only ones, pinned by version and hash; generated, not hand-edited. |
 | `ftx_go.py` | On every node, the common page `http://go.ftx.lan`: sends each device to its next step (setup, status, join, or the browser map), and answers a phone's internet check so a page that says where to go opens by itself (B-34). |
+| `ftx_closeup.py` | On every node, map tiles closer than the stored ones, enlarged from the deepest stored tile, so a map goes soft up close and not blank (BB-87). |
 | `ftx_leases.py` | On every node, compares phones' address records with the other nodes and drops this node's older one, so a phone keeps its address when it walks between nodes (BB-83). |
 | `ftx_ap_health.py` | On every node, every 30 s: is the access point's radio up, does hostapd answer, is the access point enabled. Restarts it after about a minute bad (at most three times in 15 minutes) and feeds the status page's "Wi-Fi taking phones" row (BB-42). |
 | `ftx_ap_left.py` | On every node, every 30 s: removes phones that left without a word from the access point's list, or it refuses them when they come back (BB-74). |
@@ -44,6 +49,7 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_replica.py` | Keeps a standby copy of the TAK host on node 2 (accounts, the CA, settings, uploads and refused radios), finishes interrupted transfers under the promotion lock, reconciles radio refusals before a standby gateway restart after interruption and checks the standby role and interruption marker before manual or automatic restore. Flushes restored files and reconciles interrupted role changes before service startup (backlog B-26). |
 | `ftx_uploads.py` | Copies the files phones upload from the host to its standby one by one, after the accounts and points, and keeps those over 50 MB off HaLow (`FML-ADR-092`). |
 | `ftx_failover.py` | Times IP and LoRa silence on this boot’s monotonic clock, requires a matching standby takeover number for automatic promotion, counts LoRa silence only while the standby's own gateway has run without a break, and decides when a returning old host steps down (backlog B-26). At start the host takes its address only once no other host answers for it over the mesh (`gate`, BB-37). |
+| `ftx_peer.py` | On the TAK host, says its takeover number to another host over the mesh, signed and without needing an address, so that when both nodes start together the one with the newer records serves (BB-68). |
 | `ftx_points.py` | Downloads places (hospitals, police, water plants and so on) from public sources for a square, one map layer for each kind (`TBR-DATA-01`). Runs by hand too: `--list`. |
 | `ftx_tiles.py` | Reads one area out of a world-wide file of places on the internet, without downloading the rest (`TBR-DATA-01`). |
 | `ftx_places.py` | Installs those layers on the node, makes the page and the ATAK package people take them from, and copies them between nodes. For `ftx_setup.py`. |
@@ -74,7 +80,8 @@ change any production decision. Every place it departs from one is listed in
 `test/unit/test_ftx_render.py`, `test_ftx_status.py`, `test_ftx_heal.py`,
 `test_ftx_radio.py`, `test_ftx_mbtiles.py`, `test_ftx_replica.py`,
 `test_ftx_failover.py`, `test_ftx_teardown.py`, `test_ftx_record.py`,
-`test_ftx_clock.py`, `test_ftx_freeze.py`, `test_ftx_callsign.py`, `test_ftx_channel.py`,
+`test_ftx_clock.py`, `test_ftx_heat.py`, `test_ftx_freeze.py`, `test_ftx_callsign.py`, `test_ftx_channel.py`,
+`test_ftx_team_points.py`, `test_ftx_start_points.py`, `test_ftx_start_page.py`,
 `test_ftx_collect.py`, `test_ftx_halow_hat.py`, `test_ftx_ap.py`,
 `test_ftx_usb_power.py`, `test_ftx_points.py`, `test_ftx_tiles.py`, `test_ftx_places.py` and
 the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`;

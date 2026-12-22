@@ -113,7 +113,8 @@ a place in one is not shown, and is part of B-45. For iTAK they were replaced th
 same evening by packages of markers (section C).
 
 **Also settled that day by the Program Owner:** a note on a place is private until
-its author sends it, and a sent note may use any link, LoRa included, while the
+its author sends it, except an edit to a place in the team's own mission, which is shared by
+itself (BB-82); and a sent note may use any link, LoRa included, while the
 place lists still may not use LoRa; special units are labelled, not hidden; the two plant
 kinds stay in tier 2; and place files stay within the exercise teams, because
 their licences are mixed. A sent note is a report about a place (section E), so

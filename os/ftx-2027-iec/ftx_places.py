@@ -28,11 +28,13 @@ import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as day_time
 from pathlib import Path
 from typing import Any
 
 import ftx_points
+import ftx_start_points
 from ftx_durable import publish_bytes, sync_directory
 
 #: Where the sets are, under what nginx serves as the node page.
@@ -335,9 +337,7 @@ def markers(kind: ftx_points.Layer, kml: bytes, day: str) -> bytes:
     # KML orders a colour alpha, blue, green, red; TAK wants a signed ARGB number.
     a, b, g, r = bytes.fromhex(kind.colour)
     colour = str(int.from_bytes(bytes((a, r, g, b)), "big", signed=True))
-    start = date.fromisoformat(day)
-    times = {"time": start, "start": start, "stale": start + MARKER_LIFE}
-    stamps = {k: f"{v.isoformat()}T00:00:00.000Z" for k, v in times.items()}
+    start = datetime.combine(date.fromisoformat(day), day_time(), UTC)
     root = ET.Element("MissionPackageManifest", version="2")
     settings = ET.SubElement(root, "Configuration")
     uid = str(uuid.uuid5(uuid.UUID(PACKAGE_UID), kind.ident))
@@ -354,22 +354,15 @@ def markers(kind: ftx_points.Layer, kml: bytes, day: str) -> bytes:
             lon, lat = where.split(",")[:2]
             # The last line is the place's own ID (ftx_points.kml).
             own = str(uuid.uuid5(uuid.UUID(uid), about.rsplit("\n", 1)[-1]))
-            event = ET.Element(
-                "event", version="2.0", uid=own, type="b-m-p-s-m", how="h-g-i-g-o",
-                **stamps,
-            )  # fmt: skip
-            unknown = "9999999.0"
-            ET.SubElement(
-                event, "point", lat=lat, lon=lon, hae=unknown, ce=unknown, le=unknown
-            )
-            detail = ET.SubElement(event, "detail")
-            name = mark.findtext(f"{space}name") or "Unnamed"
-            ET.SubElement(detail, "contact", callsign=name)
-            ET.SubElement(detail, "remarks").text = about
-            ET.SubElement(detail, "archive")
-            ET.SubElement(detail, "color", argb=colour)
-            icon = f"COT_MAPPING_SPOTMAP/b-m-p-s-m/{colour}"
-            ET.SubElement(detail, "usericon", iconsetpath=icon)
+            point = {
+                "uid": own,
+                "label": mark.findtext(f"{space}name") or "Unnamed",
+                "note": about,
+                "lat": lat,
+                "lon": lon,
+                "colour": colour,
+            }
+            event, _ = ftx_start_points.spot(point, start, start + MARKER_LIFE)
             entry = f"{own}/{own}.cot"
             z.writestr(entry, ET.tostring(event, "utf-8", xml_declaration=True))
             item = ET.SubElement(contents, "Content", ignore="false", zipEntry=entry)

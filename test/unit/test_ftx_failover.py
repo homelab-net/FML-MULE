@@ -5,7 +5,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import threading
 import types
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -403,8 +405,15 @@ def test_wall_clock_step_cannot_manufacture_silence(
     real_step = fo.step
     promotions = []
 
-    def check(now: float, *args: object, outage_file: Path, listening: object) -> dict:
+    def check(
+        now: float,
+        *args: object,
+        outage_file: Path,
+        listening: object,
+        peer: object,
+    ) -> dict:
         assert listening is fo.gateway_listening_since  # what main passes
+        assert peer is fo.heard_peer
         return real_step(
             now,
             STANDBY,
@@ -1068,3 +1077,181 @@ def test_no_systemd_answer_means_not_listening() -> None:
         raise OSError("no systemctl")
 
     assert fo.gateway_listening_since(run=fails) is None
+
+
+# --- BB-68: two hosts that start together compare takeover numbers ---------------
+
+
+def _start(
+    own: int,
+    answered: object,
+    peer: object,
+    clock: Clock,
+) -> dict:
+    return fo.gate(True, answered, lambda: None, own, clock, clock.sleep, None, peer)
+
+
+def test_the_older_host_steps_down_while_neither_has_an_address() -> None:
+    """Both start together: nobody answers for the address, so only this tells."""
+    clock = Clock()
+    got = _start(3, lambda: False, lambda: 4, clock)
+    assert (got["action"], got["epoch"]) == ("step_down", 4)
+    assert not clock.slept
+
+
+def test_the_newer_host_serves_when_the_older_one_is_starting_too() -> None:
+    clock = Clock()
+    got = _start(4, lambda: False, lambda: 3, clock)
+    assert got["action"] == "serve" and clock.t - NOW == fo.GATE_WAIT_S
+
+
+def test_the_newer_host_waits_for_an_older_one_that_serves_already() -> None:
+    clock = Clock()
+    gone = 150  # it checks 2 minutes after its start, then stops
+    got = _start(
+        4,
+        lambda: clock.t - NOW < gone,
+        lambda: 3 if clock.t - NOW < gone else None,
+        clock,
+    )
+    assert got["action"] == "serve"
+    assert gone <= clock.t - NOW <= gone + fo.GATE_EVERY_S
+
+
+def test_the_newer_host_never_steps_down_for_an_older_one() -> None:
+    clock = Clock()
+    got = _start(4, lambda: True, lambda: 3, clock)
+    assert got["action"] == "failed" and "3" in got["why"]
+    assert clock.t - NOW == fo.YIELD_WAIT_S
+
+
+def test_a_serving_host_gets_time_to_say_its_number() -> None:
+    clock = Clock()
+    got = _start(3, lambda: True, lambda: 4 if clock.t - NOW >= 6 else None, clock)
+    assert (got["action"], got["epoch"]) == ("step_down", 4)
+
+
+def test_an_unknown_number_is_treated_as_before_and_said() -> None:
+    clock = Clock()
+    got = _start(3, lambda: True, lambda: None, clock)
+    assert (got["action"], got["epoch"]) == ("step_down", None)
+    assert "not known" in got["why"]
+    assert fo.PEER_WAIT_S <= clock.t - NOW < fo.PEER_WAIT_S + fo.GATE_EVERY_S
+
+
+def test_equal_numbers_leave_it_to_who_has_the_address() -> None:
+    clock = Clock()
+    got = _start(3, lambda: True, lambda: 3, clock)
+    assert (got["action"], got["epoch"]) == ("step_down", 3) and not clock.slept
+    assert _start(3, lambda: False, lambda: 3, clock)["action"] == "serve"
+
+
+@pytest.mark.parametrize(
+    ("other", "action"), [(5, "step_down"), (4, "serve"), (3, "serve")]
+)
+def test_a_serving_host_makes_way_only_for_a_newer_one(
+    tmp_path: Path, other: int, action: str
+) -> None:
+    state = _standby_files(tmp_path, copy=False)
+    rp.write_epoch(4, state)
+    stepped: list[dict] = []
+    got = fo.step(
+        NOW,
+        HOST,
+        DEP,
+        probe=lambda _a: True,
+        rp=rp,
+        promote=lambda _number: 1 / 0,
+        step_down=stepped.append,
+        state=state,
+        outage_file=state / fo.FAILOVER_STATE.name,
+        heartbeat_file=tmp_path / "none.json",
+        gate_file=tmp_path / "gate.json",
+        peer=lambda: other,
+    )
+    assert got["action"] == action
+    assert stepped == ([{"epoch": 5}] if action == "step_down" else [])
+
+
+class Both:
+    """Two nodes in threads that take turns on one clock."""
+
+    def __init__(self, begins: dict[str, int]) -> None:
+        """Each node starts at its own second."""
+        self.t, self.begins = 0.0, begins
+        self.wakes: dict[str, float] = {n: float(at) for n, at in begins.items()}
+        self.go = {n: threading.Event() for n in begins}
+        self.back = threading.Event()
+        self.serves: set[str] = set()
+        self.clashed = False
+
+    def sleep(self, name: str, s: float) -> None:
+        """Give the turn away for s seconds."""
+        self.wakes[name] = self.t + s
+        self.back.set()
+        self.go[name].wait()
+        self.go[name].clear()
+
+    def run(self, lives: dict[str, Callable[[], None]], until: float) -> None:
+        """Wake the nodes in order of time."""
+
+        def live(name: str) -> None:
+            self.go[name].wait()
+            self.go[name].clear()
+            lives[name]()
+            self.wakes.pop(name)
+            self.back.set()
+
+        for name in lives:
+            threading.Thread(target=live, args=(name,), daemon=True).start()
+        while self.wakes:
+            name = min(self.wakes, key=lambda n: self.wakes[n])
+            if self.wakes[name] > until:
+                return
+            self.t = self.wakes[name]
+            self.back.clear()
+            self.go[name].set()
+            assert self.back.wait(10)
+            self.clashed |= len(self.serves) > 1
+
+
+@pytest.mark.parametrize("late", [0, 60, -60, 200, -200])
+def test_two_hosts_that_start_apart_end_with_the_newer_one(late: int) -> None:
+    """Both real start-up checks on one clock: never two hosts, the newer one last."""
+    epochs = {"old": 3, "new": 4}
+    both = Both({"old": max(0, -late), "new": max(0, late)})
+    ended: dict[str, str] = {}
+
+    def life(name: str, other: str) -> None:
+        def said() -> int | None:
+            alive = both.t >= both.begins[other] and other not in ended
+            return epochs[other] if alive else None
+
+        got = fo.gate(
+            True,
+            lambda: other in both.serves,
+            lambda: None,
+            epochs[name],
+            lambda: both.t,
+            lambda s: both.sleep(name, s),
+            None,
+            said,
+        )
+        if got["action"] != "serve":
+            ended[name] = got["action"]
+            return
+        both.serves.add(name)
+        both.sleep(name, max(0.0, both.begins[name] + 120 - both.t))
+        while True:  # the 15 s check (test_a_serving_host_makes_way_...)
+            number = said()
+            if number is not None and number > epochs[name]:
+                both.serves.discard(name)
+                ended[name] = "step_down"
+                return
+            both.sleep(name, 15)
+
+    both.run(
+        {"old": lambda: life("old", "new"), "new": lambda: life("new", "old")}, 700
+    )
+    assert not both.clashed
+    assert both.serves == {"new"} and ended == {"old": "step_down"}

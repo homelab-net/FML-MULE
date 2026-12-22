@@ -1,0 +1,22 @@
+{
+  "tier": "SIMULATED",
+  "when": "2026-12-22",
+  "what": "Two virtual nodes (Debian 13, QEMU) that both believe they are the host after a takeover, powered on together (BB-68)",
+  "commit": "b7f7796, merged for the trial with the unmerged team-point and starting-point branches",
+  "offset_s": "seconds the older node starts after the node with the newer records; negative: before it",
+  "fixed": [
+    {"offset_s": 0, "newer_serves_after_s": 128, "pass": true},
+    {"offset_s": -60, "newer_serves_after_s": 182, "pass": true},
+    {"offset_s": 20, "newer_serves_after_s": 171, "pass": true},
+    {"offset_s": 5, "newer_serves_after_s": 147, "pass": true},
+    {"offset_s": -20, "newer_serves_after_s": 143, "pass": true},
+    {"offset_s": -5, "newer_serves_after_s": 176, "pass": true},
+    {"offset_s": 60, "newer_serves_after_s": 201, "pass": true},
+    {"offset_s": 0, "newer_serves_after_s": 140, "pass": true},
+    {"offset_s": 0, "newer_serves_after_s": 139, "pass": true},
+    {"offset_s": -20, "newer_serves_after_s": 181, "pass": true}
+  ],
+  "two_hosts_seen": 0,
+  "takeover_after_a_joint_start_s": 295,
+  "before_the_fix": {"commit": "3e37f3d", "joint_starts": 2, "a_host_served": 0}
+}
