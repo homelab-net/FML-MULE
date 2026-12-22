@@ -15,6 +15,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-90 | Blocker | Large maps make every takeover minutes longer |
 | [ ] | BB-91 | Minor | A takeover starts up to 15 s after the agreed silence |
 | [ ] | BB-92 | Minor | A new host makes its own radio certificate during the takeover |
+| [ ] | BB-94 | Serious | A takeover spends 40 s waiting for things that need no wait |
 | [ ] | BB-65 | Serious | Phones wait longer than they need to for the new host after a takeover |
 | [ ] | BB-66 | Serious | A takeover the old host beats leaves a node stuck for good |
 | [ ] | BB-67 | Serious | The check that repairs a cut-short takeover never starts |
@@ -346,3 +347,24 @@ A row is ticked once the fix has been retested on both nodes.
   copy already carries the host's CA directory. A standby with another name still
   makes its own.
 - **Security:** nothing new is exposed. That copy already holds the CA key.
+
+## BB-94: A takeover spends 40 s waiting for things that need no wait
+
+- **Seen:** a real takeover with BB-90 to BB-92 fixed took 329 s from the cut, over the
+  300 s limit (2026-12-22, two Pi 4B). The 3 minutes of silence are 180 s of it.
+- **Where the time went, and the fix:**
+  - The standby asked the host only every 15 s, so the silence began up to 15 s late.
+    It now asks every 3 s while the host answers.
+  - The installer loaded all of OpenTAKServer to find its folder, 9 s. It looks it up.
+  - Stopping the message broker held the restart for 8 s. It stops while the rest is
+    written.
+  - The mesh radio looked round every channel before it joined its own, 10 s. It now
+    looks on its own channel only.
+  - A radio that had joined waited for a 10 s timer before it carried traffic. The
+    start-up check asks for it at once.
+  - cloud-init ran at every start, before the network, 4 s. It is switched off after
+    the first set-up.
+- **Not changed:** the 3 minutes of silence, and the 15 s in which a new host asks
+  whether another one answers.
+- **Tests:** `test_ftx_failover.py`, `test_ftx_render.py`, `ftx_install_restart.bats`.
+- **Still to check:** the time of a real takeover with these.

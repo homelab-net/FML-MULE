@@ -21,7 +21,7 @@ STUB
   chmod +x "$BATS_TEST_TMPDIR/bin/systemctl"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   ots_flask() { echo "flask $*" >>"$CALLS"; }
-  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
+  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^bus_down_early() {$/,/^}$/p; /^no_cloud_init() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
     "$repo/os/ftx-2027-iec/install.sh")"
 }
 
@@ -58,6 +58,32 @@ cert() {
   ots_bus
   grep -qx 'ListenStream=127.0.0.1:4369' "$UNITS/epmd.socket.d/ftx-loopback.conf"
   [ "$(calls)" = "daemon-reload,enable rabbitmq-server,stop rabbitmq-server epmd.service epmd.socket,start epmd.socket rabbitmq-server," ]
+}
+
+@test "a node that changes role stops the broker while it writes the rest (BB-94)" {
+  CONF="$BATS_TEST_TMPDIR/conf" && mkdir "$CONF"
+  bus_down_early
+  [ -z "$(calls)" ]
+  : >"$CONF/role.pending"
+  OFFLINE=0
+  bus_down_early
+  [ -z "$(calls)" ]
+  OFFLINE=1
+  bus_down_early
+  [ "$(calls)" = "stop --no-block rabbitmq-server," ]
+}
+
+@test "cloud-init runs at no later start, and is not needed (BB-94)" {
+  CLOUD="$BATS_TEST_TMPDIR/cloud"
+  no_cloud_init
+  [ ! -e "$CLOUD" ]
+  mkdir "$CLOUD"
+  no_cloud_init
+  [ -e "$CLOUD/cloud-init.disabled" ]
+}
+
+@test "OpenTAKServer is looked up, not loaded, to find its folder (BB-94)" {
+  run ! grep -q "import opentakserver" "$repo/os/ftx-2027-iec/install.sh"
 }
 
 @test "the database is enabled and started only when it is not" {

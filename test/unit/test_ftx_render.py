@@ -782,6 +782,7 @@ def test_a_wifi_mesh_link_takes_its_frequency_from_the_region_profile(
     )
     text = (out / "etc/wpa_supplicant/wpa_supplicant-wlan2.conf").read_text()
     assert "frequency=5180" in text
+    assert "scan_freq=5180" in text  # no look round every channel first (BB-94)
     unit = out / "etc/systemd/system/wpa_supplicant@wlan2.service.d"
     assert not (unit / "ftx-s1g.conf").exists()  # the distribution's program
 

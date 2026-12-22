@@ -155,6 +155,21 @@ ListenStream=127.0.0.1:4369'
   systemctl start epmd.socket rabbitmq-server
 }
 
+# A node that changes role ends by restarting, and stopping the broker is 8 s of
+# that (BB-94). Nothing needs it by then, so it stops while the rest is written,
+# and starts again with the node.
+bus_down_early() {
+  [ "$OFFLINE" -eq 1 ] && [ -f "$CONF/role.pending" ] || return 0
+  systemctl stop --no-block rabbitmq-server || true
+}
+
+# Raspberry Pi OS runs cloud-init at every start, before the network: 4 s of a
+# takeover (BB-94). Its work, the first start, is done once this runs. The file
+# is the documented switch: cloud-init documentation, "Disable cloud-init".
+no_cloud_init() {
+  [ ! -d "${CLOUD:-/etc/cloud}" ] || touch "${CLOUD:-/etc/cloud}/cloud-init.disabled"
+}
+
 # Whether the gateway's certificate can stay: from this CA, good for another
 # week, and for the key beside it.
 gateway_cert_good() {
@@ -513,7 +528,8 @@ if [ "$SOFT_ROLE" = authority ]; then
 
   # The installer's own steps, from site-packages/opentakserver as upstream's
   # debian_installer.sh runs them, as the ots user with the generated secrets.
-  site=$("$PREFIX/ots-venv/bin/python" -c 'import opentakserver,os; print(os.path.dirname(opentakserver.__file__))')
+  # Looked up, not imported: loading OpenTAKServer took 9 s of a takeover (BB-94).
+  site=$("$PREFIX/ots-venv/bin/python" -c 'import importlib.util as u; print(u.find_spec("opentakserver").submodule_search_locations[0])')
   # Narrow opt-in adapter; installed locally, no extra service or dependency.
   install -m 0644 "$HERE/ftx_browser_position.py" "$site/ftx_browser_position.py"
   # Reports a callsign a second device tries to use, which OTS 1.8.4 drops
@@ -686,6 +702,7 @@ install -m 0755 "$HERE/ftx_heal.py" "$PREFIX/ftx_heal.py"
 install -m 0755 "$HERE/ftx_clock.py" "$PREFIX/ftx_clock.py"
 
 # --- render and apply ---------------------------------------------------------
+bus_down_early
 say "render configuration"
 render=$(mktemp -d)
 python3 "$HERE/ftx_render.py" render --deployment "$CONF/deployment.yml" --node "$CONF/node.yml" \
@@ -774,6 +791,7 @@ say "network and services"
 [ "$OFFLINE" -eq 1 ] ||
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony \
     wpasupplicant batctl iproute2
+no_cloud_init
 # Keep NetworkManager (Raspberry Pi OS default) off the interfaces networkd owns.
 if [ -d /etc/NetworkManager/conf.d ]; then
   cat >/etc/NetworkManager/conf.d/ftx-unmanaged.conf <<EOF

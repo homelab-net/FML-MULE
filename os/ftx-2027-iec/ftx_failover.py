@@ -76,6 +76,12 @@ FAILOVER_STATE = Path("/run/fml-ftx-failover.json")
 SILENCE_S = 180.0
 #: How often a check runs (units/ftx-failover.timer, OnUnitActiveSec=).
 CHECK_S = 15.0
+#: What decide_standby says while the host answers.
+HOST_ANSWERS = "the host answers over IP"
+#: How often one check asks again while the host answers (BB-94). The silence is
+#: counted from the first question without an answer, so this is how late it can
+#: begin; a check each 15 s made that 15 s.
+ASK_EVERY_S = 3.0
 #: The host's TAK port, which phones use: the standby's HaLow check.
 TAK_PORT = 8089
 PROBE_TIMEOUT_S = 5.0
@@ -202,7 +208,7 @@ def decide_standby(
     if silent_lora < SILENCE_S and heartbeat.get("state") == "handover":
         return "promote", "the host handed over"
     if halow_down_since is None:
-        return "wait", "the host answers over IP"
+        return "wait", HOST_ANSWERS
     if silent_lora < SILENCE_S:
         return "wait", "the host is alive on LoRa: the HaLow link is down"
     silent_halow = elapsed(now, halow_down_since)
@@ -268,6 +274,30 @@ def check_when_due(
         return got
     sleep(due)
     return run()
+
+
+def keep_asking(
+    run: Callable[[float], dict[str, Any]],
+    answers: Callable[[], bool],
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Run a check; while the host answers the standby, ask again until the next.
+
+    The first question without an answer starts the silence, from when it was
+    asked, and a whole check follows it (BB-94).
+    """
+    start = clock()
+    got = run(start)
+    while (
+        got.get("why") == HOST_ANSWERS
+        and clock() - start + ASK_EVERY_S + PROBE_TIMEOUT_S < CHECK_S
+    ):
+        sleep(ASK_EVERY_S)
+        asked = clock()
+        if not answers():
+            return run(asked)
+    return got
 
 
 def decide_host(
@@ -526,6 +556,30 @@ def mesh_joined(node: dict[str, Any], joined: Callable[[str], bool] = in_mesh) -
     """
     links = node.get("mesh_links") or []
     return bool(links) and all(joined(str(x["interface"])) for x in links)
+
+
+def join_mesh(
+    node: dict[str, Any],
+    joined: Callable[[str], bool] = in_mesh,
+    run: Callable[..., Any] = subprocess.run,
+) -> bool:
+    """Whether the mesh radios are in; if not, ask for them to be added now.
+
+    ftx_mesh.py adds a radio on a 10 s timer. The gate counts from then, so
+    waiting for the timer made every takeover that much longer (BB-94).
+    """
+    if mesh_joined(node, joined):
+        return True
+    try:
+        run(
+            ["/usr/bin/systemctl", "start", "--no-block", "ftx-mesh.service"],
+            capture_output=True,
+            check=False,
+            timeout=PROBE_TIMEOUT_S,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"the mesh timer adds the radio instead: {e}", file=sys.stderr)
+    return False
 
 
 def takeover_open(marker: Path, own_epoch: int, boot: str | None) -> bool:
@@ -848,7 +902,7 @@ def main(argv: list[str] | None = None) -> int:
             has_address=bridge_has,
             link_up=lambda: has_carrier(BRIDGE),
             reload=lambda: rp._run(["/usr/bin/networkctl", "reload"]),
-            settled=(lambda: mesh_joined(node)) if fresh else None,
+            settled=(lambda: join_mesh(node)) if fresh else None,
             peer=heard_peer,
         )
         print(json.dumps({"ev": "host gate", **got}))
@@ -913,9 +967,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         rp._run(["/opt/fml-ftx/repo/os/ftx-2027-iec/install.sh", "--configure"])
 
-    def run() -> dict[str, Any]:
+    def run(now: float) -> dict[str, Any]:
         return step(
-            time.monotonic(),
+            now,
             node,
             deployment,
             tak_port_answers,
@@ -935,7 +989,14 @@ def main(argv: list[str] | None = None) -> int:
             gateway_listening_since(),
         )
 
-    got = check_when_due(run, left)
+    got = check_when_due(
+        lambda: keep_asking(
+            run,
+            lambda: tak_port_answers(deployment["lan"]["authority_address"]),
+            clock=time.monotonic,
+        ),
+        left,
+    )
     print(json.dumps({"ev": "failover check", **got}))
     return 0
 

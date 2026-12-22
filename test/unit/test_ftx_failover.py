@@ -85,6 +85,54 @@ def test_a_check_near_the_end_of_the_silence_waits_for_it() -> None:
         assert len(ran(done, 9.0)) == 1 and slept == []
 
 
+def test_a_silence_is_noticed_between_checks() -> None:
+    """BB-94: the 3 minutes began up to 15 s after the host went."""
+    said = {"role": "standby", "action": "wait", "why": fo.HOST_ANSWERS}
+    down = said | {"why": "the host is alive on LoRa"}
+
+    def ask(replies: list[bool], first: dict[str, Any]) -> tuple[list[float], float]:
+        now, runs = [100.0], []
+
+        def run(at: float) -> dict[str, Any]:
+            runs.append(at)
+            return first if len(runs) == 1 else down
+
+        left = iter(replies)
+        fo.keep_asking(
+            run,
+            lambda: next(left, True),
+            lambda: now[0],
+            lambda s: now.__setitem__(0, now[0] + s),
+        )
+        return runs, now[0]
+
+    # It counts from the question nobody answered, and a whole check follows.
+    assert ask([True, False], said) == ([100.0, 106.0], 106.0)
+    runs, end = ask([], said)
+    assert runs == [100.0]
+    # It ends before the next check is due, even if a last question times out.
+    assert 100.0 < end <= 100.0 + fo.CHECK_S - fo.PROBE_TIMEOUT_S
+    assert ask([False], down) == ([100.0], 100.0)  # already counting
+
+
+def test_a_new_host_adds_its_radio_at_once() -> None:
+    """BB-94: it waited for a 10 s timer, and only then counted its 15 s."""
+    node = {"mesh_links": [{"interface": "wmesh0"}]}
+    ran: list[list[str]] = []
+
+    def run(args: list[str], **_: object) -> None:
+        ran.append(args)
+
+    assert fo.join_mesh(node, lambda _: True, run) and not ran
+    assert not fo.join_mesh(node, lambda _: False, run)
+    assert ran == [["/usr/bin/systemctl", "start", "--no-block", "ftx-mesh.service"]]
+
+    def fails(*_: object, **__: object) -> None:
+        raise OSError("no systemctl")
+
+    assert not fo.join_mesh(node, lambda _: False, fails)
+
+
 def test_the_check_interval_is_the_timers() -> None:
     units = ROOT / "os" / "ftx-2027-iec" / "templates" / "units"
     timer = (units / "ftx-failover.timer").read_text()
