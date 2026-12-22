@@ -1561,6 +1561,16 @@ def test_a_phone_s_internet_check_reaches_the_common_page(tmp_path: Path) -> Non
         assert "<code>ots.ftx.lan</code>" in join and "<form" not in join
 
 
+def test_the_finished_join_page_has_map_buttons_not_their_code(tmp_path: Path) -> None:
+    """BB-88: the buttons were right alone, and escaped once in the page."""
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    page = (tmp_path / "var/lib/fml-ftx/www/join.html").read_text()
+    assert "&lt;" not in page
+    for m in r.resolve_maps(dep()):
+        # Once for an iPhone and once for an Android phone.
+        assert page.count(f'class="button" href="/sources/{m["id"]}.xml"') == 2
+
+
 def test_the_join_page_ends_with_the_map_once_there_is_one() -> None:
     maps = [
         {"id": "aor-topo", "title": "Topographic"},

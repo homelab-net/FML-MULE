@@ -764,7 +764,7 @@ def read_secrets(path: Path) -> dict[str, str]:
 
 
 #: Values that are HTML already, built and escaped in values_for.
-HTML_VALUES = frozenset({"map_rows"})
+HTML_VALUES = frozenset({"map_rows", "map_steps_iphone", "map_steps_android"})
 
 
 def _fill(name: str, values: dict[str, Any]) -> str:

@@ -28,7 +28,7 @@ this program needs them visible:
   Owner, 2026-12-21). The window a phone opens by itself only says where to go.
 - A map from a node no longer goes blank when a person zooms in past its deepest
   stored zoom: the node enlarges its last picture (BB-87). The join page has a
-  button for each map.
+  button for each map, where it showed code (BB-88).
 - Whole map files go to people only over a node's Ethernet port, at
   `http://169.254.77.N/`, no longer over Wi-Fi (Program Owner, 2026-12-22). Nodes still
   copy maps from each other.
