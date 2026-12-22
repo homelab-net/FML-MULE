@@ -29,6 +29,8 @@ from playwright.sync_api import Page, sync_playwright
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "os/ftx-2027-iec"))
 import ftx_callsign  # noqa: E402
+import ftx_places  # noqa: E402
+import ftx_points  # noqa: E402
 import ftx_setup as setup  # noqa: E402
 
 #: The screens checked: two common phones and a small one (Playwright's own
@@ -42,7 +44,7 @@ EXTRA_WIDTHS = (320, 768)
 #: Its "Inline" exception covers a link in a sentence, so links are not
 #: measured; every button, field, list and summary is.
 MIN_TARGET_PX = 24
-TARGETS = "button, select, summary, input:not([type=hidden]), textarea"
+TARGETS = "button, select, summary, a.get, input:not([type=hidden]), textarea"
 
 #: Made fresh each run, so nothing that looks like a credential is committed.
 PASSWORD = secrets.token_urlsafe(12)
@@ -122,6 +124,22 @@ def pages(root: Path) -> dict[str, bytes]:
         "new users": w.users({"names": "alpha_team_lead\nbravo\ncharlie_long_name"}),
         "disconnect review": setup.disconnect_page("example", "example-review"),
         "map plan": w.make_plan({"position": "38.03390, -98.02140"}, "example"),
+        # The node's page, not the wizard's: every kind, with a large count.
+        "places": ftx_places.page(
+            {
+                "area": [-98.93871, 37.30634, -97.10129, 38.75366],
+                "layers": [
+                    {
+                        "id": kind.ident,
+                        "state": ftx_places.OK,
+                        "count": 75171,
+                        "day": "2026-12-22",
+                        "file": ftx_points.file_name(kind),
+                    }
+                    for kind in ftx_points.LAYERS
+                ],
+            }
+        ).encode(),
     }
 
 
@@ -186,6 +204,12 @@ def pages_pass(driver: Any, browser: Any, forms: dict[str, bytes]) -> None:  # n
         for name, body in forms.items():
             page.set_content(body.decode())
             check_layout(page, f"{name} on {screen}")
+        page.set_content(forms["places"].decode())
+        for summary in ("iPhone", "Android", "Good to know", "What is here"):
+            page.locator("summary", has_text=summary).click()
+            check_layout(page, f"places, {summary} open on {screen}")
+        if page.locator("a.get").count() != len(ftx_points.LAYERS):
+            raise RuntimeError(f"a kind is missing from the places page on {screen}")
         page.set_content(forms["disconnect review"].decode())
         for decision in ("cancel", "confirm"):
             if not page.locator(f"button[value={decision}]").is_visible():

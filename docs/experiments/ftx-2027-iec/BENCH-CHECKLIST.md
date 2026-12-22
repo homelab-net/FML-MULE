@@ -46,6 +46,8 @@ ask. Use fake names, callsigns and synthetic traffic only.
    ([guide section 8](DEPLOYMENT-GUIDE.md#8-enroll-participants-lab-tested-with-synthetic-clients),
    "Browser trust characterization"). This is the phone trust and GPS
    check that nothing short of a phone can answer.
+   Optional, and nothing waits for it: O-24, places on the map. First check that
+   an import on one phone puts nothing on another. If it does, tick no kinds.
 7. [ ] **Added 2026-12-18**, while both phones are enrolled (none of
    these has run on a Pi or with a phone):
    - **Wi-Fi password change:** with **Local CA trust** done on the host,

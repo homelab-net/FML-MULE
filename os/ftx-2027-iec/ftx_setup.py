@@ -1111,6 +1111,7 @@ def _waiting_blocklist(path: Path) -> bool:
 ROOT_STEPS = {
     "wifi-password": "The Wi-Fi password was not changed",
     "disconnect": "The phones were not disconnected",
+    "places": "The places were not installed",
 }
 
 
@@ -1457,8 +1458,16 @@ def host_bearer(
     return None
 
 
-def check_path(route: Callable[[], str | None], staging: Path) -> None:
-    """Raise PathRefused, saying why in staging, unless maps may go this way."""
+def check_path(
+    route: Callable[[], str | None],
+    staging: Path,
+    waiting: str = SYNC_WAITING,
+    what: str = "Maps",
+) -> None:
+    """Raise PathRefused, saying why in staging, unless maps may go this way.
+
+    Places follow the same rule (FML-ADR-091), with their own note.
+    """
     bearer = route()
     if bearer in MAP_COPY_BEARERS:
         return
@@ -1468,12 +1477,12 @@ def check_path(route: Callable[[], str | None], staging: Path) -> None:
         else "the route to the host is not known"
     )
     note = (
-        f"Waiting for a Wi-Fi mesh or cable path to the host: {why}. Maps are "
+        f"Waiting for a Wi-Fi mesh or cable path to the host: {why}. {what} are "
         "copied only over the 2.4/5 GHz Wi-Fi mesh or an Ethernet cable "
         "(FML-ADR-091); a part-copied map is kept and finished later.\n"
     )
     staging.mkdir(parents=True, exist_ok=True)
-    (staging / SYNC_WAITING).write_text(note)
+    (staging / waiting).write_text(note)
     raise PathRefused(note.strip())
 
 
@@ -1646,6 +1655,8 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
 sys.path.insert(0, str(HERE))
 import ftx_join  # noqa: E402
 import ftx_person  # noqa: E402
+import ftx_places  # noqa: E402
+import ftx_points  # noqa: E402
 from ftx_ap import (  # noqa: E402
     AP_OPEN,
     MAX_PASSWORD,
@@ -1715,6 +1726,30 @@ def with_mesh_links(
         else:
             selected.append(link)
     return ({**node, "mesh_links": selected} if selected else node), " ".join(notes)
+
+
+def sync_places(
+    base: str,
+    staging: Path,
+    route: Callable[[], str | None],
+    opener: Callable[..., Any] = http_get,
+    folder: Path = ftx_places.FOLDER,
+) -> None:
+    """Copy the host's places if newer. Whatever goes wrong, maps still sync."""
+
+    def check() -> None:
+        check_path(route, staging, ftx_places.WAITING, "Places")
+
+    try:
+        asked = ftx_places.sync(base, request_apply(staging), opener, check, folder)
+    except PathRefused as e:
+        print(e)
+        return
+    except Exception as e:
+        print(f"places not copied: {e}", file=sys.stderr)
+        return
+    (staging / ftx_places.WAITING).unlink(missing_ok=True)
+    print("places", "copied" if asked else "current")
 
 
 #: How long a participant's TAK certificate lasts, as the host page offers it
@@ -2943,8 +2978,11 @@ class Wizard:
         clock_state: Path = CLOCK_STATE,
         callsign_report: Path = CALLSIGN_REPORT,
         join_poll_s: float = JOIN_POLL_S,
+        places: Path = ftx_places.FOLDER,
     ) -> None:
         """Hold everything a request needs."""
+        self.places = places
+        self.places_fetch: ftx_places.Fetch | None = None
         self.clock, self.clock_state = clock, clock_state
         self.callsign_report = callsign_report
         self.conf, self.host, self.radios, self.heard = conf, host, radios, heard
@@ -3664,6 +3702,8 @@ class Wizard:
         )
         if self.pull:
             parts.append(card(self._pull_html(csrf)))
+        if places := self._places_html():
+            parts.append(card(places))
         added = (
             "<p class=hint>Added since the node started: "
             + html.escape(", ".join(self.added))
@@ -3746,7 +3786,9 @@ class Wizard:
             )
         )
         title, sub = self._heading()
-        running = bool(self.pull and self.pull.state["running"])
+        running = any(
+            job and job.state["running"] for job in (self.pull, self.places_fetch)
+        )
         return page(title, "".join(parts), refresh=running, sub=sub)
 
     def _radios_html(self, csrf: str) -> str:
@@ -4172,6 +4214,55 @@ class Wizard:
             )
         return out
 
+    def _places_html(self) -> str:
+        """Say what places are here, and how a download now running is going."""
+        listed, fetch = ftx_places.read_set(self.places), self.places_fetch
+        out = ""
+        if fetch and fetch.state["running"]:
+            now = html.escape(fetch.state["now"])
+            out += f"<p>Getting the places: {now}.</p>"
+        elif fetch and fetch.state["error"]:
+            out += f"<p class=bad>{html.escape(fetch.state['error'])}</p>"
+        elif fetch and (listed or {}).get("asked") != fetch.asked:
+            out += "<p>The places are downloaded and being installed.</p>"
+        if listed and listed["layers"]:
+            area = html.escape(ftx_points.area_label(tuple(listed["area"])))
+            rows = "".join(
+                f"<li{' class=bad' if e['state'] == ftx_places.FAILED else ''}>"
+                f"{html.escape(ftx_points.BY_ID[e['id']].title)}: "
+                f"{html.escape(ftx_places.line(e))}"
+                + (f" ({html.escape(e['why'])})" if "why" in e else "")
+                + "</li>"
+                for e in listed["layers"]
+            )
+            out += (
+                f"<details open><summary>On this node, round {area}</summary>"
+                f"<ul>{rows}</ul></details>"
+                "<p class=hint>People take them from this node's page, under "
+                "Places. To change them, add a map area again.</p>"
+            )
+        return f"<h2>Places</h2>{out}" if out else ""
+
+    def _kinds_html(self) -> str:
+        """Return the kinds to tick, by tier. Those here now start ticked."""
+        listed = ftx_places.read_set(self.places)
+        here = {e["id"] for e in listed["layers"]} if listed else set()
+        out = ""
+        for tier in sorted({x.tier for x in ftx_points.LAYERS}):
+            ticks = "".join(
+                f"<label><input type=checkbox name=kind-{x.ident} value=1"
+                f"{' checked' if x.ident in here else ''}> {html.escape(x.title)}"
+                "</label>"
+                for x in ftx_points.LAYERS
+                if x.tier == tier
+            )
+            out += (
+                f"<h3>{html.escape(ftx_points.TIERS[tier])}</h3>"
+                f"<label><input type=checkbox name=tier-{tier} value=1> "
+                f"<b>All of tier {tier}</b></label>{ticks}"
+            )
+        return out
+
     def make_plan(self, form: dict[str, str], csrf: str) -> bytes:
         """Show the area and tile counts, with a button to start."""
         lat, lon = parse_position(form.get("position", ""))
@@ -4205,7 +4296,20 @@ class Wizard:
                 "this one, over the Wi-Fi mesh or a cable only, never HaLow.</p>"
                 "<form method=post action=start>"
                 f"<input type=hidden name=csrf value={csrf}>"
-                "<button class=primary>Start the map pull</button></form>"
+                "<h2>Places on the map</h2>"
+                f"<p class=hint>Tick the kinds to download for the whole "
+                f"{REGION_SIDE_MILES:g} mile square. People show or hide "
+                "each kind on its own. On an iPhone each kind is a file to import, so "
+                "tick what teams need, not everything. The ticks replace the places "
+                "here now; with none ticked, they are removed. These sources learn "
+                "roughly where the area is: "
+                "USGS, HRSA, USDA, the Army Corps of Engineers, EPA, FEMA, the "
+                "Department of Transportation, the Department of Education, "
+                "All the Places, Overture Maps and OpenStreetMap's public "
+                "servers.</p>"
+                f"{self._kinds_html()}"
+                "<button class=primary>Start the map pull, with these places</button> "
+                "<button name=only value=places>Get only the places</button></form>"
             )
             + "<p><a href=./>Back</a></p>"
         )
@@ -4260,6 +4364,31 @@ class Wizard:
             )
             self.pull.start()
             return "Map pull started."
+
+    def start_places(self, form: dict[str, str]) -> str:
+        """Download the ticked kinds for the planned area, or say why not."""
+        kinds = [
+            x.ident
+            for x in ftx_points.LAYERS
+            if f"kind-{x.ident}" in form or f"tier-{x.tier}" in form
+        ]
+        with self.pull_lock:
+            if self.places_fetch and self.places_fetch.state["running"]:
+                return "Places are already downloading."
+            if not self.plan:
+                return "Pick the area first."
+            if not kinds and not ftx_places.read_set(self.places):
+                return "No places ticked."
+            if kinds and not self.online():
+                return "This node has no internet. Connect it, then start again."
+            self.places_fetch = ftx_places.Fetch(
+                kinds,
+                region_bbox(self.plan["bbox"]),
+                self.request,
+                lambda: request_waiting(self.staging),
+            )
+            self.places_fetch.start()
+            return "Places are downloading." if kinds else "Places are being removed."
 
     def users(self, form: dict[str, str]) -> bytes:
         """Create users and show their passwords once."""
@@ -4631,7 +4760,11 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "plan":
                     return self._send(wiz.make_plan(form, csrf))
                 if action == "start":
-                    return self._send(wiz.home(csrf, html.escape(wiz.start())))
+                    notes = [] if form.get("only") == "places" else [wiz.start()]
+                    notes.append(wiz.start_places(form))
+                    # One reason, such as no internet, is said once.
+                    note = " ".join(dict.fromkeys(notes))
+                    return self._send(wiz.home(csrf, html.escape(note)))
                 if action == "stop" and wiz.pull:
                     wiz.pull.stop()
                     return self._redirect()
@@ -4768,6 +4901,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--conf", type=Path, default=Path("/etc/fml-ftx"))
     p.add_argument("--state", type=Path, default=Path("/var/lib/fml-ftx/setup"))
     p.add_argument("--maps", type=Path, default=Path("/var/lib/fml-ftx/maps"))
+    p.add_argument("--places", type=Path, default=ftx_places.FOLDER)
     p.add_argument("--tools", type=Path, default=HERE.parent.parent / "tools")
     p.add_argument("--listen", default="127.0.0.1:8090")
     p.add_argument("--api", default="http://127.0.0.1:8081")
@@ -4913,6 +5047,18 @@ def main(argv: list[str]) -> int:
             report_step(staging, "disconnect", None)
             print("CoT service restarted. Check client reconnection.")
             return 0
+        if "places" in body:
+            req.unlink(missing_ok=True)
+            # Not apply(): it hashes every map and restarts the map server.
+            try:
+                listed = ftx_places.install(body["places"], a.places)
+            except Exception as e:
+                print(f"places not installed: {e}", file=sys.stderr)
+                report_step(staging, "places", str(e))
+                return 1
+            report_step(staging, "places", None)
+            print("places now:", ", ".join(e["id"] for e in listed["layers"]) or "none")
+            return 0
         render = _load("ftx_render", HERE / "ftx_render.py")
         try:
             installed = apply(
@@ -4942,6 +5088,8 @@ def main(argv: list[str]) -> int:
     if a.command == "sync":
         if not a.source:
             p.error("sync needs --from")
+        route = lambda: host_bearer(node_conf=a.conf / "node.json")  # noqa: E731
+        sync_places(a.source.rstrip("/"), staging, route, folder=a.places)
         try:
             done = sync(
                 a.source.rstrip("/"),
@@ -4950,7 +5098,7 @@ def main(argv: list[str]) -> int:
                 request_apply(staging),
                 online=internet_ok,
                 from_source=lambda m, st: pull_from_source(mb, m, st, mb.fetch_http),
-                route=lambda: host_bearer(node_conf=a.conf / "node.json"),
+                route=route,
             )
         except PathRefused as e:
             # Not a failure: the timer asks again, and the part copied is kept.
@@ -4969,6 +5117,7 @@ def main(argv: list[str]) -> int:
         admin_password=lambda: read_env(a.conf / "ots-admin.env", "OTS_ADMIN_PASSWORD"),
         api=api,
         conf=a.conf,
+        places=a.places,
     )
     host, _, port = a.listen.rpartition(":")
     server = http.server.ThreadingHTTPServer((host, int(port)), make_handler(wiz))

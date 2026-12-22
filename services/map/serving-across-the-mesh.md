@@ -120,8 +120,8 @@ server for the mesh is a heavier node than a leaf that only serves itself.
   first recorded in `TBR-DATA-01`). CONOPS section 40 and `FML-ADR-025` already
   *prefer* the high-throughput bearer for map packages and large files; this
   makes it the only one. A node checks the first hop of its route to the holder
-  before and during a copy. The rule covers the reference-point package too,
-  once it exists (`TBR-DATA-01`). The cost falls on the storage fallback above:
+  before and during a copy. The rule covers the reference points too
+  (`TBR-DATA-01`; on the FTX nodes, `ftx_places.py`). The cost falls on the storage fallback above:
   a node joined to every holder only by HaLow sources no tiles from a peer, and
   its EUDs have only what it holds.
 

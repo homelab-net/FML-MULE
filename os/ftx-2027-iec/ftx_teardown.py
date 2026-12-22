@@ -133,6 +133,13 @@ def plan(
         report = pages / name
         if report.is_symlink() or report.exists():
             delete.append(report)
+    # The maps stay for the next exercise; its places are downloaded for its
+    # own area, so the old ones would only mislead (TBR-DATA-01).
+    places = pages / "points"
+    if places.is_symlink():
+        raise RuntimeError("refusing a linked places directory")
+    if places.exists():
+        delete.append(places)
     if leases.exists():
         delete.append(leases)
     if records.is_dir() and not records.is_symlink():

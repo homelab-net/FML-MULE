@@ -65,6 +65,9 @@ jobs:
             test/unit/test_ftx_collect.py \
             test/unit/test_ftx_render.py \
             test/unit/test_ftx_setup.py \
+            test/unit/test_ftx_points.py \
+            test/unit/test_ftx_tiles.py \
+            test/unit/test_ftx_places.py \
             test/unit/test_ftx_replica.py \
             test/unit/test_ftx_browser_position.py
 

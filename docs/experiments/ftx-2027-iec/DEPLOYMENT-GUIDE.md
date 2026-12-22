@@ -985,6 +985,41 @@ Ethernet port (`eth0`): it is part of the exercise network. On Raspberry Pi OS,
 NetworkManager may also try to manage the tethered link; owner test B-17
 checks the wizard shows "Internet for a map pull: yes".
 
+**Places on the map (*simulated; packages made off the node opened in iTAK*).** The same page
+that starts a map pull lists kinds of place, such as hospitals, fuel and water
+plants, in three tiers. Nothing is ticked for you. Tick kinds, or a whole tier,
+then **Start the map pull, with these places** or **Get only the places**. They
+cover the 100 mile square, not just the area of operations. Do this before the
+exercise, with internet.
+
+- The ticks replace the places on the node. With none ticked, they are removed.
+- The host page shows each kind: how many and when, none listed, or that it
+  failed. After a failure it keeps the older copy, if that was for the same
+  area. Run it again later for what failed.
+- "A usual list did not answer" means one of the kind's lists failed, so the kind
+  may be incomplete. Run it again later to get the rest.
+- A possible shelter site is a building once listed as one. None is known to be
+  open.
+- Bridges are only those closed or with a posted limit. A bridge that is not
+  shown may still be closed.
+- The other nodes copy the places over the Wi-Fi mesh or a cable, never HaLow.
+  Check the places page of each node: a node that was off shows an older date.
+- Many places come from volunteers or business listings that nobody has checked,
+  and a tap on the place says which. Some are closed, misplaced or shown twice,
+  and some real ones are missing. A drinking-water plant may be placed at the
+  utility's office. No list says which hospitals have an emergency department.
+- A big city takes longer. All kinds for a square round New York took about five
+  minutes and at least 350 MB of data on a fast connection; a rural square took
+  under one minute. A phone's data plan pays for that. Ticking fewer kinds uses
+  less.
+- "(may not be a station)" after a police or fire entry marks a training site, a
+  special unit or an office. Help may not be found there.
+- Keep the files within the exercise teams. They mix sources with different
+  licences.
+- The sources the page names learn roughly where the area is.
+
+Leave every kind unticked for the exercise unless owner test O-24 has passed.
+
 **Blocking a participant (*lab-tested*).** In the wizard, open **Accounts** under
 **People** and press
 **Block** (or disable or delete the user in OpenTAKServer's web page). The
@@ -1044,6 +1079,25 @@ time the wizard's page is opened, so block from the wizard.
   Wi-Fi, use iTAK's download-area tool. iTAK does not document MBTiles import.
   Its menu has "Import Saved Maps"; what that accepts is not known. Record the
   result either way (owner test O-6).
+- **Places (*untested from a node, and untested on Android*, O-24).** On the node's page open **Places**.
+  - ATAK: **Download all places**, then Import Manager, Local SD, and pick
+    `places.zip`.
+  - iTAK: download each kind, then Layers, the plus sign, Add Mission Package,
+    Local Device, and pick the file. One at a time. Show or hide each under
+    Layers, Packages.
+  - On Android each kind is a layer to show or hide. When the area or the ticked kinds
+    change, delete the old place layers in the app first: the node cannot.
+  - Notes: a note a person adds to a place stays on that phone. Neither the node nor
+    iTAK sends it by itself (seen on an iPhone that was connected). It was kept
+    after iTAK restarted; a new import of that kind may
+    lose it, so write it down first. If a marker is sent, it goes over any link the
+    phone's messages use, LoRa included, where about three go out in ten minutes.
+  - A sent note replaces the one others have for that place, so add to it rather
+    than starting again. A phone that was disconnected misses a note sent to
+    everyone: send it again, or send it to that person by name (*simulated only*).
+  - A note can say what a team found, so treat it as exercise information. When the
+    exercise ends or a phone is handed on, delete the place packages from the app.
+    The node cannot delete them, and cannot reach a lost phone.
 
 ## 10. Day-of checks
 
@@ -1441,6 +1495,9 @@ it is kept.
 host on day 30. The host's teardown also deletes the record folders in
 `/root` (`ftx-record-*`, and `ftx-record.dump` and `ftx-uploads.tar` from
 earlier builds of this guide), so copy anything the rules let you keep first.
+
+The teardown deletes the places (`TBR-DATA-01`) and keeps the maps, which still
+show where the exercise was.
 
 ```sh
 sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_teardown.py plan      # what it deletes
