@@ -1133,6 +1133,14 @@ def test_a_server_pin_goes_to_lora_once_stripped_and_not_back() -> None:
     assert isinstance(echo, gw.Refused)
 
 
+def test_an_edit_nobody_pressed_send_for_stays_off_lora() -> None:
+    """BB-82: a noted place takes up to ten of the thirty packets in ten minutes."""
+    t = tr()
+    edit = pin_xml().replace(b"</detail>", b"<ftx_auto /></detail>")
+    assert edit != pin_xml() and t.from_tak(edit, 0) == []
+    assert isinstance(only(t.from_tak(pin_xml(), 1)), gw.LoraOut)  # their own Send
+
+
 def test_friendly_markers_are_pins_and_tak_clients_stay_positions() -> None:
     t = tr()
     marker = only(t.from_tak(pin_xml(uid="m1", typ="a-f-G-U-C"), 0))

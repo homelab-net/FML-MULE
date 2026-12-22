@@ -1014,6 +1014,8 @@ class Translator:
             # The nodes' own markers come back on a LoRa user's session here,
             # changed every 30 s: they would use up the airtime and the pins.
             return []
+        if det.find(AUTO_TAG) is not None:
+            return []  # so would every edit of a team point (BB-82)
         if typ == "b-t-f":
             return self._chat(ev, det)
         if typ.startswith("a-f-") and is_person(det):
@@ -1483,6 +1485,8 @@ def clock_sample(xml: bytes, now: float) -> tuple[str, float] | None:
 
 #: What the nodes' own markers are called. They never go to LoRa.
 PLACE_PREFIX = "fml-mule-"
+#: On a team point's new version that nobody pressed Send for (ftx_team_points.py).
+AUTO_TAG = "ftx_auto"
 #: Seconds between showings of the nodes on the map. A late phone waits this long.
 PLACES_S = 30.0
 #: How old a phone's position may be and still place a node. A phone that is not

@@ -443,13 +443,58 @@ def patch_gone(source: str) -> str:
     )
 
 
+#: Before the parser stores an event, so that an edit of a team point is stored as
+#: what it becomes, a point for everyone (ftx_team_points.py, BB-82).
+EDIT_ANCHOR = "                cot_pk = self.insert_cot(soup, event, uid)\n"
+EDIT_MARKER = """                # FTX: an edit of a team point goes to everyone.
+                from opentakserver.ftx_team_points import share_edit
+
+                with self.context:
+                    try:
+                        share_edit(soup, event, uid, self.db.session)
+                    except Exception:
+                        self.db.session.rollback()
+                        self.logger.exception("FTX team point edit not shared")
+"""
+
+
+def patch_edits(source: str) -> str:
+    """Look at each event before it is stored."""
+    if EDIT_MARKER in source:
+        return source
+    if source.count(EDIT_ANCHOR) != 1:
+        raise ValueError("pinned OTS storing source differs")
+    return source.replace(EDIT_ANCHOR, EDIT_MARKER + EDIT_ANCHOR)
+
+
+#: verify_itak_certificate gives a database row where its callers read the role, and
+#: they do not know its refusals, which are pairs. Taking a place out of a mission,
+#: leaving one and deleting one all failed with a server error from iTAK (BB-82).
+#: check_permission lets the same refusals through. That stays: iTAK 2.12.3 reads a
+#: mission's places and changes without saying which phone it is, and a check that
+#: refused it would close every mission to iPhones.
+ROLE_OLD = "    return mission_role\n\n\ndef check_permission("
+ROLE_NEW = "    return mission_role[0]\n\n\ndef check_permission("
+REFUSED_OLD = "        if isinstance(role, flask.Response):\n"
+REFUSED_NEW = "        if isinstance(role, (flask.Response, tuple)):\n"
+
+
+def patch_missions(source: str) -> str:
+    """Let a person on iTAK take a place out of a mission, or leave it."""
+    if ROLE_NEW in source and REFUSED_OLD not in source:
+        return source
+    if source.count(ROLE_OLD) != 1 or source.count(REFUSED_OLD) != 5:
+        raise ValueError("pinned OTS mission source differs")
+    return source.replace(ROLE_OLD, ROLE_NEW).replace(REFUSED_OLD, REFUSED_NEW)
+
+
 def main() -> None:
     """Patch the installed, version-checked API module."""
     if len(sys.argv) != 2 or version("opentakserver") != "1.8.4":
         raise SystemExit("requires the pinned OTS 1.8.4 installation")
     site = Path(sys.argv[1])
     parser = site / "cot_parser/cot_parser.py"
-    parser_source = patch_gone(patch_parser(parser.read_text("utf-8")))
+    parser_source = patch_edits(patch_gone(patch_parser(parser.read_text("utf-8"))))
     compile(parser_source, str(parser), "exec")
     install_geochat_migration(site)
     parser.write_text(parser_source, "utf-8")
@@ -457,6 +502,10 @@ def main() -> None:
     handler_source = patch_eud_handler(handler.read_text("utf-8"))
     compile(handler_source, str(handler), "exec")
     handler.write_text(handler_source, "utf-8")
+    missions = site / "blueprints/marti_api/mission_marti_api.py"
+    missions_source = patch_missions(missions.read_text("utf-8"))
+    compile(missions_source, str(missions), "exec")
+    missions.write_text(missions_source, "utf-8")
     api = site / "blueprints/ots_api/api.py"
     patched = patch_source(api.read_text("utf-8"))
     compile(patched, str(api), "exec")
