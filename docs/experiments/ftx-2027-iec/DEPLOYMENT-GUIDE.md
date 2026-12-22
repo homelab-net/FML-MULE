@@ -43,7 +43,7 @@ setup mode; a fresh image and the steps after that are owner test O-1.
 | Item | Each node | Notes |
 | --- | --- | --- |
 | Raspberry Pi 4 or 5, 4 GB minimum | 1 | The authority needs 8 GB to be comfortable: the lab used about 1.3 GB of memory with everything running. |
-| microSD or SSD, 64 GB | 1 | The setup page pulls a 50 mile square: satellite to zoom 18 (about 600,000 tiles) and topographic to zoom 16, with the topographic map also covering a 100 mile square round it to zoom 13 for finding the way outside the area (an estimated 30 to 80 MB more). The page estimates the size from sample tiles before it starts; no real pull has been measured yet (owner test B-17). |
+| microSD or SSD, 64 GB | 1 | The setup page pulls a 50 mile square: satellite and topographic to zoom 16, the closest its source has (BB-89; about 1.5 GB measured on one area), with the topographic map also covering a 100 mile square round it to zoom 13 for finding the way outside the area (an estimated 30 to 80 MB more). The page estimates the size from sample tiles before it starts; no real pull has been measured yet (owner test B-17). |
 | Official 5 V 3 A supply (Pi 4) | 1 | Commercial power for this exercise. The HaLow HAT draws from the Pi, so use the official supply, not a phone charger. |
 | Heltec HT-HC01P HAT with its HC01P V2 HaLow card and antenna | 1 | Already owned. A Pi 4: the HAT kernel is built for the Pi 4 only (section 5). Owner test O-15 is the go or no-go. |
 | Meshtastic radio with USB | 1 | For the gateway. Same firmware as every other radio. The access node's radio is only for the LoRa fallback between the nodes (section 7); without it, set no `lora_device` in its node file. |
@@ -104,7 +104,9 @@ python3 tools/ftx-mbtiles.py validate maps/usgs-imagery.mbtiles
 ```
 
 The box above is an arbitrary public example, not an exercise area. A build can
-be stopped and resumed; it waits between requests to be polite to USGS. The file
+be stopped and resumed; it waits between requests to be polite to USGS. For closer satellite in the
+places that matter, `tools/ftx-map-plan.py` and `tools/ftx-map-photos.py` add zooms 17
+to 19 from public domain aerial photos, up to a size you set. The file
 name before `.mbtiles` must equal the map's `id` in `deployment.yml`, and the
 installer refuses a file whose format or zoom range disagrees with the
 deployment file.
@@ -284,7 +286,7 @@ Keep local console access available for recovery. See O-11 in
 
 What runs at boot (*untested under systemd boot*): `systemd-networkd` (bridge
 `br0`), `ftx-hostapd`, `dnsmasq`, `nginx`, `chrony`, `ftx-martin`,
-`ftx-status.timer`; on the authority also `opentakserver`, `cot_parser`,
+`ftx-closeup`, `ftx-status.timer`; on the authority also `opentakserver`, `cot_parser`,
 `eud_handler_ssl` and the one-shot `ftx-ots-bootstrap`; on either node
 `ftx-lora-gw` when its node file names a `lora_device`.
 
@@ -443,12 +445,15 @@ clock module is bought. The host takes its time from, in this order:
    clocks agree within 2 seconds, the host sets itself to them
    (`ftx_clock.py`, once a minute). It keeps checking: more than 5 seconds off
    on three checks in a row, and it corrects itself again (Program Owner,
-   2026-12-19). One or two phones, or phones that disagree, change nothing.
+   2026-12-19). **One or two phones** set it once after a start, and only forward,
+   after three positions from each: a node starts behind, never ahead (Program
+   Owner, 2026-12-22). Phones that disagree change nothing.
    This needs the LoRa gateway running on the host, because it is the part that
    reads the phones' positions.
 3. **Your phone**: until three phones are connected, the setup page shows
-   **Set the clock from this phone**. Press it each exercise day before phones
-   join. With three phones the button goes: nothing is left to do.
+   **Set the clock from this phone**. Press it if the clock is still not confirmed a
+   few minutes after the first phone connects, or if that phone's own time was wrong.
+   With three phones the button goes: nothing is left to do.
 
 If none has set it, the clock stays where it was, the status page shows
 **Clock confirmed** in red, and you set it by hand. `manual reset` comes first
@@ -564,8 +569,12 @@ access node's file; the installer configures both gateways.
   Direct chats cross both ways: node B's gateway gives node A's people its
   own address on port 4242 as their direct address, so a node B phone's
   direct chat goes to the gateway and over LoRa, and a direct chat for one
-  node B phone goes to that phone only. Markers, files and maps do not cross
-  this way.
+  node B phone goes to that phone only. Map pins and their edits cross too, within the
+  airtime limit below. Files and maps do not cross.
+- **Phones on node B have no TAK server then.** Its status page says "Cut off
+  from the host, LoRa only". Only an app that does mesh SA sees anything on that
+  Wi-Fi, and iTAK may not. Tell people to move to the host's Wi-Fi or use their
+  own radio; waiting does not help until the link is back.
 - **IP service restored** about 60 s later node B's gateway stands by again and phones
   reconnect to the server on their own. A message may show twice around a
   switch.
@@ -595,8 +604,8 @@ Settings, TAK Server:
   same phone, not the MULE's server.
 - **Firmware 2.7.26.** From 2.8.0 the app sends TAK traffic on the newer port
   78 format, which the gateway does not read (B-19).
-- **Maps:** the Meshtastic app can import the portal's offline `.mbtiles` file
-  (Map settings, Import MBTiles) and shows radio positions on it; TAK users
+- **Maps:** the Meshtastic app can import a whole map file, `.mbtiles`, copied from
+  the MULE by cable (Map settings, Import MBTiles) and shows radio positions on it; TAK users
   relayed from the server show in iTAK, not in the Meshtastic app.
 
 **Map pins over LoRa, both ways** (*simulated only*: two simulated radios
@@ -611,8 +620,11 @@ through the host's gateway, and one shared on the server reaches their phones.
   each app, about 16 seconds of LongFast airtime in all, and a bare pin two
   packets. The gateway sends at most 30 packets of pins in any ten minutes,
   sends an unchanged pin once, and refuses one too large for three blocks.
-  Pins that miss the budget are dropped, not queued: share fewer pins, or
-  share them again later.
+  A pin that misses the budget waits, up to 30 minutes, and only its newest
+  version goes. An edited pin is sent again; the same pin sent twice is not.
+- **iPhones only:** if nobody uses Android off the Wi-Fi, open **Radios** on the
+  setup page and choose **Pins over LoRa**, **Send to iPhones only**. Each pin
+  then goes in one form, so about twice as many fit.
 - **Which phones:** an iPhone with the Meshtastic app 2.7.x and iTAK. On
   Android, pins need ATAK with the Meshtastic plugin 1.1.42, and that plugin
   binds only to a Meshtastic app older than 2.7.14 (section 4 of
@@ -635,6 +647,10 @@ QR code. Short of that, the setup page lists the people heard on LoRa in the
 last hour, by callsign and radio number, under **Radios**:
 **Refuse** stops the host's gateway relaying that radio to the server, and
 **Allow** undoes it (*simulated only*, in unit tests; not run against radios).
+The list says **Not signed up** beside a name with no account, and **account
+blocked** beside a blocked one. Both are still relayed until you press **Refuse**:
+the channel QR code lets a radio in, not a TAK sign-in, and a radio states its
+own name, so the label is a hint and not proof.
 It does not stop the radio listening, and a radio's number can be copied.
 Node 2 applies the list from a verified standby copy for fallback and
 restores it on takeover. Other access nodes do not receive it. A change
@@ -986,6 +1002,22 @@ Ethernet port (`eth0`): it is part of the exercise network. On Raspberry Pi OS,
 NetworkManager may also try to manage the tethered link; owner test B-17
 checks the wizard shows "Internet for a map pull: yes".
 
+**Starting points (*simulated; not on a real phone*).** Points every phone gets, now
+and when it joins. You can skip this, and come back at any time. On the host's setup
+page, open **Choose starting points**:
+
+1. **Add from places:** pick a kind, search if you like, tick places and press **Add
+   the ticked places**. It needs the places below on the node first.
+2. **Add your own:** tap the map or type a position, then a label and a note.
+3. **Check and share:** name the list and press **Share with every phone**. Until then
+   nobody has it, and your choices are lost if the node restarts.
+
+- At most 50 points, all in one list. They do not go over LoRa.
+- To change or remove one, open the page again and share again. A removed point comes
+  off every phone, and so may the same place in a person's own places layer.
+- If someone edits or deletes a point later, theirs is the one that stays.
+- The standby holds the list, so a takeover keeps it.
+
 **Places on the map (*simulated; packages made off the node opened in iTAK*).** The same page
 that starts a map pull lists kinds of place, such as hospitals, fuel and water
 plants, in three tiers. Nothing is ticked for you. Tick kinds, or a whole tier,
@@ -1067,15 +1099,31 @@ time the wizard's page is opened, so block from the wizard.
   `maps.<domain>` with its own address, so a phone loads tiles from the node it
   is connected to and keeps its map when HaLow between the nodes drops.
 - **ATAK, for leaving Wi-Fi: the offline copy.** Anyone who may walk out of
-  range also downloads `http://maps.<domain>/maps/<id>.mbtiles` and moves it
-  to `atak/imagery/` (or opens it with ATAK). It then works with no network.
-- **iTAK, live map:** save the map source file from the portal. In iTAK open
-  Settings, Map Source, the plus sign, Add Map Source, and pick the file. These
-  steps are `UNVERIFIED` on this build. In September 2026 the Program Owner's
+  range also needs the whole map file. It comes by cable only, so that nobody
+  slows the Wi-Fi with gigabytes (Program Owner, 2026-12-22):
+  1. Unplug any mule-to-mule cable and connect a laptop to the MULE's Ethernet port.
+  2. Wait up to a minute, then open `http://169.254.77.N/`, N being the node's number,
+     and download the map. The laptop needs no address set.
+  3. Copy the file to the phone's `atak/imagery/` folder, or open it with ATAK. It then
+     works with no network.
+
+  A phone with its own Ethernet adapter may get no address this way (*untested*).
+- **iTAK, live map:** save each map's source file from the join page or the
+  portal. In iTAK open Settings, Map Source, the plus sign, Add Map Source, and
+  pick the file; once for each map. Add Map Source takes the `.xml` file only: a
+  zip of them fails with an XML error. On 2026-12-22 the Program Owner's iPhone
+  (iTAK 2.12.3) added both maps with this menu and drew them from a bench node; the
+  files came from this session, not from the join page. In September 2026 the Program Owner's
   iPhone used the same kind of file. The file held only an address, over plain
   `http`; the phone then fetched the tiles from the bench node and kept copies
   (`docs/evidence/TBR-MAP-01/`, 2026-09-04 and 2026-09-05). How that file
   reached the phone was not recorded.
+- **Close-up views.** A map source names up to 5 zooms more than the map holds, to
+  zoom 21 at most, and the node enlarges its deepest picture for them (BB-87). They
+  look soft and show no new detail; for real detail, pull the map to a deeper zoom.
+  An area saved on a phone may now include those zooms and take longer to save
+  (*untested*). A phone that added a map before this change keeps its old file:
+  delete that map in the app and add it again.
 - **iTAK, offline copy:** with the live map selected and the phone on the MULE's
   Wi-Fi, use iTAK's download-area tool. iTAK does not document MBTiles import.
   Its menu has "Import Saved Maps"; what that accepts is not known. Record the

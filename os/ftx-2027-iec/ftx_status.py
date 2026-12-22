@@ -152,7 +152,7 @@ CLOCK_DIFFERS_S = 5.0
 
 
 def clock_confirmed(path: Path = CLOCK_STATE) -> Check:
-    """Check that network time, three phones or the administrator set the clock.
+    """Check that network time, phones or the administrator set the clock.
 
     Unknown until ftx_clock.py has run once since boot; bad while nothing has
     confirmed the time, which is when the guide's manual step is needed.
@@ -332,6 +332,41 @@ def link_checks(
     tmp.write_text(json.dumps(seen) + "\n", "utf-8")
     tmp.replace(state_path)
     return out
+
+
+#: Written by the LoRa gateway when it hears the TAK host (ftx_failover.py).
+HEARTBEAT = Path("/run/fml-ftx-gw/heartbeat.json")
+#: Heartbeats come each minute; two may be lost.
+HEARTBEAT_FRESH_S = 180.0
+
+
+def cut_off(
+    node: dict[str, Any],
+    links: list[dict[str, str]],
+    path: Path = HEARTBEAT,
+    now: Callable[[], float] = time.monotonic,
+) -> list[dict[str, str]]:
+    """Say so when this node hears the host on LoRa but cannot reach it.
+
+    It rightly does not take over then, so its phones have no TAK server and
+    waiting does not help them.
+    """
+    if node.get("role") == "authority" or not any(x["state"] == "bad" for x in links):
+        return []
+    try:
+        age = now() - float(json.loads(path.read_text("utf-8"))["heard_monotonic"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    if not 0 <= age < HEARTBEAT_FRESH_S:
+        return []
+    return [
+        {
+            "label": "Cut off from the host, LoRa only",
+            "state": "bad",
+            "note": "TAK does not work on this Wi-Fi now: move to the host's "
+            "Wi-Fi, or use your own radio",
+        }
+    ]
 
 
 STANDBY_COPY = "Standby holds a copy of the host"
@@ -672,7 +707,8 @@ def main(argv: list[str]) -> int:
     ] + mesh_presence(node)
     flags = output([VCGENCMD, "get_throttled"])
     results += power_row(flags) + temperature_row(thermometer(), flags)
-    results += mesh_state(node) + link_checks(peers(node))
+    links = link_checks(peers(node))
+    results += cut_off(node, links) + mesh_state(node) + links
     write(node, results, a.out)
     return 0
 

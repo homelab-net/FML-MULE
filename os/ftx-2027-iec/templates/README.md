@@ -13,6 +13,7 @@ wizard, the root map install it requests, and access nodes' map copy timer.
 `units/ftx-role-failover.conf` lets the takeover check run then, to repair one.
 `units/ftx-go.service` runs the common page on every node (B-34); `join.html` is the
 join page it leads to.
+`units/ftx-closeup.service` enlarges the deepest map tiles for close-up views (BB-87).
 `units/ftx-leases.service` keeps one address record for each phone (BB-83).
 `units/ftx-peer.service` compares takeover numbers with another host (BB-68).
 `units/ftx-ap-health.service` and its timer check every node's access point every

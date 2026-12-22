@@ -4,4 +4,6 @@ Description=Save the time this node starts from (FTX experimental)
 
 [Service]
 Type=oneshot
+# First follow the host again if it was corrected (BB-95), so that time is saved.
+ExecStart=-/usr/bin/python3 /opt/fml-ftx/ftx_clock.py follow
 ExecStart=/usr/bin/python3 /opt/fml-ftx/ftx_clock.py save

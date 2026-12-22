@@ -7,6 +7,7 @@ import json
 import math
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -126,6 +127,139 @@ def test_run_records_network_time_and_then_ignores_phones(tmp_path: Path) -> Non
     # Internet lost: chrony falls back to local mode, the clock stays.
     d = clk.run(samples, state, lambda: LOCAL_ONLY, calls.append, now=lambda: NOW)
     assert d.action == "keep" and calls == []
+
+
+def run_with(
+    tmp_path: Path, held: dict[str, list[float]], tracking: str = LOCAL_ONLY
+) -> tuple[Any, list[list[str]]]:
+    """Run once on a node just started, with each phone's readings."""
+    tmp_path.mkdir(exist_ok=True)
+    samples, state = tmp_path / "samples.json", tmp_path / "clock.json"
+    samples.write_text(
+        json.dumps(
+            {
+                uid: {
+                    "offset": r[-1],
+                    "at": NOW - 5,
+                    "recent": [[o, 100.0 + i] for i, o in enumerate(r)],
+                }
+                for uid, r in held.items()
+            }
+        )
+    )
+    calls: list[list[str]] = []
+
+    def execute(cmd: list[str]) -> int:
+        calls.append(cmd)
+        return 0
+
+    d = clk.run(samples, state, lambda: tracking, execute, now=lambda: NOW)
+    return d, calls
+
+
+def test_one_phone_sets_a_clock_that_started_behind(tmp_path: Path) -> None:
+    """Program Owner, 2026-12-22: "Can we have the mules auto fix their time"."""
+    d, calls = run_with(tmp_path, {"A": [309.0, 311.8, 312.0]})
+    assert d.action == "step" and d.offset == 312.0 and d.reason == "set from one phone"
+    assert [c[1] for c in calls] == ["manual", "settime"]
+    d, _ = run_with(tmp_path / "again", {"A": [0.4, 0.5, 0.6]})
+    assert d.action == "confirm" and d.reason == "matches one phone"
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        {"A": [312.0, 312.0]},  # too few readings to trust
+        {"A": [-312.0] * 3},  # back in time
+        {"A": [366 * 86400.0] * 3},  # a phone with the wrong year
+        {"A": [312.0] * 3, "B": [350.0] * 3},  # two that disagree
+    ],
+)
+def test_few_phones_change_nothing_when_in_doubt(
+    tmp_path: Path, held: dict[str, list[float]]
+) -> None:
+    d, calls = run_with(tmp_path, held)
+    assert d.action == "keep" and "not confirmed" in d.reason and calls == []
+
+
+def test_an_old_position_does_not_block_the_phones_that_agree(tmp_path: Path) -> None:
+    """BB-95: on connecting, the server repeats the last position of people away."""
+    away = [-900.0]
+    d, _ = run_with(tmp_path, {"A": [62.0] * 3, "B": [62.1] * 3, "AWAY": away})
+    assert d.action == "step" and d.reason == "set from two phones"
+    d, _ = run_with(tmp_path / "one", {"A": [62.0] * 3, "AWAY": away})
+    assert d.action == "step" and d.reason == "set from one phone"
+    # A third phone that keeps reporting another time is a real disagreement.
+    odd = {"A": [62.0] * 3, "B": [62.1] * 3, "C": [500.0] * 3}
+    assert run_with(tmp_path / "odd", odd)[0].action == "keep"
+
+
+def sources(offset: float, state: str = "~", reach: int = 377, last: int = 4) -> str:
+    """`chronyc -c sources` as captured on a standby, 2026-12-22, with these values."""
+    seen = f"{offset:.9f},{offset:.9f},0.001178000"
+    return f"^,{state},10.77.0.1,8,4,{reach},{last},{seen}\n"
+
+
+def test_a_standby_follows_its_host_after_the_phones_corrected_it() -> None:
+    """BB-95: chrony took the 140 s jump for a bad source and stayed behind."""
+    calls: list[list[str]] = []
+
+    def execute(cmd: list[str]) -> int:
+        calls.append(cmd[1:])
+        return 0
+
+    assert clk.follow(sources(-140.7), execute)
+    assert calls == [["reset", "sources"], ["burst", "4/4"]]
+    calls.clear()
+    assert not clk.follow(sources(0.000336, "*"), execute)
+    assert not clk.follow(sources(-140.7, "?", reach=0), execute)  # no answer
+    assert not clk.follow(sources(-140.7, reach=376), execute)  # not the last time
+    assert not clk.follow("", execute) and not clk.follow("^,~,x\n", execute)
+    assert calls == []
+
+
+def test_only_a_node_that_follows_a_host_runs_that_check() -> None:
+    units = Path(clk.__file__).parent / "templates" / "units"
+    unit = (units / "ftx-clock-save.service").read_text("utf-8")
+    lines = [x for x in unit.splitlines() if x.startswith("ExecStart")]
+    assert [x.split()[-1] for x in lines] == ["follow", "save"]
+    assert lines[0].startswith("ExecStart=-")  # the time is saved whatever happens
+
+
+def test_one_phone_moves_the_clock_once_and_three_can_correct_it(
+    tmp_path: Path,
+) -> None:
+    d, _ = run_with(tmp_path, {"A": [312.0] * 3})
+    assert d.action == "step"
+    state, samples = tmp_path / "clock.json", tmp_path / "samples.json"
+    calls: list[list[str]] = []
+
+    def later(*offsets: float) -> Any:  # noqa: ANN401
+        after = json.loads(state.read_text())["set_mono"] + 1
+        samples.write_text(
+            json.dumps(
+                {
+                    f"P{i}": {
+                        "offset": o,
+                        "at": NOW,
+                        "recent": [[o, after + n] for n in range(3)],
+                    }
+                    for i, o in enumerate(offsets)
+                }
+            )
+        )
+        for _ in range(clk.DRIFT_CHECKS):
+            d = clk.run(
+                samples,
+                state,
+                lambda: LOCAL_ONLY,
+                lambda c: calls.append(c) or 0,
+                now=lambda: NOW,
+            )
+        return d
+
+    assert later(900.0).action == "keep" and calls == []
+    assert later(-300.0, -300.2, -300.1).action == "step" and calls
 
 
 def test_a_refused_settime_leaves_the_clock_unconfirmed(tmp_path: Path) -> None:

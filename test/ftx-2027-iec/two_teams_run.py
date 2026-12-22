@@ -11,7 +11,7 @@ positions cross the link between the nodes.
 
 Run it on a computer on the exercise Wi-Fi whose clock is right, not on a node:
 the phones are named like real ones so that the TAK host counts them
-(TEST_DEVICES in fml-lora-gw.py). Sharing one address, they are one phone to the
+(NOT_PHONES in fml-lora-gw.py). Sharing one address, they are one phone to the
 node's radio, so the node is shown at whichever of them connected last.
 
 Positions are in the sea near 0, 0; all accounts are deleted.

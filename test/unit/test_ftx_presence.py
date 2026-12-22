@@ -105,11 +105,14 @@ def _points(
     missed: list[tuple[str, int | None, str]],
     *,
     gateway: bool = False,
+    start: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Return what an arriving phone, in no group, is sent."""
     sent: list[dict[str, Any]] = []
     groups = {(1, "OUT"): set(), (2, "IN"): set(), (3, "IN"): {"Blue"}}
-    monkeypatch.setattr(pr, "_missed_points", lambda _s, _reader: missed)
+    monkeypatch.setattr(pr, "_missed_points", lambda _s, _reader, _since: missed)
+    monkeypatch.setattr(pr, "_last_seen", lambda _s, _reader: 0)
+    monkeypatch.setattr(pr, "_start_points", lambda _s, _since: start or {})
     monkeypatch.setattr(pr, "_is_gateway", lambda _s, _uid: gateway)
     monkeypatch.setattr(pr, "_groups", lambda _s, user, way: groups[(user, way)])
     assert pr.show_points(_handler(sent), None) == len(sent)
@@ -123,6 +126,17 @@ def test_an_arriving_phone_gets_the_points_it_may_see(
     (sent,) = _points(monkeypatch, missed)
     assert sent["exchange"] == "" and sent["routing_key"] == "PHONE-1"
     assert json.loads(sent["body"]) == {"uid": "PHONE-2", "cot": "<event two/>"}
+
+
+def test_a_starting_point_is_sent_once_and_fresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    as_shared = f'<event>{pr.START_TAG}5"/></event>'
+    missed = [("", None, as_shared), ("PHONE-2", 2, "<event two/>")]
+    sent = _points(monkeypatch, missed, start={"A": "<event fresh/>"})
+    got = [json.loads(s["body"])["cot"] for s in sent]
+    assert got == ["<event fresh/>", "<event two/>"]
+    assert _points(monkeypatch, missed, gateway=True, start={"A": "<event/>"}) == []
 
 
 def test_the_lora_gateway_is_not_sent_missed_points(

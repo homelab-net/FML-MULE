@@ -9,7 +9,8 @@ BB-58). It also waits for the operating system to give up on a phone that went
 out of range, about 15 minutes, and what it sends meanwhile is lost (BB-60).
 
 A point someone shared while a phone was away was lost to it too. It is now sent
-the latest version of each one it missed (TBR-DATA-01, asked for 2026-12-22).
+the latest version of each one it missed (TBR-DATA-01, asked for 2026-12-22), and
+the administrator's starting points (ftx_start_points.py).
 """
 
 from __future__ import annotations
@@ -44,6 +45,8 @@ GONE_S = 60
 #: The eud_handler_ssl unit's RuntimeDirectory.
 CONNECTED = Path("/run/fml-ftx-phones")
 UID_LIMIT = 200
+#: On each starting point the server shared (ftx_start_points.OURS).
+START_TAG = '<ftx_auto made="'
 
 
 def notice_drop(link: Any) -> None:  # noqa: ANN401
@@ -146,7 +149,29 @@ def removed(events: Iterable[tuple[int, str]]) -> dict[str, int]:
     return gone
 
 
-def _missed_points(session: Any, reader: str) -> list[tuple[str, int | None, str]]:  # noqa: ANN401
+def _last_seen(session: Any, reader: str) -> int:  # noqa: ANN401
+    """Return the place in the history up to which this phone has everything.
+
+    Its position before this one: what came after it may not have arrived. This
+    connection's own may or may not be stored yet, so the last but one is used.
+    """
+    from opentakserver.models.CoT import CoT
+    from sqlalchemy import select
+
+    seen = session.scalars(
+        select(CoT.id)
+        .where(CoT.uid == reader, CoT.sender_uid == reader)
+        .order_by(CoT.id.desc())
+        .limit(2)
+    ).all()
+    return seen[1] if len(seen) > 1 else 0
+
+
+def _missed_points(
+    session: Any,  # noqa: ANN401
+    reader: str,
+    since: int,
+) -> list[tuple[str, int | None, str]]:
     """Return (sender, user, event) for each point this phone missed, oldest first.
 
     Only the latest version sent to everyone. One sent to a person is theirs, and
@@ -157,15 +182,6 @@ def _missed_points(session: Any, reader: str) -> list[tuple[str, int | None, str
     from opentakserver.models.EUD import EUD
     from sqlalchemy import func, not_, or_, select
 
-    # Its position before this one: what came after it may not have arrived. This
-    # connection's own may or may not be stored yet, so the last but one is used.
-    seen = session.scalars(
-        select(CoT.id)
-        .where(CoT.uid == reader, CoT.sender_uid == reader)
-        .order_by(CoT.id.desc())
-        .limit(2)
-    ).all()
-    since = seen[1] if len(seen) > 1 else 0
     to_all = CoT.xml.not_like("%<dest %")
     last = (
         select(func.max(CoT.id))
@@ -206,6 +222,19 @@ def _is_gateway(session: Any, uid: str) -> bool:  # noqa: ANN401
     return row is not None and row.platform == GATEWAY
 
 
+def _start_points(session: Any, since: int) -> dict[str, str]:  # noqa: ANN401
+    """Return the administrator's points this phone has not had, by ID."""
+    from opentakserver import ftx_start_points
+
+    try:
+        return ftx_start_points.waiting(session, since, removed)
+    except Exception:
+        # A list that cannot be read must not cost the phone the other points.
+        session.rollback()
+        log.exception("could not read the starting points")
+        return {}
+
+
 def show_points(handler: Any, session: Any) -> int:  # noqa: ANN401
     """Queue the points this phone missed; return how many.
 
@@ -214,9 +243,14 @@ def show_points(handler: Any, session: Any) -> int:  # noqa: ANN401
     if _is_gateway(session, handler.uid):
         return 0
     reader = _groups(session, handler.user.id if handler.user else None, "OUT")
+    since = _last_seen(session, handler.uid)
+    # They come from the server itself, so from nobody's group.
+    start = _start_points(session, since) if may_see(reader, ()) else {}
     senders: dict[int | None, bool] = {}
     points = []
-    for uid, user_id, xml in _missed_points(session, handler.uid):
+    for uid, user_id, xml in _missed_points(session, handler.uid, since):
+        if START_TAG in xml:
+            continue  # a starting point as it was shared; "start" has it, if due
         if user_id not in senders:
             senders[user_id] = may_see(reader, _groups(session, user_id, "IN"))
         if senders[user_id]:
@@ -226,13 +260,13 @@ def show_points(handler: Any, session: Any) -> int:  # noqa: ANN401
             "%s missed %d points, sending the newest %d",
             handler.uid, len(points), MOST_POINTS,
         )  # fmt: skip
-    for uid, xml in points[-MOST_POINTS:]:
+    for uid, xml in [*(("", xml) for xml in start.values()), *points[-MOST_POINTS:]]:
         handler.rabbit_channel.basic_publish(
             exchange="",
             routing_key=handler.uid,
             body=json.dumps({"uid": uid, "cot": xml}),
         )
-    return len(points[-MOST_POINTS:])
+    return len(start) + len(points[-MOST_POINTS:])
 
 
 def arrived(handler: Any, db: Any) -> None:  # noqa: ANN401

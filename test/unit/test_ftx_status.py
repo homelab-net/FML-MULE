@@ -452,3 +452,19 @@ def test_the_status_unit_cannot_hang_forever() -> None:
     assert "Type=oneshot" in lines
     limit = [x.split("=", 1)[1] for x in lines if x.startswith("TimeoutStartSec=")]
     assert limit and limit[0] not in ("", "0", "infinity")
+
+
+def test_a_cut_off_node_says_to_move(tmp_path: Path) -> None:
+    """The host is alive on LoRa only: this node must not take over."""
+    node = {"role": "access", "authority": "10.77.0.1"}
+    beat, down = tmp_path / "heartbeat.json", [{"label": "Link", "state": "bad"}]
+    assert st.cut_off(node, down, beat) == []  # never heard: nothing to say
+    beat.write_text('{"heard_monotonic": 100.0}')
+    (row,) = st.cut_off(node, down, beat, now=lambda: 160.0)
+    assert row["label"] == "Cut off from the host, LoRa only"
+    assert "move to the host's Wi-Fi" in row["note"]
+    assert st.cut_off(node, down, beat, now=lambda: 300.0) == []  # may be dead
+    up = [{"label": "Link", "state": "ok"}]
+    assert st.cut_off(node, up, beat, now=lambda: 160.0) == []
+    host = {"role": "authority"}
+    assert st.cut_off(host, down, beat, now=lambda: 160.0) == []

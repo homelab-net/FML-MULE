@@ -141,7 +141,7 @@ def test_the_aor_is_a_square_of_the_chosen_side() -> None:
 
 
 def test_a_plan_names_a_new_set_and_counts_every_tile() -> None:
-    maps = su.plan_maps(mb, BOX, 18, 16, stamp=0)
+    maps = su.plan_maps(mb, BOX, su.IMAGERY_MAX_ZOOM, 16, stamp=0)
     assert [m["id"] for m in maps] == [
         "aor-700101-0000-imagery",
         "aor-700101-0000-topo",
@@ -189,7 +189,7 @@ def test_the_topographic_map_covers_the_region_coarsely_and_the_aor_in_detail() 
     ]
 
 
-@pytest.mark.parametrize(("img", "topo"), [(20, 16), (18, 9), (9, 16)])
+@pytest.mark.parametrize(("img", "topo"), [(17, 16), (16, 17), (16, 9), (9, 16)])
 def test_zooms_out_of_range_are_refused(img: int, topo: int) -> None:
     with pytest.raises(su.SetupError):
         su.plan_maps(mb, BOX, img, topo)
@@ -4038,3 +4038,74 @@ def test_a_node_keeps_the_identity_it_was_first_given(tmp_path: Path) -> None:
 def test_two_nodes_get_different_identities(tmp_path: Path) -> None:
     ids = {su.node_identity(tmp_path / str(n)) for n in range(4)}
     assert len(ids) == 4
+
+
+def test_a_radio_whose_name_has_no_account_is_flagged_not_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Program Owner, 2026-12-22: "Let in, but flag it"."""
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    wiz = _wizard(tmp_path, conf, lambda _r: None)
+    wiz.radios = list
+    names = ("Rescue 12", "Stranger", "Gone")
+    wiz.heard = lambda: [
+        {"node": f"!0000000{i}", "callsign": n} for i, n in enumerate(names)
+    ]
+    accounts = [("rescue_12", True), ("gone", False)]
+    monkeypatch.setattr(su, "list_users", lambda *_a: accounts)
+    rows = wiz.home("tok").decode().split("<div class=row>")
+    row = {n: next(r for r in rows if r.startswith(f"<span>{n}<")) for n in names}
+    assert "Not signed up" not in row["Rescue 12"]
+    assert "Not signed up" in row["Stranger"].split("</form>")[0]
+    assert "relayed" in row["Stranger"]
+    assert "account blocked" in row["Gone"]
+
+    def down(*_a: object) -> None:
+        raise OSError("TAK is starting")
+
+    monkeypatch.setattr(su, "list_users", down)
+    assert ", <b>Not signed up" not in wiz.home("tok").decode()
+
+
+def test_the_administrator_chooses_whose_pins_go_on_lora(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    assert "Pins over LoRa: iPhones and Android" in wiz._pins_for_html("t")
+    wiz.pins_for({"iphone": "1"})
+    assert asked == [{"pins_iphone_only": True}]
+    su.write_pins_for(conf, True)
+    assert "Pins over LoRa: iPhones only" in wiz._pins_for_html("t")
+    su.write_pins_for(conf, False)
+    assert not (conf / su.PINS_IPHONE_ONLY).exists()
+
+
+def test_starting_points_are_chosen_behind_the_admin_sign_in(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    wiz = _wizard(tmp_path, conf, lambda _r: None)
+    wiz.start_page.path = tmp_path / "points.json"
+    port = _serve(wiz)
+    path = su.SETUP_PREFIX + "start-points"
+
+    def ask(method: str, cookie: str = "", **form: str) -> str:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        body = su.urllib.parse.urlencode(form) if form else None
+        c.request(method, path, body, {"Cookie": cookie})
+        return c.getresponse().read().decode()
+
+    assert "Add your own" not in ask("GET")
+    sid = wiz.gate.login("right")
+    cookie, csrf = f"ftxsetup={sid}", wiz.gate.csrf(sid)
+    assert "Add your own" in ask("GET", cookie)
+    point = {"do": "drop", "label": "MEET", "position": "38.0, -98.0"}
+    ask("POST", cookie, csrf="wrong", **point)
+    assert wiz.start_page.points() == []
+    assert "MEET" in ask("POST", cookie, csrf=csrf, **point)
+    bad = ask("POST", cookie, csrf=csrf, **(point | {"position": "nowhere"}))
+    assert "class=bad" in bad
+    ask("POST", cookie, csrf=csrf, do="share", name="Day one")
+    assert json.loads(wiz.start_page.path.read_text())["name"] == "Day one"
+    assert "Day one: 1 shared" in wiz.home("tok").decode()
