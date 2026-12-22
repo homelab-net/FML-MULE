@@ -21,7 +21,7 @@ STUB
   chmod +x "$BATS_TEST_TMPDIR/bin/systemctl"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   ots_flask() { echo "flask $*" >>"$CALLS"; }
-  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
+  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
     "$repo/os/ftx-2027-iec/install.sh")"
 }
 
@@ -82,6 +82,27 @@ cert() {
   run ! gateway_cert_good gw_mixed
   : >"$OTS_HOME/ca/certs/gw_good/gw_good.nopass.key"
   run ! gateway_cert_good gw_good
+}
+
+@test "the host makes the gateway certificate of the node that would take over (BB-92)" {
+  ca exercise
+  cp "$BATS_TEST_TMPDIR/exercise.pem" "$OTS_HOME/ca/ca.pem"
+  HERE="$repo/os/ftx-2027-iec" CONF="$BATS_TEST_TMPDIR"
+  standby_gateway
+  [ "$(calls)" = "flask ots issue-certificate gw_mule_2," ]
+  : >"$CALLS"
+  cert exercise gw_mule_2 20
+  standby_gateway
+  [ "$(calls)" = "" ]
+}
+
+@test "a takeover makes no certificate for another node (BB-92)" {
+  ca exercise
+  cp "$BATS_TEST_TMPDIR/exercise.pem" "$OTS_HOME/ca/ca.pem"
+  HERE="$repo/os/ftx-2027-iec" CONF="$BATS_TEST_TMPDIR"
+  touch "$CONF/role.pending"
+  standby_gateway
+  [ "$(calls)" = "" ]
 }
 
 @test "enabling and disabling units never makes systemd read every unit again" {

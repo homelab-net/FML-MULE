@@ -13,6 +13,8 @@ them. A **minor** one is an annoyance.
 | --- | --- | --- | --- |
 | [ ] | BB-64 | Serious | A node's log is lost at every restart |
 | [ ] | BB-90 | Blocker | Large maps make every takeover minutes longer |
+| [ ] | BB-91 | Minor | A takeover starts up to 15 s after the agreed silence |
+| [ ] | BB-92 | Minor | A new host makes its own radio certificate during the takeover |
 | [ ] | BB-65 | Serious | Phones wait longer than they need to for the new host after a takeover |
 | [ ] | BB-66 | Serious | A takeover the old host beats leaves a node stuck for good |
 | [ ] | BB-67 | Serious | The check that repairs a cut-short takeover never starts |
@@ -328,3 +330,19 @@ A row is ticked once the fix has been retested on both nodes.
   again only when one of them differs.
 - **Not covered:** the first configuration after this change, or after a new map,
   still reads each new map once.
+
+## BB-91: A takeover starts up to 15 s after the agreed silence
+
+- **Cause:** the standby checks every 15 s. When the 3 minutes ran out just after a
+  check, nothing happened until the next one.
+- **Fix:** a check that finds the silence ending before the next one waits for that
+  moment, asks the host again and decides then. The 3 minutes are not shortened.
+
+## BB-92: A new host makes its own radio certificate during the takeover
+
+- **Evidence:** 2026-12-22, real nodes: `install.sh` spent 11 s on it, and the
+  certificate's time falls inside the takeover.
+- **Fix:** the host makes the standby's (`gw_mule_2`) with its own, and the standby's
+  copy already carries the host's CA directory. A standby with another name still
+  makes its own.
+- **Security:** nothing new is exposed. That copy already holds the CA key.

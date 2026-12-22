@@ -166,6 +166,22 @@ gateway_cert_good() {
   [ "$public" = "$(openssl x509 -in "$pem" -noout -pubkey)" ]
 }
 
+# The exit status is ignored and the files are checked instead: see where the
+# host's own is made, below.
+gateway_cert() {
+  gateway_cert_good "$1" ||
+    ots_flask ots issue-certificate "$1" >/dev/null 2>&1 || true
+}
+# The certificate the standby's gateway needs once it is the host. Making it
+# took a Pi 4 11 s of the takeover (BB-92); the standby's copy carries this
+# host's whole CA directory. The setup page names the standby mule-<index>; one
+# with another name still makes its own when it takes over, and nothing is made
+# for another node during a takeover.
+standby_gateway() {
+  [ ! -e "$CONF/role.pending" ] || return 0
+  gateway_cert "gw_mule_$(python3 -c 'import sys; sys.path.insert(0,sys.argv[1]); import ftx_render; print(ftx_render.STANDBY_INDEX)' "$HERE")"
+}
+
 DEPLOYMENT='' NODE='' SECRETS='' MAPS='' LAB=0 STANDARD=0 OFFLINE=0
 BROWSER_UI='' BROWSER_UI_SHA256=''
 while [ $# -gt 0 ]; do
@@ -592,11 +608,11 @@ if [ "$SOFT_ROLE" = authority ]; then
     # Underscores: OpenTAKServer refuses hyphens in the user name the
     # certificate's common name must match.
     gwname="gw_$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["name"].replace("-", "_"))' "$NODE")"
-    gateway_cert_good "$gwname" ||
-      ots_flask ots issue-certificate "$gwname" >/dev/null 2>&1 || true
+    gateway_cert "$gwname"
     for f in "$gwname.pem" "$gwname.nopass.key"; do
       [ -s "$OTS_HOME/ca/certs/$gwname/$f" ] || die "gateway certificate $f was not issued"
     done
+    standby_gateway
   fi
   # Only now, after the CA, the server and the gateway have their 10 years:
   # the participants' certificate lifetime the host page chose (ots_config.py).

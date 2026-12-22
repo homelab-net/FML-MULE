@@ -10,6 +10,7 @@ import types
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -46,6 +47,48 @@ def hb(ago: float, epoch: int = 0, state: str = "up") -> dict:
 
 def test_the_default_is_the_program_owners_three_minutes() -> None:
     assert S == 180.0
+
+
+def test_a_check_near_the_end_of_the_silence_waits_for_it() -> None:
+    """BB-91: the 3 minutes ran out just after a check, and 15 s were lost."""
+    left = fo.time_left
+    # The latest of the three silences decides.
+    assert left(NOW, NOW - S + 9, hb(S + 60), LONG_AGO) == 9
+    assert left(NOW, NOW - S - 1, hb(S - 4), LONG_AGO) == 4
+    assert left(NOW, NOW - S - 1, hb(S + 1), NOW - S + 2) == 2
+    assert left(NOW, NOW - S, hb(S), LONG_AGO) == 0
+    # The host answers, was never heard, or this node was not listening.
+    assert left(NOW, None, hb(S), LONG_AGO) is None
+    assert left(NOW, NOW - S, None, LONG_AGO) is None
+    assert left(NOW, NOW - S, hb(S), None) is None
+    assert left(NOW, NOW - S, {"heard_monotonic": "x"}, LONG_AGO) is None
+
+    slept: list[float] = []
+
+    def ran(first: dict[str, Any], due: float | None) -> list[dict[str, Any]]:
+        """Return each check made when the first one says this."""
+        slept.clear()
+        made: list[dict[str, Any]] = []
+
+        def run() -> dict[str, Any]:
+            made.append(first if not made else {"role": "standby", "action": "promote"})
+            return made[-1]
+
+        assert fo.check_when_due(run, lambda: due, slept.append) is made[-1]
+        return made
+
+    waits = {"role": "standby", "action": "wait"}
+    assert len(ran(waits, 9.0)) == 2 and slept == [9.0]
+    for due in (None, 0.0, fo.CHECK_S + 0.1):
+        assert len(ran(waits, due)) == 1 and slept == []
+    for done in ({"role": "standby", "action": "promote"}, {"role": "host"}):
+        assert len(ran(done, 9.0)) == 1 and slept == []
+
+
+def test_the_check_interval_is_the_timers() -> None:
+    units = ROOT / "os" / "ftx-2027-iec" / "templates" / "units"
+    timer = (units / "ftx-failover.timer").read_text()
+    assert f"OnUnitActiveSec={int(fo.CHECK_S)}s" in timer
 
 
 def test_no_takeover_while_the_host_answers_over_halow() -> None:

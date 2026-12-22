@@ -74,6 +74,8 @@ FAILOVER_STATE = Path("/run/fml-ftx-failover.json")
 #: The Program Owner's choice, 2026-12-15 ("Use the defaults"): 3 minutes of
 #: silence on both HaLow and LoRa before a takeover.
 SILENCE_S = 180.0
+#: How often a check runs (units/ftx-failover.timer, OnUnitActiveSec=).
+CHECK_S = 15.0
 #: The host's TAK port, which phones use: the standby's HaLow check.
 TAK_PORT = 8089
 PROBE_TIMEOUT_S = 5.0
@@ -224,6 +226,48 @@ def decide_standby(
         f"the host silent on HaLow for {int(silent_halow)} s and on LoRa for "
         f"{int(silent_lora)} s"
     )
+
+
+def time_left(
+    now: float,
+    halow_down_since: float | None,
+    heartbeat: dict[str, Any] | None,
+    listening_since: float | None,
+) -> float | None:
+    """Return the seconds until all three silences of decide_standby are over.
+
+    None when one of them has not begun, or its time cannot be read.
+    """
+    silences = (
+        elapsed(now, halow_down_since),
+        elapsed(now, (heartbeat or {}).get("heard_monotonic")),
+        elapsed(now, listening_since),
+    )
+    known = [s for s in silences if s is not None]
+    if len(known) < len(silences):
+        return None
+    return max(0.0, SILENCE_S - min(known))
+
+
+def check_when_due(
+    run: Callable[[], dict[str, Any]],
+    left: Callable[[], float | None],
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Run a check; if the silence ends before the next one, wait and repeat it.
+
+    The repeated check asks the host again and decides from nothing older, so a
+    host that came back meanwhile is still seen. The silence itself is not
+    shortened (BB-91).
+    """
+    got = run()
+    if got.get("role") != "standby" or got.get("action") != "wait":
+        return got
+    due = left()
+    if due is None or not 0 < due <= CHECK_S:
+        return got
+    sleep(due)
+    return run()
 
 
 def decide_host(
@@ -869,18 +913,29 @@ def main(argv: list[str] | None = None) -> int:
         )
         rp._run(["/opt/fml-ftx/repo/os/ftx-2027-iec/install.sh", "--configure"])
 
-    got = step(
-        time.monotonic(),
-        node,
-        deployment,
-        tak_port_answers,
-        rp,
-        lambda number: try_promote(rp, number, STATE),
-        step_down,
-        outage_file=FAILOVER_STATE,
-        listening=gateway_listening_since,
-        peer=heard_peer,
-    )
+    def run() -> dict[str, Any]:
+        return step(
+            time.monotonic(),
+            node,
+            deployment,
+            tak_port_answers,
+            rp,
+            lambda number: try_promote(rp, number, STATE),
+            step_down,
+            outage_file=FAILOVER_STATE,
+            listening=gateway_listening_since,
+            peer=heard_peer,
+        )
+
+    def left() -> float | None:
+        return time_left(
+            time.monotonic(),
+            (read_json(FAILOVER_STATE) or {}).get("halow_down_since"),
+            read_json(HEARTBEAT_FILE),
+            gateway_listening_since(),
+        )
+
+    got = check_when_due(run, left)
     print(json.dumps({"ev": "failover check", **got}))
     return 0
 

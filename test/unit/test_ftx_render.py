@@ -481,7 +481,13 @@ def test_participant_certificates_take_the_host_pages_lifetime(tmp_path: Path) -
     # server certificate and the gateway's certificate are issued.
     install = (ROOT / "os/ftx-2027-iec/install.sh").read_text()
     create_ca = install.index("ots_flask ots create-ca")
-    gateway = install.index('ots_flask ots issue-certificate "$gwname"')
+    gateway = install.index('\n    gateway_cert "$gwname"\n')
+    # The standby's is made there too, or it gets the participants' (BB-92).
+    assert (
+        gateway
+        < install.index("\n    standby_gateway\n")
+        < install.index('--certificate-days "$days"')
+    )
     lifetime = install.index('ots_config.py" "$OTS_HOME/config.yml" --certificate-days')
     assert install.index('ots_config.py" "$OTS_HOME/config.yml"\n') < create_ca
     # Those steps are a function; what counts is where the installer calls it.
