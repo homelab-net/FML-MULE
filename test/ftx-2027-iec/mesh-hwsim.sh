@@ -302,7 +302,10 @@ best_link() {
 check "each radio has its hop penalty" in_node b sh -c 'batctl hardif mesh0 hop_penalty | grep -qx 30'
 cable_s=none
 while [ $((SECONDS - plugged)) -lt 90 ]; do
-  if [ "$(best_link a)" = eth0 ] && [ "$(best_link b)" = eth0 ]; then cable_s=$((SECONDS - plugged)); break; fi
+  if [ "$(best_link a)" = eth0 ] && [ "$(best_link b)" = eth0 ]; then
+    cable_s=$((SECONDS - plugged))
+    break
+  fi
   sleep 1
 done
 echo "best routes: a [$(best_link a)] b [$(best_link b)], cable in use after $cable_s s"
@@ -335,7 +338,10 @@ wait
 in_node a ip link set eth0 down
 unplugged=$SECONDS radio_s=none
 while [ $((SECONDS - unplugged)) -lt 30 ]; do
-  if ip netns exec ftxphone ping -c 1 -W 1 "$host_ip" >/dev/null 2>&1 && [ "$(best_link b)" = mesh0 ]; then radio_s=$((SECONDS - unplugged)); break; fi
+  if ip netns exec ftxphone ping -c 1 -W 1 "$host_ip" >/dev/null 2>&1 && [ "$(best_link b)" = mesh0 ]; then
+    radio_s=$((SECONDS - unplugged))
+    break
+  fi
 done
 echo "traffic by radio again $radio_s s after unplugging"
 check "within 30 s of unplugging, the phone reaches the host by radio" test "$radio_s" != none

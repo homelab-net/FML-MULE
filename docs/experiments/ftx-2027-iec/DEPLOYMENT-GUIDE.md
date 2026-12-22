@@ -404,14 +404,14 @@ channels cannot hear each other, and the first one updated would be cut off, or
 the standby would take over. Do this:
 
 1. Join the two nodes with an Ethernet cable. Wait 90 seconds, then run
-   `batctl meshif bat0 originators` on each: the line that starts with ` *` for
+   `batctl meshif bat0 originators` on each: the line marked `*` for
    the other node must end in `[ eth0]`.
 2. On the standby, run `systemctl stop ftx-failover.timer`. A restart turns it on
    again, so stop it again after the standby restarts.
 3. Update the standby, then the host. Each restarts.
 4. Run `iw dev wmesh0 info` on both. When they show the same channel, run
    `systemctl start ftx-failover.timer` on the standby.
-5. Take the cable out. Within 30 seconds the ` *` line ends in `[ wmesh0]`.
+5. Take the cable out. Within 30 seconds the `*` line ends in `[ wmesh0]`.
 
 The Ethernet cable used to join a node is a second batman-adv path between
 the two nodes, not a loop (`FML-ADR-056`). Do not rely on it as a backup yet.

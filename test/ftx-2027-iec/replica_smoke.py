@@ -42,9 +42,14 @@ def publication(folder: Path) -> Iterator[None]:
     try:
         yield
     finally:
-        for name in (replica.MANIFEST, replica.SNAPSHOT):
+        listing = replica.ftx_uploads.LIST
+        for name in (replica.MANIFEST, replica.SNAPSHOT, listing):
             for suffix in ("", ".new"):
                 (folder / (name + suffix)).unlink(missing_ok=True)
+        # The export also keeps a copy of each upload beside the snapshot.
+        uploads = folder / replica.ftx_uploads.FOLDER
+        if uploads.exists():
+            shutil.rmtree(uploads)
         folder.rmdir()
 
 
