@@ -34,7 +34,8 @@ FAA_HEAD = (
 
 def row(service: fp.Service, n: int, at: tuple = INSIDE, **has: object) -> dict:
     """Return one ArcGIS record, as the service lays it out."""
-    known = {service.ident: f"R{n}", service.name: f"Place {n}"}
+    known = dict.fromkeys(service.ident.split(","), f"R{n}")
+    known[service.name] = f"Place {n}"
     if service.confirms:
         known[service.confirms] = "01"
     return {"attributes": known | has, "geometry": {"y": at[0], "x": at[1]}}
@@ -49,6 +50,28 @@ def faa_zip(*rows: str) -> bytes:
     return out.getvalue()
 
 
+def fcc_zip(*towers: tuple[str, str, int, str], signed: str = "Example") -> bytes:
+    """Return FCC's file: number, status, degrees north, and type, for each."""
+    spots, built = [], []
+    for number, status, north, kind in towers:
+        at = f"T|{north}|0|0.0|N||98|0|0.0|W||"
+        spots.append(f"CO|REG|A1|{number}|id{number}|{at}")
+        # The centre of a group of towers, which is not a tower.
+        spots.append(
+            f"CO|REG|A1|{number}|id{number}|A{at[1:].replace('98|0', '97|30')}"
+        )
+        has = ["RA", "REG", "A1", number, f"id{number}", *[""] * 44]
+        has[8], has[15], has[17] = status, signed, signed
+        has[23:26], has[30], has[32] = ["1 Example Rd", "Example", "KS"], "60.5", kind
+        built.append("|".join(has))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("CO.dat", "\n".join([*spots, "CO|REG|A1|9|id9|T|||||||||||"]))
+        z.writestr("RA.dat", "\n".join(built))
+        z.writestr("EN.dat", f"EN|{signed}")
+    return out.getvalue()
+
+
 class Sources:
     """Every source at once; answers holds what a URL's start gives."""
 
@@ -57,8 +80,11 @@ class Sources:
         self.asked: list[tuple[str, str]] = []
         self.osm: object = {"elements": []}
         self.faa: object = faa_zip()
+        self.fcc: object = fcc_zip(("1", "C", 38, "TOWER"))
         self.lists: dict[str, object] = {
-            s.url: [row(s, 1)] for x in fp.LAYERS for s in x.services
+            s.url: [row(s, 1)]
+            for x in fp.LAYERS
+            for s in (*x.services, *([x.backup] if x.backup else []))
         }
         vars(self).update(answers)
 
@@ -66,7 +92,9 @@ class Sources:
         """Answer one request, raising what is an exception."""
         self.asked.append((url, (body or b"").decode()))
         base = url.split("/query?")[0]
-        answer = self.osm if url in fp.OVERPASS else self.lists.get(base, self.faa)
+        answer = self.lists.get(base, self.faa)
+        if url in fp.OVERPASS or url == fp.FCC_FILE:
+            answer = self.osm if url in fp.OVERPASS else self.fcc
         if isinstance(answer, Exception):
             raise answer
         if isinstance(answer, bytes):
@@ -83,8 +111,8 @@ def url(kind: str) -> str:
     return fp.BY_ID[kind].services[0].url
 
 
-def test_the_kinds_are_the_thirteen_approved_in_two_tiers() -> None:
-    tiers = {1: set(), 2: set()}
+def test_the_kinds_are_the_ones_approved_in_three_tiers() -> None:
+    tiers: dict[int, set[str]] = {1: set(), 2: set(), 3: set()}
     for x in fp.LAYERS:
         tiers[x.tier].add(x.ident)
     assert tiers == {
@@ -93,6 +121,7 @@ def test_the_kinds_are_the_thirteen_approved_in_two_tiers() -> None:
             "food", "fuel", "water-points", "dams",
         },
         2: {"police", "water-plants", "wastewater", "schools"},
+        3: {"campgrounds", "trailheads", "bridges", "power-plants", "towers"},
     }  # fmt: skip
 
 
@@ -150,7 +179,6 @@ def test_a_bad_answer_loses_only_its_own_kind(bad: object) -> None:
     src = Sources()
     src.lists[url("police")] = bad
     found, failed = fp.gather(["hospitals", "police"], BOX, src)
-    # Police and fire share a server, so the fake answers both; hospitals do not.
     assert set(failed) == {"police"} and failed["police"]
     assert len(found["hospitals"]) == 1
 
@@ -190,6 +218,93 @@ def test_openstreetmap_down_loses_its_kinds_and_no_other() -> None:
     src = Sources(osm=ConnectionResetError("reset"))
     found, failed = fp.gather(["fuel", "water-plants", "police"], BOX, src)
     assert set(failed) == {"fuel", "water-plants"} and set(found) == {"police"}
+
+
+def test_every_kind_but_bridges_has_a_second_place_to_ask() -> None:
+    # OpenStreetMap's own kinds have its two servers.
+    alone = {x.ident for x in fp.LAYERS if not (x.backup or x.osm_backup or x.osm)}
+    assert alone == {"bridges"} and len(fp.OVERPASS) > 1
+
+
+def test_a_failed_list_falls_back_to_openstreetmap_in_the_one_query() -> None:
+    src = Sources(
+        osm={"elements": [node(1, *INSIDE, amenity="police"), node(2, *INSIDE)]}
+    )
+    src.lists[url("police")] = TimeoutError("timed out")
+    found, failed = fp.gather(["police", "fuel"], BOX, src)
+    assert [p.ident for p in found["police"]] == ["osm:node/1"]
+    assert [p.ident for p in found["fuel"]] == ["osm:node/2"]
+    assert failed == {"police": "timed out"}  # in both: it came from the backup
+    assert sum(u in fp.OVERPASS for u, _ in src.asked) == 1
+    text = fp.kml(fp.BY_ID["police"], found["police"], "2026-12-22", "x", True)
+    assert "From a backup list" in text and "Mapped by volunteers" in text
+
+
+def test_no_backup_is_asked_when_the_usual_list_answers() -> None:
+    src = Sources()
+    _, failed = fp.gather(["hospitals", "police", "dams"], BOX, src)
+    assert not failed and len(src.asked) == 3
+
+
+def test_a_backup_that_fails_or_is_empty_leaves_the_kind_failed() -> None:
+    src = Sources()  # OpenStreetMap answers with nothing
+    src.lists[url("food")] = TimeoutError("timed out")
+    hospitals = fp.BY_ID["hospitals"]
+    src.lists[hospitals.services[0].url] = TimeoutError("timed out")
+    assert hospitals.backup is not None
+    src.lists[hospitals.backup.url] = ConnectionResetError("reset")
+    found, failed = fp.gather(["food", "hospitals"], BOX, src)
+    assert not found
+    assert failed == {"food": "timed out", "hospitals": "timed out; backup: reset"}
+
+
+def test_a_dam_and_an_airport_keep_their_ids_on_the_backup_list() -> None:
+    src = Sources(faa=TimeoutError("timed out"))
+    src.lists[url("dams")] = TimeoutError("timed out")
+    known = {"SITE_NO": "1.0", "SITE_TYPE_CODE": "A", "ARPT_NAME": "EXAMPLE MUNI"}
+    known |= {"FACILITY_USE_CODE": "PU", "ARPT_STATUS": "O", "MEDICAL_USE_FLAG": None}
+    known |= {"LAT_DECIMAL": 38.0, "LONG_DECIMAL": -98.0, "CITY": "X"}
+    known |= {"STATE_CODE": "KS", "ARPT_ID": "X1", "EFF_DATE": "2026/11/26"}
+    private = known | {"SITE_NO": "2.0", "FACILITY_USE_CODE": "PR"}
+    backup = fp.BY_ID["airfields"].backup
+    assert backup is not None
+    src.lists[backup.url] = [{"attributes": known}, {"attributes": private}]
+    found, _ = fp.gather(["airfields", "dams"], BOX, src)
+    assert [p.ident for p in found["airfields"]] == ["faa:1.0A"]
+    assert [p.ident for p in found["dams"]] == ["usace-nid:R1"]
+
+
+def test_bridges_say_the_limit_in_words_and_two_states_do_not_collide() -> None:
+    s = fp.BY_ID["bridges"].services[0]
+    state, number = s.ident.split(",")
+    src = Sources()
+    src.lists[s.url] = [
+        row(s, 1, **{state: "20", number: "7", "OPEN_CLOSED_POSTED_041": "K"}),
+        row(s, 2, **{state: "31", number: "7", "OPEN_CLOSED_POSTED_041": "P"}),
+    ]
+    found, _ = fp.gather(["bridges"], BOX, src)
+    assert {p.ident: p.details[0] for p in found["bridges"]} == {
+        "fhwa-nbi:20-7": "Status: Closed to all traffic",
+        "fhwa-nbi:31-7": "Status: Weight limit posted",
+    }
+
+
+def test_towers_are_the_built_ones_in_the_square_and_name_no_person() -> None:
+    signed = "EXAMPLE PERSON"
+    towers = [("1", "C", 38, "MAST"), ("2", "T", 38, "TOWER"), ("3", "C", 45, "TOWER")]
+    src = Sources(fcc=fcc_zip(*towers, signed=signed))
+    found, failed = fp.gather(["towers"], BOX, src)
+    assert not failed and [p.name for p in found["towers"]] == ["Mast 1"]
+    tower = found["towers"][0]
+    assert (tower.ident, tower.lat, tower.lon) == ("fcc:1", 38.0, -98.0)
+    assert "Height: 60.5 m above ground" in tower.details
+    assert signed not in str(found)
+    assert src.asked == [(fp.FCC_FILE, "")]  # FCC is not told the area
+
+
+def test_a_tower_file_with_a_new_layout_is_a_failure_not_an_empty_map() -> None:
+    _, failed = fp.gather(["towers"], BOX, Sources(fcc=fcc_zip()))
+    assert "layout has changed" in failed["towers"]
 
 
 def test_each_openstreetmap_place_goes_to_its_own_kind() -> None:

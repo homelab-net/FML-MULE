@@ -16,7 +16,8 @@ A development machine with internet ran:
 python3 os/ftx-2027-iec/ftx_points.py --bbox=-98.93871,37.30634,-97.10129,38.75366 --out DIR
 ```
 
-All 13 kinds came, in 7 seconds.
+All 13 kinds of tiers 1 and 2 came, in 7 seconds. Tier 3 was added later the same
+day, and a run of all 18 kinds also got every one from its usual list.
 
 | Kind | Source | Places | Terms, as read on the day |
 | --- | --- | ---: | --- |
@@ -33,6 +34,11 @@ All 13 kinds came, in 7 seconds.
 | Fuel stations | OpenStreetMap | 249 | ODbL, with credit |
 | Water points | OpenStreetMap | 92 | ODbL, with credit |
 | Drinking-water plants | OpenStreetMap | 4 | ODbL, with credit |
+| Campgrounds | USGS National Structures Dataset | 22 | as above |
+| Trailheads | the same | 3 | as above |
+| Bridges closed or with a limit | FHWA National Bridge Inventory, served by US DOT | 1,313 | "available for unrestricted public use" |
+| Power plants | EIA-860, served by EPA | 31 | as the EPA wastewater permits |
+| Radio and cell towers | FCC antenna structure registrations | 552 | no limit read; FCC's site refused the page |
 
 FAA, USDA and USACE data are works of US agencies. That no limit was found is
 what this records, not that there is none.
@@ -47,6 +53,22 @@ what this records, not that there is none.
   MB, downloaded for the editions of 2026-11-26 and 2026-12-24. The file is the
   whole country, so FAA learns nothing of the area. An earlier header-only
   request to it returned 503.
+- **Backup lists.** Each was asked for the same box. DOT's copy of the dam
+  inventory, code 4, gave the same 39 high-hazard dams as the Corps' own service.
+  DOT's copy of FAA's list carries FAA's columns, edition 2026-11-26. USGS lists
+  36 hospitals in the 2 by 2 degree box. In one run FCC refused the file and the
+  towers came from OpenStreetMap instead, 384 of them, marked as a backup.
+- **FCC.** Its server answered 403 to a request with no `Accept` header and 200
+  with one. The file is the whole country, 38 MB, so FCC learns nothing of the
+  area. It names the people who signed and the owners; those columns are not
+  read.
+- **Bridges.** Sorted by its own two names, a page took 14 s; by object number,
+  2 s. Status codes are Item 41 of FHWA's Recording and Coding Guide (1995).
+- **Power plants.** Esri hosts a richer copy with each plant's fuel, under its own
+  licence, so it is not used. EPA's has no fuel. Planned and retired plants are
+  dropped by status.
+- **911 centres.** FEMA Region 9's copy of the closed HIFLD list has 485 points
+  nationally, and the record read was dated 2008-03-31. Not used.
 - **Hospitals.** The list has no emergency-department field. 507 of its 6,761
   records have no type; 163 of the 167 with VA or Veteran in the name are among
   them, beside closed military hospitals. Those are kept and marked "not
@@ -60,7 +82,7 @@ what this records, not that there is none.
 
 - The whole path: ticks on the setup page, download, root install, the places
   page and its files, and a copy to a second node
-  (`test/unit/test_ftx_places.py`, `test_ftx_points.py`). 16 deliberate faults in
+  (`test/unit/test_ftx_places.py`, `test_ftx_points.py`). 30 deliberate faults in
   the code were each caught by these tests.
 - The rendered node-page configuration in nginx 1.24 on the same machine: the
   page is shown, the layer files and `places.zip` are sent as downloads, and a

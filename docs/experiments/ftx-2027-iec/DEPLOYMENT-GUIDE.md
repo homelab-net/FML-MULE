@@ -984,7 +984,7 @@ checks the wizard shows "Internet for a map pull: yes".
 
 **Places on the map (*simulated; no phone has opened one*).** The same page
 that starts a map pull lists kinds of place, such as hospitals, fuel and water
-plants, in two tiers. Nothing is ticked for you. Tick kinds, or a whole tier,
+plants, in three tiers. Nothing is ticked for you. Tick kinds, or a whole tier,
 then **Start the map pull, with these places** or **Get only the places**. They
 cover the 100 mile square, not just the area of operations. Do this before the
 exercise, with internet.
@@ -993,6 +993,10 @@ exercise, with internet.
 - The host page shows each kind: how many and when, none listed, or that it
   failed. After a failure it keeps the older copy, if that was for the same
   area. Run it again later for what failed.
+- "From the backup list" means the usual source did not answer and a second one
+  did. It may be less complete. Run it again later to get the usual one.
+- Bridges are only those closed or with a posted limit. A bridge that is not
+  shown may still be closed.
 - The other nodes copy the places over the Wi-Fi mesh or a cable, never HaLow.
   Check the places page of each node: a node that was off shows an older date.
 - Pharmacies, fuel, water points and drinking-water plants come from

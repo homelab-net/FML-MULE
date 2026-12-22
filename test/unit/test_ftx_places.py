@@ -51,7 +51,7 @@ def ask(
     failed = failed or {}
     asked: list[dict] = []
     pl.Fetch(
-        [*found, *failed],
+        list(found | failed),
         tuple(area or AREA),  # type: ignore[arg-type]
         asked.append,
         lambda: False,
@@ -112,6 +112,30 @@ def test_a_failed_kind_keeps_the_same_areas_older_copy_and_says_so(
     assert "x:1" in (tmp_path / pl.CURRENT / "1-hospitals.kml").read_text()
     text = (tmp_path / pl.CURRENT / "index.html").read_text()
     assert "the last download failed; 1 kept from 2026-12-01" in text
+
+
+def test_a_backup_list_is_named_and_never_replaces_the_usual_one(
+    tmp_path: Path,
+) -> None:
+    why = {"police": "timed out"}
+    index = tmp_path / pl.CURRENT / "index.html"
+    # With nothing here yet, the backup is used and says what it is.
+    listed = pl.install(ask({"police": [place(1)]}, why), tmp_path)
+    assert states(listed) == {"police": ("ok", True)}
+    assert "from the backup list" in index.read_text()
+    assert "Mapped by volunteers" in index.read_text()
+    # A newer backup replaces an older one.
+    pl.install(ask({"police": [place(2)]}, why), tmp_path)
+    assert "x:2" in (tmp_path / pl.CURRENT / "2-police.kml").read_text()
+    # The usual list replaces it, and is then kept over a later backup.
+    pl.install(ask({"police": [place(3)]}), tmp_path)
+    assert "backup list" not in index.read_text()
+    listed = pl.install(ask({"police": [place(4)]}, why), tmp_path)
+    assert states(listed) == {"police": ("failed", True)}
+    assert "x:3" in (tmp_path / pl.CURRENT / "2-police.kml").read_text()
+    # For another area the backup is all there is.
+    listed = pl.install(ask({"police": [place(5)]}, why, OTHER), tmp_path)
+    assert states(listed) == {"police": ("ok", True)}
 
 
 def test_a_new_area_with_every_source_failing_leaves_no_old_places(
@@ -386,7 +410,7 @@ def test_ticks_become_layers_on_the_page_and_on_a_second_node(
         places=folder,
     )
     plan = wiz.make_plan({"position": "38.03, -98.02"}, "t").decode()
-    assert plan.count("<input type=checkbox") == len(fp.LAYERS) + 2
+    assert plan.count("<input type=checkbox") == len(fp.LAYERS) + 3
     assert "checked" not in plan  # nothing is chosen for the administrator
     assert "OpenStreetMap" in plan  # who learns the area is said
 

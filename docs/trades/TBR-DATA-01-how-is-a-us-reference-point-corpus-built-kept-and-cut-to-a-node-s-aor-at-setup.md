@@ -100,7 +100,7 @@ the items above. The list above is kept as it was given.
 | 1 | Every ticked layer covers the 100 by 100 mile square round the AOR (`ftx_setup.region_bbox`), not only the AOR |
 | 4 | The node carries no national corpus. It downloads the square's places at setup, so a new area needs internet |
 | 5 | No beyond-AOR layer. Everything stops at the square, 50 miles from the centre at its sides, because the node's map stops there |
-| 8 | Eight sources, not six: the USACE dam inventory and EPA wastewater permits are added |
+| 8 | Eleven sources, not six: the USACE dam inventory, EPA wastewater permits and, for tier 3, the FHWA bridge inventory, the EIA plant list and FCC's towers are added |
 | 10 | Not met. The places are apart from the connection file, so a bad layer cannot stop a person joining and the places do not follow that file across HaLow |
 
 Items 2, 3, 6, 7 and 9 stand. The Program Owner chose to build it with no
@@ -261,13 +261,24 @@ of two presets: **Exercise / ICS** and **On your own**. A preset ticks its tier 
 layers. Tiers rank how much a layer matters to a team in the first 72 hours on
 its own; the ICS preset follows the institutions instead.
 
-**Built 2026-12-22**, thirteen layers. Tier 1: hospitals (CMS list, with no
+**Built 2026-12-22**, eighteen layers. Tier 1: hospitals (CMS list, with no
 emergency-department mark), clinics (HRSA sites and rural health clinics),
 pharmacies, fire and EMS, airports and heliports, food stores, fuel, water points
 and high-hazard dams. Tier 2: police, drinking-water plants (OpenStreetMap,
 incomplete), wastewater plants (EPA) and schools. The two plant layers are new,
-and their tier is a proposal. Nothing is ticked until the deployer ticks it. The
-presets and every other layer below wait.
+and their tier is a proposal. Tier 3, added the same day at the Program Owner's
+direction: campgrounds and trailheads (USGS), bridges closed or with a posted
+limit (FHWA), power plants (EIA, served by EPA) and radio towers (FCC). Only
+those bridges are shown because the full inventory is about 7,000 points in a
+2 by 2 degree box, most of them of no use to a driver. 911 centres are left out:
+the FCC registry was not found with positions, and the one list that has them
+holds 485 centres for the whole country, with a record dated 2008. Nothing is
+ticked until the deployer ticks it. The presets and every other layer below wait.
+
+Every kind but bridges has a second place to ask, used only when the usual one
+fails, and then named on the page and in the layer: another agency's copy for
+hospitals, airports and dams, and OpenStreetMap for the rest. The kinds that
+come from OpenStreetMap alone have two servers and no second list.
 
 **First build as planned on 2026-12-21**, from six sources:
 

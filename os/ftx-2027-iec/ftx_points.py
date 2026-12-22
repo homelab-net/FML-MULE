@@ -11,7 +11,8 @@ can show or hide it on its own (TBR-DATA-01). It needs internet once; after
 that the files are on the node. A source that fails loses its own kinds only.
 
 Most sources are asked for the area rounded out to whole degrees, so each one
-learns roughly where it is. FAA's file is the whole country and tells it nothing.
+learns roughly where it is. FAA's and FCC's files are the whole country and tell them
+nothing. Most kinds have a backup list, used only when the usual one fails.
 """
 
 from __future__ import annotations
@@ -30,13 +31,15 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 Box = tuple[float, float, float, float]
+#: OpenStreetMap tag keys, each with the values of it that count.
+Tags = tuple[tuple[str, tuple[str, ...]], ...]
 #: Fetches a URL, with a form body for a POST.
 Fetch = Callable[[str, bytes | None], bytes]
 
@@ -65,6 +68,10 @@ FAA_EDITION = date(2026, 11, 26)
 FAA_EVERY = timedelta(days=28)
 #: The only file read from it. APT_CON.csv beside it holds people's contacts.
 FAA_TABLE = "APT_BASE.csv"
+#: FCC's registered antenna structures, a file for the whole country.
+FCC_FILE = "https://data.fcc.gov/download/pub/uls/complete/r_tower.zip"
+#: The most one table in it may unpack to; the largest read was 56 MB.
+FCC_TABLE_BYTES = 256 << 20
 #: What a source's bad answer can raise while it is read: it loses its kinds.
 BAD_ANSWER = (
     OSError,
@@ -82,6 +89,7 @@ OVERPASS_TIMEOUT_S = 60
 OSM_CREDIT = "(c) OpenStreetMap contributors, ODbL (openstreetmap.org/copyright)"
 
 _USGS = "https://cartowfs.nationalmap.gov/arcgis/rest/services/structures/MapServer/0"
+_DOT = "https://services.arcgis.com/xOi1kZaI0eWDREZv/arcgis/rest/services/"
 _HRSA = (
     "https://gisportal.hrsa.gov/server/rest/services/HealthCareFacilities/"
     "HealthCareFacilities/MapServer/"
@@ -95,6 +103,7 @@ class Service:
     prefix: str
     url: str
     credit: str
+    #: The field that names a record for good, or several with commas between.
     ident: str
     name: str
     where: str = "1=1"
@@ -105,6 +114,10 @@ class Service:
     confirms: str = ""
     #: A field holding the record's own date, in milliseconds since 1970.
     dated: str = ""
+    #: What to sort by, where sorting by ident is slow.
+    order: str = ""
+    #: Words for a fact the source gives as a code.
+    codes: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -117,11 +130,14 @@ class Layer:
     #: KML colour, aabbggrr.
     colour: str
     services: tuple[Service, ...] = ()
-    #: OpenStreetMap tag key and the values of it that count.
-    osm: tuple[tuple[str, tuple[str, ...]], ...] = ()
-    #: Whether it comes from FAA's file.
-    faa: bool = False
+    osm: Tags = ()
+    #: "faa" or "fcc" when it comes from that agency's file.
+    national: str = ""
     note: str = ""
+    #: Where to ask when the usual list fails: another agency's copy, or
+    #: OpenStreetMap by these tags.
+    backup: Service | None = None
+    osm_backup: Tags = ()
 
 
 def _usgs(where: str) -> tuple[Service, ...]:
@@ -160,6 +176,16 @@ def _cms(number: int) -> Service:
 _VOLUNTEERS = "Mapped by volunteers; many are missing."
 
 
+#: FAA's list again, from the Department of Transportation.
+_AIRFIELDS_DOT = Service(
+    "faa",
+    f"{_DOT}NTAD_Aviation_Facilities/FeatureServer/0",
+    "FAA airport list",
+    "SITE_NO",
+    "ARPT_NAME",
+    order="OBJECTID",
+)
+
 #: Every layer, in the order the page and the phone list them. The tiers are
 #: TBR-DATA-01's: how much a layer matters in a team's first 72 hours alone.
 LAYERS = (
@@ -172,6 +198,7 @@ LAYERS = (
         note="The list does not say which have an emergency department. Those "
         "marked not confirmed open have no type in it; most veterans and "
         "military hospitals are among them.",
+        backup=_usgs("fcode=80012")[0],
     ),
     Layer(
         "clinics",
@@ -190,6 +217,7 @@ LAYERS = (
             ),
         ),
         note="Federal health centers and rural health clinics; not urgent care.",
+        osm_backup=(("amenity", ("clinic",)),),
     ),
     Layer(
         "pharmacies",
@@ -199,15 +227,23 @@ LAYERS = (
         osm=(("amenity", ("pharmacy",)),),
         note=_VOLUNTEERS,
     ),
-    Layer("fire-ems", 1, "Fire and EMS stations", "ff0060ff", _usgs("fcode=74026")),
+    Layer(
+        "fire-ems",
+        1,
+        "Fire and EMS stations",
+        "ff0060ff",
+        _usgs("fcode=74026"),
+        osm_backup=(("amenity", ("fire_station",)),),
+    ),
     Layer(
         "airfields",
         1,
         "Airports and heliports",
         "ffff8000",
-        faa=True,
+        national="faa",
         note="Public-use airports, and hospital heliports. Private strips are "
         "left out: many are named for the person who owns one.",
+        backup=_AIRFIELDS_DOT,
     ),
     Layer(
         "water-points",
@@ -240,6 +276,7 @@ LAYERS = (
             ),
         ),
         note="Supermarkets, super stores and grocers; not convenience stores.",
+        osm_backup=(("shop", ("supermarket",)),),
     ),
     Layer(
         "fuel",
@@ -268,8 +305,27 @@ LAYERS = (
             ),
         ),
         note="High hazard: failure would probably kill people. Not a condition.",
+        # The same record numbers, so a dam keeps its ID. Code 4 is high: on
+        # 2026-12-22 it gave the same 39 dams as the Corps' own list.
+        backup=Service(
+            "usace-nid",
+            f"{_DOT}NTAD_Dams/FeatureServer/0",
+            "USACE National Inventory of Dams, served by US DOT",
+            "federalId",
+            "name",
+            "publicHazardId='4'",
+            facts=(("River", "riverName"), ("Record dated", "dataUpdated")),
+            order="OBJECTID",
+        ),
     ),
-    Layer("police", 2, "Police stations", "ffff4040", _usgs("fcode=74034")),
+    Layer(
+        "police",
+        2,
+        "Police stations",
+        "ffff4040",
+        _usgs("fcode=74034"),
+        osm_backup=(("amenity", ("police",)),),
+    ),
     Layer(
         "water-plants",
         2,
@@ -296,6 +352,7 @@ LAYERS = (
                 facts=(("Permit", "CWP_PERMIT_STATUS_DESC"),),
             ),
         ),
+        osm_backup=(("man_made", ("wastewater_plant",)),),
     ),
     Layer(
         "schools",
@@ -303,6 +360,95 @@ LAYERS = (
         "Schools and colleges",
         "ff00ffff",
         _usgs("fcode IN (73002,73003,73004,73005,73006)"),
+        osm_backup=(("amenity", ("school", "college", "university")),),
+    ),
+    Layer(
+        "campgrounds",
+        3,
+        "Campgrounds",
+        "ff008000",
+        _usgs("fcode=82008"),
+        osm_backup=(("tourism", ("camp_site",)),),
+    ),
+    Layer(
+        "trailheads",
+        3,
+        "Trailheads",
+        "ff004080",
+        _usgs("fcode=82047"),
+        osm_backup=(("highway", ("trailhead",)),),
+    ),
+    Layer(
+        "bridges",
+        3,
+        "Bridges closed or with a limit",
+        "ff0000a0",
+        (
+            Service(
+                "fhwa-nbi",
+                f"{_DOT}NTAD_National_Bridge_Inventory/FeatureServer/0",
+                "FHWA National Bridge Inventory, served by US DOT",
+                # Two states can use one structure number.
+                "STATE_CODE_001,STRUCTURE_NUMBER_008",
+                "FACILITY_CARRIED_007",
+                "OPEN_CLOSED_POSTED_041 IN ('K','P','R')",
+                ("LOCATION_009",),
+                (
+                    ("Status", "OPEN_CLOSED_POSTED_041"),
+                    ("Crosses", "FEATURES_DESC_006A"),
+                    ("Last inspected (month, year)", "DATE_OF_INSPECT_090"),
+                ),
+                # By its two names a page took 14 s; by this, 2 s.
+                order="OBJECTID",
+                # Item 41 of FHWA's Recording and Coding Guide (1995): "Bridge
+                # closed to all traffic", "Posted for load", "Posted for other
+                # load-capacity restriction (speed, number of vehicles on
+                # bridge, etc.)".
+                codes={
+                    "K": "Closed to all traffic",
+                    "P": "Weight limit posted",
+                    "R": "Other limit posted, such as speed or number of vehicles",
+                },
+            ),
+        ),
+        note="Every other bridge is left out, and one not shown here may still be "
+        "closed. The list can be years old: obey the sign on the bridge.",
+    ),
+    Layer(
+        "power-plants",
+        3,
+        "Power plants",
+        "ff00ffc0",
+        (
+            Service(
+                "eia",
+                "https://geodata.epa.gov/arcgis/rest/services/OEI/FRS_INTERESTS/"
+                "MapServer/8",
+                "EIA power plant list, served by EPA",
+                "PGM_SYS_ID",
+                "PRIMARY_NAME",
+                "PGM_SYS_ACRNM='EIA-860' AND "
+                "ACTIVE_STATUS IN ('OPERATING','STANDBY/BACKUP','UNKNOWN')",
+                ("LOCATION_ADDRESS", "CITY_NAME", "STATE_CODE"),
+                (("Status", "ACTIVE_STATUS"),),
+            ),
+        ),
+        note="Solar and wind farms are included. The list does not say which "
+        "kind a plant is.",
+        osm_backup=(("power", ("plant",)),),
+    ),
+    Layer(
+        "towers",
+        3,
+        "Radio and cell towers",
+        "ffc0c0c0",
+        national="fcc",
+        note="Towers registered with FCC, mostly those over 200 feet. Many cell "
+        "sites are shorter and not listed.",
+        osm_backup=(
+            ("man_made", ("communications_tower",)),
+            ("tower:type", ("communication",)),
+        ),
     ),
 )
 BY_ID = {layer.ident: layer for layer in LAYERS}
@@ -327,7 +473,10 @@ class SourceError(ValueError):
 def fetch_http(url: str, body: bytes | None = None) -> bytes:
     """Fetch over HTTPS, trying a busy or failing server once more."""
     request = urllib.request.Request(  # noqa: S310 (fixed https addresses above)
-        url, data=body, headers={"User-Agent": "reference-points/1"}
+        url,
+        data=body,
+        # FCC's server answered 403 to a request with no Accept (2026-12-22).
+        headers={"User-Agent": "reference-points/1", "Accept": "*/*"},
     )
     for last in (False, True):
         try:
@@ -381,8 +530,16 @@ def rough(box: Box) -> Box:
 
 
 def from_service(service: Service, box: Box, fetch: Fetch) -> list[Place]:
-    """Every place one ArcGIS layer has in the box, page by page."""
-    out = []
+    """Every place one ArcGIS layer has in the box."""
+    rows = _rows(service, box, fetch)
+    if service is _AIRFIELDS_DOT:  # FAA's own columns, so FAA's own rules
+        return [p for row in rows if (p := _faa(row["attributes"]))]
+    return [p for row in rows if (p := _from_row(service, row))]
+
+
+def _rows(service: Service, box: Box, fetch: Fetch) -> list[dict[str, Any]]:
+    """Every record one ArcGIS layer has in the box, page by page."""
+    out: list[dict[str, Any]] = []
     for number in range(MAX_PAGES):
         query = {
             "where": service.where,
@@ -393,7 +550,7 @@ def from_service(service: Service, box: Box, fetch: Fetch) -> list[Place]:
             "outSR": 4326,
             "outFields": "*",
             # Without an order the pages may overlap or leave rows out.
-            "orderByFields": service.ident,
+            "orderByFields": service.order or service.ident,
             "resultOffset": number * PAGE_ROWS,
             "resultRecordCount": PAGE_ROWS,
             "f": "json",
@@ -403,7 +560,7 @@ def from_service(service: Service, box: Box, fetch: Fetch) -> list[Place]:
         rows = answer.get("features")
         if not isinstance(rows, list):
             raise SourceError("the answer held no list of places")
-        out += [p for row in rows if (p := _from_row(service, row))]
+        out += rows
         if len(rows) < PAGE_ROWS and not answer.get("exceededTransferLimit"):
             return out
         if not rows:
@@ -414,7 +571,7 @@ def from_service(service: Service, box: Box, fetch: Fetch) -> list[Place]:
 def _from_row(service: Service, row: dict[str, Any]) -> Place | None:
     has = row.get("attributes") or {}
     spot = row.get("geometry") or {}
-    ident = _text(has.get(service.ident))
+    ident = "-".join(t for f in service.ident.split(",") if (t := _text(has.get(f))))
     try:
         lat, lon = float(spot["y"]), float(spot["x"])
     except (KeyError, TypeError, ValueError):
@@ -428,7 +585,9 @@ def _from_row(service: Service, row: dict[str, Any]) -> Place | None:
     if address := ", ".join(t for f in service.address if (t := _text(has.get(f)))):
         details.append(address)
     details += [
-        f"{label}: {t}" for label, f in service.facts if (t := _text(has.get(f)))
+        f"{label}: {service.codes.get(t, t)}"
+        for label, f in service.facts
+        if (t := _text(has.get(f)))
     ]
     stamp = has.get(service.dated) if service.dated else None
     if isinstance(stamp, (int, float)):
@@ -465,7 +624,7 @@ def from_faa(fetch: Fetch, today: date) -> list[Place]:
     raise SourceError(f"FAA's airport list: {error}")
 
 
-def _faa(row: dict[str, str]) -> Place | None:
+def _faa(row: Mapping[str, Any]) -> Place | None:
     name, kind = _text(row["ARPT_NAME"]), row["SITE_TYPE_CODE"]
     # Some hospital heliports lack the medical flag, so the name counts too.
     medical = row["MEDICAL_USE_FLAG"] == "Y" or "HOSP" in name or "MEDICAL" in name
@@ -489,12 +648,76 @@ def _faa(row: dict[str, str]) -> Place | None:
     )
 
 
-def osm_query(layers: Iterable[Layer], box: Box) -> str:
-    """One Overpass query for every OpenStreetMap layer asked for."""
+#: FCC's codes for a structure's type; the rest are said as "Tower".
+_FCC_TYPES = {"POLE": "Pole", "BTWR": "Tower on a building", "MAST": "Mast"}
+
+
+def from_fcc(box: Box, fetch: Fetch) -> list[Place]:
+    """Every tower in the box that FCC's file says is built.
+
+    Columns are read by position: the tables have no heading. RA also names the
+    person who signed, and EN the owner. Neither is read.
+    """
+    spots: dict[str, tuple[str, float, float]] = {}
+    out = []
+    with zipfile.ZipFile(io.BytesIO(fetch(FCC_FILE, None))) as z:
+        for has in _fcc_table(z, "CO.dat"):
+            try:
+                lat = _degrees(*has[6:10])
+                lon = _degrees(*has[11:15])
+            except (ValueError, TypeError):
+                continue  # some records have no position
+            if has[5] == "T" and inside(box, lat, lon):
+                spots[has[4]] = (has[3], lat, lon)
+        built = 0
+        for has in _fcc_table(z, "RA.dat"):
+            if len(has) < 33 or has[8] != "C":  # C: constructed
+                continue
+            built += 1
+            if has[4] not in spots:
+                continue
+            number, lat, lon = spots[has[4]]
+            kind, height = _FCC_TYPES.get(has[32], "Tower"), _text(has[30])
+            details = [
+                t for v in (", ".join(filter(None, has[23:26])),) if (t := _text(v))
+            ]
+            if height:
+                details.append(f"Height: {height} m above ground")
+            details.append(f"FCC registration {number}")
+            out.append(
+                Place(
+                    f"fcc:{number}",
+                    f"{kind} {number}",
+                    lat,
+                    lon,
+                    "FCC antenna structure registrations",
+                    tuple(details),
+                )
+            )
+    if not built:
+        raise SourceError("FCC's file held no towers, so its layout has changed")
+    return out
+
+
+def _fcc_table(z: zipfile.ZipFile, name: str) -> Iterable[list[str]]:
+    if z.getinfo(name).file_size > FCC_TABLE_BYTES:
+        raise SourceError("FCC's file was too large")
+    with z.open(name) as f:
+        for line in io.TextIOWrapper(f, "latin-1"):
+            yield line.rstrip("\r\n").split("|")
+
+
+def _degrees(d: str, m: str, s: str, side: str) -> float:
+    value = int(d) + int(m) / 60 + float(s) / 3600
+    return -value if side in ("S", "W") else value
+
+
+def osm_query(tags: Iterable[Tags], box: Box) -> str:
+    """One Overpass query for every kind asked for."""
     w, s, e, n = box
     values: dict[str, set[str]] = {}
-    for layer in layers:
-        for key, wanted in layer.osm:
+    for one in tags:
+        for key, wanted in one:
             values.setdefault(key, set()).update(wanted)
     parts = "".join(
         f'nwr["{key}"~"^({"|".join(sorted(wanted))})$"];'
@@ -524,11 +747,12 @@ def _elements(body: bytes, fetch: Fetch) -> list[dict[str, Any]]:
     raise SourceError(f"OpenStreetMap: {error}")
 
 
-def from_osm(layers: list[Layer], box: Box, fetch: Fetch) -> dict[str, list[Place]]:
-    """Every OpenStreetMap layer's places, from one query."""
-    body = urllib.parse.urlencode({"data": osm_query(layers, box)}).encode()
+def from_osm(asked: dict[str, Tags], box: Box, fetch: Fetch) -> dict[str, list[Place]]:
+    """Every asked kind's places in OpenStreetMap, from one query."""
+    query = osm_query(asked.values(), box)
+    body = urllib.parse.urlencode({"data": query}).encode()
     rows = _elements(body, fetch)
-    out: dict[str, list[Place]] = {layer.ident: [] for layer in layers}
+    out: dict[str, list[Place]] = {ident: [] for ident in asked}
     for row in rows:
         tags = row.get("tags") or {}
         spot = row.get("center") or row
@@ -536,8 +760,8 @@ def from_osm(layers: list[Layer], box: Box, fetch: Fetch) -> dict[str, list[Plac
             lat, lon = float(spot["lat"]), float(spot["lon"])
         except (KeyError, TypeError, ValueError):
             continue
-        for layer in layers:
-            kind = next((tags[k] for k, v in layer.osm if tags.get(k) in v), None)
+        for ident, wanted in asked.items():
+            kind = next((tags[k] for k, v in wanted if tags.get(k) in v), None)
             if kind is None:
                 continue
             details = [_text(kind).replace("_", " ").capitalize()]
@@ -546,7 +770,7 @@ def from_osm(layers: list[Layer], box: Box, fetch: Fetch) -> dict[str, list[Plac
                 details.append(address)
             if tags.get("drinking_water") == "no":
                 details.append("Marked not for drinking")
-            out[layer.ident].append(
+            out[ident].append(
                 Place(
                     f"osm:{row.get('type')}/{row.get('id')}",
                     _text(tags.get("name")) or details[0],
@@ -576,37 +800,63 @@ def gather(
 ) -> tuple[dict[str, list[Place]], dict[str, str]]:
     """Return each kind's places in the box, and why for each that failed.
 
-    A kind from two lists needs both: half of it would read as the whole.
+    A kind in both came from its backup list, because the usual one failed. A
+    kind from two lists needs both: half of it would read as the whole.
     """
     asked = set(wanted)
     layers = [layer for layer in LAYERS if layer.ident in asked]
     wide = rough(box)
     found: dict[str, list[Place]] = {}
     failed: dict[str, str] = {}
+    osm = {layer.ident: layer.osm for layer in layers if layer.osm}
     for layer in (x for x in layers if not x.osm):
         progress(layer.title)
         try:
-            if layer.faa:
-                places = from_faa(fetch, today())
-            else:
-                lists = [from_service(s, wide, fetch) for s in layer.services]
-                places = [p for one in lists for p in one]
-                places = _merged(places) if len(lists) > 1 else places
+            found[layer.ident] = _usual(layer, box, fetch, today)
         except BAD_ANSWER as e:
             failed[layer.ident] = _text(e) or type(e).__name__
-            continue
-        found[layer.ident] = places
-    osm = [layer for layer in layers if layer.osm]
+            if layer.osm_backup:
+                osm[layer.ident] = layer.osm_backup
+            elif layer.backup:
+                try:
+                    found[layer.ident] = from_service(layer.backup, wide, fetch)
+                except BAD_ANSWER as e2:
+                    failed[layer.ident] += f"; backup: {_text(e2) or type(e2).__name__}"
     if osm:
         progress("OpenStreetMap")
         try:
             found.update(from_osm(osm, wide, fetch))
         except BAD_ANSWER as e:
-            failed.update({layer.ident: _text(e) for layer in osm})
+            for ident in osm:
+                before = f"{failed[ident]}; backup: " if ident in failed else ""
+                failed[ident] = before + _text(e)
     for ident, places in found.items():
         once = {p.ident: p for p in places if inside(box, p.lat, p.lon)}
         found[ident] = sorted(once.values(), key=lambda p: (p.name, p.ident))
+    # An empty backup is no proof there is nothing: the kind simply failed.
+    found = {k: v for k, v in found.items() if v or k not in failed}
     return found, failed
+
+
+def _usual(
+    layer: Layer, box: Box, fetch: Fetch, today: Callable[[], date]
+) -> list[Place]:
+    """Return a kind's places from its usual list or lists."""
+    if layer.national == "faa":
+        return from_faa(fetch, today())
+    if layer.national == "fcc":
+        return from_fcc(box, fetch)
+    lists = [from_service(s, rough(box), fetch) for s in layer.services]
+    places = [p for one in lists for p in one]
+    return _merged(places) if len(lists) > 1 else places
+
+
+def note(layer: Layer, backup: bool) -> str:
+    """Return what to say of a kind, which differs if its backup list was used."""
+    if not backup:
+        return layer.note
+    said = "From a backup list, because the usual one did not answer."
+    return f"{said} {_VOLUNTEERS}" if layer.osm_backup else said
 
 
 def area_label(box: Box) -> str:
@@ -618,7 +868,9 @@ def area_label(box: Box) -> str:
     )
 
 
-def kml(layer: Layer, places: list[Place], day: str, area: str) -> str:
+def kml(
+    layer: Layer, places: list[Place], day: str, area: str, backup: bool = False
+) -> str:
     """One kind as KML. No icon file is named: a phone has no internet for it."""
     root = ET.Element("kml", xmlns="http://www.opengis.net/kml/2.2")
     doc = ET.SubElement(root, "Document")
@@ -628,7 +880,7 @@ def kml(layer: Layer, places: list[Place], day: str, area: str) -> str:
     ET.SubElement(doc, "description").text = "\n".join(
         [
             f"Downloaded {day}. A place may have closed or moved since.",
-            *([layer.note] if layer.note else []),
+            *filter(None, [note(layer, backup)]),
             *credit,
         ]
     )
@@ -674,8 +926,9 @@ def main(argv: list[str]) -> int:
     day, area = time.strftime("%Y-%m-%d", time.gmtime()), area_label((w, s, e, n))
     for ident, places in found.items():
         layer = BY_ID[ident]
-        (a.out / file_name(layer)).write_text(kml(layer, places, day, area), "utf-8")
-        print(f"{len(places):6d}  {ident}")
+        text = kml(layer, places, day, area, ident in failed)
+        (a.out / file_name(layer)).write_text(text, "utf-8")
+        print(f"{len(places):6d}  {ident}{' (backup list)' * (ident in failed)}")
     for ident, why in failed.items():
         print(f"FAILED  {ident}: {why}", file=sys.stderr)
     return 1 if failed else 0
