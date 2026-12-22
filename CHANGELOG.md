@@ -41,6 +41,8 @@ this program needs them visible:
   behind (Program Owner, 2026-12-22). It used to wait for three.
 - When the phones correct the host's clock, the other nodes follow within about a
   minute, and a node's own marker no longer stops that correction (BB-95).
+- The status page shows each node's temperature, and each node keeps a week of
+  temperature and power warnings (`ftx_heat.py`; Program Owner, 2026-12-22).
 - The TAK map shows each node at the phone it hears best, and at its last known
   place when it hears none (Program Owner, 2026-12-21). Not a GPS fix.
 - Each node is drawn 5 m east of that phone, so the person's own marker does not

@@ -859,6 +859,9 @@ def plan(
         "etc/systemd/system/ftx-clock-save.service": "units/ftx-clock-save.service",
         "etc/systemd/system/ftx-clock-save.timer": "units/ftx-clock-save.timer",
         "etc/systemd/system/ftx-status.timer": "units/ftx-status.timer",
+        # A week of temperature and power warnings (2026-12-22).
+        "etc/systemd/system/ftx-heat.service": "units/ftx-heat.service",
+        "etc/systemd/system/ftx-heat.timer": "units/ftx-heat.timer",
         # A hung board reboots itself (backlog B-22).
         "etc/systemd/system.conf.d/50-ftx-watchdog.conf": "system-watchdog.conf",
         # The log survives a restart (BB-64).

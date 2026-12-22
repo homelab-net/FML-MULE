@@ -550,6 +550,58 @@ def power_row(text: str | None) -> list[dict[str, str]]:
     return [{"label": "Power supply", "state": "bad", "note": note}]
 
 
+#: Raspberry Pi documentation, "Frequency management and thermal control": a Pi 4
+#: slows its processor from 80 C. The first is a warning before that, chosen here.
+HOT_C = 75.0
+TOO_HOT_C = 80.0
+THERMOMETER = Path("/sys/class/thermal/thermal_zone0/temp")
+
+
+def slowed_by_heat(flags: int) -> bool:
+    """Whether four get_throttled bits mean heat slowed the processor.
+
+    Bit 3 is the temperature limit. Bits 1 and 2, capped and throttled, have two
+    causes: with bit 0 set it is weak power, which power_row reports.
+    """
+    return bool(flags & 0x8) or bool(flags & 0x6 and not flags & 0x1)
+
+
+def temperature_row(milli: str | None, flags: str | None) -> list[dict[str, str]]:
+    """Report the processor's temperature, and whether heat slows it down.
+
+    ``milli`` is the kernel's thousandths of a degree. No row without a thermometer.
+    """
+    if milli is None:
+        return []
+    row = {"label": "Temperature", "state": "unknown"}
+    try:
+        degrees = int(milli) / 1000
+    except ValueError:
+        return [row]
+    try:
+        bits = int((flags or "").strip().split("=", 1)[1], 16)
+    except (IndexError, ValueError):
+        bits = 0
+    note, state = f"{degrees:.0f} C", "ok"
+    if slowed_by_heat(bits & 0xF):
+        note, state = f"{note}, slowed down by heat now: shade it, let air in", "bad"
+    elif degrees >= TOO_HOT_C:
+        note, state = f"{note}, too hot: shade it, let air in", "bad"
+    elif degrees >= HOT_C:
+        note = f"{note}, getting hot: shade it, let air in"
+    elif slowed_by_heat(bits >> 16):
+        note = f"{note}, slowed down by heat since the last start"
+    return [{**row, "state": state, "note": note}]
+
+
+def thermometer(path: Path = THERMOMETER) -> str | None:
+    """Return the kernel's reading, or None on a board without one."""
+    try:
+        return path.read_text("utf-8").strip()
+    except OSError:
+        return None
+
+
 def mesh_joined(
     name: str, links: object, info: str | None, neighbours: str | None
 ) -> dict[str, str]:
@@ -653,7 +705,8 @@ def main(argv: list[str]) -> int:
     results = [
         with_notes(r) for r in evaluate(checks_for(node, authority))
     ] + mesh_presence(node)
-    results += power_row(output([VCGENCMD, "get_throttled"]))
+    flags = output([VCGENCMD, "get_throttled"])
+    results += power_row(flags) + temperature_row(thermometer(), flags)
     links = link_checks(peers(node))
     results += cut_off(node, links) + mesh_state(node) + links
     write(node, results, a.out)

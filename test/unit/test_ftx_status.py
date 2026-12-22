@@ -345,6 +345,32 @@ def test_a_weak_power_supply_is_shown() -> None:
     assert st.power_row(None) == []  # not a Raspberry Pi
 
 
+@pytest.mark.parametrize(
+    ("milli", "bits", "state", "says"),
+    [
+        ("56000", "0x0", "ok", "56 C"),
+        ("76400", "0x0", "ok", "76 C, getting hot: shade it"),
+        ("80100", "0x0", "bad", "80 C, too hot: shade it"),
+        ("70000", "0x80008", "bad", "70 C, slowed down by heat now"),
+        ("60000", "0x80000", "ok", "60 C, slowed down by heat since the last start"),
+        # Slowed by weak power, which the power row reports.
+        ("64000", "0x50005", "ok", "64 C"),
+    ],
+)
+def test_the_page_shows_how_hot_a_node_is(
+    milli: str, bits: str, state: str, says: str
+) -> None:
+    """Program Owner, 2026-12-22: "scripts to monitor thermal and power"."""
+    (row,) = st.temperature_row(milli, f"throttled={bits}")
+    assert row["label"] == "Temperature" and row["state"] == state
+    assert row["note"].startswith(says)
+
+
+def test_a_board_without_a_thermometer_has_no_temperature_row() -> None:
+    assert st.temperature_row(None, None) == []
+    assert st.temperature_row("hot", None)[0]["state"] == "unknown"
+
+
 def test_a_node_without_maps_is_not_at_fault(tmp_path: Path) -> None:
     """BB-39: every new node showed a red row for maps nobody had installed."""
     row = {"label": st.MAPS_ROW, "state": st.maps_served(tmp_path, lambda: "bad")()}

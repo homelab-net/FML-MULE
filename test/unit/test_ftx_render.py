@@ -1320,6 +1320,18 @@ def test_every_node_saves_the_time_it_starts_from(tmp_path: Path, name: str) -> 
     assert "ftx-clock-save.timer" in install.split('units="systemd-networkd')[1][:300]
 
 
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_every_node_keeps_a_heat_and_power_history(tmp_path: Path, name: str) -> None:
+    out = tmp_path / name
+    r.render(dep(), node(name), MESH_TEST, out)
+    units = out / "etc/systemd/system"
+    assert "/opt/fml-ftx/ftx_heat.py log" in (units / "ftx-heat.service").read_text()
+    assert "OnUnitActiveSec=60s" in (units / "ftx-heat.timer").read_text()
+    install = (EX.parent / "install.sh").read_text()
+    assert "ftx-heat.timer" in install.split('units="systemd-networkd')[1][:300]
+    assert '"$HERE/ftx_heat.py" "$PREFIX/ftx_heat.py"' in install
+
+
 def test_the_participant_page_matches_the_approved_record_wording(
     tmp_path: Path,
 ) -> None:
