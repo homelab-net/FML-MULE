@@ -234,6 +234,28 @@ The server drops a phone's group subscription when it disconnects
 does keep each sent marker in its database. So notes do not merge, the last one
 sent wins, and nobody catches up on what they missed.
 
+### The same through a shared mission (Data Sync)
+
+The Program Owner asked on 2026-12-22 for a touched place to reach people who never
+imported its kind, and for Data Sync to be tested. Same server and simulated
+phones; the mission calls went to OpenTAKServer directly, with the certificate
+header nginx adds on 8443.
+
+| Case | Result |
+| --- | --- |
+| A place with a note is added to the mission | it arrives at once on the phones that joined, none of which had imported it |
+| A phone that was disconnected asks for the mission when it returns | it gets the notes it missed; it must ask, the live stream alone brings nothing |
+| A phone that joins later asks | it gets every place and note so far |
+| A connected phone that has not joined | gets nothing. The LoRa gateway is such a client, so mission notes would not go to LoRa |
+| Several people note the same place | the mission keeps every version, but they share one ID, so a phone would show the last one it reads |
+
+iTAK's App Store release notes, read the same day, list "Automatic updates when
+editing markers that are part of a mission" (2.12.0, 2025-05-07) and "adds automatic
+Data Sync re-sync support when reestablishing network connection" (2.12.1,
+2025-05-30). If they hold with this server, editing a place in the mission shares it
+with no send step. No phone has tried it with this server, and nothing here
+shows that iTAK can add an imported place to a mission.
+
 The LoRa gateway's own code (`Translator.from_tak`) was given 2,271 places from
 the download, each with a 60-character note. All fit. Most cost ten radio packets,
 and the gateway's budget is 30 in ten minutes, so about three such notes go out in
