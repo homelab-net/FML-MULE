@@ -1,0 +1,18 @@
+# FTX 2027 experimental node ${node_name}: map tiles closer than the stored ones,
+# enlarged from them (os/ftx-2027-iec/ftx_closeup.py, BB-87), behind nginx.
+[Unit]
+Description=Enlarge the deepest map pictures for close-up views
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_closeup.py --most ${closer_zooms} --deepest ${closest_zoom}
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+MemoryMax=256M
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

@@ -26,6 +26,9 @@ this program needs them visible:
   (BB-78), and joining signs that browser in to the map (BB-79).
 - The join page is on https, after one browser warning a person accepts (Program
   Owner, 2026-12-21). The window a phone opens by itself only says where to go.
+- A map from a node no longer goes blank when a person zooms in past its deepest
+  stored zoom: the node enlarges its last picture (BB-87). The join page has a
+  button for each map.
 - A phone keeps its address for 45 days, not 4 hours: after a move, its first node
   could give the address to someone else (BB-81).
 - A phone that was once given a second address no longer changes address, and loses

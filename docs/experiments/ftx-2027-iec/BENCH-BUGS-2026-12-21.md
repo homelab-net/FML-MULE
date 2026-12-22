@@ -31,6 +31,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-81 | Serious | Two phones can get the same address after one of them moves |
 | [ ] | BB-82 | Serious | Places and notes in a shared mission do not reach the team |
 | [ ] | BB-83 | Serious | After one lost request, a phone changes address on every walk |
+| [ ] | BB-87 | Serious | The map goes blank when a person zooms in close |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -312,3 +313,16 @@ A row is ticked once the fix has been retested on both nodes.
   45 day lease would have kept both records for the whole exercise.
 - **Fix:** `ftx_leases.py`: the nodes compare records, and the node with the older
   one drops it.
+
+## BB-87: The map goes blank when a person zooms in close
+
+- **What the person saw:** satellite and topographic maps from a node work in iTAK,
+  then turn into an empty grid at close zoom. Pinching to zoom was also hard. Found
+  by the Program Owner, 2026-12-22, iTAK 2.12.3.
+- **Evidence:** the node's web log has 359 tile requests from that iPhone, zooms 14
+  to 16 and none deeper. Both bench maps are stored to zoom 16.
+- **Cause:** the map source named zoom 16 as the deepest, so iTAK asked for nothing
+  past it and drew nothing.
+- **Fix:** the source names up to 5 zooms more, and `ftx_closeup.py` enlarges the
+  deepest stored tile for them. Whether this also makes pinching easier is not
+  known.

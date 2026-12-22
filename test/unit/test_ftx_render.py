@@ -414,6 +414,34 @@ def test_map_source_points_at_the_local_tile_route() -> None:
     assert "http://maps.ftx.lan/tiles/usgs-imagery/{$z}/{$x}/{$y}" in xml
 
 
+@pytest.mark.parametrize(
+    ("stored", "named"), [(10, "15"), (16, "21"), (18, "21"), (22, "22")]
+)
+def test_a_map_is_drawn_closer_than_it_is_stored(stored: int, named: str) -> None:
+    """BB-87: iTAK draws an empty grid past the deepest zoom the source names."""
+    m = {**r.resolve_maps(dep())[0], "max_zoom": stored}
+    parsed = ET.fromstring(r.map_source_xml(m, "ftx.lan"))  # noqa: S314 (built here)
+    assert parsed.findtext("maxZoom") == named
+
+
+def test_a_tile_past_the_stored_zoom_goes_to_the_close_up_service(
+    tmp_path: Path,
+) -> None:
+    """BB-87: both map ingresses, on every node, with one pair of limits."""
+    for name in ("mule-a", "mule-b"):
+        out = tmp_path / name
+        r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+        tiles = (out / "etc/nginx/snippets/ftx-map-service.conf").read_text()
+        block = tiles.split("location ~ ")[1].split("\n}")[0]
+        assert "proxy_intercept_errors on;" in block
+        assert "error_page 404 = @closer;" in block
+        assert "proxy_pass http://127.0.0.1:8093;" in tiles.split("@closer {")[1]
+        unit = (out / "etc/systemd/system/ftx-closeup.service").read_text()
+        assert f"--most {r.CLOSER_ZOOMS} --deepest {r.CLOSEST_ZOOM}\n" in unit
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert " ftx-martin ftx-closeup " in install and " python3-pil " in install
+
+
 def test_a_map_title_cannot_break_its_map_source() -> None:
     """The source goes to phones, inside their connection files too (B-7)."""
     title = 'Roads & Rivers <draft> "B"'
@@ -1524,8 +1552,11 @@ def test_the_join_page_ends_with_the_map_once_there_is_one() -> None:
     ]
     page = r.map_steps(maps, "iphone")
     assert 'class="button" href="/sources/aor-imagery.xml"' in page
-    assert 'href="/sources/aor-topo.xml">Topographic' in page
+    assert 'class="button" href="/sources/aor-topo.xml">Get Topographic' in page
+    assert page.index("aor-imagery") < page.index("aor-topo")
     assert "Satellite &lt;1&gt;" in page and "Add Map Source" in page
+    assert "once for each map" in page
+    assert "once for each map" not in r.map_steps(maps[:1], "iphone")
     assert "Import Manager" in r.map_steps(maps, "android")
     assert r.map_steps([], "iphone") == ""
 

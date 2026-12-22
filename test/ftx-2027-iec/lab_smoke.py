@@ -327,6 +327,21 @@ def tile_check(host: str, map_id: str, results: Results) -> None:
         matched == len(rows) and matched > 0,
         f"{matched}/{len(rows)}",
     )
+    # Past the deepest stored zoom the last picture is enlarged (BB-87).
+    z, x, row, data = rows[0]
+    near = (
+        f"http://{host}/tiles/{map_id}/{z + 2}/{x * 4 + 1}/{(2**z - 1 - row) * 4 + 1}"
+    )
+    try:
+        with urllib.request.urlopen(near, timeout=10) as r:
+            body, kind = r.read(), r.headers.get_content_type()
+    except urllib.error.HTTPError as e:
+        body, kind = b"", f"HTTP {e.code}"
+    results.add(
+        f"tiles for {map_id} are drawn closer than they are stored",
+        kind.startswith("image/") and body[:3] == bytes(data)[:3] and body != data,
+        kind,
+    )
 
 
 def check_join(host: str, form: bytes, results: Results) -> bool:

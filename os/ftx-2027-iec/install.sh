@@ -224,7 +224,7 @@ if [ "$OFFLINE" -eq 0 ]; then
   # network to update from; installing what is installed needs none.
   [ -n "$KIT" ] || apt-get update -q
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3 python3-yaml \
-    python3-venv python3-qrcode curl ca-certificates openssl unzip nginx
+    python3-venv python3-qrcode python3-pil curl ca-certificates openssl unzip nginx
 fi
 
 # The renderer refuses before anything is installed if the inputs are wrong.
@@ -782,7 +782,7 @@ if [ "$OFFLINE" -eq 0 ]; then
   systemctl daemon-reexec
   systemctl daemon-reload
 fi
-units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go dnsmasq ftx-leases nginx chrony ftx-martin ftx-status.timer ftx-clock-save.timer ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
+units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go dnsmasq ftx-leases nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer ftx-host-gate ftx-peer"
 else
