@@ -1405,7 +1405,9 @@ def test_the_first_page_is_https_and_not_the_web_ui(tmp_path: Path) -> None:
     assert join.index("setup-mode") < join.index("root /var/lib/fml-ftx/www;")
     maps = secure.split("location /sources/ {")[1].split("\n    }")[0]
     assert "try_files $uri =404;" in maps and "attachment" in maps
-    assert "8092/stay/join" in secure.split("location = /stay {")[1].split("}")[0]
+    stay = secure.split("location = /stay {")[1].split("\n    }")[0]
+    assert "8092/stay/join" in stay
+    assert "error_page 502 504 https://ots.ftx.lan/join.html;" in stay  # still a page
     portal = (sites / "ftx-portal").read_text()
     assert "location ~ ^/(join\\.html|welcome|stay|" in portal
     # On the host's own address, a bare /index.html is not this node's status page.
