@@ -193,6 +193,24 @@ def test_stop_collects_final_split_and_status(tmp_path: Path) -> None:
     assert (t["state"] / "maps" / "area.mbtiles").read_bytes() == b"tiles"
 
 
+def test_the_exercises_places_go_and_the_maps_stay(tmp_path: Path) -> None:
+    t = node_tree(tmp_path)
+    places = t["state"] / "www" / "points"
+    (places / "1").mkdir(parents=True)
+    (places / "1" / "2-police.kml").write_text("example")
+    (places / "current").symlink_to("1")
+    p = td.plan(**t)
+    assert places in p.delete
+    assert t["state"] / "maps" not in p.delete
+
+
+def test_a_linked_places_folder_is_refused(tmp_path: Path) -> None:
+    t = node_tree(tmp_path)
+    (t["state"] / "www" / "points").symlink_to(tmp_path)
+    with pytest.raises(RuntimeError, match="places"):
+        td.plan(**t)
+
+
 def test_plan_targets_status_but_preserves_map_pages(tmp_path: Path) -> None:
     t = node_tree(tmp_path)
     public = t["state"] / "www"

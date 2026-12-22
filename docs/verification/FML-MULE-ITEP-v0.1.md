@@ -316,11 +316,14 @@ programme.
     carries holds every entity inside `aor_bbox` and none outside, apart from a
     beyond-AOR layer within 150 miles, with IDs stable across builds. Raised
     2026-12-21 with a source survey
-    (`docs/evidence/TBR-DATA-01/2026-12-21-source-survey.md`); nothing built.
+    (`docs/evidence/TBR-DATA-01/2026-12-21-source-survey.md`). Replaced on
+    2026-12-22 by a download at setup of the 100 mile square's places, which is
+    built and `SIMULATED`
+    (`docs/evidence/TBR-DATA-01/2026-12-22-places-download.md`); the trade
+    proposes matching tests in place of these.
     Showing the package on ATAK and iTAK, and capturing that it crosses only
     the 2.4/5 GHz access point, need a node and phones and are not part of this
-    campaign. Building it waits on the Program Owner judging it necessary for a
-    hardware demonstration.
+    campaign.
 
 **Exit:** `TBR-TAK-01` produces a classification defensible enough for
 `TBR-HA-01` to select a mechanism against. The other items produce written

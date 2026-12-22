@@ -90,6 +90,27 @@ against both ends of the range:
     the map and the points. Where an app cannot take all three from one file,
     the fewest files that work.
 
+### Direction, 2026-12-22
+
+The Program Owner directed a first build for January 2027 and changed five of
+the items above. The list above is kept as it was given.
+
+| Item | Now |
+| --- | --- |
+| 1 | Every ticked layer covers the 100 by 100 mile square round the AOR (`ftx_setup.region_bbox`), not only the AOR |
+| 4 | The node carries no national corpus. It downloads the square's places at setup, so a new area needs internet |
+| 5 | No beyond-AOR layer. Everything stops at the square, 50 miles from the centre at its sides, because the node's map stops there |
+| 8 | Eight sources, not six: the USACE dam inventory and EPA wastewater permits are added |
+| 10 | Not met. The places are apart from the connection file, so a bad layer cannot stop a person joining and the places do not follow that file across HaLow |
+
+Items 2, 3, 6, 7 and 9 stand. The Program Owner chose to build it with no
+exercise task, as an exception to the feature rule in `AGENTS.md`: a January
+stretch goal that no owner test waits for (B-45, O-24).
+
+Built the same day as `os/ftx-2027-iec/ftx_points.py` and `ftx_places.py`,
+`SIMULATED` (`docs/evidence/TBR-DATA-01/2026-12-22-places-download.md`). The
+trade stays open.
+
 Deferred, not dropped: a printed sheet and a plain list on the status page cut
 from the same data, for the paper half of the PACE plan (CONOPS section 4).
 
@@ -110,7 +131,8 @@ from the same data, for the paper half of the PACE plan (CONOPS section 4).
    bandwidth. The right answer only if the corpus is rarely refreshed.
 3. **No corpus: each source queried by bounding box at setup.** The freshest,
    and nothing to keep. Needs WAN at setup and breaks when a source moves or
-   closes, as HIFLD did. Not proposed.
+   closes, as HIFLD did. Not proposed on 2026-12-21; **directed, 2026-12-22,**
+   with that cost: a source that is down on setup day leaves its layer out.
 
 ### B. What a node holds
 
@@ -123,7 +145,9 @@ layers and the USDA food-store list together are an estimated 30 to 80 MB more
    package or the image, refreshed when the node has WAN. The node cuts the
    package from it at setup, with no WAN, and can cut again for a new AOR when a
    team relocates, which in a large event is the norm. It discloses nothing to
-   anyone. **Directed, 2026-12-21.**
+   anyone. **Directed, 2026-12-21; withdrawn for the first build, 2026-12-22.**
+   What a node holds instead is one square's places. Most sources learn roughly
+   where the square is, from a box rounded out to whole degrees.
 2. **Cells.** The corpus split into 1 by 1 degree cells, and setup downloading
    only the four or fewer a 50 mile square touches. Saves tens of megabytes of
    download at the cost of a cell index, a WAN dependency at setup and edge-case
@@ -154,6 +178,11 @@ layers and the USDA food-store list together are an estimated 30 to 80 MB more
    support is unknown. Kept in reserve for a layer that changes in the field.
 
 ### D. How the package reaches the phone, and over what
+
+**First build, 2026-12-22:** ATAK takes one data package, `places.zip`, from the
+page of the node the phone is on; iTAK takes one KML file for each layer. The
+connection file is not touched. The rest of this section is the analysis before
+that.
 
 Under direction 10 the points ride in the file a person already takes to join:
 the connection file the setup page makes for each person
@@ -232,7 +261,15 @@ of two presets: **Exercise / ICS** and **On your own**. A preset ticks its tier 
 layers. Tiers rank how much a layer matters to a team in the first 72 hours on
 its own; the ICS preset follows the institutions instead.
 
-**First build**, from six sources:
+**Built 2026-12-22**, thirteen layers. Tier 1: hospitals (CMS list, with no
+emergency-department mark), clinics (HRSA sites and rural health clinics),
+pharmacies, fire and EMS, airports and heliports, food stores, fuel, water points
+and high-hazard dams. Tier 2: police, drinking-water plants (OpenStreetMap,
+incomplete), wastewater plants (EPA) and schools. The two plant layers are new,
+and their tier is a proposal. Nothing is ticked until the deployer ticks it. The
+presets and every other layer below wait.
+
+**First build as planned on 2026-12-21**, from six sources:
 
 | Tier | Layer | Source | US count | Presets | Terms |
 | --- | --- | --- | ---: | --- | --- |
@@ -333,7 +370,13 @@ Committed under `docs/evidence/TBR-DATA-01/`:
 ## Closure gate
 
 Thresholds proposed on 2026-12-21, before any of the work, for the Program
-Owner to accept or change:
+Owner to accept or change. Items 2, 3 and 8 of the evidence and the first and
+sixth thresholds assume a carried corpus and a beyond-AOR layer, which the
+direction of 2026-12-22 withdrew. **Proposed in their place, not yet accepted:**
+each layer's count for one test square checked against its source's own count;
+100% of the places a source returns inside `region_bbox` kept and none outside;
+and, with no WAN, every installed layer still served and copied between nodes.
+A cut for a new area with no WAN is no longer possible.
 
 - For every test AOR, the package holds 100% of the corpus entities whose
   coordinates fall inside `aor_bbox`, and none outside it except the beyond-AOR
