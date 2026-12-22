@@ -15,6 +15,9 @@ WorkingDirectory=/var/lib/ots
 # ftx_presence.py writes here which TAK client is at which address, for
 # ftx_where.py. Every phone connects again after a restart.
 RuntimeDirectory=fml-ftx-phones
+# At a start seven Python services load at once, and phones wait for this one
+# (BB-94). systemd.resource-control(5): the Startup weight counts only then.
+StartupCPUWeight=1000
 ExecStart=/opt/fml-ftx/ots-venv/bin/eud_handler --ssl
 Restart=on-failure
 RestartSec=5s

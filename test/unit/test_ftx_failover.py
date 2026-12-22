@@ -739,7 +739,7 @@ def test_a_node_that_just_took_over_asks_for_15_s_once_the_mesh_is_up() -> None:
         True, lambda: False, lambda: None, 1, clock, clock.sleep, settled=joined
     )
     assert got["action"] == "serve"
-    assert clock.t - NOW == 12 + fo.FRESH_WAIT_S
+    assert clock.t - NOW == 12 + fo.FRESH_WAIT_S - fo.ADDRESS_ASKS_S
 
 
 def test_a_node_that_just_took_over_waits_the_minute_without_a_mesh() -> None:
@@ -757,7 +757,7 @@ def test_a_mesh_radio_that_drops_starts_the_short_wait_again() -> None:
         return clock.t - NOW != 9  # gone for one question
 
     fo.gate(True, lambda: False, lambda: None, 1, clock, clock.sleep, settled=joined)
-    assert clock.t - NOW == 12 + fo.FRESH_WAIT_S
+    assert clock.t - NOW == 9 + fo.GATE_EVERY_S + fo.FRESH_WAIT_S - fo.ADDRESS_ASKS_S
 
 
 def test_a_node_that_just_took_over_still_steps_down() -> None:

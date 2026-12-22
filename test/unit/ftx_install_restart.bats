@@ -21,7 +21,7 @@ STUB
   chmod +x "$BATS_TEST_TMPDIR/bin/systemctl"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   ots_flask() { echo "flask $*" >>"$CALLS"; }
-  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^bus_down_early() {$/,/^}$/p; /^no_cloud_init() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
+  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^bus_down_early() {$/,/^}$/p; /^no_cloud_init() {$/,/^}$/p; /^ots_patch() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
     "$repo/os/ftx-2027-iec/install.sh")"
 }
 
@@ -84,6 +84,29 @@ cert() {
 
 @test "OpenTAKServer is looked up, not loaded, to find its folder (BB-94)" {
   run ! grep -q "import opentakserver" "$repo/os/ftx-2027-iec/install.sh"
+}
+
+@test "OpenTAKServer is patched again only when a file changed (BB-94)" {
+  PREFIX="$BATS_TEST_TMPDIR/p" HERE="$BATS_TEST_TMPDIR/h" site="$BATS_TEST_TMPDIR/s"
+  mkdir -p "$PREFIX/ots-venv/bin" "$HERE" "$site"
+  echo a >"$site/a.py"
+  echo p >"$HERE/patch-ots-position.py"
+  printf '#!/bin/sh\necho patched >>"%s"\nexit "${PATCH_RC:-0}"\n' "$CALLS" >"$PREFIX/ots-venv/bin/python"
+  chmod +x "$PREFIX/ots-venv/bin/python"
+  ots_patch
+  ots_patch
+  [ "$(calls)" = "patched," ]
+  echo b >"$site/a.py"
+  ots_patch
+  echo q >"$HERE/patch-ots-position.py"
+  ots_patch
+  ots_patch
+  [ "$(calls)" = "patched,patched,patched," ]
+  rm "$site/a.py"
+  export PATCH_RC=1
+  run bash -c "$(declare -f ots_patch); set -e; PREFIX='$PREFIX' HERE='$HERE' site='$site'; ots_patch"
+  [ "$status" -ne 0 ]
+  [ ! -e "$PREFIX/ots-patched.sha256" ] # so the next run patches
 }
 
 @test "the database is enabled and started only when it is not" {

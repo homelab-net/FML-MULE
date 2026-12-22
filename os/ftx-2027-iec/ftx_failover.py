@@ -104,6 +104,10 @@ GATE_WAIT_S = 60.0
 #: the radio joined 13 s after the gate began, and a peer link formed within
 #: 1 s of both radios being on the mesh.
 FRESH_WAIT_S = 15.0
+#: networkd asks too, before it gives the address (host_address_dropin): RFC 5227
+#: section 1.1, three probes at least 1 s apart and then 2 s, so 4 s or more. They
+#: count, so the asking is still FRESH_WAIT_S in all and not 4 to 7 s longer (BB-94).
+ADDRESS_ASKS_S = 4.0
 #: The batman-adv interface the mesh radios are members of (ftx_mesh.MESH).
 MESH = "bat0"
 #: How long another host that answers gets to say its takeover number (BB-68).
@@ -113,7 +117,7 @@ PEER_WAIT_S = 10.0
 #: then stops its services and saves what it holds.
 YIELD_WAIT_S = 240.0
 #: How often the gate asks while it waits.
-GATE_EVERY_S = 3.0
+GATE_EVERY_S = 1.0
 #: How long one question waits for an answer.
 ARP_WAIT_S = 1.0
 #: How long the gate waits for br0 to exist, and then for its address to come up.
@@ -466,7 +470,8 @@ def gate(
     It asks over HaLow, and reads the LoRa heartbeats, every GATE_EVERY_S for
     up to GATE_WAIT_S when another host can exist, once otherwise. A node that
     has just taken over passes ``settled``, whether its mesh radios have
-    joined: FRESH_WAIT_S of asking since they did is enough for it (BB-65).
+    joined: FRESH_WAIT_S of asking since they did is enough for it (BB-65), the
+    last ADDRESS_ASKS_S of it by networkd.
 
     ``peer`` gives the takeover number another host says over the mesh now
     (ftx_peer.py, BB-68). The higher number wins, whichever started first: this
@@ -512,7 +517,7 @@ def gate(
             joined = None
         elif joined is None:
             joined = now
-        asked = joined is not None and now - joined >= FRESH_WAIT_S
+        asked = joined is not None and now - joined >= FRESH_WAIT_S - ADDRESS_ASKS_S
         if not wait or asked or waited >= GATE_WAIT_S:
             return {
                 "action": "serve",

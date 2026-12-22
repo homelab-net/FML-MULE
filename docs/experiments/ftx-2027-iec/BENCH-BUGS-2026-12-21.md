@@ -364,7 +364,16 @@ A row is ticked once the fix has been retested on both nodes.
     start-up check asks for it at once.
   - cloud-init ran at every start, before the network, 4 s. It is switched off after
     the first set-up.
+  - The installer loaded OpenTAKServer to patch it again, 5 to 9 s. It is skipped while
+    a checksum of the patcher and of every file it patched still matches.
+  - The start-up check asked for 15 s, and then networkd asked again for 4 to 7 s before
+    it gave the address (RFC 5227). The second asking now counts towards the 15 s.
+  - Phones wait for one of seven services that load at once. It gets the processor first.
 - **Not changed:** the 3 minutes of silence, and the 15 s in which a new host asks
   whether another one answers.
 - **Tests:** `test_ftx_failover.py`, `test_ftx_render.py`, `ftx_install_restart.bats`.
-- **Still to check:** the time of a real takeover with these.
+- **Results (2026-12-22, two Pi 4B, one run each):** with the first six fixes, 277 s when
+  mule 1 took over and 315 s when mule 2 did, which is over the limit. Mule 2 reports low
+  voltage and starts more slowly. Two simulated phones came back by themselves after 317
+  and 320 s. A point sent a minute before the cut was lost: it was newer than the last copy.
+- **Still to check:** the time on mule 2 with the last three fixes.

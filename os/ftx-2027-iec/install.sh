@@ -170,6 +170,20 @@ no_cloud_init() {
   [ ! -d "${CLOUD:-/etc/cloud}" ] || touch "${CLOUD:-/etc/cloud}/cloud-init.disabled"
 }
 
+# Patching loads OpenTAKServer to check its database versions, 5 to 9 s of a
+# takeover (BB-94). It is skipped only while the patcher and every file it was
+# last run on are as it left them: any other version, or a changed file, runs it.
+ots_patch() {
+  sums=$PREFIX/ots-patched.sha256
+  if [ -s "$sums" ] && sha256sum --check --status --strict "$sums" 2>/dev/null; then
+    return 0
+  fi
+  rm -f "$sums"
+  "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-position.py" "$site"
+  find "$site" "$HERE/patch-ots-position.py" -type f -name '*.py' -exec sha256sum {} + >"$sums.new"
+  mv "$sums.new" "$sums"
+}
+
 # Whether the gateway's certificate can stay: from this CA, good for another
 # week, and for the key beside it.
 gateway_cert_good() {
@@ -543,7 +557,7 @@ if [ "$SOFT_ROLE" = authority ]; then
   # Set-group-ID: the report OpenTAKServer writes there as ots takes the
   # directory's group, so the setup page can read it.
   install -d -m 2750 -o ots -g ftx-setup "$STATE/ots-reports"
-  "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-position.py" "$site"
+  ots_patch
   ots_flask() {
     # The secrets reach flask through the environment file the units use, read
     # by the ots user itself, so they never appear on a command line.
