@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import json
 import sys
 import threading
@@ -113,6 +114,24 @@ def test_a_silence_is_noticed_between_checks() -> None:
     # It ends before the next check is due, even if a last question times out.
     assert 100.0 < end <= 100.0 + fo.CHECK_S - fo.PROBE_TIMEOUT_S
     assert ask([False], down) == ([100.0], 100.0)  # already counting
+
+
+def test_between_checks_the_tak_server_is_left_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BB-96: the TAK server starts a process for each connection."""
+    asked: list[int] = []
+
+    def connect(where: tuple[str, int], _wait: float) -> object:
+        asked.append(where[1])
+        raise OSError("nobody")
+
+    monkeypatch.setattr(fo.socket, "create_connection", connect)
+    assert not fo.web_port_answers("192.0.2.1")
+    assert asked and fo.TAK_PORT not in asked
+    main = inspect.getsource(fo.main)
+    assert "lambda: web_port_answers(" in main
+    assert "lambda: tak_port_answers(" not in main
 
 
 def test_a_new_host_adds_its_radio_at_once() -> None:

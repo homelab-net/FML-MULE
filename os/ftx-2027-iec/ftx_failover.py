@@ -84,6 +84,9 @@ HOST_ANSWERS = "the host answers over IP"
 ASK_EVERY_S = 3.0
 #: The host's TAK port, which phones use: the standby's HaLow check.
 TAK_PORT = 8089
+#: What the standby asks between two checks. TAK is left alone then: it starts a
+#: process for every connection, and asking it each 3 s loaded the host (BB-96).
+WEB_PORT = 80
 PROBE_TIMEOUT_S = 5.0
 #: The standby's LoRa gateway (ftx_render plan). It exits when its radio goes
 #: and a hung one is restarted by its watchdog (units/ftx-lora-gw.service), so
@@ -288,8 +291,9 @@ def keep_asking(
 ) -> dict[str, Any]:
     """Run a check; while the host answers the standby, ask again until the next.
 
-    The first question without an answer starts the silence, from when it was
-    asked, and a whole check follows it (BB-94).
+    The first question without an answer is followed by a whole check, which asks
+    the TAK port. If that is silent too, the silence counts from the first
+    question (BB-94).
     """
     start = clock()
     got = run(start)
@@ -378,13 +382,18 @@ def gateway_listening_since(
     return parse_listening_since(shown)
 
 
-def tak_port_answers(address: str) -> bool:
+def tak_port_answers(address: str, port: int = TAK_PORT) -> bool:
     """Whether the host's TAK port accepts a connection over HaLow."""
     try:
-        with socket.create_connection((address, TAK_PORT), PROBE_TIMEOUT_S):
+        with socket.create_connection((address, port), PROBE_TIMEOUT_S):
             return True
     except OSError:
         return False
+
+
+def web_port_answers(address: str) -> bool:
+    """Whether the host is there, asked without costing its TAK server anything."""
+    return tak_port_answers(address, WEB_PORT)
 
 
 def host_address_dropin(address: str, prefixlen: int) -> str:
@@ -997,7 +1006,7 @@ def main(argv: list[str] | None = None) -> int:
     got = check_when_due(
         lambda: keep_asking(
             run,
-            lambda: tak_port_answers(deployment["lan"]["authority_address"]),
+            lambda: web_port_answers(deployment["lan"]["authority_address"]),
             clock=time.monotonic,
         ),
         left,

@@ -42,6 +42,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-89 | Blocker | A map download from the setup page can never finish |
 | [ ] | BB-88 | Serious | The join page shows its map buttons as code |
 | [ ] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
+| [ ] | BB-96 | Serious | The standby's questions load the host's TAK server |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 
@@ -483,7 +484,7 @@ A row is ticked once the fix has been retested on both nodes.
   300 s limit (2026-12-22, two Pi 4B). The 3 minutes of silence are 180 s of it.
 - **Where the time went, and the fix:**
   - The standby asked the host only every 15 s, so the silence began up to 15 s late.
-    It now asks every 3 s while the host answers.
+    It now asks every 3 s while the host answers, on the web port (BB-96).
   - The installer loaded all of OpenTAKServer to find its folder, 9 s. It looks it up.
   - Stopping the message broker held the restart for 8 s. It stops while the rest is
     written.
@@ -506,3 +507,18 @@ A row is ticked once the fix has been retested on both nodes.
   voltage and starts more slowly. Two simulated phones came back by themselves after 317
   and 320 s. A point sent a minute before the cut was lost: it was newer than the last copy.
 - **Still to check:** the time on mule 2 with the last three fixes.
+
+## BB-96: The standby's questions load the host's TAK server
+
+- **What the person would see:** a slower TAK server on the host, for no visible reason.
+- **Evidence:** 2026-12-22, two Pi 4B. OpenTAKServer starts a process for each connection
+  to its TAK port, also one that closes at once. With about 80 of these a minute, 20 of
+  them from the first BB-94 fix and most of the rest from a bench tool, up to 32 such
+  processes were open on mule 2, which reports low voltage. The load reached 90, the TAK
+  server stopped answering, and the self-repair restarted it. The web pages were down
+  for 39 s. With the bench tool stopped, the load fell below 3.
+- **Fix:** between its 15 s checks, the standby asks the host's web port, which starts
+  nothing. If that is silent, a whole check asks the TAK port before any silence counts.
+- **Affects BB-94's results:** the bench tool ran during those takeovers, so they may have
+  been faster without it.
+- **Not changed:** anyone on the Wi-Fi can load the TAK server the same way.
