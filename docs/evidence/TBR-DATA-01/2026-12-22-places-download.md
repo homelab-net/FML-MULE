@@ -214,8 +214,8 @@ second import does to a note was not reported.
 Nothing in this build sends a place or a note anywhere. **iTAK did not send an
 edited note by itself.** The Program Owner reported on 2026-12-22 that the iPhone
 was connected and sending its position the whole time, and the edited note never
-reached the server (iTAK version not recorded). Sending the marker by hand, and a
-place that is part of a mission, were not tried.
+reached the server. Sending the marker by hand was not tried. A place in a mission
+behaves differently; see the bench results below.
 
 What happens once one is sent was run on 2026-12-22 on a development machine:
 OpenTAKServer 1.8.4 with this track's patches (`patch-ots-position.py`), its own
@@ -236,6 +236,24 @@ The server drops a phone's group subscription when it disconnects
 (`unbind_rabbitmq_queues`); only messages addressed to that phone wait for it. It
 does keep each sent marker in its database. So notes do not merge, the last one
 sent wins, and nobody catches up on what they missed.
+
+**Changed the same day.** The node now sends an arriving phone the latest version
+of each point it missed (`ftx_presence.show_points`). Same server and simulated
+phones, run with `lab_smoke.check_missed_points`, which CI also runs against the
+real server:
+
+| Case | Result |
+| --- | --- |
+| A phone away while a point was sent and then changed | it gets the latest note, once |
+| It comes back again | the point is not repeated |
+| A phone that connects for the first time | it gets every point shared so far |
+| A point sent to one person, or since removed | not sent |
+| The LoRa gateway connecting | gets none, so old points do not use LoRa airtime |
+| A phone whose channel for the sender is off | gets none |
+| 300,000 stored events | the first point came 1.7 s after connecting |
+
+Without the change the same check fails: the phone gets nothing. The server
+deletes events after a week, and at most 300 points are sent to one phone.
 
 ### The same through a shared mission (Data Sync)
 
@@ -258,6 +276,49 @@ Data Sync re-sync support when reestablishing network connection" (2.12.1,
 2025-05-30). If they hold with this server, editing a place in the mission shares it
 with no send step. No phone has tried it with this server, and nothing here
 shows that iTAK can add an imported place to a mission.
+
+**This made the server look better than it is with iTAK.** The simulated phone
+named the mission in the marker, which iTAK does not do.
+
+### iTAK and a shared mission, on the bench
+
+Measured on 2026-12-22 by the session that runs the Program Owner's bench, and
+reported to this one: iTAK 2.12.3 (651), iOS 27.2.1, OpenTAKServer 1.8.4 on a real
+node, one real iPhone and one simulated phone. The causes were then read here in
+the server's source.
+
+| Case | Result |
+| --- | --- |
+| Imported places added to a mission by hand | works |
+| The note of a place in the mission is changed, without Send | reaches the server within seconds, 2 of 2 |
+| The other phone in the mission, connected | gets a notice of a change, but no marker and no note |
+| That phone, away and then back, asks for the mission | gets nothing. iTAK sends the marker without the mission's name, so the server does not file it under the mission |
+| A place is removed from the mission | the server answers with an error, 9 of 9 (`verify_itak_certificate` returns a row, not the role) |
+
+`check_permission` also looks as if it lets an iTAK user who has not joined a mission
+read it: a refusal is a tuple, and the test is for a response. Read, not run.
+Adding places by hand means picking from one unsorted list of every imported
+marker, which the Program Owner rejected as a step for people new to TAK.
+
+### A channel as the switch for team points (simulated)
+
+The Program Owner's requirements of 2026-12-22: the thousands of places stay
+something each phone turns on or off; a point a person adds reaches every phone
+with its note; that point can also be turned on or off on each phone; and people are
+told when a point is updated. iTAK's release notes say markers received from a
+channel are removed on unsubscribing. Same server and simulated phones, with a
+channel "Team points" beside the main one, `__ANON__`:
+
+| Case | Result |
+| --- | --- |
+| The channel is turned off | team points stop, ordinary pins still arrive; still off after reconnecting |
+| It is turned on again | nothing until a point is sent again |
+| A person is in "Team points" only | **they stop getting everyone's ordinary pins** |
+| Two phones share one login | both take the same setting after reconnecting |
+| The channel is off and a point is sent to that phone by ID | it still arrives |
+
+What iTAK does is not known. The test is in
+`docs/experiments/ftx-2027-iec/TEAM-POINTS-BENCH.md`.
 
 The LoRa gateway's own code (`Translator.from_tak`) was given 2,271 places from
 the download, each with a 60-character note. All fit. Most cost ten radio packets,

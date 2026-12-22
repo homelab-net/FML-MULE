@@ -1090,8 +1090,9 @@ time the wizard's page is opened, so block from the wizard.
     lose it, so write it down first. If a marker is sent, it goes over any link the
     phone's messages use, LoRa included, where about three go out in ten minutes.
   - A sent note replaces the one others have for that place, so add to it rather
-    than starting again. A phone that was disconnected misses a note sent to
-    everyone: send it again, or send it to that person by name (*simulated only*).
+    than starting again. A phone that was disconnected, or joins later, is sent
+    the latest version of each point shared with everyone, once, when it connects
+    (*simulated only*).
   - A note can say what a team found, so treat it as exercise information. When the
     exercise ends or a phone is handed on, delete the place packages from the app.
     The node cannot delete them, and cannot reach a lost phone.
