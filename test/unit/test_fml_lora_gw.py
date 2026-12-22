@@ -1489,6 +1489,9 @@ def test_only_a_tak_clients_own_position_gives_a_clock_offset() -> None:
     # BB-63: a test script on the node repeats the node's own clock.
     script = _phone_position("RUN-a", now).replace(b"<takv ", b'<takv device="test" ')
     assert b'device="test"' in script and gw.clock_sample(script, now) is None
+    # BB-95: the server sent a gateway its own marker back, with the node's clock.
+    own = gw.build_pli("GW-mule-2", "fml-own", (0.0, 0.0, 0.0), "FML bench gateway")
+    assert gw.clock_sample(own, now) is None
     naive = _phone_position("ANDROID-a", now).replace(b".500Z", b"")
     assert gw.clock_sample(naive, now) is None
 

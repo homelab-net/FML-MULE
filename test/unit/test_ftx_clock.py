@@ -182,6 +182,50 @@ def test_few_phones_change_nothing_when_in_doubt(
     assert d.action == "keep" and "not confirmed" in d.reason and calls == []
 
 
+def test_an_old_position_does_not_block_the_phones_that_agree(tmp_path: Path) -> None:
+    """BB-95: on connecting, the server repeats the last position of people away."""
+    away = [-900.0]
+    d, _ = run_with(tmp_path, {"A": [62.0] * 3, "B": [62.1] * 3, "AWAY": away})
+    assert d.action == "step" and d.reason == "set from two phones"
+    d, _ = run_with(tmp_path / "one", {"A": [62.0] * 3, "AWAY": away})
+    assert d.action == "step" and d.reason == "set from one phone"
+    # A third phone that keeps reporting another time is a real disagreement.
+    odd = {"A": [62.0] * 3, "B": [62.1] * 3, "C": [500.0] * 3}
+    assert run_with(tmp_path / "odd", odd)[0].action == "keep"
+
+
+def sources(offset: float, state: str = "~", reach: int = 377, last: int = 4) -> str:
+    """`chronyc -c sources` as captured on a standby, 2026-12-22, with these values."""
+    seen = f"{offset:.9f},{offset:.9f},0.001178000"
+    return f"^,{state},10.77.0.1,8,4,{reach},{last},{seen}\n"
+
+
+def test_a_standby_follows_its_host_after_the_phones_corrected_it() -> None:
+    """BB-95: chrony took the 140 s jump for a bad source and stayed behind."""
+    calls: list[list[str]] = []
+
+    def execute(cmd: list[str]) -> int:
+        calls.append(cmd[1:])
+        return 0
+
+    assert clk.follow(sources(-140.7), execute)
+    assert calls == [["reset", "sources"], ["burst", "4/4"]]
+    calls.clear()
+    assert not clk.follow(sources(0.000336, "*"), execute)
+    assert not clk.follow(sources(-140.7, "?", reach=0), execute)  # no answer
+    assert not clk.follow(sources(-140.7, reach=376), execute)  # not the last time
+    assert not clk.follow("", execute) and not clk.follow("^,~,x\n", execute)
+    assert calls == []
+
+
+def test_only_a_node_that_follows_a_host_runs_that_check() -> None:
+    units = Path(clk.__file__).parent / "templates" / "units"
+    unit = (units / "ftx-clock-save.service").read_text("utf-8")
+    lines = [x for x in unit.splitlines() if x.startswith("ExecStart")]
+    assert [x.split()[-1] for x in lines] == ["follow", "save"]
+    assert lines[0].startswith("ExecStart=-")  # the time is saved whatever happens
+
+
 def test_one_phone_moves_the_clock_once_and_three_can_correct_it(
     tmp_path: Path,
 ) -> None:

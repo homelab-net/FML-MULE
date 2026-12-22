@@ -31,6 +31,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-81 | Serious | Two phones can get the same address after one of them moves |
 | [ ] | BB-82 | Serious | Places and notes in a shared mission do not reach the team |
 | [ ] | BB-83 | Serious | After one lost request, a phone changes address on every walk |
+| [ ] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -312,3 +313,26 @@ A row is ticked once the fix has been retested on both nodes.
   45 day lease would have kept both records for the whole exercise.
 - **Fix:** `ftx_leases.py`: the nodes compare records, and the node with the older
   one drops it.
+
+## BB-95: After a restart without internet, the nodes' clocks stay minutes behind
+
+- **What the person would see:** points and messages with the wrong time, and nodes
+  whose status pages disagree about it.
+- **Evidence:** two Pi 4B, 2026-12-22, two simulated phones. After a takeover the new
+  host was about a minute slow and logged "phones disagree (2 agree)" until its next
+  restart 6 minutes after its start. That restart made it 140 s slow. The phones then
+  corrected it 212 s after its start, and the other node was still 140 s behind 80 s
+  later, saying "no selectable sources".
+- **Cause, host:** its own LoRa gateway counted as a third phone. The gateway
+  connected again, and the TAK server sent it its own marker, with the host's own
+  wrong time. The server also repeats the last position of people who are away.
+- **Cause, other node:** chrony had already followed the slow host. When the host
+  jumped, chrony took it for a bad source and refused it.
+- **Fix:** a gateway is not a phone. One old position does not outvote phones that keep
+  reporting. A node that chrony has stuck behind its host drops its old readings, once
+  a minute: the same command by hand brought it right in 4 s.
+- **Not changed:** each restart without internet still starts about a minute behind,
+  until a phone connects. A Pi 4 has no clock battery. The other node also follows a
+  host that is further behind than itself until then: 30 s back in this run.
+- **Retest:** restart both nodes without internet, with one phone. Both are within 2 s
+  of the phone within 6 minutes.

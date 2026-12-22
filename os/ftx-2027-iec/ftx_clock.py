@@ -3,6 +3,7 @@
 
 Usage: ftx_clock.py run [--samples PATH] [--state PATH]
        ftx_clock.py set-offset SECONDS [--state PATH]
+       ftx_clock.py save | follow
 
 FTX 2027 only. Program Owner, 2026-12-18: "For time we should have a mesh
 sync or leverage the accurate clocks on EUDs", in place of buying clock
@@ -30,6 +31,8 @@ Two sources set it, and nothing else:
   are connected to check the clock. Deliberate, so one source is enough.
 - ``save`` (``ftx-clock-save.timer``, on every node): keep the time systemd starts
   from current, so a restart without internet loses a minute, not hours.
+- ``follow`` (the same timer; it acts only on a node that follows a host): start again
+  with the host's clock when chrony has stopped believing it (BB-95).
 
 The safe fallback is to change nothing: with no network time, no phone that shows
 it to be behind and no administrator step, the clock stays where it is, the
@@ -87,6 +90,9 @@ AGREE_S = 2.0
 #: parsed by getdate", which is precise to one second, so a smaller step is
 #: noise.
 STEP_S = 2.0
+#: How far off its host a node is before it starts afresh with it: chrony steps at 1 s
+#: (templates/chrony-access.conf), so a node that follows is never this far off.
+FOLLOW_S = 1.0
 #: Once set, the clock is corrected only when the phones put it further off than
 #: this, on this many runs (minutes) in a row: one late or odd reading must not
 #: move a running exercise's clock. The limit is ftx_status.CLOCK_DIFFERS_S,
@@ -162,8 +168,6 @@ def from_few(samples: dict[str, dict[str, Any]], now: float) -> Decision | None:
     ]
     if not 0 < len(fresh) < MIN_PHONES:
         return None
-    if any(int(s.get("readings", 0)) < FEW_READINGS for s in fresh):
-        return None
     offsets = [float(s["offset"]) for s in fresh]
     if max(offsets) - min(offsets) > AGREE_S:
         return None
@@ -176,6 +180,19 @@ def from_few(samples: dict[str, dict[str, Any]], now: float) -> Decision | None:
     if offset < 0:
         return None
     return Decision("step", f"set from {heard}", offset, len(fresh))
+
+
+def steady(samples: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Return the phones heard often enough to be here now.
+
+    On connecting, the TAK server repeats the last position of people who are away.
+    Each comes once, with an old time, and must not outvote the phones that are here.
+    """
+    return {
+        uid: s
+        for uid, s in samples.items()
+        if int(s.get("readings", 0)) >= FEW_READINGS
+    }
 
 
 def network_time(tracking_csv: str) -> bool | None:
@@ -330,7 +347,7 @@ def run(
     held = since_set(read_json(samples), previous.get("set_mono"))
     d, checks = decide(held, now(), network, already), 0
     if network is False and not already and d.action == "keep":
-        d = from_few(held, now()) or d
+        d = from_few(steady(held), now()) or d
     if already and not network:
         due, checks = correct_drift(held, now(), int(previous.get("drift_checks") or 0))
         d = due or d
@@ -347,6 +364,30 @@ def run(
     differ = None if d.action == "step" else phones_offset(held, now())
     write_state(state, d, source, now(), differ, checks)
     return d
+
+
+def follow(sources_csv: str, execute: Callable[[list[str]], int]) -> bool:
+    """Take the host's time afresh if chrony refuses it; True if it was asked to.
+
+    When the phones correct the host by minutes, a node that already followed it sees
+    one source that jumped. chrony then marks it "~", too variable, and stays behind
+    for minutes (two Pi 4s, 2026-12-22: 140 s behind). "reset sources" is for
+    measurements "known to be no longer valid or accurate" (chronyc(1)): it drops them.
+    The new ones agree, and "makestep" steps the clock: 4 s on the bench.
+
+    Only for a node with one source, its host, that answered the last time.
+    """
+    lines = sources_csv.strip().splitlines()
+    fields = lines[0].split(",") if len(lines) == 1 else []
+    try:
+        state, reach, off = fields[1], int(fields[5], 8), abs(float(fields[7]))
+    except (IndexError, ValueError):
+        return False
+    if state == "*" or not reach & 1 or off <= FOLLOW_S:
+        return False
+    if execute([CHRONYC, "reset", "sources"]) != 0:
+        return False
+    return execute([CHRONYC, "burst", "4/4"]) == 0
 
 
 def set_offset(
@@ -373,9 +414,9 @@ def _execute(cmd: list[str]) -> int:
     return subprocess.run(cmd, check=False, timeout=30).returncode  # noqa: S603
 
 
-def _tracking() -> str:
+def _report(name: str) -> str:
     r = subprocess.run(  # noqa: S603 - fixed program
-        [CHRONYC, "-c", "tracking"],
+        [CHRONYC, "-c", name],
         capture_output=True,
         text=True,
         check=False,
@@ -384,10 +425,14 @@ def _tracking() -> str:
     return r.stdout if r.returncode == 0 else ""
 
 
+def _tracking() -> str:
+    return _report("tracking")
+
+
 def main(argv: list[str]) -> int:
     """Command-line entry point."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("command", choices=["run", "set-offset", "save"])
+    p.add_argument("command", choices=["run", "set-offset", "save", "follow"])
     p.add_argument("offset", nargs="?", type=float)
     p.add_argument("--samples", type=Path, default=SAMPLES)
     p.add_argument("--state", type=Path, default=STATE)
@@ -398,6 +443,10 @@ def main(argv: list[str]) -> int:
             or network_time(_tracking()) is True
         )
         save_time(SAVED_TIME, time.time(), confirmed)
+        return 0
+    if a.command == "follow":
+        if follow(_report("sources"), _execute):
+            print("clock: the host's time changed, starting again with it")
         return 0
     if a.command == "set-offset":
         if a.offset is None:

@@ -578,7 +578,7 @@ def build_pli(
         det,
         "takv",
         {
-            "device": "FML bench",
+            "device": GW_DEVICE,
             "platform": GW_PLATFORM,
             "os": "linux",
             "version": "0",
@@ -1445,9 +1445,13 @@ CLOCK_WRITE_S = 30
 #: Readings kept for each phone, about two minutes of positions. ftx_clock.py
 #: uses the one that arrived soonest.
 CLOCK_RECENT = 8
-#: What the test scripts call themselves. They run on a node and repeat its clock,
-#: so three of them once confirmed a clock that was two minutes slow (BB-63).
-TEST_DEVICES = frozenset({"test", "lab"})
+#: The device name on what a gateway itself sends to TAK.
+GW_DEVICE = "FML bench"
+#: Senders that are not phones. The test scripts run on a node and repeat its clock,
+#: so three of them once confirmed a clock that was two minutes slow (BB-63). So does
+#: a gateway, whose own marker the server sent back when it connected again: that
+#: outvoted two phones that agreed, and the clock stayed wrong (BB-95).
+NOT_PHONES = frozenset({"test", "lab", GW_DEVICE})
 
 
 def clock_sample(xml: bytes, now: float) -> tuple[str, float] | None:
@@ -1469,7 +1473,7 @@ def clock_sample(xml: bytes, now: float) -> tuple[str, float] | None:
     if (
         not ev.get("type", "").startswith("a-f-")
         or takv is None
-        or takv.get("device") in TEST_DEVICES
+        or takv.get("device") in NOT_PHONES
     ):
         return None
     try:
