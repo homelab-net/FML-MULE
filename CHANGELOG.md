@@ -24,6 +24,13 @@ this program needs them visible:
   still let in (Program Owner, 2026-12-22).
 - A node that hears the host on LoRa only says so on its status page (BB-86).
 
+### Places on the map (bench)
+
+- An edited place in the mission "Team points" reaches everyone without a Send.
+  Notes on anything else stay private until sent (Program Owner, 2026-12-22; BB-82).
+- Someone on iTAK can take a place out of a mission, or leave one, without a server
+  error.
+
 ### Takeover: sooner, and never behind a host that is not serving (bench)
 
 - Two nodes that both believe they are the host compare takeover numbers before

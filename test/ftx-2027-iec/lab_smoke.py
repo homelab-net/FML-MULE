@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import secrets
@@ -50,7 +51,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "os" / "ftx-2027-iec"))
-import ots_bootstrap  # noqa: E402 (path set just above)
+import ftx_team_points  # noqa: E402 (path set just above)
+import ots_bootstrap  # noqa: E402
 from ftx_setup import host_opener  # noqa: E402
 
 # A lab machine may carry an outbound proxy in its environment; the node is
@@ -576,6 +578,93 @@ def check_missed_points(
     sender.close()
 
 
+def check_team_edits(
+    host: str, creds: dict[str, tuple[Path, Path]], results: Results
+) -> None:
+    """Edit a place in the team's mission as iTAK does; everyone gets it (BB-82)."""
+    run = secrets.token_hex(3)
+    me, team, other = f"EDIT-{run}", f"TEAM-{run}", f"OTHER-{run}"
+    context = server_context()
+    context.load_cert_chain(*creds["alpha"])
+
+    def ask(method: str, path: str, body: object = None) -> int:
+        joint = "&" if "?" in path else "?"
+        web = http.client.HTTPSConnection(host, 8443, timeout=20, context=context)
+        try:
+            web.request(
+                method,
+                f"/Marti/api/missions/{path}{joint}creatorUid={me}",
+                None if body is None else json.dumps(body),
+                {"Content-Type": "application/json", "User-Agent": "iTAK/2.12.3"},
+            )
+            return web.getresponse().status
+        finally:
+            web.close()
+
+    def edit(uid: str, note: str) -> bytes:
+        return point(uid, note).replace(
+            b"</detail>", f'<marti><dest uid="{me}"/></marti></detail>'.encode()
+        )
+
+    def arrive(uid: str) -> tuple[ssl.SSLSocket, EventReader]:
+        phone = cot_connect(host, *creds["bravo"])
+        phone.sendall(sa(uid, f"BRAVO-{uid}", 38.06, -98.14))
+        return phone, EventReader(phone)
+
+    def notes(events: list[ET.Element], uid: str) -> list[str | None]:
+        return [e.findtext("detail/remarks") for e in events if e.get("uid") == uid]
+
+    sender = cot_connect(host, *creds["alpha"])
+    sender.sendall(sa(me, f"ALPHA-E-{run}", 38.05, -98.15))
+    phone, reader = arrive(f"MATE-{run}")
+    time.sleep(3)
+    own = f"TEST-{run}"
+    names = {ftx_team_points.TEAM_MISSION: team, own: other}
+    for name, uid in names.items():
+        ask("PUT", urllib.parse.quote(name))
+        sender.sendall(edit(uid, "as it was added"))
+        time.sleep(2)
+        code = ask("PUT", urllib.parse.quote(name) + "/contents", {"uids": [uid]})
+        results.add(f"a place goes into {name!r}", code == 200, f"HTTP {code}")
+    reader.read(3)
+    for uid in (team, other, f"LOOSE-{run}"):
+        sender.sendall(edit(uid, "edited"))
+    sender.sendall(edit(team, "edited"))  # sent back unchanged
+    heard = reader.read(6)
+    got = [e for e in heard if e.get("uid") == team]
+    results.add(
+        "an edit of a team point reaches others once, without a Send",
+        notes(heard, team) == ["edited"] and got[0].find(".//dest") is None,
+        str(notes(heard, team)),
+    )
+    results.add(
+        "an edit in another mission, or in none, stays private",
+        not notes(heard, other) and not notes(heard, f"LOOSE-{run}"),
+    )
+    late, late_reader = arrive(f"LATE-{run}")
+    events = late_reader.read(8)
+    results.add(
+        "a phone that joins later gets the edited note",
+        notes(events, team) == ["edited"] and not notes(events, other),
+        str(notes(events, team)),
+    )
+    for name, uid in names.items():
+        code = ask("DELETE", f"{urllib.parse.quote(name)}/contents?uid={uid}")
+        results.add(f"a place comes out of {name!r}", code == 200, f"HTTP {code}")
+    sender.sendall(edit(team, "after it was taken out"))
+    results.add(
+        "a place taken out of the mission is private again",
+        not notes(reader.read(5), team),
+    )
+    for name in names:
+        code = ask("DELETE", urllib.parse.quote(name))
+        results.add(
+            f"{name!r} can be deleted by who made it", code == 200, f"HTTP {code}"
+        )
+    for stream in (sender, phone, late):
+        stream.close()
+
+
 def main(argv: list[str]) -> int:
     """Run every check; exit 0 only if all pass."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -724,6 +813,7 @@ def main(argv: list[str]) -> int:
         dup.close()
         sb.close()
         check_missed_points(a.host, creds, res)
+        check_team_edits(a.host, creds, res)
 
     for m in required_maps(MAPS, res):
         tile_check(a.maps_host, m.stem, res)
