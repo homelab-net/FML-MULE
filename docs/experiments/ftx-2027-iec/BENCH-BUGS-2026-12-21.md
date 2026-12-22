@@ -506,7 +506,10 @@ A row is ticked once the fix has been retested on both nodes.
   mule 1 took over and 315 s when mule 2 did, which is over the limit. Mule 2 reports low
   voltage and starts more slowly. Two simulated phones came back by themselves after 317
   and 320 s. A point sent a minute before the cut was lost: it was newer than the last copy.
-- **Still to check:** the time on mule 2 with the last three fixes.
+- **Results with all nine fixes (same day, same nodes):** 269 s twice when mule 1 took
+  over, 298 s when mule 2 did. All are inside the limit. Accounts and points in the last
+  copy were kept each time, and a point sent a minute before the cut was lost each time.
+- **Still to check:** one takeover with the BB-96 fix.
 
 ## BB-96: The standby's questions load the host's TAK server
 
