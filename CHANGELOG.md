@@ -21,7 +21,8 @@ this program needs them visible:
   joined, whether another host answers, not for the full minute. A host that
   comes back still asks for the minute (BB-65).
 - `install.sh --configure` no longer starts OpenTAKServer's tool for steps already
-  done, which cost a takeover 17.6 s each on a Pi 4 (BB-65).
+  done, which cost a takeover 17.6 s each on a Pi 4, and no longer restarts the
+  message broker or reloads systemd before it restarts the node (BB-65).
 - A host whose start-up check failed no longer says "up" on LoRa, so its standby
   takes over instead of waiting (B-37).
 - A standby that loses the race to its returning host goes back to being the

@@ -1479,7 +1479,7 @@ def test_a_standby_that_took_over_stops_every_timer_that_copies_the_host() -> No
     text = (ROOT / "os/ftx-2027-iec/install.sh").read_text("utf-8")
     host = text.split("# A standby that took over as host")[1].split("\nfi\n")[0]
     for timer in ("ftx-map-sync", "ftx-ap-sync", "ftx-replica-pull"):
-        assert f"systemctl disable {timer}.timer" in host
+        assert f"units_off {timer}.timer" in host
 
 
 def test_a_node_without_a_cable_still_asks_the_host_for_the_time() -> None:

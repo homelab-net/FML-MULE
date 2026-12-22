@@ -55,6 +55,10 @@ A row is ticked once the fix has been retested on both nodes.
 - **Second fix:** `install.sh` skips a step whose work is already there: the
   settings file, the database upgrade when the database holds the newest
   version, and the CA. Anything unclear runs the step as before.
+- **Third fix:** the same configure step no longer restarts the message broker
+  just before the whole node restarts (28 s), has systemd read every unit again
+  for each one it enables (about fifteen times, 3 s each), or issues the gateway
+  a certificate it already has (22 s).
 - **Retest:** three takeovers in a row, timed from the loss of the host to a
   phone's reconnection.
 

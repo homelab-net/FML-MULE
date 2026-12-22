@@ -104,6 +104,68 @@ ots_steps() {
   [ -e "$OTS_HOME/ca/ca.pem" ] || ots_flask ots create-ca
 }
 
+# systemctl enable takes about 3 s on a Pi 4, enabled or not (2026-12-21), so
+# what is already as wanted is left alone.
+ots_database_up() {
+  if ! systemctl is-enabled -q postgresql || ! systemctl is-active -q postgresql; then
+    systemctl enable --now postgresql
+  fi
+}
+
+# Enable or disable units for the next start. systemctl(1), --no-reload: "When
+# used with enable, disable, ... do not implicitly reload daemon configuration
+# after executing the changes". Each reload took 2.5 to 4.4 s on a Pi 4, about
+# fifteen times in one install, before a restart that reads every unit anyway
+# (2026-12-21). A unit with an init script too goes through
+# systemd-sysv-install, which reloads regardless: that one only when needed.
+units_on() {
+  todo=''
+  for unit in "$@"; do
+    [ -e "${SYSV:-/etc/init.d}/$unit" ] && systemctl is-enabled -q "$unit" && continue
+    todo="$todo $unit"
+  done
+  # shellcheck disable=SC2086
+  [ -z "$todo" ] || systemctl enable --no-reload $todo
+}
+units_off() {
+  systemctl disable --no-reload "$@" 2>/dev/null || true
+}
+
+# RabbitMQ and Erlang's port mapper, on loopback only.
+# Debian starts the port mapper (4369) from epmd.socket, which does not read
+# ERL_EPMD_ADDRESS. systemd.socket(5), ListenStream=: "If the empty string is
+# assigned to any of these options, the list of addresses to listen on is
+# reset".
+# --configure ends by restarting the node, which applies this; stopping and
+# starting the broker as well took 28 s of it (Pi 4, 2026-12-21). OpenTAKServer's
+# own set-up steps do not need the broker (virtual node, 2026-12-21).
+ots_bus() {
+  dropin=${UNITS:-/etc/systemd/system}/epmd.socket.d/ftx-loopback.conf
+  want='[Socket]
+ListenStream=
+ListenStream=127.0.0.1:4369'
+  if [ "$(cat "$dropin" 2>/dev/null)" != "$want" ]; then
+    install -d -m 0755 "$(dirname "$dropin")"
+    printf '%s\n' "$want" >"$dropin"
+    systemctl daemon-reload
+  fi
+  systemctl is-enabled -q rabbitmq-server || systemctl enable rabbitmq-server
+  [ "$OFFLINE" -eq 0 ] || return 0
+  systemctl stop rabbitmq-server epmd.service epmd.socket
+  systemctl start epmd.socket rabbitmq-server
+}
+
+# Whether the gateway's certificate can stay: from this CA, good for another
+# week, and for the key beside it.
+gateway_cert_good() {
+  pem=$OTS_HOME/ca/certs/$1/$1.pem key=$OTS_HOME/ca/certs/$1/$1.nopass.key
+  [ -s "$pem" ] && [ -s "$key" ] || return 1
+  openssl verify -CAfile "$OTS_HOME/ca/ca.pem" "$pem" >/dev/null 2>&1 || return 1
+  openssl x509 -in "$pem" -noout -checkend 604800 >/dev/null 2>&1 || return 1
+  public=$(openssl pkey -in "$key" -passin pass: -pubout 2>/dev/null) || return 1
+  [ "$public" = "$(openssl x509 -in "$pem" -noout -pubkey)" ]
+}
+
 DEPLOYMENT='' NODE='' SECRETS='' MAPS='' LAB=0 STANDARD=0 OFFLINE=0
 BROWSER_UI='' BROWSER_UI_SHA256=''
 while [ $# -gt 0 ]; do
@@ -410,7 +472,7 @@ if [ "$SOFT_ROLE" = authority ]; then
   if [ "$LAB" -eq 1 ] && ! pg_lsclusters -h | grep -q online; then
     pg_ctlcluster "$PG" main start
   fi
-  [ "$LAB" -eq 1 ] || systemctl enable --now postgresql
+  [ "$LAB" -eq 1 ] || ots_database_up
   ots_database "$CONF/ots.env"
 
   # RabbitMQ is OpenTAKServer's internal bus; nothing on the Wi-Fi may reach it.
@@ -430,17 +492,7 @@ if [ "$SOFT_ROLE" = authority ]; then
   if [ "$LAB" -eq 1 ]; then
     pgrep -x beam.smp >/dev/null || (runuser -u rabbitmq -- rabbitmq-server -detached && sleep 8)
   else
-    # Debian starts the port mapper (4369) from epmd.socket, which does not read
-    # ERL_EPMD_ADDRESS. systemd.socket(5), ListenStream=: "If the empty string
-    # is assigned to any of these options, the list of addresses to listen on is
-    # reset".
-    install -d -m 0755 /etc/systemd/system/epmd.socket.d
-    printf '[Socket]\nListenStream=\nListenStream=127.0.0.1:4369\n' \
-      >/etc/systemd/system/epmd.socket.d/ftx-loopback.conf
-    systemctl daemon-reload
-    systemctl enable rabbitmq-server
-    systemctl stop rabbitmq-server epmd.service epmd.socket
-    systemctl start epmd.socket rabbitmq-server
+    ots_bus
   fi
 
   # The installer's own steps, from site-packages/opentakserver as upstream's
@@ -540,7 +592,8 @@ if [ "$SOFT_ROLE" = authority ]; then
     # Underscores: OpenTAKServer refuses hyphens in the user name the
     # certificate's common name must match.
     gwname="gw_$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["name"].replace("-", "_"))' "$NODE")"
-    ots_flask ots issue-certificate "$gwname" >/dev/null 2>&1 || true
+    gateway_cert_good "$gwname" ||
+      ots_flask ots issue-certificate "$gwname" >/dev/null 2>&1 || true
     for f in "$gwname.pem" "$gwname.nopass.key"; do
       [ -s "$OTS_HOME/ca/certs/$gwname/$f" ] || die "gateway certificate $f was not issued"
     done
@@ -675,7 +728,7 @@ python3 "$HERE/ftx_setup.py" manifest --tools "$REPO/tools"
 # (port 8088, no authentication). Remove it from a node installed by one.
 if [ -f /etc/systemd/system/eud_handler.service ] &&
   grep -q 'ftx_render.py' /etc/systemd/system/eud_handler.service; then
-  [ "$LAB" -eq 1 ] || systemctl disable --now eud_handler.service || true
+  [ "$LAB" -eq 1 ] || systemctl disable --no-reload --now eud_handler.service || true
   rm -f /etc/systemd/system/eud_handler.service
 fi
 # The directory is world-readable on purpose: Martin's unprivileged user reads
@@ -713,19 +766,22 @@ $(python3 -c 'import sys,yaml; sys.path.insert(0,sys.argv[1]); import ftx_render
 EOF
   systemctl reload NetworkManager || true
 fi
-systemctl disable --now hostapd.service 2>/dev/null || true
+systemctl disable --no-reload --now hostapd.service 2>/dev/null || true
 # network-online.target holds back DHCP and the web server. NetworkManager's
 # part of it waits 60 s for an address on a cable to another new node, where
 # nobody gives one: no address for phones in the first minute (virtual node,
 # 2026-12-18). networkd's own wait, for br0, stays.
-systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
-systemctl enable systemd-networkd
+units_off NetworkManager-wait-online.service
+units_on systemd-networkd
 # The hardware watchdog drop-in (system.conf.d/50-ftx-watchdog.conf) is read
 # by the manager itself, not by daemon-reload; it is certain from the next boot,
 # and daemon-reexec ("Reexecute the systemd manager", systemctl(1)) is asked to
 # pick it up now. Owner test O-21 reads the value back.
-systemctl daemon-reexec
-systemctl daemon-reload
+# --configure restarts the node, which reads it all.
+if [ "$OFFLINE" -eq 0 ]; then
+  systemctl daemon-reexec
+  systemctl daemon-reload
+fi
 units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go dnsmasq nginx chrony ftx-martin ftx-status.timer ftx-clock-save.timer ftx-mesh.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer ftx-host-gate"
@@ -738,12 +794,12 @@ else
 fi
 if [ "$ROLE" = authority ]; then
   # A standby that took over as host stops fetching a copy, or maps, of itself.
-  systemctl disable ftx-map-sync.timer 2>/dev/null || true
+  units_off ftx-map-sync.timer
   if [ -L /etc/NetworkManager/dispatcher.d/20-chrony-onoffline ]; then
     rm -f /etc/NetworkManager/dispatcher.d/20-chrony-onoffline
   fi
-  systemctl disable ftx-replica-pull.timer 2>/dev/null || true
-  systemctl disable ftx-ap-sync.timer 2>/dev/null || true
+  units_off ftx-replica-pull.timer
+  units_off ftx-ap-sync.timer
 fi
 [ -n "$LORA" ] && units="$units ftx-lora-gw"
 # Each radio mesh link's association, by the distribution's own template unit
@@ -772,7 +828,7 @@ if [ "$ROLE" != authority ]; then
   # A node that ran as host before (setup mode, or a changed role) stops the
   # TAK server and the wizard: only the host runs them.
   for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-host-gate; do
-    systemctl disable "$u" 2>/dev/null || true
+    units_off "$u"
   done
   rm -f /etc/systemd/system/ftx-host-gate.service
 fi
@@ -782,14 +838,14 @@ for old in /etc/systemd/network/15-ftx-mesh-*.network; do
   [ -e "$old" ] || continue
   m=${old##*/15-ftx-mesh-} m=${m%.network}
   case " $units " in *" wpa_supplicant@$m "*) continue ;; esac
-  systemctl disable "wpa_supplicant@$m" 2>/dev/null || true
+  units_off "wpa_supplicant@$m"
   rm -f "$old" "/etc/wpa_supplicant/wpa_supplicant-$m.conf"
   rm -rf "/etc/systemd/system/wpa_supplicant@$m.service.d"
   rm -f "/etc/systemd/system/sys-subsystem-net-devices-$m.device.wants/wpa_supplicant@$m.service"
 done
-# Word splitting is intended: systemctl takes a unit list.
+# Word splitting is intended: units_on takes a unit list.
 # shellcheck disable=SC2086
-systemctl enable $units
+units_on $units
 if [ "$STANDARD" -eq 1 ]; then
   say "installed in setup mode"
   printf 'After a reboot, join the Wi-Fi below and open https://ots.ftx.lan/setup/\n'

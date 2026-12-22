@@ -129,7 +129,7 @@ def test_every_node_turns_on_the_hardware_watchdog(tmp_path: Path, name: str) ->
     assert lines == ["[Manager]", "RuntimeWatchdogSec=15s"]
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
     assert install.index("systemctl daemon-reexec") < install.index(
-        "systemctl daemon-reload\nunits="
+        "systemctl daemon-reload\nfi\nunits="
     )
 
 
@@ -1061,7 +1061,7 @@ def test_install_preserves_guards_and_flushes_before_reconciliation() -> None:
         < install.index("cmp -s", guard)
         < install.index('install -D -m "$mode"', guard)
     )
-    completed = install.index("systemctl enable $units")
+    completed = install.index("\nunits_on $units")
     assert (
         completed
         < install.index('sync\n    python3 "$HERE/ftx_replica.py" installed-role')
