@@ -14,6 +14,16 @@ this program needs them visible:
 
 ## Unreleased
 
+### People and pins over LoRa (bench)
+
+- Someone who leaves the Wi-Fi with their own radio stays one marker on the map,
+  from about two minutes after their phone goes silent (BB-84).
+- An edited pin crosses LoRa, and a pin over the airtime limit waits for its turn
+  (BB-85). A setting sends pins to iPhones only, for about twice as many.
+- The setup page marks a radio whose name has no account "Not signed up". It is
+  still let in (Program Owner, 2026-12-22).
+- A node that hears the host on LoRa only says so on its status page (BB-86).
+
 ### Takeover: sooner, and never behind a host that is not serving (bench)
 
 - The TAK map shows each node at the phone it hears best, and at its last known
