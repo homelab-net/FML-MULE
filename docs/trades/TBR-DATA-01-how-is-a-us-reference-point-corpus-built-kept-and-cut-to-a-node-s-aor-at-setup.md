@@ -121,6 +121,13 @@ server waits until after the exercise: only the host runs one, so other nodes'
 phones would pull the files across the mesh by any bearer, and the standby copy
 takes the server's uploads without checking the bearer.
 
+**Asked for later that day:** a point a person adds reaches every phone with its
+note; each person can turn those points off on their own phone, as they can the
+places; people are told when a point is updated; and none of it asks extra steps
+of someone new to TAK. A phone that was away is now sent what it missed
+(`SIMULATED`). The rest waits for the bench test O-25
+(`docs/experiments/ftx-2027-iec/TEAM-POINTS-BENCH.md`).
+
 Items 2, 3, 6, 7 and 9 stand. The Program Owner chose to build it with no
 exercise task, as an exception to the feature rule in `AGENTS.md`: a January
 stretch goal that no owner test waits for (B-45, O-24).

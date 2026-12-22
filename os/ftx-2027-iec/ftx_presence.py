@@ -7,6 +7,9 @@ so a late phone showed nobody until each of the others reported again: a real
 iPhone that is not moving does that every three minutes (bench, 2026-12-19,
 BB-58). It also waits for the operating system to give up on a phone that went
 out of range, about 15 minutes, and what it sends meanwhile is lost (BB-60).
+
+A point someone shared while a phone was away was lost to it too. It is now sent
+the latest version of each one it missed (TBR-DATA-01, asked for 2026-12-22).
 """
 
 from __future__ import annotations
@@ -19,11 +22,17 @@ import threading
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree as ET
 
 log = logging.getLogger(__name__)
 
 #: Where OpenTAKServer puts people who belong to no group.
 NO_GROUP = "__ANON__"
+#: Most points sent to one phone when it arrives, the newest first to be kept.
+MOST_POINTS = 300
+#: The LoRa gateway's sessions (fml-lora-gw.py, GW_PLATFORM). It would send every
+#: missed point over LoRa again after a restart, and real pins would wait.
+GATEWAY = "FML-LORA-GW"
 #: How old a last position may be, in minutes. A phone that is not moving reports
 #: every three; a person heard over LoRa may be older and is not worth showing.
 LAST_MINUTES = 10
@@ -123,6 +132,109 @@ def show_others(handler: Any, session: Any) -> int:  # noqa: ANN401
     return shown
 
 
+def removed(events: Iterable[tuple[int, str]]) -> dict[str, int]:
+    """Return the ID of the last event that takes each marker off the map."""
+    gone: dict[str, int] = {}
+    for number, xml in events:
+        try:
+            event = ET.fromstring(xml)  # noqa: S314 (parsed by the server already)
+        except ET.ParseError:
+            continue
+        for link in event.iter("link"):
+            uid = link.get("uid", "")
+            gone[uid] = max(number, gone.get(uid, 0))
+    return gone
+
+
+def _missed_points(session: Any, reader: str) -> list[tuple[str, int | None, str]]:  # noqa: ANN401
+    """Return (sender, user, event) for each point this phone missed, oldest first.
+
+    Only the latest version sent to everyone. One sent to a person is theirs, and
+    the broker keeps it for them. A phone's own position, and a position a
+    radio or gateway reports for someone, is not a point.
+    """
+    from opentakserver.models.CoT import CoT
+    from opentakserver.models.EUD import EUD
+    from sqlalchemy import func, not_, or_, select
+
+    # Its position before this one: what came after it may not have arrived. This
+    # connection's own may or may not be stored yet, so the last but one is used.
+    seen = session.scalars(
+        select(CoT.id)
+        .where(CoT.uid == reader, CoT.sender_uid == reader)
+        .order_by(CoT.id.desc())
+        .limit(2)
+    ).all()
+    since = seen[1] if len(seen) > 1 else 0
+    to_all = CoT.xml.not_like("%<dest %")
+    last = (
+        select(func.max(CoT.id))
+        .where(
+            CoT.id > since,
+            or_(CoT.type.like("a-%"), CoT.type.like("b-m-p-%")),
+            # A pointer being moved about, and video.
+            CoT.type.not_like("b-m-p-s-p-%"),
+            not_(CoT.type.like("a-f-%") & CoT.how.like("m-%")),
+            CoT.xml.not_like("%<takv %"),
+            to_all,
+        )
+        .group_by(CoT.uid)
+    )
+    rows = session.execute(
+        select(CoT.id, CoT.uid, CoT.sender_uid, EUD.user_id, CoT.xml)
+        .outerjoin(EUD, EUD.uid == CoT.sender_uid)
+        .where(CoT.id.in_(last))
+        .order_by(CoT.id)
+    ).all()
+    gone = removed(
+        session.execute(
+            select(CoT.id, CoT.xml).where(CoT.id > since, CoT.type == "t-x-d-d", to_all)
+        ).all()
+    )
+    return [
+        (sender or "", user_id, xml)
+        for number, uid, sender, user_id, xml in rows
+        if sender != reader and gone.get(uid, 0) < number
+    ]
+
+
+def _is_gateway(session: Any, uid: str) -> bool:  # noqa: ANN401
+    """Whether this connection is the LoRa gateway's, for itself or for a person."""
+    from opentakserver.models.EUD import EUD
+
+    row = session.query(EUD).filter_by(uid=uid).first()
+    return row is not None and row.platform == GATEWAY
+
+
+def show_points(handler: Any, session: Any) -> int:  # noqa: ANN401
+    """Queue the points this phone missed; return how many.
+
+    It may see a point if it would have heard its sender live.
+    """
+    if _is_gateway(session, handler.uid):
+        return 0
+    reader = _groups(session, handler.user.id if handler.user else None, "OUT")
+    senders: dict[int | None, bool] = {}
+    points = []
+    for uid, user_id, xml in _missed_points(session, handler.uid):
+        if user_id not in senders:
+            senders[user_id] = may_see(reader, _groups(session, user_id, "IN"))
+        if senders[user_id]:
+            points.append((uid, xml))
+    if len(points) > MOST_POINTS:
+        log.warning(
+            "%s missed %d points, sending the newest %d",
+            handler.uid, len(points), MOST_POINTS,
+        )  # fmt: skip
+    for uid, xml in points[-MOST_POINTS:]:
+        handler.rabbit_channel.basic_publish(
+            exchange="",
+            routing_key=handler.uid,
+            body=json.dumps({"uid": uid, "cot": xml}),
+        )
+    return len(points[-MOST_POINTS:])
+
+
 def arrived(handler: Any, db: Any) -> None:  # noqa: ANN401
     """Run these for a phone that has just said who it is; never break its link."""
     try:
@@ -134,6 +246,7 @@ def arrived(handler: Any, db: Any) -> None:  # noqa: ANN401
         with handler.app.app_context():
             try:
                 show_others(handler, db.session)
+                show_points(handler, db.session)
             finally:
                 db.session.close()
                 db.engine.dispose()

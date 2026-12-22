@@ -100,6 +100,69 @@ def test_a_failure_never_breaks_the_phones_link(
     assert closed == ["session", "engine"] and "PHONE-1" in caplog.text
 
 
+def _points(
+    monkeypatch: pytest.MonkeyPatch,
+    missed: list[tuple[str, int | None, str]],
+    *,
+    gateway: bool = False,
+) -> list[dict[str, Any]]:
+    """Return what an arriving phone, in no group, is sent."""
+    sent: list[dict[str, Any]] = []
+    groups = {(1, "OUT"): set(), (2, "IN"): set(), (3, "IN"): {"Blue"}}
+    monkeypatch.setattr(pr, "_missed_points", lambda _s, _reader: missed)
+    monkeypatch.setattr(pr, "_is_gateway", lambda _s, _uid: gateway)
+    monkeypatch.setattr(pr, "_groups", lambda _s, user, way: groups[(user, way)])
+    assert pr.show_points(_handler(sent), None) == len(sent)
+    return sent
+
+
+def test_an_arriving_phone_gets_the_points_it_may_see(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    missed = [("PHONE-2", 2, "<event two/>"), ("PHONE-3", 3, "<event three/>")]
+    (sent,) = _points(monkeypatch, missed)
+    assert sent["exchange"] == "" and sent["routing_key"] == "PHONE-1"
+    assert json.loads(sent["body"]) == {"uid": "PHONE-2", "cot": "<event two/>"}
+
+
+def test_the_lora_gateway_is_not_sent_missed_points(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert _points(monkeypatch, [("PHONE-2", 2, "<event/>")], gateway=True) == []
+    # The name the gateway gives itself, or the rule never applies.
+    gateway = ROOT.parents[1] / "test/bench/fml-lora-gw.py"
+    assert f'GW_PLATFORM = "{pr.GATEWAY}"' in gateway.read_text()
+
+
+def test_the_newest_points_are_kept_when_there_are_too_many(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    missed = [("PHONE-2", 2, f"<event n='{n}'/>") for n in range(pr.MOST_POINTS + 5)]
+    sent = [json.loads(s["body"])["cot"] for s in _points(monkeypatch, missed)]
+    assert sent == [xml for _, _, xml in missed[-pr.MOST_POINTS :]]
+    assert "PHONE-1" in caplog.text
+
+
+def test_the_last_removal_of_each_point_counts() -> None:
+    def off(uid: str) -> str:
+        return f'<event type="t-x-d-d"><detail><link uid="{uid}"/></detail></event>'
+
+    events = [(9, off("A")), (4, off("A")), (6, off("B")), (7, "not xml")]
+    assert pr.removed(events) == {"A": 9, "B": 6}
+
+
+def test_an_arrival_shows_people_then_points(monkeypatch: pytest.MonkeyPatch) -> None:
+    done: list[str] = []
+    monkeypatch.setattr(pr, "show_others", lambda *_: done.append("people"))
+    monkeypatch.setattr(pr, "show_points", lambda *_: done.append("points"))
+    db = types.SimpleNamespace(
+        session=types.SimpleNamespace(close=lambda: None),
+        engine=types.SimpleNamespace(dispose=lambda: None),
+    )
+    pr.arrived(_handler([]), db)
+    assert done == ["people", "points"]
+
+
 @pytest.mark.skipif(not hasattr(socket, "TCP_USER_TIMEOUT"), reason="Linux only")
 def test_a_silent_phone_is_given_up_after_a_minute() -> None:
     with socket.socket() as link:

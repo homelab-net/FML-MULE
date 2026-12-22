@@ -228,6 +228,28 @@ def geochat(uid: str, callsign: str, text: str, msg_id: str) -> bytes:
     ).encode()
 
 
+def point(uid: str, note: str, to: str = "") -> bytes:
+    """Return a point on the map with a note, for everyone or for one callsign."""
+    dest = f'<marti><dest callsign="{to}"/></marti>' if to else ""
+    return (
+        f'<event version="2.0" uid="{uid}" type="b-m-p-s-m" how="h-g-i-g-o" '
+        f'time="{now()}" start="{now()}" stale="{now(3600)}">'
+        '<point lat="38.02" lon="-97.98" hae="9999999.0" ce="9999999.0" '
+        f'le="9999999.0"/><detail><contact callsign="TEST POINT"/>'
+        f"<remarks>{note}</remarks>{dest}</detail></event>"
+    ).encode()
+
+
+def removal(uid: str) -> bytes:
+    """Return the event that takes a point off everyone's map."""
+    return (
+        f'<event version="2.0" uid="{uuid.uuid4()}" type="t-x-d-d" how="m-g" '
+        f'time="{now()}" start="{now()}" stale="{now(3600)}">'
+        '<point lat="0" lon="0" hae="0" ce="9999999.0" le="9999999.0"/>'
+        f'<detail><link uid="{uid}" relation="p-p"/></detail></event>'
+    ).encode()
+
+
 class EventReader:
     """Read CoT events across successive observation windows on one stream."""
 
@@ -491,6 +513,69 @@ def check_account_revocation(
     results.add("restored account accepts login", fresh.login(username, password))
 
 
+def check_missed_points(
+    host: str, creds: dict[str, tuple[Path, Path]], results: Results
+) -> None:
+    """Share points while a phone is away; it must catch up once (ftx_presence)."""
+    run = secrets.token_hex(3)
+    kept, private, gone = (f"POINT-{n}-{run}" for n in ("kept", "private", "gone"))
+    # A name of its own: the server names a queue after each, so one name for both
+    # reads as two sessions of the same phone.
+    here, away = f"HERE-{run}", f"AWAY-{run}"
+
+    def arrive() -> tuple[ssl.SSLSocket, EventReader]:
+        phone = cot_connect(host, *creds["bravo"])
+        phone.sendall(sa(away, f"BRAVO-A-{run}", 38.06, -98.14))
+        return phone, EventReader(phone)
+
+    def notes(uid: str) -> list[str | None]:
+        return [e.findtext("detail/remarks") for e in heard if e.get("uid") == uid]
+
+    sender = cot_connect(host, *creds["alpha"])
+    sender.sendall(sa(here, f"ALPHA-H-{run}", 38.05, -98.15))
+    phone, reader = arrive()
+    time.sleep(3)
+    sender.sendall(point(f"POINT-live-{run}", "seen live"))
+    heard = reader.read(5)
+    live = notes(f"POINT-live-{run}")
+    results.add(
+        "a connected phone gets a shared point", live == ["seen live"], str(live)
+    )
+    # Its last position, so that what it has already seen is not sent again.
+    phone.sendall(sa(away, f"BRAVO-A-{run}", 38.06, -98.14))
+    time.sleep(2)
+    phone.close()
+    time.sleep(3)
+    for data in (
+        point(kept, "first note"),
+        point(kept, "latest note"),
+        point(private, "for one person", to=f"ALPHA-H-{run}"),
+        point(gone, "taken back"),
+        removal(gone),
+    ):
+        sender.sendall(data)
+    time.sleep(3)
+    phone, reader = arrive()
+    heard = reader.read(8)
+    got = notes(kept)
+    results.add(
+        "a phone that was away gets the latest note on a point it missed",
+        got == ["latest note"],
+        str(got),
+    )
+    results.add("it does not get a point sent to one person", not notes(private))
+    results.add("it does not get a point that was removed", not notes(gone))
+    phone.sendall(sa(away, f"BRAVO-A-{run}", 38.06, -98.14))
+    time.sleep(2)
+    phone.close()
+    time.sleep(3)
+    phone, reader = arrive()
+    heard = reader.read(6)
+    results.add("coming back again does not repeat it", not notes(kept))
+    phone.close()
+    sender.close()
+
+
 def main(argv: list[str]) -> int:
     """Run every check; exit 0 only if all pass."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -638,6 +723,7 @@ def main(argv: list[str]) -> int:
         )
         dup.close()
         sb.close()
+        check_missed_points(a.host, creds, res)
 
     for m in required_maps(MAPS, res):
         tile_check(a.maps_host, m.stem, res)

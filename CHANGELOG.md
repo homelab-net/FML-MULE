@@ -60,6 +60,15 @@ this program needs them visible:
   the gateway has run for the full 3 minutes. A handover heartbeat is still
   taken at once. Shown in unit tests only (`SIMULATED`).
 
+### Points shared while a phone was away (January stretch goal)
+
+- A phone that was disconnected, or joins late, is now sent the latest version of
+  each point others shared with everyone meanwhile. Before, it never got them.
+  Points sent to one person or since removed are left out, and the LoRa gateway
+  gets none. Run against the real TAK server with simulated phones (`SIMULATED`).
+- Corrected the Data Sync result: with iTAK, the server does not pass a mission's
+  places on. The bench test for the rest is `TEAM-POINTS-BENCH.md` (O-25).
+
 ### Phone file: a listing past the first page (code hunt)
 
 - The setup page took back a person's TAK connection file by reading one page
