@@ -31,6 +31,9 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-81 | Serious | Two phones can get the same address after one of them moves |
 | [ ] | BB-82 | Serious | Places and notes in a shared mission do not reach the team |
 | [ ] | BB-83 | Serious | After one lost request, a phone changes address on every walk |
+| [ ] | BB-84 | Serious | Someone who leaves the Wi-Fi with their own radio goes missing, then shows twice |
+| [ ] | BB-85 | Serious | An edited pin does not cross LoRa for half an hour |
+| [ ] | BB-86 | Serious | On a node cut off from the host, nothing says that TAK cannot work |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -111,9 +114,18 @@ A row is ticked once the fix has been retested on both nodes.
   pi-mule-2 the LoRa gateway started 23 s after the check had ended, so its
   "up" came too late to settle it.
 - **Workaround:** start the node that was host last, wait for green, then start
-  the other. The administrator card and the guide (section 10) now say so.
-- **Fix:** open. The nodes would have to compare takeover numbers during the
-  start-up check.
+  the other. The administrator card and the guide (section 10) say so.
+- **Measured on two virtual nodes, 2026-12-22 (`SIMULATED`):** on the old version
+  the result was worse than read from the code. Started together, neither node
+  served in 2 of 2 tries (`10.77.0.1 did not come up on br0 after 2 tries`).
+- **Fix:** each host now sends its takeover number to the other from before the
+  start-up check (`ftx_peer.py`), and the lower number stands down.
+- **Result (`SIMULATED`):** 10 of 10 joint starts, with one node 0, 5, 20 or 60 s
+  ahead of the other, each node ahead at least once. The higher number always
+  served, after 128 to 201 s, and two hosts never served at once. After another
+  joint start the serving node was cut off, and the other took over in 295 s.
+- **Retest:** three joint starts on the real nodes. Until then, keep starting the
+  last host first.
 
 ## BB-69: One odd map tile ends the administrator's map download for good
 
@@ -315,3 +327,39 @@ A row is ticked once the fix has been retested on both nodes.
   45 day lease would have kept both records for the whole exercise.
 - **Fix:** `ftx_leases.py`: the nodes compare records, and the node with the older
   one drops it.
+
+## BB-84: Someone who leaves the Wi-Fi with their own radio goes missing, then shows twice
+
+- **What the team would see:** the person's marker stops for up to 10 minutes, then
+  a second marker appears beside the old one.
+- **Evidence:** read from the gateway, then shown in unit tests. Not seen on radios.
+- **Cause:** for 10 minutes the gateway took the radio's position for an echo of the
+  one it had sent. After that it gave the radio a second identity, because the
+  person's own still counted as a phone on this server.
+- **Fix:** a person counts as on the Wi-Fi only while their phone was heard there in
+  the last 2 minutes. After that their radio speaks for them, as one marker. The
+  cost: someone with the channel key could pose as a person who is off the Wi-Fi.
+- **Retest:** leave the Wi-Fi with a radio. The first radio position arrives within 3
+  minutes and there is one marker throughout, also after coming back.
+
+## BB-85: An edited pin does not cross LoRa for half an hour
+
+- **What the team would see:** a changed note or place stays old on the other side,
+  with no message to the sender. A pin over the airtime limit was lost for good.
+- **Evidence:** read from the gateway, then shown in unit tests, both ways.
+- **Cause:** a pin was a repeat if its identity had been seen in the last 30 minutes,
+  whatever it said.
+- **Fix:** it is a repeat only if its content is the same. A pin over the limit waits
+  up to 30 minutes, and only its newest version is sent.
+- **Retest:** a pin with a note, then an edit, crosses each way 5 times of 5, once each.
+
+## BB-86: On a node cut off from the host, nothing says that TAK cannot work
+
+- **What the person would see:** good Wi-Fi and a TAK server that never comes back.
+  The card told them to stay put.
+- **Evidence:** read from `ftx_failover.py`. With both IP links down and the host still
+  heard on LoRa, the standby rightly does not take over, so its phones have no server.
+- **Fix:** the node's status page says "Cut off from the host, LoRa only", and the card
+  says to move or use a radio. A TAK server of its own for such a node waits until
+  after the exercise, because it would risk two hosts.
+- **Retest:** cut both links with the radios on, and read the node's status page.

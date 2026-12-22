@@ -905,6 +905,8 @@ def plan(
             ),
             # Takes the host's address once no other host answers (BB-37).
             "etc/systemd/system/ftx-host-gate.service": "units/ftx-host-gate.service",
+            # Says this host's takeover number to another host (BB-68).
+            "etc/systemd/system/ftx-peer.service": "units/ftx-peer.service",
         }
         for service in GATED_SERVICES:
             files[f"etc/systemd/system/{service}.service.d/ftx-host-gate.conf"] = (
@@ -1011,6 +1013,7 @@ def values_for(
             # so a replacement radio needs no new unit (B-22).
             f"--dev {RADIO_LINK} --channel {lora['channel_name']} "
             f"--allow-primary --pli-interval {LORA_PLI_INTERVAL_S}"
+            " --pins-iphone-only /etc/fml-ftx/pins-iphone-only"
             + (" --relay-node-positions" if lora.get("relay_node_positions") else "")
         )
         if n.role == "authority" or n.index == STANDBY_INDEX:

@@ -99,6 +99,7 @@ import argparse
 import asyncio
 import base64
 import configparser
+import copy
 import glob
 import hashlib
 import hmac
@@ -205,6 +206,10 @@ PIN_WINDOW_S = 600.0
 # An unchanged pin is not sent again within this, nor sent back to LoRa when
 # the server relays one this gateway brought in from LoRa.
 PIN_REPEAT_S = 1800.0
+#: How long a pin with no airtime left waits for some. Only its newest version does.
+PIN_WAIT_S = 1800.0
+#: Versions of one pin remembered, to tell a repeat from an edit.
+PIN_VERSIONS = 8
 # Exit status when the radio goes away (EX_TEMPFAIL, sysexits.h): the library
 # reports the loss and keeps the process alive, which left the gateway silently
 # dead in the lab (2026-12-14), so the gateway exits and systemd restarts it.
@@ -365,6 +370,10 @@ FAILOVER_AFTER = 3
 FAILBACK_AFTER = 6
 PROXY_SA_REFRESH_S = 60.0
 SEEN_MESSAGE_TTL_S = 600.0
+#: A phone not heard on Wi-Fi for this long has left it, and its uid may come from
+#: a radio (approved by the Program Owner, 2026-12-22, with its cost: someone with
+#: the channel key could then pose as that person).
+LOCAL_SILENT_S = 120.0
 #: Upstream's own string limits (meshtastic protobufs, atak.options max_size),
 #: applied to each decoded TAKPacket string in UTF-8 bytes.
 CALLSIGN_MAX = 120
@@ -788,6 +797,7 @@ class LoraOut:
     point: tuple[float, float, float] | None = None
     uid: str = ""  # the IP-side sender's uid, carried in Contact.device_callsign
     cot: bytes = b""  # kind "cot": the CoT event for port 257
+    apps: tuple[str, ...] = atak_forwarder.BOTH_APPS  # kind "cot": whose form
 
 
 @dataclass(frozen=True)
@@ -798,6 +808,16 @@ class Refused:
 
 
 Action = TakOut | LoraOut | Refused
+
+
+@dataclass(frozen=True)
+class PinSeen:
+    """What was last seen of one pin, from either side."""
+
+    content: str  # content_key() of the newest version
+    at: float
+    from_lora: bool
+    versions: tuple[str, ...]  # version_key() of the last PIN_VERSIONS
 
 
 @dataclass
@@ -842,10 +862,14 @@ class Translator:
     # can be forged, so this stops a lost or blocked radio, not an attacker;
     # a new channel key is the full cut-off.
     refused_nodes: frozenset[str] = frozenset()
-    # Pins (B-20): uid -> when it came in from LoRa; uid -> (content, when sent
-    # to LoRa); when each pin was sent and its packets, for PIN_PACKET_BUDGET.
-    pin_from_lora: dict[str, float] = field(default_factory=dict)
-    pin_sent: dict[str, tuple[str, float]] = field(default_factory=dict)
+    # uid -> (when its phone was last heard on this side, its event's own time)
+    heard_here: dict[str, tuple[float, str]] = field(default_factory=dict)
+    # Pins (B-20): the last versions of each; those waiting for airtime, first
+    # come first, with when they began to wait; when each pin was sent and its
+    # packets, for PIN_PACKET_BUDGET; and whose form they are sent in.
+    pin_seen: dict[str, PinSeen] = field(default_factory=dict)
+    pin_waiting: dict[str, tuple[float, LoraOut]] = field(default_factory=dict)
+    pin_apps: tuple[str, ...] = atak_forwarder.BOTH_APPS
     pin_times: list[tuple[float, int]] = field(default_factory=list)
     # When each position went on the air, for PLI_BUDGET.
     pli_times: list[float] = field(default_factory=list)
@@ -881,19 +905,25 @@ class Translator:
             or sender_uid in self.mesh_eud
         )
 
-    def remote_uid(self, m: LoraIn) -> str:
+    def is_here(self, uid: str, now: float) -> bool:
+        """Whether a phone with this uid was just heard on this side."""
+        heard = self.heard_here.get(uid)
+        return heard is not None and now - heard[0] < LOCAL_SILENT_S
+
+    def remote_uid(self, m: LoraIn, now: float) -> str:
         """Return the uid a remote EUD appears under on this side.
 
-        Its own uid when it carried a well-formed one that no client of this
-        server already holds; otherwise a minted one. Reusing a local client's
-        uid would let anyone with the channel key impersonate that client.
+        Its own uid when it carried a well-formed one that no phone on this side
+        is using now; otherwise a minted one. Reusing a present phone's uid would
+        let anyone with the channel key impersonate that person. A phone that
+        left Wi-Fi keeps its uid on LoRa, or its owner became a second dot (BB-84).
         """
         uid = m.uid
         if (
             uid
             and UID_PATTERN.fullmatch(uid)
             and uid != self.own_uid
-            and uid not in self.roster
+            and not self.is_here(uid, now)
         ):
             return uid
         return self.mesh_uid(m.node, m.callsign)
@@ -967,11 +997,12 @@ class Translator:
             m = self._attribute(m, now)
         else:
             self._learn(m, now)
-        if m.uid and self._sent_recently(m.uid, now):
+        if m.uid and self.is_here(m.uid, now) and self._sent_recently(m.uid, now):
             # Our own traffic coming back: another LoRa node (an OpenTAKServer
-            # Meshtastic path, say) re-sent what this gateway transmitted.
+            # Meshtastic path, say) re-sent what this gateway transmitted, or
+            # the person's own radio repeats what their phone sends here.
             return [Refused("echo of a uid this gateway put on LoRa")]
-        uid = self.remote_uid(m)
+        uid = self.remote_uid(m, now)
         remember(self.mesh_eud, uid, (m.node, m.callsign))
         if m.kind == "pli":
             if m.point is None:
@@ -1039,40 +1070,78 @@ class Translator:
             return [Refused(f"port 257 CoT type {typ!r} is not relayed")]
         if ev.find("point") is None:
             return [Refused("port 257 CoT without a point")]
-        sent = self.pin_sent.get(uid)
-        if sent and now - sent[1] < PIN_REPEAT_S:
-            return [Refused("echo of a pin this gateway put on LoRa")]
-        remember(self.pin_from_lora, uid, now)
+        if self._pin_repeat(ev, uid, now, from_lora=True):
+            return [Refused("repeat of a pin already relayed")]
+        self.pin_waiting.pop(uid, None)  # an older version waiting to go out
         return [TakOut(ET.tostring(ev), "", m.callsign)]
+
+    def _pin_repeat(
+        self, ev: ET.Element, uid: str, now: float, *, from_lora: bool
+    ) -> bool:
+        """Whether this version of a pin has been through here; note it if not.
+
+        Dropping by uid alone held back a real edit for 30 minutes, in both
+        directions (BB-85). A repeat is a version seen before, or the newest one
+        with a new time, except a LoRa user's own pin, which they sent again.
+        """
+        content, version = content_key(ev), version_key(ev)
+        seen = self.pin_seen.get(uid)
+        if seen is not None and now - seen.at >= PIN_REPEAT_S:
+            seen = None
+        if seen is not None:
+            resent = from_lora and seen.from_lora
+            if version in seen.versions or (content == seen.content and not resent):
+                return True
+        versions = (*(seen.versions if seen else ()), version)[-PIN_VERSIONS:]
+        remember(self.pin_seen, uid, PinSeen(content, now, from_lora, versions))
+        return False
+
+    def _pin_room(self, packets: int, now: float) -> bool:
+        """Take airtime for a pin, if PIN_PACKET_BUDGET has it."""
+        self.pin_times = [(t, n) for t, n in self.pin_times if now - t < PIN_WINDOW_S]
+        if sum(n for _t, n in self.pin_times) + packets > PIN_PACKET_BUDGET:
+            return False
+        self.pin_times.append((now, packets))
+        return True
+
+    def waiting_pins(self, now: float) -> list[LoraOut]:
+        """Return the waiting pins there is airtime for now, first come first."""
+        for uid, (since, _out) in list(self.pin_waiting.items()):
+            if now - since >= PIN_WAIT_S:
+                del self.pin_waiting[uid]
+                self.pin_seen.pop(uid, None)  # never sent, so not a repeat later
+        out = []
+        for uid, (_since, pin) in list(self.pin_waiting.items()):
+            size = len(zlib.compress(pin.cot))
+            if not self._pin_room(atak_forwarder.packet_count(size, pin.apps), now):
+                break
+            del self.pin_waiting[uid]
+            out.append(pin)
+        return out
 
     def _pin(self, ev: ET.Element, uid: str, now: float) -> list[Action]:
         if self.lora_format == "text" or not UID_PATTERN.fullmatch(uid):
             return []
-        came = self.pin_from_lora.get(uid)
-        if came is not None and now - came < PIN_REPEAT_S:
-            return []  # the server relaying a pin that came from LoRa
         det = ev.find("detail")
-        if det is not None:
-            for name in PIN_STRIP:
-                for child in det.findall(name):
-                    det.remove(child)
+        strip_pin(ev)
         body = ET.tostring(ev)
-        content = content_key(ev)
-        sent = self.pin_sent.get(uid)
-        if sent and sent[0] == content and now - sent[1] < PIN_REPEAT_S:
-            return []
         size = len(zlib.compress(body))
         if size > PIN_MAX_ZLIB:
             return [Refused(f"pin {uid} is too large for LoRa")]
-        packets = atak_forwarder.packet_count(size)
-        self.pin_times = [(t, n) for t, n in self.pin_times if now - t < PIN_WINDOW_S]
-        if sum(n for _t, n in self.pin_times) + packets > PIN_PACKET_BUDGET:
-            return [Refused("pin airtime budget used up")]
-        self.pin_times.append((now, packets))
-        remember(self.pin_sent, uid, (content, now))
+        if self._pin_repeat(ev, uid, now, from_lora=False):
+            return []
+        packets = atak_forwarder.packet_count(size, self.pin_apps)
         contact = det.find("contact") if det is not None else None
         callsign = contact.get("callsign", uid) if contact is not None else uid
-        return [LoraOut("cot", "^all", callsign, uid=uid, cot=body)]
+        out = LoraOut("cot", "^all", callsign, uid=uid, cot=body, apps=self.pin_apps)
+        if not self.pin_waiting and self._pin_room(packets, now):
+            return [out]
+        since = self.pin_waiting[uid][0] if uid in self.pin_waiting else now
+        self.pin_waiting[uid] = (since, out)  # a newer version keeps its place
+        while len(self.pin_waiting) > QUEUE_MAX:
+            self.pin_seen.pop(gone := next(iter(self.pin_waiting)), None)
+            del self.pin_waiting[gone]
+        return [Refused("no airtime left for pins: it waits its turn")]
 
     def _chat(self, ev: ET.Element, det: ET.Element) -> list[Action]:
         chat, rem = det.find("__chat"), det.find("remarks")
@@ -1098,7 +1167,7 @@ class Translator:
         remember(self.seen_chat, key, now)
         sender = chat.get("senderCallsign", "?")
         if sender_uid:
-            self._know(sender_uid, sender)
+            self._know(sender_uid, sender, ev, now)
         room, chat_id = chat.get("chatroom", ""), chat.get("id", "")
         text = rem.text.strip()
         if chat_id in self.rooms:
@@ -1146,7 +1215,7 @@ class Translator:
             return []  # an echo: expected on every session the gateway holds
         contact = det.find("contact")
         callsign = contact.get("callsign", uid) if contact is not None else uid
-        self._know(uid, callsign)
+        self._know(uid, callsign, ev, now)
         direct = (
             parse_endpoint(contact.get("endpoint", ""), self.loopback_phones)
             if contact is not None
@@ -1195,8 +1264,15 @@ class Translator:
             self.pli_waiting[uid] = now
         return False
 
-    def _know(self, uid: str, callsign: str) -> None:
-        """Record a client of this side: its uid, and the name it goes by now."""
+    def _know(self, uid: str, callsign: str, ev: ET.Element, now: float) -> None:
+        """Record a client of this side: its uid, and the name it goes by now.
+
+        The server repeats a phone's last event to a new session, which does not
+        show that the phone is still here.
+        """
+        prior, stamp = self.heard_here.get(uid), ev.get("time", "")
+        if prior is None or stamp != prior[1]:
+            remember(self.heard_here, uid, (now, stamp))
         remember(self.roster, uid, uid)
         remember(self.callsign_key, callsign, uid)
         remember(self.current_callsign, uid, callsign)
@@ -1629,12 +1705,32 @@ def chat_digest(ev: ET.Element, chat_id: str, text: str) -> str:
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:32]
 
 
+def strip_pin(ev: ET.Element) -> None:
+    """Take out of a pin what servers and radios add on the way (PIN_STRIP)."""
+    det = ev.find("detail")
+    if det is not None:
+        for name in PIN_STRIP:
+            for child in det.findall(name):
+                det.remove(child)
+
+
 def content_key(ev: ET.Element) -> str:
-    """Return what makes a pin different, leaving out its times."""
+    """Return what makes a pin different, leaving out its times.
+
+    Attribute order and white space are left out as well: the server may write
+    the event out again in its own way.
+    """
+    ev = copy.deepcopy(ev)
+    strip_pin(ev)
     keep = ET.Element("k", {"type": ev.get("type", "")})
-    for child in ev:
-        keep.append(child)
-    return ET.tostring(keep).decode()
+    keep.extend(ev)
+    text = ET.canonicalize(ET.tostring(keep), strip_text=True)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def version_key(ev: ET.Element) -> str:
+    """Return what tells one sending of a pin from another: content and time."""
+    return f"{content_key(ev)} {ev.get('time', '')}"
 
 
 def is_minted(uid: str) -> bool:
@@ -2053,12 +2149,18 @@ class Gateway:
         """Keep sending held packets as the radio makes room."""
         while True:
             await asyncio.sleep(RADIO_POLL_S)
-            self.send_held(time.monotonic())
+            now = time.monotonic()
+            self.send_held(now)
+            if self.relaying():
+                for pin in self.tr.waiting_pins(now):
+                    self.lora_send(pin)
 
     def lora_send(self, out: LoraOut) -> None:
         """Put one LoraOut on the air, if its encoded payload fits."""
         if out.kind == "cot":
-            packets = atak_forwarder.outbound(out.cot, lambda: random.getrandbits(24))
+            packets = atak_forwarder.outbound(
+                out.cot, lambda: random.getrandbits(24), out.apps
+            )
             for packet in packets:
                 self.forwarder_out.put_nowait(packet)
             self.stats["to_lora"] += 1
@@ -2114,6 +2216,7 @@ class Gateway:
 
     def take(self, xml: bytes, source: str) -> None:
         """Relay one TAK event to LoRa; a bad one costs only itself."""
+        self.load_refused()
         try:
             items = self.apply(self.tr.from_tak(xml, time.monotonic()), source)
         except BAD_MESSAGE as e:
@@ -2498,7 +2601,13 @@ class Gateway:
             await asyncio.sleep(PROBE_INTERVAL_S)
 
     def load_refused(self) -> None:
-        """Re-read --refused-radios when the file changes: one node id a line."""
+        """Read the administrator's choices again: whose pins, and which radios.
+
+        --refused-radios holds one node id a line and is read when it changes.
+        """
+        flag = getattr(self.a, "pins_iphone_only", None)
+        ios = bool(flag) and os.path.exists(flag)
+        self.tr.pin_apps = ("ios",) if ios else atak_forwarder.BOTH_APPS
         path = getattr(self.a, "refused_radios", None)
         if not path:
             return
@@ -2863,6 +2972,11 @@ def main() -> None:
     p.add_argument(
         "--refused-radios",
         help="file of radio node ids (!xxxxxxxx) whose traffic is dropped",
+    )
+    p.add_argument(
+        "--pins-iphone-only",
+        help="while this file exists, send pins in the iPhone app's form only, "
+        "which carries about twice as many",
     )
     p.add_argument("--heard", help="where to write the TAK users heard on LoRa")
     p.add_argument(
