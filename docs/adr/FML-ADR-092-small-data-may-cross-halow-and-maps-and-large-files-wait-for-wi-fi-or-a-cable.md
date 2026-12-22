@@ -82,8 +82,9 @@ None.
 
 ## Verification dependency
 
-`TBD`. Unit tests and the simulated-radio run
-(`test/ftx-2027-iec/mesh-hwsim.sh`) are `SIMULATED`. The owner test that would
+`TBD`. Unit tests, the simulated-radio run
+(`test/ftx-2027-iec/mesh-hwsim.sh`) and the large-file run
+(`test/ftx-2027-iec/large-file-path.py`) are `SIMULATED`. The owner test that would
 confirm it: on two nodes, plug in a cable and see traffic move to it, unplug it
 and see traffic go on; then with HaLow alone, see a point and the places arrive
 while an upload over 50 MB waits. `TBR-RF-01` defines the bench.
