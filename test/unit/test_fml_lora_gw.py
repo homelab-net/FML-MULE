@@ -2343,10 +2343,16 @@ def test_a_phone_without_a_fix_places_nothing() -> None:
         (b'lat="1" lon="2"', b'lat="0.0" lon="0.0"'),
         (b'lat="1"', b'lat="nan"'),
         (b'lat="1"', b'lat="x"'),
-        (b'ce="9"', b'ce="9999999.0"'),
         (b"a-f-G-U-C", b"a-h-G"),
     ):
         assert gw.phone_fix(good.replace(a, b)) is None
+
+
+def test_itaks_unknown_accuracy_is_still_a_position() -> None:
+    """BB-76: iTAK 27.2.1 on a real iPhone says ce 9999999 every time."""
+    good = _phone_position("ANDROID-a", 1_800_000_000.0)
+    itak = good.replace(b'ce="9"', b'ce="9999999.0"')
+    assert itak != good and gw.phone_fix(itak) == gw.phone_fix(good)
 
 
 def test_the_gateway_places_nodes_and_remembers_them(tmp_path: Path) -> None:

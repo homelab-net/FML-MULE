@@ -23,6 +23,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-73 | Minor | Someone who joins late never sees markers placed earlier |
 | [ ] | BB-74 | Serious | A phone that walked away from a node cannot join it again |
 | [ ] | BB-75 | Serious | Walking to another node drops TAK, for up to a minute |
+| [ ] | BB-76 | Serious | The node's marker ignores a real iPhone |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -194,6 +195,16 @@ A row is ticked once the fix has been retested on both nodes.
 - **Fix:** every node accepts the addresses that the other nodes gave out, so a
   phone keeps its own. New phones still get one from the node's own range
   (`templates/dnsmasq.conf`; tried first with scripted clients on dnsmasq 2.91).
+
+## BB-76: The node's marker ignores a real iPhone
+
+- **What the person saw:** connected in iTAK beside the node, and the node's
+  marker stayed at its last test position. Found by the Program Owner.
+- **Steps:** join with iTAK 27.2.1 on an iPhone and wait a minute.
+- **Evidence:** the node heard the phone at -31 dBm, knew its TAK identity and had
+  its position, with an accuracy of 9999999 (unknown). The gateway took that for
+  "no position". The synthetic phones always gave an accuracy.
+- **Fix:** only 0, 0 now means that a phone does not know where it is.
 
 ## B-37: A host whose start-up check fails leaves nobody serving
 

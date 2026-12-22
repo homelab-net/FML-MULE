@@ -1499,7 +1499,9 @@ FAINT_DBM = -75
 def phone_fix(xml: bytes) -> tuple[str, str, tuple[float, float, float]] | None:
     """Read a phone's own position as (uid, callsign, point); None without a fix.
 
-    A phone that does not know where it is sends 0, 0 or an unknown error.
+    A phone that does not know where it is sends 0, 0. An unknown error (ce
+    9999999) does not mean that: iTAK 27.2.1 sends it with every position
+    (seen on a real iPhone, 2026-12-21, BB-76).
     """
     who = own_position(xml)
     if who is None or not who[0]:
@@ -1508,14 +1510,10 @@ def phone_fix(xml: bytes) -> tuple[str, str, tuple[float, float, float]] | None:
     if point is None:
         return None
     try:
-        lat, lon, hae, ce = (
-            float(point.get(k, "nan")) for k in ("lat", "lon", "hae", "ce")
-        )
+        lat, lon, hae = (float(point.get(k, "nan")) for k in ("lat", "lon", "hae"))
     except ValueError:
         return None
     if not (abs(lat) <= 90 and abs(lon) <= 180) or (lat, lon) == (0.0, 0.0):
-        return None
-    if ce >= 9_999_999:
         return None
     return *who, (lat, lon, hae if abs(hae) < 9_999_999 else 0.0)
 
