@@ -650,19 +650,21 @@ participant is out of Wi-Fi range.
 ## 8. Enroll participants (*lab-tested with synthetic clients*)
 
 1. Verify the laptop clock, service name and trust chain using the local
-   CA procedure below before opening `https://ots.<domain>/setup/`.
-   Stop at any certificate warning. If trust cannot be verified, keep
+   CA procedure below before opening `https://ots.<domain>/setup/`. With the CA
+   installed this laptop shows no warning, so stop at any. If trust cannot be verified, keep
    web sign-in off and resolve the problem with the administrator.
 2. Sign in as administrator. Under People, select **Turn on joining with a
-   code**. The page shows one exercise code, and a QR code that fills it in.
-   Give the code to the people who should join.
-3. Each participant joins the Wi-Fi (with the Wi-Fi password the administrator
-   set). The join page opens by itself; if it does not, they open
-   `http://go.<domain>`. They select **Get your iTAK file** or **Get
-   your ATAK file**. Their browser warns that the
+   code**, then **Show QR codes for the Wi-Fi and sign-up**. Hold that page up, or
+   print it: the first code joins the Wi-Fi, the second opens the join page with
+   the exercise code filled in. Whoever sees it can join, so take it down after.
+3. Each participant joins the Wi-Fi, with the first QR code or the Wi-Fi password.
+   A small window may open by itself. It only says what to do next: on Android,
+   select **Keep this Wi-Fi**; then close it. They scan the second QR code, or open
+   `http://go.<domain>` in Safari or Chrome. Their browser warns that the
    connection is not private, because the exercise has its own certificate
    authority. This is the one warning a participant accepts, and only after
-   checking that the address is `ots.<domain>`.
+   checking that the address is `ots.<domain>`. They then select **Get your iTAK
+   file** or **Get your ATAK file**.
 4. They type their callsign and the exercise code, and tick that they know the
    exercise records positions and messages (CONOPS section 57). Their account is
    made and the file for their phone downloads. They then open it:
@@ -670,9 +672,9 @@ participant is out of Wi-Fi range.
      and pick the file from Downloads.
    - **ATAK:** Import Manager, Local SD, and pick the file from Downloads.
    The file holds the server's address, its certificate authority and the
-   person's own identity. The TAK app needs no password. The same page shows a
-   password for the browser map, until its link ends (an hour, or ten minutes
-   after the file is downloaded).
+   person's own identity. The TAK app needs no password. The same page signs that
+   browser in to the browser map, and shows the password for another browser until
+   its link ends (an hour, or ten minutes after the file is downloaded).
 
    When everyone is in, select **Turn it off**. Accounts already made keep
    working. **Change the code** if it gets out. Check the accounts list for names
@@ -857,8 +859,10 @@ with the administrator. On a previously unconfigured Android Chrome and
 iOS Safari device, turn off cellular data and disconnect the node's WAN.
 Open the portal's browser compatibility link, which serves the diagnostic
 at `https://ots.<domain>/browser-check.html`. Record whether the page
-opens without a certificate warning. Stop on a warning and record the
-failure. Check the device clock, configured hostname and approved CA.
+opens without a certificate warning. This check is for a phone with the CA
+installed: a participant's phone does not have it, and shows the one warning of
+step 3. Stop on a warning and record the failure.
+Check the device clock, configured hostname and approved CA.
 Do not enter credentials on an unverified connection.
 
 Record the connection protocol, secure-context status, API availability
@@ -1303,8 +1307,9 @@ with synthetic accounts and use the independent communications plan.
 - **The host is gone** (no answer over IP and no heartbeat on LoRa for 3
   minutes): with a matching copy, node 2 restores it, takes the host's
   address and restarts as
-  the host, about a minute more, then asks for up to a minute whether another
-  host answers before it takes the address (BB-37). Phones reconnect by themselves with the
+  the host, about a minute more, then asks whether another host answers before
+  it takes the address (BB-37): for 15 s once its mesh radios have joined, a
+  minute at most (BB-65). Phones reconnect by themselves with the
   certificates they have; phones that were on the old host's Wi-Fi do so once
   they are in range of node 2's. Anything newer than the last copy is lost.
 - **IP is down but the host is heard on LoRa:** no takeover. The LoRa
@@ -1322,9 +1327,26 @@ with synthetic accounts and use the independent communications plan.
   with `journalctl -u ftx-host-gate`.
 - **Every host start waits:** once a standby has been approved, the host
   waits up to a minute after power-on before phones can connect, even when it
-  is the only host. A host with no standby starts at once.
+  is the only host. A host with no standby starts at once. A host whose
+  check fails says nothing on LoRa, so its standby takes over after 3 minutes
+  (B-37).
 - **Check it:** `journalctl -u ftx-failover` on node 2 says each 15 s why it
   waits or takes over; `cat /var/lib/fml-ftx/epoch` is the takeover number.
+  Each node keeps its log across restarts, 200 MB at most (BB-64), so
+  `journalctl -b -1` shows the start before this one.
+
+### Starting both nodes after a takeover
+
+Start the node that was host last, on its own. Wait until its status page is
+green, then power the other node. It finds the running host and becomes the
+standby.
+
+Do not power both together. Until the old host has come back once and stepped
+down, both nodes believe they are the host. The first to finish its start-up
+check wins, even if its copy is older, and changes made since the takeover are
+then missing (BB-68, open). If you do not know which node was host last, power
+one node at a time with the other off, run `cat /var/lib/fml-ftx/epoch` on
+each, and start the node with the higher number first.
 
 ### Power cuts and the SD card (O-11)
 
@@ -1393,8 +1415,27 @@ Write a new node file with the next `index` (up to 9) and its own `address`
 inside the prefix, install it with the role-specific file and `--maps`, and
 fit and start its HaLow HAT with the same mesh profile (section 5). Each node
 hands out DHCP from its own /24, so
-nodes never collide. Only one node may have `role: authority`. The access
+nodes never collide, and lets a phone that walks over from another node keep
+the address it has. Only one node may have `role: authority`. The access
 gateway relays during loss of IP service as described in section 7.
+
+### Where the nodes are on the map
+
+A node has no GPS, so the TAK map shows it at the phone it hears best (Program
+Owner, 2026-12-21: it "should utilize the gps location of EUD with the strongest
+RSSI. If no users are on a mule (dropped as a relay) it should use the location
+of the last known / connected phone"). Nobody has to do anything.
+
+- The marker is named after the node and moves at most every 30 s. Its remarks
+  name the phone, or say "Last known" and the time. It is drawn 5 m east of that
+  phone, so the person's own marker does not hide it.
+- **It is not a GPS fix.** Expect it to be off by the distance to that phone.
+- To drop a node as a relay, stand beside it with TAK open for a minute first.
+- The last person to walk away does not take the marker along: a phone the node
+  hears only faintly (`FAINT_DBM` in the gateway) does not move it. That limit
+  is a guess until it is tried outdoors.
+- After a takeover, the lost host stays on the map as "(lost)", where it was last.
+- These markers go to TAK over Wi-Fi only, never over LoRa.
 
 ## 12. Troubleshooting
 

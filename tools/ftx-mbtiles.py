@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import io
 import math
 import sqlite3
 import struct
@@ -181,6 +182,33 @@ def detect_format(data: bytes) -> str:
     raise MapError("tile is neither PNG nor JPEG")
 
 
+def in_format(data: bytes, fmt: str) -> bytes:
+    """Return the tile's picture as ``fmt`` ('png' or 'jpg').
+
+    A store has one format, but USGSImageryOnly answers a few tiles as PNG
+    among its JPEGs, the same ones every time (2026-12-21), so refusing them
+    ended a pull for good (BB-69). Clear parts turn white: a JPEG has none.
+    Pillow comes with python3-qrcode, which install.sh puts on every node.
+    """
+    try:
+        from PIL import Image
+    except ImportError as e:
+        raise MapError("converting a tile needs python3-pil") from e
+    try:
+        with Image.open(io.BytesIO(data), formats=["PNG", "JPEG"]) as tile:
+            picture = tile.convert("RGBA")
+        out = io.BytesIO()
+        if fmt == "jpg":
+            ground = Image.new("RGBA", picture.size, "white")
+            ground.alpha_composite(picture)
+            ground.convert("RGB").save(out, "JPEG", quality=90)
+        else:
+            picture.save(out, "PNG")
+    except (OSError, ValueError, Image.DecompressionBombError) as e:
+        raise MapError(f"the tile cannot be converted: {e}") from e
+    return out.getvalue()
+
+
 def fetch_http(url: str, timeout: float = 30) -> bytes:
     """GET one tile with this tool's user agent."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310
@@ -216,8 +244,8 @@ def build(
         (z, c, r)
         for z, c, r in db.execute("SELECT zoom_level, tile_column, tile_row FROM tiles")
     }
-    # A resumed file sets the format: a source that now answers in another one
-    # would leave a store phones read only in part.
+    # A resumed file sets the format: tiles a source now answers in another one
+    # are converted, since phones would read a mixed store only in part.
     row = db.execute("SELECT tile_data FROM tiles LIMIT 1").fetchone()
     fmt: str | None = detect_format(row[0]) if row else None
     stats = {"fetched": 0, "skipped": 0, "failed": 0, "bytes": 0}
@@ -274,9 +302,13 @@ def build(
                 if fmt is None:
                     fmt = tile_fmt
                 elif tile_fmt != fmt:
-                    raise MapError(
-                        f"mixed tile formats ({fmt} then {tile_fmt}) at {z}/{x}/{y}"
-                    )
+                    try:
+                        data = in_format(data, fmt)
+                    except MapError as e:
+                        raise MapError(
+                            f"mixed tile formats ({fmt} then {tile_fmt}) "
+                            f"at {z}/{x}/{y}: {e}"
+                        ) from e
                 db.execute(
                     "INSERT INTO tiles VALUES (?, ?, ?, ?)", (z, x, tms_row(z, y), data)
                 )

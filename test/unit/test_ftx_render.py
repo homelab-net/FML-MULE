@@ -12,6 +12,7 @@ import importlib.util
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -129,8 +130,34 @@ def test_every_node_turns_on_the_hardware_watchdog(tmp_path: Path, name: str) ->
     assert lines == ["[Manager]", "RuntimeWatchdogSec=15s"]
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
     assert install.index("systemctl daemon-reexec") < install.index(
-        "systemctl daemon-reload\nunits="
+        "systemctl daemon-reload\nfi\nunits="
     )
+
+
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_every_node_keeps_its_log_across_a_restart(tmp_path: Path, name: str) -> None:
+    """BB-64: Raspberry Pi OS keeps it in memory, so a takeover left no trace."""
+    out = tmp_path / name
+    r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+    conf = (out / "etc/systemd/journald.conf.d/50-ftx-journal.conf").read_text()
+    lines = [x for x in conf.splitlines() if x and not x.startswith("#")]
+    assert lines == ["[Journal]", "Storage=persistent", "SystemMaxUse=200M"]
+
+
+def test_a_failed_start_up_check_silences_the_host(tmp_path: Path) -> None:
+    """B-37: the gate's unit and the gateway's option name the same path."""
+    s = r.read_secrets(secrets_file(tmp_path))
+    r.render(dep(), node("mule-a"), s, tmp_path / "a")
+    units = tmp_path / "a/etc/systemd/system"
+    path = r.GATE_FAILED_FILE
+    gate = (units / "ftx-host-gate.service").read_text()
+    assert f"\nExecStartPre=/usr/bin/rm -f {path}\n" in gate
+    assert (
+        "\nExecStopPost=/bin/sh -c "
+        f"'[ \"$SERVICE_RESULT\" = success ] || : > {path}'\n" in gate
+    )
+    gateway = (units / "ftx-lora-gw.service").read_text()
+    assert f"--gate-failed-file {path}" in gateway
 
 
 def test_only_the_tak_host_runs_the_tak_health_check(tmp_path: Path) -> None:
@@ -453,7 +480,9 @@ def test_participant_certificates_take_the_host_pages_lifetime(tmp_path: Path) -
     gateway = install.index('ots_flask ots issue-certificate "$gwname"')
     lifetime = install.index('ots_config.py" "$OTS_HOME/config.yml" --certificate-days')
     assert install.index('ots_config.py" "$OTS_HOME/config.yml"\n') < create_ca
-    assert create_ca < gateway < lifetime
+    # Those steps are a function; what counts is where the installer calls it.
+    called = install.index("\n  ots_steps\n")
+    assert create_ca < called < gateway < lifetime
     # The host page's choices and ots_config.py's agree.
     su = _load("ftx_setup_cert", ROOT / "os/ftx-2027-iec/ftx_setup.py")
     offered = {int(k) for k in su.CERT_LIFETIMES if k != "none"}
@@ -1011,6 +1040,20 @@ def test_role_guard_precedes_host_and_takeover(tmp_path: Path, name: str) -> Non
         assert "ftx_replica.py check-role" in guard.read_text()
 
 
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_the_takeover_check_starts_during_a_role_change(
+    tmp_path: Path, name: str
+) -> None:
+    """BB-67: held like the rest, it could not run the repair it exists for."""
+    r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), tmp_path / "o")
+    units = tmp_path / "o/etc/systemd/system"
+    own = (units / "ftx-failover.service.d/ftx-role.conf").read_text()
+    assert "\nExecStartPre=-+/usr/bin/python3 " in own
+    other = "ftx-setup" if name == "mule-a" else "ftx-replica-pull"
+    held = (units / f"{other}.service.d/ftx-role.conf").read_text()
+    assert "\nExecStartPre=+/usr/bin/python3 " in held
+
+
 def test_install_preserves_guards_and_flushes_before_reconciliation() -> None:
     install = (EX.parent / "install.sh").read_text()
     guard = install.index("*.service.d/ftx-role.conf)")
@@ -1019,7 +1062,7 @@ def test_install_preserves_guards_and_flushes_before_reconciliation() -> None:
         < install.index("cmp -s", guard)
         < install.index('install -D -m "$mode"', guard)
     )
-    completed = install.index("systemctl enable $units")
+    completed = install.index("\nunits_on $units")
     assert (
         completed
         < install.index('sync\n    python3 "$HERE/ftx_replica.py" installed-role')
@@ -1209,7 +1252,8 @@ def test_a_mistyped_address_goes_to_setup_only_in_setup_mode(tmp_path: Path) -> 
     root = web.split("    location / {")[1].split("\n    }")[0]
     assert "if (-f /etc/fml-ftx/setup-mode) { return 302 /setup/; }" in root
     assert "try_files $uri /index.html;" in root
-    assert conf.count("setup-mode") == 1  # the API, /setup/ and maps are untouched
+    # That page and the join page. The API, /setup/ and maps are untouched.
+    assert conf.count("setup-mode") == 2
     setup = (EX.parent / "ftx_setup.py").read_text()
     assert 'SETUP_MARKER = "setup-mode"' in setup
 
@@ -1338,6 +1382,83 @@ def test_a_node_installed_before_identities_gets_one_from_the_installer() -> Non
     assert "ftx_render.with_identity(ftx_render.pin_mesh_links(node))" in install
 
 
+def test_the_join_page_passes_the_code_on_only_over_https(tmp_path: Path) -> None:
+    s = r.read_secrets(secrets_file(tmp_path))
+    r.render(dep(), node("mule-a"), s, tmp_path / "a")
+    page = next((tmp_path / "a").rglob("join.html")).read_text()
+    assert "/[#&]code=([A-Z0-9]{8})$/.exec(location.hash)" in page
+    links = re.findall(r'href="([^"]*/join/)"', page)
+    assert links and all(link.startswith("https://") for link in links)
+
+
+def test_the_first_page_is_https_and_not_the_web_ui(tmp_path: Path) -> None:
+    """The web UI answers any address it does not know with its own page and 200."""
+    s = r.read_secrets(secrets_file(tmp_path))
+    r.render(dep(), node("mule-a"), s, tmp_path / "a")
+    sites = tmp_path / "a/etc/nginx/sites-available"
+    secure = next(
+        t
+        for p in sorted(sites.iterdir())
+        if "listen 443" in (t := p.read_text()) or ":443 ssl" in t
+    )
+    join = secure.split("location = /join.html {")[1].split("\n    }")[0]
+    assert join.index("setup-mode") < join.index("root /var/lib/fml-ftx/www;")
+    maps = secure.split("location /sources/ {")[1].split("\n    }")[0]
+    assert "try_files $uri =404;" in maps and "attachment" in maps
+    stay = secure.split("location = /stay {")[1].split("\n    }")[0]
+    assert "8092/stay/join" in stay
+    assert "error_page 502 504 https://ots.ftx.lan/join.html;" in stay  # still a page
+    portal = (sites / "ftx-portal").read_text()
+    old = portal.split("location = /join.html {")[1].split("\n    }")[0]
+    assert "error_page 502 504 https://ots.ftx.lan/join.html;" in old
+    # On the host's own address, a bare /index.html is not this node's status page.
+    page = next((tmp_path / "a").rglob("join.html")).read_text()
+    assert "mule-a" not in page  # the reader may be on another node
+    assert 'href="/index.html' not in page and "http://status.ftx.lan/" in page
+
+
+def test_a_phone_keeps_its_address_when_it_walks_to_another_node(
+    tmp_path: Path,
+) -> None:
+    """BB-75. The order counts: new phones get the node's own range, the first."""
+    s = r.read_secrets(secrets_file(tmp_path))
+    for name, own in (("mule-a", 1), ("mule-b", 2)):
+        r.render(dep(), node(name), s, tmp_path / name)
+        text = (tmp_path / name / "etc/dnsmasq.d/ftx.conf").read_text()
+        ranges = re.findall(
+            r"^dhcp-range=10\.77\.(\d)\.10,10\.77\.\1\.250,", text, re.M
+        )
+        assert ranges[0] == str(own)
+        assert sorted(ranges) == [str(i) for i in range(1, 10)]
+        assert "\ndhcp-authoritative\n" in text
+        # The node a phone left hears no more of it. An address it gives away again
+        # during the exercise would be in use twice.
+        leases = re.findall(r"^dhcp-range=.*,(\w+)$", text, re.M)
+        assert set(leases) == {r.DHCP_LEASE} and int(r.DHCP_LEASE.rstrip("d")) >= 30
+
+
+def test_every_node_measures_which_phone_is_nearest(tmp_path: Path) -> None:
+    """Program Owner, 2026-12-21: a node is shown at its strongest phone."""
+    s = r.read_secrets(secrets_file(tmp_path))
+    for name in ("mule-a", "mule-b"):
+        out = tmp_path / name
+        r.render(dep(), node(name), s, out)
+        units = out / "etc/systemd/system"
+        assert "ftx_where.py --node" in (units / "ftx-where.service").read_text()
+        assert "OnUnitActiveSec=30s" in (units / "ftx-where.timer").read_text()
+        portal = (out / "etc/nginx/sites-available/ftx-portal").read_text()
+        rule = portal[portal.index("location = /nearest.json") :]
+        assert rule.index("allow 10.77.0.0/24;") < rule.index("deny all;")
+        gateway = (units / "ftx-lora-gw.service").read_text()
+        assert ("--phones-near /run/fml-ftx/phones.json" in gateway) == (
+            name == "mule-a"
+        )
+    handler = tmp_path / "mule-a/etc/systemd/system/eud_handler_ssl.service"
+    assert "RuntimeDirectory=fml-ftx-phones" in handler.read_text()
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert " ftx-where.timer " in install
+
+
 def test_every_node_runs_the_access_point_check(tmp_path: Path) -> None:
     """Program Owner, 2026-12-19: restart the Wi-Fi when it stops taking phones."""
     s = r.read_secrets(secrets_file(tmp_path))
@@ -1354,6 +1475,7 @@ def test_every_node_runs_the_access_point_check(tmp_path: Path) -> None:
         assert manifest["ap_interface"] == node(name).get("ap_interface", "wlan0")
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
     assert 'units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go ' in install
+    assert " dnsmasq ftx-leases nginx " in install
 
 
 def test_a_phone_s_internet_check_reaches_the_common_page(tmp_path: Path) -> None:
@@ -1376,6 +1498,8 @@ def test_a_phone_s_internet_check_reaches_the_common_page(tmp_path: Path) -> Non
         assert root.index("setup-mode") < root.index("proxy_pass")
         assert "error_page 502 504 =200 /index.html;" in root
         assert "ftx_go.py" in (out / "etc/systemd/system/ftx-go.service").read_text()
+        unit = (out / "etc/systemd/system/ftx-leases.service").read_text()
+        assert "ftx_leases.py" in unit
         join = (out / "var/lib/fml-ftx/www/join.html").read_text()
         assert 'href="https://ots.ftx.lan/setup/">Administrator</a>' in join
         assert "<code>ots.ftx.lan</code>" in join and "<form" not in join

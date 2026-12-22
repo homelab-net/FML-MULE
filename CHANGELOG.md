@@ -14,6 +14,42 @@ this program needs them visible:
 
 ## Unreleased
 
+### Takeover: sooner, and never behind a host that is not serving (bench)
+
+- The TAK map shows each node at the phone it hears best, and at its last known
+  place when it hears none (Program Owner, 2026-12-21). Not a GPS fix.
+- Each node is drawn 5 m east of that phone, so the person's own marker does not
+  hide it (BB-80), and an iPhone's position now counts (BB-76).
+- The administrator has one page with a QR code for the Wi-Fi and one for sign-up
+  (BB-78), and joining signs that browser in to the map (BB-79).
+- The join page is on https, after one browser warning a person accepts (Program
+  Owner, 2026-12-21). The window a phone opens by itself only says where to go.
+- A phone keeps its address for 45 days, not 4 hours: after a move, its first node
+  could give the address to someone else (BB-81).
+- A phone that was once given a second address no longer changes address, and loses
+  TAK, on every walk after that (BB-83).
+- A phone that walks to another node keeps its address, and so its TAK
+  connection. It used to lose both, for up to a minute (BB-75).
+- A phone that walked away from a node can join it again: the node no longer
+  goes on listing it, and refusing it, as if it had never left (BB-74).
+- A new node can join by radio: its mesh radio no longer goes off a second after
+  the join code is typed (BB-72).
+- One map tile in another format no longer ends a map download (BB-69).
+- A node that has just taken over asks for 15 s, once its mesh radios have
+  joined, whether another host answers, not for the full minute. A host that
+  comes back still asks for the minute (BB-65).
+- `install.sh --configure` no longer starts OpenTAKServer's tool for steps already
+  done, which cost a takeover 17.6 s each on a Pi 4, and no longer restarts the
+  message broker or reloads systemd before it restarts the node (BB-65).
+- A host whose start-up check failed no longer says "up" on LoRa, so its standby
+  takes over instead of waiting (B-37).
+- A standby that loses the race to its returning host goes back to being the
+  standby, not stuck between the two (BB-66), and a takeover cut short by a
+  power loss is tried again (BB-67).
+- Each node keeps its system log across restarts, 200 MB at most. Raspberry Pi
+  OS keeps it in memory, so a takeover erased its own record (BB-64).
+- Shown in unit tests and on two virtual nodes only so far (`SIMULATED`).
+
 ### Takeover: a standby that cannot hear does not count silence (code hunt)
 
 - The standby took the host's LoRa silence as a sign the host was dead even

@@ -1,0 +1,10 @@
+# FTX 2027 experimental node ${node_name}: which phone is nearest each node, so
+# the TAK map can show the nodes (ftx_where.py; the Program Owner, 2026-12-21).
+[Unit]
+Description=Find the phone nearest each node for the map (FTX experimental)
+ConditionPathExists=!/etc/fml-ftx/setup-mode
+
+[Service]
+Type=oneshot
+TimeoutStartSec=60s
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_where.py --node /etc/fml-ftx/node.json

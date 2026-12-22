@@ -11,10 +11,13 @@ out of range, about 15 minutes, and what it sends meanwhile is lost (BB-60).
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import socket
+import threading
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -29,6 +32,9 @@ LAST_EVENTS = 20_000
 #: Seconds without an answer before a phone counts as gone. Moving from one node
 #: to another takes a few seconds and must not count.
 GONE_S = 60
+#: The eud_handler_ssl unit's RuntimeDirectory.
+CONNECTED = Path("/run/fml-ftx-phones")
+UID_LIMIT = 200
 
 
 def notice_drop(link: Any) -> None:  # noqa: ANN401
@@ -43,6 +49,18 @@ def notice_drop(link: Any) -> None:  # noqa: ANN401
     link.setsockopt(tcp, socket.TCP_KEEPINTVL, GONE_S // 6)
     link.setsockopt(tcp, socket.TCP_KEEPCNT, 3)
     link.setsockopt(tcp, socket.TCP_USER_TIMEOUT, GONE_S * 1000)
+
+
+def note_address(handler: Any, folder: Path = CONNECTED) -> None:  # noqa: ANN401
+    """Record which TAK client is at this address, for ftx_where.py.
+
+    One file for each address, so two phones arriving together do not meet, and
+    the phone that connected from an address last is the one that counts.
+    """
+    address = str(ipaddress.IPv4Address(handler.request.getpeername()[0]))
+    new = folder / f".{address}.{threading.get_ident()}"
+    new.write_text(str(handler.uid)[:UID_LIMIT], "utf-8")
+    new.replace(folder / address)
 
 
 def may_see(reader: Iterable[str], sender: Iterable[str]) -> bool:
@@ -106,7 +124,11 @@ def show_others(handler: Any, session: Any) -> int:  # noqa: ANN401
 
 
 def arrived(handler: Any, db: Any) -> None:  # noqa: ANN401
-    """Run both for a phone that has just said who it is; never break its link."""
+    """Run these for a phone that has just said who it is; never break its link."""
+    try:
+        note_address(handler)
+    except Exception:
+        log.exception("could not record where %s is", handler.uid)
     try:
         notice_drop(handler.request)
         with handler.app.app_context():

@@ -1945,6 +1945,9 @@ def uplink_for_join(*, mesh_exists: bool) -> list[list[str]]:
 
 #: Where a node in setup mode keeps the mesh profile it joins the host by.
 RADIO_JOIN_DIR = Path("/run/fml-ftx-join")
+#: The service that keeps the mesh radio on while a new node joins by it.
+RADIO_JOIN_UNIT = "ftx-radio-join"
+SYSTEMD_RUN = "/usr/bin/systemd-run"
 
 
 def join_code(deployment: dict[str, Any], mesh_sae: str) -> str | None:
@@ -2473,7 +2476,8 @@ def qr_svg(text: str) -> str | None:
         import qrcode.image.svg
     except ImportError:
         return None
-    img = qrcode.make(text, image_factory=qrcode.image.svg.SvgPathImage)
+    # With its own white background: on a dark page a camera sees nothing else.
+    img = qrcode.make(text, image_factory=qrcode.image.svg.SvgPathFillImage)
     return img.to_string(encoding="unicode")
 
 
@@ -2769,6 +2773,8 @@ STYLE = (
     "border-radius:12px}fieldset button{padding:.65em}"
     ".channel{background:#fff;width:min(280px,100% - 16px);padding:8px}"
     ".disconnect button{width:100%;padding:.8em}"
+    "a.button{display:inline-block;padding:.6em 1em;border-radius:10px;"
+    "border:1px solid currentColor;text-decoration:none;font-weight:600}"
     ".disconnect [value=confirm]{background:#902020;color:#fff;border:0}"
     "#map{position:relative;width:min(100%,384px);aspect-ratio:1;overflow:hidden;"
     "outline:1px solid #999;cursor:crosshair;background:#ddd}"
@@ -3918,12 +3924,20 @@ class Wizard:
         self.request(request)
 
     def _sign_up_html(self, csrf: str) -> str:
-        code = self.sign_up.code()
-        qr = None
-        if code:
-            with contextlib.suppress(OSError, ValueError, KeyError):
-                qr = qr_svg(f"https://{self.service_host()}{JOIN_PREFIX}?code={code}")
-        return ftx_join.panel(csrf, code, qr)
+        return ftx_join.panel(csrf, self.sign_up.code())
+
+    def invite_page(self) -> bytes:
+        """Show what a person needs to join, for the administrator only."""
+        conf = self.conf or Path()
+        try:
+            password = read_env(conf / "join-secrets.env", "WIFI_PSK") or None
+        except (OSError, SystemExit):
+            password = None
+        domain = self.service_host().removeprefix("ots.")
+        body = ftx_join.invite(
+            self.wifi_name(), password, self.sign_up.code(), domain, qr_svg
+        )
+        return page("Join the exercise", card(body) + "<p><a href=./>Back</a></p>")
 
     def _accounts_html(self, csrf: str) -> str:
         try:
@@ -4449,12 +4463,13 @@ def make_handler(wiz: Wizard) -> type:
             status: int = 200,
             cookie: str = "",
             ctype: str = "text/html; charset=utf-8",
+            csp: str = PAGE_CSP,
         ) -> None:
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Content-Security-Policy", PAGE_CSP)
+            self.send_header("Content-Security-Policy", csp)
             if cookie:
                 self.send_header("Set-Cookie", cookie)
             self.end_headers()
@@ -4549,7 +4564,11 @@ def make_handler(wiz: Wizard) -> type:
             steps = ftx_person.steps(
                 token, name, self.headers.get("User-Agent", ""), wiz.links.note(token)
             )
-            self._send(page(f"Connect as {name}", card(steps)))
+            # This page signs the browser in to the map on the same address.
+            self._send(
+                page(f"Connect as {name}", card(steps)),
+                csp=PAGE_CSP + "; connect-src 'self'",
+            )
 
         def _form(self) -> dict[str, str]:
             # A negative length would read until the client closes, and text
@@ -4653,6 +4672,8 @@ def make_handler(wiz: Wizard) -> type:
                 if data is None:
                     return self._send(b"", 404, ctype="image/png")
                 return self._send(data, ctype="image/jpeg")
+            if self.path == SETUP_PREFIX + "invite":
+                return self._send(wiz.invite_page())
             return self._send(wiz.home(csrf))
 
         def do_POST(self) -> None:
@@ -4818,6 +4839,7 @@ def join_by_radio(
     staging: Path,
     sys_net: Path = SYS_NET,
     join: Callable[..., int] | None = None,
+    run: Callable[..., Any] = subprocess.run,
 ) -> int:
     """As root: bring up the mesh radio a node in setup mode joins the host by.
 
@@ -4848,8 +4870,26 @@ def join_by_radio(
     except (SetupError, render.DeploymentError) as e:
         print(f"radio join refused: {e}", file=sys.stderr)
         return 1
-    join = join or join_uplink
-    return join(staging, mesh_exists=mesh_exists, port=link["interface"], steps=steps)
+    # This runs in ftx-maps-apply.service, which ends in a second or two, and
+    # systemd.kill(5) then kills what it started: KillMode= "Defaults to
+    # control-group", "all remaining processes in the control group of this
+    # unit will be killed on unit stop". So the supplicant gets a service of
+    # its own (BB-72); "-B" returns once the radio is set up, or fails.
+    supplicant, *rest = steps
+    own = f"--unit={RADIO_JOIN_UNIT}"
+    kept = [SYSTEMD_RUN, "--quiet", "--collect", own, "--property=Type=forking"]
+    # A code typed again replaces the one before. Nothing to stop is no error.
+    run(
+        ["/usr/bin/systemctl", "stop", RADIO_JOIN_UNIT],
+        capture_output=True,
+        check=False,
+    )
+    return (join or join_uplink)(
+        staging,
+        mesh_exists=mesh_exists,
+        port=link["interface"],
+        steps=[[*kept, *supplicant], *rest],
+    )
 
 
 def main(argv: list[str]) -> int:

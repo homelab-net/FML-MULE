@@ -1,0 +1,107 @@
+#!/usr/bin/env bats
+# install.sh --configure ends by restarting the node, and people wait for it on
+# a takeover. It must not restart the message broker first, enable what is
+# enabled, or issue the gateway a certificate it has. Stand-ins for systemctl
+# and flask; real openssl with throwaway keys.
+
+bats_require_minimum_version 1.5.0
+
+setup() {
+  repo="$BATS_TEST_DIRNAME/../.."
+  OTS_HOME="$BATS_TEST_TMPDIR/ots" UNITS="$BATS_TEST_TMPDIR/units" OFFLINE=1 LAB=0
+  mkdir -p "$OTS_HOME/ca/certs" "$UNITS" "$BATS_TEST_TMPDIR/bin"
+  export CALLS="$BATS_TEST_TMPDIR/calls" IS="$BATS_TEST_TMPDIR/is"
+  : >"$CALLS"
+  # Every unit is enabled and running while the file $IS exists.
+  cat >"$BATS_TEST_TMPDIR/bin/systemctl" <<'STUB'
+#!/bin/sh
+case "$1" in is-enabled | is-active) [ -e "$IS" ] && exit 0 || exit 1 ;; esac
+echo "$*" >>"$CALLS"
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/bin/systemctl"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  ots_flask() { echo "flask $*" >>"$CALLS"; }
+  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
+    "$repo/os/ftx-2027-iec/install.sh")"
+}
+
+calls() { tr '\n' ',' <"$CALLS"; }
+
+# ca NAME ; cert CA NAME DAYS: a throwaway authority, and a certificate by it.
+ca() {
+  openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=$1" \
+    -keyout "$BATS_TEST_TMPDIR/$1.key" -out "$BATS_TEST_TMPDIR/$1.pem" 2>/dev/null
+}
+cert() {
+  d="$OTS_HOME/ca/certs/$2" && mkdir -p "$d"
+  openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$2" \
+    -keyout "$d/$2.nopass.key" -out "$BATS_TEST_TMPDIR/csr" 2>/dev/null
+  openssl x509 -req -in "$BATS_TEST_TMPDIR/csr" -CA "$BATS_TEST_TMPDIR/$1.pem" \
+    -CAkey "$BATS_TEST_TMPDIR/$1.key" -days "$3" -out "$d/$2.pem" 2>/dev/null
+}
+
+@test "a reconfigure of a node that is set up leaves the broker alone" {
+  touch "$IS"
+  ots_bus
+  : >"$CALLS"
+  ots_bus
+  [ "$(calls)" = "" ]
+}
+
+@test "a reconfigure enables a broker that is not, and does not start it" {
+  ots_bus
+  [ "$(calls)" = "daemon-reload,enable rabbitmq-server," ]
+}
+
+@test "a first install starts the broker with its loopback settings" {
+  OFFLINE=0
+  ots_bus
+  grep -qx 'ListenStream=127.0.0.1:4369' "$UNITS/epmd.socket.d/ftx-loopback.conf"
+  [ "$(calls)" = "daemon-reload,enable rabbitmq-server,stop rabbitmq-server epmd.service epmd.socket,start epmd.socket rabbitmq-server," ]
+}
+
+@test "the database is enabled and started only when it is not" {
+  ots_database_up
+  touch "$IS"
+  ots_database_up
+  [ "$(calls)" = "enable --now postgresql," ]
+}
+
+@test "a gateway certificate is kept only if this CA made it, it lasts, and its key fits" {
+  ca exercise && ca other
+  cp "$BATS_TEST_TMPDIR/exercise.pem" "$OTS_HOME/ca/ca.pem"
+  run ! gateway_cert_good gw_none
+  cert exercise gw_good 20
+  gateway_cert_good gw_good
+  cert other gw_foreign 20
+  run ! gateway_cert_good gw_foreign
+  cert exercise gw_old 2
+  run ! gateway_cert_good gw_old
+  cert exercise gw_mixed 20
+  cp "$OTS_HOME/ca/certs/gw_good/gw_good.nopass.key" "$OTS_HOME/ca/certs/gw_mixed/gw_mixed.nopass.key"
+  run ! gateway_cert_good gw_mixed
+  : >"$OTS_HOME/ca/certs/gw_good/gw_good.nopass.key"
+  run ! gateway_cert_good gw_good
+}
+
+@test "enabling and disabling units never makes systemd read every unit again" {
+  mkdir "$BATS_TEST_TMPDIR/init.d" && touch "$BATS_TEST_TMPDIR/init.d/chrony"
+  SYSV="$BATS_TEST_TMPDIR/init.d"
+  units_on chrony ftx-go
+  units_off ftx-setup
+  touch "$IS"
+  units_on chrony ftx-go
+  # chrony has an init script too, whose tool reloads whatever is asked of it:
+  # once enabled, it is left alone. ftx-go may have a new [Install] section.
+  [ "$(calls)" = "enable --no-reload chrony ftx-go,disable --no-reload ftx-setup,enable --no-reload ftx-go," ]
+}
+
+@test "the installer enables and disables units only without a reload" {
+  run grep -nE '^ *systemctl (enable|disable) ' "$repo/os/ftx-2027-iec/install.sh"
+  while IFS= read -r line; do
+    case "$line" in
+      *--no-reload* | *'enable --now postgresql'* | *'enable rabbitmq-server'*) ;;
+      *) echo "$line" && return 1 ;;
+    esac
+  done <<<"$output"
+}

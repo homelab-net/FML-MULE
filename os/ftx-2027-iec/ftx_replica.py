@@ -73,8 +73,9 @@ CONF_FILES = (
     "blocked-users.map",
     "meshtastic-url.txt",
 )
-#: The setup wizard's node list and exercise code, under /var/lib/fml-ftx.
-STATE_FILES = ("setup/nodes.json", "setup/signup.json")
+#: The setup wizard's node list and exercise code, and where each node was last
+#: shown on the map, under /var/lib/fml-ftx.
+STATE_FILES = ("setup/nodes.json", "setup/signup.json", "gw/places.json")
 #: Takeovers so far in this deployment, in /var/lib/fml-ftx; a promotion writes
 #: one more. The higher number wins when two hosts meet again (the Program
 #: Owner's choice, 2026-12-15; FML-ADR-049: one authority).
@@ -221,7 +222,8 @@ def export(
             if (conf / name).exists():
                 tar.add(conf / name, arcname=f"conf/{name}")
         for name in STATE_FILES:
-            if (state / name).exists():
+            # The gateway's own user can write in gw/: never follow a link there.
+            if (state / name).is_file() and not (state / name).is_symlink():
                 tar.add(state / name, arcname=f"state/{name}")
     manifest = {
         "created": _next_created(out / MANIFEST, epoch(state), int(now())),
@@ -606,7 +608,10 @@ def restore(
             src = tmp / "state" / name
             if src.exists():
                 (state / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src, state / name)
+                new = (state / name).with_name(f".{Path(name).name}.restored")
+                new.unlink(missing_ok=True)
+                shutil.copyfile(src, new)
+                new.replace(state / name)  # replaces a link, never follows it
                 restored.append(state / name)
     for name in ("secrets.env", "ots-admin.env"):
         if (conf / name).exists():
@@ -729,6 +734,14 @@ def begin_role(conf: Path, hold: dict[str, Any] | None = None) -> None:
         if (conf / ROLE_PENDING).exists():
             raise SystemExit("standby or host role change unresolved")
         publish_record(conf / ROLE_PENDING, json.dumps(hold or {}) + "\n")
+
+
+def reopen_role(conf: Path) -> None:
+    """Turn the hold of a takeover that never served into a new role change."""
+    with directory_lock(conf):
+        if not (conf / ROLE_PENDING).exists():
+            raise SystemExit("no role change to give up")
+        publish_record(conf / ROLE_PENDING, json.dumps({}) + "\n")
 
 
 def _release_restore(conf: Path) -> bool:

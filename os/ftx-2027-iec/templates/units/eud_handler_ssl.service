@@ -12,6 +12,9 @@ User=ots
 Group=ots
 EnvironmentFile=/etc/fml-ftx/ots.env
 WorkingDirectory=/var/lib/ots
+# ftx_presence.py writes here which TAK client is at which address, for
+# ftx_where.py. Every phone connects again after a restart.
+RuntimeDirectory=fml-ftx-phones
 ExecStart=/opt/fml-ftx/ots-venv/bin/eud_handler --ssl
 Restart=on-failure
 RestartSec=5s

@@ -1,0 +1,305 @@
+# Bench bugs, 2026-12-21
+
+Found while both nodes were taken from their current build to a clean setup and
+run as participants and administrators would. It continues
+[the first bench list](BENCH-BUGS-2026-12-18.md) from BB-64. These are bench
+notes, not `HARDWARE-VERIFIED` evidence.
+
+Severity: a **blocker** stops the exercise or loses people's data. A **serious**
+bug costs a person or the administrator more than a few minutes, or misleads
+them. A **minor** one is an annoyance.
+
+| Done | ID | Severity | Bug |
+| --- | --- | --- | --- |
+| [ ] | BB-64 | Serious | A node's log is lost at every restart |
+| [ ] | BB-65 | Serious | Phones wait longer than they need to for the new host after a takeover |
+| [ ] | BB-66 | Serious | A takeover the old host beats leaves a node stuck for good |
+| [ ] | BB-67 | Serious | The check that repairs a cut-short takeover never starts |
+| [ ] | BB-68 | Serious | Both nodes started together after a takeover: the older host can win |
+| [ ] | BB-69 | Serious | One odd map tile ends the administrator's map download for good |
+| [ ] | BB-70 | Minor | A node that loses power while going back to standby stays stuck |
+| [ ] | BB-71 | Minor | The Wi-Fi appears about a minute before the page opens |
+| [ ] | BB-72 | Serious | A node can never join by radio |
+| [ ] | BB-73 | Minor | Someone who joins late never sees markers placed earlier |
+| [ ] | BB-74 | Serious | A phone that walked away from a node cannot join it again |
+| [ ] | BB-75 | Serious | Walking to another node drops TAK, for up to a minute |
+| [ ] | BB-76 | Serious | The node's marker ignores a real iPhone |
+| [ ] | BB-77 | Serious | The join page does not open by itself on an iPhone |
+| [ ] | BB-78 | Serious | The administrator has no easy way to hand out the Wi-Fi password |
+| [ ] | BB-79 | Serious | The browser map asks a person who has just joined to sign in |
+| [ ] | BB-80 | Serious | A person's marker hides the node's |
+| [ ] | BB-81 | Serious | Two phones can get the same address after one of them moves |
+| [ ] | BB-82 | Serious | Places and notes in a shared mission do not reach the team |
+| [ ] | BB-83 | Serious | After one lost request, a phone changes address on every walk |
+| [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
+
+A row is ticked once the fix has been retested on both nodes.
+
+## BB-64: A node's log is lost at every restart
+
+- **What the person saw:** nothing to read. The administrator asks why the last
+  takeover took 8 minutes, and `journalctl` on both nodes begins at the last
+  start.
+- **Steps:** restart a node, then run `journalctl --list-boots`.
+- **Evidence:** both nodes list one boot. Raspberry Pi OS ships
+  `40-rpi-volatile-storage.conf` with `Storage=volatile`. A takeover and a
+  step-down both end in a restart, so each erases its own record.
+- **Fix:** `templates/journal.conf` keeps the log on the card, 200 MB at most.
+  The end-of-exercise wipe already clears it.
+- **Retest:** restart both nodes, then read the log from before the restart.
+
+## BB-65: Phones wait longer than they need to for the new host
+
+- **What the person saw:** no TAK server for 7 minutes 53 seconds after the host
+  was lost (2026-12-20).
+- **Evidence:** on pi-mule-2's start of 2026-12-21, the start-up check ran from
+  26 s to 95 s after power-on. Its mesh radio joined at 39 s. A peer link formed
+  within 1 s of both radios being on the mesh.
+- **Cause:** the check asks for a full minute on every start. That minute is for
+  a host that comes back unaware of another. A node that has just taken over got
+  there only after 3 minutes of silence on both links.
+- **Fix:** that one start asks for 15 s after its mesh radios have joined, and
+  for a minute at most. If it is cut short, the next start asks for the minute.
+  Every other start keeps the full minute, and the 3 minutes of silence are
+  unchanged.
+- **Second cause:** the configure step before that restart started
+  OpenTAKServer's command-line tool four times, at 17.6 s each on a Pi 4. After
+  a takeover, three of the four have nothing to do.
+- **Second fix:** `install.sh` skips a step whose work is already there: the
+  settings file, the database upgrade when the database holds the newest
+  version, and the CA. Anything unclear runs the step as before.
+- **Third fix:** the same configure step no longer restarts the message broker
+  just before the whole node restarts (28 s), has systemd read every unit again
+  for each one it enables (about fifteen times, 3 s each), or issues the gateway
+  a certificate it already has (22 s).
+- **Retest:** three takeovers in a row, timed from the loss of the host to a
+  phone's reconnection.
+
+## BB-66: A takeover the old host beats leaves a node stuck for good
+
+- **What the person would see:** nothing at first, since the old host serves.
+  When that host is lost later, nobody takes over.
+- **Steps:** cut the host off for 3 minutes. While the standby restarts to take
+  over, bring the host back so that it finishes its start-up check first.
+- **Evidence:** read from the code (review of 2026-12-21). The new host's check
+  finds the old one and takes no address, so its role change never closes. Every
+  later check stops at "role change unresolved".
+- **Fix:** a node beaten that way goes back to being the standby, with the old
+  host's takeover number so that it accepts that host's heartbeats.
+- **Retest:** the steps above on two nodes, then lose the host again.
+
+## BB-67: The check that repairs a cut-short takeover never starts
+
+- **What the person would see:** no TAK server after a second failure. The
+  standby lost power while it was restoring the host's copy and never tried
+  again.
+- **Evidence:** read from the code. BB-18 made `ftx_failover.py` release that
+  hold, but its service had the same guard as the rest, which fails during any
+  role change. The unit test called the function directly.
+- **Fix:** the guard on this one service no longer stops it. The check makes the
+  same test itself.
+- **Retest:** cut the standby's power during a restore, and see it take over.
+
+## BB-68: Both nodes started together after a takeover: the older host can win
+
+- **What the person would see:** after a night powered off, accounts and markers
+  made since the takeover are missing.
+- **Steps:** take over, change something, power both off, power both on.
+- **Evidence:** read from the code. The old host never came back, so both nodes
+  believe they are the host. Neither has its address yet, so neither answers
+  the other's question. The first to finish wins, whatever its number. On
+  pi-mule-2 the LoRa gateway started 23 s after the check had ended, so its
+  "up" came too late to settle it.
+- **Workaround:** start the node that was host last, wait for green, then start
+  the other. The administrator card and the guide (section 10) now say so.
+- **Fix:** open. The nodes would have to compare takeover numbers during the
+  start-up check.
+
+## BB-69: One odd map tile ends the administrator's map download for good
+
+- **What the person would see:** "pull failed: mixed tile formats", part way
+  through. Starting it again stops at the same tile, so the exercise has no
+  photo map.
+- **Evidence:** seen while building the exercise's own map with the same code.
+  The USGS photo service answered one tile as PNG among 23,000 JPEGs, three
+  times out of three. The picture itself is whole.
+- **Fix:** such a tile is converted to the map's own format, with an image
+  library every node already has.
+- **Retest:** finish the download over the exercise area, then `validate`.
+
+## BB-70: A node that loses power while going back to standby stays stuck
+
+- **What the person would see:** one node serves nothing and never becomes the
+  standby. The other node still serves.
+- **Evidence:** read from the code (second review, 2026-12-21). The step back to
+  standby clears its own mark before it finishes. A power cut in that minute
+  leaves every later check at "role change unresolved".
+- **Related:** updating a node that is stuck this way stops with "missing or
+  changed role guard". Settle the role change first.
+- **Fix:** open.
+
+## BB-71: The Wi-Fi appears about a minute before the page opens
+
+- **What the person saw:** joined the setup Wi-Fi at once, opened the page and
+  got "can't connect".
+- **Evidence:** pi-mule-2, first start in setup mode: Wi-Fi on at 26 s, page at
+  81 s. The page waits for the TAK server to take its administrator password.
+- **Fix:** open. The administrator card can say "wait a minute, then try again".
+
+## BB-72: A node can never join by radio
+
+- **What the person saw:** "Looking for the TAK host. No answer yet", for as
+  long as they waited, with the right join code.
+- **Steps:** wipe a node, choose **Join a TAK host by radio**, type the code.
+- **Evidence:** pi-mule-1. The mesh radio came up and went down 1 s later, in
+  the same 3 ms as the end of the service that runs the page's requests.
+  systemd ends everything such a service started. The tests called the function
+  directly, so none had that service around it.
+- **Workaround:** join by cable.
+- **Fix:** the program that holds the radio has a service of its own.
+- **Retest:** join by radio on a wiped node.
+
+## BB-73: Someone who joins late never sees markers placed earlier
+
+- **What the person saw:** two teams walked to a marker. The person who joined
+  halfway saw both teams, and no marker.
+- **Steps:** place a marker, wait a minute, then join with another phone.
+- **Evidence:** synthetic phones on pi-mule-2. OpenTAKServer sends a phone only
+  what happens after it connects; `ftx_presence.py` adds the people (BB-58), not
+  the markers. The nodes' own markers are sent again every 30 s, so they do show.
+- **Workaround:** send the marker again once everyone has joined.
+- **Fix:** open.
+
+## BB-74: A phone that walked away from a node cannot join it again
+
+- **What the person saw:** back at the first node, the phone lists "Winter FTX"
+  at full strength and fails to join. Everyone else can.
+- **Steps:** join one node, then the other, then the first again. It happens when
+  the first node misses the phone's goodbye: 1 of 20 joins on the bench beside
+  the nodes. Walking out of range should do it every time (not tried).
+- **Evidence:** pi-mule-1 still listed the device as authorized 3 minutes after
+  it had joined pi-mule-2, and refused it all that time. Its log showed no
+  attempt. With that one entry removed the device joined in 1 s. Both nodes did
+  it. `iw`'s inactive time never passed 31 s, so nothing timed the entry out, and
+  the access point check (BB-42) reported "taking phones". One device was used,
+  a USB adapter on a PC, not a phone. BB-42 may have been the same fault.
+- **Fix:** `ftx_ap_left.py`, every 30 s with the access point check, removes a
+  phone from which nothing more arrives if it is on another node, or if it stays
+  silent for a minute and does not answer.
+- **Workaround:** restart the node's Wi-Fi, or stay on the other node.
+
+## BB-75: Walking to another node drops TAK, for up to a minute
+
+- **What the person saw:** the phone joins the other node's Wi-Fi at once, but TAK
+  and every page stay dead for 22 to 53 s on pi-mule-1. On pi-mule-2 it took a
+  second. TAK has to connect again either way.
+- **Steps:** use one node, then join the other, and ping it every second.
+- **Evidence:** each node refused the address the other had given ("wrong
+  address") and gave a new one. Refusals, and this computer's first answers, are
+  broadcasts, which Wi-Fi sends once. Of 100 broadcasts from pi-mule-1, which
+  shares channel 1 with a strong home network, 84 were answered, and 99 of 100
+  from pi-mule-2 on channel 6. An answer sent directly worked at once.
+- **Fix:** every node accepts the addresses that the other nodes gave out, so a
+  phone keeps its own. New phones still get one from the node's own range
+  (`templates/dnsmasq.conf`; tried first with scripted clients on dnsmasq 2.91).
+
+## BB-76: The node's marker ignores a real iPhone
+
+- **What the person saw:** connected in iTAK beside the node, and the node's
+  marker stayed at its last test position. Found by the Program Owner.
+- **Steps:** join with iTAK 27.2.1 on an iPhone and wait a minute.
+- **Evidence:** the node heard the phone at -31 dBm, knew its TAK identity and had
+  its position, with an accuracy of 9999999 (unknown). The gateway took that for
+  "no position". The synthetic phones always gave an accuracy.
+- **Fix:** only 0, 0 now means that a phone does not know where it is.
+
+## BB-77: The join page does not open by itself on an iPhone
+
+- **What the person saw:** joined the Wi-Fi on an iPhone (iOS 27.2.1), and nothing
+  opened. Typing `go.ftx.lan` worked. Found by the Program Owner.
+- **Evidence:** the node's web log has no request for Apple's check
+  (`/hotspot-detect.html`) from that phone, so the node was never asked. The same
+  person's iPhone did open the page on 2026-12-19.
+- **Cause:** not known yet. **Workaround:** the QR code of BB-78 opens the page.
+
+## BB-78: The administrator has no easy way to hand out the Wi-Fi password
+
+- **What the person saw:** "getting the exercise code and wifi password was hard".
+- **Evidence:** the setup page showed the exercise code, never the Wi-Fi password.
+  Its QR code needed a phone already on the Wi-Fi.
+- **Fix:** under People, **Show QR codes for the Wi-Fi and sign-up** opens one page
+  to hold up or print. The first code joins the Wi-Fi. The second opens the join
+  page with the exercise code filled in. Each code has its own white background: on
+  a phone or laptop in dark mode a camera could not read it.
+
+## BB-79: The browser map asks a person who has just joined to sign in
+
+- **What the person saw:** joined, opened the browser map on the same phone, and
+  got a sign-in form.
+- **Evidence:** the password was on the page that gives the file, folded away, and
+  nothing used it.
+- **Fix:** that page signs its own browser in, and has a button for the map. A
+  **Phone file** from the administrator has no password, so it does not. When
+  someone else is still signed in there, it signs them out first; if it cannot, it
+  says so.
+
+## BB-80: A person's marker hides the node's
+
+- **What the person saw:** six walkers and no node, though both nodes' markers
+  were being sent. A marker of the same kind on an empty spot showed at once.
+- **Evidence:** at 20:39 mule-2's place was exactly that of a walker's marker.
+- **Fix:** a node is drawn 5 m east of its phone, and its remarks say so (Program
+  Owner, 2026-12-21).
+
+## BB-81: Two phones can get the same address after one of them moves
+
+- **What the person would see:** TAK and the web pages stop and start on both
+  phones, some hours after one walked to the other node.
+- **Evidence:** dnsmasq 2.91, two servers with this build's ranges. A phone took an
+  address from the first and kept it on the second (BB-75). Five hours later the
+  first server's 4 hour lease had ended, and it gave the same address to a new
+  phone. Its check for an address in use is a ping, which a sleeping phone does not
+  answer.
+- **Fix:** a lease lasts 45 days. In the same test the address was not given away
+  again after 3 days and 60 more phones, nor when the clock was corrected forward
+  by 30 days. A correction of 60 days would still end the leases. Two nodes cut
+  off from each other gave 40 phones each no address in common.
+
+## BB-82: Places and notes in a shared mission do not reach the team
+
+- **What the person would see:** they add a place to a Data Sync mission, or change
+  its note. Teammates in the mission get no place and no note.
+- **Evidence:** 2026-12-21, one real iPhone (iTAK 2.12.3, build 651, iOS 27.2.1),
+  OpenTAKServer 1.8.4 on a node, and a simulated second phone. iTAK sent each
+  edited note by itself, within seconds. The server listed 10 items in the mission
+  and linked none of the stored places to it, so the second phone got only a
+  notice that something had changed, and nothing when it came back and asked. Asked
+  for one place, the server gave the copy from before the edits. Removing an item
+  from iTAK failed 9 times of 9 (HTTP 500).
+- **Not shown:** what a second real iPhone does.
+- **Fix:** none here. The places work (homelab-net/FML-MULE#372) owns it.
+
+## B-37: A host whose start-up check fails leaves nobody serving
+
+- **What the person would see:** no TAK server, and no takeover either.
+- **Evidence:** read from the code on 2026-12-21, partly reproduced in the code
+  hunt. The host took no address but its LoRa gateway still sent "up", so the
+  standby waited.
+- **Fix:** while the start-up check has failed, whether it said no, crashed or
+  ran out of time, the gateway says nothing. It still speaks while the check
+  runs: an older host starting at the same moment steps down on hearing it.
+- **Retest:** make the check fail on the host, and see the standby take over.
+
+## BB-83: After one lost request, a phone changes address on every walk
+
+- **What the person would see:** TAK stops for up to half a minute each time they
+  walk to the other node, for the rest of the exercise.
+- **Evidence:** both real nodes, a PC's Wi-Fi as the phone. The PC had a record of
+  10.77.1.136 on one node and 10.77.2.136 on the other. Each time it arrived,
+  dnsmasq answered "wrong address" and gave it the other one, and its connection
+  ended. Repeated with two dnsmasq 2.91 servers: a phone whose request is lost once
+  asks as a new phone, gets a second address, and is then refused on its return.
+- **Cause:** dnsmasq refuses any address but the one in its own record, and BB-81's
+  45 day lease would have kept both records for the whole exercise.
+- **Fix:** `ftx_leases.py`: the nodes compare records, and the node with the older
+  one drops it.

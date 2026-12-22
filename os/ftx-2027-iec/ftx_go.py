@@ -11,8 +11,10 @@ another node asks it (BB-62).
 The order of the steps: a node nobody has set up goes to setup; a node that
 cannot reach the TAK host, or whose TAK server is down, shows its status; a phone
 with a TAK connection goes to the browser map; every other phone goes to the join
-page. An address is not an identity: it only chooses a page, and no page here
-holds a name, a password or a connection file.
+page, on the host's https address (Program Owner, 2026-12-21). The window a phone
+opens by itself cannot show an https page with this network's own certificate, so
+it gets one short page that says what to open. An address is not an identity: it
+only chooses a page, and no page here holds a name, a password or a connection file.
 """
 
 from __future__ import annotations
@@ -196,28 +198,34 @@ class Go:
         self.let_through(address)
         return True
 
-    def target(self, address: str) -> str:
-        """Return the page the device at this address needs next."""
+    def target(self, address: str, page: str = "") -> str:
+        """Return the page the device at this address needs next.
+
+        page is "join.html" for someone who asked for the join steps: they get
+        them even with a TAK connection, unless the host cannot serve them.
+        """
         node = self.node()
         ots = f"ots.{node['domain']}"
+        join = f"https://{ots}/join.html"
         if self.setup_mode.exists():
             return f"https://{ots}/setup/"
-        if node["role"] != "authority" and node["address"] != node["authority"]:
+        host = self.other_host()
+        if host is not None:
             # Only the host sees TAK connections. It sees the phone's own
             # address too, so it decides.
-            if self.reach(node["authority"]):
-                return f"http://{ots}/"
-            return "/index.html"
+            return f"http://{ots}/{page}" if self.reach(host) else "/index.html"
         self.sample()
         if not self.listening:
             return "/index.html"
+        if page:
+            return join
         with self._lock:
             at = self.seen.get(address)
         if at is None:
-            return "/join.html"
+            return join
         if self.clock() - at < RECENT_S:
             return f"https://{ots}/map?participant=1"
-        return "/join.html#reconnect"
+        return f"{join}#reconnect"
 
 
 SETUP_PAGE = """<!DOCTYPE html>
@@ -231,6 +239,44 @@ SETUP_PAGE = """<!DOCTYPE html>
 <p>If you are a participant, wait for the administrator.</p>
 </body></html>
 """
+
+#: The window a phone opens by itself on joining the Wi-Fi.
+WELCOME_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join the exercise</title></head>
+<body style="font-family:system-ui,sans-serif;margin:1.5rem;line-height:1.5">
+<h1>You are on the exercise Wi-Fi</h1>
+<p>This is an exercise system. It does <b>not</b> replace your radio or 911.</p>
+{first}
+<p>Then open <b>Safari</b> or <b>Chrome</b> and go to:</p>
+<p style="font-size:1.5rem"><b>go.{domain}</b></p>
+<p>Your browser warns <b>once</b> that the connection is not private, because this
+network has its own certificate. Check that the address is <b>ots.{domain}</b>,
+then continue. Stop at any other warning and ask the administrator.</p>
+</body></html>
+"""
+CLOSE = "<p>Close this window: <b>Done</b>, or Cancel and then use this Wi-Fi.</p>"
+STAY = (
+    '<p><a href="/stay" style="display:inline-block;padding:.8rem 1.2rem;'
+    'border-radius:8px;background:#1a4f8a;color:#fff;text-decoration:none">'
+    "Keep this Wi-Fi</a></p><p>Tap this first. This window may close.</p>"
+)
+#: For someone who asked for the join steps while the host cannot give them.
+AWAY_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Joining is not ready</title></head>
+<body style="font-family:system-ui,sans-serif;margin:1.5rem;line-height:1.5">
+<h1>You cannot join just now</h1>
+<p>The TAK server is not answering. It may be starting, or another MULE may be
+taking over, which takes some minutes.</p>
+<p><b><a href="/join.html">Try again</a></b> in five minutes. If it still does not
+work, tell the administrator.</p>
+<p><a href="/index.html">This MULE's status</a></p>
+</body></html>
+"""
+KEPT = "<p><b>This phone now keeps this Wi-Fi.</b></p>"
 
 
 def valid(address: str) -> bool:
@@ -261,6 +307,10 @@ def handler(go: Go) -> type[BaseHTTPRequestHandler]:
             if self.command != "HEAD":
                 self.wfile.write(body)
 
+        def _welcome(self, domain: str, first: str) -> None:
+            page = WELCOME_PAGE.format(domain=html.escape(domain), first=first)
+            self._reply(200, page.encode())
+
         def do_GET(self) -> None:
             """Answer a phone's internet check, or send it to its page."""
             address = self.headers.get("X-Real-IP", "")
@@ -281,17 +331,28 @@ def handler(go: Go) -> type[BaseHTTPRequestHandler]:
                 # An iPhone leaves the Wi-Fi if its window is closed before the
                 # check passes, so it passes as soon as the page is shown. An
                 # Android phone closes the window then, so it gets a button.
-                if "iPhone" in self.headers.get("User-Agent", ""):
+                iphone = "iPhone" in self.headers.get("User-Agent", "")
+                if iphone:
                     go.let_through(address)
                 if go.setup_mode.exists():
                     go.let_through(address)
                     page = SETUP_PAGE.format(ots=html.escape(f"ots.{domain}"))
                     self._reply(200, page.encode())
                 else:
-                    self._reply(302, location="/join.html")
+                    self._welcome(domain, CLOSE if iphone else STAY)
             elif path == "/stay":
                 go.let_through(address)
+                self._welcome(domain, KEPT)
+            elif path == "/stay/join":
+                # The same button on the https join page (nginx-ots.conf).
+                go.let_through(address)
                 self._reply(302, location="/join.html")
+            elif path == "/join.html":
+                where = go.target(address, "join.html")
+                if where == "/index.html":
+                    self._reply(200, AWAY_PAGE.encode())
+                else:
+                    self._reply(302, location=where)
             else:
                 self._reply(302, location=go.target(address))
 

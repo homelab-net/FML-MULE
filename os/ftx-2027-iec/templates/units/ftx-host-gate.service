@@ -1,7 +1,7 @@
 # FTX 2027 experimental node ${node_name}: the TAK host takes its address only
 # once no other host answers for it over HaLow, for up to a minute when a
 # standby exists (ftx_failover.py gate; BB-37). The Program Owner's
-# 2026-12-19 choice.
+# 2026-12-19 choice. The start that finishes a takeover asks for less (BB-65).
 [Unit]
 Description=Hold the TAK host address until no other host answers (FTX experimental)
 Wants=systemd-networkd.service
@@ -19,6 +19,13 @@ RemainAfterExit=yes
 # DefaultTimeoutStartSec= "except when Type=oneshot is used, in which case the
 # timeout is disabled by default". A hung gate would hold the host back.
 TimeoutStartSec=240
+# The LoRa gateway stops saying "up" while this file exists, so the standby
+# takes over from a host that serves nobody (B-37). systemd.service(5),
+# ExecStopPost=: commands run "after the service is stopped", including where
+# it "failed to start up correctly", with the outcome in $$SERVICE_RESULT. That
+# covers a gate that crashes or times out as well as one that says no.
+ExecStartPre=/usr/bin/rm -f /run/fml-ftx-host-gate-failed
+ExecStopPost=/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || : > /run/fml-ftx-host-gate-failed'
 ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py gate
 
 [Install]

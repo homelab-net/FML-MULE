@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Work out which phone is nearest each node, so the map can show the nodes.
+
+EXPERIMENTAL TRACK (``docs/experiments/ftx-2027-iec/``). A node has no GPS. The
+Program Owner, 2026-12-21: it "should utilize the gps location of EUD with the
+strongest RSSI. If no users are on a mule (dropped as a relay) it should use the
+location of the last known / connected phone."
+
+A timer runs this on every node every 30 s, as root. It writes how strongly the
+access point hears each phone to NEAREST, which the node's own web server gives
+to other nodes only. The TAK host also reads the other nodes' files and turns
+each phone's hardware address into its TAK identity: the neighbour table says
+which address it has, and ftx_presence.py which TAK client connected from there.
+The LoRa gateway, a TAK client on the host, holds the phones' positions and puts
+the nodes on the map (test/bench/fml-lora-gw.py, ``--phones-near``).
+
+The signal comes from ``iw station dump`` where the driver reports it. The Pi
+4's brcmfmac does not: it leaves the field out, and hostapd then says 0 (bench,
+2026-12-21). Its firmware answers WLC_GET_RSSI for one station, and mainline
+brcmfmac passes that query on as an nl80211 vendor command (vendor.c,
+BRCMF_VNDR_CMDS_DCMD). It is a read; nothing is set and nothing is sent.
+
+Usage:
+  ftx_where.py --node /etc/fml-ftx/node.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import email.utils
+import ipaddress
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ftx_ap_left
+import ftx_status
+
+#: This node's phones, strongest first, for the TAK host.
+NEAREST = Path("/var/lib/fml-ftx/www/nearest.json")
+#: On the TAK host: every node's phones by TAK identity, for the gateway.
+PHONES = Path("/run/fml-ftx/phones.json")
+#: ftx_presence.py: one file for each address, holding the TAK uid there.
+CONNECTED = Path("/run/fml-ftx-phones")
+NODE_CONF = Path("/etc/fml-ftx/node.yml")
+IW = "/usr/sbin/iw"
+IP = "/usr/sbin/ip"
+BRIDGE = "br0"
+#: brcmfmac vendor.h: BROADCOM_OUI and BRCMF_VNDR_CMDS_DCMD.
+BROADCOM_OUI, DCMD = "0x001018", "0x1"
+#: brcmfmac fwil.h: BRCMF_C_GET_RSSI. Its argument is brcmf_scb_val_le.
+GET_RSSI = 127
+#: struct brcmf_vndr_dcmd_hdr: cmd, len, offset, set, magic.
+DCMD_HEAD = struct.Struct("<IiIII")
+SCB_VAL = struct.Struct("<i6s2x")
+#: vendor.h: BRCMF_NLATTR_DATA.
+NLATTR_DATA = 2
+COMMAND_TIMEOUT_S = 5
+FETCH_TIMEOUT_S = 2
+#: Another node's file older than this says nothing about who is there now.
+STALE_S = 90
+FILE_LIMIT = 64 * 1024
+#: A phone silent for longer has left, whatever the access point still lists. The
+#: Pi's own driver never says so long (BB-74): there, ftx_ap_left.py removes it.
+SILENT_S = 120.0
+MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
+
+Run = Callable[..., Any]
+
+
+def _run(cmd: list[str], data: bytes = b"") -> bytes:
+    """Return a command's output, or nothing when it fails."""
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed argv
+            cmd, input=data, capture_output=True, timeout=COMMAND_TIMEOUT_S, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return b""
+    return done.stdout if done.returncode == 0 else b""
+
+
+def stations(dump: str) -> dict[str, tuple[int | None, float]]:
+    """Read ``iw station dump``: each phone's signal in dBm, if given, and silence.
+
+    The silence is in seconds. An access point goes on listing a phone that
+    left without a word for minutes, with the signal it had last.
+    """
+    found: dict[str, tuple[int | None, float]] = {}
+    mac = ""
+    for line in dump.splitlines():
+        if line.startswith("Station "):
+            mac = line.split()[1].lower()
+            found[mac] = (None, 0.0)
+        elif mac and (got := re.match(r"\s*inactive time:\s*(\d+) ms", line)):
+            found[mac] = (found[mac][0], int(got[1]) / 1000)
+        elif mac and (got := re.match(r"\s*signal:\s*(-\d+)", line)):
+            found[mac] = (int(got[1]), found[mac][1])
+    return found
+
+
+def broadcom_question(mac: str) -> bytes:
+    """Build the vendor command that asks the firmware for one phone's signal."""
+    body = SCB_VAL.pack(0, bytes.fromhex(mac.replace(":", "")))
+    return DCMD_HEAD.pack(GET_RSSI, len(body), DCMD_HEAD.size, 0, 0) + body
+
+
+def broadcom_answer(reply: bytes) -> int | None:
+    """Read the signal out of the reply's netlink attributes; None if absent."""
+    at = 0
+    while at + 4 <= len(reply):
+        size, kind = struct.unpack_from("<HH", reply, at)
+        if size < 4 or at + size > len(reply):
+            return None
+        if kind & 0x3FFF == NLATTR_DATA and size >= 8:
+            dbm = int(struct.unpack_from("<i", reply, at + 4)[0])
+            return dbm if -120 < dbm < 0 else None
+        at += (size + 3) & ~3
+    return None
+
+
+def heard(
+    interface: str, run: Callable[..., bytes] = _run
+) -> list[tuple[str, int, float]]:
+    """Return this access point's phones and their signal, strongest first."""
+    dump = run([IW, "dev", interface, "station", "dump"]).decode(errors="replace")
+    # A phone the bridge has since heard on another node is only listed here.
+    moved = ftx_ap_left.elsewhere(
+        interface, lambda cmd: run(cmd).decode(errors="replace")
+    )
+    out = []
+    for mac, (given, silent) in stations(dump).items():
+        if silent > SILENT_S or mac in moved:
+            continue
+        dbm = given
+        if dbm is None and MAC.fullmatch(mac):
+            ask = [IW, "dev", interface, "vendor", "recvbin", BROADCOM_OUI, DCMD, "-"]
+            dbm = broadcom_answer(run(ask, broadcom_question(mac)))
+        if dbm is not None:
+            out.append((mac, dbm, silent))
+    return sorted(out, key=lambda p: -p[1])
+
+
+def identity(conf: Path = NODE_CONF) -> str:
+    """Return this box's own identity, which a takeover does not change."""
+    try:
+        text = conf.read_text("utf-8")
+    except OSError:
+        return ""
+    got = re.search(r"^identity:\s*['\"]?([0-9a-f]{6})['\"]?\s*$", text, re.M)
+    return got[1] if got else ""
+
+
+def read_node(value: Any) -> dict[str, Any] | None:  # noqa: ANN401
+    """Check another node's file; None when it is not one."""
+    try:
+        name, box = str(value["node"]), str(value["id"])
+        phones = [(str(m).lower(), int(d), float(s)) for m, d, s in value["phones"]]
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not re.fullmatch(r"[\w-]{1,32}", name) or not re.fullmatch(r"[\w-]{1,32}", box):
+        return None
+    return {
+        "node": name,
+        "id": box,
+        "phones": [p for p in phones if MAC.fullmatch(p[0])],
+    }
+
+
+def fetch(address: str) -> dict[str, Any] | None:
+    """Read another node's file; None if it is out of reach or old.
+
+    The age is that node's own clock against itself (Date, Last-Modified), so a
+    node whose clock is wrong still counts.
+    """
+    try:
+        with urllib.request.urlopen(
+            f"http://{address}/nearest.json", timeout=FETCH_TIMEOUT_S
+        ) as reply:
+            sent, written = (
+                email.utils.parsedate_to_datetime(reply.headers[name])
+                for name in ("Date", "Last-Modified")
+            )
+            age = (sent - written).total_seconds()
+            if age > STALE_S:
+                return None
+            node = read_node(json.loads(reply.read(FILE_LIMIT)))
+    except (OSError, ValueError, TypeError):
+        return None
+    if node:
+        node["phones"] = [(m, d, s + max(0.0, age)) for m, d, s in node["phones"]]
+    return node
+
+
+def neighbours(run: Callable[..., bytes] = _run) -> dict[str, list[str]]:
+    """Return the IPv4 addresses behind each hardware address on the bridge."""
+    try:
+        rows = json.loads(run([IP, "-4", "-j", "neigh", "show", "dev", BRIDGE]))
+    except ValueError:
+        return {}
+    found: dict[str, list[str]] = {}
+    for row in rows:
+        if row.get("lladdr"):
+            found.setdefault(row["lladdr"].lower(), []).append(row["dst"])
+    return found
+
+
+def tak_users(folder: Path = CONNECTED) -> dict[str, str]:
+    """Return the TAK identity last seen at each address."""
+    users = {}
+    try:
+        files = list(folder.iterdir())
+    except OSError:
+        return {}
+    for file in files:
+        try:
+            users[str(ipaddress.IPv4Address(file.name))] = file.read_text("utf-8")
+        except (OSError, ValueError):
+            continue
+    return users
+
+
+def by_user(
+    nodes: list[dict[str, Any]], macs: dict[str, list[str]], users: dict[str, str]
+) -> list[dict[str, Any]]:
+    """Replace each phone's hardware address with its TAK identity.
+
+    A phone with no TAK connection is left out: it has no position to use. One
+    that moved to another node counts only where it was heard last, or it would
+    take the node it left along.
+    """
+    last: dict[str, float] = {}
+    for node in nodes:
+        for mac, _dbm, silent in node["phones"]:
+            last[mac] = min(silent, last.get(mac, silent))
+    return [
+        {
+            **node,
+            "phones": [
+                (users[ip], dbm)
+                for mac, dbm, silent in node["phones"]
+                if silent <= last[mac]
+                for ip in macs.get(mac, [])
+                if ip in users
+            ],
+        }
+        for node in nodes
+    ]
+
+
+def write(path: Path, value: object) -> None:
+    """Replace a file with this value as JSON."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".new")
+    tmp.write_text(json.dumps(value) + "\n", "utf-8")
+    tmp.chmod(0o644)
+    os.replace(tmp, path)
+
+
+def main(argv: list[str]) -> int:
+    """Measure once and, on the TAK host, put every node's phones together."""
+    p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    p.add_argument("--node", type=Path, default=Path("/etc/fml-ftx/node.json"))
+    a = p.parse_args(argv)
+    node = json.loads(a.node.read_text("utf-8"))
+    own = {
+        "node": node["node"],
+        "id": identity() or node["node"],
+        "phones": heard(node["ap_interface"]),
+    }
+    write(NEAREST, own)
+    if node["role"] != "authority":
+        return 0
+    others = [fetch(address) for _name, address in ftx_status.peers(node)]
+    # After a takeover the list can name this box's old place too.
+    seen = {own["id"]: own} | {n["id"]: n for n in others if n and n["id"] != own["id"]}
+    found = by_user(list(seen.values()), neighbours(), tak_users())
+    write(PHONES, {"mono": time.monotonic(), "nodes": found})
+    print(
+        json.dumps(
+            {"ev": "phones near", "nodes": {n["id"]: len(n["phones"]) for n in found}}
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

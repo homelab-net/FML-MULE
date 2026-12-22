@@ -6,3 +6,6 @@ Description=Restart the Wi-Fi for phones if it stops taking them (FTX experiment
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_ap_health.py --node /etc/fml-ftx/node.json
+# Then forget the phones that left without a word, or they cannot come back
+# (BB-74). Failing at that does not fail the check above.
+ExecStart=-/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_ap_left.py --node /etc/fml-ftx/node.json

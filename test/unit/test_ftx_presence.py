@@ -49,7 +49,9 @@ def _handler(sent: list[dict[str, Any]]) -> Any:  # noqa: ANN401
         user=types.SimpleNamespace(id=1),
         rabbit_channel=types.SimpleNamespace(basic_publish=publish),
         app=types.SimpleNamespace(app_context=contextlib.nullcontext),
-        request=types.SimpleNamespace(setsockopt=lambda *_: None),
+        request=types.SimpleNamespace(
+            setsockopt=lambda *_: None, getpeername=lambda: ("10.77.1.20", 40000)
+        ),
     )
 
 
@@ -148,3 +150,14 @@ def test_the_installer_puts_the_module_beside_the_server() -> None:
     assert install.index("ftx_presence.py") < install.index(
         'python" "$HERE/patch-ots-position.py"'
     )
+
+
+def test_the_address_of_each_tak_client_is_recorded(tmp_path: Path) -> None:
+    """For placing a node at its nearest phone (Program Owner, 2026-12-21)."""
+    first, second = _handler([]), _handler([])
+    second.uid = "PHONE-2"
+    pr.note_address(first, tmp_path)
+    pr.note_address(second, tmp_path)
+    assert {f.name: f.read_text() for f in tmp_path.iterdir()} == {
+        "10.77.1.20": "PHONE-2"
+    }

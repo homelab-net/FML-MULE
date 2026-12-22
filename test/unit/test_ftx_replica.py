@@ -461,7 +461,7 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
     # Exercise the installer's actual post-CA block in private directories.
     # The former authority keeps secrets.env when it steps down.
     installer = (ROOT / "os/ftx-2027-iec/install.sh").read_text()
-    fragment = installer.split("  ots_flask ots create-ca\n", 1)[1].split(
+    fragment = installer.split("  ots_steps\n", 1)[1].split(
         '  say "OpenTAKServer UI', 1
     )[0]
     (tmp_path / "ca").mkdir()
@@ -1479,7 +1479,7 @@ def test_a_standby_that_took_over_stops_every_timer_that_copies_the_host() -> No
     text = (ROOT / "os/ftx-2027-iec/install.sh").read_text("utf-8")
     host = text.split("# A standby that took over as host")[1].split("\nfi\n")[0]
     for timer in ("ftx-map-sync", "ftx-ap-sync", "ftx-replica-pull"):
-        assert f"systemctl disable {timer}.timer" in host
+        assert f"units_off {timer}.timer" in host
 
 
 def test_a_node_without_a_cable_still_asks_the_host_for_the_time() -> None:
@@ -1491,3 +1491,16 @@ def test_a_node_without_a_cable_still_asks_the_host_for_the_time() -> None:
     )
     assert f"rm -f {script}" in host  # the host keeps chrony's own behaviour
     assert f"ln -sfn /dev/null {script}" in node
+
+
+def test_a_link_in_the_gateways_folder_is_never_followed(tmp_path: Path) -> None:
+    """gw/ belongs to the gateway's user; the copy is made and restored as root."""
+    ots, conf, state = host_tree(tmp_path)
+    (state / "gw").mkdir(parents=True, exist_ok=True)
+    secret = tmp_path / "root-only"
+    secret.write_text("private")
+    (state / "gw/places.json").symlink_to(secret)
+    out = tmp_path / "out"
+    rp.export(out, ots, conf, state, dump=lambda: b"")
+    with tarfile.open(out / rp.SNAPSHOT) as tar:
+        assert "state/gw/places.json" not in tar.getnames()

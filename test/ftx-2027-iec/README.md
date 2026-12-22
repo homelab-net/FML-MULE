@@ -59,6 +59,9 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   makes two `run_` accounts and deletes them, and turns joining with a code on and
   off again if it was off. It cannot tell how iTAK or ATAK
   itself behaves.
+- `two_teams_run.py` walks two teams to a node from a computer on the exercise
+  Wi-Fi and compares every phone's map with where people really were. It also
+  checks that the node shows itself where its strongest phone was.
 - `live_picture_run.py` checks that people see each other join, move, talk, mark,
   leave and come back, and that a message to one person reaches only them. Run it
   as root on the TAK host with `onboarding_run.py` beside it. With `--far` and its

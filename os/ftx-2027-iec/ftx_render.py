@@ -116,6 +116,8 @@ STANDBY_INDEX = 2
 EPOCH_FILE = "/var/lib/fml-ftx/epoch"
 HANDOVER_FILE = "/run/fml-ftx-gw/handover"
 HEARTBEAT_FILE = "/run/fml-ftx-gw/heartbeat.json"
+#: Exists while the host's start-up gate has failed (units/ftx-host-gate.service).
+GATE_FAILED_FILE = "/run/fml-ftx-host-gate-failed"
 
 #: hostapd ssid limit (IEEE 802.11: SSID is 0-32 octets).
 SSID_MAX_BYTES = 32
@@ -535,8 +537,9 @@ def dhcp_slice(n: Node) -> tuple[ipaddress.IPv4Address, ipaddress.IPv4Address]:
 
     Every node runs its own DHCP server on the shared layer 2 segment, so phones
     still get an address when the authority is down. Ranges never overlap, so
-    two servers can never hand out the same address. Node i owns the /24 at
-    offset i inside the prefix, hosts .10 to .250.
+    two servers do not hand a new phone the same address. Node i owns the /24 at
+    offset i inside the prefix, hosts .10 to .250. A phone that comes from another
+    node keeps that node's address (templates/dnsmasq.conf, BB-75).
     """
     found = _slice(n.network, n.index)
     if found is None:
@@ -845,6 +848,9 @@ def plan(
         # Restarts the access point when it stops taking phones (2026-12-19).
         "etc/systemd/system/ftx-ap-health.service": "units/ftx-ap-health.service",
         "etc/systemd/system/ftx-ap-health.timer": "units/ftx-ap-health.timer",
+        # Which phone is nearest each node, for the map (2026-12-21).
+        "etc/systemd/system/ftx-where.service": "units/ftx-where.service",
+        "etc/systemd/system/ftx-where.timer": "units/ftx-where.timer",
         "etc/systemd/system/ftx-mesh.service": "units/ftx-mesh.service",
         "etc/systemd/system/ftx-mesh.timer": "units/ftx-mesh.timer",
         "etc/systemd/system/ftx-status.service": "units/ftx-status.service",
@@ -853,10 +859,14 @@ def plan(
         "etc/systemd/system/ftx-status.timer": "units/ftx-status.timer",
         # A hung board reboots itself (backlog B-22).
         "etc/systemd/system.conf.d/50-ftx-watchdog.conf": "system-watchdog.conf",
+        # The log survives a restart (BB-64).
+        "etc/systemd/journald.conf.d/50-ftx-journal.conf": "journal.conf",
         "var/lib/fml-ftx/www/index.html": "portal-index.html",
         # The common page and the join steps it leads to (B-34).
         "var/lib/fml-ftx/www/join.html": "join.html",
         "etc/systemd/system/ftx-go.service": "units/ftx-go.service",
+        # A phone has one address, whichever node it walks to (BB-83).
+        "etc/systemd/system/ftx-leases.service": "units/ftx-leases.service",
         "var/lib/fml-ftx/www/browser-check.html": "browser-check.html",
         "etc/systemd/system/ftx-maps-apply.path": "units/ftx-maps-apply.path",
         "etc/systemd/system/ftx-maps-apply.service": "units/ftx-maps-apply.service",
@@ -937,10 +947,12 @@ def plan(
         "ftx-heal",
         "ftx-replica-export",
         "ftx-replica-pull",
-        "ftx-failover",
     ):
         guard = f"etc/systemd/system/{service}.service.d/ftx-role.conf"
         files[guard] = "units/ftx-role.conf"
+    # The check that repairs a role change must be able to start during one.
+    guard = "etc/systemd/system/ftx-failover.service.d/ftx-role.conf"
+    files[guard] = "units/ftx-role-failover.conf"
     return files
 
 
@@ -1029,13 +1041,18 @@ def values_for(
                 # The phones' clock offsets, which ftx_clock.py may set the
                 # host's clock from (Program Owner, 2026-12-18).
                 "--clock-samples /run/fml-ftx-gw/clock-samples.json "
+                # Shows each node where its nearest phone is (2026-12-21).
+                "--phones-near /run/fml-ftx/phones.json "
+                "--node-places /var/lib/fml-ftx/gw/places.json "
                 # Says on LoRa that this node is the TAK host, so the standby
                 # can tell it from a broken HaLow link (B-26).
                 # Each heartbeat names the blocklist, so the standby can tell
                 # whether its copy has the latest blocks (2026-12-18).
                 "--blocked-map /etc/fml-ftx/blocked-users.map "
                 f"--heartbeat-send --epoch-file {EPOCH_FILE} "
-                f"--handover-file {HANDOVER_FILE} --heartbeat-file {HEARTBEAT_FILE}"
+                f"--handover-file {HANDOVER_FILE} --heartbeat-file {HEARTBEAT_FILE} "
+                # Silent once the start-up gate has failed (B-37).
+                f"--gate-failed-file {GATE_FAILED_FILE}"
             )
         else:
             # The LoRa fallback between nodes (INITIAL-CAPABILITY.md section 5):
@@ -1054,6 +1071,8 @@ def values_for(
         "anchor_mac": node_mac(deployment, n.index, 3, n.identity),
         "address": str(n.address),
         "address_section": address_section(n),
+        # Nodes take the first 256 addresses; phones get theirs from above.
+        "node_addresses": f"{n.network.network_address}/24",
         "prefixlen": n.network.prefixlen,
         "netmask": str(n.network.netmask),
         "authority": str(n.authority),
@@ -1068,6 +1087,13 @@ def values_for(
         "ieee80211ac": ap["ieee80211ac"],
         "dhcp_first": str(first),
         "dhcp_last": str(last),
+        "dhcp_lease": DHCP_LEASE,
+        # After the node's own: dnsmasq hands out from the first with room.
+        "dhcp_other_ranges": "\n".join(
+            f"dhcp-range={a},{b},{n.network.netmask},{DHCP_LEASE}"
+            for a, b in dhcp_ranges(n.network)
+            if a != first
+        ),
         "domain": domain,
         "dns_names": names,
         "probe_hosts": " ".join(PROBE_HOSTS),
@@ -1136,6 +1162,14 @@ def map_steps(maps: list[dict[str, Any]], phone: str) -> str:
         + f"</li>\n<li>{how}</li>\n"
         f"<li>Select <b>{title}</b> in the list of maps.</li>\n</ol>"
     )
+
+
+#: How long a phone keeps its address. A phone that walks to another node renews
+#: there, so the node that gave the address hears no more of it: once its lease
+#: ends, that node gives the address to someone else, and a sleeping phone does not
+#: answer the check for that. Longer than the exercise, with room for a clock that
+#: started weeks behind and is then corrected, which ends leases early.
+DHCP_LEASE = "45d"
 
 
 def map_source_xml(m: dict[str, Any], domain: str) -> str:

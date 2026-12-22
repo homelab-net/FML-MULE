@@ -6,9 +6,11 @@ import importlib.util
 import json
 import sys
 import types
+from functools import partial
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
@@ -19,6 +21,7 @@ fo = importlib.util.module_from_spec(spec)
 sys.modules["ftx_failover"] = fo
 spec.loader.exec_module(fo)
 rp = fo._load("ftx_replica")
+rd = fo._load("ftx_render")
 
 S = fo.SILENCE_S
 NOW = 10_000.0
@@ -625,6 +628,156 @@ def test_a_lone_host_asks_once_and_serves_at_once() -> None:
     assert got["action"] == "serve" and len(asked) == 1 and not clock.slept
 
 
+def test_a_node_that_just_took_over_asks_for_15_s_once_the_mesh_is_up() -> None:
+    """BB-65: the minute began before the mesh radio had joined (bench)."""
+    clock = Clock()
+
+    def joined() -> bool:
+        return clock.t - NOW >= 12  # the radio joins 12 s into the wait
+
+    got = fo.gate(
+        True, lambda: False, lambda: None, 1, clock, clock.sleep, settled=joined
+    )
+    assert got["action"] == "serve"
+    assert clock.t - NOW == 12 + fo.FRESH_WAIT_S
+
+
+def test_a_node_that_just_took_over_waits_the_minute_without_a_mesh() -> None:
+    clock = Clock()
+    got = fo.gate(
+        True, lambda: False, lambda: None, 1, clock, clock.sleep, settled=lambda: False
+    )
+    assert got["action"] == "serve" and clock.t - NOW == fo.GATE_WAIT_S
+
+
+def test_a_mesh_radio_that_drops_starts_the_short_wait_again() -> None:
+    clock = Clock()
+
+    def joined() -> bool:
+        return clock.t - NOW != 9  # gone for one question
+
+    fo.gate(True, lambda: False, lambda: None, 1, clock, clock.sleep, settled=joined)
+    assert clock.t - NOW == 12 + fo.FRESH_WAIT_S
+
+
+def test_a_node_that_just_took_over_still_steps_down() -> None:
+    clock = Clock()
+    got = fo.gate(
+        True,
+        lambda: clock.t - NOW >= 9,
+        lambda: None,
+        1,
+        clock,
+        clock.sleep,
+        settled=lambda: True,
+    )
+    assert got["action"] == "step_down"
+
+
+@pytest.mark.parametrize(
+    ("marker", "fresh"),
+    [
+        ({"role": "authority", "epoch": 3, "installed_boot": "old"}, True),
+        ({"role": "authority", "epoch": 3, "installed_boot": "now"}, False),
+        ({"role": "authority", "epoch": 3}, False),
+        ({"role": "authority", "epoch": 2, "installed_boot": "old"}, False),
+        ({"role": "access", "epoch": 3, "installed_boot": "old"}, False),
+        ({"restoring": True}, False),
+        (None, False),
+    ],
+)
+def test_only_the_boot_that_finishes_a_takeover_is_fresh(
+    tmp_path: Path, marker: dict | None, fresh: bool
+) -> None:
+    if marker is not None:
+        (tmp_path / "role.pending").write_text(json.dumps(marker))
+    path = tmp_path / "role.pending"
+    assert fo.just_took_over(path, 3, None, tmp_path) is False
+    assert fo.just_took_over(path, 3, "now", tmp_path) is fresh
+    assert fo.just_took_over(path, 3, "now", tmp_path) is fresh  # the gate again
+    if fresh:  # that boot was cut short: the next one waits the full minute
+        assert fo.just_took_over(path, 3, "later", tmp_path) is False
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_the_gate_command_gives_only_a_takeover_the_short_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fresh: bool
+) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    conf.mkdir()
+    state.mkdir()
+    link = [{"interface": "wmesh0"}]
+    (conf / "node.yml").write_text(yaml.safe_dump({**HOST, "mesh_links": link}))
+    (conf / "deployment.yml").write_text(yaml.safe_dump(DEP))
+    rp.write_epoch(3, state)
+    if fresh:
+        marker = {"role": "authority", "epoch": 3, "installed_boot": "an older one"}
+        (conf / "role.pending").write_text(json.dumps(marker))
+    monkeypatch.setattr(fo, "CONF", conf)
+    monkeypatch.setattr(fo, "STATE", state)
+    monkeypatch.setattr(fo, "just_took_over", partial(fo.just_took_over, state=state))
+    monkeypatch.setattr(fo, "_load", lambda name: rp if name == "ftx_replica" else rd)
+    monkeypatch.setattr(rp, "_boot_id", lambda: "now")
+    monkeypatch.setattr(fo, "has_carrier", lambda name: name == "wmesh0")
+    given: dict = {}
+
+    def gate(*_args: object, **kwargs: object) -> dict:
+        given.update(kwargs)
+        return {"action": "serve"}
+
+    monkeypatch.setattr(fo, "run_gate", gate)
+    assert fo.main(["gate"]) == 0
+    assert (given["settled"] is not None) == fresh
+
+
+@pytest.mark.parametrize(("copied", "number"), [(2, 2), (None, 2)])
+def test_a_takeover_the_old_host_beat_goes_back_to_standby(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    copied: int | None,
+    number: int,
+) -> None:
+    """BB-66: it stopped at "role change unresolved" and never served again."""
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    conf.mkdir()
+    state.mkdir()
+    (conf / "node.yml").write_text(yaml.safe_dump(HOST))
+    (conf / "deployment.yml").write_text(yaml.safe_dump(DEP))
+    rp.write_epoch(3, state)
+    marker = {"role": "authority", "epoch": 3, "installed_boot": "an older one"}
+    (conf / "role.pending").write_text(json.dumps(marker))
+    gate_file = tmp_path / "gate.json"
+    monkeypatch.setattr(fo, "CONF", conf)
+    monkeypatch.setattr(fo, "STATE", state)
+    monkeypatch.setattr(fo, "GATE_STATE", gate_file)
+    monkeypatch.setattr(fo, "FAILOVER_STATE", tmp_path / "failover.json")
+    monkeypatch.setattr(fo, "step", partial(fo.step, state=state, gate_file=gate_file))
+    monkeypatch.setattr(fo, "_load", lambda name: rp if name == "ftx_replica" else rd)
+    monkeypatch.setattr(rp, "_boot_id", lambda: "now")
+    monkeypatch.setattr(rp, "snapshot_epoch", lambda _replica: copied)
+    monkeypatch.setattr(rp, "export", lambda **_kw: None)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(rp, "_run", ran.append)
+    # Nothing found at the gate: the role change stays open for a person.
+    with pytest.raises(SystemExit, match="unresolved"):
+        fo.main(["check"])
+    gate_file.write_text(json.dumps({"action": "step_down", "epoch": None}))
+    assert fo.main(["check"]) == 0
+    node = yaml.safe_load((conf / "node.yml").read_text())
+    assert (node["role"], node["index"]) == ("access", 2)
+    assert rp.epoch(state) == number  # the old host's, so its heartbeats count
+    pending = json.loads((conf / "role.pending").read_text())
+    assert (pending["role"], pending["epoch"]) == ("access", number)
+    assert ran[-1][-1] == "--configure"
+
+
+def test_every_mesh_radio_must_have_joined() -> None:
+    node = {"mesh_links": [{"interface": "wmesh0"}, {"interface": "halow0"}]}
+    assert fo.mesh_joined(node, lambda _name: True)
+    assert not fo.mesh_joined(node, lambda name: name == "wmesh0")
+    assert not fo.mesh_joined({}, lambda _name: True)  # nothing to tell by
+
+
 HOST = {"role": "authority", "index": 1, "name": "mule-a"}
 
 
@@ -648,6 +801,30 @@ def _gate(tmp: Path, node: dict, answered: bool, comes_up: bool = True) -> tuple
         sleep=clock.sleep,
     )
     return got, reloads, files
+
+
+def test_a_radio_counts_as_joined_only_once_it_is_in_the_mesh(tmp_path: Path) -> None:
+    """Carrier comes first; ftx_mesh.py adds the radio to bat0 up to 10 s later.
+
+    Until then no question reaches another host, so the short wait (BB-65) must
+    not have begun: a host that is serving would go unheard.
+    """
+    radio = tmp_path / "wmesh0"
+    radio.mkdir()
+    for name in ("bat0", "br9"):
+        (tmp_path / name).mkdir()
+    assert not fo.in_mesh("wmesh0", tmp_path)
+    (radio / "carrier").write_text("1\n")
+    assert not fo.in_mesh("wmesh0", tmp_path)
+    (radio / "master").symlink_to(tmp_path / "br9")
+    assert not fo.in_mesh("wmesh0", tmp_path)
+    (radio / "master").unlink()
+    (radio / "master").symlink_to(tmp_path / "bat0")
+    assert fo.in_mesh("wmesh0", tmp_path)
+    (radio / "carrier").write_text("0\n")
+    assert not fo.in_mesh("wmesh0", tmp_path)
+    # What the gate asks by default is this, not carrier alone.
+    assert fo.mesh_joined.__defaults__ == (fo.in_mesh,)
 
 
 def test_the_host_takes_its_address_only_through_the_gate(tmp_path: Path) -> None:

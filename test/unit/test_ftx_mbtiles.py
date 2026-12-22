@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import http.client
 import importlib.util
+import io
 import sqlite3
 import sys
 import threading
@@ -139,12 +140,63 @@ def test_build_refuses_mixed_formats(tmp_path: Path) -> None:
         )
 
 
-def test_a_resumed_build_refuses_tiles_in_another_format(
+def _picture(fmt: str, mode: str = "RGB", colour: tuple[int, ...] = (90, 120, 60)):  # noqa: ANN202
+    """Return a real 256 by 256 tile, as a server would send it."""
+    image = pytest.importorskip("PIL.Image")
+    out = io.BytesIO()
+    image.new(mode, (256, 256), colour).save(out, fmt)
+    return out.getvalue()
+
+
+def _stored(path: Path) -> list[bytes]:
+    return [r[0] for r in sqlite3.connect(path).execute("SELECT tile_data FROM tiles")]
+
+
+def test_an_odd_tile_is_stored_in_the_maps_own_format(tmp_path: Path) -> None:
+    """BB-69: USGS serves a few imagery tiles as PNG; one ended the whole pull."""
+    jpeg, png = _picture("JPEG"), _picture("PNG", "RGBA", (90, 120, 60, 255))
+    n = mb.count(BBOX, (10, 12))
+    tiles = iter([jpeg, png, *[jpeg] * n])
+    out = tmp_path / "o.mbtiles"
+    stats = mb.build(
+        out, "https://t/{z}/{y}/{x}", "S", "O", BBOX, (10, 12),
+        fetch=lambda _u: next(tiles), sleep=lambda _s: None,
+    )  # fmt: skip
+    assert stats["fetched"] == n and stats["failed"] == 0
+    assert mb.validate(out) == []  # every tile is a JPEG
+    odd = next(t for t in _stored(out) if t != jpeg)
+    image = pytest.importorskip("PIL.Image").open(io.BytesIO(odd))
+    assert image.size == (256, 256)
+    assert all(
+        abs(c - want) < 6
+        for c, want in zip(image.getpixel((9, 9)), (90, 120, 60), strict=True)
+    )
+
+
+def test_clear_parts_of_an_odd_tile_turn_white_not_black(tmp_path: Path) -> None:
+    clear = mb.in_format(_picture("PNG", "RGBA", (0, 0, 0, 0)), "jpg")
+    image = pytest.importorskip("PIL.Image").open(io.BytesIO(clear))
+    assert min(image.getpixel((9, 9))) > 250
+
+
+def test_an_odd_tile_without_an_image_library_is_still_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    tiles = iter([b"\xff\xd8\xff0", mb.png_solid((0, 0, 0))] * 10)
+    with pytest.raises(mb.MapError, match=r"mixed tile formats.*python3-pil"):
+        mb.build(
+            tmp_path / "n.mbtiles", "https://t/{z}/{y}/{x}", "S", "N", BBOX, (11, 11),
+            fetch=lambda _u: next(tiles), sleep=lambda _s: None,
+        )  # fmt: skip
+
+
+def test_a_resumed_build_keeps_one_format(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Bug hunt: a resume in a new format made a store phones read only in part."""
     monkeypatch.setattr(mb, "BATCH_TILES", 2)
-    out, url, jpeg = tmp_path / "r.mbtiles", "https://t/{z}/{y}/{x}", b"\xff\xd8\xff0"
+    out, url, jpeg = tmp_path / "r.mbtiles", "https://t/{z}/{y}/{x}", _picture("JPEG")
     stops = iter([False, True])
 
     def build(tile: bytes, stop: Callable[[], bool] | None = None) -> dict[str, int]:
@@ -155,8 +207,8 @@ def test_a_resumed_build_refuses_tiles_in_another_format(
 
     first = build(jpeg, lambda: next(stops))
     assert 0 < first["fetched"] < mb.count(BBOX, (10, 12))  # stopped part way
-    with pytest.raises(mb.MapError, match="mixed"):
-        build(mb.png_solid((0, 0, 0)))
+    assert build(_picture("PNG"))["skipped"] == first["fetched"]
+    assert mb.validate(out) == []
 
 
 def test_failed_tiles_are_counted_not_hidden(tmp_path: Path) -> None:
