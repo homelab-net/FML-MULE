@@ -3,7 +3,11 @@
 import hashlib
 import io
 import json
+import os
 import sys
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -145,4 +149,50 @@ def test_the_tak_server_takes_no_upload_over_50_mb() -> None:
     """A node cannot tell which link another phone will fetch it over."""
     conf = Path(up.__file__).parent / "templates/nginx-ots.conf"
     limits = [x.split()[1] for x in conf.read_text().splitlines() if "max_body" in x]
-    assert limits == ["50M;", "50M;"]
+    # nginx reads "50M" as 52,428,800 bytes, which HaLow would then never carry.
+    assert limits == [f"{up.HALOW_MAX_BYTES};"] * 2
+
+
+def test_a_damaged_copy_is_fetched_again(tmp_path: Path) -> None:
+    host = Host(tmp_path / "h", {"a": b"aaaa", "b": b"bbbb"})
+    out = tmp_path / "copy"
+    take = lambda: up.pull(host.listing(), out, host.ask, lambda: "wifi")  # noqa: E731
+    assert take() == ""
+    a, b = (out / up.FOLDER / hashlib.sha256(x).hexdigest() for x in (b"aaaa", b"bbbb"))
+    a.write_bytes(b"a")
+    b.write_bytes(b"bbbX")
+    host.asked.clear()
+    assert take() == ""
+    assert (a.read_bytes(), len(host.asked)) == (b"aaaa", 1)
+    # Same size: seen when the copy is next due to be read.
+    old = time.time() - up.CHECK_EVERY_S - 1
+    os.utime(b, (old, old))
+    assert take() == ""
+    assert b.read_bytes() == b"bbbb"
+
+
+def test_the_list_and_its_files_change_only_under_the_takeovers_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held: list[bool] = []
+
+    @contextmanager
+    def lock() -> Iterator[None]:
+        held.append(True)
+        yield
+        held.pop()
+
+    seen: dict[str, bool] = {}
+    for name in ("_publish", "_drop_unlisted"):
+        real = getattr(up, name)
+        note = lambda *a, n=name, r=real: (seen.update({n: bool(held)}), r(*a))[1]  # noqa: E731
+        monkeypatch.setattr(up, name, note)
+    host = Host(tmp_path / "h", {"a": b"a"})
+    seen.clear()
+
+    def ask(name: str) -> io.BytesIO:
+        assert not held, "a fetch must not hold up a takeover"
+        return host.ask(name)
+
+    assert up.pull(host.listing(), tmp_path / "c", ask, lambda: "wifi", lock=lock) == ""
+    assert seen == {"_publish": True, "_drop_unlisted": True}

@@ -422,7 +422,9 @@ def pull_uploads(
     try:
         with ask(ftx_uploads.LIST) as r:
             listing = r.read()
-        return ftx_uploads.pull(listing, out, ask, route)
+        return ftx_uploads.pull(
+            listing, out, ask, route, lock=lambda: _replica_lock(out)
+        )
     except urllib.error.HTTPError as e:
         return "" if e.code == http.HTTPStatus.FORBIDDEN else f"not copied: {e}"
     except (OSError, ValueError) as e:

@@ -20,6 +20,7 @@ import re
 import shutil
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
 
@@ -33,6 +34,8 @@ HALOW_MAX_BYTES = 50_000_000
 #: No new file is started after this long, so that the next run, which fetches
 #: newer accounts and points first, is not held up by a queue of files.
 RUN_S = 60.0
+#: A copied file is read again and checked after this long.
+CHECK_EVERY_S = 6 * 3600.0
 #: Bytes copied between looks at the path: it can move to HaLow part way.
 ROUTE_CHECK_BYTES = 16 << 20
 NAME = re.compile(FOLDER + r"/([0-9a-f]{64})")
@@ -133,25 +136,42 @@ def export(
     return listed
 
 
+def _whole(target: Path, entry: dict[str, Any]) -> bool:
+    """Whether the copy is there and undamaged; its time is when it was checked."""
+    if not target.is_file() or target.stat().st_size != entry["size"]:
+        return False
+    if abs(time.time() - target.stat().st_mtime) < CHECK_EVERY_S:
+        return True
+    if _digest(target) != entry["sha256"]:
+        return False
+    os.utime(target)
+    return True
+
+
 def pull(
     listing: bytes,
     out: Path,
     stream: Callable[[str], BinaryIO],
     route: Route,
     now: Callable[[], float] = time.monotonic,
+    lock: Callable[[], AbstractContextManager[object]] = nullcontext,
 ) -> str:
     """Take the listed files this standby lacks; return what is left, or "".
 
     One file that fails is left for the next run and the others still go.
+    ``lock`` keeps a takeover from reading the list while it or its files change;
+    it is not held while a file is fetched.
     """
     folder, got = out / FOLDER, out / LIST
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _publish(got, listing.decode("utf-8"), lambda p: p.chmod(0o600))
-    listed, started = _entries(got), now()
+    with lock():
+        _publish(got, listing.decode("utf-8"), lambda p: p.chmod(0o600))
+        listed = _entries(got)
+    started = now()
     waiting = failed = later = 0
     for entry in sorted(listed, key=lambda e: e["size"]):
         target = folder / entry["sha256"]
-        if target.is_file():
+        if _whole(target, entry):
             continue
         if now() - started > RUN_S:
             later += 1
@@ -165,7 +185,8 @@ def pull(
                 failed += 1
                 continue
             waiting += not done
-    _drop_unlisted(folder, listed)
+    with lock():
+        _drop_unlisted(folder, listed)
     counts = ((waiting, "over 50 MB wait for the Wi-Fi mesh or a cable"),)
     counts += ((failed, "failed and will be tried again"), (later, "are next"))
     return "; ".join(f"{n} uploads {why}" for n, why in counts if n)
