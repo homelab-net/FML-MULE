@@ -1013,6 +1013,7 @@ def values_for(
             # so a replacement radio needs no new unit (B-22).
             f"--dev {RADIO_LINK} --channel {lora['channel_name']} "
             f"--allow-primary --pli-interval {LORA_PLI_INTERVAL_S}"
+            " --pins-iphone-only /etc/fml-ftx/pins-iphone-only"
             + (" --relay-node-positions" if lora.get("relay_node_positions") else "")
         )
         if n.role == "authority" or n.index == STANDBY_INDEX:

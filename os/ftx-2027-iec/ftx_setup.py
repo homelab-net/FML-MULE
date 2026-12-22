@@ -2359,6 +2359,8 @@ def write_blocked(conf: Path, names: list[str], reload: Callable[[], object]) ->
 #: Radio node ids the LoRa gateway drops (backlog B-18), one a line; written
 #: by the root step, read by the gateway's --refused-radios.
 REFUSED_RADIOS = "refused-radios.txt"
+#: While this exists, the gateway sends pins in the iPhone app's form only.
+PINS_IPHONE_ONLY = "pins-iphone-only"
 #: The gateway's list of TAK users heard on LoRa in the last hour (--heard).
 HEARD_FILE = Path("/var/lib/fml-ftx/gw/heard.json")
 #: Written by OpenTAKServer's patched EUD handler (ftx_callsign.py).
@@ -2436,6 +2438,15 @@ def write_refused(conf: Path, nodes: list[str]) -> None:
     if path.is_file() and path.read_text() == text:
         return
     publish_record(path, text, public=True)
+
+
+def write_pins_for(conf: Path, iphone_only: bool) -> None:
+    """As root: choose whose pins go out on LoRa; the gateway looks each time."""
+    path = conf / PINS_IPHONE_ONLY
+    if iphone_only:
+        publish_record(path, "Written by ftx_setup.py.\n", public=True)
+    else:
+        path.unlink(missing_ok=True)
 
 
 def heard_radios(path: Path = HEARD_FILE) -> list[dict[str, Any]]:
@@ -2952,6 +2963,20 @@ def host_call(
             raise
         exc.close()
         return exc.code, None
+
+
+def account_note(callsign: str, signed_up: dict[str, bool] | None) -> str:
+    """Say when a name heard on LoRa has no account, or a blocked one.
+
+    A hint, not proof: a radio states its own name (Program Owner, 2026-12-22:
+    let them in, but flag it).
+    """
+    if signed_up is None:
+        return ""
+    active = signed_up.get(ftx_join.callsign_name(callsign))
+    if active is None:
+        return ", <b>Not signed up</b>"
+    return "" if active else ", <b class=bad>account blocked</b>"
 
 
 class Wizard:
@@ -3817,6 +3842,7 @@ class Wizard:
                 "<p>No channel yet: this node was not set up from this page.</p>"
             )
         out.append(self._heard_html(csrf))
+        out.append(self._pins_for_html(csrf))
         out.append('<h3 id="usb-radios">Plugged in by USB</h3>')
         result = self.staging / RADIO_RESULT
         if result.exists():
@@ -3868,6 +3894,7 @@ class Wizard:
     def _heard_html(self, csrf: str) -> str:
         refused = refused_radios(self.conf) if self.conf else set()
         heard = {r["node"]: r for r in self.heard()}
+        signed_up = self._signed_up() if heard else None
         rows = []
         for node in sorted(set(heard) | refused):
             name = str(heard.get(node, {}).get("callsign", "")) or "(not heard lately)"
@@ -3876,7 +3903,9 @@ class Wizard:
             rows.append(
                 f"<div class=row><span>{html.escape(name)}<br><span class=sub>"
                 f"<code>{html.escape(node)}</code>, "
-                f"{'<b class=bad>refused</b>' if off else 'relayed'}</span></span>"
+                f"{'<b class=bad>refused</b>' if off else 'relayed'}"
+                f"{account_note(name, signed_up) if node in heard else ''}"
+                "</span></span>"
                 "<form method=post action=refuse>"
                 f"<input type=hidden name=csrf value={csrf}>"
                 f"<input type=hidden name=node value={html.escape(node)}>"
@@ -3890,8 +3919,40 @@ class Wizard:
             "</summary><p class=hint><b>Refuse</b> stops this node relaying a "
             "lost radio or a blocked person's. A radio's number can be copied, so "
             "only a new channel key stops someone determined.</p>"
+            "<p class=hint><b>Not signed up</b>: no account has this name. It can "
+            "be a guest with the channel QR code, or someone who changed their "
+            "callsign. Their messages still go through.</p>"
             f"{''.join(rows)}</details>"
         )
+
+    def _signed_up(self) -> dict[str, bool] | None:
+        """Return each account and whether it is active, or None if unreadable."""
+        try:
+            return dict(list_users(self.admin_password(), self.api()))
+        except (SetupError, OSError, ValueError):
+            return None
+
+    def _pins_for_html(self, csrf: str) -> str:
+        if not self.conf:
+            return ""
+        only = (self.conf / PINS_IPHONE_ONLY).exists()
+        now = "iPhones only" if only else "iPhones and Android"
+        return (
+            f"<details><summary>Pins over LoRa: {now}</summary><p class=hint>"
+            "The two kinds of phone need a pin in different forms. Sending one "
+            "form carries about twice as many pins. Positions and chat reach "
+            "both either way.</p><form method=post action=pins-for>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            f"<input type=hidden name=iphone value={'0' if only else '1'}>"
+            f"<button>Send to {'both' if only else 'iPhones only'}</button>"
+            "</form></details>"
+        )
+
+    def pins_for(self, form: dict[str, str]) -> str:
+        """Ask the root step to send pins to iPhones only, or to both."""
+        only = form.get("iphone") == "1"
+        self.request({"pins_iphone_only": only})
+        return f"Pins over LoRa go to {'iPhones only' if only else 'both'}."
 
     def refuse(self, form: dict[str, str]) -> str:
         """Ask the root step to refuse or allow one radio at the gateway."""
@@ -4083,7 +4144,8 @@ class Wizard:
             raise SetupError("Account change unconfirmed. Refresh the account list.")
         self.sync_blocked(accounts)
         if blocked:
-            return f"{name} is blocked in TAK. Check existing connections."
+            radio = " Check Radios too: a radio is not blocked with its owner."
+            return f"{name} is blocked in TAK. Check existing connections.{radio}"
         return f"{name} is unblocked in TAK. Verify access on the device."
 
     def sync_blocked(self, accounts: list[tuple[str, bool]]) -> None:
@@ -4806,6 +4868,8 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "remove-node":
                     note = html.escape(wiz.remove_node(form))
                     return self._send(wiz.home(csrf, note))
+                if action == "pins-for":
+                    return self._send(wiz.home(csrf, html.escape(wiz.pins_for(form))))
                 if action == "refuse":
                     return self._send(wiz.home(csrf, html.escape(wiz.refuse(form))))
                 if action == "radio":
@@ -4958,6 +5022,10 @@ def main(argv: list[str]) -> int:
                     ],
                     check=False,
                 )
+            return 0
+        if "pins_iphone_only" in body:
+            req.unlink()
+            write_pins_for(a.conf, body["pins_iphone_only"] is True)
             return 0
         if "refuse_radios" in body:
             req.unlink()

@@ -4038,3 +4038,45 @@ def test_a_node_keeps_the_identity_it_was_first_given(tmp_path: Path) -> None:
 def test_two_nodes_get_different_identities(tmp_path: Path) -> None:
     ids = {su.node_identity(tmp_path / str(n)) for n in range(4)}
     assert len(ids) == 4
+
+
+def test_a_radio_whose_name_has_no_account_is_flagged_not_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Program Owner, 2026-12-22: "Let in, but flag it"."""
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    wiz = _wizard(tmp_path, conf, lambda _r: None)
+    wiz.radios = list
+    names = ("Rescue 12", "Stranger", "Gone")
+    wiz.heard = lambda: [
+        {"node": f"!0000000{i}", "callsign": n} for i, n in enumerate(names)
+    ]
+    accounts = [("rescue_12", True), ("gone", False)]
+    monkeypatch.setattr(su, "list_users", lambda *_a: accounts)
+    rows = wiz.home("tok").decode().split("<div class=row>")
+    row = {n: next(r for r in rows if r.startswith(f"<span>{n}<")) for n in names}
+    assert "Not signed up" not in row["Rescue 12"]
+    assert "Not signed up" in row["Stranger"].split("</form>")[0]
+    assert "relayed" in row["Stranger"]
+    assert "account blocked" in row["Gone"]
+
+    def down(*_a: object) -> None:
+        raise OSError("TAK is starting")
+
+    monkeypatch.setattr(su, "list_users", down)
+    assert ", <b>Not signed up" not in wiz.home("tok").decode()
+
+
+def test_the_administrator_chooses_whose_pins_go_on_lora(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    assert "Pins over LoRa: iPhones and Android" in wiz._pins_for_html("t")
+    wiz.pins_for({"iphone": "1"})
+    assert asked == [{"pins_iphone_only": True}]
+    su.write_pins_for(conf, True)
+    assert "Pins over LoRa: iPhones only" in wiz._pins_for_html("t")
+    su.write_pins_for(conf, False)
+    assert not (conf / su.PINS_IPHONE_ONLY).exists()

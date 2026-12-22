@@ -356,10 +356,10 @@ def test_remote_euds_keep_their_own_uid_on_this_side() -> None:
 
 def test_a_remote_claim_on_a_local_clients_uid_is_refused() -> None:
     t = tr()
-    t.from_tak(pli_xml("IP1", IP_UID), 0)  # IP_UID is a client of this server
+    now = gw.SEEN_MESSAGE_TTL_S + 1  # nothing of theirs was on LoRa lately
+    t._know(IP_UID, "IP1", ET.Element("event", {"time": "x"}), now)
     m = gw.LoraIn("chat", NODE, "LORA1", to=ROOM, text="spoof", uid=IP_UID)
-    # Later than the echo window: the default is this machine's uptime.
-    out = only(t.from_lora(m, now=gw.SEEN_MESSAGE_TTL_S + 1))
+    out = only(t.from_lora(m, now=now + 1))
     assert out.via == t.mesh_uid(NODE, "LORA1")
 
 
@@ -602,7 +602,7 @@ def test_a_rebound_node_stays_unattributed_when_the_first_identity_returns() -> 
 
 def test_attributed_text_cannot_take_a_local_client_uid() -> None:
     t = tr()
-    t.from_tak(pli_xml("IP1", IP_UID), 0.0)  # IP_UID is a client of this server
+    t.from_tak(pli_xml("IP1", IP_UID), 9_990.0)  # IP_UID is on Wi-Fi here
     t.sent_uid.clear()  # isolate the claim rule from the echo rule
     t.from_lora(_pli_in(NODE, "IP1", IP_UID), now=10_000.0)
     out = only(t.from_lora(_text_in(), now=10_001.0))
@@ -1151,8 +1151,8 @@ def test_pins_stop_at_the_airtime_budget_and_size_limit() -> None:
         refused += isinstance(got[0], gw.Refused)
     small = af.packet_count(len(gw.zlib.compress(pin_xml())))
     assert sent == gw.PIN_PACKET_BUDGET // small and refused == 40 - sent
-    later = only(t.from_tak(pin_xml(uid="later"), gw.PIN_WINDOW_S + 1))
-    assert isinstance(later, gw.LoraOut)
+    assert len(t.pin_waiting) == refused  # they wait, they are not lost
+    assert len(t.waiting_pins(gw.PIN_WINDOW_S + 1)) == sent
     import hashlib
 
     noise = "".join(hashlib.sha256(bytes([i])).hexdigest() for i in range(40))
@@ -1986,8 +1986,8 @@ def test_every_per_uid_table_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None
         t.sent_uid,
         t.seen_chat,
         t.mesh_eud,
-        t.pin_sent,
-        t.pin_from_lora,
+        t.pin_seen,
+        t.heard_here,
     )
     assert [len(table) for table in tables] == [gw.UID_TABLE_MAX] * len(tables)
     assert f"spoof-{n - 1}" in t.roster and "spoof-0" not in t.roster
@@ -2407,3 +2407,165 @@ def test_the_nodes_own_markers_never_go_to_lora() -> None:
     assert tr.from_tak(xml, 100.0) == []
     # Anyone else's marker of the same kind still does.
     assert tr.from_tak(xml.replace(b"fml-mule-x", b"PIN-1"), 100.0) != []
+
+
+# --------------------------------------------------- leaving Wi-Fi for LoRa (BB-84)
+
+
+def test_a_person_who_leaves_wifi_stays_one_dot_on_lora() -> None:
+    """Their own radio carries on under the uid their phone had on Wi-Fi."""
+    t = tr()
+    assert isinstance(only(t.from_tak(pli_xml("IP1", IP_UID), 0)), gw.LoraOut)
+    m = gw.LoraIn("pli", NODE, "IP1", point=(1, 2, 3), uid=IP_UID)
+    # Still on Wi-Fi: the radio repeats what the phone says itself.
+    early = only(t.from_lora(m, now=gw.LOCAL_SILENT_S - 1))
+    assert isinstance(early, gw.Refused)
+    later = only(t.from_lora(m, now=gw.LOCAL_SILENT_S + 1))
+    assert isinstance(later, gw.TakOut) and later.via == IP_UID
+    # The server's copy of it is an echo, not the phone back on Wi-Fi.
+    assert t.from_tak(later.xml, gw.LOCAL_SILENT_S + 2) == []
+    again = only(t.from_lora(m, now=gw.LOCAL_SILENT_S + 60))
+    assert again.via == IP_UID
+
+
+def test_a_person_back_on_wifi_is_theirs_again() -> None:
+    t = tr()
+    t.from_tak(pli_xml("IP1", IP_UID), 0)
+    m = gw.LoraIn("pli", NODE, "IP1", point=(1, 2, 3), uid=IP_UID)
+    gone = gw.LOCAL_SILENT_S + 1
+    assert only(t.from_lora(m, now=gone)).via == IP_UID
+    t.mesh_eud.pop(IP_UID)  # release_direct: the phone is heard on the server
+    back = pli_xml("IP1", IP_UID).replace(b'time="20', b'time="30')
+    t.from_tak(back, gone + 5)
+    # The radio may not speak for them now: an echo, or a second name.
+    out = only(t.from_lora(m, now=gone + 10))
+    assert isinstance(out, gw.Refused) or out.via != IP_UID
+
+
+# ------------------------------------------------------------- edited pins (BB-85)
+
+
+def noted(note: str, minute: int = 0, uid: str = "pin-1") -> bytes:
+    """One pin with a note, as its author sent it at this minute."""
+    return (
+        pin_xml(uid=uid)
+        .replace(b"T19:00:00Z", f"T19:{minute:02d}:00Z".encode())
+        .replace(b"</detail>", f"<remarks>{note}</remarks></detail>".encode())
+    )
+
+
+def lora_pin(t: gw.Translator, xml: bytes, now: float) -> object:
+    return only(t.from_lora(gw.LoraIn("cot", NODE, "L", cot=xml), now))
+
+
+def test_an_edited_pin_crosses_both_ways_and_a_repeat_does_not() -> None:
+    t = tr()
+    assert isinstance(only(t.from_tak(noted("one"), 0)), gw.LoraOut)
+    # A LoRa user edits it, seconds later: it reaches the server.
+    assert isinstance(lora_pin(t, noted("two", 1), 60), gw.TakOut)
+    assert t.from_tak(noted("two", 1), 61) == []  # the server's copy of it
+    # Edited again on Wi-Fi: it reaches LoRa.
+    assert isinstance(only(t.from_tak(noted("three", 2), 120)), gw.LoraOut)
+    for repeat in (noted("one"), noted("two", 1), noted("three", 2)):
+        assert isinstance(lora_pin(t, repeat, 130), gw.Refused)
+        assert t.from_tak(repeat, 131) == []
+    # Put back as it was first: a new version, not a repeat.
+    assert isinstance(only(t.from_tak(noted("one", 3), 180)), gw.LoraOut)
+
+
+def test_a_pin_the_server_wrote_out_differently_is_still_a_repeat() -> None:
+    t = tr()
+    lora_pin(t, noted("two"), 0)
+    ev = gw.parse_cot(noted("two"))
+    point = ev.find("point")
+    back = dict(reversed(list(point.attrib.items())))
+    point.attrib.clear()
+    point.attrib.update(back)
+    ev.find("detail").text = "\n  "
+    assert t.from_tak(gw.ET.tostring(ev), 1) == []
+
+
+def test_a_pin_over_the_budget_waits_and_only_its_newest_version_goes() -> None:
+    t = tr()
+    n = 0
+    while isinstance(only(t.from_tak(noted("x", uid=f"p{n}"), 0)), gw.LoraOut):
+        n += 1
+    assert t.waiting_pins(1) == []  # no airtime yet
+    t.from_tak(noted("old", 1, "late"), 2)
+    t.from_tak(noted("other", 1, "third"), 3)
+    t.from_tak(noted("new", 2, "late"), 4)
+    out = t.waiting_pins(gw.PIN_WINDOW_S + 1)
+    assert [o.uid for o in out] == [f"p{n}", "late", "third"]
+    assert b"new" in out[1].cot
+    assert t.waiting_pins(gw.PIN_WINDOW_S + 2) == []
+    # Sent once: the same version again is a repeat.
+    assert t.from_tak(noted("new", 2, "late"), gw.PIN_WINDOW_S + 3) == []
+
+
+def test_a_waiting_pin_expires_or_gives_way_to_a_newer_one_from_lora() -> None:
+    t = tr()
+    t.pin_times = [(0, gw.PIN_PACKET_BUDGET)]
+    t.from_tak(noted("a", 1, "a"), 0)
+    t.from_tak(noted("b", 1, "b"), 0)
+    assert isinstance(lora_pin(t, noted("b2", 2, "b"), 1), gw.TakOut)
+    assert set(t.pin_waiting) == {"a"}
+    assert t.waiting_pins(gw.PIN_WAIT_S + 1) == [] and not t.pin_waiting
+
+
+def test_pins_can_be_sent_in_the_iphone_form_only() -> None:
+    """The same airtime then carries about twice as many."""
+    assert only(tr().from_tak(noted("n"), 0)).apps == af.BOTH_APPS
+    t = gw.Translator(GW_UID, frozenset({ROOM}), pin_apps=("ios",))
+    out = only(t.from_tak(noted("n"), 0))
+    ids = iter(range(1, 99)).__next__
+    packets = af.outbound(out.cot, ids, out.apps)
+    assert len(packets) == 1 and packets[0][0] == af.TYPE_COT
+    size = len(gw.zlib.compress(out.cot))
+    assert af.packet_count(size, out.apps) == 1 == t.pin_times[0][1]
+    assert af.packet_count(size) == 2
+
+
+def test_the_iphone_only_file_switches_the_form_of_pins(tmp_path: Path) -> None:
+    flag = tmp_path / "pins-iphone-only"
+    args = types.SimpleNamespace(
+        uid=GW_UID,
+        room=[ROOM],
+        lora_format="tak",
+        pli_interval=60.0,
+        pins_iphone_only=str(flag),
+    )
+    g = gw.Gateway(args)
+    g.take(noted("n"), "tak")
+    assert g.forwarder_out.qsize() == 2
+    flag.touch()
+    g.take(noted("n", 1, "pin-2"), "tak")
+    assert g.forwarder_out.qsize() == 3
+
+
+def test_a_pin_and_its_edit_cross_from_the_host_to_a_cut_off_node() -> None:
+    """In fallback both gateways relay: the host's and the cut-off node's.
+
+    A pin shared on the server reaches a phone on the other node's Wi-Fi, and
+    one that phone shares reaches the server.
+    """
+    host, cut_off = tr(), tr()
+
+    def over(src: gw.Translator, dst: gw.Translator, xml: bytes, t: float) -> object:
+        sent = only(src.from_tak(xml, t))
+        assert isinstance(sent, gw.LoraOut)
+        rx, got = af.Receiver(), []
+        for p in af.outbound(sent.cot, lambda: random.getrandbits(24), sent.apps):
+            whole = rx.add(p, NODE, t)
+            got += [whole.xml] if whole.xml else []
+        # It arrives once for each app's form; only the first is relayed.
+        first, *rest = [
+            only(dst.from_lora(gw.LoraIn("cot", NODE, "L", cot=x), t)) for x in got
+        ]
+        assert all(isinstance(x, gw.Refused) for x in rest)
+        return first
+
+    for i, note in enumerate(("one", "two", "three")):
+        down = over(host, cut_off, noted(note, i), 60.0 * i)
+        assert isinstance(down, gw.TakOut) and note.encode() in down.xml
+        up = over(cut_off, host, noted(note, i, "theirs"), 60.0 * i)
+        assert isinstance(up, gw.TakOut) and note.encode() in up.xml
