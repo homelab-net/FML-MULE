@@ -475,15 +475,31 @@ def test_an_unreadable_node_file_stops_install_before_mesh_files_go(
     assert good.returncode == 0 and "read [wlan1 wmesh0]" in good.stdout
 
 
-def test_the_portal_offers_the_live_map_source_first(tmp_path: Path) -> None:
+def test_whole_map_files_go_to_people_by_cable_only(tmp_path: Path) -> None:
+    """Program Owner, 2026-12-22: "via Ethernet connection only"."""
+    for name, cable in (("mule-a", "169.254.77.1"), ("mule-b", "169.254.77.2")):
+        out = tmp_path / name
+        r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+        conf = (out / "etc/nginx/sites-available/ftx-portal").read_text()
+        wifi, wired = conf.split("listen 80;")
+        maps = wifi.split("location /maps/ {")[1].split("\n    }")[0]
+        # The other nodes still copy maps from here.
+        assert "allow 10.77.0.0/24;" in maps and "deny all;" in maps
+        assert "autoindex" not in maps
+        assert "allow 169.254.0.0/16;\n    deny all;" in wired
+        assert wired.count("allow ") == 1
+        page = (out / "var/lib/fml-ftx/www/index.html").read_text()
+        assert ".mbtiles" not in page
+        assert f"http://{cable}/" in page and f"http://{cable}/" in wifi
+
+
+def test_the_portal_offers_the_live_map_source(tmp_path: Path) -> None:
     # The Program Owner chose the node's live map source as the main ATAK path
-    # (2026-12-14), with the offline file for leaving Wi-Fi.
+    # (2026-12-14).
     r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
     page = (tmp_path / "var/lib/fml-ftx/www/index.html").read_text()
     for m in r.resolve_maps(dep()):
-        live = page.index(f'href="/sources/{m["id"]}.xml"')
-        offline = page.index(f'href="/maps/{m["id"]}.mbtiles"')
-        assert live < offline
+        assert f'href="/sources/{m["id"]}.xml"' in page
 
 
 def test_the_map_source_is_served_as_a_download(tmp_path: Path) -> None:
