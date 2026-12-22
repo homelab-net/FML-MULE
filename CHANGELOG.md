@@ -18,6 +18,8 @@ this program needs them visible:
 
 - The TAK map shows each node at the phone it hears best, and at its last known
   place when it hears none (Program Owner, 2026-12-21). Not a GPS fix.
+- A phone that walks to another node keeps its address, and so its TAK
+  connection. It used to lose both, for up to a minute (BB-75).
 - A phone that walked away from a node can join it again: the node no longer
   goes on listing it, and refusing it, as if it had never left (BB-74).
 - A new node can join by radio: its mesh radio no longer goes off a second after

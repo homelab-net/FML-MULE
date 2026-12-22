@@ -1357,7 +1357,8 @@ Write a new node file with the next `index` (up to 9) and its own `address`
 inside the prefix, install it with the role-specific file and `--maps`, and
 fit and start its HaLow HAT with the same mesh profile (section 5). Each node
 hands out DHCP from its own /24, so
-nodes never collide. Only one node may have `role: authority`. The access
+nodes never collide, and lets a phone that walks over from another node keep
+the address it has. Only one node may have `role: authority`. The access
 gateway relays during loss of IP service as described in section 7.
 
 ### Where the nodes are on the map

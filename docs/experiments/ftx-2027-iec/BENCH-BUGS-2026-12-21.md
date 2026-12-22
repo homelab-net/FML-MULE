@@ -22,6 +22,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-72 | Serious | A node can never join by radio |
 | [ ] | BB-73 | Minor | Someone who joins late never sees markers placed earlier |
 | [ ] | BB-74 | Serious | A phone that walked away from a node cannot join it again |
+| [ ] | BB-75 | Serious | Walking to another node drops TAK, for up to a minute |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -178,6 +179,21 @@ A row is ticked once the fix has been retested on both nodes.
   phone from which nothing more arrives if it is on another node, or if it stays
   silent for a minute and does not answer.
 - **Workaround:** restart the node's Wi-Fi, or stay on the other node.
+
+## BB-75: Walking to another node drops TAK, for up to a minute
+
+- **What the person saw:** the phone joins the other node's Wi-Fi at once, but TAK
+  and every page stay dead for 22 to 53 s on pi-mule-1. On pi-mule-2 it took a
+  second. TAK has to connect again either way.
+- **Steps:** use one node, then join the other, and ping it every second.
+- **Evidence:** each node refused the address the other had given ("wrong
+  address") and gave a new one. Refusals, and this computer's first answers, are
+  broadcasts, which Wi-Fi sends once. Of 100 broadcasts from pi-mule-1, which
+  shares channel 1 with a strong home network, 84 were answered, and 99 of 100
+  from pi-mule-2 on channel 6. An answer sent directly worked at once.
+- **Fix:** every node accepts the addresses that the other nodes gave out, so a
+  phone keeps its own. New phones still get one from the node's own range
+  (`templates/dnsmasq.conf`; tried first with scripted clients on dnsmasq 2.91).
 
 ## B-37: A host whose start-up check fails leaves nobody serving
 

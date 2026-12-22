@@ -537,8 +537,9 @@ def dhcp_slice(n: Node) -> tuple[ipaddress.IPv4Address, ipaddress.IPv4Address]:
 
     Every node runs its own DHCP server on the shared layer 2 segment, so phones
     still get an address when the authority is down. Ranges never overlap, so
-    two servers can never hand out the same address. Node i owns the /24 at
-    offset i inside the prefix, hosts .10 to .250.
+    two servers do not hand a new phone the same address. Node i owns the /24 at
+    offset i inside the prefix, hosts .10 to .250. A phone that comes from another
+    node keeps that node's address (templates/dnsmasq.conf, BB-75).
     """
     found = _slice(n.network, n.index)
     if found is None:
@@ -1084,6 +1085,12 @@ def values_for(
         "ieee80211ac": ap["ieee80211ac"],
         "dhcp_first": str(first),
         "dhcp_last": str(last),
+        # After the node's own: dnsmasq hands out from the first with room.
+        "dhcp_other_ranges": "\n".join(
+            f"dhcp-range={a},{b},{n.network.netmask},4h"
+            for a, b in dhcp_ranges(n.network)
+            if a != first
+        ),
         "domain": domain,
         "dns_names": names,
         "probe_hosts": " ".join(PROBE_HOSTS),

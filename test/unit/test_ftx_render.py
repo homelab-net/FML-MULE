@@ -12,6 +12,7 @@ import importlib.util
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -1378,6 +1379,22 @@ def test_a_node_installed_before_identities_gets_one_from_the_installer() -> Non
     assert bad["identity"] == "0a0b0c"
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
     assert "ftx_render.with_identity(ftx_render.pin_mesh_links(node))" in install
+
+
+def test_a_phone_keeps_its_address_when_it_walks_to_another_node(
+    tmp_path: Path,
+) -> None:
+    """BB-75. The order counts: new phones get the node's own range, the first."""
+    s = r.read_secrets(secrets_file(tmp_path))
+    for name, own in (("mule-a", 1), ("mule-b", 2)):
+        r.render(dep(), node(name), s, tmp_path / name)
+        text = (tmp_path / name / "etc/dnsmasq.d/ftx.conf").read_text()
+        ranges = re.findall(
+            r"^dhcp-range=10\.77\.(\d)\.10,10\.77\.\1\.250,", text, re.M
+        )
+        assert ranges[0] == str(own)
+        assert sorted(ranges) == [str(i) for i in range(1, 10)]
+        assert "\ndhcp-authoritative\n" in text
 
 
 def test_every_node_measures_which_phone_is_nearest(tmp_path: Path) -> None:
