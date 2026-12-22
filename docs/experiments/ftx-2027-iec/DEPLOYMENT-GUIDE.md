@@ -445,12 +445,15 @@ clock module is bought. The host takes its time from, in this order:
    clocks agree within 2 seconds, the host sets itself to them
    (`ftx_clock.py`, once a minute). It keeps checking: more than 5 seconds off
    on three checks in a row, and it corrects itself again (Program Owner,
-   2026-12-19). One or two phones, or phones that disagree, change nothing.
+   2026-12-19). **One or two phones** set it once after a start, and only forward,
+   after three positions from each: a node starts behind, never ahead (Program
+   Owner, 2026-12-22). Phones that disagree change nothing.
    This needs the LoRa gateway running on the host, because it is the part that
    reads the phones' positions.
 3. **Your phone**: until three phones are connected, the setup page shows
-   **Set the clock from this phone**. Press it each exercise day before phones
-   join. With three phones the button goes: nothing is left to do.
+   **Set the clock from this phone**. Press it if the clock is still not confirmed a
+   few minutes after the first phone connects, or if that phone's own time was wrong.
+   With three phones the button goes: nothing is left to do.
 
 If none has set it, the clock stays where it was, the status page shows
 **Clock confirmed** in red, and you set it by hand. `manual reset` comes first
