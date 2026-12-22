@@ -33,6 +33,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import ftx_ap_health
@@ -48,10 +49,12 @@ JUST_JOINED_S = 10
 #: Time for a phone, perhaps dozing, to answer.
 ANSWER_S = 3.0
 COMMAND_TIMEOUT_S = 10
+CALLS_AT_ONCE = 16
 
 Run = Callable[[list[str]], str]
-#: Each phone's packets received so far, and the seconds since it joined.
-Phones = dict[str, tuple[int, int]]
+#: Each phone's packets received so far, if the driver says so, and the seconds
+#: since it joined.
+Phones = dict[str, tuple[int | None, int]]
 
 
 def _run(cmd: list[str]) -> str:
@@ -67,7 +70,7 @@ def phones(interface: str, run: Run = _run) -> Phones:
     for line in run(["iw", "dev", interface, "station", "dump"]).splitlines():
         if got := re.match(r"Station ([0-9a-f:]{17}) ", line):
             mac = got[1]
-            found[mac] = (0, 0)
+            found[mac] = (None, 0)
         elif mac and (got := re.match(r"\s*rx packets:\s*(\d+)", line)):
             found[mac] = (int(got[1]), found[mac][1])
         elif mac and (got := re.match(r"\s*connected time:\s*(\d+)", line)):
@@ -108,7 +111,10 @@ def gone(
     moved = elsewhere(interface, run)
     suspects: dict[str, str] = {}
     seen: dict[str, list[float]] = {}
+    silent: dict[str, float] = {}
     for mac, (packets, age) in listed.items():
+        if packets is None:
+            continue  # nothing says that it left
         last = before.get(mac)
         since = last[1] if last and last[0] == packets and last[1] <= now else now
         seen[mac] = [packets, since]
@@ -117,10 +123,17 @@ def gone(
         if mac in moved:
             suspects[mac] = "it is on another node"
         elif now - since >= QUIET_S:
-            if call(mac, run):
-                suspects[mac] = "it does not answer"
-            elif now - since >= UNKNOWN_S:
-                suspects[mac] = "it has gone quiet"
+            silent[mac] = now - since
+    # All at once: each one that is gone takes a second or two to not answer.
+    with ThreadPoolExecutor(CALLS_AT_ONCE) as pool:
+        called = dict(
+            zip(silent, pool.map(lambda m: call(m, run), silent), strict=True)
+        )
+    for mac, known in called.items():
+        if known:
+            suspects[mac] = "it does not answer"
+        elif silent[mac] >= UNKNOWN_S:
+            suspects[mac] = "it has gone quiet"
     if not suspects:
         return {}, seen
     # Look again: whatever arrived meanwhile means that the phone is here.

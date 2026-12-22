@@ -95,6 +95,17 @@ def test_a_silent_phone_nobody_can_call_gets_longer() -> None:
     assert got == {A: "it has gone quiet"}
 
 
+def test_a_phone_the_driver_does_not_count_is_kept() -> None:
+    n = Node()
+    n.ip = {}
+
+    def run(cmd: list[str]) -> str:
+        return n.run(cmd).replace("rx packets", "something else")
+
+    before = {A: [0.0, 0.0], B: [0.0, 0.0]}
+    assert left.gone("wlan0", before, 9000.0, run, n.wait) == ({}, {})
+
+
 def test_only_that_phone_is_removed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

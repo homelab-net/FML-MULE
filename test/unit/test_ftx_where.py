@@ -39,6 +39,18 @@ def test_a_phone_that_left_without_a_word_is_not_counted() -> None:
     assert w.heard("wlan0", lambda *_a: dump.encode()) == [(FAR, -60, 4.0)]
 
 
+def test_a_phone_that_moved_is_not_counted_where_it_is_still_listed() -> None:
+    """BB-74: the old node says that it was active a moment ago."""
+
+    def run(cmd: list[str], _data: bytes = b"") -> bytes:
+        if cmd[0] == "bridge":
+            return f"{NEAR} dev bat0 master br0\n{FAR} dev wlan0 master br0\n".encode()
+        head = "Station {} (on wlan0)\n\tinactive time:\t0 ms\n\tsignal:\t-50 dBm\n"
+        return (head.format(NEAR) + head.format(FAR)).encode()
+
+    assert [p[0] for p in w.heard("wlan0", run)] == [FAR]
+
+
 def test_a_phone_that_moved_counts_only_at_its_new_node() -> None:
     nodes = [
         {"node": "mule-1", "id": "a", "phones": [(NEAR, -30, 50.0)]},

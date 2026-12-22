@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ftx_ap_left
 import ftx_status
 
 #: This node's phones, strongest first, for the TAK host.
@@ -68,7 +69,8 @@ FETCH_TIMEOUT_S = 2
 #: Another node's file older than this says nothing about who is there now.
 STALE_S = 90
 FILE_LIMIT = 64 * 1024
-#: A phone silent for longer has left, whatever the access point still lists.
+#: A phone silent for longer has left, whatever the access point still lists. The
+#: Pi's own driver never says so long (BB-74): there, ftx_ap_left.py removes it.
 SILENT_S = 120.0
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 
@@ -130,9 +132,13 @@ def heard(
 ) -> list[tuple[str, int, float]]:
     """Return this access point's phones and their signal, strongest first."""
     dump = run([IW, "dev", interface, "station", "dump"]).decode(errors="replace")
+    # A phone the bridge has since heard on another node is only listed here.
+    moved = ftx_ap_left.elsewhere(
+        interface, lambda cmd: run(cmd).decode(errors="replace")
+    )
     out = []
     for mac, (given, silent) in stations(dump).items():
-        if silent > SILENT_S:
+        if silent > SILENT_S or mac in moved:
             continue
         dbm = given
         if dbm is None and MAC.fullmatch(mac):
