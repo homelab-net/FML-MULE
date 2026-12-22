@@ -595,8 +595,8 @@ Settings, TAK Server:
   same phone, not the MULE's server.
 - **Firmware 2.7.26.** From 2.8.0 the app sends TAK traffic on the newer port
   78 format, which the gateway does not read (B-19).
-- **Maps:** the Meshtastic app can import the portal's offline `.mbtiles` file
-  (Map settings, Import MBTiles) and shows radio positions on it; TAK users
+- **Maps:** the Meshtastic app can import a whole map file, `.mbtiles`, copied from
+  the MULE by cable (Map settings, Import MBTiles) and shows radio positions on it; TAK users
   relayed from the server show in iTAK, not in the Meshtastic app.
 
 **Map pins over LoRa, both ways** (*simulated only*: two simulated radios
@@ -1067,8 +1067,15 @@ time the wizard's page is opened, so block from the wizard.
   `maps.<domain>` with its own address, so a phone loads tiles from the node it
   is connected to and keeps its map when HaLow between the nodes drops.
 - **ATAK, for leaving Wi-Fi: the offline copy.** Anyone who may walk out of
-  range also downloads `http://maps.<domain>/maps/<id>.mbtiles` and moves it
-  to `atak/imagery/` (or opens it with ATAK). It then works with no network.
+  range also needs the whole map file. It comes by cable only, so that nobody
+  slows the Wi-Fi with gigabytes (Program Owner, 2026-12-22):
+  1. Unplug any mule-to-mule cable and connect a laptop to the MULE's Ethernet port.
+  2. Wait up to a minute, then open `http://169.254.77.N/`, N being the node's number,
+     and download the map. The laptop needs no address set.
+  3. Copy the file to the phone's `atak/imagery/` folder, or open it with ATAK. It then
+     works with no network.
+
+  A phone with its own Ethernet adapter may get no address this way (*untested*).
 - **iTAK, live map:** save each map's source file from the join page or the
   portal. In iTAK open Settings, Map Source, the plus sign, Add Map Source, and
   pick the file; once for each map. Add Map Source takes the `.xml` file only: a

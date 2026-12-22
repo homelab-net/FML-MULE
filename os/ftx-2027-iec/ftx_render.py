@@ -997,8 +997,7 @@ def values_for(
         "\n".join(
             f"<li><b>{html.escape(str(m['title']))}</b> "
             f"(zoom {m['min_zoom']}-{m['max_zoom']}): "
-            f'<a href="/sources/{m["id"]}.xml">live map for ATAK and iTAK</a> | '
-            f'<a href="/maps/{m["id"]}.mbtiles">offline copy for ATAK</a>'
+            f'<a href="/sources/{m["id"]}.xml">live map for ATAK and iTAK</a>'
             f"<br><small>{html.escape(str(m['attribution']))}</small></li>"
             for m in maps
         )
