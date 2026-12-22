@@ -1,0 +1,11 @@
+# FTX 2027 experimental node ${node_name}: Program Owner, 2026-12-22.
+[Unit]
+Description=Record temperature and power warnings every minute (FTX experimental)
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

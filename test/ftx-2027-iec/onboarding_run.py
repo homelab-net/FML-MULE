@@ -400,6 +400,8 @@ def map_file(base: str, go: str) -> str:
     """Download the first map file the join page offers, as a phone does."""
     _, url, page = Browser(base).ask(go + "join.html")
     file = re.search(r'href="(/sources/[^"]+\.xml)"', page.decode())
+    if not file and b"/sources/" in page:
+        raise RuntimeError("the join page shows its map buttons as code")
     if not file:
         return "no maps on this node"
     status, _, body = Browser(base).ask(urllib.parse.urljoin(url, file[1]))

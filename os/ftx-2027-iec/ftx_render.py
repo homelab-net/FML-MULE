@@ -764,7 +764,7 @@ def read_secrets(path: Path) -> dict[str, str]:
 
 
 #: Values that are HTML already, built and escaped in values_for.
-HTML_VALUES = frozenset({"map_rows"})
+HTML_VALUES = frozenset({"map_rows", "map_steps_iphone", "map_steps_android"})
 
 
 def _fill(name: str, values: dict[str, Any]) -> str:
@@ -841,6 +841,8 @@ def plan(
         "etc/nginx/snippets/ftx-map-service.conf": "nginx-map-service.conf",
         "etc/fml-ftx/martin.yaml": "martin.yaml",
         "etc/systemd/system/ftx-martin.service": "units/ftx-martin.service",
+        # Close-up views past the deepest stored zoom (BB-87).
+        "etc/systemd/system/ftx-closeup.service": "units/ftx-closeup.service",
         "etc/chrony/conf.d/ftx.conf": "chrony-authority.conf"
         if n.role == "authority"
         else "chrony-access.conf",
@@ -857,6 +859,9 @@ def plan(
         "etc/systemd/system/ftx-clock-save.service": "units/ftx-clock-save.service",
         "etc/systemd/system/ftx-clock-save.timer": "units/ftx-clock-save.timer",
         "etc/systemd/system/ftx-status.timer": "units/ftx-status.timer",
+        # A week of temperature and power warnings (2026-12-22).
+        "etc/systemd/system/ftx-heat.service": "units/ftx-heat.service",
+        "etc/systemd/system/ftx-heat.timer": "units/ftx-heat.timer",
         # A hung board reboots itself (backlog B-22).
         "etc/systemd/system.conf.d/50-ftx-watchdog.conf": "system-watchdog.conf",
         # The log survives a restart (BB-64).
@@ -887,6 +892,11 @@ def plan(
                 "units/ftx-ots-bootstrap.service"
             ),
             "etc/systemd/system/ftx-setup.service": "units/ftx-setup.service",
+            # Gives the administrator's starting points to connected phones.
+            "etc/systemd/system/ftx-start-points.service": (
+                "units/ftx-start-points.service"
+            ),
+            "etc/systemd/system/ftx-start-points.path": "units/ftx-start-points.path",
             # Restarts a TAK process that runs but stopped answering (B-22).
             "etc/systemd/system/ftx-heal.service": "units/ftx-heal.service",
             "etc/systemd/system/ftx-heal.timer": "units/ftx-heal.timer",
@@ -995,8 +1005,7 @@ def values_for(
         "\n".join(
             f"<li><b>{html.escape(str(m['title']))}</b> "
             f"(zoom {m['min_zoom']}-{m['max_zoom']}): "
-            f'<a href="/sources/{m["id"]}.xml">live map for ATAK and iTAK</a> | '
-            f'<a href="/maps/{m["id"]}.mbtiles">offline copy for ATAK</a>'
+            f'<a href="/sources/{m["id"]}.xml">live map for ATAK and iTAK</a>'
             f"<br><small>{html.escape(str(m['attribution']))}</small></li>"
             for m in maps
         )
@@ -1013,6 +1022,7 @@ def values_for(
             # so a replacement radio needs no new unit (B-22).
             f"--dev {RADIO_LINK} --channel {lora['channel_name']} "
             f"--allow-primary --pli-interval {LORA_PLI_INTERVAL_S}"
+            " --pins-iphone-only /etc/fml-ftx/pins-iphone-only"
             + (" --relay-node-positions" if lora.get("relay_node_positions") else "")
         )
         if n.role == "authority" or n.index == STANDBY_INDEX:
@@ -1068,6 +1078,8 @@ def values_for(
     return {
         "node_name": n.name,
         "role": n.role,
+        "closer_zooms": CLOSER_ZOOMS,
+        "closest_zoom": CLOSEST_ZOOM,
         "br0_mac": node_mac(deployment, n.index, 1, n.identity),
         "bat0_mac": node_mac(deployment, n.index, 2, n.identity),
         "anchor_mac": node_mac(deployment, n.index, 3, n.identity),
@@ -1142,13 +1154,15 @@ def map_steps(maps: list[dict[str, Any]], phone: str) -> str:
     """
     if not maps:
         return ""
-    # Satellite is the main map, so it gets the button.
-    first, *others = sorted(maps, key=lambda m: "imagery" not in str(m["id"]))
-    title = html.escape(str(first["title"]))
-    rest = ", ".join(
-        f'<a href="/sources/{m["id"]}.xml">{html.escape(str(m["title"]))}</a>'
-        for m in others
+    # Satellite is the main map, so it comes first.
+    listed = sorted(maps, key=lambda m: "imagery" not in str(m["id"]))
+    buttons = "<br>\n".join(
+        f'<a class="button" href="/sources/{m["id"]}.xml">'
+        f"Get {html.escape(str(m['title']))}</a>"
+        for m in listed
     )
+    several = len(listed) > 1
+    again = " Do this once for each map." if several else ""
     how = {
         "iphone": "Open iTAK. Go to Settings, Map Source, the plus sign, then <b>Add "
         "Map Source</b>, and pick the file from Downloads.",
@@ -1156,13 +1170,10 @@ def map_steps(maps: list[dict[str, Any]], phone: str) -> str:
         "from Downloads.",
     }[phone]
     return (
-        "<h2>Add the map</h2>\n"
+        f"<h2>Add the map{'s' if several else ''}</h2>\n"
         "<p>This shows the exercise area without internet. You can do it later.</p>\n"
-        f'<ol>\n<li><a class="button" href="/sources/{first["id"]}.xml">Get the map'
-        "</a>"
-        + (f"<br>\n<small>Also: {rest}</small>" if rest else "")
-        + f"</li>\n<li>{how}</li>\n"
-        f"<li>Select <b>{title}</b> in the list of maps.</li>\n</ol>"
+        f"<ol>\n<li>{buttons}</li>\n<li>{how}{again}</li>\n"
+        "<li>Select the one to look at in the list of maps.</li>\n</ol>"
     )
 
 
@@ -1174,19 +1185,30 @@ def map_steps(maps: list[dict[str, Any]], phone: str) -> str:
 DHCP_LEASE = "45d"
 
 
+#: How many zooms past its deepest stored one a map is still drawn, enlarged
+#: (ftx_closeup.py, BB-87): at 5, 8 stored pixels fill a 256 pixel tile.
+CLOSER_ZOOMS = 5
+#: No map is drawn closer than this: about 6 cm a pixel at 40 degrees north.
+CLOSEST_ZOOM = 21
+
+
 def map_source_xml(m: dict[str, Any], domain: str) -> str:
     """Return an ATAK/iTAK custom map source for one map on the local node.
 
     Same shape as docs/evidence/TBR-MAP-01/2026-09-04-mule-local-tiles.xml, the
     file a real iTAK EUD rendered from on 2026-09-04. The host is a name, so the
     phone reaches whichever node answers maps.<domain> (FML-ADR-031).
+
+    The deepest zoom it names is past the stored one: a TAK app draws nothing
+    past it, and the node enlarges its last picture (ftx_closeup.py, BB-87).
     """
+    closest = max(int(m["max_zoom"]), min(m["max_zoom"] + CLOSER_ZOOMS, CLOSEST_ZOOM))
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         "<customMapSource>\n"
         f"  <name>{xml_escape(str(m['title']))}</name>\n"
         f"  <minZoom>{m['min_zoom']}</minZoom>\n"
-        f"  <maxZoom>{m['max_zoom']}</maxZoom>\n"
+        f"  <maxZoom>{closest}</maxZoom>\n"
         f"  <tileType>{m['format']}</tileType>\n"
         "  <tileUpdate>None</tileUpdate>\n"
         f"  <url>http://maps.{domain}/tiles/{m['id']}/{{$z}}/{{$x}}/{{$y}}</url>\n"
