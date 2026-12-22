@@ -14,6 +14,25 @@ this program needs them visible:
 
 ## Unreleased
 
+### People and pins over LoRa (bench)
+
+- Someone who leaves the Wi-Fi with their own radio stays one marker on the map,
+  from about two minutes after their phone goes silent (BB-84).
+- An edited pin crosses LoRa, and a pin over the airtime limit waits for its turn
+  (BB-85). A setting sends pins to iPhones only, for about twice as many.
+- The setup page marks a radio whose name has no account "Not signed up". It is
+  still let in (Program Owner, 2026-12-22).
+- A node that hears the host on LoRa only says so on its status page (BB-86).
+
+### Places on the map (bench)
+
+- The administrator can choose up to 50 starting points, from the places on the node
+  or dropped on a map. Every phone gets them, now or when it joins.
+- An edited place in the mission "Team points" reaches everyone without a Send.
+  Notes on anything else stay private until sent (Program Owner, 2026-12-22; BB-82).
+- Someone on iTAK can take a place out of a mission, or leave one, without a server
+  error.
+
 ### Takeover: sooner, and never behind a host that is not serving (bench)
 
 - Two nodes that both believe they are the host compare takeover numbers before
@@ -30,6 +49,14 @@ this program needs them visible:
   (BB-78), and joining signs that browser in to the map (BB-79).
 - The join page is on https, after one browser warning a person accepts (Program
   Owner, 2026-12-21). The window a phone opens by itself only says where to go.
+- A map from a node no longer goes blank when a person zooms in past its deepest
+  stored zoom: the node enlarges its last picture (BB-87). The join page has a
+  button for each map, where it showed code (BB-88).
+- Whole map files go to people only over a node's Ethernet port, at
+  `http://169.254.77.N/`, no longer over Wi-Fi (Program Owner, 2026-12-22). Nodes still
+  copy maps from each other.
+- The setup page downloads satellite to zoom 16, not 18: its source has nothing
+  closer, so the download could never finish (BB-89).
 - A phone keeps its address for 45 days, not 4 hours: after a move, its first node
   could give the address to someone else (BB-81).
 - A phone that was once given a second address no longer changes address, and loses

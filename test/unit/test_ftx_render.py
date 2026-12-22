@@ -414,6 +414,37 @@ def test_map_source_points_at_the_local_tile_route() -> None:
     assert "http://maps.ftx.lan/tiles/usgs-imagery/{$z}/{$x}/{$y}" in xml
 
 
+@pytest.mark.parametrize(
+    ("stored", "named"), [(10, "15"), (16, "21"), (18, "21"), (22, "22")]
+)
+def test_a_map_is_drawn_closer_than_it_is_stored(stored: int, named: str) -> None:
+    """BB-87: iTAK draws an empty grid past the deepest zoom the source names."""
+    m = {**r.resolve_maps(dep())[0], "max_zoom": stored}
+    parsed = ET.fromstring(r.map_source_xml(m, "ftx.lan"))  # noqa: S314 (built here)
+    assert parsed.findtext("maxZoom") == named
+
+
+def test_a_tile_past_the_stored_zoom_goes_to_the_close_up_service(
+    tmp_path: Path,
+) -> None:
+    """BB-87: both map ingresses, on every node, with one pair of limits."""
+    for name in ("mule-a", "mule-b"):
+        out = tmp_path / name
+        r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+        tiles = (out / "etc/nginx/snippets/ftx-map-service.conf").read_text()
+        far, near = (b.split("\n}")[0] for b in tiles.split("location ~ ")[1:])
+        assert "(?:[0-9]|1[0-3])" in far and "127.0.0.1:3000/$1" in far
+        # A map that stops at zoom 12 or sooner is drawn closer too.
+        assert "error_page 404 = @closer;" in far
+        assert "proxy_pass http://127.0.0.1:8093;" in tiles.split("@closer {")[1]
+        assert "proxy_pass http://127.0.0.1:8093;" in near
+        assert "error_page 502 504 = @stored_only;" in near
+        unit = (out / "etc/systemd/system/ftx-closeup.service").read_text()
+        assert f"--most {r.CLOSER_ZOOMS} --deepest {r.CLOSEST_ZOOM}\n" in unit
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert " ftx-martin ftx-closeup " in install and " python3-pil " in install
+
+
 def test_a_map_title_cannot_break_its_map_source() -> None:
     """The source goes to phones, inside their connection files too (B-7)."""
     title = 'Roads & Rivers <draft> "B"'
@@ -444,15 +475,31 @@ def test_an_unreadable_node_file_stops_install_before_mesh_files_go(
     assert good.returncode == 0 and "read [wlan1 wmesh0]" in good.stdout
 
 
-def test_the_portal_offers_the_live_map_source_first(tmp_path: Path) -> None:
+def test_whole_map_files_go_to_people_by_cable_only(tmp_path: Path) -> None:
+    """Program Owner, 2026-12-22: "via Ethernet connection only"."""
+    for name, cable in (("mule-a", "169.254.77.1"), ("mule-b", "169.254.77.2")):
+        out = tmp_path / name
+        r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+        conf = (out / "etc/nginx/sites-available/ftx-portal").read_text()
+        wifi, wired = conf.split("listen 80;")
+        maps = wifi.split("location /maps/ {")[1].split("\n    }")[0]
+        # The other nodes still copy maps from here.
+        assert "allow 10.77.0.0/24;" in maps and "deny all;" in maps
+        assert "autoindex" not in maps
+        assert "allow 169.254.0.0/16;\n    deny all;" in wired
+        assert wired.count("allow ") == 1
+        page = (out / "var/lib/fml-ftx/www/index.html").read_text()
+        assert ".mbtiles" not in page
+        assert f"http://{cable}/" in page and f"http://{cable}/" in wifi
+
+
+def test_the_portal_offers_the_live_map_source(tmp_path: Path) -> None:
     # The Program Owner chose the node's live map source as the main ATAK path
-    # (2026-12-14), with the offline file for leaving Wi-Fi.
+    # (2026-12-14).
     r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
     page = (tmp_path / "var/lib/fml-ftx/www/index.html").read_text()
     for m in r.resolve_maps(dep()):
-        live = page.index(f'href="/sources/{m["id"]}.xml"')
-        offline = page.index(f'href="/maps/{m["id"]}.mbtiles"')
-        assert live < offline
+        assert f'href="/sources/{m["id"]}.xml"' in page
 
 
 def test_the_map_source_is_served_as_a_download(tmp_path: Path) -> None:
@@ -951,7 +998,7 @@ def test_map_service_has_stable_tile_contract(tmp_path: Path, name: str) -> None
     assert "alias /var/lib/fml-ftx/maps/manifest.json;" in snippet
     assert "proxy_pass http://127.0.0.1:3000/$1;" in snippet
     assert '})$" {' in snippet
-    assert snippet.count(chr(36)) == 2
+    assert snippet.count(chr(36)) == 6
     assert "location /tiles/ { return 404; }" in snippet
     config = json.loads(
         (tmp_path / "var/lib/fml-ftx/www/ftx-map-config.json").read_text()
@@ -1517,6 +1564,16 @@ def test_a_phone_s_internet_check_reaches_the_common_page(tmp_path: Path) -> Non
         assert "<code>ots.ftx.lan</code>" in join and "<form" not in join
 
 
+def test_the_finished_join_page_has_map_buttons_not_their_code(tmp_path: Path) -> None:
+    """BB-88: the buttons were right alone, and escaped once in the page."""
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    page = (tmp_path / "var/lib/fml-ftx/www/join.html").read_text()
+    assert "&lt;" not in page
+    for m in r.resolve_maps(dep()):
+        # Once for an iPhone and once for an Android phone.
+        assert page.count(f'class="button" href="/sources/{m["id"]}.xml"') == 2
+
+
 def test_the_join_page_ends_with_the_map_once_there_is_one() -> None:
     maps = [
         {"id": "aor-topo", "title": "Topographic"},
@@ -1524,8 +1581,11 @@ def test_the_join_page_ends_with_the_map_once_there_is_one() -> None:
     ]
     page = r.map_steps(maps, "iphone")
     assert 'class="button" href="/sources/aor-imagery.xml"' in page
-    assert 'href="/sources/aor-topo.xml">Topographic' in page
+    assert 'class="button" href="/sources/aor-topo.xml">Get Topographic' in page
+    assert page.index("aor-imagery") < page.index("aor-topo")
     assert "Satellite &lt;1&gt;" in page and "Add Map Source" in page
+    assert "once for each map" in page
+    assert "once for each map" not in r.map_steps(maps[:1], "iphone")
     assert "Import Manager" in r.map_steps(maps, "android")
     assert r.map_steps([], "iphone") == ""
 
@@ -1678,3 +1738,14 @@ def test_check_with_secrets_refuses_a_mesh_link_without_its_passphrase(
     sae.write_text("WIFI_PSK=example-only-passphrase\nMESH_SAE=example-mesh-pass\n")
     sae.chmod(0o600)
     assert r.main([*args, "--secrets", str(sae)]) == 0
+
+
+def test_the_gateway_knows_every_option_its_unit_gives_it() -> None:
+    """One it does not know stops LoRa on every node (review of PR 376)."""
+    root = Path(__file__).resolve().parents[2]
+    render = (root / "os/ftx-2027-iec/ftx_render.py").read_text("utf-8")
+    start = render.index('gw_args = ""')
+    given = set(re.findall(r"--[a-z][a-z-]+", render[start : start + 4000]))
+    gateway = (root / "test/bench/fml-lora-gw.py").read_text("utf-8")
+    assert "--pins-iphone-only" in given
+    assert [o for o in sorted(given) if f'"{o}"' not in gateway] == []

@@ -58,9 +58,10 @@ available.
 ### Maps
 
 - **ATAK:** tap "live map" on the enroll page and open it with Import
-  Manager. If you may leave Wi-Fi range, also download the offline map file
-  there and open it with ATAK.
-- **iTAK:** import the map source from the enroll page, then use iTAK's
+  Manager. If you may leave Wi-Fi range, also ask the administrator for the
+  offline map file and open it with ATAK.
+- **iTAK:** save each map's file from the join page. In iTAK: Settings, Map
+  Source, plus sign, **Add Map Source**, pick the file. Then use iTAK's
   download-area tool while on the Wi-Fi.
 
 ### With your own Meshtastic radio (*simulated only*)
@@ -71,12 +72,14 @@ available.
 - iPhone, Meshtastic app, Settings, TAK Server: Read-Only Mode **off**; do
   **not** press "Fix Channel".
 - Out of Wi-Fi range, positions and chat still reach the team over the radio,
-  at most one position every two minutes.
+  at most one position every two minutes. The first can take three minutes
+  after you leave the Wi-Fi.
 
 ### When something goes wrong
 
-- **Server shows disconnected:** stay put a few minutes. The app reconnects
-  by itself, including after the backup node takes over as host.
+- **Server shows disconnected:** wait five minutes. The app reconnects by
+  itself, including after the backup node takes over as host. Still
+  disconnected: move to the other node's Wi-Fi, or use your own radio.
 - **Map blank:** you are probably out of Wi-Fi range; use the offline map
   file.
 - **Nothing works:** use the exercise's normal radio procedure and tell the
