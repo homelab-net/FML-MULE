@@ -1,0 +1,7 @@
+# FTX 2027 experimental node ${node_name}: one line of heat and power history.
+[Unit]
+Description=Record this node's temperature and power warnings (FTX experimental)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/fml-ftx/ftx_heat.py log

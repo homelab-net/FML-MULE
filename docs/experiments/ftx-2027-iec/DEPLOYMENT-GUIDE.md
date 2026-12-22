@@ -1448,6 +1448,18 @@ secrets, callsigns, uids and phones' MAC addresses and host names taken out; it
 still names the exercise and the nodes, so
 keep it out of public places and out of this repository.
 
+**Heat and power.** The status page shows each node's temperature: a warning from
+75 C, red from 80 C, where a Pi 4 slows itself down. It also says when the power
+supply is too weak. Each node keeps a reading a minute for a week in
+`/var/lib/fml-ftx/heat/`, and the file above includes them. For one line a day:
+
+```sh
+python3 /opt/fml-ftx/ftx_heat.py show
+```
+
+A Pi does not measure the power it draws or what a battery has left. That takes a
+USB-C power meter.
+
 | Symptom | Look at |
 | --- | --- |
 | Phone gets no address | `journalctl -u dnsmasq -u ftx-hostapd` on that node; `ip link show br0`. |

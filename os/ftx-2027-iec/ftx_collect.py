@@ -197,6 +197,8 @@ def gather(
         p = state / name
         if p.exists():
             files[f"state/{name}"] = p.read_text()
+    for p in sorted((state / "heat").glob("*.csv")):
+        files[f"heat/{p.name}"] = p.read_text()
     if outage_file.exists():
         files["state/failover.json"] = outage_file.read_text()
     secrets = secret_values(conf)

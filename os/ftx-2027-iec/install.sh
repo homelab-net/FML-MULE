@@ -668,6 +668,7 @@ fi
 install -m 0755 "$HERE/ftx_status.py" "$PREFIX/ftx_status.py"
 install -m 0755 "$HERE/ftx_heal.py" "$PREFIX/ftx_heal.py"
 install -m 0755 "$HERE/ftx_clock.py" "$PREFIX/ftx_clock.py"
+install -m 0755 "$HERE/ftx_heat.py" "$PREFIX/ftx_heat.py"
 
 # --- render and apply ---------------------------------------------------------
 say "render configuration"
@@ -782,7 +783,7 @@ if [ "$OFFLINE" -eq 0 ]; then
   systemctl daemon-reexec
   systemctl daemon-reload
 fi
-units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go dnsmasq ftx-leases nginx chrony ftx-martin ftx-status.timer ftx-clock-save.timer ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
+units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go dnsmasq ftx-leases nginx chrony ftx-martin ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer ftx-host-gate ftx-peer"
 else

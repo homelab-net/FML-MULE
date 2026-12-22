@@ -18,6 +18,8 @@ this program needs them visible:
 
 - Two nodes that both believe they are the host compare takeover numbers before
   either serves, so the one with the newer records wins a joint start (BB-68).
+- The status page shows each node's temperature, and each node keeps a week of
+  temperature and power warnings (`ftx_heat.py`; Program Owner, 2026-12-22).
 - The TAK map shows each node at the phone it hears best, and at its last known
   place when it hears none (Program Owner, 2026-12-21). Not a GPS fix.
 - Each node is drawn 5 m east of that phone, so the person's own marker does not
