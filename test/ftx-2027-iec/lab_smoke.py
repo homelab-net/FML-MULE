@@ -726,6 +726,16 @@ def check_start_points(
         late, late_reader = arrive(f"START-L-{run}")
         got = notes(late_reader.read(6))
         results.add("coming back does not repeat them", not any(got.values()))
+        late.sendall(sa(f"START-L-{run}", f"BRAVO-START-L-{run}", 38.06, -98.14))
+        time.sleep(2)
+        late.close()
+        time.sleep(3)
+        ftx_start_points.share("Smoke test", listed(edited))
+        time.sleep(8)
+        late, late_reader = arrive(f"START-L-{run}")
+        off = [e for e in late_reader.read(6) if e.get("type") == "t-x-d-d"]
+        gone = {link.get("uid") for e in off for link in e.iter("link")}
+        results.add("a phone that was away is told a point was taken off", keep in gone)
         late.close()
     finally:
         ftx_start_points.share("", [])

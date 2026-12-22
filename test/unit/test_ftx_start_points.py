@@ -49,16 +49,16 @@ def off(uid: str, made: int | None = None) -> str:
 
 def test_only_what_changed_gets_a_new_number(tmp_path: Path) -> None:
     path = tmp_path / "points.json"
-    save = lambda points, at, again=False: sp.share(  # noqa: E731
-        "Start", points, again, path, lambda: at
-    )
+    save = lambda points, at: sp.share("Start", points, path, lambda: at)  # noqa: E731
     first = save([point(A), point(B)], 100)
     assert [p["made"] for p in first["points"]] == [100, 100]
     changed = save([point(A), point(B, note="new note")], 200)
     assert [p["made"] for p in changed["points"]] == [100, 200]
     # A clock that went back must not make a number that was used before.
-    again = save([point(A), point(B, note="new note")], 50, True)
-    assert [p["made"] for p in again["points"]] == [201, 201]
+    again = save([point(A), point(B, note="newer")], 50)
+    assert [p["made"] for p in again["points"]] == [100, 201]
+    # What a team wrote on a point is not lost when the list is shared again.
+    assert save([point(A), point(B, note="newer")], 250) == again
     fewer = save([point(A)], 300)
     assert fewer["removed"] == [{"uid": B, "made": 300}]
     back = save([point(A), point(B)], 400)
@@ -179,6 +179,28 @@ def test_an_arriving_phone_is_sent_them_with_fresh_times(
     start = ET.fromstring(got[A]).get("start") or ""  # noqa: S314
     age = datetime.now(UTC) - datetime.fromisoformat(start)
     assert abs(age.total_seconds()) < 60
+
+
+@pytest.mark.parametrize(
+    ("since", "newest", "told"),
+    [
+        (3, 2, True),  # taken off while it was away
+        (4, 2, False),  # it was there and heard it
+        (0, 2, False),  # a new phone never had it
+        (3, 5, False),  # somebody put it back since
+    ],
+)
+def test_a_phone_that_was_away_is_told_a_point_was_taken_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, since: int, newest: int, told: bool
+) -> None:
+    path = tmp_path / "points.json"
+    sp.share("S", [point(B)], path=path, clock=lambda: 5)
+    sp.share("", [], path=path, clock=lambda: 6)
+    monkeypatch.setattr(sp, "_versions", lambda _s, _u: [(newest, B, _ours(5, B))])
+    monkeypatch.setattr(sp, "_removals", lambda _s: [(4, off(B, 6))])
+    got = sp.waiting(None, since, pr.removed, path)
+    assert (list(got) == [B]) == told
+    assert not told or pr.removed([(1, got[B])]) == {B: 1}
 
 
 # --- around it -------------------------------------------------------------------

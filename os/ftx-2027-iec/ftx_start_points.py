@@ -11,7 +11,9 @@ OpenTAKServer's history carries the same number, so everything is compared by th
 order it was stored in and no phone's clock matters:
 
 - someone's later edit is the point from then on, and a later removal removes it;
-- sharing the list again gives every point a new number, so all phones get it.
+- sharing the list again numbers only what the administrator changed, so what a
+  team wrote on another point is not lost;
+- a phone that was away is told of the removals it missed when it returns.
 
 The list is copied to the standby (ftx_replica.STATE_FILES) and does not depend on
 how long OpenTAKServer keeps its history. The points carry ftx_team_points.AUTO_TAG,
@@ -133,12 +135,8 @@ def updated(
     name: str,
     points: list[dict[str, Any]],
     now: float,
-    again: bool = False,
 ) -> dict[str, Any]:
-    """Return the list with these points, numbering what is new or changed.
-
-    ``again`` numbers every point anew, which gives them all to every phone.
-    """
+    """Return the list with these points, numbering what is new or changed."""
     new = [checked(p) for p in points]
     if len(new) > MOST:
         raise ListError(f"at most {MOST} points, not {len(new)}")
@@ -153,7 +151,7 @@ def updated(
     listed = []
     for p in new:
         had = before.get(p["uid"])
-        same = had is not None and not again and had == p | {"made": had["made"]}
+        same = had is not None and had == p | {"made": had["made"]}
         listed.append(p | {"made": had["made"] if same and had else made})
     kept = {p["uid"] for p in new}
     left = [{"uid": u, "made": made} for u in before if u not in kept]
@@ -164,14 +162,13 @@ def updated(
 def share(
     name: str,
     points: list[dict[str, Any]],
-    again: bool = False,
     path: Path = LIST,
     clock: Callable[[], float] = time.time,
 ) -> dict[str, Any]:
     """Save the list for ftx-start-points.service to share, and return it."""
     from ftx_durable import publish_bytes
 
-    listed = updated(read(path), name, points, clock(), again)
+    listed = updated(read(path), name, points, clock())
     text = json.dumps(listed, indent=1, ensure_ascii=False)
     # The folder lets only the setup page and OpenTAKServer in.
     publish_bytes(path, text.encode("utf-8"), public=True)
@@ -264,6 +261,26 @@ def due(
     return out
 
 
+def _missed_removals(
+    gone_points: list[dict[str, Any]],
+    versions: Iterable[tuple[int, str, str]],
+    gone: dict[str, int],
+    since: int,
+) -> list[dict[str, Any]]:
+    """Return what was taken off the list while a phone seen before was away.
+
+    Not one that somebody has put back since.
+    """
+    newest: dict[str, int] = {}
+    for number, uid, _ in versions:
+        newest[uid] = max(number, newest.get(uid, 0))
+    return [
+        p
+        for p in gone_points
+        if 0 < since < gone.get(p["uid"], 0) > newest.get(p["uid"], 0)
+    ]
+
+
 def _versions(session: Any, uids: list[str]) -> list[tuple[int, str, str]]:  # noqa: ANN401
     """Return what everyone was told of these points: place, ID and event."""
     from opentakserver.models.CoT import CoT
@@ -296,14 +313,17 @@ def waiting(
     removed: Callable[[Iterable[tuple[int, str]]], dict[str, int]],
     path: Path = LIST,
 ) -> dict[str, str]:
-    """Return the message for each point an arriving phone has not had, by ID."""
-    points = read(path)["points"]
-    if not points:
+    """Return the message for each point or removal an arriving phone missed, by ID."""
+    listed = read(path)
+    points, off = listed["points"], listed["removed"]
+    if not points and not off:
         return {}
-    versions = _versions(session, [p["uid"] for p in points])
+    versions = _versions(session, [p["uid"] for p in (*points, *off)])
+    gone = removed(_removals(session))
     now = datetime.now(UTC)
-    todo = due(points, versions, removed(_removals(session)), since)
-    return {p["uid"]: message(p, now) for p in todo}
+    return {p["uid"]: message(p, now) for p in due(points, versions, gone, since)} | {
+        p["uid"]: removal(p, now) for p in _missed_removals(off, versions, gone, since)
+    }
 
 
 def unshared(session: Any, listed: dict[str, Any]) -> list[str]:  # noqa: ANN401
