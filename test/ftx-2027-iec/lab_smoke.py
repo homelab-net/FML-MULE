@@ -51,7 +51,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "os" / "ftx-2027-iec"))
-import ftx_team_points  # noqa: E402 (path set just above)
+import ftx_start_points  # noqa: E402 (path set just above)
+import ftx_team_points  # noqa: E402
 import ots_bootstrap  # noqa: E402
 from ftx_setup import host_opener  # noqa: E402
 
@@ -665,6 +666,72 @@ def check_team_edits(
         stream.close()
 
 
+def check_start_points(
+    host: str, creds: dict[str, tuple[Path, Path]], results: Results
+) -> None:
+    """Share starting points as the setup page does; every phone gets them once."""
+    if ftx_start_points.read()["points"]:
+        print("SKIP  starting points: this node has a list in use")
+        return
+    run = secrets.token_hex(3)
+    keep, edited, dropped = (str(uuid.uuid4()) for _ in range(3))
+
+    def arrive(uid: str) -> tuple[ssl.SSLSocket, EventReader]:
+        phone = cot_connect(host, *creds["bravo"])
+        phone.sendall(sa(uid, f"BRAVO-{uid}", 38.06, -98.14))
+        return phone, EventReader(phone)
+
+    def notes(events: list[ET.Element]) -> dict[str, list[str | None]]:
+        ours = {keep: [], edited: [], dropped: []}
+        for e in events:
+            if e.get("uid") in ours:
+                ours[e.get("uid")].append(e.findtext("detail/remarks"))
+        return ours
+
+    def listed(*uids: str) -> list[dict[str, object]]:
+        return [
+            {"uid": u, "label": "TEST", "note": "start", "lat": 38.02, "lon": -97.98}
+            for u in uids
+        ]
+
+    here, reader = arrive(f"START-H-{run}")
+    time.sleep(2)
+    try:
+        ftx_start_points.share("Smoke test", listed(keep, edited, dropped))
+        got = notes(reader.read(12))
+        results.add(
+            "connected phones get new starting points",
+            all(v == ["start"] for v in got.values()),
+            str(list(got.values())),
+        )
+        ftx_start_points.share("Smoke test", listed(keep, edited))
+        here.sendall(point(edited, "somebody's own note"))
+        off = [e for e in reader.read(10) if e.get("type") == "t-x-d-d"]
+        gone = {link.get("uid") for e in off for link in e.iter("link")}
+        results.add(
+            "a point taken off the list is taken off the map",
+            dropped in gone and keep not in gone,
+        )
+        late, late_reader = arrive(f"START-L-{run}")
+        got = notes(late_reader.read(8))
+        results.add(
+            "a new phone gets each point once, and somebody's later note",
+            got == {keep: ["start"], edited: ["somebody's own note"], dropped: []},
+            str(list(got.values())),
+        )
+        late.sendall(sa(f"START-L-{run}", f"BRAVO-START-L-{run}", 38.06, -98.14))
+        time.sleep(2)
+        late.close()
+        time.sleep(3)
+        late, late_reader = arrive(f"START-L-{run}")
+        got = notes(late_reader.read(6))
+        results.add("coming back does not repeat them", not any(got.values()))
+        late.close()
+    finally:
+        ftx_start_points.share("", [])
+        here.close()
+
+
 def main(argv: list[str]) -> int:
     """Run every check; exit 0 only if all pass."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -814,6 +881,7 @@ def main(argv: list[str]) -> int:
         sb.close()
         check_missed_points(a.host, creds, res)
         check_team_edits(a.host, creds, res)
+        check_start_points(a.host, creds, res)
 
     for m in required_maps(MAPS, res):
         tile_check(a.maps_host, m.stem, res)

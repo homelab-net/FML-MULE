@@ -97,12 +97,13 @@ def last_shared(session: Any, uid: str) -> str | None:  # noqa: ANN401
 
 def share_edit(soup: Any, event: Any, sender: str | None, session: Any) -> bool:  # noqa: ANN401
     """Make an edit of a team point one for everyone; say whether it did."""
+    if not sender:
+        return False  # the server's own, such as a starting point: it keeps its tag
     # A phone can keep the tag of a version it received. Its own Send is a Send.
     for old in event.find_all(AUTO_TAG):
         old.decompose()
     if (
-        not sender
-        or not is_point(event, sender)
+        not is_point(event, sender)
         or not only_to_itself(event, sender)
         or not in_team_mission(session, event.attrs["uid"])
     ):

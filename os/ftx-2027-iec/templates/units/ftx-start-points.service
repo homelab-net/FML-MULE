@@ -1,0 +1,22 @@
+# FTX 2027 experimental node ${node_name}: give the administrator's starting
+# points to connected phones (ftx_start_points.py). It shares only what the TAK
+# server's history does not hold yet, so running it again changes nothing.
+# Started by ftx-start-points.path when the setup page saves the list, and at each
+# start, for a list saved just before the power went. Rendered by ftx_render.py.
+[Unit]
+Description=Share the starting points (FTX experimental)
+After=cot_parser.service eud_handler_ssl.service rabbitmq-server.service
+
+[Service]
+Type=oneshot
+User=ots
+Group=ots
+EnvironmentFile=/etc/fml-ftx/ots.env
+WorkingDirectory=/var/lib/ots
+ExecStart=/opt/fml-ftx/ots-venv/bin/python -m opentakserver.ftx_start_points
+# The parser makes its queue some seconds after it starts.
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

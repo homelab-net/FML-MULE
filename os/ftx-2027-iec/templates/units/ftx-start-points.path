@@ -1,0 +1,10 @@
+# FTX 2027 experimental node ${node_name}: share the starting points when the
+# setup page saves them. Rendered by ftx_render.py.
+[Unit]
+Description=Watch for a change to the FTX starting points
+
+[Path]
+PathChanged=/var/lib/fml-ftx/start/points.json
+
+[Install]
+WantedBy=multi-user.target

@@ -163,6 +163,12 @@ def test_a_place_outside_the_team_mission_stays_private(share: Any) -> None:  # 
     assert not share(xml(), sender=None)[0]
 
 
+def test_the_servers_own_points_keep_their_mark(share: Any) -> None:  # noqa: ANN401
+    """The mark keeps the starting points off LoRa (ftx_start_points.py)."""
+    text = xml(dest="", extra="<ftx_auto made='5'/>")
+    assert share(text, sender=None) == (False, str(Tag(text)))
+
+
 def test_a_version_that_says_nothing_new_is_not_shared_again(share: Any) -> None:  # noqa: ANN401
     """A phone may send back what it received, with new times and its own tags."""
     before = xml("second", dest="", extra="<ftx_auto/>")
