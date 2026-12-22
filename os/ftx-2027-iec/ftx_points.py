@@ -1137,7 +1137,10 @@ def from_chains(asked: Iterable[Layer], box: Box, fetch: Fetch) -> Found:
                 ),
                 "From the chain's own store finder",
             ]
-            name = _text(has.get("name")) or _text(has.get("brand"))
+            name, brand = _text(has.get("name")), _text(has.get("brand"))
+            if brand.casefold() not in name.casefold():
+                # Some chains name a store by its town or a number alone.
+                name = f"{brand} ({name})" if name else brand
             out[ident].append(
                 Place(
                     f"atp:{has['@spider']}/{has.get('ref') or f'{lat:.5f},{lon:.5f}'}",

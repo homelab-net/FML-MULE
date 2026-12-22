@@ -345,6 +345,19 @@ def test_a_chains_own_stores_are_read() -> None:
     assert not failed and "555-0100" not in " ".join(found["fuel"][0].details)
 
 
+def test_a_store_named_by_a_code_or_a_town_leads_with_its_brand() -> None:
+    fuel = {"@spider": "example_us", "brand": "Example", "amenity": "fuel"}
+    names = {"1": "SEI 1", "2": "EXAMPLE 2", "3": ""}
+    shops = [(38.0 + int(r) / 50, -98.0, fuel | {"ref": r, "name": n})
+             for r, n in names.items()]  # fmt: skip
+    found, _ = fp.gather(["fuel"], BOX, Sources(chains=world(*shops)))
+    assert {p.name for p in found["fuel"]} == {
+        "Example (SEI 1)",
+        "EXAMPLE 2",
+        "Example",
+    }
+
+
 def test_a_shared_list_down_marks_its_kinds_and_keeps_the_rest() -> None:
     src = Sources(overture=ConnectionResetError("reset"))
     found, failed = fp.gather(["police", "dams"], BOX, src)

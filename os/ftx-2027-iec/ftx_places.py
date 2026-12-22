@@ -1,9 +1,10 @@
 """Install, copy and list the places ftx_points.py downloads (TBR-DATA-01).
 
 A download becomes one set: a folder holding a KML file for each kind, the
-places.zip an Android phone takes, the page that lists them, and set.json. The
-folder is written whole, then the link ``current`` is moved to it, so a power
-cut leaves either the old set or the new one and never a mix of two areas.
+package of markers an iPhone takes for each, the places.zip an Android phone
+takes, the page that lists them, and set.json. The folder is written whole,
+then the link ``current`` is moved to it, so a power cut leaves either the old
+set or the new one and never a mix of two areas.
 
 The setup page's service, user ftx-setup, downloads (Fetch) and asks for the
 install; ftx_setup.py apply, as root, does it (install). An access node copies
@@ -23,9 +24,11 @@ import shutil
 import threading
 import time
 import urllib.error
+import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +47,8 @@ PACKAGE = "places.zip"
 MAX_BYTES = 32 << 20
 #: The package keeps one ID, so ATAK takes a new download as the same package.
 PACKAGE_UID = "8f1f5a52-6a0c-4f0e-9d3a-5b0c7e1d2027"
+#: How long a marker lasts from its download, so none fades in an exercise.
+MARKER_LIFE = timedelta(days=365)
 #: How long a finished download waits for other root steps, such as a map
 #: install that is hashing every store, before it says it was not installed.
 WAIT_S = 3600.0
@@ -271,6 +276,11 @@ def _publish(
     files = {e["file"]: data for e, data in entries if data}
     for name, data in files.items():
         publish_bytes(new / name, data, public=True)
+    for entry, data in entries:
+        if data:
+            kind = ftx_points.BY_ID[entry["id"]]
+            made = markers(kind, data, entry["day"])
+            publish_bytes(new / marker_name(kind), made, public=True)
     if files:
         publish_bytes(new / PACKAGE, package(files), public=True)
     publish_bytes(new / "index.html", page(listed).encode("utf-8"), public=True)
@@ -309,6 +319,65 @@ def package(files: dict[str, bytes]) -> bytes:
     return out.getvalue()
 
 
+def marker_name(kind: ftx_points.Layer) -> str:
+    """Return the name of a kind's package of markers."""
+    return Path(ftx_points.file_name(kind)).with_suffix(".zip").name
+
+
+def markers(kind: ftx_points.Layer, kml: bytes, day: str) -> bytes:
+    """Return one kind as a data package of TAK markers, for iTAK.
+
+    iTAK gives each package under Layers, Packages its own switch, and did not
+    show KML put inside one (docs/evidence/TBR-DATA-01/, 2026-12-21 and -22). An
+    ID is the same in every download, so a place taken again is the same marker.
+    """
+    space = "{http://www.opengis.net/kml/2.2}"
+    # KML orders a colour alpha, blue, green, red; TAK wants a signed ARGB number.
+    a, b, g, r = bytes.fromhex(kind.colour)
+    colour = str(int.from_bytes(bytes((a, r, g, b)), "big", signed=True))
+    start = date.fromisoformat(day)
+    times = {"time": start, "start": start, "stale": start + MARKER_LIFE}
+    stamps = {k: f"{v.isoformat()}T00:00:00.000Z" for k, v in times.items()}
+    root = ET.Element("MissionPackageManifest", version="2")
+    settings = ET.SubElement(root, "Configuration")
+    uid = str(uuid.uuid5(uuid.UUID(PACKAGE_UID), kind.ident))
+    ET.SubElement(settings, "Parameter", name="uid", value=uid)
+    title = f"{kind.tier} {kind.title}"
+    ET.SubElement(settings, "Parameter", name="name", value=title)
+    contents = ET.SubElement(root, "Contents")
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        doc = ET.fromstring(kml)  # noqa: S314 (size-capped)
+        for mark in doc.iter(f"{space}Placemark"):
+            about = mark.findtext(f"{space}description") or ""
+            where = mark.findtext(f"{space}Point/{space}coordinates") or ""
+            lon, lat = where.split(",")[:2]
+            # The last line is the place's own ID (ftx_points.kml).
+            own = str(uuid.uuid5(uuid.UUID(uid), about.rsplit("\n", 1)[-1]))
+            event = ET.Element(
+                "event", version="2.0", uid=own, type="b-m-p-s-m", how="h-g-i-g-o",
+                **stamps,
+            )  # fmt: skip
+            unknown = "9999999.0"
+            ET.SubElement(
+                event, "point", lat=lat, lon=lon, hae=unknown, ce=unknown, le=unknown
+            )
+            detail = ET.SubElement(event, "detail")
+            name = mark.findtext(f"{space}name") or "Unnamed"
+            ET.SubElement(detail, "contact", callsign=name)
+            ET.SubElement(detail, "remarks").text = about
+            ET.SubElement(detail, "archive")
+            ET.SubElement(detail, "color", argb=colour)
+            icon = f"COT_MAPPING_SPOTMAP/b-m-p-s-m/{colour}"
+            ET.SubElement(detail, "usericon", iconsetpath=icon)
+            entry = f"{own}/{own}.cot"
+            z.writestr(entry, ET.tostring(event, "utf-8", xml_declaration=True))
+            item = ET.SubElement(contents, "Content", ignore="false", zipEntry=entry)
+            ET.SubElement(item, "Parameter", name="uid", value=own)
+        z.writestr("MANIFEST/manifest.xml", ET.tostring(root, "unicode"))
+    return out.getvalue()
+
+
 # --- what people read ------------------------------------------------------------
 
 
@@ -333,7 +402,7 @@ def page(listed: dict[str, Any]) -> str:
         kind = by_id[e["id"]]
         title = html.escape(kind.title)
         if "file" in e:
-            title = f'<a href="{e["file"]}">{title}</a>'
+            title = f'<a href="{marker_name(kind)}">{title}</a>'
         about = ftx_points.note(kind, bool(e.get("second_best")))
         note = f"<br><small>{html.escape(about)}</small>" if about else ""
         rows += f"<li>{title}: {html.escape(line(e))}{note}</li>"
@@ -343,10 +412,9 @@ def page(listed: dict[str, Any]) -> str:
             "then in ATAK open Import Manager, Local SD, and pick "
             f"<b>{PACKAGE}</b> from Downloads.</p>"
             "<h2>iPhone, iTAK</h2><p>Download each kind you want below. For each, in "
-            "iTAK open Layers, the plus sign, Add Overlay, and pick the file. Not "
-            "yet tried on an iPhone.</p>"
-            "<p>Each kind is its own layer: show or hide it in the app's list. If "
-            "the area has changed, first delete the old place layers in the app; "
+            "iTAK open Layers, the plus sign, Add Mission Package, Local Device, and "
+            "pick the file. Show or hide each under Layers, Packages.</p>"
+            "<p>If the area has changed, first delete the old places in the app; "
             "this page cannot.</p>"
         )
     else:

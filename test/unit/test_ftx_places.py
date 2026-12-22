@@ -80,6 +80,7 @@ def test_a_set_is_installed_readable_and_packed_for_atak(tmp_path: Path) -> None
     )
     assert files(tmp_path) == {
         "1-hospitals.kml", "2-police.kml", "places.zip", "index.html", "set.json",
+        "1-hospitals.zip", "2-police.zip",
     }  # fmt: skip
     current = tmp_path / pl.CURRENT
     for p in current.iterdir():
@@ -94,6 +95,44 @@ def test_a_set_is_installed_readable_and_packed_for_atak(tmp_path: Path) -> None
             assert z.read(str(name)) == (current / str(name)).read_bytes()
         named = {p.get("name") for p in manifest.iter("Parameter")}
         assert named == {"uid", "name"}
+
+
+def test_each_kind_is_a_package_of_markers_for_itak(tmp_path: Path) -> None:
+    def read(name: str) -> tuple[dict, list[ET.Element]]:
+        with zipfile.ZipFile(tmp_path / pl.CURRENT / name) as z:
+            manifest = ET.fromstring(z.read("MANIFEST/manifest.xml"))  # noqa: S314
+            top = manifest.findall("Configuration/Parameter")
+            items = manifest.findall("Contents/Content")
+            names = [str(c.get("zipEntry")) for c in items]
+            assert {*names, "MANIFEST/manifest.xml"} == set(z.namelist())
+            events = [ET.fromstring(z.read(n)) for n in names]  # noqa: S314
+        assert [c.find("Parameter").get("value") for c in items] == [  # type: ignore[union-attr]
+            e.get("uid") for e in events
+        ]
+        return {p.get("name"): p.get("value") for p in top}, events
+
+    pl.install(ask({"hospitals": [place(1), place(2)], "police": [place()]}), tmp_path)
+    about, events = read("1-hospitals.zip")
+    assert about["name"] == "1 Hospitals"
+    assert len({e.get("uid") for e in events}) == len(events) == 2
+    for e, p in zip(events, (place(1), place(2)), strict=True):
+        point, detail = e.find("point"), e.find("detail")
+        assert point is not None and detail is not None
+        assert float(point.get("lat", 0)) == pytest.approx(p.lat, abs=1e-6)
+        assert float(point.get("lon", 0)) == pytest.approx(p.lon, abs=1e-6)
+        assert detail.find("contact").get("callsign") == p.name  # type: ignore[union-attr]
+        assert p.ident in str(detail.findtext("remarks"))
+        assert detail.find("color").get("argb") == "-65536"  # type: ignore[union-attr]
+        assert str(e.get("stale"))[:4] > str(e.get("start"))[:4]
+    other, _ = read("2-police.zip")
+    assert other["uid"] != about["uid"]
+    # A later download holds the same markers, in the same package.
+    pl.install(ask({"hospitals": [place(2)]}), tmp_path)
+    again, (same,) = read("1-hospitals.zip")
+    assert (again["uid"], same.get("uid")) == (about["uid"], events[1].get("uid"))
+    assert (
+        'href="1-hospitals.zip"' in (tmp_path / pl.CURRENT / "index.html").read_text()
+    )
 
 
 def test_a_failed_kind_keeps_the_same_areas_older_copy_and_says_so(
@@ -200,7 +239,7 @@ def test_a_power_cut_at_any_write_leaves_one_whole_set(
         pl.install(new, folder)
         assert states(pl.read_set(folder)) == {"police": ("ok", True)}
         assert len(list(folder.iterdir())) == 2
-    assert cuts == 5  # the layer, the package, the page, the list and the link
+    assert cuts == 6  # the layer, its markers, the package, page, list and link
 
 
 @pytest.mark.parametrize(

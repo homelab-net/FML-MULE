@@ -4,7 +4,8 @@
 
 The first build of `TBR-DATA-01`: `os/ftx-2027-iec/ftx_points.py` and
 `ftx_places.py`. The downloads below are real; the node, the phones and the
-exercise area are not. Nothing here ran on a Pi, and no phone has opened a layer.
+exercise area are not. Nothing here ran on a Pi. An iPhone opened three trial
+packages, below.
 The area is the synthetic point 38.03, -98.02 used throughout the tests. It is
 not an exercise location.
 
@@ -154,10 +155,30 @@ what this records, not that there is none.
 - Size: 34,000 generated places made a 9.3 MB request, installed in under a
   second, and a 0.2 MB `places.zip`. Real names repeat less and compress less.
 
+## Trial packages in iTAK
+
+The Program Owner imported three data packages on an iPhone the same evening
+(Layers, Add Mission Package; iTAK version not recorded). They were made by hand
+from a real download, before the node could make them: one package for each kind,
+each place a CoT spot marker (`b-m-p-s-m`) with its source and ID in the
+remarks. The screenshots are not committed, because they show a location.
+
+| Seen | Result |
+| --- | --- |
+| Each package is a row with its own switch under Layers, Packages | yes |
+| With one kind on, only its places are on the map; with all on, all are | yes |
+| Each kind keeps its own colour, and each place shows its name | yes |
+| The largest kind, 1,613 places, loads and draws | yes; its speed was not reported |
+| Places close together | iTAK's clustering shows a green circle with a count |
+
+A place's note, a restart, and a second import were not reported. The node now
+makes these packages itself (`ftx_places.markers`), and its own files have not
+been opened on a phone.
+
 ## Not shown
 
 - Any phone. That ATAK imports `places.zip`, that each file is one switch, and
   that a second import replaces the first are read from ATAK-CIV source. Whether
-  iTAK opens one of these files has not been tried. Owner test O-24.
+  iTAK opens a package taken from a node has not been tried. Owner test O-24.
 - That the places are where the lists say, or still open.
 - Speed on a Pi, and a copy over a real Wi-Fi mesh.

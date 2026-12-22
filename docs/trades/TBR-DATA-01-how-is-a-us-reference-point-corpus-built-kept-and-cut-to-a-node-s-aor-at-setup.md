@@ -108,7 +108,8 @@ the format itself to be worked out afterwards for ATAK, iTAK and WinTAK: each
 place appears as a dot on the map, "as a waypoint or point"; the places can be
 turned on or off; and a user has "the option to add notes for each one". The KML
 layers built so far are meant to give the first two. Whether a user can add a note to
-a place in one is not shown, and is part of B-45.
+a place in one is not shown, and is part of B-45. For iTAK they were replaced the
+same evening by packages of markers (section C).
 
 Items 2, 3, 6, 7 and 9 stand. The Program Owner chose to build it with no
 exercise task, as an exception to the feature rule in `AGENTS.md`: a January
@@ -181,13 +182,19 @@ layers and the USDA food-store list together are an estimated 30 to 80 MB more
    items in its marker list and the server's history. Not proposed.
    `FML-ADR-085` puts observations on CoT; a fixed place is not an observation,
    but a report about one is (section E).
+   **Changed for iTAK, 2026-12-22.** The Program Owner asked for the places to
+   be switched under Layers, Packages, and three trial packages of CoT markers
+   showed that iTAK gives each its own switch there. These markers are files a
+   person imports, not items the server sends, so the objection about the
+   server's history does not apply. The phone's own marker list does grow.
 3. **A KML network link to the node.** ATAK refreshes one on a timer; iTAK's
    support is unknown. Kept in reserve for a layer that changes in the field.
 
 ### D. How the package reaches the phone, and over what
 
 **First build, 2026-12-22:** ATAK takes one data package, `places.zip`, from the
-page of the node the phone is on; iTAK takes one KML file for each layer. The
+page of the node the phone is on; iTAK takes one data package of
+CoT markers for each layer, from the evening of 2026-12-22. The
 connection file is not touched. The rest of this section is the analysis before
 that.
 

@@ -982,7 +982,7 @@ Ethernet port (`eth0`): it is part of the exercise network. On Raspberry Pi OS,
 NetworkManager may also try to manage the tethered link; owner test B-17
 checks the wizard shows "Internet for a map pull: yes".
 
-**Places on the map (*simulated; no phone has opened one*).** The same page
+**Places on the map (*simulated; three trial packages opened in iTAK*).** The same page
 that starts a map pull lists kinds of place, such as hospitals, fuel and water
 plants, in three tiers. Nothing is ticked for you. Tick kinds, or a whole tier,
 then **Start the map pull, with these places** or **Get only the places**. They
@@ -1072,12 +1072,13 @@ time the wizard's page is opened, so block from the wizard.
   Wi-Fi, use iTAK's download-area tool. iTAK does not document MBTiles import.
   Its menu has "Import Saved Maps"; what that accepts is not known. Record the
   result either way (owner test O-6).
-- **Places (*untested on phones*, O-24).** On the node's page open **Places**.
+- **Places (*untested from a node, and untested on Android*, O-24).** On the node's page open **Places**.
   - ATAK: **Download all places**, then Import Manager, Local SD, and pick
     `places.zip`.
-  - iTAK: download each kind, then Layers, the plus sign, Add Overlay, and pick
-    the file. One at a time.
-  - Each kind is a layer to show or hide. When the area or the ticked kinds
+  - iTAK: download each kind, then Layers, the plus sign, Add Mission Package,
+    Local Device, and pick the file. One at a time. Show or hide each under
+    Layers, Packages.
+  - On Android each kind is a layer to show or hide. When the area or the ticked kinds
     change, delete the old place layers in the app first: the node cannot.
 
 ## 10. Day-of checks
