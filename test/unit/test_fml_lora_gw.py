@@ -2374,3 +2374,14 @@ def test_the_gateway_places_nodes_and_remembers_them(tmp_path: Path) -> None:
     assert b'lat="1.0000000"' in xml and json.loads(kept.read_text())["x"]["live"]
     (xml,) = g.update_places(900.0, 1800.0)  # the measuring stopped
     assert b"Last known" in xml
+
+
+def test_the_nodes_own_markers_never_go_to_lora() -> None:
+    place = {"name": "mule-1", "point": [1.0, 2.0, 0.0], "phone": "ALPHA", "dbm": -40}
+    xml = gw.build_node_place(
+        "x", {**place, "at": 0, "live": True, "here": True}, set()
+    )
+    tr = gw.Translator(GW_UID, frozenset([ROOM]), "tak", 60.0)
+    assert tr.from_tak(xml, 100.0) == []
+    # Anyone else's marker of the same kind still does.
+    assert tr.from_tak(xml.replace(b"fml-mule-x", b"PIN-1"), 100.0) != []

@@ -68,6 +68,8 @@ FETCH_TIMEOUT_S = 2
 #: Another node's file older than this says nothing about who is there now.
 STALE_S = 90
 FILE_LIMIT = 64 * 1024
+#: A phone silent for longer has left, whatever the access point still lists.
+SILENT_S = 120.0
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 
 Run = Callable[..., Any]
@@ -84,16 +86,22 @@ def _run(cmd: list[str], data: bytes = b"") -> bytes:
     return done.stdout if done.returncode == 0 else b""
 
 
-def stations(dump: str) -> dict[str, int | None]:
-    """Read ``iw station dump``: each phone's address and signal in dBm, if given."""
-    found: dict[str, int | None] = {}
+def stations(dump: str) -> dict[str, tuple[int | None, float]]:
+    """Read ``iw station dump``: each phone's signal in dBm, if given, and silence.
+
+    The silence is in seconds. An access point goes on listing a phone that
+    left without a word for minutes, with the signal it had last.
+    """
+    found: dict[str, tuple[int | None, float]] = {}
     mac = ""
     for line in dump.splitlines():
         if line.startswith("Station "):
             mac = line.split()[1].lower()
-            found[mac] = None
+            found[mac] = (None, 0.0)
+        elif mac and (got := re.match(r"\s*inactive time:\s*(\d+) ms", line)):
+            found[mac] = (found[mac][0], int(got[1]) / 1000)
         elif mac and (got := re.match(r"\s*signal:\s*(-\d+)", line)):
-            found[mac] = int(got[1])
+            found[mac] = (int(got[1]), found[mac][1])
     return found
 
 
@@ -117,17 +125,21 @@ def broadcom_answer(reply: bytes) -> int | None:
     return None
 
 
-def heard(interface: str, run: Callable[..., bytes] = _run) -> list[tuple[str, int]]:
+def heard(
+    interface: str, run: Callable[..., bytes] = _run
+) -> list[tuple[str, int, float]]:
     """Return this access point's phones and their signal, strongest first."""
     dump = run([IW, "dev", interface, "station", "dump"]).decode(errors="replace")
     out = []
-    for mac, given in stations(dump).items():
+    for mac, (given, silent) in stations(dump).items():
+        if silent > SILENT_S:
+            continue
         dbm = given
         if dbm is None and MAC.fullmatch(mac):
             ask = [IW, "dev", interface, "vendor", "recvbin", BROADCOM_OUI, DCMD, "-"]
             dbm = broadcom_answer(run(ask, broadcom_question(mac)))
         if dbm is not None:
-            out.append((mac, dbm))
+            out.append((mac, dbm, silent))
     return sorted(out, key=lambda p: -p[1])
 
 
@@ -145,7 +157,7 @@ def read_node(value: Any) -> dict[str, Any] | None:  # noqa: ANN401
     """Check another node's file; None when it is not one."""
     try:
         name, box = str(value["node"]), str(value["id"])
-        phones = [(str(m).lower(), int(d)) for m, d in value["phones"]]
+        phones = [(str(m).lower(), int(d), float(s)) for m, d, s in value["phones"]]
     except (KeyError, TypeError, ValueError):
         return None
     if not re.fullmatch(r"[\w-]{1,32}", name) or not re.fullmatch(r"[\w-]{1,32}", box):
@@ -171,11 +183,15 @@ def fetch(address: str) -> dict[str, Any] | None:
                 email.utils.parsedate_to_datetime(reply.headers[name])
                 for name in ("Date", "Last-Modified")
             )
-            if (sent - written).total_seconds() > STALE_S:
+            age = (sent - written).total_seconds()
+            if age > STALE_S:
                 return None
-            return read_node(json.loads(reply.read(FILE_LIMIT)))
+            node = read_node(json.loads(reply.read(FILE_LIMIT)))
     except (OSError, ValueError, TypeError):
         return None
+    if node:
+        node["phones"] = [(m, d, s + max(0.0, age)) for m, d, s in node["phones"]]
+    return node
 
 
 def neighbours(run: Callable[..., bytes] = _run) -> dict[str, list[str]]:
@@ -211,14 +227,21 @@ def by_user(
 ) -> list[dict[str, Any]]:
     """Replace each phone's hardware address with its TAK identity.
 
-    A phone with no TAK connection is left out: it has no position to use.
+    A phone with no TAK connection is left out: it has no position to use. One
+    that moved to another node counts only where it was heard last, or it would
+    take the node it left along.
     """
+    last: dict[str, float] = {}
+    for node in nodes:
+        for mac, _dbm, silent in node["phones"]:
+            last[mac] = min(silent, last.get(mac, silent))
     return [
         {
             **node,
             "phones": [
                 (users[ip], dbm)
-                for mac, dbm in node["phones"]
+                for mac, dbm, silent in node["phones"]
+                if silent <= last[mac]
                 for ip in macs.get(mac, [])
                 if ip in users
             ],

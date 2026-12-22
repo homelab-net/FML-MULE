@@ -1010,7 +1010,9 @@ class Translator:
             return [Refused("unparseable CoT")]
         typ, uid = ev.get("type", ""), ev.get("uid", "")
         det = ev.find("detail")
-        if det is None:
+        if det is None or uid.startswith(PLACE_PREFIX):
+            # The nodes' own markers come back on a LoRa user's session here,
+            # changed every 30 s: they would use up the airtime and the pins.
             return []
         if typ == "b-t-f":
             return self._chat(ev, det)
@@ -1479,6 +1481,8 @@ def clock_sample(xml: bytes, now: float) -> tuple[str, float] | None:
     return ev.get("uid", ""), stamp.timestamp() - now
 
 
+#: What the nodes' own markers are called. They never go to LoRa.
+PLACE_PREFIX = "fml-mule-"
 #: Seconds between showings of the nodes on the map. A late phone waits this long.
 PLACES_S = 30.0
 #: How old a phone's position may be and still place a node. A phone that is not
@@ -1558,7 +1562,11 @@ def build_node_place(box: str, place: dict[str, Any], names: set[str]) -> bytes:
     if not place["here"] and name in names:
         name += " (lost)"  # another box has taken its name over
     ev, det = _event(
-        NODE_COT_TYPE, f"fml-mule-{box}", tuple(place["point"]), NODE_STALE_S, "m-g"
+        NODE_COT_TYPE,
+        f"{PLACE_PREFIX}{box}",
+        tuple(place["point"]),
+        NODE_STALE_S,
+        "m-g",
     )
     ET.SubElement(det, "contact", {"callsign": name})
     ET.SubElement(det, "precisionlocation", {"geopointsrc": "Calc", "altsrc": "Calc"})

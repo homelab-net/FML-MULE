@@ -1491,3 +1491,16 @@ def test_a_node_without_a_cable_still_asks_the_host_for_the_time() -> None:
     )
     assert f"rm -f {script}" in host  # the host keeps chrony's own behaviour
     assert f"ln -sfn /dev/null {script}" in node
+
+
+def test_a_link_in_the_gateways_folder_is_never_followed(tmp_path: Path) -> None:
+    """gw/ belongs to the gateway's user; the copy is made and restored as root."""
+    ots, conf, state = host_tree(tmp_path)
+    (state / "gw").mkdir(parents=True, exist_ok=True)
+    secret = tmp_path / "root-only"
+    secret.write_text("private")
+    (state / "gw/places.json").symlink_to(secret)
+    out = tmp_path / "out"
+    rp.export(out, ots, conf, state, dump=lambda: b"")
+    with tarfile.open(out / rp.SNAPSHOT) as tar:
+        assert "state/gw/places.json" not in tar.getnames()

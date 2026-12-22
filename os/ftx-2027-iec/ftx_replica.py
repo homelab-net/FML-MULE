@@ -222,7 +222,8 @@ def export(
             if (conf / name).exists():
                 tar.add(conf / name, arcname=f"conf/{name}")
         for name in STATE_FILES:
-            if (state / name).exists():
+            # The gateway's own user can write in gw/: never follow a link there.
+            if (state / name).is_file() and not (state / name).is_symlink():
                 tar.add(state / name, arcname=f"state/{name}")
     manifest = {
         "created": _next_created(out / MANIFEST, epoch(state), int(now())),
@@ -607,7 +608,10 @@ def restore(
             src = tmp / "state" / name
             if src.exists():
                 (state / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src, state / name)
+                new = (state / name).with_name(f".{Path(name).name}.restored")
+                new.unlink(missing_ok=True)
+                shutil.copyfile(src, new)
+                new.replace(state / name)  # replaces a link, never follows it
                 restored.append(state / name)
     for name in ("secrets.env", "ots-admin.env"):
         if (conf / name).exists():
