@@ -1,0 +1,13 @@
+# FTX 2027 experimental node ${node_name}: share the starting points when the
+# setup page saves them. Rendered by ftx_render.py.
+[Unit]
+Description=Watch for a change to the FTX starting points
+
+[Path]
+# systemd.path(5), PathExists=: "If the file specified exists, the configured unit
+# is activated." It is looked at again when the service ends. PathChanged= is not:
+# two changes 2 s apart started one run (systemd 257, a Pi 4, 2026-12-22).
+PathExists=/var/lib/fml-ftx/start/changed
+
+[Install]
+WantedBy=multi-user.target

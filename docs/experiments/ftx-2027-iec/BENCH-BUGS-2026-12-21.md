@@ -31,10 +31,14 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-81 | Serious | Two phones can get the same address after one of them moves |
 | [ ] | BB-82 | Serious | Places and notes in a shared mission do not reach the team |
 | [ ] | BB-83 | Serious | After one lost request, a phone changes address on every walk |
+| [ ] | BB-84 | Serious | Someone who leaves the Wi-Fi with their own radio goes missing, then shows twice |
+| [ ] | BB-85 | Serious | An edited pin does not cross LoRa for half an hour |
+| [ ] | BB-86 | Serious | On a node cut off from the host, nothing says that TAK cannot work |
 | [ ] | BB-87 | Serious | The map goes blank when a person zooms in close |
 | [ ] | BB-89 | Blocker | A map download from the setup page can never finish |
 | [ ] | BB-88 | Serious | The join page shows its map buttons as code |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
+| [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 
 A row is ticked once the fix has been retested on both nodes.
 
@@ -289,7 +293,19 @@ A row is ticked once the fix has been retested on both nodes.
   for one place, the server gave the copy from before the edits. Removing an item
   from iTAK failed 9 times of 9 (HTTP 500).
 - **Not shown:** what a second real iPhone does.
-- **Fix:** none here. The places work (homelab-net/FML-MULE#372) owns it.
+- **Fix:** `ftx_team_points.py`. iTAK sends an edit addressed to its own phone, which
+  the server keeps to itself. For a place in the mission "Team points" only, the
+  address is taken away, so everyone gets the new version and a late phone is sent
+  it. A note on anything else stays private until its author sends it (Program Owner,
+  2026-12-22). Removing a place, leaving a mission and deleting one no longer fail.
+  These edits stay off LoRa. With no such mission, nothing changes.
+- **Result:** with OpenTAKServer 1.8.4 on a virtual node and simulated phones, all 10
+  checks of `lab_smoke.py` pass (2026-12-22). The run also found that a mission could
+  not be deleted (HTTP 500) while tied to its group; fixed in the same patch.
+- **Not built:** making that mission and joining people to it. It waits for owner test
+  O-25, which shows how many taps joining takes.
+- **Retest:** with a real iPhone in the mission, change a note without Send. It is on a
+  second phone within 10 s, 5 times of 5, and an edit of a private place is on none.
 
 ## B-37: A host whose start-up check fails leaves nobody serving
 
@@ -315,6 +331,51 @@ A row is ticked once the fix has been retested on both nodes.
   45 day lease would have kept both records for the whole exercise.
 - **Fix:** `ftx_leases.py`: the nodes compare records, and the node with the older
   one drops it.
+
+## BB-84: Someone who leaves the Wi-Fi with their own radio goes missing, then shows twice
+
+- **What the team would see:** the person's marker stops for up to 10 minutes, then
+  a second marker appears beside the old one.
+- **Evidence:** read from the gateway, then shown in unit tests. Not seen on radios.
+- **Cause:** for 10 minutes the gateway took the radio's position for an echo of the
+  one it had sent. After that it gave the radio a second identity, because the
+  person's own still counted as a phone on this server.
+- **Fix:** a person counts as on the Wi-Fi only while their phone was heard there in
+  the last 2 minutes. After that their radio speaks for them, as one marker. The
+  cost: someone with the channel key could pose as a person who is off the Wi-Fi.
+- **Retest:** leave the Wi-Fi with a radio. The first radio position arrives within 3
+  minutes and there is one marker throughout, also after coming back.
+
+## BB-85: An edited pin does not cross LoRa for half an hour
+
+- **What the team would see:** a changed note or place stays old on the other side,
+  with no message to the sender. A pin over the airtime limit was lost for good.
+- **Evidence:** read from the gateway, then shown in unit tests, both ways.
+- **Cause:** a pin was a repeat if its identity had been seen in the last 30 minutes,
+  whatever it said.
+- **Fix:** it is a repeat only if its content is the same. A pin over the limit waits
+  up to 30 minutes, and only its newest version is sent.
+- **Retest:** a pin with a note, then an edit, crosses each way 5 times of 5, once each.
+
+## BB-86: On a node cut off from the host, nothing says that TAK cannot work
+
+- **What the person would see:** good Wi-Fi and a TAK server that never comes back.
+  The card told them to stay put.
+- **Evidence:** read from `ftx_failover.py`. With both IP links down and the host still
+  heard on LoRa, the standby rightly does not take over, so its phones have no server.
+- **Fix:** the node's status page says "Cut off from the host, LoRa only", and the card
+  says to move or use a radio. A TAK server of its own for such a node waits until
+  after the exercise, because it would risk two hosts.
+- **Retest:** cut both links with the radios on, and read the node's status page.
+
+## BB-93: A starting point taken off the list may stay on an iPhone
+
+- **Evidence:** 2026-12-22: iTAK 2.12.3 seemed to keep points that this server had
+  told it to remove. Not confirmed.
+- **Suspected cause:** the message lacked the `__forcedelete` mark that a TAK app
+  sends when a person deletes something for everyone.
+- **Fix:** the server now sends that form. It still has to be seen working on an
+  iPhone.
 
 ## BB-87: The map goes blank when a person zooms in close
 

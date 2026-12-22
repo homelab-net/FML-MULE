@@ -14,6 +14,25 @@ this program needs them visible:
 
 ## Unreleased
 
+### People and pins over LoRa (bench)
+
+- Someone who leaves the Wi-Fi with their own radio stays one marker on the map,
+  from about two minutes after their phone goes silent (BB-84).
+- An edited pin crosses LoRa, and a pin over the airtime limit waits for its turn
+  (BB-85). A setting sends pins to iPhones only, for about twice as many.
+- The setup page marks a radio whose name has no account "Not signed up". It is
+  still let in (Program Owner, 2026-12-22).
+- A node that hears the host on LoRa only says so on its status page (BB-86).
+
+### Places on the map (bench)
+
+- The administrator can choose up to 50 starting points, from the places on the node
+  or dropped on a map. Every phone gets them, now or when it joins.
+- An edited place in the mission "Team points" reaches everyone without a Send.
+  Notes on anything else stay private until sent (Program Owner, 2026-12-22; BB-82).
+- Someone on iTAK can take a place out of a mission, or leave one, without a server
+  error.
+
 ### Takeover: sooner, and never behind a host that is not serving (bench)
 
 - Two nodes that both believe they are the host compare takeover numbers before

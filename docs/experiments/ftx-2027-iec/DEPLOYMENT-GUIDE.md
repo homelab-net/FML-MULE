@@ -566,8 +566,12 @@ access node's file; the installer configures both gateways.
   Direct chats cross both ways: node B's gateway gives node A's people its
   own address on port 4242 as their direct address, so a node B phone's
   direct chat goes to the gateway and over LoRa, and a direct chat for one
-  node B phone goes to that phone only. Markers, files and maps do not cross
-  this way.
+  node B phone goes to that phone only. Map pins and their edits cross too, within the
+  airtime limit below. Files and maps do not cross.
+- **Phones on node B have no TAK server then.** Its status page says "Cut off
+  from the host, LoRa only". Only an app that does mesh SA sees anything on that
+  Wi-Fi, and iTAK may not. Tell people to move to the host's Wi-Fi or use their
+  own radio; waiting does not help until the link is back.
 - **IP service restored** about 60 s later node B's gateway stands by again and phones
   reconnect to the server on their own. A message may show twice around a
   switch.
@@ -613,8 +617,11 @@ through the host's gateway, and one shared on the server reaches their phones.
   each app, about 16 seconds of LongFast airtime in all, and a bare pin two
   packets. The gateway sends at most 30 packets of pins in any ten minutes,
   sends an unchanged pin once, and refuses one too large for three blocks.
-  Pins that miss the budget are dropped, not queued: share fewer pins, or
-  share them again later.
+  A pin that misses the budget waits, up to 30 minutes, and only its newest
+  version goes. An edited pin is sent again; the same pin sent twice is not.
+- **iPhones only:** if nobody uses Android off the Wi-Fi, open **Radios** on the
+  setup page and choose **Pins over LoRa**, **Send to iPhones only**. Each pin
+  then goes in one form, so about twice as many fit.
 - **Which phones:** an iPhone with the Meshtastic app 2.7.x and iTAK. On
   Android, pins need ATAK with the Meshtastic plugin 1.1.42, and that plugin
   binds only to a Meshtastic app older than 2.7.14 (section 4 of
@@ -637,6 +644,10 @@ QR code. Short of that, the setup page lists the people heard on LoRa in the
 last hour, by callsign and radio number, under **Radios**:
 **Refuse** stops the host's gateway relaying that radio to the server, and
 **Allow** undoes it (*simulated only*, in unit tests; not run against radios).
+The list says **Not signed up** beside a name with no account, and **account
+blocked** beside a blocked one. Both are still relayed until you press **Refuse**:
+the channel QR code lets a radio in, not a TAK sign-in, and a radio states its
+own name, so the label is a hint and not proof.
 It does not stop the radio listening, and a radio's number can be copied.
 Node 2 applies the list from a verified standby copy for fallback and
 restores it on takeover. Other access nodes do not receive it. A change
@@ -987,6 +998,22 @@ forwarded to the exercise Wi-Fi. Do not plug a router into the node's own
 Ethernet port (`eth0`): it is part of the exercise network. On Raspberry Pi OS,
 NetworkManager may also try to manage the tethered link; owner test B-17
 checks the wizard shows "Internet for a map pull: yes".
+
+**Starting points (*simulated; not on a real phone*).** Points every phone gets, now
+and when it joins. You can skip this, and come back at any time. On the host's setup
+page, open **Choose starting points**:
+
+1. **Add from places:** pick a kind, search if you like, tick places and press **Add
+   the ticked places**. It needs the places below on the node first.
+2. **Add your own:** tap the map or type a position, then a label and a note.
+3. **Check and share:** name the list and press **Share with every phone**. Until then
+   nobody has it, and your choices are lost if the node restarts.
+
+- At most 50 points, all in one list. They do not go over LoRa.
+- To change or remove one, open the page again and share again. A removed point comes
+  off every phone, and so may the same place in a person's own places layer.
+- If someone edits or deletes a point later, theirs is the one that stays.
+- The standby holds the list, so a takeover keeps it.
 
 **Places on the map (*simulated; packages made off the node opened in iTAK*).** The same page
 that starts a map pull lists kinds of place, such as hospitals, fuel and water
