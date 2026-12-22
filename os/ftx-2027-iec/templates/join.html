@@ -102,6 +102,12 @@ function choose() {
   if (/iPhone|iPad/.test(navigator.userAgent)) return show("iphone");
   if (/Android/.test(navigator.userAgent)) return show("android");
 }
+// The administrator's QR code carries the exercise code after the #, which the
+// phone keeps to itself; it goes on to the https page only.
+const code = /[#&]code=([A-Z0-9]{8})$$/.exec(location.hash);
+if (code)
+  for (const link of document.querySelectorAll('a[href$$="/join/"]'))
+    link.href += "?code=" + code[1];
 // An iPhone's Wi-Fi sign-in window is not Safari, and does not say so.
 if (/iPhone|iPad/.test(navigator.userAgent) && !/Safari/.test(navigator.userAgent))
   document.getElementById("popup").hidden = false;

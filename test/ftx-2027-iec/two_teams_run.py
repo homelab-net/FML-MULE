@@ -46,6 +46,7 @@ MEET_RADIUS_M = 10
 NODE_LAG_S = 75
 JOIN_LATE, DROP_OUT, COME_BACK = 0.4, 0.5, 0.7  # of the walk
 NODE_UID = "fml-mule-"
+BESIDE_M = 5  # a node is drawn this far east of its phone (fml-lora-gw.py)
 
 
 @dataclass(frozen=True)
@@ -269,7 +270,7 @@ def check_nodes(report: onboarding.Report, people: list[Walker], joined: float) 
                 continue
             who = names.get(s.remarks[3:].split(",")[0])
             off.append(
-                min((apart((lat, lon), (s.lat, s.lon))
+                min((apart((lat, lon), (s.lat, s.lon - BESIDE_M / METRES))
                      for when, lat, lon in (who.track if who else [])
                      if s.when - NODE_LAG_S < when <= s.when), default=math.inf)
             )  # fmt: skip
@@ -278,9 +279,9 @@ def check_nodes(report: onboarding.Report, people: list[Walker], joined: float) 
         "every phone shows the node", count == len(people), f"{count} of {len(people)}"
     )
     report.add(
-        "the node is where its strongest phone was",
+        "the node is drawn beside its strongest phone",
         bool(off) and max(off) < 1,
-        f"{len(off)} markers, at most {max(off, default=math.inf):.1f} m off",
+        f"{len(off)} markers, at most {max(off, default=math.inf):.1f} m from there",
     )
     late = people[len(people) // 2 - 1]
     first = min((s.when for s in late.seen if s.uid.startswith(NODE_UID)),

@@ -2737,6 +2737,8 @@ STYLE = (
     "border-radius:12px}fieldset button{padding:.65em}"
     ".channel{background:#fff;width:min(280px,100% - 16px);padding:8px}"
     ".disconnect button{width:100%;padding:.8em}"
+    "a.button{display:inline-block;padding:.6em 1em;border-radius:10px;"
+    "border:1px solid currentColor;text-decoration:none;font-weight:600}"
     ".disconnect [value=confirm]{background:#902020;color:#fff;border:0}"
     "#map{position:relative;width:min(100%,384px);aspect-ratio:1;overflow:hidden;"
     "outline:1px solid #999;cursor:crosshair;background:#ddd}"
@@ -3879,12 +3881,20 @@ class Wizard:
         self.request(request)
 
     def _sign_up_html(self, csrf: str) -> str:
-        code = self.sign_up.code()
-        qr = None
-        if code:
-            with contextlib.suppress(OSError, ValueError, KeyError):
-                qr = qr_svg(f"https://{self.service_host()}{JOIN_PREFIX}?code={code}")
-        return ftx_join.panel(csrf, code, qr)
+        return ftx_join.panel(csrf, self.sign_up.code())
+
+    def invite_page(self) -> bytes:
+        """Show what a person needs to join, for the administrator only."""
+        conf = self.conf or Path()
+        try:
+            password = read_env(conf / "join-secrets.env", "WIFI_PSK") or None
+        except (OSError, SystemExit):
+            password = None
+        domain = self.service_host().removeprefix("ots.")
+        body = ftx_join.invite(
+            self.wifi_name(), password, self.sign_up.code(), domain, qr_svg
+        )
+        return page("Join the exercise", card(body) + "<p><a href=./>Back</a></p>")
 
     def _accounts_html(self, csrf: str) -> str:
         try:
@@ -4323,12 +4333,13 @@ def make_handler(wiz: Wizard) -> type:
             status: int = 200,
             cookie: str = "",
             ctype: str = "text/html; charset=utf-8",
+            csp: str = PAGE_CSP,
         ) -> None:
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Content-Security-Policy", PAGE_CSP)
+            self.send_header("Content-Security-Policy", csp)
             if cookie:
                 self.send_header("Set-Cookie", cookie)
             self.end_headers()
@@ -4423,7 +4434,11 @@ def make_handler(wiz: Wizard) -> type:
             steps = ftx_person.steps(
                 token, name, self.headers.get("User-Agent", ""), wiz.links.note(token)
             )
-            self._send(page(f"Connect as {name}", card(steps)))
+            # This page signs the browser in to the map on the same address.
+            self._send(
+                page(f"Connect as {name}", card(steps)),
+                csp=PAGE_CSP + "; connect-src 'self'",
+            )
 
         def _form(self) -> dict[str, str]:
             # A negative length would read until the client closes, and text
@@ -4527,6 +4542,8 @@ def make_handler(wiz: Wizard) -> type:
                 if data is None:
                     return self._send(b"", 404, ctype="image/png")
                 return self._send(data, ctype="image/jpeg")
+            if self.path == SETUP_PREFIX + "invite":
+                return self._send(wiz.invite_page())
             return self._send(wiz.home(csrf))
 
         def do_POST(self) -> None:

@@ -654,8 +654,9 @@ participant is out of Wi-Fi range.
    Stop at any certificate warning. If trust cannot be verified, keep
    web sign-in off and resolve the problem with the administrator.
 2. Sign in as administrator. Under People, select **Turn on joining with a
-   code**. The page shows one exercise code, and a QR code that fills it in.
-   Give the code to the people who should join.
+   code**, then **Show QR codes for the Wi-Fi and sign-up**. Hold that page up, or
+   print it: the first code joins the Wi-Fi, the second opens the join page with
+   the exercise code filled in. Whoever sees it can join, so take it down after.
 3. Each participant joins the Wi-Fi (with the Wi-Fi password the administrator
    set). The join page opens by itself; if it does not, they open
    `http://go.<domain>`. They select **Get your iTAK file** or **Get
@@ -670,9 +671,9 @@ participant is out of Wi-Fi range.
      and pick the file from Downloads.
    - **ATAK:** Import Manager, Local SD, and pick the file from Downloads.
    The file holds the server's address, its certificate authority and the
-   person's own identity. The TAK app needs no password. The same page shows a
-   password for the browser map, until its link ends (an hour, or ten minutes
-   after the file is downloaded).
+   person's own identity. The TAK app needs no password. The same page signs that
+   browser in to the browser map, and shows the password for another browser until
+   its link ends (an hour, or ten minutes after the file is downloaded).
 
    When everyone is in, select **Turn it off**. Accounts already made keep
    working. **Change the code** if it gets out. Check the accounts list for names
@@ -1369,7 +1370,8 @@ RSSI. If no users are on a mule (dropped as a relay) it should use the location
 of the last known / connected phone"). Nobody has to do anything.
 
 - The marker is named after the node and moves at most every 30 s. Its remarks
-  name the phone, or say "Last known" and the time.
+  name the phone, or say "Last known" and the time. It is drawn 5 m east of that
+  phone, so the person's own marker does not hide it.
 - **It is not a GPS fix.** Expect it to be off by the distance to that phone.
 - To drop a node as a relay, stand beside it with TAK open for a minute first.
 - The last person to walk away does not take the marker along: a phone the node

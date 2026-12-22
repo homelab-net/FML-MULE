@@ -17,6 +17,7 @@ import html
 import json
 import re
 import secrets
+from collections.abc import Callable
 from pathlib import Path
 
 from ftx_durable import publish_record
@@ -101,7 +102,49 @@ def form(once: str, callsign: str = "", code: str = "") -> str:
     )
 
 
-def panel(csrf: str, code: str | None, qr: str | None) -> str:
+def wifi_text(ssid: str, password: str) -> str:
+    """Return what a phone's camera reads as "join this Wi-Fi"."""
+
+    def safe(text: str) -> str:
+        return re.sub(r'([\\;,:"])', r"\\\1", text)
+
+    return f"WIFI:T:WPA;S:{safe(ssid)};P:{safe(password)};;"
+
+
+def invite(
+    ssid: str,
+    password: str | None,
+    code: str | None,
+    domain: str,
+    draw: Callable[[str], str | None],
+) -> str:
+    """Return the page an administrator holds up or prints: Wi-Fi, then sign-up."""
+    missing = "<p class=bad>The QR code could not be drawn.</p>"
+    if password is None:
+        wifi = "<p class=bad>This node cannot read the Wi-Fi password.</p>"
+    else:
+        wifi = (
+            (draw(wifi_text(ssid, password)) or missing)
+            + f"<p>Network <b>{html.escape(ssid)}</b>, password "
+            f"<code id=wifi-password>{html.escape(password)}</code></p>"
+        )
+    if code is None:
+        join = "<p>Joining with a code is <b>off</b>. Turn it on under People.</p>"
+    else:
+        # After the #, so the code is never sent over plain HTTP (join.html).
+        join = (
+            (draw(f"http://go.{domain}/join.html#code={code}") or missing)
+            + f"<p>Or open <b>http://go.{html.escape(domain)}</b> and type the code "
+            f"<code>{shown(code)}</code></p>"
+        )
+    return (
+        "<p class=hint>Point the phone's camera at each code in turn. Whoever sees "
+        "this page can join the exercise.</p>"
+        f"<h2>1. Join the Wi-Fi</h2>{wifi}<h2>2. Sign up</h2>{join}"
+    )
+
+
+def panel(csrf: str, code: str | None) -> str:
     """Return the administrator's sign-up controls."""
     hidden = f"<input type=hidden name=csrf value={csrf}>"
 
@@ -122,9 +165,7 @@ def panel(csrf: str, code: str | None, qr: str | None) -> str:
         "<p class=sub>People join with this exercise code:</p>"
         '<p style="font-size:2rem;margin:.3rem 0"><b>'
         f"<code id=exercise-code>{shown(code)}</code></b></p>"
-        "<details><summary>Show a QR code for it</summary>"
-        "<p class=hint>For phones already on the exercise Wi-Fi. It fills in the "
-        f"code.</p>{qr or ''}</details>"
+        "<p><a class=button href=invite>Show QR codes for the Wi-Fi and sign-up</a></p>"
         "<p class=hint>Anyone on the Wi-Fi with this code can join. Turn it off once "
         "everyone is in. Check the accounts below for names you do not know.</p>"
         + button("off", "Turn it off")

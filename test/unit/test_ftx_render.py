@@ -1381,6 +1381,15 @@ def test_a_node_installed_before_identities_gets_one_from_the_installer() -> Non
     assert "ftx_render.with_identity(ftx_render.pin_mesh_links(node))" in install
 
 
+def test_the_join_page_passes_the_code_on_only_over_https(tmp_path: Path) -> None:
+    s = r.read_secrets(secrets_file(tmp_path))
+    r.render(dep(), node("mule-a"), s, tmp_path / "a")
+    page = next((tmp_path / "a").rglob("join.html")).read_text()
+    assert "/[#&]code=([A-Z0-9]{8})$/.exec(location.hash)" in page
+    links = re.findall(r'href="([^"]*/join/)"', page)
+    assert links and all(link.startswith("https://") for link in links)
+
+
 def test_a_phone_keeps_its_address_when_it_walks_to_another_node(
     tmp_path: Path,
 ) -> None:

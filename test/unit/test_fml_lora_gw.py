@@ -15,6 +15,7 @@ import base64
 import importlib.util
 import itertools
 import json
+import math
 import random
 import socket
 import sys
@@ -2301,6 +2302,20 @@ def test_a_node_is_shown_at_its_strongest_phone() -> None:
     assert b"endpoint" not in xml and gw.own_position(xml) is None
 
 
+def test_a_node_is_drawn_beside_its_phone_not_under_it() -> None:
+    """BB-80: on the same spot, the person's marker hides the node's."""
+    for lat in (0.0, 60.0, -75.0):
+        place = {"name": "m", "point": [lat, 179.99999, 7.0], "phone": "A", "dbm": -40}
+        place |= {"at": 0, "live": True, "here": True}
+        xml = gw.build_node_place("x", place, set())
+        point = gw.parse_cot(xml).find("point")
+        assert float(point.get("lat")) == lat and -180 <= float(point.get("lon")) < 180
+        east = (float(point.get("lon")) - 179.99999) % 360
+        assert east * 111_320 * math.cos(math.radians(lat)) == pytest.approx(5, abs=0.1)
+        assert b"5 m east" in xml
+        assert place["point"] == [lat, 179.99999, 7.0]  # the true place is kept
+
+
 def test_a_node_with_no_phone_stays_where_it_was_last() -> None:
     fixes = {"A": ("ALPHA", (1.0, 2.0, 0.0), 90.0)}
     first = gw.place_nodes({}, [_node("x", ("A", -40))], fixes, 100.0, 1000.0)
@@ -2377,7 +2392,8 @@ def test_the_gateway_places_nodes_and_remembers_them(tmp_path: Path) -> None:
         json.dumps({"mono": 95.0, "nodes": [_node("x", ("ANDROID-a", -40))]})
     )
     (xml,) = g.update_places(100.0, 1000.0)
-    assert b'lat="1.0000000"' in xml and json.loads(kept.read_text())["x"]["live"]
+    assert b'lat="1.0000000"' in xml and b'lon="2.0000449"' in xml
+    assert json.loads(kept.read_text())["x"]["live"]
     (xml,) = g.update_places(900.0, 1800.0)  # the measuring stopped
     assert b"Last known" in xml
 

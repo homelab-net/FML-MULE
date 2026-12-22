@@ -24,6 +24,10 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-74 | Serious | A phone that walked away from a node cannot join it again |
 | [ ] | BB-75 | Serious | Walking to another node drops TAK, for up to a minute |
 | [ ] | BB-76 | Serious | The node's marker ignores a real iPhone |
+| [ ] | BB-77 | Serious | The join page does not open by itself on an iPhone |
+| [ ] | BB-78 | Serious | The administrator has no easy way to hand out the Wi-Fi password |
+| [ ] | BB-79 | Serious | The browser map asks a person who has just joined to sign in |
+| [ ] | BB-80 | Serious | A person's marker hides the node's |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -205,6 +209,41 @@ A row is ticked once the fix has been retested on both nodes.
   its position, with an accuracy of 9999999 (unknown). The gateway took that for
   "no position". The synthetic phones always gave an accuracy.
 - **Fix:** only 0, 0 now means that a phone does not know where it is.
+
+## BB-77: The join page does not open by itself on an iPhone
+
+- **What the person saw:** joined the Wi-Fi on an iPhone (iOS 27.2.1), and nothing
+  opened. Typing `go.ftx.lan` worked. Found by the Program Owner.
+- **Evidence:** the node's web log has no request for Apple's check
+  (`/hotspot-detect.html`) from that phone, so the node was never asked. The same
+  person's iPhone did open the page on 2026-12-19.
+- **Cause:** not known yet. **Workaround:** the QR code of BB-78 opens the page.
+
+## BB-78: The administrator has no easy way to hand out the Wi-Fi password
+
+- **What the person saw:** "getting the exercise code and wifi password was hard".
+- **Evidence:** the setup page showed the exercise code, never the Wi-Fi password.
+  Its QR code needed a phone already on the Wi-Fi.
+- **Fix:** under People, **Show QR codes for the Wi-Fi and sign-up** opens one page
+  to hold up or print. The first code joins the Wi-Fi. The second opens the join
+  page with the exercise code filled in.
+
+## BB-79: The browser map asks a person who has just joined to sign in
+
+- **What the person saw:** joined, opened the browser map on the same phone, and
+  got a sign-in form.
+- **Evidence:** the password was on the page that gives the file, folded away, and
+  nothing used it.
+- **Fix:** that page signs its own browser in, and has a button for the map. A
+  **Phone file** from the administrator has no password, so it does not.
+
+## BB-80: A person's marker hides the node's
+
+- **What the person saw:** six walkers and no node, though both nodes' markers
+  were being sent. A marker of the same kind on an empty spot showed at once.
+- **Evidence:** at 20:39 mule-2's place was exactly that of a walker's marker.
+- **Fix:** a node is drawn 5 m east of its phone, and its remarks say so (Program
+  Owner, 2026-12-21).
 
 ## B-37: A host whose start-up check fails leaves nobody serving
 

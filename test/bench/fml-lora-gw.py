@@ -1488,6 +1488,19 @@ PLACES_S = 30.0
 #: How old a phone's position may be and still place a node. A phone that is not
 #: moving reports every three minutes.
 PLACE_FIX_S = 600.0
+#: How far east of its phone a node is drawn (Program Owner, 2026-12-21). On the
+#: same spot, the person's own marker covers it in iTAK (BB-80).
+BESIDE_M = 5
+METRES_PER_DEGREE = 111_320.0
+
+
+def beside(point: list[float]) -> tuple[float, float, float]:
+    """Return the point BESIDE_M to the east, where a node is drawn."""
+    lat, lon, hae = point
+    east = BESIDE_M / (METRES_PER_DEGREE * max(0.01, math.cos(math.radians(lat))))
+    return lat, (lon + east + 180) % 360 - 180, hae
+
+
 #: Who is near is measured every 30 s (ftx_where.py); older says nothing.
 PHONES_NEAR_S = 100.0
 #: A phone fainter than this does not move a node that already has a place, so
@@ -1562,7 +1575,7 @@ def build_node_place(box: str, place: dict[str, Any], names: set[str]) -> bytes:
     ev, det = _event(
         NODE_COT_TYPE,
         f"{PLACE_PREFIX}{box}",
-        tuple(place["point"]),
+        beside(place["point"]),
         NODE_STALE_S,
         "m-g",
     )
@@ -1575,7 +1588,8 @@ def build_node_place(box: str, place: dict[str, Any], names: set[str]) -> bytes:
         text = f"Last known {seen}, at {place['phone']}"
     if not place["here"]:
         text += ". The TAK host cannot reach this node"
-    ET.SubElement(det, "remarks").text = f"{text}. Not a GPS fix"
+    text += f". Drawn {BESIDE_M} m east of that phone. Not a GPS fix"
+    ET.SubElement(det, "remarks").text = text
     return cot_bytes(ev)
 
 

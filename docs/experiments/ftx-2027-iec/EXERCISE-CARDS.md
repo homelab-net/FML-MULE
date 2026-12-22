@@ -29,10 +29,11 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
 
 ### Join
 
-1. Join the exercise Wi-Fi. Android: turn mobile data off, or accept "stay
+1. Join the exercise Wi-Fi: point the camera at the administrator's first QR
+   code, or type the name and passphrase. Android: turn mobile data off, or accept "stay
    connected" when it warns there is no internet. iPhone: allow ATAK or iTAK
    "Local Network" access when asked.
-2. The join page opens by itself. If it does not, open `http://go.ftx.lan`.
+2. Point the camera at the second QR code, or open `http://go.ftx.lan`.
    Select **Get your iTAK file** (or ATAK). Your browser says the connection is not private. Check that
    the address is `ots.ftx.lan`, then continue. **Stop at any other certificate
    warning** and ask the administrator. Type your callsign and the exercise code:

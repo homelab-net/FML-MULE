@@ -7,6 +7,8 @@ import importlib.util
 import io
 import json
 import re
+import shutil
+import subprocess
 import sys
 import threading
 import urllib.parse
@@ -209,5 +211,107 @@ def test_the_qr_address_fills_in_the_code_safely(node: SimpleNamespace) -> None:
 def test_only_the_administrator_turns_it_on(node: SimpleNamespace) -> None:
     ask(node, "POST", "/setup/signup", {"set": "on"})
     assert node.wiz.sign_up.code() is None
-    panel = su.ftx_join.panel("token", "ABCDEFGH", None)
+    panel = su.ftx_join.panel("token", "ABCDEFGH")
     assert re.search(r"id=exercise-code>ABCD-EFGH<", panel)
+
+
+def test_the_wifi_code_is_read_back_exactly() -> None:
+    """The five characters that end or split a field are escaped (BB-78)."""
+    text = su.ftx_join.wifi_text("A;B", 'p:a,s"s\\w')
+    assert text == 'WIFI:T:WPA;S:A\\;B;P:p\\:a\\,s\\"s\\\\w;;'
+
+
+def test_the_administrator_can_show_everything_a_person_needs(
+    node: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (node.conf / "deployment.yml").write_text("wifi:\n  ssid: Winter <FTX>\n")
+    (node.conf / "join-secrets.env").write_text("MESH_SAE=no\nWIFI_PSK=let me&in\n")
+    drawn: list[str] = []
+    monkeypatch.setattr(su, "qr_svg", lambda text: drawn.append(text) or "<svg/>")
+    page = ask(node, "GET", "/setup/invite")[2]
+    assert "let me" not in page and not drawn  # not signed in
+    code = node.wiz.sign_up.turn_on()
+    page = node.wiz.invite_page().decode()
+    assert "let me&amp;in" in page and "Winter &lt;FTX&gt;" in page
+    assert su.ftx_join.shown(code) in page and "MESH" not in page
+    assert drawn == [
+        "WIFI:T:WPA;S:Winter <FTX>;P:let me&in;;",
+        f"http://go.ftx.lan/join.html#code={code}",
+    ]
+    node.wiz.sign_up.turn_off()
+    (node.conf / "join-secrets.env").unlink()
+    page = node.wiz.invite_page().decode()
+    assert code not in page and "cannot read the Wi-Fi password" in page
+
+
+def _run_page(page: str, answers: list[int], stored: dict[str, str]) -> dict[str, Any]:
+    """Run the person's page's own scripts against a stand-in for the TAK server."""
+    scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
+    shown = {
+        i: su.html.unescape(re.search(rf"id={i}>([^<]*)<", page)[1])
+        for i in ("map-user", "map-password")
+    }
+    program = """
+const [scripts, shown, answers, stored] = JSON.parse(process.argv[1]);
+const els = {}, calls = [], loads = [], store = (o) => ({
+  getItem: (k) => (k in o ? o[k] : null), setItem: (k, v) => { o[k] = String(v); }});
+globalThis.window = globalThis;
+globalThis.document = {getElementById: (i) => (els[i] ??= {textContent: shown[i] ?? "",
+  hidden: true, open: false})};
+globalThis.localStorage = store(stored); globalThis.sessionStorage = store({});
+globalThis.location = {set href(v) { calls.push("GO " + v); }};
+globalThis.addEventListener = (_, f) => loads.push(f);
+globalThis.fetch = async (path, o) => {
+  await new Promise((r) => setTimeout(r, 20)); calls.push(path + " " + o.body);
+  const s = path.endsWith("logout") ? 200 : answers.shift();
+  return {ok: s < 300, status: s};};
+for (const s of scripts) (0, eval)(s);
+loads.forEach((f) => f());
+setTimeout(() => { console.log(JSON.stringify({calls, stored,
+  open: els["map-open"]?.hidden === false, manual: els["map-manual"]?.open === true}));
+  process.exit(0); }, 300);
+"""
+    given = json.dumps([scripts, shown, answers, stored])
+    out = subprocess.run(  # noqa: S603 (our own page)
+        [str(shutil.which("node")), "-e", program, given],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return dict(json.loads(out.stdout))
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_joining_signs_the_browser_in_to_the_map(node: SimpleNamespace) -> None:
+    """BB-79: the same phone was asked for a password it had only just been shown."""
+    code = node.wiz.sign_up.turn_on()
+    link = ask(node, "POST", "/join/", {**FORM, "code": code})[1]
+    page = ask(node, "GET", link, agent="iPhone")[2]
+    assert 'href="/map?participant=1"' in page
+    got = _run_page(page, [200], {})
+    who = json.loads(got["calls"][0].removeprefix("/api/login "))
+    assert who["username"] == "rescue_12" and who["password"] and who["remember"]
+    # The file is fetched only after it, or leaving the page could cut it off.
+    assert got["calls"][1].startswith("GO ") and got["calls"][1].endswith("iphone.zip")
+    assert got["stored"] == {"loggedIn": "true", "username": "rescue_12"}
+    assert got["open"] and not got["manual"]
+    # Someone else was signed in here: they are signed out first.
+    got = _run_page(page, [400, 200], {"loggedIn": "true", "username": "ann"})
+    assert got["calls"][1].startswith("/api/logout")
+    assert got["stored"]["username"] == "rescue_12"
+    # It did not work: say so, show the password, and still hand over the file.
+    got = _run_page(page, [500, 500], {})
+    assert got["manual"] and not got["open"] and "loggedIn" not in got["stored"]
+    assert got["calls"][-1].endswith("iphone.zip")
+    got = _run_page(page, [], {"administrator": "true", "username": "administrator"})
+    assert len(got["calls"]) == 1 and got["stored"]["username"] == "administrator"
+
+
+def test_only_the_persons_page_may_call_the_server(node: SimpleNamespace) -> None:
+    code = node.wiz.sign_up.turn_on()
+    link = ask(node, "POST", "/join/", {**FORM, "code": code})[1]
+    for path, may in ((link, True), ("/join/", False), ("/setup/", False)):
+        c = http.client.HTTPConnection("127.0.0.1", node.port, timeout=5)
+        c.request("GET", path)
+        policy = c.getresponse().getheader("Content-Security-Policy") or ""
+        assert ("connect-src 'self'" in policy) is may

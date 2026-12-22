@@ -263,10 +263,37 @@ Downloads.</li></ol>"""
 WARNING = """<p class=hint>The file is your identity on TAK. Do not send it to anyone,
 and delete it once your app is connected.</p>"""
 #: Starts the download once; coming back to the page does not repeat it.
+#: It waits for the sign-in below, which leaving the page could cut off.
 START = """<script>
-var k='ftx-{app}-{token}';
-if(!sessionStorage.getItem(k)){{sessionStorage.setItem(k,1);
-location.href='{token}/{app}.zip';}}
+addEventListener('load',function(){{var k='ftx-{app}-{token}';
+if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,1);
+Promise.race([window.signedIn,new Promise(function(r){{setTimeout(r,6000)}})])
+.then(function(){{location.href='{token}/{app}.zip'}});}});
+</script>"""
+#: Signs this browser in to OpenTAKServer's map (1.8.4), as its own sign-in page
+#: does: POST /api/login, then the two entries its pages look for. An
+#: administrator's browser is left alone.
+BROWSER = """<h2>Browser map</h2><p id=map-state class=hint>Use this if you have no
+TAK app.</p><p id=map-open hidden><a class=button href="/map?participant=1">Open the
+browser map</a></p><details id=map-manual><summary>Sign in on another
+browser</summary><p>User name <code id=map-user>{name}</code>, password
+<code id=map-password>{password}</code>. Your TAK app does not need them. Note them
+now: this page shows them only until this link ends.</p></details><script>
+window.signedIn=(async function(){{
+var q=function(i){{return document.getElementById(i)}},n=q('map-user').textContent,
+say=function(t){{q('map-state').textContent=t}},
+ask=function(p,b){{return fetch('/api/'+p,{{method:'POST',
+headers:{{'Content-Type':'application/json'}},body:JSON.stringify(b)}})}},
+who={{username:n,password:q('map-password').textContent,remember:true}};
+try{{if(localStorage.getItem('administrator')==='true')
+return say('This browser is signed in as the administrator.');
+var r=await ask('login',who);
+if(!r.ok){{await ask('logout',{{}});r=await ask('login',who)}}
+if(!r.ok)throw r.status;
+localStorage.setItem('loggedIn','true');localStorage.setItem('username',n);
+say('This browser is signed in as '+n+'.');q('map-open').hidden=false;
+}}catch(e){{say('This browser could not sign in. Use the name and password below.');
+q('map-manual').open=true}}}})();
 </script>"""
 
 
@@ -292,10 +319,5 @@ def steps(token: str, name: str, agent: str = "", password: str = "") -> str:
     else:
         body = "".join(p.format(token=safe) for p in parts.values())
     if password:
-        body += (
-            "<details><summary>For the browser map</summary><p>User name "
-            f"<code>{html.escape(name)}</code>, password <code id=map-password>"
-            f"{html.escape(password)}</code>. Your TAK app does not need them. Note "
-            "them now: this page shows them only until this link ends.</p></details>"
-        )
+        body += BROWSER.format(name=html.escape(name), password=html.escape(password))
     return body + WARNING
