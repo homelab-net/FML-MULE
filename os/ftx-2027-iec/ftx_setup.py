@@ -4286,7 +4286,7 @@ class Wizard:
                 f"{REGION_SIDE_MILES:g} mile square. Each is a layer people can show "
                 "or hide. The ticks replace the places here now; with none ticked, "
                 "they are removed. These sources learn roughly where the area is: "
-                "USGS, HRSA, USDA, the Army Corps of Engineers, EPA, the "
+                "USGS, HRSA, USDA, the Army Corps of Engineers, EPA, FEMA, the "
                 "Department of Transportation and OpenStreetMap's public "
                 "servers.</p>"
                 f"{self._kinds_html()}"

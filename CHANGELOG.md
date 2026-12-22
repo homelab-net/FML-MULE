@@ -40,12 +40,11 @@ this program needs them visible:
 
 ### Places on the map, picked at setup (`TBR-DATA-01`, B-45)
 
-- The setup page can download 18 kinds of place (hospitals, clinics, police,
+- The setup page can download 25 kinds of place (hospitals, clinics, police,
   water plants and others) for the 100 mile square round the area of operations.
   Each is a layer a phone user can show or hide. ATAK takes one package, iTAK one
-  file for each kind. Tier 3 is campgrounds, trailheads, bridges closed or with a
-  limit, power plants and radio towers. Every kind but bridges has a second
-  source to fall back on, named when it is used. A failed kind keeps the older
+  file for each kind. Every kind has a second source or server to fall back on,
+  and the page says when a usual list did not answer. A failed kind keeps the older
   copy for the same area and says so. The other nodes copy the places over the
   Wi-Fi mesh or a cable only. The teardown deletes them. All sources
   were downloaded for a synthetic square; the rest is `SIMULATED`, and no phone has opened a layer.

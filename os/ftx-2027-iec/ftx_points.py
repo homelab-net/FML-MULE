@@ -12,13 +12,15 @@ that the files are on the node. A source that fails loses its own kinds only.
 
 Most sources are asked for the area rounded out to whole degrees, so each one
 learns roughly where it is. FAA's and FCC's files are the whole country and tell them
-nothing. Most kinds have a backup list, used only when the usual one fails.
+nothing. Some kinds join two lists. Most have a backup, asked only when a usual
+list fails.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import functools
 import http.client
 import io
 import json
@@ -89,6 +91,12 @@ OVERPASS_TIMEOUT_S = 60
 OSM_CREDIT = "(c) OpenStreetMap contributors, ODbL (openstreetmap.org/copyright)"
 
 _USGS = "https://cartowfs.nationalmap.gov/arcgis/rest/services/structures/MapServer/0"
+_USGS_2 = "https://carto.nationalmap.gov/arcgis/rest/services/"
+_EPA = "https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/"
+_SNAP = (
+    "https://services1.arcgis.com/RLQu0rK7h4kbsBq5/arcgis/rest/services/"
+    "snap_retailer_location_data/FeatureServer/0"
+)
 _DOT = "https://services.arcgis.com/xOi1kZaI0eWDREZv/arcgis/rest/services/"
 _HRSA = (
     "https://gisportal.hrsa.gov/server/rest/services/HealthCareFacilities/"
@@ -116,6 +124,8 @@ class Service:
     dated: str = ""
     #: What to sort by, where sorting by ident is slow.
     order: str = ""
+    #: Something to say of every place in it.
+    says: str = ""
     #: Words for a fact the source gives as a code.
     codes: Mapping[str, str] = field(default_factory=dict)
 
@@ -134,24 +144,40 @@ class Layer:
     #: "faa" or "fcc" when it comes from that agency's file.
     national: str = ""
     note: str = ""
-    #: Where to ask when the usual list fails: another agency's copy, or
-    #: OpenStreetMap by these tags.
+    #: Where to ask when a usual list fails and left nothing: another copy
+    #: first, then OpenStreetMap by these tags.
     backup: Service | None = None
     osm_backup: Tags = ()
 
 
-def _usgs(where: str) -> tuple[Service, ...]:
-    return (
-        Service(
-            "usgs-nsd",
-            _USGS,
-            "USGS National Structures Dataset",
-            "permanent_identifier",
-            "name",
-            where,
-            ("address", "city", "state"),
-            dated="loaddate",
-        ),
+def _usgs(where: str, url: str = _USGS) -> Service:
+    return Service(
+        "usgs-nsd",
+        url,
+        "USGS National Structures Dataset",
+        "permanent_identifier",
+        "name",
+        where,
+        ("address", "city", "state"),
+        dated="loaddate",
+    )
+
+
+def _usgs_2(layer: int) -> Service:
+    """Return one kind from USGS's other map server, which holds more kinds."""
+    return _usgs("1=1", f"{_USGS_2}structures/MapServer/{layer}")
+
+
+def _snap(where: str) -> Service:
+    return Service(
+        "usda-snap",
+        _SNAP,
+        "USDA SNAP retailer list",
+        "Record_ID",
+        "Store_Name",
+        where,
+        ("Store_Street_Address", "City", "State"),
+        (("Type", "Store_Type"),),
     )
 
 
@@ -176,6 +202,15 @@ def _cms(number: int) -> Service:
 _VOLUNTEERS = "Mapped by volunteers; many are missing."
 
 
+#: Item 41 of FHWA's Recording and Coding Guide (1995): "Bridge closed to all
+#: traffic", "Posted for load", "Posted for other load-capacity restriction
+#: (speed, number of vehicles on bridge, etc.)".
+_LIMITS = {
+    "K": "Closed to all traffic",
+    "P": "Weight limit posted",
+    "R": "Other limit posted, such as speed or number of vehicles",
+}
+
 #: FAA's list again, from the Department of Transportation.
 _AIRFIELDS_DOT = Service(
     "faa",
@@ -198,7 +233,7 @@ LAYERS = (
         note="The list does not say which have an emergency department. Those "
         "marked not confirmed open have no type in it; most veterans and "
         "military hospitals are among them.",
-        backup=_usgs("fcode=80012")[0],
+        backup=_usgs_2(49),
     ),
     Layer(
         "clinics",
@@ -224,15 +259,26 @@ LAYERS = (
         1,
         "Pharmacies",
         "ff8000ff",
+        (
+            # Stores that take SNAP, picked by name: the list has no such type.
+            _snap(
+                "UPPER(Store_Name) LIKE '%PHARM%' OR UPPER(Store_Name) LIKE "
+                "'%WALGREEN%' OR UPPER(Store_Name) LIKE 'CVS%' OR "
+                "UPPER(Store_Name) LIKE '%DRUG%' OR UPPER(Store_Name) LIKE "
+                "'RITE AID%'"
+            ),
+        ),
         osm=(("amenity", ("pharmacy",)),),
-        note=_VOLUNTEERS,
+        note=f"{_VOLUNTEERS} Drugstores on USDA's SNAP list are added.",
     ),
     Layer(
         "fire-ems",
         1,
         "Fire and EMS stations",
         "ff0060ff",
-        _usgs("fcode=74026"),
+        # Ambulance stations are on the second server only.
+        (_usgs("fcode=74026"), _usgs_2(50)),
+        backup=_usgs_2(51),
         osm_backup=(("amenity", ("fire_station",)),),
     ),
     Layer(
@@ -250,6 +296,17 @@ LAYERS = (
         1,
         "Drinking water, springs and wells",
         "ffffc000",
+        (
+            Service(
+                "usgs-gnis",
+                f"{_USGS_2}geonames/MapServer/7",
+                "USGS place names",
+                "gaz_id",
+                "gaz_name",
+                "gaz_featureclass='Spring'",
+                says="Named spring",
+            ),
+        ),
         osm=(
             ("amenity", ("drinking_water", "water_point")),
             ("natural", ("spring",)),
@@ -262,19 +319,7 @@ LAYERS = (
         1,
         "Food stores",
         "ff00c000",
-        (
-            Service(
-                "usda-snap",
-                "https://services1.arcgis.com/RLQu0rK7h4kbsBq5/arcgis/rest/services/"
-                "snap_retailer_location_data/FeatureServer/0",
-                "USDA SNAP retailer list",
-                "Record_ID",
-                "Store_Name",
-                "Store_Type IN ('Supermarket','Super Store','Grocery Store')",
-                ("Store_Street_Address", "City", "State"),
-                (("Type", "Store_Type"),),
-            ),
-        ),
+        (_snap("Store_Type IN ('Supermarket','Super Store','Grocery Store')"),),
         note="Supermarkets, super stores and grocers; not convenience stores.",
         osm_backup=(("shop", ("supermarket",)),),
     ),
@@ -285,6 +330,17 @@ LAYERS = (
         "ff00a5ff",
         osm=(("amenity", ("fuel",)),),
         note=_VOLUNTEERS,
+        backup=Service(
+            "epa-ust",
+            f"{_EPA}UST_Finder_Feature_Layer_2/FeatureServer/0",
+            "EPA underground tank list, 2018 to 2021",
+            "Facility_ID",
+            "Name",
+            "Open_USTs>0",
+            ("Address", "City", "State"),
+            order="OBJECTID",
+            says="Had fuel tanks in use. It may not sell fuel.",
+        ),
     ),
     Layer(
         "dams",
@@ -319,11 +375,76 @@ LAYERS = (
         ),
     ),
     Layer(
+        "chemicals",
+        1,
+        "Hazardous chemical sites",
+        "ff00d7ff",
+        (
+            Service(
+                "epa-rmp",
+                f"{_EPA}FRS_INTERESTS_RMP/FeatureServer/0",
+                "EPA Risk Management Plan sites",
+                "PGM_SYS_ID",
+                "PRIMARY_NAME",
+                "ACTIVE_STATUS='ACTIVE'",
+                ("LOCATION_ADDRESS", "CITY_NAME", "STATE_CODE"),
+                order="OBJECTID",
+            ),
+        ),
+        note="Sites that hold enough of a dangerous chemical to need an EPA plan. "
+        "Many are farm ammonia and water treatment. Smaller stores are not listed.",
+        backup=Service(
+            "epa-tri",
+            "https://geodata.epa.gov/arcgis/rest/services/OEI/"
+            "TRI_Reporting_Facilities/MapServer/0",
+            "EPA Toxics Release Inventory",
+            "EPA_REGISTRY_ID",
+            "FACILITY_NAME",
+            address=("STREET_ADDRESS", "CITY", "STATE"),
+            facts=(("Industry", "INDUSTRY"), ("Report year", "REPORTING_YEAR")),
+        ),
+    ),
+    Layer(
+        "shelters",
+        1,
+        "Possible shelter sites",
+        "ff00ff80",
+        (
+            Service(
+                "fema-nss",
+                "https://gis.fema.gov/arcgis/rest/services/NSS/FEMA_NSS/MapServer/5",
+                "FEMA and American Red Cross shelter list",
+                "shelter_id",
+                "shelter_name",
+                address=("address_1", "city", "state"),
+                facts=(
+                    ("Can hold", "evacuation_capacity"),
+                    ("Wheelchair access", "wheelchair_accessible"),
+                ),
+                says="Listed as a possible site. Not known to be open.",
+            ),
+        ),
+        note="Buildings once listed as possible shelters. None is known to be open.",
+        # The same shelter numbers.
+        backup=Service(
+            "fema-nss",
+            "https://services1.arcgis.com/CD5mKowwN6nIaqd8/arcgis/rest/services/"
+            "HVRA_Source_Data_National_Shelter_Sysetm_Facilities/FeatureServer/0",
+            "FEMA shelter list, 2019 copy held by Oregon State University",
+            "SHELTER_ID",
+            "SHELTER_NA",
+            address=("ADDRESS_1", "CITY", "STATE"),
+            facts=(("Can hold", "EVACUATION"), ("Wheelchair access", "WHEELCHAIR")),
+            says="Listed as a possible site. Not known to be open.",
+        ),
+    ),
+    Layer(
         "police",
         2,
         "Police stations",
         "ffff4040",
-        _usgs("fcode=74034"),
+        (_usgs("fcode=74034"),),
+        backup=_usgs_2(53),
         osm_backup=(("amenity", ("police",)),),
     ),
     Layer(
@@ -359,15 +480,59 @@ LAYERS = (
         2,
         "Schools and colleges",
         "ff00ffff",
-        _usgs("fcode IN (73002,73003,73004,73005,73006)"),
+        (_usgs("fcode IN (73002,73003,73004,73005,73006)"),),
         osm_backup=(("amenity", ("school", "college", "university")),),
+    ),
+    Layer(
+        "nursing-homes",
+        2,
+        "Nursing homes",
+        "ffc080ff",
+        (_cms(8), _cms(9), _cms(10), _cms(11)),
+        osm_backup=(
+            ("amenity", ("nursing_home",)),
+            ("social_facility", ("nursing_home",)),
+        ),
+    ),
+    Layer(
+        "prisons",
+        2,
+        "Prisons and jails",
+        "ff404040",
+        (_usgs_2(54),),
+        osm_backup=(("amenity", ("prison",)),),
+    ),
+    Layer(
+        "aid-hubs",
+        2,
+        "Community centers and places of worship",
+        "ffffff80",
+        osm=(("amenity", ("community_centre", "place_of_worship")),),
+        note=f"{_VOLUNTEERS} Where help often gathers, not where it is promised.",
+    ),
+    Layer(
+        "hardware",
+        2,
+        "Hardware and building supply",
+        "ff2080c0",
+        osm=(("shop", ("hardware", "doityourself")),),
+        note=_VOLUNTEERS,
+    ),
+    Layer(
+        "boat-launches",
+        2,
+        "Boat launches and marinas",
+        "ffff8080",
+        osm=(("leisure", ("slipway", "marina")),),
+        note=_VOLUNTEERS,
     ),
     Layer(
         "campgrounds",
         3,
         "Campgrounds",
         "ff008000",
-        _usgs("fcode=82008"),
+        (_usgs("fcode=82008"),),
+        backup=_usgs_2(60),
         osm_backup=(("tourism", ("camp_site",)),),
     ),
     Layer(
@@ -375,7 +540,8 @@ LAYERS = (
         3,
         "Trailheads",
         "ff004080",
-        _usgs("fcode=82047"),
+        (_usgs("fcode=82047"),),
+        backup=_usgs_2(61),
         osm_backup=(("highway", ("trailhead",)),),
     ),
     Layer(
@@ -400,16 +566,21 @@ LAYERS = (
                 ),
                 # By its two names a page took 14 s; by this, 2 s.
                 order="OBJECTID",
-                # Item 41 of FHWA's Recording and Coding Guide (1995): "Bridge
-                # closed to all traffic", "Posted for load", "Posted for other
-                # load-capacity restriction (speed, number of vehicles on
-                # bridge, etc.)".
-                codes={
-                    "K": "Closed to all traffic",
-                    "P": "Weight limit posted",
-                    "R": "Other limit posted, such as speed or number of vehicles",
-                },
+                codes=_LIMITS,
             ),
+        ),
+        backup=Service(
+            "fhwa-nbi",
+            "https://geo.dot.gov/server/rest/services/Hosted/"
+            "National_Bridge_Inventory/FeatureServer/0",
+            "FHWA National Bridge Inventory, June 2023",
+            "state_code,structure_",
+            "facility_c",
+            "open_close IN ('K','P','R')",
+            ("location_0",),
+            (("Status", "open_close"), ("Crosses", "features_d")),
+            order="fid",
+            codes=_LIMITS,
         ),
         note="Every other bridge is left out, and one not shown here may still be "
         "closed. The list can be years old: obey the sign on the bridge.",
@@ -589,6 +760,8 @@ def _from_row(service: Service, row: dict[str, Any]) -> Place | None:
         for label, f in service.facts
         if (t := _text(has.get(f)))
     ]
+    if service.says:
+        details.append(service.says)
     stamp = has.get(service.dated) if service.dated else None
     if isinstance(stamp, (int, float)):
         day = time.strftime("%Y-%m-%d", time.gmtime(stamp / 1000))
@@ -800,63 +973,99 @@ def gather(
 ) -> tuple[dict[str, list[Place]], dict[str, str]]:
     """Return each kind's places in the box, and why for each that failed.
 
-    A kind in both came from its backup list, because the usual one failed. A
-    kind from two lists needs both: half of it would read as the whole.
+    A kind in both is second best: a usual list of its failed. It holds what its
+    other lists gave and what its backup added, so it may be incomplete.
     """
     asked = set(wanted)
     layers = [layer for layer in LAYERS if layer.ident in asked]
     wide = rough(box)
     found: dict[str, list[Place]] = {}
     failed: dict[str, str] = {}
-    osm = {layer.ident: layer.osm for layer in layers if layer.osm}
-    for layer in (x for x in layers if not x.osm):
-        progress(layer.title)
+
+    def lost(ident: str, e: Exception) -> None:
+        why = _text(e) or type(e).__name__
+        failed[ident] = f"{failed[ident]}; then {why}" if ident in failed else why
+
+    def ask(ident: str, source: Callable[[], list[Place]]) -> list[Place] | None:
+        """Return one list's places, or None once why it failed is noted."""
         try:
-            found[layer.ident] = _usual(layer, box, fetch, today)
+            return source()
         except BAD_ANSWER as e:
-            failed[layer.ident] = _text(e) or type(e).__name__
-            if layer.osm_backup:
+            lost(ident, e)
+            return None
+
+    def second(layer: Layer) -> list[Place]:
+        backup = layer.backup
+        if backup is None:
+            return []
+        return ask(layer.ident, lambda: from_service(backup, wide, fetch)) or []
+
+    osm = {layer.ident: layer.osm for layer in layers if layer.osm}
+    for layer in (x for x in layers if x.services or x.national):
+        progress(layer.title)
+        lists = [ask(layer.ident, one) for one in _usual(layer, box, fetch, today)]
+        places = [p for one in lists for p in one or []]
+        if None in lists:
+            more = second(layer)
+            places += more
+            if layer.osm_backup and not more:
                 osm[layer.ident] = layer.osm_backup
-            elif layer.backup:
-                try:
-                    found[layer.ident] = from_service(layer.backup, wide, fetch)
-                except BAD_ANSWER as e2:
-                    failed[layer.ident] += f"; backup: {_text(e2) or type(e2).__name__}"
+        found[layer.ident] = _merged(places) if len(lists) > 1 else places
     if osm:
         progress("OpenStreetMap")
         try:
-            found.update(from_osm(osm, wide, fetch))
+            mapped = from_osm(osm, wide, fetch)
         except BAD_ANSWER as e:
+            mapped = {}
             for ident in osm:
-                before = f"{failed[ident]}; backup: " if ident in failed else ""
-                failed[ident] = before + _text(e)
+                lost(ident, e)
+        for ident in osm:
+            places = found.get(ident, [])
+            # A kind whose usual list is OpenStreetMap has not tried its backup.
+            if not mapped and BY_ID[ident].osm:
+                places = places + second(BY_ID[ident])
+            found[ident] = _joined(mapped.get(ident, []), places)
     for ident, places in found.items():
         once = {p.ident: p for p in places if inside(box, p.lat, p.lon)}
         found[ident] = sorted(once.values(), key=lambda p: (p.name, p.ident))
-    # An empty backup is no proof there is nothing: the kind simply failed.
+    # Second best and empty is no proof there is nothing: the kind failed.
     found = {k: v for k, v in found.items() if v or k not in failed}
     return found, failed
 
 
 def _usual(
     layer: Layer, box: Box, fetch: Fetch, today: Callable[[], date]
-) -> list[Place]:
-    """Return a kind's places from its usual list or lists."""
+) -> list[Callable[[], list[Place]]]:
+    """Return what to call for each of a kind's usual lists."""
     if layer.national == "faa":
-        return from_faa(fetch, today())
+        return [lambda: from_faa(fetch, today())]
     if layer.national == "fcc":
-        return from_fcc(box, fetch)
-    lists = [from_service(s, rough(box), fetch) for s in layer.services]
-    places = [p for one in lists for p in one]
-    return _merged(places) if len(lists) > 1 else places
+        return [lambda: from_fcc(box, fetch)]
+    wide = rough(box)
+    return [functools.partial(from_service, s, wide, fetch) for s in layer.services]
 
 
-def note(layer: Layer, backup: bool) -> str:
-    """Return what to say of a kind, which differs if its backup list was used."""
-    if not backup:
+def _joined(first: list[Place], second: list[Place]) -> list[Place]:
+    """Add to one list what the second has more than about 100 m from it."""
+    near = {
+        (round(p.lat * 1000) + i, round(p.lon * 1000) + j)
+        for p in first
+        for i in (-1, 0, 1)
+        for j in (-1, 0, 1)
+    }
+    return first + [
+        p for p in second if (round(p.lat * 1000), round(p.lon * 1000)) not in near
+    ]
+
+
+def note(layer: Layer, second_best: bool) -> str:
+    """Return what to say of a kind, and that a usual list of its failed."""
+    if not second_best:
         return layer.note
-    said = "From a backup list, because the usual one did not answer."
-    return f"{said} {_VOLUNTEERS}" if layer.osm_backup else said
+    said = "A usual list did not answer, so this may be incomplete."
+    if layer.osm_backup:
+        said += " It may be from OpenStreetMap, mapped by volunteers."
+    return f"{said} {layer.note}".strip()
 
 
 def area_label(box: Box) -> str:
@@ -869,7 +1078,7 @@ def area_label(box: Box) -> str:
 
 
 def kml(
-    layer: Layer, places: list[Place], day: str, area: str, backup: bool = False
+    layer: Layer, places: list[Place], day: str, area: str, second_best: bool = False
 ) -> str:
     """One kind as KML. No icon file is named: a phone has no internet for it."""
     root = ET.Element("kml", xmlns="http://www.opengis.net/kml/2.2")
@@ -880,7 +1089,7 @@ def kml(
     ET.SubElement(doc, "description").text = "\n".join(
         [
             f"Downloaded {day}. A place may have closed or moved since.",
-            *filter(None, [note(layer, backup)]),
+            *filter(None, [note(layer, second_best)]),
             *credit,
         ]
     )
@@ -928,7 +1137,7 @@ def main(argv: list[str]) -> int:
         layer = BY_ID[ident]
         text = kml(layer, places, day, area, ident in failed)
         (a.out / file_name(layer)).write_text(text, "utf-8")
-        print(f"{len(places):6d}  {ident}{' (backup list)' * (ident in failed)}")
+        print(f"{len(places):6d}  {ident}{' (second best)' * (ident in failed)}")
     for ident, why in failed.items():
         print(f"FAILED  {ident}: {why}", file=sys.stderr)
     return 1 if failed else 0

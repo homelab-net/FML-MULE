@@ -993,13 +993,16 @@ exercise, with internet.
 - The host page shows each kind: how many and when, none listed, or that it
   failed. After a failure it keeps the older copy, if that was for the same
   area. Run it again later for what failed.
-- "From the backup list" means the usual source did not answer and a second one
-  did. It may be less complete. Run it again later to get the usual one.
+- "A usual list did not answer" means the kind came from its other list or a
+  backup. It may be incomplete. Run it again later to get the usual one.
+- A possible shelter site is a building once listed as one. None is known to be
+  open.
 - Bridges are only those closed or with a posted limit. A bridge that is not
   shown may still be closed.
 - The other nodes copy the places over the Wi-Fi mesh or a cable, never HaLow.
   Check the places page of each node: a node that was off shows an older date.
-- Pharmacies, fuel, water points and drinking-water plants come from
+- Pharmacies, fuel, water points, drinking-water plants, community centers and
+  places of worship, hardware stores and boat launches come mostly or only from
   OpenStreetMap volunteers, and many are missing. No list says which hospitals
   have an emergency department.
 - The sources the page names learn roughly where the area is.

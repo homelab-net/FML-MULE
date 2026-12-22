@@ -118,9 +118,12 @@ def test_the_kinds_are_the_ones_approved_in_three_tiers() -> None:
     assert tiers == {
         1: {
             "hospitals", "clinics", "pharmacies", "fire-ems", "airfields",
-            "food", "fuel", "water-points", "dams",
+            "food", "fuel", "water-points", "dams", "chemicals", "shelters",
         },
-        2: {"police", "water-plants", "wastewater", "schools"},
+        2: {
+            "police", "water-plants", "wastewater", "schools", "nursing-homes",
+            "prisons", "aid-hubs", "hardware", "boat-launches",
+        },
         3: {"campgrounds", "trailheads", "bridges", "power-plants", "towers"},
     }  # fmt: skip
 
@@ -183,11 +186,69 @@ def test_a_bad_answer_loses_only_its_own_kind(bad: object) -> None:
     assert len(found["hospitals"]) == 1
 
 
-def test_a_kind_from_two_lists_needs_both() -> None:
+def test_one_of_two_lists_down_keeps_the_other_and_says_incomplete() -> None:
     src = Sources()
     src.lists[fp.BY_ID["clinics"].services[1].url] = TimeoutError("timed out")
     found, failed = fp.gather(["clinics"], BOX, src)
-    assert not found and set(failed) == {"clinics"}
+    assert [p.ident for p in found["clinics"]] == ["cms:R1"]
+    assert failed == {"clinics": "timed out"}
+    text = fp.kml(fp.BY_ID["clinics"], found["clinics"], "2026-12-22", "x", True)
+    assert "may be incomplete" in text
+
+
+def test_a_lost_fire_list_adds_its_backup_to_the_ambulance_stations() -> None:
+    src = Sources()
+    fire, ambulance = fp.BY_ID["fire-ems"].services
+    # In one building: a fire house and its ambulances are two places.
+    src.lists[ambulance.url] = [row(ambulance, 7)]
+    src.lists[fire.url] = TimeoutError("timed out")
+    found, _ = fp.gather(["fire-ems"], BOX, src)
+    assert {p.ident for p in found["fire-ems"]} == {"usgs-nsd:R1", "usgs-nsd:R7"}
+    # And with the ambulance server down, the fire stations stay.
+    src = Sources()
+    src.lists[ambulance.url] = src.lists[fp.BY_ID["fire-ems"].backup.url] = (  # type: ignore[union-attr]
+        TimeoutError("timed out")
+    )
+    found, _ = fp.gather(["fire-ems"], BOX, src)
+    assert [p.ident for p in found["fire-ems"]] == ["usgs-nsd:R1"]
+
+
+def test_a_federal_list_adds_only_what_volunteers_have_not_mapped() -> None:
+    src = Sources(osm={"elements": [node(1, *INSIDE, amenity="pharmacy")]})
+    snap = fp.BY_ID["pharmacies"].services[0]
+    # The first is 50 m from the mapped one; the second is 2 km away.
+    src.lists[snap.url] = [row(snap, 1, (38.0005, -98.0)), row(snap, 2, (38.02, -98.0))]
+    found, failed = fp.gather(["pharmacies"], BOX, src)
+    assert {p.ident for p in found["pharmacies"]} == {"osm:node/1", "usda-snap:R2"}
+    assert not failed
+    # Near is near on both sides of a rounding line.
+    src.osm = {"elements": [node(1, 38.00049, -98.0, amenity="pharmacy")]}
+    src.lists[snap.url] = [row(snap, 1, (38.00051, -98.0)), row(snap, 2, (38.02, -98))]
+    found, _ = fp.gather(["pharmacies"], BOX, src)
+    assert {p.ident for p in found["pharmacies"]} == {"osm:node/1", "usda-snap:R2"}
+    # Either one down leaves the other, and says so.
+    src.osm = ConnectionResetError("reset")
+    found, failed = fp.gather(["pharmacies"], BOX, src)
+    assert len(found["pharmacies"]) == 2 and set(failed) == {"pharmacies"}
+
+
+def test_fuel_falls_back_to_tanks_that_may_not_sell_it() -> None:
+    src = Sources(osm=ConnectionResetError("reset"))
+    found, failed = fp.gather(["fuel"], BOX, src)
+    assert [p.ident for p in found["fuel"]] == ["epa-ust:R1"]
+    assert "It may not sell fuel." in found["fuel"][0].details[0]
+    assert set(failed) == {"fuel"}
+
+
+def test_a_shelter_never_reads_as_open() -> None:
+    src = Sources()
+    shelters = fp.BY_ID["shelters"]
+    for lost in (False, True):
+        if lost:
+            src.lists[url("shelters")] = TimeoutError("timed out")
+        found, _ = fp.gather(["shelters"], BOX, src)
+        assert "Not known to be open" in " ".join(found["shelters"][0].details)
+    assert "None is known to be open" in shelters.note
 
 
 def test_a_clinic_on_both_lists_shows_once() -> None:
@@ -216,28 +277,36 @@ def test_an_incomplete_openstreetmap_answer_tries_the_next_server() -> None:
 
 def test_openstreetmap_down_loses_its_kinds_and_no_other() -> None:
     src = Sources(osm=ConnectionResetError("reset"))
-    found, failed = fp.gather(["fuel", "water-plants", "police"], BOX, src)
-    assert set(failed) == {"fuel", "water-plants"} and set(found) == {"police"}
+    found, failed = fp.gather(["hardware", "water-plants", "police"], BOX, src)
+    assert set(failed) == {"hardware", "water-plants"} and set(found) == {"police"}
 
 
-def test_every_kind_but_bridges_has_a_second_place_to_ask() -> None:
+def test_every_kind_has_a_second_place_to_ask() -> None:
     # OpenStreetMap's own kinds have its two servers.
     alone = {x.ident for x in fp.LAYERS if not (x.backup or x.osm_backup or x.osm)}
-    assert alone == {"bridges"} and len(fp.OVERPASS) > 1
+    assert not alone and len(fp.OVERPASS) > 1
 
 
 def test_a_failed_list_falls_back_to_openstreetmap_in_the_one_query() -> None:
     src = Sources(
-        osm={"elements": [node(1, *INSIDE, amenity="police"), node(2, *INSIDE)]}
+        osm={"elements": [node(1, *INSIDE, amenity="school"), node(2, *INSIDE)]}
     )
-    src.lists[url("police")] = TimeoutError("timed out")
-    found, failed = fp.gather(["police", "fuel"], BOX, src)
-    assert [p.ident for p in found["police"]] == ["osm:node/1"]
+    src.lists[url("schools")] = TimeoutError("timed out")
+    found, failed = fp.gather(["schools", "fuel"], BOX, src)
+    assert [p.ident for p in found["schools"]] == ["osm:node/1"]
     assert [p.ident for p in found["fuel"]] == ["osm:node/2"]
-    assert failed == {"police": "timed out"}  # in both: it came from the backup
+    assert failed == {"schools": "timed out"}  # in both: it is second best
     assert sum(u in fp.OVERPASS for u, _ in src.asked) == 1
-    text = fp.kml(fp.BY_ID["police"], found["police"], "2026-12-22", "x", True)
-    assert "From a backup list" in text and "Mapped by volunteers" in text
+    text = fp.kml(fp.BY_ID["schools"], found["schools"], "2026-12-22", "x", True)
+    assert "usual list did not answer" in text and "mapped by volunteers" in text
+
+
+def test_a_federal_backup_that_answers_leaves_openstreetmap_alone() -> None:
+    src = Sources()
+    src.lists[url("police")] = TimeoutError("timed out")
+    found, failed = fp.gather(["police"], BOX, src)
+    assert [p.ident for p in found["police"]] == ["usgs-nsd:R1"] and failed
+    assert not any(u in fp.OVERPASS for u, _ in src.asked)
 
 
 def test_no_backup_is_asked_when_the_usual_list_answers() -> None:
@@ -255,7 +324,7 @@ def test_a_backup_that_fails_or_is_empty_leaves_the_kind_failed() -> None:
     src.lists[hospitals.backup.url] = ConnectionResetError("reset")
     found, failed = fp.gather(["food", "hospitals"], BOX, src)
     assert not found
-    assert failed == {"food": "timed out", "hospitals": "timed out; backup: reset"}
+    assert failed == {"food": "timed out", "hospitals": "timed out; then reset"}
 
 
 def test_a_dam_and_an_airport_keep_their_ids_on_the_backup_list() -> None:

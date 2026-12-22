@@ -117,19 +117,20 @@ class Fetch:
         area = ftx_points.area_label(self.box)
         layers, files = [], {}
         for ident in self.kinds:
-            backup = ident in failed and ident in found
-            if ident in failed and not backup:
+            second_best = ident in failed and ident in found
+            if ident in failed and not second_best:
                 layers.append({"id": ident, "state": FAILED, "why": failed[ident]})
                 continue
             places = found[ident]
             entry = {"id": ident, "state": OK if places else NONE}
             entry |= {"count": len(places), "day": day}
             layers.append(
-                entry | ({"backup": True, "why": failed[ident]} if backup else {})
+                entry
+                | ({"second_best": True, "why": failed[ident]} if second_best else {})
             )
             if places:
                 kind = ftx_points.BY_ID[ident]
-                files[ident] = ftx_points.kml(kind, places, day, area, backup)
+                files[ident] = ftx_points.kml(kind, places, day, area, second_best)
         size = sum(len(text.encode()) for text in files.values())
         if size > MAX_BYTES:
             raise PlacesError(
@@ -161,9 +162,9 @@ def _entry(raw: object, files: dict[str, Any]) -> tuple[dict[str, Any], bytes]:
     if kind is None or raw.get("state") not in (OK, NONE, FAILED):
         raise PlacesError("a kind of place in the request is not one of ours")
     entry: dict[str, Any] = {"id": kind.ident, "state": raw["state"]}
-    if raw.get("backup") is True:
-        entry["backup"] = True
-    if raw["state"] == FAILED or "backup" in entry:
+    if raw.get("second_best") is True:
+        entry["second_best"] = True
+    if raw["state"] == FAILED or "second_best" in entry:
         entry["why"] = str(raw.get("why") or "no reason given")[:200]
     count, day = raw.get("count", 0), raw.get("day", "")
     if type(count) is not int or count < 0 or not isinstance(day, str):
@@ -195,8 +196,8 @@ def install(
     """As root: make the asked-for set the one in use, and return its list.
 
     A kind that failed to download keeps the copy already here, with that
-    copy's date, when it is of the same square. So does one that came from its
-    backup list, when the copy here is from the usual one. A set copied from the host
+    copy's date, when it is of the same square. So does one that is second best
+    (ftx_points.gather), when the copy here is not. A set copied from the host
     ("made" in the request) is taken only when it is newer than the one here:
     after a takeover the new host may hold an older one, or none.
     """
@@ -223,7 +224,7 @@ def install(
     for raw in req["layers"]:
         entry, data = _entry(raw, files)
         # A set from the host is taken as it is: the host made this choice.
-        second_best = "backup" in entry and "made" not in req
+        second_best = "second_best" in entry and "made" not in req
         if old and (second_best or (entry["state"] == FAILED and not data)):
             entry, data = _older(entry, data, old, area, folder)
         entries.append((entry, data))
@@ -242,7 +243,7 @@ def _older(
 ) -> tuple[dict[str, Any], bytes]:
     """Return the copy already here, if it is this square's and no worse."""
     had = next((e for e in old["layers"] if e["id"] == entry["id"]), {})
-    if old.get("area") != area or (data and "backup" in had):
+    if old.get("area") != area or (data and "second_best" in had):
         return entry, data
     name = ftx_points.file_name(ftx_points.BY_ID[entry["id"]])
     try:
@@ -252,7 +253,7 @@ def _older(
     # A copy that no longer matches its own list is not one to hand on.
     if hashlib.sha256(here).hexdigest() != had.get("sha256") or "day" not in had:
         return entry, data
-    keep = ("count", "day", "file", "sha256", "backup")
+    keep = ("count", "day", "file", "sha256", "second_best")
     kept = {k: had[k] for k in keep if k in had}
     return {"id": entry["id"], "state": FAILED, "why": entry["why"]} | kept, here
 
@@ -317,7 +318,9 @@ def line(entry: dict[str, Any]) -> str:
         return "none listed in this area"
     if entry["state"] == OK:
         told = f"{entry['count']:,} on {entry['day']}"
-        return f"{told}, from the backup list" if entry.get("backup") else told
+        return (
+            f"{told}, a usual list did not answer" if entry.get("second_best") else told
+        )
     if "file" in entry:
         return f"the last download failed; {entry['count']:,} kept from {entry['day']}"
     return "did not download; none here"
@@ -331,7 +334,7 @@ def page(listed: dict[str, Any]) -> str:
         title = html.escape(kind.title)
         if "file" in e:
             title = f'<a href="{e["file"]}">{title}</a>'
-        about = ftx_points.note(kind, bool(e.get("backup")))
+        about = ftx_points.note(kind, bool(e.get("second_best")))
         note = f"<br><small>{html.escape(about)}</small>" if about else ""
         rows += f"<li>{title}: {html.escape(line(e))}{note}</li>"
     if any("file" in e for e in listed["layers"]):

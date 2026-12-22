@@ -122,14 +122,14 @@ def test_a_backup_list_is_named_and_never_replaces_the_usual_one(
     # With nothing here yet, the backup is used and says what it is.
     listed = pl.install(ask({"police": [place(1)]}, why), tmp_path)
     assert states(listed) == {"police": ("ok", True)}
-    assert "from the backup list" in index.read_text()
-    assert "Mapped by volunteers" in index.read_text()
+    assert "a usual list did not answer" in index.read_text()
+    assert "mapped by volunteers" in index.read_text()
     # A newer backup replaces an older one.
     pl.install(ask({"police": [place(2)]}, why), tmp_path)
     assert "x:2" in (tmp_path / pl.CURRENT / "2-police.kml").read_text()
     # The usual list replaces it, and is then kept over a later backup.
     pl.install(ask({"police": [place(3)]}), tmp_path)
-    assert "backup list" not in index.read_text()
+    assert "usual list" not in index.read_text()
     listed = pl.install(ask({"police": [place(4)]}, why), tmp_path)
     assert states(listed) == {"police": ("failed", True)}
     assert "x:3" in (tmp_path / pl.CURRENT / "2-police.kml").read_text()
@@ -429,12 +429,18 @@ def test_ticks_become_layers_on_the_page_and_on_a_second_node(
         "police": ("ok", True),
         "wastewater": ("ok", True),
         "schools": ("ok", True),
+        "nursing-homes": ("ok", True),
+        "prisons": ("ok", True),
         "water-plants": ("failed", False),
+        "aid-hubs": ("failed", False),
+        "hardware": ("failed", False),
+        "boat-launches": ("failed", False),
     }
     assert states(pl.read_set(folder)) == want
     shown = wiz._places_html()
     assert "being installed" not in shown
     assert "Drinking-water plants: did not download; none here (" in shown
+    wiz.online = lambda: False  # online, the page samples real map tiles
     again = wiz.make_plan({"position": "38.03, -98.02"}, "t").decode()
     assert again.count(" checked") == len(want)  # so a re-run keeps them
 
