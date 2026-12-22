@@ -1342,10 +1342,11 @@ Start the node that was host last, on its own. Wait until its status page is
 green, then power the other node. It finds the running host and becomes the
 standby.
 
-Do not power both together. Until the old host has come back once and stepped
-down, both nodes believe they are the host. The first to finish its start-up
-check wins, even if its copy is older, and changes made since the takeover are
-then missing (BB-68, open). If you do not know which node was host last, power
+This is a precaution. The nodes now tell each other their takeover numbers
+during the start-up check, and the one with the newer records becomes the host
+even if both start together (BB-68). That passed 10 of 10 times on virtual nodes
+(`SIMULATED`) and has not run on real ones. If neither serves after 5 minutes with
+both on, power one off. If you do not know which node was host last, power
 one node at a time with the other off, run `cat /var/lib/fml-ftx/epoch` on
 each, and start the node with the higher number first.
 

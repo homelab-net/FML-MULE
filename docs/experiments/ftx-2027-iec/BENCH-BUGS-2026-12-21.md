@@ -111,9 +111,18 @@ A row is ticked once the fix has been retested on both nodes.
   pi-mule-2 the LoRa gateway started 23 s after the check had ended, so its
   "up" came too late to settle it.
 - **Workaround:** start the node that was host last, wait for green, then start
-  the other. The administrator card and the guide (section 10) now say so.
-- **Fix:** open. The nodes would have to compare takeover numbers during the
-  start-up check.
+  the other. The administrator card and the guide (section 10) say so.
+- **Measured on two virtual nodes, 2026-12-22 (`SIMULATED`):** on the old version
+  the result was worse than read from the code. Started together, neither node
+  served in 2 of 2 tries (`10.77.0.1 did not come up on br0 after 2 tries`).
+- **Fix:** each host now sends its takeover number to the other from before the
+  start-up check (`ftx_peer.py`), and the lower number stands down.
+- **Result (`SIMULATED`):** 10 of 10 joint starts, with one node 0, 5, 20 or 60 s
+  ahead of the other, each node ahead at least once. The higher number always
+  served, after 128 to 201 s, and two hosts never served at once. After another
+  joint start the serving node was cut off, and the other took over in 295 s.
+- **Retest:** three joint starts on the real nodes. Until then, keep starting the
+  last host first.
 
 ## BB-69: One odd map tile ends the administrator's map download for good
 

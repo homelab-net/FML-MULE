@@ -14,6 +14,7 @@ wizard, the root map install it requests, and access nodes' map copy timer.
 `units/ftx-go.service` runs the common page on every node (B-34); `join.html` is the
 join page it leads to.
 `units/ftx-leases.service` keeps one address record for each phone (BB-83).
+`units/ftx-peer.service` compares takeover numbers with another host (BB-68).
 `units/ftx-ap-health.service` and its timer check every node's access point every
 30 s and restart it when it stops taking phones (BB-42).
 `units/ftx-where.service` and its timer find the phone nearest each node every

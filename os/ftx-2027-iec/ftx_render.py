@@ -905,6 +905,8 @@ def plan(
             ),
             # Takes the host's address once no other host answers (BB-37).
             "etc/systemd/system/ftx-host-gate.service": "units/ftx-host-gate.service",
+            # Says this host's takeover number to another host (BB-68).
+            "etc/systemd/system/ftx-peer.service": "units/ftx-peer.service",
         }
         for service in GATED_SERVICES:
             files[f"etc/systemd/system/{service}.service.d/ftx-host-gate.conf"] = (
