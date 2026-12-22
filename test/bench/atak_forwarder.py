@@ -314,6 +314,9 @@ def _decodes(packets: list[bytes]) -> bool:
     return any(r.add(p, "self", 0.0).reply for p in packets)
 
 
+#: The apps a pin goes out for, each in its own form.
+BOTH_APPS = ("ios", "atak")
+
 #: Transfer ids to try before giving up on a set of blocks that decodes.
 ID_TRIES = 32
 
@@ -333,10 +336,11 @@ def fountain(data: bytes, block: int, new_id: Callable[[], int]) -> list[bytes]:
     raise ValueError("no transfer id gave decodable blocks")
 
 
-def packet_count(zlib_len: int) -> int:
+def packet_count(zlib_len: int, apps: tuple[str, ...] = BOTH_APPS) -> int:
     """Return how many packets outbound() sends for zlib_len compressed bytes."""
     n = 0
-    for size, block in ((zlib_len + 1, IOS_BLOCK), (zlib_len, PLUGIN_BLOCK)):
+    forms = {"ios": (zlib_len + 1, IOS_BLOCK), "atak": (zlib_len, PLUGIN_BLOCK)}
+    for size, block in (forms[app] for app in apps):
         if size < DIRECT_LIMIT:
             n += 1
         else:
@@ -345,8 +349,10 @@ def packet_count(zlib_len: int) -> int:
     return n
 
 
-def outbound(xml: bytes, new_id: Callable[[], int]) -> list[bytes]:
-    """Return the packets that carry one CoT event to both apps.
+def outbound(
+    xml: bytes, new_id: Callable[[], int], apps: tuple[str, ...] = BOTH_APPS
+) -> list[bytes]:
+    """Return the packets that carry one CoT event to these apps.
 
     For each app, one packet when its form fits, else a fountain transfer with
     that app's block size.
@@ -354,7 +360,11 @@ def outbound(xml: bytes, new_id: Callable[[], int]) -> list[bytes]:
     z = zlib.compress(xml)
     ios = bytes([TYPE_COT]) + z
     packets = []
-    packets += [ios] if len(ios) < DIRECT_LIMIT else fountain(ios, IOS_BLOCK, new_id)
+    if "ios" in apps:
+        short = len(ios) < DIRECT_LIMIT
+        packets += [ios] if short else fountain(ios, IOS_BLOCK, new_id)
+    if "atak" not in apps:
+        return packets
     if len(z) < DIRECT_LIMIT:
         packets.append(z)
     else:

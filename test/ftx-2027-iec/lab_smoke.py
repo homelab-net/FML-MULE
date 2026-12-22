@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import secrets
@@ -46,11 +47,14 @@ import urllib.parse
 import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "os" / "ftx-2027-iec"))
-import ots_bootstrap  # noqa: E402 (path set just above)
+import ftx_start_points  # noqa: E402 (path set just above)
+import ftx_team_points  # noqa: E402
+import ots_bootstrap  # noqa: E402
 from ftx_setup import host_opener  # noqa: E402
 
 # A lab machine may carry an outbound proxy in its environment; the node is
@@ -273,6 +277,20 @@ class EventReader:
                     continue
                 events.append(event)
         return events
+
+    def read_until(
+        self, enough: Callable[[list[ET.Element]], bool], seconds: float
+    ) -> list[ET.Element]:
+        """Collect events until they are enough and 3 s more, or for ``seconds``.
+
+        A Raspberry Pi 4 needs about 17 s to share a changed list of starting
+        points (two Pi 4s, 2026-12-22), a virtual machine a few.
+        """
+        events: list[ET.Element] = []
+        end = time.monotonic() + seconds
+        while not self.closed and time.monotonic() < end and not enough(events):
+            events += self.read(1)
+        return events + self.read(3)
 
     def read(self, seconds: float) -> list[ET.Element]:
         """Collect events until the deadline or a closed stream."""
@@ -549,7 +567,8 @@ def check_missed_points(
     sender = cot_connect(host, *creds["alpha"])
     sender.sendall(sa(here, f"ALPHA-H-{run}", 38.05, -98.15))
     phone, reader = arrive()
-    time.sleep(3)
+    # A Pi 4 is still looking up what the phone missed 3 s after it arrives.
+    time.sleep(8)
     sender.sendall(point(f"POINT-live-{run}", "seen live"))
     heard = reader.read(5)
     live = notes(f"POINT-live-{run}")
@@ -589,6 +608,171 @@ def check_missed_points(
     results.add("coming back again does not repeat it", not notes(kept))
     phone.close()
     sender.close()
+
+
+def check_team_edits(
+    host: str, creds: dict[str, tuple[Path, Path]], results: Results
+) -> None:
+    """Edit a place in the team's mission as iTAK does; everyone gets it (BB-82)."""
+    run = secrets.token_hex(3)
+    me, team, other = f"EDIT-{run}", f"TEAM-{run}", f"OTHER-{run}"
+    context = server_context()
+    context.load_cert_chain(*creds["alpha"])
+
+    def ask(method: str, path: str, body: object = None) -> int:
+        joint = "&" if "?" in path else "?"
+        web = http.client.HTTPSConnection(host, 8443, timeout=20, context=context)
+        try:
+            web.request(
+                method,
+                f"/Marti/api/missions/{path}{joint}creatorUid={me}",
+                None if body is None else json.dumps(body),
+                {"Content-Type": "application/json", "User-Agent": "iTAK/2.12.3"},
+            )
+            return web.getresponse().status
+        finally:
+            web.close()
+
+    def edit(uid: str, note: str) -> bytes:
+        return point(uid, note).replace(
+            b"</detail>", f'<marti><dest uid="{me}"/></marti></detail>'.encode()
+        )
+
+    def arrive(uid: str) -> tuple[ssl.SSLSocket, EventReader]:
+        phone = cot_connect(host, *creds["bravo"])
+        phone.sendall(sa(uid, f"BRAVO-{uid}", 38.06, -98.14))
+        return phone, EventReader(phone)
+
+    def notes(events: list[ET.Element], uid: str) -> list[str | None]:
+        return [e.findtext("detail/remarks") for e in events if e.get("uid") == uid]
+
+    sender = cot_connect(host, *creds["alpha"])
+    sender.sendall(sa(me, f"ALPHA-E-{run}", 38.05, -98.15))
+    phone, reader = arrive(f"MATE-{run}")
+    time.sleep(3)
+    own = f"TEST-{run}"
+    names = {ftx_team_points.TEAM_MISSION: team, own: other}
+    for name, uid in names.items():
+        ask("PUT", urllib.parse.quote(name))
+        sender.sendall(edit(uid, "as it was added"))
+        time.sleep(2)
+        code = ask("PUT", urllib.parse.quote(name) + "/contents", {"uids": [uid]})
+        results.add(f"a place goes into {name!r}", code == 200, f"HTTP {code}")
+    reader.read(3)
+    for uid in (team, other, f"LOOSE-{run}"):
+        sender.sendall(edit(uid, "edited"))
+    sender.sendall(edit(team, "edited"))  # sent back unchanged
+    heard = reader.read(6)
+    got = [e for e in heard if e.get("uid") == team]
+    results.add(
+        "an edit of a team point reaches others once, without a Send",
+        notes(heard, team) == ["edited"] and got[0].find(".//dest") is None,
+        str(notes(heard, team)),
+    )
+    results.add(
+        "an edit in another mission, or in none, stays private",
+        not notes(heard, other) and not notes(heard, f"LOOSE-{run}"),
+    )
+    late, late_reader = arrive(f"LATE-{run}")
+    events = late_reader.read(8)
+    results.add(
+        "a phone that joins later gets the edited note",
+        notes(events, team) == ["edited"] and not notes(events, other),
+        str(notes(events, team)),
+    )
+    for name, uid in names.items():
+        code = ask("DELETE", f"{urllib.parse.quote(name)}/contents?uid={uid}")
+        results.add(f"a place comes out of {name!r}", code == 200, f"HTTP {code}")
+    sender.sendall(edit(team, "after it was taken out"))
+    results.add(
+        "a place taken out of the mission is private again",
+        not notes(reader.read(5), team),
+    )
+    for name in names:
+        code = ask("DELETE", urllib.parse.quote(name))
+        results.add(
+            f"{name!r} can be deleted by who made it", code == 200, f"HTTP {code}"
+        )
+    for stream in (sender, phone, late):
+        stream.close()
+
+
+def check_start_points(
+    host: str, creds: dict[str, tuple[Path, Path]], results: Results
+) -> None:
+    """Share starting points as the setup page does; every phone gets them once."""
+    if ftx_start_points.read()["points"]:
+        print("SKIP  starting points: this node has a list in use")
+        return
+    run = secrets.token_hex(3)
+    keep, edited, dropped = (str(uuid.uuid4()) for _ in range(3))
+
+    def arrive(uid: str) -> tuple[ssl.SSLSocket, EventReader]:
+        phone = cot_connect(host, *creds["bravo"])
+        phone.sendall(sa(uid, f"BRAVO-{uid}", 38.06, -98.14))
+        return phone, EventReader(phone)
+
+    def notes(events: list[ET.Element]) -> dict[str, list[str | None]]:
+        ours = {keep: [], edited: [], dropped: []}
+        for e in events:
+            if e.get("uid") in ours:
+                ours[e.get("uid")].append(e.findtext("detail/remarks"))
+        return ours
+
+    def taken_off(events: list[ET.Element]) -> set[str | None]:
+        off = [e for e in events if e.get("type") == "t-x-d-d"]
+        return {link.get("uid") for e in off for link in e.iter("link")}
+
+    def listed(*uids: str) -> list[dict[str, object]]:
+        return [
+            {"uid": u, "label": "TEST", "note": "start", "lat": 38.02, "lon": -97.98}
+            for u in uids
+        ]
+
+    here, reader = arrive(f"START-H-{run}")
+    time.sleep(8)  # as above: until it has been told what it missed
+    try:
+        ftx_start_points.share("Smoke test", listed(keep, edited, dropped))
+        got = notes(reader.read_until(lambda e: all(notes(e).values()), 45))
+        results.add(
+            "connected phones get new starting points",
+            all(v == ["start"] for v in got.values()),
+            str(list(got.values())),
+        )
+        ftx_start_points.share("Smoke test", listed(keep, edited))
+        here.sendall(point(edited, "somebody's own note"))
+        gone = taken_off(reader.read_until(lambda e: dropped in taken_off(e), 45))
+        results.add(
+            "a point taken off the list is taken off the map",
+            dropped in gone and keep not in gone,
+        )
+        late, late_reader = arrive(f"START-L-{run}")
+        got = notes(late_reader.read(8))
+        results.add(
+            "a new phone gets each point once, and somebody's later note",
+            got == {keep: ["start"], edited: ["somebody's own note"], dropped: []},
+            str(list(got.values())),
+        )
+        late.sendall(sa(f"START-L-{run}", f"BRAVO-START-L-{run}", 38.06, -98.14))
+        time.sleep(2)
+        late.close()
+        time.sleep(3)
+        late, late_reader = arrive(f"START-L-{run}")
+        got = notes(late_reader.read(6))
+        results.add("coming back does not repeat them", not any(got.values()))
+        late.sendall(sa(f"START-L-{run}", f"BRAVO-START-L-{run}", 38.06, -98.14))
+        time.sleep(2)
+        late.close()
+        time.sleep(3)
+        ftx_start_points.share("Smoke test", listed(edited))
+        reader.read_until(lambda e: keep in taken_off(e), 45)
+        late, late_reader = arrive(f"START-L-{run}")
+        gone = taken_off(late_reader.read(8))
+        results.add("a phone that was away is told a point was taken off", keep in gone)
+        late.close()
+    finally:
+        ftx_start_points.share("", [])
+        here.close()
 
 
 def main(argv: list[str]) -> int:
@@ -739,6 +923,8 @@ def main(argv: list[str]) -> int:
         dup.close()
         sb.close()
         check_missed_points(a.host, creds, res)
+        check_team_edits(a.host, creds, res)
+        check_start_points(a.host, creds, res)
 
     for m in required_maps(MAPS, res):
         tile_check(a.maps_host, m.stem, res)

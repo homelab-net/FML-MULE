@@ -889,6 +889,11 @@ def plan(
                 "units/ftx-ots-bootstrap.service"
             ),
             "etc/systemd/system/ftx-setup.service": "units/ftx-setup.service",
+            # Gives the administrator's starting points to connected phones.
+            "etc/systemd/system/ftx-start-points.service": (
+                "units/ftx-start-points.service"
+            ),
+            "etc/systemd/system/ftx-start-points.path": "units/ftx-start-points.path",
             # Restarts a TAK process that runs but stopped answering (B-22).
             "etc/systemd/system/ftx-heal.service": "units/ftx-heal.service",
             "etc/systemd/system/ftx-heal.timer": "units/ftx-heal.timer",
@@ -1014,6 +1019,7 @@ def values_for(
             # so a replacement radio needs no new unit (B-22).
             f"--dev {RADIO_LINK} --channel {lora['channel_name']} "
             f"--allow-primary --pli-interval {LORA_PLI_INTERVAL_S}"
+            " --pins-iphone-only /etc/fml-ftx/pins-iphone-only"
             + (" --relay-node-positions" if lora.get("relay_node_positions") else "")
         )
         if n.role == "authority" or n.index == STANDBY_INDEX:

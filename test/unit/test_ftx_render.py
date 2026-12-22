@@ -1738,3 +1738,14 @@ def test_check_with_secrets_refuses_a_mesh_link_without_its_passphrase(
     sae.write_text("WIFI_PSK=example-only-passphrase\nMESH_SAE=example-mesh-pass\n")
     sae.chmod(0o600)
     assert r.main([*args, "--secrets", str(sae)]) == 0
+
+
+def test_the_gateway_knows_every_option_its_unit_gives_it() -> None:
+    """One it does not know stops LoRa on every node (review of PR 376)."""
+    root = Path(__file__).resolve().parents[2]
+    render = (root / "os/ftx-2027-iec/ftx_render.py").read_text("utf-8")
+    start = render.index('gw_args = ""')
+    given = set(re.findall(r"--[a-z][a-z-]+", render[start : start + 4000]))
+    gateway = (root / "test/bench/fml-lora-gw.py").read_text("utf-8")
+    assert "--pins-iphone-only" in given
+    assert [o for o in sorted(given) if f'"{o}"' not in gateway] == []
