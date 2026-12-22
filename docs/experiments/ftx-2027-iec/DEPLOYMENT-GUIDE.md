@@ -43,7 +43,7 @@ setup mode; a fresh image and the steps after that are owner test O-1.
 | Item | Each node | Notes |
 | --- | --- | --- |
 | Raspberry Pi 4 or 5, 4 GB minimum | 1 | The authority needs 8 GB to be comfortable: the lab used about 1.3 GB of memory with everything running. |
-| microSD or SSD, 64 GB | 1 | The setup page pulls a 50 mile square: satellite to zoom 18 (about 600,000 tiles) and topographic to zoom 16, with the topographic map also covering a 100 mile square round it to zoom 13 for finding the way outside the area (an estimated 30 to 80 MB more). The page estimates the size from sample tiles before it starts; no real pull has been measured yet (owner test B-17). |
+| microSD or SSD, 64 GB | 1 | The setup page pulls a 50 mile square: satellite and topographic to zoom 16, the closest its source has (BB-89; about 1.5 GB measured on one area), with the topographic map also covering a 100 mile square round it to zoom 13 for finding the way outside the area (an estimated 30 to 80 MB more). The page estimates the size from sample tiles before it starts; no real pull has been measured yet (owner test B-17). |
 | Official 5 V 3 A supply (Pi 4) | 1 | Commercial power for this exercise. The HaLow HAT draws from the Pi, so use the official supply, not a phone charger. |
 | Heltec HT-HC01P HAT with its HC01P V2 HaLow card and antenna | 1 | Already owned. A Pi 4: the HAT kernel is built for the Pi 4 only (section 5). Owner test O-15 is the go or no-go. |
 | Meshtastic radio with USB | 1 | For the gateway. Same firmware as every other radio. The access node's radio is only for the LoRa fallback between the nodes (section 7); without it, set no `lora_device` in its node file. |
@@ -104,7 +104,9 @@ python3 tools/ftx-mbtiles.py validate maps/usgs-imagery.mbtiles
 ```
 
 The box above is an arbitrary public example, not an exercise area. A build can
-be stopped and resumed; it waits between requests to be polite to USGS. The file
+be stopped and resumed; it waits between requests to be polite to USGS. For closer satellite in the
+places that matter, `tools/ftx-map-plan.py` and `tools/ftx-map-photos.py` add zooms 17
+to 19 from public domain aerial photos, up to a size you set. The file
 name before `.mbtiles` must equal the map's `id` in `deployment.yml`, and the
 installer refuses a file whose format or zoom range disagrees with the
 deployment file.
@@ -284,7 +286,7 @@ Keep local console access available for recovery. See O-11 in
 
 What runs at boot (*untested under systemd boot*): `systemd-networkd` (bridge
 `br0`), `ftx-hostapd`, `dnsmasq`, `nginx`, `chrony`, `ftx-martin`,
-`ftx-status.timer`; on the authority also `opentakserver`, `cot_parser`,
+`ftx-closeup`, `ftx-status.timer`; on the authority also `opentakserver`, `cot_parser`,
 `eud_handler_ssl` and the one-shot `ftx-ots-bootstrap`; on either node
 `ftx-lora-gw` when its node file names a `lora_device`.
 
@@ -1096,13 +1098,22 @@ time the wizard's page is opened, so block from the wizard.
 - **ATAK, for leaving Wi-Fi: the offline copy.** Anyone who may walk out of
   range also downloads `http://maps.<domain>/maps/<id>.mbtiles` and moves it
   to `atak/imagery/` (or opens it with ATAK). It then works with no network.
-- **iTAK, live map:** save the map source file from the portal. In iTAK open
-  Settings, Map Source, the plus sign, Add Map Source, and pick the file. These
-  steps are `UNVERIFIED` on this build. In September 2026 the Program Owner's
+- **iTAK, live map:** save each map's source file from the join page or the
+  portal. In iTAK open Settings, Map Source, the plus sign, Add Map Source, and
+  pick the file; once for each map. Add Map Source takes the `.xml` file only: a
+  zip of them fails with an XML error. On 2026-12-22 the Program Owner's iPhone
+  (iTAK 2.12.3) added both maps with this menu and drew them from a bench node; the
+  files came from this session, not from the join page. In September 2026 the Program Owner's
   iPhone used the same kind of file. The file held only an address, over plain
   `http`; the phone then fetched the tiles from the bench node and kept copies
   (`docs/evidence/TBR-MAP-01/`, 2026-09-04 and 2026-09-05). How that file
   reached the phone was not recorded.
+- **Close-up views.** A map source names up to 5 zooms more than the map holds, to
+  zoom 21 at most, and the node enlarges its deepest picture for them (BB-87). They
+  look soft and show no new detail; for real detail, pull the map to a deeper zoom.
+  An area saved on a phone may now include those zooms and take longer to save
+  (*untested*). A phone that added a map before this change keeps its old file:
+  delete that map in the app and add it again.
 - **iTAK, offline copy:** with the live map selected and the phone on the MULE's
   Wi-Fi, use iTAK's download-area tool. iTAK does not document MBTiles import.
   Its menu has "Import Saved Maps"; what that accepts is not known. Record the

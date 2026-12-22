@@ -414,6 +414,37 @@ def test_map_source_points_at_the_local_tile_route() -> None:
     assert "http://maps.ftx.lan/tiles/usgs-imagery/{$z}/{$x}/{$y}" in xml
 
 
+@pytest.mark.parametrize(
+    ("stored", "named"), [(10, "15"), (16, "21"), (18, "21"), (22, "22")]
+)
+def test_a_map_is_drawn_closer_than_it_is_stored(stored: int, named: str) -> None:
+    """BB-87: iTAK draws an empty grid past the deepest zoom the source names."""
+    m = {**r.resolve_maps(dep())[0], "max_zoom": stored}
+    parsed = ET.fromstring(r.map_source_xml(m, "ftx.lan"))  # noqa: S314 (built here)
+    assert parsed.findtext("maxZoom") == named
+
+
+def test_a_tile_past_the_stored_zoom_goes_to_the_close_up_service(
+    tmp_path: Path,
+) -> None:
+    """BB-87: both map ingresses, on every node, with one pair of limits."""
+    for name in ("mule-a", "mule-b"):
+        out = tmp_path / name
+        r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+        tiles = (out / "etc/nginx/snippets/ftx-map-service.conf").read_text()
+        far, near = (b.split("\n}")[0] for b in tiles.split("location ~ ")[1:])
+        assert "(?:[0-9]|1[0-3])" in far and "127.0.0.1:3000/$1" in far
+        # A map that stops at zoom 12 or sooner is drawn closer too.
+        assert "error_page 404 = @closer;" in far
+        assert "proxy_pass http://127.0.0.1:8093;" in tiles.split("@closer {")[1]
+        assert "proxy_pass http://127.0.0.1:8093;" in near
+        assert "error_page 502 504 = @stored_only;" in near
+        unit = (out / "etc/systemd/system/ftx-closeup.service").read_text()
+        assert f"--most {r.CLOSER_ZOOMS} --deepest {r.CLOSEST_ZOOM}\n" in unit
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert " ftx-martin ftx-closeup " in install and " python3-pil " in install
+
+
 def test_a_map_title_cannot_break_its_map_source() -> None:
     """The source goes to phones, inside their connection files too (B-7)."""
     title = 'Roads & Rivers <draft> "B"'
@@ -951,7 +982,7 @@ def test_map_service_has_stable_tile_contract(tmp_path: Path, name: str) -> None
     assert "alias /var/lib/fml-ftx/maps/manifest.json;" in snippet
     assert "proxy_pass http://127.0.0.1:3000/$1;" in snippet
     assert '})$" {' in snippet
-    assert snippet.count(chr(36)) == 2
+    assert snippet.count(chr(36)) == 6
     assert "location /tiles/ { return 404; }" in snippet
     config = json.loads(
         (tmp_path / "var/lib/fml-ftx/www/ftx-map-config.json").read_text()
@@ -1517,6 +1548,16 @@ def test_a_phone_s_internet_check_reaches_the_common_page(tmp_path: Path) -> Non
         assert "<code>ots.ftx.lan</code>" in join and "<form" not in join
 
 
+def test_the_finished_join_page_has_map_buttons_not_their_code(tmp_path: Path) -> None:
+    """BB-88: the buttons were right alone, and escaped once in the page."""
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    page = (tmp_path / "var/lib/fml-ftx/www/join.html").read_text()
+    assert "&lt;" not in page
+    for m in r.resolve_maps(dep()):
+        # Once for an iPhone and once for an Android phone.
+        assert page.count(f'class="button" href="/sources/{m["id"]}.xml"') == 2
+
+
 def test_the_join_page_ends_with_the_map_once_there_is_one() -> None:
     maps = [
         {"id": "aor-topo", "title": "Topographic"},
@@ -1524,8 +1565,11 @@ def test_the_join_page_ends_with_the_map_once_there_is_one() -> None:
     ]
     page = r.map_steps(maps, "iphone")
     assert 'class="button" href="/sources/aor-imagery.xml"' in page
-    assert 'href="/sources/aor-topo.xml">Topographic' in page
+    assert 'class="button" href="/sources/aor-topo.xml">Get Topographic' in page
+    assert page.index("aor-imagery") < page.index("aor-topo")
     assert "Satellite &lt;1&gt;" in page and "Add Map Source" in page
+    assert "once for each map" in page
+    assert "once for each map" not in r.map_steps(maps[:1], "iphone")
     assert "Import Manager" in r.map_steps(maps, "android")
     assert r.map_steps([], "iphone") == ""
 

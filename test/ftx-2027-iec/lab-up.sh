@@ -151,6 +151,13 @@ pgrep -f "/opt/fml-ftx/bin/martin" >/dev/null ||
   (runuser -u nobody -- /opt/fml-ftx/bin/martin --config /etc/fml-ftx/martin.yaml \
     >>"$LOG/martin.log" 2>&1 &)
 
+# Close-up map views, with the limits its unit has.
+pgrep -f "ftx_closeup.py" >/dev/null || {
+  closeup=$(sed -n 's/^ExecStart=//p' /etc/systemd/system/ftx-closeup.service)
+  # shellcheck disable=SC2086 # a command and its arguments
+  (runuser -u nobody -- $closeup >>"$LOG/closeup.log" 2>&1 &)
+}
+
 # The setup wizard, as its unit runs it. No systemd here, so the root map
 # install its path unit would start is run by hand (ftx_setup.py apply).
 if [ -f /etc/systemd/system/ftx-setup.service ] &&
