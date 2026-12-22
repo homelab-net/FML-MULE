@@ -13,6 +13,9 @@ User=ots
 Group=ots
 EnvironmentFile=/etc/fml-ftx/ots.env
 WorkingDirectory=/var/lib/ots
+# Before the list is read, so a change made after this starts another run. "+" is
+# root: the folder is the setup page's.
+ExecStartPre=+/bin/rm -f /var/lib/fml-ftx/start/changed
 ExecStart=/opt/fml-ftx/ots-venv/bin/python -m opentakserver.ftx_start_points
 # The parser makes its queue some seconds after it starts.
 Restart=on-failure

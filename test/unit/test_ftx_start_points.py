@@ -211,7 +211,12 @@ def test_the_standby_gets_the_list_and_the_host_shares_it() -> None:
     assert f'"{sp.LIST.relative_to("/var/lib/fml-ftx")}"' in replica
     units = OS / "templates/units"
     watch = (units / "ftx-start-points.path").read_text()
-    assert f"PathChanged={sp.LIST}" in watch
+    # PathExists= is looked at again when the service ends; PathChanged= is not, and
+    # a change made during the 17 s a share takes was never sent (a Pi 4, 2026-12-22).
+    marker = sp.LIST.with_name(sp.CHANGED)
+    assert f"PathExists={marker}" in watch and "\nPathChanged=" not in watch
+    share = (units / "ftx-start-points.service").read_text()
+    assert share.index(f"ExecStartPre=+/bin/rm -f {marker}") < share.index("ExecStart=")
     page = (units / "ftx-setup.service").read_text()
     assert str(sp.LIST.parent) in page
     install = (OS / "install.sh").read_text()
@@ -244,6 +249,7 @@ def test_the_saved_list_is_plain_json(tmp_path: Path) -> None:
     path = tmp_path / "points.json"
     sp.share("S", [point(A)], path=path, clock=lambda: 5)
     assert json.loads(path.read_text("utf-8"))["name"] == "S"
+    assert path.with_name(sp.CHANGED).exists()  # ftx-start-points.path waits for it
 
 
 def test_a_shared_point_is_stored_and_sent_to_connected_phones() -> None:

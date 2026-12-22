@@ -38,6 +38,9 @@ from typing import Any
 log = logging.getLogger("OpenTAKServer.ftx_start_points")
 
 LIST = Path("/var/lib/fml-ftx/start/points.json")
+#: Beside it while a change waits to be shared; ftx-start-points.service removes it
+#: before it reads the list, so a change made during a share starts another.
+CHANGED = "changed"
 MOST = 50
 NAME_MAX = 60
 NOTE_MAX = 500
@@ -172,6 +175,7 @@ def share(
     text = json.dumps(listed, indent=1, ensure_ascii=False)
     # The folder lets only the setup page and OpenTAKServer in.
     publish_bytes(path, text.encode("utf-8"), public=True)
+    path.with_name(CHANGED).touch()
     return listed
 
 

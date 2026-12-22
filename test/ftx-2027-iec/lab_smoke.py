@@ -47,6 +47,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -276,6 +277,20 @@ class EventReader:
                     continue
                 events.append(event)
         return events
+
+    def read_until(
+        self, enough: Callable[[list[ET.Element]], bool], seconds: float
+    ) -> list[ET.Element]:
+        """Collect events until they are enough and 3 s more, or for ``seconds``.
+
+        A Raspberry Pi 4 needs about 17 s to share a changed list of starting
+        points (two Pi 4s, 2026-12-22), a virtual machine a few.
+        """
+        events: list[ET.Element] = []
+        end = time.monotonic() + seconds
+        while not self.closed and time.monotonic() < end and not enough(events):
+            events += self.read(1)
+        return events + self.read(3)
 
     def read(self, seconds: float) -> list[ET.Element]:
         """Collect events until the deadline or a closed stream."""
@@ -537,7 +552,8 @@ def check_missed_points(
     sender = cot_connect(host, *creds["alpha"])
     sender.sendall(sa(here, f"ALPHA-H-{run}", 38.05, -98.15))
     phone, reader = arrive()
-    time.sleep(3)
+    # A Pi 4 is still looking up what the phone missed 3 s after it arrives.
+    time.sleep(8)
     sender.sendall(point(f"POINT-live-{run}", "seen live"))
     heard = reader.read(5)
     live = notes(f"POINT-live-{run}")
@@ -688,6 +704,10 @@ def check_start_points(
                 ours[e.get("uid")].append(e.findtext("detail/remarks"))
         return ours
 
+    def taken_off(events: list[ET.Element]) -> set[str | None]:
+        off = [e for e in events if e.get("type") == "t-x-d-d"]
+        return {link.get("uid") for e in off for link in e.iter("link")}
+
     def listed(*uids: str) -> list[dict[str, object]]:
         return [
             {"uid": u, "label": "TEST", "note": "start", "lat": 38.02, "lon": -97.98}
@@ -695,10 +715,10 @@ def check_start_points(
         ]
 
     here, reader = arrive(f"START-H-{run}")
-    time.sleep(2)
+    time.sleep(8)  # as above: until it has been told what it missed
     try:
         ftx_start_points.share("Smoke test", listed(keep, edited, dropped))
-        got = notes(reader.read(12))
+        got = notes(reader.read_until(lambda e: all(notes(e).values()), 45))
         results.add(
             "connected phones get new starting points",
             all(v == ["start"] for v in got.values()),
@@ -706,8 +726,7 @@ def check_start_points(
         )
         ftx_start_points.share("Smoke test", listed(keep, edited))
         here.sendall(point(edited, "somebody's own note"))
-        off = [e for e in reader.read(10) if e.get("type") == "t-x-d-d"]
-        gone = {link.get("uid") for e in off for link in e.iter("link")}
+        gone = taken_off(reader.read_until(lambda e: dropped in taken_off(e), 45))
         results.add(
             "a point taken off the list is taken off the map",
             dropped in gone and keep not in gone,
@@ -731,10 +750,9 @@ def check_start_points(
         late.close()
         time.sleep(3)
         ftx_start_points.share("Smoke test", listed(edited))
-        time.sleep(8)
+        reader.read_until(lambda e: keep in taken_off(e), 45)
         late, late_reader = arrive(f"START-L-{run}")
-        off = [e for e in late_reader.read(6) if e.get("type") == "t-x-d-d"]
-        gone = {link.get("uid") for e in off for link in e.iter("link")}
+        gone = taken_off(late_reader.read(8))
         results.add("a phone that was away is told a point was taken off", keep in gone)
         late.close()
     finally:
