@@ -1252,7 +1252,8 @@ def test_a_mistyped_address_goes_to_setup_only_in_setup_mode(tmp_path: Path) -> 
     root = web.split("    location / {")[1].split("\n    }")[0]
     assert "if (-f /etc/fml-ftx/setup-mode) { return 302 /setup/; }" in root
     assert "try_files $uri /index.html;" in root
-    assert conf.count("setup-mode") == 1  # the API, /setup/ and maps are untouched
+    # That page and the join page. The API, /setup/ and maps are untouched.
+    assert conf.count("setup-mode") == 2
     setup = (EX.parent / "ftx_setup.py").read_text()
     assert 'SETUP_MARKER = "setup-mode"' in setup
 
@@ -1390,6 +1391,28 @@ def test_the_join_page_passes_the_code_on_only_over_https(tmp_path: Path) -> Non
     assert links and all(link.startswith("https://") for link in links)
 
 
+def test_the_first_page_is_https_and_not_the_web_ui(tmp_path: Path) -> None:
+    """The web UI answers any address it does not know with its own page and 200."""
+    s = r.read_secrets(secrets_file(tmp_path))
+    r.render(dep(), node("mule-a"), s, tmp_path / "a")
+    sites = tmp_path / "a/etc/nginx/sites-available"
+    secure = next(
+        t
+        for p in sorted(sites.iterdir())
+        if "listen 443" in (t := p.read_text()) or ":443 ssl" in t
+    )
+    join = secure.split("location = /join.html {")[1].split("\n    }")[0]
+    assert join.index("setup-mode") < join.index("root /var/lib/fml-ftx/www;")
+    maps = secure.split("location /sources/ {")[1].split("\n    }")[0]
+    assert "try_files $uri =404;" in maps and "attachment" in maps
+    assert "8092/stay/join" in secure.split("location = /stay {")[1].split("}")[0]
+    portal = (sites / "ftx-portal").read_text()
+    assert "location ~ ^/(join\\.html|welcome|stay|" in portal
+    # On the host's own address, a bare /index.html is not this node's status page.
+    page = next((tmp_path / "a").rglob("join.html")).read_text()
+    assert 'href="/index.html' not in page and "http://status.ftx.lan/" in page
+
+
 def test_a_phone_keeps_its_address_when_it_walks_to_another_node(
     tmp_path: Path,
 ) -> None:
@@ -1404,6 +1427,10 @@ def test_a_phone_keeps_its_address_when_it_walks_to_another_node(
         assert ranges[0] == str(own)
         assert sorted(ranges) == [str(i) for i in range(1, 10)]
         assert "\ndhcp-authoritative\n" in text
+        # The node a phone left hears no more of it. An address it gives away again
+        # during the exercise would be in use twice.
+        leases = re.findall(r"^dhcp-range=.*,(\w+)$", text, re.M)
+        assert set(leases) == {r.DHCP_LEASE} and int(r.DHCP_LEASE.rstrip("d")) >= 30
 
 
 def test_every_node_measures_which_phone_is_nearest(tmp_path: Path) -> None:

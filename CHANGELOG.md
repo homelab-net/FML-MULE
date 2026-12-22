@@ -22,6 +22,10 @@ this program needs them visible:
   hide it (BB-80), and an iPhone's position now counts (BB-76).
 - The administrator has one page with a QR code for the Wi-Fi and one for sign-up
   (BB-78), and joining signs that browser in to the map (BB-79).
+- The join page is on https, after one browser warning a person accepts (Program
+  Owner, 2026-12-21). The window a phone opens by itself only says where to go.
+- A phone keeps its address for 45 days, not 4 hours: after a move, its first node
+  could give the address to someone else (BB-81).
 - A phone that walks to another node keeps its address, and so its TAK
   connection. It used to lose both, for up to a minute (BB-75).
 - A phone that walked away from a node can join it again: the node no longer

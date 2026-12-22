@@ -236,15 +236,19 @@ def test_the_administrator_can_show_everything_a_person_needs(
     assert su.ftx_join.shown(code) in page and "MESH" not in page
     assert drawn == [
         "WIFI:T:WPA;S:Winter <FTX>;P:let me&in;;",
-        f"http://go.ftx.lan/join.html#code={code}",
+        f"https://ots.ftx.lan/join.html#code={code}",
     ]
+    # The host is down, or the QR code will not scan: another way in, and one warning.
+    assert "<b>http://go.ftx.lan</b>" in page and "warns <b>once</b>" in page
     node.wiz.sign_up.turn_off()
     (node.conf / "join-secrets.env").unlink()
     page = node.wiz.invite_page().decode()
     assert code not in page and "cannot read the Wi-Fi password" in page
 
 
-def _run_page(page: str, answers: list[int], stored: dict[str, str]) -> dict[str, Any]:
+def _run_page(
+    page: str, answers: list[int], stored: dict[str, str], logout: int = 200
+) -> dict[str, Any]:
     """Run the person's page's own scripts against a stand-in for the TAK server."""
     scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
     shown = {
@@ -252,9 +256,10 @@ def _run_page(page: str, answers: list[int], stored: dict[str, str]) -> dict[str
         for i in ("map-user", "map-password")
     }
     program = """
-const [scripts, shown, answers, stored] = JSON.parse(process.argv[1]);
+const [scripts, shown, answers, stored, out] = JSON.parse(process.argv[1]);
 const els = {}, calls = [], loads = [], store = (o) => ({
-  getItem: (k) => (k in o ? o[k] : null), setItem: (k, v) => { o[k] = String(v); }});
+  getItem: (k) => (k in o ? o[k] : null), setItem: (k, v) => { o[k] = String(v); },
+  removeItem: (k) => { delete o[k]; }});
 globalThis.window = globalThis;
 globalThis.document = {getElementById: (i) => (els[i] ??= {textContent: shown[i] ?? "",
   hidden: true, open: false})};
@@ -263,7 +268,7 @@ globalThis.location = {set href(v) { calls.push("GO " + v); }};
 globalThis.addEventListener = (_, f) => loads.push(f);
 globalThis.fetch = async (path, o) => {
   await new Promise((r) => setTimeout(r, 20)); calls.push(path + " " + o.body);
-  const s = path.endsWith("logout") ? 200 : answers.shift();
+  const s = path.endsWith("logout") ? out : answers.shift();
   return {ok: s < 300, status: s};};
 for (const s of scripts) (0, eval)(s);
 loads.forEach((f) => f());
@@ -271,7 +276,7 @@ setTimeout(() => { console.log(JSON.stringify({calls, stored,
   open: els["map-open"]?.hidden === false, manual: els["map-manual"]?.open === true}));
   process.exit(0); }, 300);
 """
-    given = json.dumps([scripts, shown, answers, stored])
+    given = json.dumps([scripts, shown, answers, stored, logout])
     out = subprocess.run(  # noqa: S603 (our own page)
         [str(shutil.which("node")), "-e", program, given],
         capture_output=True,
@@ -303,6 +308,14 @@ def test_joining_signs_the_browser_in_to_the_map(node: SimpleNamespace) -> None:
     got = _run_page(page, [500, 500], {})
     assert got["manual"] and not got["open"] and "loggedIn" not in got["stored"]
     assert got["calls"][-1].endswith("iphone.zip")
+    # The person before must not stay named on a map this person then opens.
+    ann = {"loggedIn": "true", "username": "ann"}
+    got = _run_page(page, [400, 500], dict(ann))
+    assert got["manual"] and not got["open"] and got["stored"] == {}
+    # They could not be signed out: say so, and do not try to sign in over them.
+    got = _run_page(page, [400, 200], dict(ann), logout=500)
+    assert got["manual"] and not got["open"] and got["stored"] == ann
+    assert sum(c.startswith("/api/login") for c in got["calls"]) == 1
     got = _run_page(page, [], {"administrator": "true", "username": "administrator"})
     assert len(got["calls"]) == 1 and got["stored"]["username"] == "administrator"
 

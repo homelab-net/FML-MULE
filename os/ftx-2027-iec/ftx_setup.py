@@ -2441,7 +2441,8 @@ def qr_svg(text: str) -> str | None:
         import qrcode.image.svg
     except ImportError:
         return None
-    img = qrcode.make(text, image_factory=qrcode.image.svg.SvgPathImage)
+    # With its own white background: on a dark page a camera sees nothing else.
+    img = qrcode.make(text, image_factory=qrcode.image.svg.SvgPathFillImage)
     return img.to_string(encoding="unicode")
 
 

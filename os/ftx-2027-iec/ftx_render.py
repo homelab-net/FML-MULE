@@ -1085,9 +1085,10 @@ def values_for(
         "ieee80211ac": ap["ieee80211ac"],
         "dhcp_first": str(first),
         "dhcp_last": str(last),
+        "dhcp_lease": DHCP_LEASE,
         # After the node's own: dnsmasq hands out from the first with room.
         "dhcp_other_ranges": "\n".join(
-            f"dhcp-range={a},{b},{n.network.netmask},4h"
+            f"dhcp-range={a},{b},{n.network.netmask},{DHCP_LEASE}"
             for a, b in dhcp_ranges(n.network)
             if a != first
         ),
@@ -1159,6 +1160,14 @@ def map_steps(maps: list[dict[str, Any]], phone: str) -> str:
         + f"</li>\n<li>{how}</li>\n"
         f"<li>Select <b>{title}</b> in the list of maps.</li>\n</ol>"
     )
+
+
+#: How long a phone keeps its address. A phone that walks to another node renews
+#: there, so the node that gave the address hears no more of it: once its lease
+#: ends, that node gives the address to someone else, and a sleeping phone does not
+#: answer the check for that. Longer than the exercise, with room for a clock that
+#: started weeks behind and is then corrected, which ends leases early.
+DHCP_LEASE = "45d"
 
 
 def map_source_xml(m: dict[str, Any], domain: str) -> str:

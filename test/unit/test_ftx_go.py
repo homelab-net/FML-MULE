@@ -27,7 +27,7 @@ LISTENING = "   0: 00000000:1F99 00000000:0000 0A\n"
 PHONE = "10.77.1.50"
 #: 10.77.1.50 as a little-endian machine prints it.
 CONNECTED = "   1: 01004D0A:1F99 32014D0A:D431 01\n"
-JOIN, STATUS = "/join.html", "/index.html"
+JOIN, STATUS = "https://ots.ftx.lan/join.html", "/index.html"
 MAP = "https://ots.ftx.lan/map?participant=1"
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)"
 ANDROID = "Mozilla/5.0 (Linux; Android 16)"
@@ -89,7 +89,7 @@ def test_each_state_has_its_page(bench: Bench) -> None:
     bench.now += g.RECENT_S - 1
     assert go.target(PHONE) == MAP  # the app is only paused
     bench.now += 2
-    assert go.target(PHONE) == "/join.html#reconnect"
+    assert go.target(PHONE) == f"{JOIN}#reconnect"
     bench.now += g.KNOWN_S
     assert go.target(PHONE) == JOIN
     bench.table = HEAD
@@ -101,8 +101,10 @@ def test_each_state_has_its_page(bench: Bench) -> None:
 def test_a_client_node_lets_the_host_decide(tmp_path: Path) -> None:
     bench = Bench(tmp_path, "access")
     assert bench.go.target(PHONE) == "http://ots.ftx.lan/"
+    assert bench.go.target(PHONE, "join.html") == "http://ots.ftx.lan/join.html"
     bench.up = False
     assert bench.go.target(PHONE) == STATUS
+    assert bench.go.target(PHONE, "join.html") == STATUS
 
 
 @pytest.fixture
@@ -128,7 +130,10 @@ GOOGLE = "/check/connectivitycheck.gstatic.com/generate_204"
 
 def test_an_iphone_passes_once_the_page_was_shown(ask: Ask) -> None:
     assert ask(APPLE, "CaptiveNetworkSupport")[:2] == (302, "http://10.77.0.1/welcome")
-    assert ask("/welcome", IPHONE)[:2] == (302, JOIN)
+    status, _, body = ask("/welcome", IPHONE)
+    # That window cannot open https with this certificate: it only says where to go.
+    assert status == 200 and b"<b>go.ftx.lan</b>" in body and b"<b>Done</b>" in body
+    assert b"href" not in body
     status, _, body = ask(APPLE, "CaptiveNetworkSupport")
     assert status == 200 and b"<TITLE>Success</TITLE>" in body
     # Another phone still gets the page.
@@ -172,9 +177,11 @@ def test_a_damaged_list_does_not_stop_the_page(tmp_path: Path) -> None:
 
 
 def test_an_android_phone_keeps_the_page_until_it_asks(ask: Ask, bench: Bench) -> None:
-    assert ask("/welcome", ANDROID)[:2] == (302, JOIN)
+    status, _, body = ask("/welcome", ANDROID)
+    assert status == 200 and b'href="/stay"' in body and b"go.ftx.lan" in body
     assert ask(GOOGLE, ANDROID)[0] == 302
-    assert ask("/stay", ANDROID)[:2] == (302, JOIN)
+    status, _, body = ask("/stay", ANDROID)
+    assert status == 200 and b"now keeps this Wi-Fi" in body and b"go.ftx.lan" in body
     assert ask(GOOGLE, ANDROID)[0] == 204
     bench.now += g.PASSED_S
     assert ask(GOOGLE, ANDROID)[0] == 302
@@ -193,3 +200,13 @@ def test_the_common_page_redirects(ask: Ask, bench: Bench) -> None:
     assert ask("/", IPHONE)[:2] == (302, JOIN)
     bench.table += CONNECTED
     assert ask("/", IPHONE)[:2] == (302, MAP)
+
+
+def test_the_old_join_address_leads_to_the_secure_one(ask: Ask, bench: Bench) -> None:
+    """Printed QR codes hold it. Asking for the steps gets them, on TAK or not."""
+    bench.table += CONNECTED
+    assert ask("/join.html", IPHONE)[:2] == (302, JOIN)
+    assert ask("/stay/join", ANDROID)[:2] == (302, "/join.html")
+    assert ask(GOOGLE, ANDROID)[0] == 204
+    bench.table = HEAD
+    assert ask("/join.html", IPHONE)[:2] == (302, STATUS)

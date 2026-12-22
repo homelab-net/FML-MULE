@@ -282,18 +282,23 @@ now: this page shows them only until this link ends.</p></details><script>
 window.signedIn=(async function(){{
 var q=function(i){{return document.getElementById(i)}},n=q('map-user').textContent,
 say=function(t){{q('map-state').textContent=t}},
+fail=function(t){{say(t);q('map-manual').open=true}},
 ask=function(p,b){{return fetch('/api/'+p,{{method:'POST',
 headers:{{'Content-Type':'application/json'}},body:JSON.stringify(b)}})}},
 who={{username:n,password:q('map-password').textContent,remember:true}};
 try{{if(localStorage.getItem('administrator')==='true')
 return say('This browser is signed in as the administrator.');
 var r=await ask('login',who);
-if(!r.ok){{await ask('logout',{{}});r=await ask('login',who)}}
+if(!r.ok){{var o=await ask('logout',{{}});
+if(!o.ok)return fail('Someone else is still signed in on this browser. '+
+'Sign out on the map first.');
+localStorage.removeItem('loggedIn');localStorage.removeItem('username');
+r=await ask('login',who)}}
 if(!r.ok)throw r.status;
 localStorage.setItem('loggedIn','true');localStorage.setItem('username',n);
 say('This browser is signed in as '+n+'.');q('map-open').hidden=false;
-}}catch(e){{say('This browser could not sign in. Use the name and password below.');
-q('map-manual').open=true}}}})();
+}}catch(e){{fail('This browser could not sign in. Use the name and password below.')
+}}}})();
 </script>"""
 
 

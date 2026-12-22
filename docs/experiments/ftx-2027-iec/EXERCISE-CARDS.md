@@ -33,11 +33,12 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
    code, or type the name and passphrase. Android: turn mobile data off, or accept "stay
    connected" when it warns there is no internet. iPhone: allow ATAK or iTAK
    "Local Network" access when asked.
-2. Point the camera at the second QR code, or open `http://go.ftx.lan`.
-   Select **Get your iTAK file** (or ATAK). Your browser says the connection is not private. Check that
-   the address is `ots.ftx.lan`, then continue. **Stop at any other certificate
-   warning** and ask the administrator. Type your callsign and the exercise code:
-   ______
+2. Point the camera at the second QR code, or open Safari or Chrome and go to
+   `http://go.ftx.lan`. Your browser says **once** that the connection is not
+   private. Check that the address is `ots.ftx.lan`, then continue. **Stop at any
+   other certificate warning** and ask the administrator.
+   Select **Get your iTAK file** (or ATAK). Type your callsign and the exercise
+   code: ______
 3. Your file downloads. Open it in your app:
    - **iTAK:** Settings, Network, Servers, the plus sign, Upload Server Package,
      and pick the file from Downloads.
@@ -45,6 +46,9 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
    Do not send the file to anyone. Delete it once your app is connected.
 4. Check: the server shows connected and you see another participant on the
    map.
+
+A teammate whose phone has lost its signal can look the same on the map as one who
+is standing still. Before you rely on where someone is, ask them.
 
 If using the approved browser fallback, open **Access** on the participant
 map to see your permissions. Select **Check again** after reconnecting.

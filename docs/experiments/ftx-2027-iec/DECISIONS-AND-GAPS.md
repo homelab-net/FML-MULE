@@ -32,14 +32,17 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 ## 2. Decisions still open
 
 **Encryption (raised by the Program Owner, 2026-12-21).** Sign-up, the setup page,
-the browser map and TAK are encrypted between the phone and the TAK host. The first
-page (`http://go.<domain>`), map files and status are not; they carry no password or
-code. It is not end to end: the TAK host reads every position and message, which
-is how TAK servers work, and the standby keeps a copy. Two ways further:
+the browser map and TAK are encrypted between the phone and the TAK host. The
+Program Owner then chose https from the first page, with one browser warning a
+person accepts, and that is built. `http://go.<domain>` only sends the phone there.
+The window a phone opens by itself, map tiles and status stay on http; they carry
+no password or code. It is not end to end: the TAK host reads every position and
+message, which is how TAK servers work, and the standby keeps a copy. Two ways
+further:
 
 - **A certificate phones already trust**, on a domain the program owns: no
-  browser warning, and https from the first page. It must be renewed over the
-  internet before the exercise and put on both nodes. Recommended after the FTX.
+  browser warning at all. It must be renewed over the internet before the exercise
+  and put on both nodes. Recommended after the FTX.
 - **End to end encryption** needs another app than ATAK or iTAK with a TAK server.
   Not recommended for the FTX.
 

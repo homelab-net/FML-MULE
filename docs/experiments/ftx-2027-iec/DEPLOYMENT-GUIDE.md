@@ -650,20 +650,21 @@ participant is out of Wi-Fi range.
 ## 8. Enroll participants (*lab-tested with synthetic clients*)
 
 1. Verify the laptop clock, service name and trust chain using the local
-   CA procedure below before opening `https://ots.<domain>/setup/`.
-   Stop at any certificate warning. If trust cannot be verified, keep
+   CA procedure below before opening `https://ots.<domain>/setup/`. With the CA
+   installed this laptop shows no warning, so stop at any. If trust cannot be verified, keep
    web sign-in off and resolve the problem with the administrator.
 2. Sign in as administrator. Under People, select **Turn on joining with a
    code**, then **Show QR codes for the Wi-Fi and sign-up**. Hold that page up, or
    print it: the first code joins the Wi-Fi, the second opens the join page with
    the exercise code filled in. Whoever sees it can join, so take it down after.
-3. Each participant joins the Wi-Fi (with the Wi-Fi password the administrator
-   set). The join page opens by itself; if it does not, they open
-   `http://go.<domain>`. They select **Get your iTAK file** or **Get
-   your ATAK file**. Their browser warns that the
+3. Each participant joins the Wi-Fi, with the first QR code or the Wi-Fi password.
+   A small window may open by itself. It only says what to do next: on Android,
+   select **Keep this Wi-Fi**; then close it. They scan the second QR code, or open
+   `http://go.<domain>` in Safari or Chrome. Their browser warns that the
    connection is not private, because the exercise has its own certificate
    authority. This is the one warning a participant accepts, and only after
-   checking that the address is `ots.<domain>`.
+   checking that the address is `ots.<domain>`. They then select **Get your iTAK
+   file** or **Get your ATAK file**.
 4. They type their callsign and the exercise code, and tick that they know the
    exercise records positions and messages (CONOPS section 57). Their account is
    made and the file for their phone downloads. They then open it:
@@ -858,8 +859,9 @@ with the administrator. On a previously unconfigured Android Chrome and
 iOS Safari device, turn off cellular data and disconnect the node's WAN.
 Open the portal's browser compatibility link, which serves the diagnostic
 at `https://ots.<domain>/browser-check.html`. Record whether the page
-opens without a certificate warning. Stop on a warning and record the
-failure. Check the device clock, configured hostname and approved CA.
+opens without a certificate warning. This check is for a phone with the CA
+installed: a participant's phone does not have it, and shows the one warning of
+step 3. Stop on a warning and record the failure. Check the device clock, configured hostname and approved CA.
 Do not enter credentials on an unverified connection.
 
 Record the connection protocol, secure-context status, API availability

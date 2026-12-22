@@ -2485,6 +2485,8 @@ def test_the_qr_code_is_drawn_when_the_library_is_there() -> None:
     assert qrcode is not None
     svg = su.qr_svg("https://meshtastic.org/e/#CgUSAQE")
     assert svg is not None and svg.startswith("<svg")
+    # On a dark page a camera sees only the code's own background.
+    assert svg is not None and re.search(r'<rect[^>]*fill="white"', svg)
 
 
 # --- blocked accounts on the Marti API, 8443 (backlog B-9) ----------------------

@@ -52,6 +52,7 @@ from typing import Any
 #: (support 103769): a TLS server certificate must be valid 825 days or fewer.
 APPLE_MAX_DAYS = 825
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)"
+ANDROID = "Mozilla/5.0 (Linux; Android 16)"
 RECORDS = {"IPv4": 1, "IPv6": 28, "HTTPS": 65}
 PORTS = {"web": 443, "sign-up": 8446, "files": 8443, "TAK": 8089}
 
@@ -300,12 +301,26 @@ def check_internet_test(report: Report, server: str) -> None:
 def check_one_visit(report: Report, servers: list[str]) -> None:
     """Check that the page seen once, through any node, counts on all of them."""
 
-    def ask(server: str, host: str, path: str) -> tuple[int, str]:
+    def get(server: str, host: str, path: str, agent: str) -> tuple[int, str, bytes]:
         c = http.client.HTTPConnection(server, 80, timeout=10)
-        c.request("GET", path, headers={"Host": host, "User-Agent": IPHONE})
+        c.request("GET", path, headers={"Host": host, "User-Agent": agent})
         r = c.getresponse()
-        r.read()
-        return r.status, r.getheader("Location") or ""
+        return r.status, r.getheader("Location") or "", r.read()
+
+    def ask(server: str, host: str, path: str) -> tuple[int, str]:
+        return get(server, host, path, IPHONE)[:2]
+
+    def window(agent: str, says: bytes, path: str = "/welcome") -> None:
+        for server in servers:
+            status, _, page = get(server, server, path, agent)
+            if status != 200 or says not in page or b"<b>go." not in page:
+                raise RuntimeError(f"{server}{path}: HTTP {status}, not the short page")
+
+    def shown() -> str:
+        window(IPHONE, b"<b>Done</b>")
+        window(ANDROID, b'href="/stay"')
+        window(ANDROID, b"now keeps this Wi-Fi", "/stay")
+        return ""
 
     def run() -> str:
         probe = ("captive.apple.com", "/hotspot-detect.html")
@@ -319,6 +334,7 @@ def check_one_visit(report: Report, servers: list[str]) -> None:
         return ""
 
     report.attempt("the page opens once, not again on another node", run)
+    report.attempt("the window says where to go, on iPhone and Android", shown)
 
 
 def on_tak_already() -> bool:
@@ -371,11 +387,25 @@ def set_joining(base: str, password: str, on: bool) -> str:
 
 def join_link(go: str, base: str) -> str:
     """Return where the Join button on the join page leads."""
-    _, _, page = Browser(base).ask(go + "join.html")
+    _, url, page = Browser(base).ask(go + "join.html")
+    if not url.startswith("https://"):
+        raise RuntimeError(f"the join page is not https: {url}")
     link = re.search(r'class="button" href="([^"]+/join/)">Get your', page.decode())
     if not link:
         raise RuntimeError("the join page has no button to get a file")
     return link[1]
+
+
+def map_file(base: str, go: str) -> str:
+    """Download the first map file the join page offers, as a phone does."""
+    _, url, page = Browser(base).ask(go + "join.html")
+    file = re.search(r'href="(/sources/[^"]+\.xml)"', page.decode())
+    if not file:
+        return "no maps on this node"
+    status, _, body = Browser(base).ask(urllib.parse.urljoin(url, file[1]))
+    if status != 200 or b"<customMapSource" not in body:
+        raise RuntimeError(f"HTTP {status}, not a map file")
+    return ""
 
 
 def submit(base: str, link: str, callsign: str, code: str) -> tuple[int, str, str, str]:
@@ -486,9 +516,11 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
 
     def page_is(wanted: str) -> Callable[[], str]:
         def run() -> str:
-            _, url, _ = Browser(base).ask(go)
-            if wanted not in url:
-                raise RuntimeError(f"opened {url}")
+            _, url, page = Browser(base).ask(go)
+            # The web map answers any address with its own page, so look inside.
+            steps = b"Get your iTAK file" in page
+            if wanted not in url or steps != (wanted == "/join"):
+                raise RuntimeError(f"opened {url}, join steps: {steps}")
             return url
 
         return run
@@ -511,6 +543,7 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
 
     if not report.attempt("the administrator has an exercise code to give", turn_on):
         return
+    report.attempt("a map file downloads", lambda: map_file(base, go))
     code, link = exercise["code"], exercise["link"]
 
     def closed() -> str:

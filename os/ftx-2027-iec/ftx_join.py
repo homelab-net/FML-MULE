@@ -131,10 +131,14 @@ def invite(
     if code is None:
         join = "<p>Joining with a code is <b>off</b>. Turn it on under People.</p>"
     else:
-        # After the #, so the code is never sent over plain HTTP (join.html).
+        # After the #, so the code is in no request and no log (join.html).
+        safe = html.escape(domain)
         join = (
-            (draw(f"http://go.{domain}/join.html#code={code}") or missing)
-            + f"<p>Or open <b>http://go.{html.escape(domain)}</b> and type the code "
+            (draw(f"https://ots.{domain}/join.html#code={code}") or missing)
+            + "<p>The browser warns <b>once</b> that the connection is not private, "
+            "because this network has its own certificate. Check that the address is "
+            f"<b>ots.{safe}</b>, then continue. Stop at any other warning.</p>"
+            f"<p>If it does not open, go to <b>http://go.{safe}</b> and type the code "
             f"<code>{shown(code)}</code></p>"
         )
     return (

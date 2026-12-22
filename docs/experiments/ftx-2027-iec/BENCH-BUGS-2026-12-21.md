@@ -28,6 +28,8 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-78 | Serious | The administrator has no easy way to hand out the Wi-Fi password |
 | [ ] | BB-79 | Serious | The browser map asks a person who has just joined to sign in |
 | [ ] | BB-80 | Serious | A person's marker hides the node's |
+| [ ] | BB-81 | Serious | Two phones can get the same address after one of them moves |
+| [ ] | BB-82 | Serious | Places and notes in a shared mission do not reach the team |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -226,7 +228,8 @@ A row is ticked once the fix has been retested on both nodes.
   Its QR code needed a phone already on the Wi-Fi.
 - **Fix:** under People, **Show QR codes for the Wi-Fi and sign-up** opens one page
   to hold up or print. The first code joins the Wi-Fi. The second opens the join
-  page with the exercise code filled in.
+  page with the exercise code filled in. Each code has its own white background: on
+  a phone or laptop in dark mode a camera could not read it.
 
 ## BB-79: The browser map asks a person who has just joined to sign in
 
@@ -235,7 +238,9 @@ A row is ticked once the fix has been retested on both nodes.
 - **Evidence:** the password was on the page that gives the file, folded away, and
   nothing used it.
 - **Fix:** that page signs its own browser in, and has a button for the map. A
-  **Phone file** from the administrator has no password, so it does not.
+  **Phone file** from the administrator has no password, so it does not. When
+  someone else is still signed in there, it signs them out first; if it cannot, it
+  says so.
 
 ## BB-80: A person's marker hides the node's
 
@@ -244,6 +249,34 @@ A row is ticked once the fix has been retested on both nodes.
 - **Evidence:** at 20:39 mule-2's place was exactly that of a walker's marker.
 - **Fix:** a node is drawn 5 m east of its phone, and its remarks say so (Program
   Owner, 2026-12-21).
+
+## BB-81: Two phones can get the same address after one of them moves
+
+- **What the person would see:** TAK and the web pages stop and start on both
+  phones, some hours after one walked to the other node.
+- **Evidence:** dnsmasq 2.91, two servers with this build's ranges. A phone took an
+  address from the first and kept it on the second (BB-75). Five hours later the
+  first server's 4 hour lease had ended, and it gave the same address to a new
+  phone. Its check for an address in use is a ping, which a sleeping phone does not
+  answer.
+- **Fix:** a lease lasts 45 days. In the same test the address was not given away
+  again after 3 days and 60 more phones, nor when the clock was corrected forward
+  by 30 days. A correction of 60 days would still end the leases. Two nodes cut
+  off from each other gave 40 phones each no address in common.
+
+## BB-82: Places and notes in a shared mission do not reach the team
+
+- **What the person would see:** they add a place to a Data Sync mission, or change
+  its note. Teammates in the mission get no place and no note.
+- **Evidence:** 2026-12-21, one real iPhone (iTAK 2.12.3, build 651, iOS 27.2.1),
+  OpenTAKServer 1.8.4 on a node, and a simulated second phone. iTAK sent each
+  edited note by itself, within seconds. The server listed 10 items in the mission
+  and linked none of the stored places to it, so the second phone got only a
+  notice that something had changed, and nothing when it came back and asked. Asked
+  for one place, the server gave the copy from before the edits. Removing an item
+  from iTAK failed 9 times of 9 (HTTP 500).
+- **Not shown:** what a second real iPhone does.
+- **Fix:** none here. The places work (homelab-net/FML-MULE#372) owns it.
 
 ## B-37: A host whose start-up check fails leaves nobody serving
 
