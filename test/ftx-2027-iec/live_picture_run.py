@@ -278,8 +278,10 @@ def run(a: argparse.Namespace) -> int:
 def main() -> int:
     """Command-line entry point."""
     if sys.argv[1:2] == ["relay"]:
-        host, port, to, to_port = sys.argv[2:6]
-        relay((host, int(port)), (to, int(to_port)), 90)
+        host, port, to, to_port, *seconds = sys.argv[2:7]
+        relay(
+            (host, int(port)), (to, int(to_port)), float(seconds[0] if seconds else 90)
+        )
         return 0
     p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     p.add_argument("--domain", default="ftx.lan")
