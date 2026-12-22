@@ -38,6 +38,10 @@ r = _load("ftx_render", ROOT / "os" / "ftx-2027-iec" / "ftx_render.py")
 cfg = _load("ots_config", ROOT / "os" / "ftx-2027-iec" / "ots_config.py")
 
 
+def _failover() -> object:
+    return _load("ftx_failover", ROOT / "os" / "ftx-2027-iec" / "ftx_failover.py")
+
+
 def dep() -> dict:
     return yaml.safe_load((EX / "deployment.yml").read_text("utf-8"))
 
@@ -170,7 +174,7 @@ def test_only_the_tak_host_runs_the_tak_health_check(tmp_path: Path) -> None:
     assert 'install -m 0755 "$HERE/ftx_heal.py"' in install
     host_units = (
         "ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer"
-        " ftx-host-gate"
+        " ftx-host-gate ftx-peer"
     )
     assert f'ftx-setup {host_units}"' in install
 
@@ -1367,6 +1371,14 @@ def test_the_host_address_comes_only_from_the_start_up_gate(tmp_path: Path) -> N
             access / f"etc/systemd/system/{service}.service.d/ftx-host-gate.conf"
         ).exists()
     assert not (access / "etc/systemd/system/ftx-host-gate.service").exists()
+    # BB-68: the numbers are said before the gate asks, on the host only.
+    peer = (host / "etc/systemd/system/ftx-peer.service").read_text()
+    assert "ftx_peer.py" in peer and "\nBefore=ftx-host-gate.service\n" in peer
+    assert not (access / "etc/systemd/system/ftx-peer.service").exists()
+    wait = int(unit.split("\nTimeoutStartSec=")[1].split()[0])
+    fo = _failover()
+    longest = fo.LINK_WAIT_S + fo.GATE_WAIT_S + fo.YIELD_WAIT_S
+    assert wait > longest + fo.ADDRESS_TRIES * fo.ADDRESS_WAIT_S
 
 
 def test_a_node_installed_before_identities_gets_one_from_the_installer() -> None:

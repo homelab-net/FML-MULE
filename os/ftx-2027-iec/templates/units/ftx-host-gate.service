@@ -14,11 +14,12 @@ Type=oneshot
 # active even when all its processes exited". Omitted, the units that
 # require it would see it inactive once it finished.
 RemainAfterExit=yes
-# Up to a minute of asking, plus the waits for br0 and its address. Set, not
+# Up to a minute of asking, plus the waits for br0 and its address, and up to four
+# minutes for an older host to step down (BB-68). Set, not
 # left to the default: systemd.service(5), TimeoutStartSec= defaults to
 # DefaultTimeoutStartSec= "except when Type=oneshot is used, in which case the
 # timeout is disabled by default". A hung gate would hold the host back.
-TimeoutStartSec=240
+TimeoutStartSec=420
 # The LoRa gateway stops saying "up" while this file exists, so the standby
 # takes over from a host that serves nobody (B-37). systemd.service(5),
 # ExecStopPost=: commands run "after the service is stopped", including where

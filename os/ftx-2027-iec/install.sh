@@ -784,7 +784,7 @@ if [ "$OFFLINE" -eq 0 ]; then
 fi
 units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go dnsmasq ftx-leases nginx chrony ftx-martin ftx-status.timer ftx-clock-save.timer ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
-  units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer ftx-host-gate"
+  units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer ftx-host-gate ftx-peer"
 else
   units="$units ftx-map-sync.timer ftx-ap-sync.timer"
   # The standby node keeps a copy of the host (ftx_render.STANDBY_INDEX, B-26).
@@ -827,10 +827,10 @@ if [ "$ROLE" != authority ]; then
   chronyc online >/dev/null 2>&1 || true
   # A node that ran as host before (setup mode, or a changed role) stops the
   # TAK server and the wizard: only the host runs them.
-  for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-host-gate; do
+  for u in opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-host-gate ftx-peer; do
     units_off "$u"
   done
-  rm -f /etc/systemd/system/ftx-host-gate.service
+  rm -f /etc/systemd/system/ftx-host-gate.service /etc/systemd/system/ftx-peer.service
 fi
 # A radio that changed its name, or is no longer a mesh link, leaves nothing
 # behind that would claim an interface under the old one.
