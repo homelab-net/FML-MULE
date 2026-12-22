@@ -29,6 +29,8 @@ this program needs them visible:
 - A map from a node no longer goes blank when a person zooms in past its deepest
   stored zoom: the node enlarges its last picture (BB-87). The join page has a
   button for each map, where it showed code (BB-88).
+- The setup page downloads satellite to zoom 16, not 18: its source has nothing
+  closer, so the download could never finish (BB-89).
 - A phone keeps its address for 45 days, not 4 hours: after a move, its first node
   could give the address to someone else (BB-81).
 - A phone that was once given a second address no longer changes address, and loses

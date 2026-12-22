@@ -32,6 +32,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-82 | Serious | Places and notes in a shared mission do not reach the team |
 | [ ] | BB-83 | Serious | After one lost request, a phone changes address on every walk |
 | [ ] | BB-87 | Serious | The map goes blank when a person zooms in close |
+| [ ] | BB-89 | Blocker | A map download from the setup page can never finish |
 | [ ] | BB-88 | Serious | The join page shows its map buttons as code |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
@@ -327,6 +328,13 @@ A row is ticked once the fix has been retested on both nodes.
 - **Fix:** the source names up to 5 zooms more, and `ftx_closeup.py` enlarges the
   deepest stored tile for them. Whether this also makes pinching easier is not
   known.
+- **Retest, same day, same iPhone:** the map draws at the 75 ft scale after a few
+  seconds, and looks poor, as each stored pixel is about 1.9 m. Closer photos are the
+  cure for that.
+- **Found with it:** a map with closer photos in some places only would have had
+  blank squares beside them. Martin answers a gap inside a map with an empty 204,
+  not a 404. Zooms 14 and up now all go through `ftx_closeup.py`, which passes on the
+  stored tiles and fills the gaps.
 
 ## BB-88: The join page shows its map buttons as code
 
@@ -336,3 +344,15 @@ A row is ticked once the fix has been retested on both nodes.
   already. The map steps, added on 2026-12-20, were not listed. The unit test
   checked the steps alone, and `onboarding_run.py` took "no button" for "no maps".
 - **Fix:** they are listed, and both tests look at the finished page.
+
+## BB-89: A map download from the setup page can never finish
+
+- **What the person would see:** hours of download, then "tiles failed to download.
+  Start the pull again", every time, and no map installed.
+- **Evidence:** 2026-12-22, 6 tiles at each of zooms 16 to 19 from both USGS services:
+  every one at 16 came, every one at 17, 18 and 19 answered 404. The services say
+  they are visible to 1:9,028, which is zoom 16. The page asked for 18 by default. Not
+  run on a node.
+- **Cause:** zoom 18 was chosen before the servers could be reached from the bench.
+- **Fix:** the page starts at 16 and refuses more. Closer photos come from
+  `tools/ftx-map-photos.py`, on a computer.

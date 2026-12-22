@@ -64,6 +64,13 @@ def test_each_closer_tile_is_its_own_quarter(
     assert middle(got[0]) == colour
 
 
+def test_a_stored_tile_is_passed_on_unchanged() -> None:
+    """A map may have more detail in one place than in the next."""
+    tile = quarters("JPEG")
+    got = c.closer("/tiles/map/3/5/2", 5, 21, store(tile, "image/jpeg"))
+    assert got == (tile, "image/jpeg")
+
+
 def test_several_zooms_closer_still_find_the_right_part() -> None:
     # Column 5, row 2 at zoom 3 starts at column 160, row 64 at zoom 8.
     for x, y, colour in ((160, 64, RED), (191, 64, GREEN), (160, 95, BLUE)):
@@ -102,7 +109,7 @@ def served() -> Iterator[str]:
     def stored(name: str, z: int, x: int, y: int) -> tuple[bytes, str] | None:
         if name == "away":
             raise urllib.error.URLError("connection refused")
-        if name == "bad":
+        if name == "bad" and z < 4:
             return b"not a picture", "image/png"
         return store(quarters())(name, z, x, y)
 
@@ -116,6 +123,13 @@ def test_it_answers_as_a_map_server_does(served: str) -> None:
     with urllib.request.urlopen(served + "map/4/10/4?v=1") as r:  # noqa: S310
         assert r.headers.get_content_type() == "image/png"
         assert middle(r.read()) == RED
+        tag = r.headers["ETag"]
+    again = urllib.request.Request(  # noqa: S310
+        served + "map/4/10/4", headers={"If-None-Match": tag}
+    )
+    with pytest.raises(urllib.error.HTTPError) as kept:
+        urllib.request.urlopen(again)  # noqa: S310
+    assert kept.value.code == 304
     for path, code in (("map/4/0/0", 404), ("away/4/1/1", 502), ("bad/4/1/1", 502)):
         with pytest.raises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(served + path)  # noqa: S310
