@@ -32,6 +32,8 @@ this program needs them visible:
 - Whole map files go to people only over a node's Ethernet port, at
   `http://169.254.77.N/`, no longer over Wi-Fi (Program Owner, 2026-12-22). Nodes still
   copy maps from each other.
+- The setup page downloads satellite to zoom 16, not 18: its source has nothing
+  closer, so the download could never finish (BB-89).
 - A phone keeps its address for 45 days, not 4 hours: after a move, its first node
   could give the address to someone else (BB-81).
 - A phone that was once given a second address no longer changes address, and loses

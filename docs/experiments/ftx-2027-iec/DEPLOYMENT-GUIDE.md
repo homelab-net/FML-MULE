@@ -43,7 +43,7 @@ setup mode; a fresh image and the steps after that are owner test O-1.
 | Item | Each node | Notes |
 | --- | --- | --- |
 | Raspberry Pi 4 or 5, 4 GB minimum | 1 | The authority needs 8 GB to be comfortable: the lab used about 1.3 GB of memory with everything running. |
-| microSD or SSD, 64 GB | 1 | The setup page pulls a 50 mile square: satellite to zoom 18 (about 600,000 tiles) and topographic to zoom 16, with the topographic map also covering a 100 mile square round it to zoom 13 for finding the way outside the area (an estimated 30 to 80 MB more). The page estimates the size from sample tiles before it starts; no real pull has been measured yet (owner test B-17). |
+| microSD or SSD, 64 GB | 1 | The setup page pulls a 50 mile square: satellite and topographic to zoom 16, the closest its source has (BB-89; about 1.5 GB measured on one area), with the topographic map also covering a 100 mile square round it to zoom 13 for finding the way outside the area (an estimated 30 to 80 MB more). The page estimates the size from sample tiles before it starts; no real pull has been measured yet (owner test B-17). |
 | Official 5 V 3 A supply (Pi 4) | 1 | Commercial power for this exercise. The HaLow HAT draws from the Pi, so use the official supply, not a phone charger. |
 | Heltec HT-HC01P HAT with its HC01P V2 HaLow card and antenna | 1 | Already owned. A Pi 4: the HAT kernel is built for the Pi 4 only (section 5). Owner test O-15 is the go or no-go. |
 | Meshtastic radio with USB | 1 | For the gateway. Same firmware as every other radio. The access node's radio is only for the LoRa fallback between the nodes (section 7); without it, set no `lora_device` in its node file. |
@@ -104,7 +104,9 @@ python3 tools/ftx-mbtiles.py validate maps/usgs-imagery.mbtiles
 ```
 
 The box above is an arbitrary public example, not an exercise area. A build can
-be stopped and resumed; it waits between requests to be polite to USGS. The file
+be stopped and resumed; it waits between requests to be polite to USGS. For closer satellite in the
+places that matter, `tools/ftx-map-plan.py` and `tools/ftx-map-photos.py` add zooms 17
+to 19 from public domain aerial photos, up to a size you set. The file
 name before `.mbtiles` must equal the map's `id` in `deployment.yml`, and the
 installer refuses a file whose format or zoom range disagrees with the
 deployment file.

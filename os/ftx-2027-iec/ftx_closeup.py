@@ -4,8 +4,12 @@ A map is stored to one deepest zoom, and TAK apps draw an empty grid beyond the
 deepest zoom their map source names (iTAK 2.12.3 on the Program Owner's phone,
 2026-12-22: 359 tiles asked for, none past the source's maxZoom). The source
 therefore names a deeper zoom (ftx_render.map_source_xml), and nginx asks here for
-a tile Martin does not have. The answer is the matching part of the nearest stored
-tile above it, enlarged: soft, not blank. It adds no detail to the map.
+every close tile. A stored one is passed on as it is. For any other, the answer is
+the matching part of the nearest stored tile above it, enlarged: soft, not blank. It
+adds no detail to the map.
+
+That also fills the gaps in a map with more detail in some places than in others:
+Martin answers those with an empty 204, which nginx cannot send on to another server.
 
 Only this node reaches it, through nginx. The stored tiles come from Martin, so
 this opens no map file. Pillow comes with python3-qrcode (install.sh).
@@ -14,6 +18,7 @@ this opens no map file. Pillow comes with python3-qrcode (install.sh).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import re
 import urllib.error
@@ -74,7 +79,9 @@ def enlarge(tile: bytes, steps: int, x: int, y: int) -> bytes:
 def closer(
     path: str, most: int, deepest: int, stored: Stored = from_martin
 ) -> tuple[bytes, str] | None:
-    """Return the tile at path made from the nearest stored one, or None.
+    """Return the stored tile at path, else one made from the nearest above it.
+
+    None where the map has nothing.
 
     most limits how many zooms one stored tile is stretched over.
     """
@@ -84,10 +91,10 @@ def closer(
     name, (z, x, y) = found[1], (int(n) for n in found.groups()[1:])
     if z > deepest or x >= 1 << z or y >= 1 << z:
         return None
-    for steps in range(1, min(most, z) + 1):
+    for steps in range(min(most, z) + 1):
         tile = stored(name, z - steps, x >> steps, y >> steps)
         if tile:
-            return enlarge(tile[0], steps, x, y), tile[1]
+            return (enlarge(tile[0], steps, x, y) if steps else tile[0]), tile[1]
     return None
 
 
@@ -108,7 +115,14 @@ def handler(
             if tile is None:
                 self.send_error(404)
                 return
-            self.send_response(200)
+            # A phone asks again for a tile it kept, and is told it is the same.
+            tag = f'"{hashlib.sha256(tile[0]).hexdigest()[:22]}"'
+            same = self.headers.get("If-None-Match") == tag
+            self.send_response(304 if same else 200)
+            self.send_header("ETag", tag)
+            if same:
+                self.end_headers()
+                return
             self.send_header("Content-Type", tile[1])
             self.send_header("Content-Length", str(len(tile[0])))
             self.end_headers()

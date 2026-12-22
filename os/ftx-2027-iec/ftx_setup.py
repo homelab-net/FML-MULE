@@ -10,7 +10,8 @@ INITIAL-CAPABILITY.md section 3 records the departure.
 
 The Program Owner's choices (2026-12-14): maps are pulled online at setup time
 from an area of operations (AOR) the deployer picks, which sets a 50 by 50 mile
-map zone; satellite to zoom 18; users are dynamic, with new onboards in the
+map zone; satellite to zoom 18, which this page's source does not have (BB-89), so
+it pulls to 16; users are dynamic, with new onboards in the
 field. Everything else here is a default he may override.
 
 On 2026-12-21 the Program Owner added a coarser ring: the topographic map also
@@ -76,8 +77,12 @@ AOR_SIDE_MILES = 50.0
 METRES_PER_MILE = 1609.344
 #: Mean Earth radius, IUGG (6371.0088 km), for the square's corner offsets.
 EARTH_RADIUS_M = 6371008.8
-#: The Program Owner chose zoom 18 for satellite on 2026-12-14.
-IMAGERY_MAX_ZOOM = 18
+#: The Program Owner chose zoom 18 for satellite on 2026-12-14. The USGS tiles this
+#: page pulls stop at 16: 17 and deeper answer 404 (2026-12-22, BB-89), so a pull that
+#: asked for 18 could never finish. tools/ftx-map-photos.py makes the closer zooms.
+IMAGERY_MAX_ZOOM = 16
+#: No map this page can pull goes deeper than this.
+SOURCE_MAX_ZOOM = 16
 #: Default, not his choice: topographic raster stops at 16 because each zoom
 #: level quadruples its size and the contour detail stops changing; he may raise
 #: it in the form.
@@ -679,8 +684,11 @@ def plan_maps(
     alone. Topography is the region round it to REGION_MAX_ZOOM, then the AOR
     alone deeper, so one map reads wide when zoomed out and in detail at home.
     """
-    if not MIN_ZOOM <= topo_max <= 18 or not MIN_ZOOM <= imagery_max <= 19:
-        raise SetupError("zoom out of range")
+    if not all(MIN_ZOOM <= z <= SOURCE_MAX_ZOOM for z in (topo_max, imagery_max)):
+        raise SetupError(
+            f"choose a zoom from {MIN_ZOOM} to {SOURCE_MAX_ZOOM}: the map server has "
+            "no closer pictures"
+        )
     prefix = map_set_id(time.time() if stamp is None else stamp)
     w, s, e, n = bbox
     where = f"{(s + n) / 2:.3f}, {(w + e) / 2:.3f}"

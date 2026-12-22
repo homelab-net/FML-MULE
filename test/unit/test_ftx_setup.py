@@ -141,7 +141,7 @@ def test_the_aor_is_a_square_of_the_chosen_side() -> None:
 
 
 def test_a_plan_names_a_new_set_and_counts_every_tile() -> None:
-    maps = su.plan_maps(mb, BOX, 18, 16, stamp=0)
+    maps = su.plan_maps(mb, BOX, su.IMAGERY_MAX_ZOOM, 16, stamp=0)
     assert [m["id"] for m in maps] == [
         "aor-700101-0000-imagery",
         "aor-700101-0000-topo",
@@ -189,7 +189,7 @@ def test_the_topographic_map_covers_the_region_coarsely_and_the_aor_in_detail() 
     ]
 
 
-@pytest.mark.parametrize(("img", "topo"), [(20, 16), (18, 9), (9, 16)])
+@pytest.mark.parametrize(("img", "topo"), [(17, 16), (16, 17), (16, 9), (9, 16)])
 def test_zooms_out_of_range_are_refused(img: int, topo: int) -> None:
     with pytest.raises(su.SetupError):
         su.plan_maps(mb, BOX, img, topo)
