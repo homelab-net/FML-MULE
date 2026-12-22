@@ -30,6 +30,8 @@ dev = [
   "coverage>=7.0",
   # FML-ADR-081: validate CycloneDX licence choices against SPDX's symbol set.
   "license-expression==30.4.1",
+  # tools/ftx-mbtiles.py converts a map tile with it (python3-pil on a node).
+  "pillow>=11.0",
   "pytest>=7.0",
   "yamllint>=1.30",
   "ansible-lint>=6.0",
