@@ -434,6 +434,9 @@ def test_a_tile_past_the_stored_zoom_goes_to_the_close_up_service(
         tiles = (out / "etc/nginx/snippets/ftx-map-service.conf").read_text()
         far, near = (b.split("\n}")[0] for b in tiles.split("location ~ ")[1:])
         assert "(?:[0-9]|1[0-3])" in far and "127.0.0.1:3000/$1" in far
+        # A map that stops at zoom 12 or sooner is drawn closer too.
+        assert "error_page 404 = @closer;" in far
+        assert "proxy_pass http://127.0.0.1:8093;" in tiles.split("@closer {")[1]
         assert "proxy_pass http://127.0.0.1:8093;" in near
         assert "error_page 502 504 = @stored_only;" in near
         unit = (out / "etc/systemd/system/ftx-closeup.service").read_text()
