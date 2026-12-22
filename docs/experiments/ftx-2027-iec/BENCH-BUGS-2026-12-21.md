@@ -16,6 +16,8 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-66 | Serious | A takeover the old host beats leaves a node stuck for good |
 | [ ] | BB-67 | Serious | The check that repairs a cut-short takeover never starts |
 | [ ] | BB-68 | Serious | Both nodes started together after a takeover: the older host can win |
+| [ ] | BB-69 | Serious | One odd map tile ends the administrator's map download for good |
+| [ ] | BB-70 | Minor | A node that loses power while going back to standby stays stuck |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -95,6 +97,29 @@ A row is ticked once the fix has been retested on both nodes.
   the other. The administrator card and the guide (section 10) now say so.
 - **Fix:** open. The nodes would have to compare takeover numbers during the
   start-up check.
+
+## BB-69: One odd map tile ends the administrator's map download for good
+
+- **What the person would see:** "pull failed: mixed tile formats", part way
+  through. Starting it again stops at the same tile, so the exercise has no
+  photo map.
+- **Evidence:** seen while building the exercise's own map with the same code.
+  The USGS photo service answered one tile as PNG among 23,000 JPEGs, three
+  times out of three. The picture itself is whole.
+- **Fix:** such a tile is converted to the map's own format, with an image
+  library every node already has.
+- **Retest:** finish the download over the exercise area, then `validate`.
+
+## BB-70: A node that loses power while going back to standby stays stuck
+
+- **What the person would see:** one node serves nothing and never becomes the
+  standby. The other node still serves.
+- **Evidence:** read from the code (second review, 2026-12-21). The step back to
+  standby clears its own mark before it finishes. A power cut in that minute
+  leaves every later check at "role change unresolved".
+- **Related:** updating a node that is stuck this way stops with "missing or
+  changed role guard". Settle the role change first.
+- **Fix:** open.
 
 ## B-37: A host whose start-up check fails leaves nobody serving
 

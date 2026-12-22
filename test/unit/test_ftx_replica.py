@@ -461,7 +461,7 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
     # Exercise the installer's actual post-CA block in private directories.
     # The former authority keeps secrets.env when it steps down.
     installer = (ROOT / "os/ftx-2027-iec/install.sh").read_text()
-    fragment = installer.split("  ots_flask ots create-ca\n", 1)[1].split(
+    fragment = installer.split("  ots_steps\n", 1)[1].split(
         '  say "OpenTAKServer UI', 1
     )[0]
     (tmp_path / "ca").mkdir()

@@ -479,7 +479,9 @@ def test_participant_certificates_take_the_host_pages_lifetime(tmp_path: Path) -
     gateway = install.index('ots_flask ots issue-certificate "$gwname"')
     lifetime = install.index('ots_config.py" "$OTS_HOME/config.yml" --certificate-days')
     assert install.index('ots_config.py" "$OTS_HOME/config.yml"\n') < create_ca
-    assert create_ca < gateway < lifetime
+    # Those steps are a function; what counts is where the installer calls it.
+    called = install.index("\n  ots_steps\n")
+    assert create_ca < called < gateway < lifetime
     # The host page's choices and ots_config.py's agree.
     su = _load("ftx_setup_cert", ROOT / "os/ftx-2027-iec/ftx_setup.py")
     offered = {int(k) for k in su.CERT_LIFETIMES if k != "none"}

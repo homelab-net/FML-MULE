@@ -16,6 +16,7 @@ this program needs them visible:
 
 ### Takeover: sooner, and never behind a host that is not serving (bench)
 
+- One map tile in another format no longer ends a map download (BB-69).
 - A node that has just taken over asks for 15 s, once its mesh radios have
   joined, whether another host answers, not for the full minute. A host that
   comes back still asks for the minute (BB-65).

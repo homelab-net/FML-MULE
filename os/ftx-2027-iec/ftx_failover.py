@@ -93,6 +93,8 @@ GATE_WAIT_S = 60.0
 #: the radio joined 13 s after the gate began, and a peer link formed within
 #: 1 s of both radios being on the mesh.
 FRESH_WAIT_S = 15.0
+#: The batman-adv interface the mesh radios are members of (ftx_mesh.MESH).
+MESH = "bat0"
 #: How often the gate asks while it waits.
 GATE_EVERY_S = 3.0
 #: How long one question waits for an answer.
@@ -427,16 +429,24 @@ def has_carrier(interface: str, sysfs: Path = Path("/sys/class/net")) -> bool:
         return False
 
 
-def mesh_joined(
-    node: dict[str, Any], carrier: Callable[[str], bool] = has_carrier
-) -> bool:
-    """Whether every mesh radio of this node has joined its mesh.
+def in_mesh(interface: str, sysfs: Path = Path("/sys/class/net")) -> bool:
+    """Whether interface has carrier and is a member of bat0.
 
-    A mesh point has carrier once it has joined, even alone (ftx_mesh.STUCK_S).
+    A mesh point has carrier once it has joined, even alone (ftx_mesh.STUCK_S),
+    but ftx_mesh.py adds it to bat0 on a timer, up to about 10 s later. Before
+    that, nothing the bridge sends goes out on it.
+    """
+    member = (sysfs / interface / "master").resolve().name == MESH
+    return member and has_carrier(interface, sysfs)
+
+
+def mesh_joined(node: dict[str, Any], joined: Callable[[str], bool] = in_mesh) -> bool:
+    """Whether every mesh radio of this node carries the mesh's traffic.
+
     A node with no mesh radio has nothing to tell by, so the answer is no.
     """
     links = node.get("mesh_links") or []
-    return bool(links) and all(carrier(str(x["interface"])) for x in links)
+    return bool(links) and all(joined(str(x["interface"])) for x in links)
 
 
 def takeover_open(marker: Path, own_epoch: int, boot: str | None) -> bool:

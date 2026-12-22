@@ -803,6 +803,30 @@ def _gate(tmp: Path, node: dict, answered: bool, comes_up: bool = True) -> tuple
     return got, reloads, files
 
 
+def test_a_radio_counts_as_joined_only_once_it_is_in_the_mesh(tmp_path: Path) -> None:
+    """Carrier comes first; ftx_mesh.py adds the radio to bat0 up to 10 s later.
+
+    Until then no question reaches another host, so the short wait (BB-65) must
+    not have begun: a host that is serving would go unheard.
+    """
+    radio = tmp_path / "wmesh0"
+    radio.mkdir()
+    for name in ("bat0", "br9"):
+        (tmp_path / name).mkdir()
+    assert not fo.in_mesh("wmesh0", tmp_path)
+    (radio / "carrier").write_text("1\n")
+    assert not fo.in_mesh("wmesh0", tmp_path)
+    (radio / "master").symlink_to(tmp_path / "br9")
+    assert not fo.in_mesh("wmesh0", tmp_path)
+    (radio / "master").unlink()
+    (radio / "master").symlink_to(tmp_path / "bat0")
+    assert fo.in_mesh("wmesh0", tmp_path)
+    (radio / "carrier").write_text("0\n")
+    assert not fo.in_mesh("wmesh0", tmp_path)
+    # What the gate asks by default is this, not carrier alone.
+    assert fo.mesh_joined.__defaults__ == (fo.in_mesh,)
+
+
 def test_the_host_takes_its_address_only_through_the_gate(tmp_path: Path) -> None:
     got, reloads, files = _gate(tmp_path, HOST, answered=False)
     assert got["action"] == "serve" and reloads == [1]
