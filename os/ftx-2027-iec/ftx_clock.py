@@ -22,14 +22,17 @@ Two sources set it, and nothing else:
   clock is set, the same phones keep checking it: more than ``DRIFT_S`` off on
   ``DRIFT_CHECKS`` runs in a row sets it again (Program Owner, 2026-12-19: "We
   can use phones to hard check drifts and reset as needed").
+  With only one or two phones it still sets the clock once after a start, and only
+  forward (``from_few``; Program Owner, 2026-12-22: "Can we have the mules auto fix
+  their time").
 - ``set-offset`` (the setup page's "Set the clock from this phone", run by the
   root step): one signed-in administrator's phone, offered while too few phones
   are connected to check the clock. Deliberate, so one source is enough.
 - ``save`` (``ftx-clock-save.timer``, on every node): keep the time systemd starts
   from current, so a restart without internet loses a minute, not hours.
 
-The safe fallback is to change nothing: with no network time, fewer than three
-agreeing phones and no administrator step, the clock stays where it is, the
+The safe fallback is to change nothing: with no network time, no phone that shows
+it to be behind and no administrator step, the clock stays where it is, the
 status page says it is not confirmed, and the guide's manual step (section 6)
 still works. It never acts on a time before this software existed.
 """
@@ -47,6 +50,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 #: Written by the LoRa gateway on the host: {uid: {"offset": s, "at": epoch}}.
 #: In /run, so a restart forgets it: an offset read before a restart says nothing
@@ -64,10 +68,17 @@ SAVED_TIME = Path("/var/lib/systemd/timesync/clock")
 #: What can confirm the clock.
 CONFIRMED = frozenset({"network", "phones", "administrator"})
 
-#: Phones that must agree before their time is used. One phone with a wrong
-#: clock, or one participant who sets theirs wrong on purpose, cannot move the
-#: host's clock; two could outvote a third, so three agree out of any number.
+#: Phones that must agree before their time is used to move the clock back, or to
+#: move it once it is set. One phone with a wrong clock, or one participant who sets
+#: theirs wrong on purpose, cannot; two could outvote a third, so three agree out of
+#: any number.
 MIN_PHONES = 3
+#: Readings each phone needs before one or two phones set the clock (from_few).
+FEW_READINGS = 3
+#: The furthest forward one or two phones set it. A node starts at its last saved
+#: time, so it is behind by as long as it was off: more than any storage before the
+#: exercise, and less than a phone whose year is wrong.
+FEW_LIMIT_S = 60 * 86400
 #: How close the phones must be to their median. Phone clocks from the network
 #: or GPS agree to well under a second; positions reach the host over Wi-Fi in
 #: well under one more. Larger, and a phone set by hand could pass.
@@ -138,6 +149,35 @@ def decide(
     return Decision("step", "set from the phones", offset, len(agree))
 
 
+def from_few(samples: dict[str, dict[str, Any]], now: float) -> Decision | None:
+    """Decide from one or two phones, for a clock nothing has set since the start.
+
+    A node without a clock battery starts behind, never ahead, so a few phones may
+    move it forward only. A phone's position that arrives late makes the phone look
+    behind, so a phone that is ahead is not merely late. Three phones that agree, or
+    the administrator, can still correct what this sets.
+    """
+    fresh = [
+        s for s in samples.values() if 0 <= now - float(s.get("at", 0)) <= SAMPLE_AGE_S
+    ]
+    if not 0 < len(fresh) < MIN_PHONES:
+        return None
+    if any(int(s.get("readings", 0)) < FEW_READINGS for s in fresh):
+        return None
+    offsets = [float(s["offset"]) for s in fresh]
+    if max(offsets) - min(offsets) > AGREE_S:
+        return None
+    # The later of two is right: the other's position took longer to arrive.
+    offset, heard = max(offsets), "one phone" if len(fresh) == 1 else "two phones"
+    if now + offset < EARLIEST_PLAUSIBLE or offset > FEW_LIMIT_S:
+        return None
+    if abs(offset) < STEP_S:
+        return Decision("confirm", f"matches {heard}", offset, len(fresh))
+    if offset < 0:
+        return None
+    return Decision("step", f"set from {heard}", offset, len(fresh))
+
+
 def network_time(tracking_csv: str) -> bool | None:
     """Whether chrony follows a real time source, from ``chronyc -c tracking``.
 
@@ -205,7 +245,7 @@ def since_set(samples: dict, set_mono: object) -> dict:
         recent = s.get("recent") or [[s.get("offset"), s.get("mono", 0.0)]]
         offsets = [float(offset) for offset, mono in recent if mono > after]
         if offsets:
-            out[uid] = {**s, "offset": max(offsets)}
+            out[uid] = {**s, "offset": max(offsets), "readings": len(offsets)}
     return out
 
 
@@ -289,6 +329,8 @@ def run(
     network = network_time(tracking())
     held = since_set(read_json(samples), previous.get("set_mono"))
     d, checks = decide(held, now(), network, already), 0
+    if network is False and not already and d.action == "keep":
+        d = from_few(held, now()) or d
     if already and not network:
         due, checks = correct_drift(held, now(), int(previous.get("drift_checks") or 0))
         d = due or d

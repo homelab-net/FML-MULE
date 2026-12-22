@@ -57,8 +57,9 @@ ADR, trade or CONOPS text.
   names, participant access and status.
 - **Time.** Node A is the deployment's clock (chrony, local stratum); the others
   follow it. Its own time comes from network time, else the administrator's
-  phone on the setup page, else three TAK phones that agree (`ftx_clock.py`;
-  Program Owner, 2026-12-18, no RTC module).
+  phone on the setup page, else three TAK phones that agree, or one or two that
+  show it behind after a start (`ftx_clock.py`; Program Owner, 2026-12-18 and
+  2026-12-22, no RTC module).
 - **LoRa.** Both nodes have radios. The access gateway stays on
   standby while the authority is reachable over IP. Section 5 describes
   the limited fallback when both IP paths fail.

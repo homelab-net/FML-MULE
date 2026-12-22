@@ -152,7 +152,7 @@ CLOCK_DIFFERS_S = 5.0
 
 
 def clock_confirmed(path: Path = CLOCK_STATE) -> Check:
-    """Check that network time, three phones or the administrator set the clock.
+    """Check that network time, phones or the administrator set the clock.
 
     Unknown until ftx_clock.py has run once since boot; bad while nothing has
     confirmed the time, which is when the guide's manual step is needed.

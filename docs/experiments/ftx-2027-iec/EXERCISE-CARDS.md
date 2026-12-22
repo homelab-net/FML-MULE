@@ -135,9 +135,10 @@ Changing versions does not invalidate previously issued credentials.
    node 2 and any others. After a takeover, the host is the node that took
    over, not the one that started as host. Plug each node's Meshtastic radio in
    before power.
-2. Set the host's clock from your phone on the setup page (**Clock**, "Set the
-   clock from this phone"), unless the host has internet. Once three phones
-   are connected the host checks its own clock and the button goes
+2. The host sets its clock from the first TAK phone that connects. Check that the
+   status page shows **Clock confirmed** within a few minutes. If not, use the setup
+   page (**Clock**, "Set the clock from this phone"). Once three phones
+   are connected the host keeps checking its own clock and the button goes
    (`DEPLOYMENT-GUIDE.md` section 6).
 3. Disconnect the provisioning cable. Demonstrate HaLow, Alfa and LoRa
    using [nominal cases N1–N9](BEARER-ACCEPTANCE.md).
