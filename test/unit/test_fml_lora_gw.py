@@ -2523,3 +2523,49 @@ def test_pins_can_be_sent_in_the_iphone_form_only() -> None:
     size = len(gw.zlib.compress(out.cot))
     assert af.packet_count(size, out.apps) == 1 == t.pin_times[0][1]
     assert af.packet_count(size) == 2
+
+
+def test_the_iphone_only_file_switches_the_form_of_pins(tmp_path: Path) -> None:
+    flag = tmp_path / "pins-iphone-only"
+    args = types.SimpleNamespace(
+        uid=GW_UID,
+        room=[ROOM],
+        lora_format="tak",
+        pli_interval=60.0,
+        pins_iphone_only=str(flag),
+    )
+    g = gw.Gateway(args)
+    g.take(noted("n"), "tak")
+    assert g.forwarder_out.qsize() == 2
+    flag.touch()
+    g.take(noted("n", 1, "pin-2"), "tak")
+    assert g.forwarder_out.qsize() == 3
+
+
+def test_a_pin_and_its_edit_cross_from_the_host_to_a_cut_off_node() -> None:
+    """In fallback both gateways relay: the host's and the cut-off node's.
+
+    A pin shared on the server reaches a phone on the other node's Wi-Fi, and
+    one that phone shares reaches the server.
+    """
+    host, cut_off = tr(), tr()
+
+    def over(src: gw.Translator, dst: gw.Translator, xml: bytes, t: float) -> object:
+        sent = only(src.from_tak(xml, t))
+        assert isinstance(sent, gw.LoraOut)
+        rx, got = af.Receiver(), []
+        for p in af.outbound(sent.cot, lambda: random.getrandbits(24), sent.apps):
+            whole = rx.add(p, NODE, t)
+            got += [whole.xml] if whole.xml else []
+        # It arrives once for each app's form; only the first is relayed.
+        first, *rest = [
+            only(dst.from_lora(gw.LoraIn("cot", NODE, "L", cot=x), t)) for x in got
+        ]
+        assert all(isinstance(x, gw.Refused) for x in rest)
+        return first
+
+    for i, note in enumerate(("one", "two", "three")):
+        down = over(host, cut_off, noted(note, i), 60.0 * i)
+        assert isinstance(down, gw.TakOut) and note.encode() in down.xml
+        up = over(cut_off, host, noted(note, i, "theirs"), 60.0 * i)
+        assert isinstance(up, gw.TakOut) and note.encode() in up.xml

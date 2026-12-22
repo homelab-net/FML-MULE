@@ -2212,6 +2212,7 @@ class Gateway:
 
     def take(self, xml: bytes, source: str) -> None:
         """Relay one TAK event to LoRa; a bad one costs only itself."""
+        self.load_refused()
         try:
             items = self.apply(self.tr.from_tak(xml, time.monotonic()), source)
         except BAD_MESSAGE as e:
@@ -2596,7 +2597,13 @@ class Gateway:
             await asyncio.sleep(PROBE_INTERVAL_S)
 
     def load_refused(self) -> None:
-        """Re-read --refused-radios when the file changes: one node id a line."""
+        """Read the administrator's choices again: whose pins, and which radios.
+
+        --refused-radios holds one node id a line and is read when it changes.
+        """
+        flag = getattr(self.a, "pins_iphone_only", None)
+        ios = bool(flag) and os.path.exists(flag)
+        self.tr.pin_apps = ("ios",) if ios else atak_forwarder.BOTH_APPS
         path = getattr(self.a, "refused_radios", None)
         if not path:
             return
@@ -2961,6 +2968,11 @@ def main() -> None:
     p.add_argument(
         "--refused-radios",
         help="file of radio node ids (!xxxxxxxx) whose traffic is dropped",
+    )
+    p.add_argument(
+        "--pins-iphone-only",
+        help="while this file exists, send pins in the iPhone app's form only, "
+        "which carries about twice as many",
     )
     p.add_argument("--heard", help="where to write the TAK users heard on LoRa")
     p.add_argument(
