@@ -21,6 +21,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-71 | Minor | The Wi-Fi appears about a minute before the page opens |
 | [ ] | BB-72 | Serious | A node can never join by radio |
 | [ ] | BB-73 | Minor | Someone who joins late never sees markers placed earlier |
+| [ ] | BB-74 | Serious | A phone that walked away from a node cannot join it again |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -159,6 +160,24 @@ A row is ticked once the fix has been retested on both nodes.
   the markers. The nodes' own markers are sent again every 30 s, so they do show.
 - **Workaround:** send the marker again once everyone has joined.
 - **Fix:** open.
+
+## BB-74: A phone that walked away from a node cannot join it again
+
+- **What the person saw:** back at the first node, the phone lists "Winter FTX"
+  at full strength and fails to join. Everyone else can.
+- **Steps:** join one node, then the other, then the first again. It happens when
+  the first node misses the phone's goodbye: 1 of 20 joins on the bench beside
+  the nodes. Walking out of range should do it every time (not tried).
+- **Evidence:** pi-mule-1 still listed the device as authorized 3 minutes after
+  it had joined pi-mule-2, and refused it all that time. Its log showed no
+  attempt. With that one entry removed the device joined in 1 s. Both nodes did
+  it. `iw`'s inactive time never passed 31 s, so nothing timed the entry out, and
+  the access point check (BB-42) reported "taking phones". One device was used,
+  a USB adapter on a PC, not a phone. BB-42 may have been the same fault.
+- **Fix:** `ftx_ap_left.py`, every 30 s with the access point check, removes a
+  phone from which nothing more arrives if it is on another node, or if it stays
+  silent for a minute and does not answer.
+- **Workaround:** restart the node's Wi-Fi, or stay on the other node.
 
 ## B-37: A host whose start-up check fails leaves nobody serving
 
