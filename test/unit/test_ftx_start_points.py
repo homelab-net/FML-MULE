@@ -225,7 +225,7 @@ def test_the_saved_list_is_plain_json(tmp_path: Path) -> None:
 
 
 def test_a_shared_point_is_stored_and_sent_to_connected_phones() -> None:
-    """The parser only stores what the server itself sends (virtual host, 2026-12-22)."""
+    """The parser only stores what the server itself sends (virtual host)."""
     sent: list[tuple[str, str]] = []
 
     class Channel:

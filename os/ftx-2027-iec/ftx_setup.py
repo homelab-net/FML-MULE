@@ -1657,6 +1657,7 @@ import ftx_join  # noqa: E402
 import ftx_person  # noqa: E402
 import ftx_places  # noqa: E402
 import ftx_points  # noqa: E402
+import ftx_start_page  # noqa: E402
 from ftx_ap import (  # noqa: E402
     AP_OPEN,
     MAX_PASSWORD,
@@ -2982,6 +2983,7 @@ class Wizard:
     ) -> None:
         """Hold everything a request needs."""
         self.places = places
+        self.start_page = ftx_start_page.StartPage(places, parse_position, MAP_JS)
         self.places_fetch: ftx_places.Fetch | None = None
         self.clock, self.clock_state = clock, clock_state
         self.callsign_report = callsign_report
@@ -3704,6 +3706,7 @@ class Wizard:
             parts.append(card(self._pull_html(csrf)))
         if places := self._places_html():
             parts.append(card(places))
+        parts.append(card(self.start_page.summary()))
         added = (
             "<p class=hint>Added since the node started: "
             + html.escape(", ".join(self.added))
@@ -4502,6 +4505,12 @@ def make_handler(wiz: Wizard) -> type:
                 401 if note else 200,
             )
 
+        def _start_points(
+            self, csrf: str, query: dict[str, str], note: str = ""
+        ) -> None:
+            body = wiz.start_page.body(csrf, query, note)
+            self._send(page("Starting points", body))
+
         def _join_closed(self) -> None:
             self._send(
                 page(
@@ -4672,6 +4681,10 @@ def make_handler(wiz: Wizard) -> type:
                 if data is None:
                     return self._send(b"", 404, ctype="image/png")
                 return self._send(data, ctype="image/jpeg")
+            asked = urllib.parse.urlsplit(self.path)
+            if asked.path == SETUP_PREFIX + "start-points":
+                query = urllib.parse.parse_qsl(asked.query)
+                return self._start_points(csrf, dict(query))
             if self.path == SETUP_PREFIX + "invite":
                 return self._send(wiz.invite_page())
             return self._send(wiz.home(csrf))
@@ -4806,6 +4819,13 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "remove-node":
                     note = html.escape(wiz.remove_node(form))
                     return self._send(wiz.home(csrf, note))
+                if action == "start-points":
+                    try:
+                        note = html.escape(wiz.start_page.act(form))
+                    except (SetupError, ValueError) as e:
+                        note = f"<b class=bad>{html.escape(str(e))}</b>"
+                    note = f"<p class=note>{note}</p>"
+                    return self._start_points(csrf, form, note)
                 if action == "refuse":
                     return self._send(wiz.home(csrf, html.escape(wiz.refuse(form))))
                 if action == "radio":

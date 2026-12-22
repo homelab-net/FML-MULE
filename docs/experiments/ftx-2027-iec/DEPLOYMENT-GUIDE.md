@@ -986,6 +986,22 @@ Ethernet port (`eth0`): it is part of the exercise network. On Raspberry Pi OS,
 NetworkManager may also try to manage the tethered link; owner test B-17
 checks the wizard shows "Internet for a map pull: yes".
 
+**Starting points (*simulated; not on a real phone*).** Points every phone gets, now
+and when it joins. You can skip this, and come back at any time. On the host's setup
+page, open **Choose starting points**:
+
+1. **Add from places:** pick a kind, search if you like, tick places and press **Add
+   the ticked places**. It needs the places below on the node first.
+2. **Add your own:** tap the map or type a position, then a label and a note.
+3. **Check and share:** name the list and press **Share with every phone**. Until then
+   nobody has it, and your choices are lost if the node restarts.
+
+- At most 50 points, all in one list. They do not go over LoRa.
+- To change or remove one, open the page again and share again. A removed point comes
+  off every phone, and so may the same place in a person's own places layer.
+- If someone edits or deletes a point later, theirs is the one that stays.
+- The standby holds the list, so a takeover keeps it.
+
 **Places on the map (*simulated; packages made off the node opened in iTAK*).** The same page
 that starts a map pull lists kinds of place, such as hospitals, fuel and water
 plants, in three tiers. Nothing is ticked for you. Tick kinds, or a whole tier,

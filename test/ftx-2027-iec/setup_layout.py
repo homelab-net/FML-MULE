@@ -111,6 +111,30 @@ def wizard(root: Path, gate: setup.Gate) -> setup.Wizard:
     return w
 
 
+def start_points(w: setup.Wizard, root: Path) -> str:
+    """Fill the Starting points page with long names, a search and a shared list."""
+    kind = ftx_points.LAYERS[0]
+    places = [
+        ftx_points.Place(
+            f"id{n}", f"EXAMPLE PLACE {n} " + "LONG NAME " * 5, 38.0, -98.0, "x"
+        )
+        for n in range(60)
+    ]
+    kml = ftx_points.kml(kind, places, "2026-12-22", "a made-up area")
+    layer = {"id": kind.ident, "state": ftx_places.OK, "count": 60, "day": "2026-12-22"}
+    request = {"area": [-98.5, 37.5, -97.5, 38.5], "layers": [layer]}
+    ftx_places.install(request | {"files": {kind.ident: kml}}, root / "places")
+    step = w.start_page
+    step.places, step.path = root / "places", root / "points.json"
+    for n in range(3):
+        step.act(
+            {"do": "drop", "label": f"POINT {n} " + "W" * 40, "position": "38,-98"}
+        )
+    step.act({"do": "share", "name": "N" * 60})
+    step.act({"do": "remove", "uid": step.points()[0]["uid"]})
+    return step.body("example", {"kind": kind.ident, "page": "2"})
+
+
 def pages(root: Path) -> dict[str, bytes]:
     """Every setup page, rendered from the real code with synthetic inputs."""
     w = wizard(root / "pages", setup.Gate(lambda _: False))
@@ -121,6 +145,9 @@ def pages(root: Path) -> dict[str, bytes]:
         "setup mode": w.setup_home(),
         "host details": w.host_form_page("the two passwords do not match"),
         "host": w.home("example"),
+        "starting points": setup.page(
+            "Starting points", start_points(w, root / "pages")
+        ),
         "new users": w.users({"names": "alpha_team_lead\nbravo\ncharlie_long_name"}),
         "disconnect review": setup.disconnect_page("example", "example-review"),
         "map plan": w.make_plan({"position": "38.03390, -98.02140"}, "example"),

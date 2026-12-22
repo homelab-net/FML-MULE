@@ -4038,3 +4038,32 @@ def test_a_node_keeps_the_identity_it_was_first_given(tmp_path: Path) -> None:
 def test_two_nodes_get_different_identities(tmp_path: Path) -> None:
     ids = {su.node_identity(tmp_path / str(n)) for n in range(4)}
     assert len(ids) == 4
+
+
+def test_starting_points_are_chosen_behind_the_admin_sign_in(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    wiz = _wizard(tmp_path, conf, lambda _r: None)
+    wiz.start_page.path = tmp_path / "points.json"
+    port = _serve(wiz)
+    path = su.SETUP_PREFIX + "start-points"
+
+    def ask(method: str, cookie: str = "", **form: str) -> str:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        body = su.urllib.parse.urlencode(form) if form else None
+        c.request(method, path, body, {"Cookie": cookie})
+        return c.getresponse().read().decode()
+
+    assert "Add your own" not in ask("GET")
+    sid = wiz.gate.login("right")
+    cookie, csrf = f"ftxsetup={sid}", wiz.gate.csrf(sid)
+    assert "Add your own" in ask("GET", cookie)
+    point = {"do": "drop", "label": "MEET", "position": "38.0, -98.0"}
+    ask("POST", cookie, csrf="wrong", **point)
+    assert wiz.start_page.points() == []
+    assert "MEET" in ask("POST", cookie, csrf=csrf, **point)
+    bad = ask("POST", cookie, csrf=csrf, **(point | {"position": "nowhere"}))
+    assert "class=bad" in bad
+    ask("POST", cookie, csrf=csrf, do="share", name="Day one")
+    assert json.loads(wiz.start_page.path.read_text())["name"] == "Day one"
+    assert "Day one: 1 shared" in wiz.home("tok").decode()

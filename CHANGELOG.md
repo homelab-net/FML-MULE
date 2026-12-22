@@ -16,6 +16,8 @@ this program needs them visible:
 
 ### Places on the map (bench)
 
+- The administrator can choose up to 50 starting points, from the places on the node
+  or dropped on a map. Every phone gets them, now or when it joins.
 - An edited place in the mission "Team points" reaches everyone without a Send.
   Notes on anything else stay private until sent (Program Owner, 2026-12-22; BB-82).
 - Someone on iTAK can take a place out of a mission, or leave one, without a server
