@@ -116,3 +116,29 @@ def test_a_broken_record_is_no_number(tmp_path: Path, text: str) -> None:
 def test_no_shared_secret_is_an_error(text: str) -> None:
     with pytest.raises(ValueError):
         peer.peer_key(text)
+
+
+def test_a_host_stepping_down_never_says_the_winners_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It stores that number before it gives up the address (review of PR 374)."""
+    import ftx_replica as rp
+
+    said: list[int] = []
+
+    def talk(_key: bytes, own: int) -> None:
+        said.append(own)
+        if len(said) == 2:
+            raise KeyboardInterrupt
+        rp.write_epoch(4, tmp_path)
+        raise OSError("the bridge went away")
+
+    rp.write_epoch(3, tmp_path)
+    monkeypatch.setattr(peer, "STATE", tmp_path)
+    monkeypatch.setattr(peer, "peer_key", lambda _s: b"k")
+    monkeypatch.setattr(rp, "read_env", lambda _p: {})
+    monkeypatch.setattr(peer, "talk", talk)
+    monkeypatch.setattr(peer.time, "sleep", lambda _s: None)
+    with pytest.raises(KeyboardInterrupt):
+        peer.main()
+    assert said == [3, 3]

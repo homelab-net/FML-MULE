@@ -131,10 +131,8 @@ def heard_epoch(now: float, path: Path = PEER_FILE) -> int | None:
     return number if math.isfinite(age) and 0 <= age < FRESH_S else None
 
 
-def talk(key: bytes) -> None:
-    """Send and listen on the bridge until something fails."""
-    import ftx_replica as rp
-
+def talk(key: bytes, own: int) -> None:
+    """Send this number and listen on the bridge until something fails."""
     raw = Path(f"/sys/class/net/{BRIDGE}/address").read_text().strip()
     with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETHERTYPE)) as s:
         s.bind((BRIDGE, ETHERTYPE))
@@ -144,7 +142,7 @@ def talk(key: bytes) -> None:
             now = time.monotonic()
             if now >= due:
                 if not GATE_FAILED.exists():
-                    s.send(me.say(rp.epoch(STATE)))
+                    s.send(me.say(own))
                 due = now + SEND_S
             s.settimeout(max(0.01, due - time.monotonic()))
             try:
@@ -160,11 +158,14 @@ def main() -> int:
     """Run until stopped; the bridge can appear after this starts."""
     import ftx_replica as rp
 
-    said = ""
+    # Read once. A host that steps down stores the winner's number while it still
+    # holds the address; saying that one would make the winner step down as well.
+    # Every change of role ends in a restart, so the number is never out of date.
+    own, said = rp.epoch(STATE), ""
     while True:
         try:
             shared = rp.read_env(CONF / "secrets.env").get("NODES_KEY", "")
-            talk(peer_key(shared))
+            talk(peer_key(shared), own)
         except (OSError, ValueError) as e:
             if str(e) != said:
                 said = str(e)
