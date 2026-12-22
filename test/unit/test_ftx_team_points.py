@@ -175,6 +175,10 @@ def test_a_version_that_says_nothing_new_is_not_shared_again(share: Any) -> None
     did, out = share(xml("second", extra="<ftx_auto/><creator uid='x'/>"), before)
     assert not did and "<dest" in out
     assert share(xml("second", lat="38.03"), before)[0]
+    # A changed height is a change; one that is not known is not.
+    high = xml("second").replace('lon="-97.98"', 'lon="-97.98" hae="200.0"')
+    assert share(high, before)[0]
+    assert not share(high.replace("200.0", "9999999.0"), before)[0]
 
 
 def test_a_tag_that_came_back_does_not_turn_a_send_into_an_edit(share: Any) -> None:  # noqa: ANN401
