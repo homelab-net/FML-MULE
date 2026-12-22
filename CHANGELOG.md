@@ -43,9 +43,11 @@ this program needs them visible:
 - The setup page can download 25 kinds of place (hospitals, clinics, police,
   water plants and others) for the 100 mile square round the area of operations.
   Each is a layer a phone user can show or hide. ATAK takes one package, iTAK one
-  file for each kind. Every kind has a second source or server to fall back on,
-  and the page says when a usual list did not answer. A failed kind keeps the older
-  copy for the same area and says so. The other nodes copy the places over the
+  file for each kind. Each kind joins every list found good enough, among them
+  federal lists, OpenStreetMap, Overture Maps and All the Places, and shows a
+  place on several of them once. The page says when a usual list
+  did not answer. A failed kind keeps the older copy for the same area and says
+  so. The other nodes copy the places over the
   Wi-Fi mesh or a cable only. The teardown deletes them. All sources
   were downloaded for a synthetic square; the rest is `SIMULATED`, and no phone has opened a layer.
 

@@ -993,18 +993,22 @@ exercise, with internet.
 - The host page shows each kind: how many and when, none listed, or that it
   failed. After a failure it keeps the older copy, if that was for the same
   area. Run it again later for what failed.
-- "A usual list did not answer" means the kind came from its other list or a
-  backup. It may be incomplete. Run it again later to get the usual one.
+- "A usual list did not answer" means one of the kind's lists failed, so the kind
+  may be incomplete. Run it again later to get the rest.
 - A possible shelter site is a building once listed as one. None is known to be
   open.
 - Bridges are only those closed or with a posted limit. A bridge that is not
   shown may still be closed.
 - The other nodes copy the places over the Wi-Fi mesh or a cable, never HaLow.
   Check the places page of each node: a node that was off shows an older date.
-- Pharmacies, fuel, water points, drinking-water plants, community centers and
-  places of worship, hardware stores and boat launches come mostly or only from
-  OpenStreetMap volunteers, and many are missing. No list says which hospitals
-  have an emergency department.
+- Many places come from volunteers or business listings that nobody has checked,
+  and a tap on the place says which. Some are closed, misplaced or shown twice,
+  and some real ones are missing. A drinking-water plant may be placed at the
+  utility's office. No list says which hospitals have an emergency department.
+- A big city takes longer. All kinds for a square round New York took about five
+  minutes and at least 350 MB of data on a fast connection; a rural square took
+  under one minute. A phone's data plan pays for that. Ticking fewer kinds uses
+  less.
 - The sources the page names learn roughly where the area is.
 
 Leave every kind unticked for the exercise unless owner test O-24 has passed.

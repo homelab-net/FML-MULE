@@ -12,14 +12,16 @@ that the files are on the node. A source that fails loses its own kinds only.
 
 Most sources are asked for the area rounded out to whole degrees, so each one
 learns roughly where it is. FAA's and FCC's files are the whole country and tell them
-nothing. Some kinds join two lists. Most have a backup, asked only when a usual
-list fails.
+nothing. A kind asks every list it has and shows a place on several of them once.
+Many have a backup, asked only when a usual list fails.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import dataclasses
+import fnmatch
 import functools
 import http.client
 import io
@@ -33,17 +35,20 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+import ftx_tiles
+
 Box = tuple[float, float, float, float]
 #: OpenStreetMap tag keys, each with the values of it that count.
 Tags = tuple[tuple[str, tuple[str, ...]], ...]
-#: Fetches a URL, with a form body for a POST.
-Fetch = Callable[[str, bytes | None], bytes]
+#: Fetches a URL, with a form body for a POST. A third value asks for part of a
+#: file: its first byte and how many.
+Fetch = Callable[..., bytes]
 
 #: Rows asked for at a time: the smallest maxRecordCount among SERVICES, read
 #: from each layer's own description on 2026-12-22.
@@ -90,6 +95,38 @@ OVERPASS_TIMEOUT_S = 60
 #: OpenStreetMap's licence asks for this wherever its data is shown.
 OSM_CREDIT = "(c) OpenStreetMap contributors, ODbL (openstreetmap.org/copyright)"
 
+#: Overture Maps: business listings from Meta, Microsoft and others, monthly. Its
+#: catalog names the release in force; its tiles hold every place at full zoom.
+OVERTURE_CATALOG = "https://stac.overturemaps.org/catalog.json"
+OVERTURE_TILES = "https://tiles.overturemaps.org/{}/places.pmtiles"
+OVERTURE_CREDIT = "Overture Maps Foundation, overturemaps.org (CDLA-Permissive-2.0)"
+#: Overture scores each place from 0 to 1 for whether it exists. Lower than this
+#: is more likely wrong than right by its own estimate.
+OVERTURE_LEAST = 0.5
+#: All the Places: what chains publish on their own store finders, weekly.
+CHAINS_LATEST = "https://data.alltheplaces.xyz/runs/latest.json"
+CHAINS_CREDIT = "All the Places, alltheplaces.xyz (CC0)"
+
+#: Two entries this near, in metres, are one place on a map whatever their names.
+SAME_SPOT_M = 40
+#: This near, they are one if either has no name of its own.
+SAME_UNNAMED_M = 100
+#: This near, they are one if the names agree: lists differ on where the door is.
+SAME_NAME_M = 400
+METRES_PER_DEGREE = 111_320
+#: A warning that outlives a merge, whichever list gave it.
+NOT_FOR_DRINKING = "Marked not for drinking"
+#: The side, in degrees, of the squares places are compared within and next to:
+#: over SAME_NAME_M anywhere in the United States.
+CELL = 0.012
+#: Words that do not tell one place of a kind from another.
+_COMMON = frozenset(
+    "a and at co company in inc llc of the pharmacy drug drugs store stores gas fuel "
+    "station grocery market hardware place worship community centre center".split()
+)
+
+_NCES = "https://nces.ed.gov/opengis/rest/services/"
+_FRS = "https://geodata.epa.gov/arcgis/rest/services/OEI/FRS_INTERESTS/MapServer/8"
 _USGS = "https://cartowfs.nationalmap.gov/arcgis/rest/services/structures/MapServer/0"
 _USGS_2 = "https://carto.nationalmap.gov/arcgis/rest/services/"
 _EPA = "https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/"
@@ -144,10 +181,15 @@ class Layer:
     #: "faa" or "fcc" when it comes from that agency's file.
     national: str = ""
     note: str = ""
-    #: Where to ask when a usual list fails and left nothing: another copy
-    #: first, then OpenStreetMap by these tags.
+    #: All the Places, by the same kind of tags.
+    chains: Tags = ()
+    #: Overture's own names for the kind. Left out where its entries under that
+    #: name were mostly something else (docs/evidence/TBR-DATA-01).
+    overture: tuple[str, ...] = ()
+    #: What an Overture name must hold to count, where many did not belong.
+    named: str = ""
+    #: Another copy to ask when a federal list fails or nothing else is found.
     backup: Service | None = None
-    osm_backup: Tags = ()
 
 
 def _usgs(where: str, url: str = _USGS) -> Service:
@@ -181,6 +223,34 @@ def _snap(where: str) -> Service:
     )
 
 
+def _nces(name: str, ident: str) -> Service:
+    return Service(
+        "nces",
+        f"{_NCES}{name}/MapServer/0",
+        "National Center for Education Statistics",
+        ident,
+        "NAME",
+        address=("STREET", "CITY", "STATE"),
+        facts=(("School year", "SCHOOLYEAR"),),
+    )
+
+
+def _frs(where: str, says: str) -> Service:
+    """Return one kind of site from EPA's register of every site it regulates."""
+    return Service(
+        "epa-frs",
+        _FRS,
+        "EPA Facility Registry Service",
+        # One site can be on the register several times over.
+        "REGISTRY_ID",
+        "PRIMARY_NAME",
+        where,
+        ("LOCATION_ADDRESS", "CITY_NAME", "STATE_CODE"),
+        order="OBJECTID",
+        says=says,
+    )
+
+
 def _cms(number: int) -> Service:
     return Service(
         "cms",
@@ -200,6 +270,8 @@ def _cms(number: int) -> Service:
 
 #: Said of every OpenStreetMap layer: a blank place on the map proves nothing.
 _VOLUNTEERS = "Mapped by volunteers; many are missing."
+#: A note for kinds that join volunteers' places and business listings.
+_UNCHECKED = "From volunteers and business listings; some are wrong or missing."
 
 
 #: Item 41 of FHWA's Recording and Coding Guide (1995): "Bridge closed to all
@@ -229,11 +301,11 @@ LAYERS = (
         1,
         "Hospitals",
         "ff0000ff",
-        (_cms(1),),
+        (_cms(1), _usgs_2(49)),
         note="The list does not say which have an emergency department. Those "
         "marked not confirmed open have no type in it; most veterans and "
         "military hospitals are among them.",
-        backup=_usgs_2(49),
+        osm=(("amenity", ("hospital",)),),
     ),
     Layer(
         "clinics",
@@ -250,9 +322,25 @@ LAYERS = (
                 "SITE_NM",
                 address=("SITE_ADDRESS", "SITE_CITY", "SITE_STATE_ABBR"),
             ),
+            Service(
+                "va",
+                f"{_HRSA}13",
+                "Veterans Health Administration sites, served by HRSA",
+                "VHA_STA_NO",
+                "VHA_STA_NAME",
+                "VHA_MOBILE=0",
+                says="For veterans",
+            ),
         ),
-        note="Federal health centers and rural health clinics; not urgent care.",
-        osm_backup=(("amenity", ("clinic",)),),
+        note="Health centers, rural and VA clinics, and urgent care.",
+        osm=(("amenity", ("clinic",)),),
+        overture=(
+            "urgent_care_clinic",
+            "walk_in_clinic",
+            "emergency_or_urgent_care_facility",
+            "primary_care_or_general_clinic",
+        ),
+        named=r"\b(clinic|urgent|immediate|walk.?in|family care)\b",
     ),
     Layer(
         "pharmacies",
@@ -269,7 +357,9 @@ LAYERS = (
             ),
         ),
         osm=(("amenity", ("pharmacy",)),),
-        note=f"{_VOLUNTEERS} Drugstores on USDA's SNAP list are added.",
+        note=_UNCHECKED,
+        chains=(("amenity", ("pharmacy",)),),
+        overture=("pharmacy", "drugstore"),
     ),
     Layer(
         "fire-ems",
@@ -279,7 +369,9 @@ LAYERS = (
         # Ambulance stations are on the second server only.
         (_usgs("fcode=74026"), _usgs_2(50)),
         backup=_usgs_2(51),
-        osm_backup=(("amenity", ("fire_station",)),),
+        osm=(("amenity", ("fire_station",)),),
+        overture=("fire_station", "ambulance_or_ems_service"),
+        named=r"\b(fire|ems|ambulance|rescue|station)\b",
     ),
     Layer(
         "airfields",
@@ -321,7 +413,17 @@ LAYERS = (
         "ff00c000",
         (_snap("Store_Type IN ('Supermarket','Super Store','Grocery Store')"),),
         note="Supermarkets, super stores and grocers; not convenience stores.",
-        osm_backup=(("shop", ("supermarket",)),),
+        osm=(("shop", ("supermarket",)),),
+        chains=(("shop", ("supermarket",)),),
+        overture=(
+            "grocery_store",
+            "supermarket",
+            "superstore",
+            "warehouse_club",
+            "international_grocery_store",
+            "mexican_grocery_store",
+            "asian_grocery_store",
+        ),
     ),
     Layer(
         "fuel",
@@ -329,7 +431,7 @@ LAYERS = (
         "Fuel stations",
         "ff00a5ff",
         osm=(("amenity", ("fuel",)),),
-        note=_VOLUNTEERS,
+        note=_UNCHECKED,
         backup=Service(
             "epa-ust",
             f"{_EPA}UST_Finder_Feature_Layer_2/FeatureServer/0",
@@ -341,6 +443,8 @@ LAYERS = (
             order="OBJECTID",
             says="Had fuel tanks in use. It may not sell fuel.",
         ),
+        chains=(("amenity", ("fuel",)),),
+        overture=("gas_station", "fueling_station", "truck_gas_station", "truck_stop"),
     ),
     Layer(
         "dams",
@@ -390,19 +494,20 @@ LAYERS = (
                 ("LOCATION_ADDRESS", "CITY_NAME", "STATE_CODE"),
                 order="OBJECTID",
             ),
+            Service(
+                "epa-tri",
+                "https://geodata.epa.gov/arcgis/rest/services/OEI/"
+                "TRI_Reporting_Facilities/MapServer/0",
+                "EPA Toxics Release Inventory",
+                "EPA_REGISTRY_ID",
+                "FACILITY_NAME",
+                address=("STREET_ADDRESS", "CITY", "STATE"),
+                facts=(("Industry", "INDUSTRY"), ("Report year", "REPORTING_YEAR")),
+            ),
         ),
-        note="Sites that hold enough of a dangerous chemical to need an EPA plan. "
-        "Many are farm ammonia and water treatment. Smaller stores are not listed.",
-        backup=Service(
-            "epa-tri",
-            "https://geodata.epa.gov/arcgis/rest/services/OEI/"
-            "TRI_Reporting_Facilities/MapServer/0",
-            "EPA Toxics Release Inventory",
-            "EPA_REGISTRY_ID",
-            "FACILITY_NAME",
-            address=("STREET_ADDRESS", "CITY", "STATE"),
-            facts=(("Industry", "INDUSTRY"), ("Report year", "REPORTING_YEAR")),
-        ),
+        note="Sites that hold enough of a dangerous chemical to need an EPA plan, "
+        "and plants that report toxic releases. Many are farm ammonia and water "
+        "treatment. Smaller stores are not listed.",
     ),
     Layer(
         "shelters",
@@ -445,15 +550,24 @@ LAYERS = (
         "ffff4040",
         (_usgs("fcode=74034"),),
         backup=_usgs_2(53),
-        osm_backup=(("amenity", ("police",)),),
+        osm=(("amenity", ("police",)),),
+        overture=("police_station",),
+        named=r"\b(police|sheriff|marshal|law enforcement|highway patrol)\b",
     ),
     Layer(
         "water-plants",
         2,
         "Drinking-water plants",
         "ffff0000",
+        (
+            _frs(
+                "INTEREST_TYPE='WATER TREATMENT PLANT' AND ACTIVE_STATUS='ACTIVE'",
+                "Placed by its address, which may be the utility's office",
+            ),
+        ),
         osm=(("man_made", ("water_works",)),),
-        note=_VOLUNTEERS,
+        note="Plants of public water systems. Some stand for a well or a small "
+        "system, and some are placed at an office.",
     ),
     Layer(
         "wastewater",
@@ -472,16 +586,35 @@ LAYERS = (
                 address=("CWP_STREET", "CWP_CITY", "CWP_STATE"),
                 facts=(("Permit", "CWP_PERMIT_STATUS_DESC"),),
             ),
+            # The same permit numbers, so one on both lists shows once.
+            Service(
+                "epa-npdes",
+                _FRS,
+                "EPA Facility Registry Service",
+                "PGM_SYS_ID",
+                "PRIMARY_NAME",
+                "INTEREST_TYPE='POTW' AND ACTIVE_STATUS<>'TERMINATED'",
+                ("LOCATION_ADDRESS", "CITY_NAME", "STATE_CODE"),
+                order="OBJECTID",
+            ),
         ),
-        osm_backup=(("man_made", ("wastewater_plant",)),),
+        osm=(("man_made", ("wastewater_plant",)),),
     ),
     Layer(
         "schools",
         2,
         "Schools and colleges",
         "ff00ffff",
-        (_usgs("fcode IN (73002,73003,73004,73005,73006)"),),
-        osm_backup=(("amenity", ("school", "college", "university")),),
+        (
+            _usgs("fcode IN (73002,73003,73004,73005,73006)"),
+            _nces("K12_School_Locations/EDGE_GEOCODE_PUBLICSCH_2425", "NCESSCH"),
+            _nces("K12_School_Locations/EDGE_GEOCODE_PRIVATESCH_2324", "PPIN"),
+            _nces(
+                "Postsecondary_School_Locations/EDGE_GEOCODE_POSTSECONDARYSCH_2526",
+                "UNITID",
+            ),
+        ),
+        osm=(("amenity", ("school", "college", "university")),),
     ),
     Layer(
         "nursing-homes",
@@ -489,10 +622,11 @@ LAYERS = (
         "Nursing homes",
         "ffc080ff",
         (_cms(8), _cms(9), _cms(10), _cms(11)),
-        osm_backup=(
+        osm=(
             ("amenity", ("nursing_home",)),
             ("social_facility", ("nursing_home",)),
         ),
+        overture=("assisted_living_facility",),
     ),
     Layer(
         "prisons",
@@ -500,7 +634,9 @@ LAYERS = (
         "Prisons and jails",
         "ff404040",
         (_usgs_2(54),),
-        osm_backup=(("amenity", ("prison",)),),
+        osm=(("amenity", ("prison",)),),
+        overture=("jail_or_prison",),
+        named=r"\b(jail|prison|detention|correctional)\b",
     ),
     Layer(
         "aid-hubs",
@@ -508,7 +644,13 @@ LAYERS = (
         "Community centers and places of worship",
         "ffffff80",
         osm=(("amenity", ("community_centre", "place_of_worship")),),
-        note=f"{_VOLUNTEERS} Where help often gathers, not where it is promised.",
+        note=f"{_UNCHECKED} Where help often gathers, not where it is promised.",
+        overture=(
+            "community_center",
+            "food_bank",
+            "homeless_shelter",
+            "*place_of_worship",
+        ),
     ),
     Layer(
         "hardware",
@@ -516,7 +658,9 @@ LAYERS = (
         "Hardware and building supply",
         "ff2080c0",
         osm=(("shop", ("hardware", "doityourself")),),
-        note=_VOLUNTEERS,
+        note=_UNCHECKED,
+        chains=(("shop", ("hardware", "doityourself")),),
+        overture=("hardware_store", "lumber_store"),
     ),
     Layer(
         "boat-launches",
@@ -533,7 +677,8 @@ LAYERS = (
         "ff008000",
         (_usgs("fcode=82008"),),
         backup=_usgs_2(60),
-        osm_backup=(("tourism", ("camp_site",)),),
+        osm=(("tourism", ("camp_site",)),),
+        overture=("campground", "rv_park"),
     ),
     Layer(
         "trailheads",
@@ -542,7 +687,7 @@ LAYERS = (
         "ff004080",
         (_usgs("fcode=82047"),),
         backup=_usgs_2(61),
-        osm_backup=(("highway", ("trailhead",)),),
+        osm=(("highway", ("trailhead",)),),
     ),
     Layer(
         "bridges",
@@ -593,8 +738,7 @@ LAYERS = (
         (
             Service(
                 "eia",
-                "https://geodata.epa.gov/arcgis/rest/services/OEI/FRS_INTERESTS/"
-                "MapServer/8",
+                _FRS,
                 "EIA power plant list, served by EPA",
                 "PGM_SYS_ID",
                 "PRIMARY_NAME",
@@ -606,7 +750,7 @@ LAYERS = (
         ),
         note="Solar and wind farms are included. The list does not say which "
         "kind a plant is.",
-        osm_backup=(("power", ("plant",)),),
+        osm=(("power", ("plant",)),),
     ),
     Layer(
         "towers",
@@ -616,7 +760,7 @@ LAYERS = (
         national="fcc",
         note="Towers registered with FCC, mostly those over 200 feet. Many cell "
         "sites are shorter and not listed.",
-        osm_backup=(
+        osm=(
             ("man_made", ("communications_tower",)),
             ("tower:type", ("communication",)),
         ),
@@ -637,21 +781,34 @@ class Place:
     details: tuple[str, ...] = ()
 
 
+#: The places of each kind.
+Found = dict[str, list[Place]]
+
+
 class SourceError(ValueError):
     """A source did not give a whole, readable answer."""
 
 
-def fetch_http(url: str, body: bytes | None = None) -> bytes:
+def fetch_http(
+    url: str, body: bytes | None = None, part: tuple[int, int] | None = None
+) -> bytes:
     """Fetch over HTTPS, trying a busy or failing server once more."""
+    if not url.startswith("https://"):  # one address comes from a source's answer
+        raise SourceError("not a secure address")
     request = urllib.request.Request(  # noqa: S310 (fixed https addresses above)
         url,
         data=body,
         # FCC's server answered 403 to a request with no Accept (2026-12-22).
         headers={"User-Agent": "reference-points/1", "Accept": "*/*"},
     )
+    if part:
+        first, many = part
+        request.add_header("Range", f"bytes={first}-{first + many - 1}")
     for last in (False, True):
         try:
             with urllib.request.urlopen(request, timeout=TIMEOUT_S) as r:  # noqa: S310
+                if part and r.status != http.HTTPStatus.PARTIAL_CONTENT:
+                    raise SourceError("the server sent the whole file, not a part")
                 data = r.read(MAX_ANSWER_BYTES + 1)
         except urllib.error.HTTPError as e:
             if last or (e.code != http.HTTPStatus.TOO_MANY_REQUESTS and e.code < 500):
@@ -917,7 +1074,7 @@ def _elements(body: bytes, fetch: Fetch) -> list[dict[str, Any]]:
             error = e
             continue
         return rows
-    raise SourceError(f"OpenStreetMap: {error}")
+    raise error
 
 
 def from_osm(asked: dict[str, Tags], box: Box, fetch: Fetch) -> dict[str, list[Place]]:
@@ -942,7 +1099,7 @@ def from_osm(asked: dict[str, Tags], box: Box, fetch: Fetch) -> dict[str, list[P
             if address := " ".join(t for v in street if (t := _text(v))):
                 details.append(address)
             if tags.get("drinking_water") == "no":
-                details.append("Marked not for drinking")
+                details.append(NOT_FOR_DRINKING)
             out[ident].append(
                 Place(
                     f"osm:{row.get('type')}/{row.get('id')}",
@@ -956,12 +1113,127 @@ def from_osm(asked: dict[str, Tags], box: Box, fetch: Fetch) -> dict[str, list[P
     return out
 
 
-def _merged(places: list[Place]) -> list[Place]:
-    """Drop a place two lists both hold: one name, within about 100 m."""
-    seen: dict[tuple[str, float, float], Place] = {}
-    for p in places:
-        seen.setdefault((p.name.casefold(), round(p.lat, 3), round(p.lon, 3)), p)
-    return list(seen.values())
+def _from_tiles(
+    url: str, box: Box, fetch: Fetch
+) -> Iterator[tuple[float, float, dict[str, Any]]]:
+    """Give what one world-wide tile file has in and just round the box."""
+    return ftx_tiles.points(lambda at, many: fetch(url, None, (at, many)), box)
+
+
+def from_chains(asked: Iterable[Layer], box: Box, fetch: Fetch) -> Found:
+    """Every asked kind's places in All the Places."""
+    out: Found = {layer.ident: [] for layer in asked}
+    for lat, lon, has in _from_tiles(
+        _json(fetch(CHAINS_LATEST, None))["pmtiles_url"], box, fetch
+    ):
+        for ident in out:
+            if not any(has.get(k) in v for k, v in BY_ID[ident].chains):
+                continue
+            details = [
+                ", ".join(
+                    t
+                    for f in ("addr:street_address", "addr:city", "addr:state")
+                    if (t := _text(has.get(f)))
+                ),
+                "From the chain's own store finder",
+            ]
+            name = _text(has.get("name")) or _text(has.get("brand"))
+            out[ident].append(
+                Place(
+                    f"atp:{has['@spider']}/{has.get('ref') or f'{lat:.5f},{lon:.5f}'}",
+                    name or "Unnamed",
+                    lat,
+                    lon,
+                    CHAINS_CREDIT,
+                    tuple(filter(None, details)),
+                )
+            )
+    return out
+
+
+def from_overture(asked: Iterable[Layer], box: Box, fetch: Fetch) -> Found:
+    """Every asked kind's places in the Overture release in force."""
+    out: Found = {layer.ident: [] for layer in asked}
+    release = _json(fetch(OVERTURE_CATALOG, None))["latest"]
+    for lat, lon, has in _from_tiles(OVERTURE_TILES.format(release), box, fetch):
+        kind = json.loads(has.get("taxonomy") or "{}").get("primary") or ""
+        if (
+            has.get("confidence", 0) < OVERTURE_LEAST
+            or has.get("operating_status") == "permanently_closed"
+        ):
+            continue
+        name = _text(has.get("@name"))
+        for ident in out:
+            layer = BY_ID[ident]
+            if not any(fnmatch.fnmatchcase(kind, w) for w in layer.overture):
+                continue
+            if layer.named and not re.search(layer.named, name.casefold()):
+                continue
+            where = (json.loads(has.get("addresses") or "[]") or [{}])[0]
+            address = ", ".join(
+                t for f in ("freeform", "locality") if (t := _text(where.get(f)))
+            )
+            out[ident].append(
+                Place(
+                    f"overture:{has['id']}",
+                    name or "Unnamed",
+                    lat,
+                    lon,
+                    OVERTURE_CREDIT,
+                    (*filter(None, [address]), "From business listings, not checked"),
+                )
+            )
+    return out
+
+
+@functools.cache
+def _words(name: str) -> frozenset[str]:
+    """Return what in a name tells it from others of its kind."""
+    plain = name.casefold().replace("'", "").replace("\u2019", "")
+    return frozenset(w for w in re.findall(r"[^\W\d_]+", plain) if w not in _COMMON)
+
+
+def _metres(a: Place, b: Place) -> float:
+    east = (a.lon - b.lon) * math.cos(math.radians(a.lat))
+    return math.hypot(a.lat - b.lat, east) * METRES_PER_DEGREE
+
+
+def _same(a: Place, b: Place) -> bool:
+    """Say whether two lists mean one place."""
+    source, other = (p.ident.split(":")[0] for p in (a, b))
+    if source == other != "overture":
+        return a.ident == b.ident  # a list knows its own entries apart
+    apart = _metres(a, b)
+    if apart > SAME_NAME_M or apart <= SAME_SPOT_M:  # a city has millions of pairs
+        return apart <= SAME_SPOT_M
+    one, two = _words(a.name), _words(b.name)
+    if not one or not two:
+        return apart <= SAME_UNNAMED_M
+    return one <= two or two <= one
+
+
+def _joined(first: list[Place], second: list[Place]) -> list[Place]:
+    """Add to one list what a second has that is not on it already."""
+    out = list(first)
+    cells: dict[tuple[int, int], list[int]] = {}
+
+    def cell(p: Place) -> tuple[int, int]:
+        return math.floor(p.lat / CELL), math.floor(p.lon / CELL)
+
+    for i, p in enumerate(first):
+        cells.setdefault(cell(p), []).append(i)
+    for p in second:
+        y, x = cell(p)
+        near = (i for a in (-1, 0, 1) for b in (-1, 0, 1)
+                for i in cells.get((y + a, x + b), ()))  # fmt: skip
+        i = next((i for i in near if _same(p, out[i])), None)
+        if i is None:
+            cells.setdefault((y, x), []).append(len(out))
+            out.append(p)
+        elif NOT_FOR_DRINKING in p.details and NOT_FOR_DRINKING not in out[i].details:
+            details = (*out[i].details, NOT_FOR_DRINKING)
+            out[i] = dataclasses.replace(out[i], details=details)
+    return out
 
 
 def gather(
@@ -973,58 +1245,70 @@ def gather(
 ) -> tuple[dict[str, list[Place]], dict[str, str]]:
     """Return each kind's places in the box, and why for each that failed.
 
-    A kind in both is second best: a usual list of its failed. It holds what its
-    other lists gave and what its backup added, so it may be incomplete.
+    Every list a kind has is asked, and a place on several shows once, as the
+    first of them has it. A kind in both answers is second best: a list of its
+    failed, so it may be incomplete.
     """
     asked = set(wanted)
     layers = [layer for layer in LAYERS if layer.ident in asked]
     wide = rough(box)
-    found: dict[str, list[Place]] = {}
+    found: Found = {layer.ident: [] for layer in layers}
     failed: dict[str, str] = {}
 
-    def lost(ident: str, e: Exception) -> None:
-        why = _text(e) or type(e).__name__
+    def lost(ident: str, e: Exception, whose: str = "") -> None:
+        why = whose + (_text(e) or type(e).__name__)
         failed[ident] = f"{failed[ident]}; then {why}" if ident in failed else why
 
-    def ask(ident: str, source: Callable[[], list[Place]]) -> list[Place] | None:
-        """Return one list's places, or None once why it failed is noted."""
+    def add(ident: str, source: Callable[[], list[Place]]) -> bool:
         try:
-            return source()
+            places = source()
         except BAD_ANSWER as e:
             lost(ident, e)
-            return None
+            return False
+        found[ident] = _joined(found[ident], places) if found[ident] else places
+        return True
 
-    def second(layer: Layer) -> list[Place]:
-        backup = layer.backup
-        if backup is None:
-            return []
-        return ask(layer.ident, lambda: from_service(backup, wide, fetch)) or []
+    def fall_back(layer: Layer) -> None:
+        if (backup := layer.backup) is not None:
+            add(layer.ident, lambda: from_service(backup, wide, fetch))
 
-    osm = {layer.ident: layer.osm for layer in layers if layer.osm}
     for layer in (x for x in layers if x.services or x.national):
         progress(layer.title)
-        lists = [ask(layer.ident, one) for one in _usual(layer, box, fetch, today)]
-        places = [p for one in lists for p in one or []]
-        if None in lists:
-            more = second(layer)
-            places += more
-            if layer.osm_backup and not more:
-                osm[layer.ident] = layer.osm_backup
-        found[layer.ident] = _merged(places) if len(lists) > 1 else places
-    if osm:
-        progress("OpenStreetMap")
+        if not all([add(layer.ident, one) for one in _usual(layer, box, fetch, today)]):
+            fall_back(layer)
+    # Each of these is asked once for every kind.
+    osm = {x.ident: x.osm for x in layers if x.osm}
+    chains = [x for x in layers if x.chains]
+    listed = [x for x in layers if x.overture]
+    shared: list[tuple[str, Iterable[str], Callable[[], Found]]] = [
+        ("OpenStreetMap", osm, lambda: from_osm(osm, wide, fetch)),
+        (
+            "All the Places",
+            [x.ident for x in chains],
+            lambda: from_chains(chains, box, fetch),
+        ),
+        (
+            "Overture Maps",
+            [x.ident for x in listed],
+            lambda: from_overture(listed, box, fetch),
+        ),
+    ]
+    for title, idents, source in shared:
+        if not idents:
+            continue
+        progress(title)
         try:
-            mapped = from_osm(osm, wide, fetch)
+            answer = source()
         except BAD_ANSWER as e:
-            mapped = {}
-            for ident in osm:
-                lost(ident, e)
-        for ident in osm:
-            places = found.get(ident, [])
-            # A kind whose usual list is OpenStreetMap has not tried its backup.
-            if not mapped and BY_ID[ident].osm:
-                places = places + second(BY_ID[ident])
-            found[ident] = _joined(mapped.get(ident, []), places)
+            for ident in idents:
+                lost(ident, e, f"{title}: ")
+            continue
+        for ident, places in answer.items():
+            found[ident] = _joined(found[ident], places)
+    for layer in layers:
+        # A kind with no federal list has not tried its backup.
+        if layer.ident in failed and not found[layer.ident] and not layer.services:
+            fall_back(layer)
     for ident, places in found.items():
         once = {p.ident: p for p in places if inside(box, p.lat, p.lon)}
         found[ident] = sorted(once.values(), key=lambda p: (p.name, p.ident))
@@ -1045,27 +1329,13 @@ def _usual(
     return [functools.partial(from_service, s, wide, fetch) for s in layer.services]
 
 
-def _joined(first: list[Place], second: list[Place]) -> list[Place]:
-    """Add to one list what the second has more than about 100 m from it."""
-    near = {
-        (round(p.lat * 1000) + i, round(p.lon * 1000) + j)
-        for p in first
-        for i in (-1, 0, 1)
-        for j in (-1, 0, 1)
-    }
-    return first + [
-        p for p in second if (round(p.lat * 1000), round(p.lon * 1000)) not in near
-    ]
-
-
 def note(layer: Layer, second_best: bool) -> str:
     """Return what to say of a kind, and that a usual list of its failed."""
     if not second_best:
         return layer.note
-    said = "A usual list did not answer, so this may be incomplete."
-    if layer.osm_backup:
-        said += " It may be from OpenStreetMap, mapped by volunteers."
-    return f"{said} {layer.note}".strip()
+    return (
+        f"A usual list did not answer, so this may be incomplete. {layer.note}".strip()
+    )
 
 
 def area_label(box: Box) -> str:

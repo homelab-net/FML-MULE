@@ -13,6 +13,7 @@ import json
 import sys
 import urllib.error
 import urllib.parse
+import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import date, timedelta
@@ -22,6 +23,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "os" / "ftx-2027-iec"))
 import ftx_points as fp
+from test_ftx_tiles import world
+
+CHAINS_FILE = "https://tiles.example/chains.pmtiles"
+OVERTURE_FILE = fp.OVERTURE_TILES.format("2026-12-16.0")
 
 BOX = (-98.94, 37.31, -97.10, 38.75)
 INSIDE, OUTSIDE = (38.0, -98.0), (38.9, -98.0)
@@ -80,6 +85,8 @@ class Sources:
         self.asked: list[tuple[str, str]] = []
         self.osm: object = {"elements": []}
         self.faa: object = faa_zip()
+        self.chains: object = world()
+        self.overture: object = world()
         self.fcc: object = fcc_zip(("1", "C", 38, "TOWER"))
         self.lists: dict[str, object] = {
             s.url: [row(s, 1)]
@@ -88,22 +95,45 @@ class Sources:
         }
         vars(self).update(answers)
 
-    def __call__(self, url: str, body: bytes | None) -> bytes:
+    def __call__(
+        self, url: str, body: bytes | None, part: tuple[int, int] | None = None
+    ) -> bytes:
         """Answer one request, raising what is an exception."""
         self.asked.append((url, (body or b"").decode()))
         base = url.split("/query?")[0]
         answer = self.lists.get(base, self.faa)
         if url in fp.OVERPASS or url == fp.FCC_FILE:
             answer = self.osm if url in fp.OVERPASS else self.fcc
+        answer = {
+            fp.CHAINS_LATEST: {"pmtiles_url": CHAINS_FILE},
+            fp.OVERTURE_CATALOG: {"latest": "2026-12-16.0"},
+            CHAINS_FILE: self.chains,
+            OVERTURE_FILE: self.overture,
+        }.get(url, answer)
         if isinstance(answer, Exception):
             raise answer
         if isinstance(answer, bytes):
-            return answer
+            return answer[part[0] : sum(part)] if part else answer
         if isinstance(answer, list):
             q = urllib.parse.parse_qs(url.split("?")[1])
             at, most = int(q["resultOffset"][0]), int(q["resultRecordCount"][0])
             answer = {"features": answer[at : at + most]}
         return json.dumps(answer).encode()
+
+
+def listing(
+    kind: str, name: str = "Example", at: tuple = INSIDE, **has: object
+) -> tuple[float, float, dict]:
+    """Return one Overture place, as its tiles hold it."""
+    known = {
+        "id": f"id-{name}",
+        "@name": name,
+        "confidence": 0.9,
+        "taxonomy": json.dumps({"primary": kind}),
+        "addresses": json.dumps([{"freeform": "1 Example Rd", "locality": "X"}]),
+        "phones": '["555-0100"]',
+    }
+    return (*at, known | has)
 
 
 def url(kind: str) -> str:
@@ -132,7 +162,9 @@ def test_only_ticked_kinds_are_asked_for() -> None:
     src = Sources()
     found, failed = fp.gather(["police"], BOX, src)
     assert set(found) == {"police"} and not failed
-    assert [u.split("/query?")[0] for u, _ in src.asked] == [url("police")]
+    asked = {u.split("/query?")[0] for u, _ in src.asked}
+    every = {url("police"), fp.OVERPASS[0], fp.OVERTURE_CATALOG, OVERTURE_FILE}
+    assert asked == every
 
 
 def test_sources_are_told_whole_degrees_and_the_node_cuts_the_square() -> None:
@@ -188,10 +220,11 @@ def test_a_bad_answer_loses_only_its_own_kind(bad: object) -> None:
 
 def test_one_of_two_lists_down_keeps_the_other_and_says_incomplete() -> None:
     src = Sources()
-    src.lists[fp.BY_ID["clinics"].services[1].url] = TimeoutError("timed out")
+    for s in fp.BY_ID["clinics"].services[1:]:
+        src.lists[s.url] = TimeoutError("timed out")
     found, failed = fp.gather(["clinics"], BOX, src)
     assert [p.ident for p in found["clinics"]] == ["cms:R1"]
-    assert failed == {"clinics": "timed out"}
+    assert failed == {"clinics": "timed out; then timed out"}
     text = fp.kml(fp.BY_ID["clinics"], found["clinics"], "2026-12-22", "x", True)
     assert "may be incomplete" in text
 
@@ -213,27 +246,124 @@ def test_a_lost_fire_list_adds_its_backup_to_the_ambulance_stations() -> None:
     assert [p.ident for p in found["fire-ems"]] == ["usgs-nsd:R1"]
 
 
-def test_a_federal_list_adds_only_what_volunteers_have_not_mapped() -> None:
-    src = Sources(osm={"elements": [node(1, *INSIDE, amenity="pharmacy")]})
-    snap = fp.BY_ID["pharmacies"].services[0]
-    # The first is 50 m from the mapped one; the second is 2 km away.
-    src.lists[snap.url] = [row(snap, 1, (38.0005, -98.0)), row(snap, 2, (38.02, -98.0))]
-    found, failed = fp.gather(["pharmacies"], BOX, src)
-    assert {p.ident for p in found["pharmacies"]} == {"osm:node/1", "usda-snap:R2"}
+@pytest.mark.parametrize(
+    ("name", "north", "same"),
+    [
+        ("Other Name", 0.0003, True),  # 33 m: one dot on a map, whatever its name
+        ("Other Name", 0.0006, False),  # 67 m: across the road
+        ("Pharmacy", 0.0006, True),  # no name of its own
+        ("Pharmacy", 0.0012, False),
+        ("EXAMPLE'S PHARMACY #12", 0.0030, True),  # 330 m: the names agree
+        ("Example's", 0.0042, False),  # 470 m: another branch
+        ("Example's First", 0.0030, True),
+        ("First Baptist", 0.0030, False),
+    ],
+)
+def test_one_place_on_two_lists_shows_once(name: str, north: float, same: bool) -> None:
+    # Either side of the lines the comparison is cut up along.
+    for start in (38.0001, 38.0039, fp.CELL * 3167 - 0.0001):
+        src = Sources()
+        snap = fp.BY_ID["pharmacies"].services[0]
+        src.lists[snap.url] = [
+            row(snap, 1, (start, -98.0), Store_Name="Example\u2019s")
+        ]
+        spot = node(1, start + north, -98.0, amenity="pharmacy", name=name)
+        src.osm = {"elements": [spot]}
+        found, failed = fp.gather(["pharmacies"], BOX, src)
+        want = {"usda-snap:R1"} | (set() if same else {"osm:node/1"})
+        assert {p.ident for p in found["pharmacies"]} == want and not failed
+
+
+def test_two_churches_that_share_a_word_are_two() -> None:
+    src = Sources(
+        osm={
+            "elements": [
+                node(1, *INSIDE, amenity="place_of_worship", name="First Baptist")
+            ]
+        },
+        overture=world(listing("place_of_worship", "First Methodist", (38.003, -98.0))),
+    )
+    found, _ = fp.gather(["aid-hubs"], BOX, src)
+    assert [p.name for p in found["aid-hubs"]] == ["First Baptist", "First Methodist"]
+
+
+def test_a_list_keeps_all_its_own_places() -> None:
+    taps = [node(n, 38.0 + n / 1e5, -98.0, amenity="drinking_water") for n in (1, 2)]
+    src = Sources(osm={"elements": taps})
+    src.lists[url("water-points")] = []
+    found, _ = fp.gather(["water-points"], BOX, src)
+    assert len(found["water-points"]) == len(taps)
+
+
+def test_overture_is_sifted_and_marked_unchecked() -> None:
+    far = [(38.0 + n / 50, -98.0) for n in range(8)]
+    src = Sources(
+        overture=world(
+            listing("pharmacy", "Good", far[0]),
+            listing("pharmacy", "Unsure", far[1], confidence=0.49),
+            listing("pharmacy", "Gone", far[2], operating_status="permanently_closed"),
+            listing("jail_or_prison", "Example Jail", far[3]),
+            listing("jail_or_prison", "Example Cafe", far[4]),
+            listing("baptist_place_of_worship", "Example Church", far[5]),
+            listing("hospital", "Example Gems", far[6]),
+        )
+    )
+    src.lists[url("pharmacies")] = src.lists[url("prisons")] = []
+    src.lists[url("hospitals")] = [row(fp.BY_ID["hospitals"].services[0], 1)]
+    kinds = ["pharmacies", "prisons", "aid-hubs", "hospitals"]
+    found, failed = fp.gather(kinds, BOX, src)
     assert not failed
-    # Near is near on both sides of a rounding line.
-    src.osm = {"elements": [node(1, 38.00049, -98.0, amenity="pharmacy")]}
-    src.lists[snap.url] = [row(snap, 1, (38.00051, -98.0)), row(snap, 2, (38.02, -98))]
+    assert [p.name for p in found["pharmacies"]] == ["Good"]
+    assert [p.name for p in found["prisons"]] == ["Example Jail"]
+    assert [p.name for p in found["aid-hubs"]] == ["Example Church"]
+    assert "Example Gems" not in {p.name for p in found["hospitals"]}
+    good = found["pharmacies"][0]
+    assert good.ident == "overture:id-Good"
+    assert good.details == ("1 Example Rd, X", "From business listings, not checked")
+    text = fp.kml(fp.BY_ID["pharmacies"], [good], "2026-12-22", "x")
+    assert "CDLA-Permissive-2.0" in text and "555-0100" not in text
+
+
+def test_overture_places_listed_twice_show_once() -> None:
+    twice = [listing("pharmacy", "Example Drug", (38.0 + n, -98.0), id=f"i{n}")
+             for n in (0.0, 0.002)]  # fmt: skip
+    src = Sources(overture=world(*twice))
+    src.lists[url("pharmacies")] = []
     found, _ = fp.gather(["pharmacies"], BOX, src)
-    assert {p.ident for p in found["pharmacies"]} == {"osm:node/1", "usda-snap:R2"}
-    # Either one down leaves the other, and says so.
-    src.osm = ConnectionResetError("reset")
-    found, failed = fp.gather(["pharmacies"], BOX, src)
-    assert len(found["pharmacies"]) == 2 and set(failed) == {"pharmacies"}
+    assert len(found["pharmacies"]) == 1
+
+
+def test_a_chains_own_stores_are_read() -> None:
+    shop = {"@spider": "example_us", "ref": "7", "brand": "Example", "amenity": "fuel"}
+    shop |= {"addr:street_address": "1 Example Rd", "phone": "555-0100"}
+    bank = shop | {"amenity": "bank", "ref": "8"}
+    src = Sources(chains=world((*INSIDE, shop), (38.1, -98.0, bank)))
+    found, failed = fp.gather(["fuel"], BOX, src)
+    assert [(p.ident, p.name) for p in found["fuel"]] == [
+        ("atp:example_us/7", "Example")
+    ]
+    assert not failed and "555-0100" not in " ".join(found["fuel"][0].details)
+
+
+def test_a_shared_list_down_marks_its_kinds_and_keeps_the_rest() -> None:
+    src = Sources(overture=ConnectionResetError("reset"))
+    found, failed = fp.gather(["police", "dams"], BOX, src)
+    assert failed == {"police": "Overture Maps: reset"}
+    assert len(found["police"]) == len(found["dams"]) == 1
 
 
 def test_fuel_falls_back_to_tanks_that_may_not_sell_it() -> None:
-    src = Sources(osm=ConnectionResetError("reset"))
+    down = ConnectionResetError("reset")
+    src = Sources(osm=down, chains=down)
+    # One of its lists still answers, so the tanks are not needed.
+    src.overture = world(listing("gas_station", "Example Stop"))
+    found, failed = fp.gather(["fuel"], BOX, src)
+    assert [p.name for p in found["fuel"]] == ["Example Stop"] and set(failed) == {
+        "fuel"
+    }
+    tanks = fp.BY_ID["fuel"].backup
+    assert tanks is not None and not any(tanks.url in u for u, _ in src.asked)
+    src.overture = down
     found, failed = fp.gather(["fuel"], BOX, src)
     assert [p.ident for p in found["fuel"]] == ["epa-ust:R1"]
     assert "It may not sell fuel." in found["fuel"][0].details[0]
@@ -252,10 +382,11 @@ def test_a_shelter_never_reads_as_open() -> None:
 
 
 def test_a_clinic_on_both_lists_shows_once() -> None:
-    a, b = fp.BY_ID["clinics"].services
+    a, b, va = fp.BY_ID["clinics"].services
     src = Sources()
     src.lists[a.url] = [row(a, 1, **{a.name: "EXAMPLE CLINIC"})]
     src.lists[b.url] = [row(b, 2, (38.0001, -98.0), **{b.name: "Example Clinic"})]
+    src.lists[va.url] = []
     found, _ = fp.gather(["clinics"], BOX, src)
     assert [p.ident for p in found["clinics"]] == ["cms:R1"]
 
@@ -263,7 +394,11 @@ def test_a_clinic_on_both_lists_shows_once() -> None:
 def test_an_incomplete_openstreetmap_answer_tries_the_next_server() -> None:
     asked = []
 
-    def fetch(server: str, _body: bytes | None) -> bytes:
+    def fetch(
+        server: str, body: bytes | None, part: tuple[int, int] | None = None
+    ) -> bytes:
+        if server not in fp.OVERPASS:
+            return Sources()(server, body, part)
         asked.append(server)
         answer = {"elements": [node(len(asked), *INSIDE)]}
         if len(asked) == 1:
@@ -277,54 +412,84 @@ def test_an_incomplete_openstreetmap_answer_tries_the_next_server() -> None:
 
 def test_openstreetmap_down_loses_its_kinds_and_no_other() -> None:
     src = Sources(osm=ConnectionResetError("reset"))
-    found, failed = fp.gather(["hardware", "water-plants", "police"], BOX, src)
-    assert set(failed) == {"hardware", "water-plants"} and set(found) == {"police"}
+    found, failed = fp.gather(["boat-launches", "dams"], BOX, src)
+    assert set(failed) == {"boat-launches"} and set(found) == {"dams"}
 
 
 def test_every_kind_has_a_second_place_to_ask() -> None:
-    # OpenStreetMap's own kinds have its two servers.
-    alone = {x.ident for x in fp.LAYERS if not (x.backup or x.osm_backup or x.osm)}
-    assert not alone and len(fp.OVERPASS) > 1
+    alone = set()
+    for x in fp.LAYERS:
+        ways = [*x.services, x.national, x.backup, x.osm, x.chains, x.overture]
+        if sum(map(bool, ways)) == 1:
+            alone.add(x.ident)
+    # Its one list has two servers.
+    assert alone == {"boat-launches"} and len(fp.OVERPASS) > 1
 
 
-def test_a_failed_list_falls_back_to_openstreetmap_in_the_one_query() -> None:
+def test_shared_lists_are_asked_once_for_every_kind() -> None:
     src = Sources(
         osm={"elements": [node(1, *INSIDE, amenity="school"), node(2, *INSIDE)]}
     )
-    src.lists[url("schools")] = TimeoutError("timed out")
-    found, failed = fp.gather(["schools", "fuel"], BOX, src)
+    for s in fp.BY_ID["schools"].services:
+        src.lists[s.url] = TimeoutError("timed out")
+    found, failed = fp.gather(["schools", "fuel", "hardware"], BOX, src)
     assert [p.ident for p in found["schools"]] == ["osm:node/1"]
     assert [p.ident for p in found["fuel"]] == ["osm:node/2"]
-    assert failed == {"schools": "timed out"}  # in both: it is second best
-    assert sum(u in fp.OVERPASS for u, _ in src.asked) == 1
+    assert set(failed) == {"schools"}  # in both: it is second best
+    asked = [u for u, _ in src.asked]
+    for once in (fp.OVERPASS[0], fp.CHAINS_LATEST, fp.OVERTURE_CATALOG):
+        assert asked.count(once) == 1
     text = fp.kml(fp.BY_ID["schools"], found["schools"], "2026-12-22", "x", True)
-    assert "usual list did not answer" in text and "mapped by volunteers" in text
-
-
-def test_a_federal_backup_that_answers_leaves_openstreetmap_alone() -> None:
-    src = Sources()
-    src.lists[url("police")] = TimeoutError("timed out")
-    found, failed = fp.gather(["police"], BOX, src)
-    assert [p.ident for p in found["police"]] == ["usgs-nsd:R1"] and failed
-    assert not any(u in fp.OVERPASS for u, _ in src.asked)
+    assert "usual list did not answer" in text
 
 
 def test_no_backup_is_asked_when_the_usual_list_answers() -> None:
     src = Sources()
-    _, failed = fp.gather(["hospitals", "police", "dams"], BOX, src)
-    assert not failed and len(src.asked) == 3
+    _, failed = fp.gather(["police", "dams"], BOX, src)
+    asked = {u.split("/query?")[0] for u, _ in src.asked}
+    backups = {fp.BY_ID[k].backup.url for k in ("police", "dams")}  # type: ignore[union-attr]
+    assert not failed and not asked & backups
 
 
 def test_a_backup_that_fails_or_is_empty_leaves_the_kind_failed() -> None:
     src = Sources()  # OpenStreetMap answers with nothing
-    src.lists[url("food")] = TimeoutError("timed out")
-    hospitals = fp.BY_ID["hospitals"]
-    src.lists[hospitals.services[0].url] = TimeoutError("timed out")
-    assert hospitals.backup is not None
-    src.lists[hospitals.backup.url] = ConnectionResetError("reset")
-    found, failed = fp.gather(["food", "hospitals"], BOX, src)
+    for k in ("food", "dams"):
+        src.lists[url(k)] = TimeoutError("timed out")
+    backup = fp.BY_ID["dams"].backup
+    assert backup is not None
+    src.lists[backup.url] = ConnectionResetError("reset")
+    found, failed = fp.gather(["food", "dams"], BOX, src)
     assert not found
-    assert failed == {"food": "timed out", "hospitals": "timed out; then reset"}
+    assert failed == {"food": "timed out", "dams": "timed out; then reset"}
+
+
+@pytest.mark.parametrize("status", [200, 206])
+def test_a_part_of_a_file_is_asked_for_and_a_whole_one_refused(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    asked = []
+
+    class Answer(io.BytesIO):
+        pass
+
+    def urlopen(request: urllib.request.Request, timeout: float) -> Answer:
+        asked.append(request.get_header("Range"))
+        answer = Answer(b"12345")
+        answer.status = status  # type: ignore[attr-defined]
+        return answer
+
+    monkeypatch.setattr(fp.urllib.request, "urlopen", urlopen)
+    if status == http.HTTPStatus.PARTIAL_CONTENT:
+        assert fp.fetch_http("https://example.org/x", None, (10, 5)) == b"12345"
+    else:
+        with pytest.raises(fp.SourceError, match="whole file"):
+            fp.fetch_http("https://example.org/x", None, (10, 5))
+    assert asked == ["bytes=10-14"]
+
+
+def test_an_address_from_a_source_must_be_secure() -> None:
+    with pytest.raises(fp.SourceError, match="secure"):
+        fp.fetch_http("file:///etc/hostname")
 
 
 def test_a_dam_and_an_airport_keep_their_ids_on_the_backup_list() -> None:
@@ -368,7 +533,7 @@ def test_towers_are_the_built_ones_in_the_square_and_name_no_person() -> None:
     assert (tower.ident, tower.lat, tower.lon) == ("fcc:1", 38.0, -98.0)
     assert "Height: 60.5 m above ground" in tower.details
     assert signed not in str(found)
-    assert src.asked == [(fp.FCC_FILE, "")]  # FCC is not told the area
+    assert src.asked[0] == (fp.FCC_FILE, "")  # FCC is not told the area
 
 
 def test_a_tower_file_with_a_new_layout_is_a_failure_not_an_empty_map() -> None:
@@ -379,6 +544,7 @@ def test_a_tower_file_with_a_new_layout_is_a_failure_not_an_empty_map() -> None:
 def test_each_openstreetmap_place_goes_to_its_own_kind() -> None:
     way = {"type": "way", "id": 7, "center": {"lat": 38.0, "lon": -98.0}}
     src = Sources(
+        # The spring is on both lists, and only this one has the warning.
         osm={
             "elements": [
                 way | {"tags": {"man_made": "water_works", "name": "Example Plant"}},
@@ -386,11 +552,13 @@ def test_each_openstreetmap_place_goes_to_its_own_kind() -> None:
             ]
         }
     )
+    src.lists[url("water-plants")] = []
     found, _ = fp.gather(["water-plants", "water-points"], BOX, src)
     assert [(p.ident, p.name) for p in found["water-plants"]] == [
         ("osm:way/7", "Example Plant")
     ]
-    assert "Marked not for drinking" in found["water-points"][0].details
+    assert [p.ident for p in found["water-points"]] == ["usgs-gnis:R1"]
+    assert fp.NOT_FOR_DRINKING in found["water-points"][0].details
 
 
 def test_airports_keep_public_and_hospital_ones_and_no_contacts() -> None:

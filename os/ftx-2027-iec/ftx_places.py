@@ -39,8 +39,8 @@ CURRENT = "current"
 #: What a set holds, for this node's pages and the nodes that copy it.
 LIST = "set.json"
 PACKAGE = "places.zip"
-#: The most a set's KML may be in all. The kinds here came to about 8 MB for the
-#: densest area tried (TBR-DATA-01 evidence, 2026-12-22); past this it is wrong.
+#: The most a set's KML may be in all. All 25 kinds came to 26 MB for the densest
+#: area tried (TBR-DATA-01 evidence, 2026-12-22).
 MAX_BYTES = 32 << 20
 #: The package keeps one ID, so ATAK takes a new download as the same package.
 PACKAGE_UID = "8f1f5a52-6a0c-4f0e-9d3a-5b0c7e1d2027"

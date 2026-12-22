@@ -123,7 +123,6 @@ def test_a_backup_list_is_named_and_never_replaces_the_usual_one(
     listed = pl.install(ask({"police": [place(1)]}, why), tmp_path)
     assert states(listed) == {"police": ("ok", True)}
     assert "a usual list did not answer" in index.read_text()
-    assert "mapped by volunteers" in index.read_text()
     # A newer backup replaces an older one.
     pl.install(ask({"police": [place(2)]}, why), tmp_path)
     assert "x:2" in (tmp_path / pl.CURRENT / "2-police.kml").read_text()
@@ -380,8 +379,8 @@ def test_ticks_become_layers_on_the_page_and_on_a_second_node(
 ) -> None:
     """End to end: form, download, root step, page, files, then another node."""
 
-    def source(url: str, body: bytes | None) -> bytes:
-        if url in fp.OVERPASS:
+    def source(url: str, body: bytes | None, _part: object = None) -> bytes:
+        if url in (*fp.OVERPASS, fp.CHAINS_LATEST, fp.OVERTURE_CATALOG):
             raise ConnectionResetError("reset")
         assert body is None
         s = next(s for x in fp.LAYERS for s in x.services if url.startswith(s.url))
@@ -431,7 +430,7 @@ def test_ticks_become_layers_on_the_page_and_on_a_second_node(
         "schools": ("ok", True),
         "nursing-homes": ("ok", True),
         "prisons": ("ok", True),
-        "water-plants": ("failed", False),
+        "water-plants": ("ok", True),
         "aid-hubs": ("failed", False),
         "hardware": ("failed", False),
         "boat-launches": ("failed", False),
@@ -439,7 +438,7 @@ def test_ticks_become_layers_on_the_page_and_on_a_second_node(
     assert states(pl.read_set(folder)) == want
     shown = wiz._places_html()
     assert "being installed" not in shown
-    assert "Drinking-water plants: did not download; none here (" in shown
+    assert "Boat launches and marinas: did not download; none here (" in shown
     wiz.online = lambda: False  # online, the page samples real map tiles
     again = wiz.make_plan({"position": "38.03, -98.02"}, "t").decode()
     assert again.count(" checked") == len(want)  # so a re-run keeps them

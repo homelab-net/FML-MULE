@@ -100,8 +100,15 @@ the items above. The list above is kept as it was given.
 | 1 | Every ticked layer covers the 100 by 100 mile square round the AOR (`ftx_setup.region_bbox`), not only the AOR |
 | 4 | The node carries no national corpus. It downloads the square's places at setup, so a new area needs internet |
 | 5 | No beyond-AOR layer. Everything stops at the square, 50 miles from the centre at its sides, because the node's map stops there |
-| 8 | Fourteen sources, not six, at the Program Owner's direction to strengthen the list. Added: the USACE dam inventory, EPA wastewater permits and chemical sites, FEMA's shelter list, USGS place names, the FHWA bridge inventory, the EIA plant list and FCC's towers. Two EPA lists more are backups only |
+| 8 | Eighteen sources, not six, at the Program Owner's direction to strengthen the list and then to "capture as many as possible" in the same kinds. Added: the USACE dam inventory, EPA wastewater permits, chemical sites and Facility Registry, FEMA's shelter list, USGS place names, the FHWA bridge inventory, the EIA plant list, FCC's towers, the NCES school lists, Overture Maps and All the Places. EPA's fuel tank list is a backup only |
 | 10 | Not met. The places are apart from the connection file, so a bad layer cannot stop a person joining and the places do not follow that file across HaLow |
+
+Later the same day the Program Owner set what the phone format has to do, with
+the format itself to be worked out afterwards for ATAK, iTAK and WinTAK: each
+place appears as a dot on the map, "as a waypoint or point"; the places can be
+turned on or off; and a user has "the option to add notes for each one". The KML
+layers built so far are meant to give the first two. Whether a user can add a note to
+a place in one is not shown, and is part of B-45.
 
 Items 2, 3, 6, 7 and 9 stand. The Program Owner chose to build it with no
 exercise task, as an exception to the feature rule in `AGENTS.md`: a January
@@ -266,11 +273,11 @@ emergency-department mark), clinics (HRSA sites and rural health clinics),
 pharmacies, fire and EMS, airports and heliports, food stores, fuel, water points
 high-hazard dams, hazardous chemical sites (EPA Risk Management Plan sites) and
 possible shelter sites (FEMA). Tier 2: police, drinking-water plants
-(OpenStreetMap, incomplete), wastewater plants (EPA), schools, nursing homes
-(CMS), prisons and jails (USGS), and from OpenStreetMap community centers and
-places of worship, hardware stores, and boat launches. The two plant layers are
-new, and their tier is a proposal. Tier 3, added the same day at the Program Owner's
-direction: campgrounds and trailheads (USGS), bridges closed or with a posted
+(EPA), wastewater plants (EPA), schools, nursing homes (CMS), prisons and jails
+(USGS), community centers and places of worship, hardware stores, and boat
+launches. The source named is each layer's first; more are joined to it, as
+below. The two plant layers are new, and their tier is a proposal. Tier 3, added
+the same day at the Program Owner's direction: campgrounds and trailheads (USGS), bridges closed or with a posted
 limit (FHWA), power plants (EIA, served by EPA) and radio towers (FCC). Only
 those bridges are shown because the full inventory is about 7,000 points in a
 2 by 2 degree box, most of them of no use to a driver. 911 centres are left out:
@@ -278,20 +285,29 @@ the FCC registry was not found with positions, and the one list that has them
 holds 485 centres for the whole country, with a record dated 2008. Nothing is
 ticked until the deployer ticks it. The presets and every other layer below wait.
 
-Every kind has a second place to ask, used only when a usual one fails, and then
-said on the page and in the layer: another agency list or copy for eleven kinds,
-and OpenStreetMap for most others. Fuel falls back to EPA's 2018 to 2021 list of
-tanks in use, which are not all filling stations. Pharmacies and water points
-join a federal list to OpenStreetMap, so each covers for the other. Four kinds
-come from OpenStreetMap alone, with two servers and no second list:
-drinking-water plants, community centers and places of worship, hardware stores
-and boat launches. When one of a kind's lists fails, what the others gave is kept
-and marked as possibly incomplete.
+Every list a kind has is asked, and what they give is joined. OpenStreetMap adds
+to every kind it has a tag for. Overture Maps (business listings) and All the
+Places (chains' own store finders) add to the kinds where a check of their
+entries found them good enough. A place on several lists shows once, as the
+first list has it: within 40 m whatever the names, within 100 m if one has no
+name of its own, and within 400 m if the names agree. Past that both are shown,
+so some places appear twice rather than one being lost.
+
+Eleven kinds also have a backup, another agency list or copy, asked only when a
+federal list fails or, for fuel, when nothing else answers. Fuel's is EPA's 2018
+to 2021 list of tanks in use, which are not all filling stations. Boat launches
+have OpenStreetMap alone, with two servers. When one of a kind's lists fails,
+what the others gave is kept and marked as possibly incomplete.
+
+Overture is left out of hospitals, schools and boat launches: in the test square
+its hospitals included single doctors and a gem shop. Police, fire, prisons and
+clinics take only its entries with a fitting name.
 
 The chemical layer uses EPA's Risk Management Plan sites, not the Toxics Release
 Inventory the survey below named: those sites hold enough of a dangerous chemical
 to need an accident plan, and the inventory's service carried the 2020 report.
-The inventory is its backup. A shelter site is a building once listed; the layer
+The inventory is asked as well, for sites that
+plan does not cover. A shelter site is a building once listed; the layer
 says none is known to be open. Dialysis centres wait: the server that holds the
 other CMS lists has none.
 
@@ -328,12 +344,15 @@ and its build is checked:
 | 2 | Dialysis centres, nursing homes | CMS provider files | est. 7,500; est. 15,000 |
 | 3 | 911 answering points, towers, power plants, bridges | FCC PSAP registry; FCC antenna structures; EIA-860; FHWA National Bridge Inventory | est. 6,000; national file 38 MB; est. 12,000; est. 620,000 |
 
-**OpenStreetMap** is the only open source for pharmacies, fuel, water points,
-places of worship and boat launches. Its database licence (ODbL) requires that a
-database derived from it be offered under the same licence. The program meets
-that by keeping every OpenStreetMap layer in its own file, licensed ODbL, marked
-"© OpenStreetMap contributors", and published with the release; the
-public-domain layers stay separate and unencumbered.
+**OpenStreetMap** was the only open source this trade had found for pharmacies,
+fuel, water points and places of worship. Overture Maps and All the Places,
+found on 2026-12-22, cover all of those but water points. OpenStreetMap's
+database licence (ODbL) requires that a database derived from it be offered
+under the same licence. The plan was to keep every OpenStreetMap layer in its
+own file. The build does not: a kind's file joins its lists, and each place
+names its own source and licence. The files are made on a node for its own
+teams and this repository publishes none of them. Handing one to anyone else
+is not settled, and has to be before closure.
 
 **Left out:** live layers such as open shelters and weather alerts (stale on
 arrival in a stored corpus); repeater directories (their terms forbid it); and

@@ -16,37 +16,56 @@ A development machine with internet ran:
 python3 os/ftx-2027-iec/ftx_points.py --bbox=-98.93871,37.30634,-97.10129,38.75366 --out DIR
 ```
 
-All 13 kinds of tiers 1 and 2 came, in 7 seconds. Tier 3 was added later the same
-day, then seven more kinds and more sources. The last run asked for all 25 kinds
-and got every one from its usual lists in 26 seconds. The counts are from it.
+The kinds and lists grew over the day. The last run asked every list of all 25
+kinds, and every one answered. "Before" is the run before the extra lists
+were added, for the same square. A higher count is not proof of a better one.
 
-| Kind | Source | Places | Terms, as read on the day |
-| --- | --- | ---: | --- |
-| Hospitals | CMS provider list, served by HRSA | 29 | "Usage limitations: None" (`data.hrsa.gov/data/about`) |
-| Clinics | The same, rural health clinics, with HRSA health center sites | 50 | the same |
-| Fire and EMS | USGS National Structures Dataset, from two servers | 192 | "free and in the public domain" (USGS National Map terms FAQ) |
-| Police | the same | 85 | the same |
-| Schools and colleges | the same | 323 | the same |
-| Airports and heliports | FAA 28-day airport file | 30 | no limit stated in its readme or on its page |
-| Food stores | USDA SNAP retailer list | 124 | public item with no licence text |
-| High-hazard dams | USACE National Inventory of Dams | 26 | no licence text found on the service |
-| Wastewater plants | EPA wastewater permits | 78 | "by default in the public domain" (EPA data licence) |
-| Pharmacies | OpenStreetMap, with drugstores on the USDA list | 40 | ODbL, with credit; as food stores |
-| Fuel stations | OpenStreetMap | 249 | ODbL, with credit |
-| Water points | OpenStreetMap, with named springs from USGS place names | 95 | ODbL, with credit; as fire |
-| Drinking-water plants | OpenStreetMap | 4 | ODbL, with credit |
-| Hazardous chemical sites | EPA Risk Management Plan sites | 177 | "by default in the public domain" (EPA) |
-| Possible shelter sites | FEMA and American Red Cross shelter list | 318 | none found on the service; the 2019 copy says "None (Public Use)" |
-| Nursing homes | CMS provider list, served by HRSA | 70 | as hospitals |
-| Prisons and jails | USGS National Structures Dataset | 11 | as fire |
-| Community centers and places of worship | OpenStreetMap | 710 | ODbL, with credit |
-| Hardware and building supply | OpenStreetMap | 41 | ODbL, with credit |
-| Boat launches and marinas | OpenStreetMap | 37 | ODbL, with credit |
-| Campgrounds | USGS National Structures Dataset | 22 | as above |
-| Trailheads | the same | 3 | as above |
-| Bridges closed or with a limit | FHWA National Bridge Inventory, served by US DOT | 1,313 | "available for unrestricted public use" |
-| Power plants | EIA-860, served by EPA | 31 | as the EPA wastewater permits |
-| Radio and cell towers | FCC antenna structure registrations | 552 | no limit read; FCC's site refused the page |
+| Kind | Lists joined | Before | Now |
+| --- | --- | ---: | ---: |
+| Hospitals | CMS provider list served by HRSA; USGS National Structures Dataset; OpenStreetMap | 29 | 42 |
+| Clinics | CMS rural health clinics; HRSA health centers; Veterans clinics (HRSA); OpenStreetMap; Overture | 50 | 109 |
+| Pharmacies | USDA SNAP drugstores; OpenStreetMap; All the Places; Overture | 40 | 156 |
+| Fire and EMS | USGS; OpenStreetMap; Overture | 192 | 215 |
+| Airports and heliports | FAA 28-day airport file | 30 | 30 |
+| Water points | USGS place names (springs); OpenStreetMap | 95 | 94 |
+| Food stores | USDA SNAP retailers; OpenStreetMap; All the Places; Overture | 124 | 311 |
+| Fuel stations | OpenStreetMap; All the Places; Overture | 249 | 365 |
+| High-hazard dams | USACE National Inventory of Dams | 26 | 26 |
+| Hazardous chemical sites | EPA Risk Management Plan sites; EPA Toxics Release Inventory | 177 | 258 |
+| Possible shelter sites | FEMA and American Red Cross shelter list | 318 | 318 |
+| Police | USGS; OpenStreetMap; Overture | 85 | 115 |
+| Drinking-water plants | EPA Facility Registry; OpenStreetMap | 4 | 79 |
+| Wastewater plants | EPA wastewater permits, two services; OpenStreetMap | 78 | 111 |
+| Schools and colleges | USGS; NCES public, private and college lists; OpenStreetMap | 323 | 609 |
+| Nursing homes | CMS; OpenStreetMap; Overture | 70 | 122 |
+| Prisons and jails | USGS; OpenStreetMap; Overture | 11 | 18 |
+| Community centers and places of worship | OpenStreetMap; Overture | 710 | 1,504 |
+| Hardware and building supply | OpenStreetMap; All the Places; Overture | 41 | 126 |
+| Boat launches and marinas | OpenStreetMap | 37 | 37 |
+| Campgrounds | USGS; OpenStreetMap; Overture | 22 | 93 |
+| Trailheads | USGS; OpenStreetMap | 3 | 21 |
+| Bridges closed or with a limit | FHWA National Bridge Inventory, served by US DOT | 1,313 | 1,313 |
+| Power plants | EIA-860, served by EPA; OpenStreetMap | 31 | 47 |
+| Radio and cell towers | FCC antenna structure registrations; OpenStreetMap | 552 | 642 |
+| **All** | | **4,610** | **6,761** |
+
+Terms, as read on the day:
+
+| Source | Terms |
+| --- | --- |
+| CMS and HRSA lists | "Usage limitations: None" (`data.hrsa.gov/data/about`) |
+| USGS structures and place names | "free and in the public domain" (USGS National Map terms FAQ) |
+| EPA lists, and EIA-860 as EPA serves it | "by default in the public domain" (EPA data licence) |
+| FHWA bridges | "available for unrestricted public use" |
+| FAA airport file | no limit stated in its readme or on its page |
+| USDA SNAP retailers | public item with no licence text |
+| USACE dams | no licence text found on the service |
+| NCES school lists | terms not read |
+| FEMA shelters | none found on the service; the 2019 copy says "None (Public Use)" |
+| FCC towers | no limit read; FCC's site refused the page |
+| OpenStreetMap | ODbL, with credit |
+| Overture Maps places | CDLA-Permissive-2.0, Apache-2.0 or CC0, by contributor |
+| All the Places | CC0 |
 
 FAA, USDA and USACE data are works of US agencies. That no limit was found is
 what this records, not that there is none.
@@ -73,7 +92,7 @@ what this records, not that there is none.
   chemical sites come from a different list and carry different numbers.
 - **Fuel tanks.** EPA's list, collected 2018 to 2021, has 628 places in the box
   with a tank in use. One of the first twelve is a hospital, one a city and one a
-  grain company. It is used only when OpenStreetMap fails.
+  grain company. It is used only when no other fuel list answers.
 - **Shelters.** The list has 71,940 sites nationally. The record read carries a
   2018 date. Its contact columns are not read. NASA's copy of other closed
   HIFLD lists could not be reached from this machine.
@@ -96,15 +115,38 @@ what this records, not that there is none.
   confirmed open".
 - **Dams.** `NIDID` is not unique: 496 records in a New York box shared 480.
   `FEDERAL_ID` is used.
-- **Drinking-water plants.** Four in the square, two with no name. No federal
-  list with positions was found. A blank map proves nothing here.
+- **Drinking-water plants.** An earlier version of this file said no federal list
+  with positions was found. That was wrong: EPA's Facility Registry Service has
+  one. In a 2 by 2 degree box it had 232 records, 142 of them active. Most are
+  placed by address, which may be the utility's office, and each point says so.
+- **Overture Maps.** Release 2026-12-16.0 had 52,476 places of every sort in the
+  square: 9 requests, 12.4 MB. It is one world-wide file read in parts, so the
+  parts asked for show its host roughly where the area is. Entries under 0.5
+  confidence or marked closed are dropped, and phone numbers, e-mail addresses
+  and social accounts are not read. Its entries read by eye were good for shops
+  and poor for institutions: "Precious Gems" and single doctors were listed as
+  hospitals, so hospitals, schools and boat launches do not use it. Some wrong
+  ones will remain in the kinds that do. Each point says it is unchecked.
+- **All the Places.** 3,237 places in the square, 6 requests, 1 MB. It covers
+  chains only, a new edition each week.
+- **The same place on several lists.** The merge rule leaves a few doubles: one
+  hospital's two positions are 1.1 km apart, and 8 fire stations, 4 police
+  stations and 4 schools share a name with another within 3 km. They are left,
+  because chains have real branches that close.
+- **A big city.** All 25 kinds for a 100 mile square round New York came to
+  75,171 places and 26 MB of files, under the 32 MB cap, in 285 seconds. The
+  bridge list took 107 of those and Overture's 279 MB about 60. FEMA's shelter
+  list answered 522 (timed out) twice, 47 seconds in all. Its 3,247 sites came
+  from the backup list and were marked as possibly incomplete. The program peaked at 322 MB of memory on
+  the development machine. The Kansas square took about 45 seconds.
 
 ## What was exercised with fakes
 
 - The whole path: ticks on the setup page, download, root install, the places
   page and its files, and a copy to a second node
   (`test/unit/test_ftx_places.py`, `test_ftx_points.py`). 46 deliberate faults in
-  the code were each caught by these tests.
+  the code were each caught by these tests, and 31 more in the joined lists and
+  the tile reader (`test_ftx_tiles.py`).
 - The rendered node-page configuration in nginx 1.24 on the same machine: the
   page is shown, the layer files and `places.zip` are sent as downloads, and a
   node with no places answers 404.
