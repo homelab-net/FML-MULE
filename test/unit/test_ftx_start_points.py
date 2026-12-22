@@ -222,3 +222,15 @@ def test_the_saved_list_is_plain_json(tmp_path: Path) -> None:
     path = tmp_path / "points.json"
     sp.share("S", [point(A)], path=path, clock=lambda: 5)
     assert json.loads(path.read_text("utf-8"))["name"] == "S"
+
+
+def test_a_shared_point_is_stored_and_sent_to_connected_phones() -> None:
+    """The parser only stores what the server itself sends (virtual host, 2026-12-22)."""
+    sent: list[tuple[str, str]] = []
+
+    class Channel:
+        def basic_publish(self, exchange: str, routing_key: str, **_kw: object) -> None:
+            sent.append((exchange, routing_key))
+
+    sp.give(Channel(), "server", "<event/>")
+    assert sent == [("cot_parser", "cot_parser"), ("groups", "__ANON__.OUT")]

@@ -325,8 +325,23 @@ def unshared(session: Any, listed: dict[str, Any]) -> list[str]:  # noqa: ANN401
     return out
 
 
+def give(channel: Any, server: str, xml: str) -> None:  # noqa: ANN401
+    """Store one message in the history, then hand it to every connected phone.
+
+    The parser stores what comes from the server's own ID but passes it to nobody,
+    taking it for one already sent.
+    """
+    body = json.dumps({"uid": server, "cot": xml})
+    # With mandatory, this fails while the parser is not there yet, and the unit
+    # tries again.
+    channel.basic_publish(
+        exchange="cot_parser", routing_key="cot_parser", body=body, mandatory=True
+    )
+    channel.basic_publish(exchange="groups", routing_key="__ANON__.OUT", body=body)
+
+
 def main() -> int:
-    """Put what is new through OpenTAKServer's parser, as the server's own."""
+    """Store and send what is new, as the server's own."""
     import pika
     from opentakserver.cot_parser.cot_parser import app, db
 
@@ -348,17 +363,9 @@ def main() -> int:
     )
     try:
         channel = link.channel()
-        # With mandatory, this fails while the parser is not there yet, and the
-        # unit tries again.
         channel.confirm_delivery()
         for xml in messages:
-            channel.basic_publish(
-                exchange="cot_parser",
-                routing_key="cot_parser",
-                # OpenTAKServer's own ID: from nobody, to everyone.
-                body=json.dumps({"uid": config["OTS_NODE_ID"], "cot": xml}),
-                mandatory=True,
-            )
+            give(channel, config["OTS_NODE_ID"], xml)
     finally:
         link.close()
     print(f"shared {len(messages)} points and removals")
