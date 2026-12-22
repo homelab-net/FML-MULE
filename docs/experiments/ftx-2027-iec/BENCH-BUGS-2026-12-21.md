@@ -35,6 +35,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-85 | Serious | An edited pin does not cross LoRa for half an hour |
 | [ ] | BB-86 | Serious | On a node cut off from the host, nothing says that TAK cannot work |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
+| [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 
 A row is ticked once the fix has been retested on both nodes.
 
@@ -363,3 +364,12 @@ A row is ticked once the fix has been retested on both nodes.
   says to move or use a radio. A TAK server of its own for such a node waits until
   after the exercise, because it would risk two hosts.
 - **Retest:** cut both links with the radios on, and read the node's status page.
+
+## BB-93: A starting point taken off the list may stay on an iPhone
+
+- **Evidence:** 2026-12-22: iTAK 2.12.3 seemed to keep points that this server had
+  told it to remove. Not confirmed.
+- **Suspected cause:** the message lacked the `__forcedelete` mark that a TAK app
+  sends when a person deletes something for everyone.
+- **Fix:** the server now sends that form. It still has to be seen working on an
+  iPhone.

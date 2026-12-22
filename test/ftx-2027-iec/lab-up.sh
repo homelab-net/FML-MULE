@@ -132,6 +132,21 @@ if [ "${FTX_MANAGED_LISTENER:-}" != 1 ] || [ "$PPID" != 1 ] || [ "${FTX_PRIVATE_
   fi
 fi
 
+# ftx-start-points.path and its service, without systemd: share the starting
+# points each time the list changes.
+if [ -f /etc/systemd/system/ftx-start-points.path ] &&
+  ! pgrep -f "ftx-start-points-lab" >/dev/null; then
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  (cd /var/lib/ots && runuser -u ots -- bash -c '
+    set -a; . /etc/fml-ftx/ots.env; set +a
+    list=/var/lib/fml-ftx/start/points.json shared=
+    while sleep 1; do
+      now=$(stat -c %i.%Y "$list" 2>/dev/null)
+      [ "$now" != "$shared" ] || continue
+      /opt/fml-ftx/ots-venv/bin/python -m opentakserver.ftx_start_points && shared=$now
+    done' ftx-start-points-lab >>"$LOG/start-points.log" 2>&1 &)
+fi
+
 pgrep -f "/opt/fml-ftx/bin/martin" >/dev/null ||
   (runuser -u nobody -- /opt/fml-ftx/bin/martin --config /etc/fml-ftx/martin.yaml \
     >>"$LOG/martin.log" 2>&1 &)

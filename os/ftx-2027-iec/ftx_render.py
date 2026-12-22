@@ -887,6 +887,11 @@ def plan(
                 "units/ftx-ots-bootstrap.service"
             ),
             "etc/systemd/system/ftx-setup.service": "units/ftx-setup.service",
+            # Gives the administrator's starting points to connected phones.
+            "etc/systemd/system/ftx-start-points.service": (
+                "units/ftx-start-points.service"
+            ),
+            "etc/systemd/system/ftx-start-points.path": "units/ftx-start-points.path",
             # Restarts a TAK process that runs but stopped answering (B-22).
             "etc/systemd/system/ftx-heal.service": "units/ftx-heal.service",
             "etc/systemd/system/ftx-heal.timer": "units/ftx-heal.timer",
