@@ -32,6 +32,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-82 | Serious | Places and notes in a shared mission do not reach the team |
 | [ ] | BB-83 | Serious | After one lost request, a phone changes address on every walk |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
+| [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 
 A row is ticked once the fix has been retested on both nodes.
 
@@ -315,3 +316,12 @@ A row is ticked once the fix has been retested on both nodes.
   45 day lease would have kept both records for the whole exercise.
 - **Fix:** `ftx_leases.py`: the nodes compare records, and the node with the older
   one drops it.
+
+## BB-93: A starting point taken off the list may stay on an iPhone
+
+- **Evidence:** 2026-12-22: iTAK 2.12.3 seemed to keep points that this server had
+  told it to remove. Not confirmed.
+- **Suspected cause:** the message lacked the `__forcedelete` mark that a TAK app
+  sends when a person deletes something for everyone.
+- **Fix:** the server now sends that form. It still has to be seen working on an
+  iPhone.

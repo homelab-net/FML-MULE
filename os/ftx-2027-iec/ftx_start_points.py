@@ -214,7 +214,12 @@ def message(point: dict[str, Any], now: datetime) -> str:
 
 
 def removal(point: dict[str, Any], now: datetime) -> str:
-    """Return the message that takes a point off the map."""
+    """Return the message that takes a point off the map.
+
+    In the form a TAK app sends when a person deletes something for everyone: the
+    mark asks other phones to remove it although they did not get it from the
+    sender (BB-93). Not seen working on an iPhone yet.
+    """
     stamp = now.strftime("%Y-%m-%dT%H:%M:%S.000Z")
     stale = (now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
     event = ET.Element(
@@ -223,7 +228,8 @@ def removal(point: dict[str, Any], now: datetime) -> str:
     )  # fmt: skip
     ET.SubElement(event, "point", lat="0", lon="0", hae="0", ce=UNKNOWN, le=UNKNOWN)
     detail = ET.SubElement(event, "detail")
-    ET.SubElement(detail, "link", uid=point["uid"], relation="p-p", type="b-m-p-s-m")
+    ET.SubElement(detail, "link", uid=point["uid"], relation="none", type="none")
+    ET.SubElement(detail, "__forcedelete")
     ET.SubElement(detail, TAG, made=str(point["made"]))
     return ET.tostring(event, "unicode")
 

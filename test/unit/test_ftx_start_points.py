@@ -162,7 +162,11 @@ def test_each_point_is_shared_once_and_each_removal_told_once(
     out = [ET.fromstring(x) for x in sp.unshared(None, listed)]  # noqa: S314
     assert [e.get("type") for e in out] == ["b-m-p-s-m", "t-x-d-d"]
     assert out[0].get("uid") == B
-    assert out[1].find("detail/link").get("uid") == D  # type: ignore[union-attr]
+    link = out[1].find("detail/link")
+    assert link is not None and link.get("uid") == D
+    # BB-93: without the mark, a phone may keep a point it did not send itself.
+    assert (link.get("relation"), link.get("type")) == ("none", "none")
+    assert out[1].find("detail/__forcedelete") is not None
 
 
 def test_an_arriving_phone_is_sent_them_with_fresh_times(
