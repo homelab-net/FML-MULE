@@ -1360,6 +1360,23 @@ hands out DHCP from its own /24, so
 nodes never collide. Only one node may have `role: authority`. The access
 gateway relays during loss of IP service as described in section 7.
 
+### Where the nodes are on the map
+
+A node has no GPS, so the TAK map shows it at the phone it hears best (Program
+Owner, 2026-12-21: it "should utilize the gps location of EUD with the strongest
+RSSI. If no users are on a mule (dropped as a relay) it should use the location
+of the last known / connected phone"). Nobody has to do anything.
+
+- The marker is named after the node and moves at most every 30 s. Its remarks
+  name the phone, or say "Last known" and the time.
+- **It is not a GPS fix.** Expect it to be off by the distance to that phone.
+- To drop a node as a relay, stand beside it with TAK open for a minute first.
+- The last person to walk away does not take the marker along: a phone the node
+  hears only faintly (`FAINT_DBM` in the gateway) does not move it. That limit
+  is a guess until it is tried outdoors.
+- After a takeover, the lost host stays on the map as "(lost)", where it was last.
+- These markers go to TAK over Wi-Fi only, never over LoRa.
+
 ## 12. Troubleshooting
 
 To send a problem back, run on each node

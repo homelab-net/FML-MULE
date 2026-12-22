@@ -20,6 +20,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-70 | Minor | A node that loses power while going back to standby stays stuck |
 | [ ] | BB-71 | Minor | The Wi-Fi appears about a minute before the page opens |
 | [ ] | BB-72 | Serious | A node can never join by radio |
+| [ ] | BB-73 | Minor | Someone who joins late never sees markers placed earlier |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -147,6 +148,17 @@ A row is ticked once the fix has been retested on both nodes.
 - **Workaround:** join by cable.
 - **Fix:** the program that holds the radio has a service of its own.
 - **Retest:** join by radio on a wiped node.
+
+## BB-73: Someone who joins late never sees markers placed earlier
+
+- **What the person saw:** two teams walked to a marker. The person who joined
+  halfway saw both teams, and no marker.
+- **Steps:** place a marker, wait a minute, then join with another phone.
+- **Evidence:** synthetic phones on pi-mule-2. OpenTAKServer sends a phone only
+  what happens after it connects; `ftx_presence.py` adds the people (BB-58), not
+  the markers. The nodes' own markers are sent again every 30 s, so they do show.
+- **Workaround:** send the marker again once everyone has joined.
+- **Fix:** open.
 
 ## B-37: A host whose start-up check fails leaves nobody serving
 

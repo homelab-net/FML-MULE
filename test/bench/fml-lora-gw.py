@@ -1479,6 +1479,100 @@ def clock_sample(xml: bytes, now: float) -> tuple[str, float] | None:
     return ev.get("uid", ""), stamp.timestamp() - now
 
 
+#: Seconds between showings of the nodes on the map. A late phone waits this long.
+PLACES_S = 30.0
+#: How old a phone's position may be and still place a node. A phone that is not
+#: moving reports every three minutes.
+PLACE_FIX_S = 600.0
+#: Who is near is measured every 30 s (ftx_where.py); older says nothing.
+PHONES_NEAR_S = 100.0
+#: A phone fainter than this does not move a node that already has a place, so
+#: the last person to walk away from a dropped node does not take it along.
+#: UNVERIFIED in the field: a guess at about 50 m in the open.
+FAINT_DBM = -75
+
+
+def phone_fix(xml: bytes) -> tuple[str, str, tuple[float, float, float]] | None:
+    """Read a phone's own position as (uid, callsign, point); None without a fix.
+
+    A phone that does not know where it is sends 0, 0 or an unknown error.
+    """
+    who = own_position(xml)
+    if who is None or not who[0]:
+        return None
+    point = parse_cot(xml).find("point")
+    if point is None:
+        return None
+    try:
+        lat, lon, hae, ce = (
+            float(point.get(k, "nan")) for k in ("lat", "lon", "hae", "ce")
+        )
+    except ValueError:
+        return None
+    if not (abs(lat) <= 90 and abs(lon) <= 180) or (lat, lon) == (0.0, 0.0):
+        return None
+    if ce >= 9_999_999:
+        return None
+    return *who, (lat, lon, hae if abs(hae) < 9_999_999 else 0.0)
+
+
+def place_nodes(
+    places: dict[str, dict[str, Any]],
+    near: list[dict[str, Any]],
+    fixes: dict[str, tuple[str, tuple[float, float, float], float]],
+    mono: float,
+    now: float,
+) -> dict[str, dict[str, Any]]:
+    """Return where each node is: at its strongest phone, else where it was last.
+
+    Program Owner, 2026-12-21. The strongest phone with a recent position is
+    used, and a node with no phone keeps its place. Nodes are told apart by the
+    box, not the name: a node that takes over as TAK host takes the name too.
+    """
+    new = {
+        box: {**place, "live": False, "here": False} for box, place in places.items()
+    }
+    for node in near:
+        box = str(node["id"])
+        old = new.get(box, {})
+        new[box] = {**old, "name": str(node["node"]), "live": False, "here": True}
+        for uid, dbm in node["phones"]:
+            callsign, point, when = fixes.get(uid, ("", (0.0, 0.0, 0.0), -math.inf))
+            if mono - when > PLACE_FIX_S:
+                continue
+            if dbm >= FAINT_DBM or "point" not in old:
+                new[box] |= {
+                    "point": list(point),
+                    "phone": callsign,
+                    "dbm": int(dbm),
+                    "at": int(now - (mono - when)),
+                    "live": True,
+                }
+            break
+    return new
+
+
+def build_node_place(box: str, place: dict[str, Any], names: set[str]) -> bytes:
+    """Build the marker for one node. Its remarks say how the place is known."""
+    name = place["name"]
+    if not place["here"] and name in names:
+        name += " (lost)"  # another box has taken its name over
+    ev, det = _event(
+        NODE_COT_TYPE, f"fml-mule-{box}", tuple(place["point"]), NODE_STALE_S, "m-g"
+    )
+    ET.SubElement(det, "contact", {"callsign": name})
+    ET.SubElement(det, "precisionlocation", {"geopointsrc": "Calc", "altsrc": "Calc"})
+    seen = time.strftime("%H:%M", time.localtime(place["at"]))
+    if place["live"]:
+        text = f"At {place['phone']}, its strongest phone ({place['dbm']} dBm)"
+    else:
+        text = f"Last known {seen}, at {place['phone']}"
+    if not place["here"]:
+        text += ". The TAK host cannot reach this node"
+    ET.SubElement(det, "remarks").text = f"{text}. Not a GPS fix"
+    return cot_bytes(ev)
+
+
 def own_position(xml: bytes) -> tuple[str, str] | None:
     """Read a phone's own position from the server as (uid, callsign).
 
@@ -1781,6 +1875,9 @@ class Gateway:
         # The phones' clock offsets, for ftx_clock.py on the TAK host.
         self.clock: dict[str, dict[str, Any]] = {}
         self.clock_written = 0.0
+        # Each phone's last position, and where that puts the nodes.
+        self.fixes: dict[str, tuple[str, tuple[float, float, float], float]] = {}
+        self.places: dict[str, dict[str, Any]] = {}
 
     def relaying(self) -> bool:
         """Whether this gateway relays now (always, unless it is a standby)."""
@@ -2224,6 +2321,7 @@ class Gateway:
             if start >= 0:
                 self.release_direct(frame[start:])
                 self.note_clock(frame[start:], time.time())
+                self.note_fix(frame[start:], time.monotonic())
             if start >= 0 and self.relaying():
                 self.take(frame[start:], "tak")
 
@@ -2538,6 +2636,46 @@ class Gateway:
             }
             self._write_json(path, self.clock)
 
+    def note_fix(self, xml: bytes, mono: float) -> None:
+        """Remember where a phone is, for the nodes' own places."""
+        if not getattr(self.a, "phones_near", None):
+            return
+        try:
+            fix = phone_fix(xml)
+        except ET.ParseError:
+            return
+        if fix is None or self.tr.is_echo(fix[0]):
+            return
+        remember(self.fixes, fix[0], (fix[1], fix[2], mono))
+
+    def update_places(self, mono: float, now: float) -> list[bytes]:
+        """Place the nodes by the phones near them; return their markers."""
+        try:
+            got = json.loads(Path(self.a.phones_near).read_text())
+            near = got["nodes"] if 0 <= mono - got["mono"] < PHONES_NEAR_S else []
+            places = place_nodes(self.places, near, self.fixes, mono, now)
+        except (OSError, ValueError, TypeError, KeyError) as e:
+            log("nodes not placed", err=repr(e)[:120])
+            places = place_nodes(self.places, [], self.fixes, mono, now)
+        if places != self.places:
+            self.places = places
+            self._write_json(getattr(self.a, "node_places", None), places)
+        names = {p["name"] for p in places.values() if p["here"]}
+        return [
+            build_node_place(box, p, names) for box, p in places.items() if "point" in p
+        ]
+
+    async def show_nodes(self) -> None:
+        """Keep the nodes on the TAK map. Never over LoRa: this sends to TAK only."""
+        try:
+            self.places = json.loads(Path(self.a.node_places).read_text())
+        except (OSError, ValueError, TypeError):
+            self.places = {}
+        while True:
+            await asyncio.sleep(PLACES_S)
+            for xml in self.update_places(time.monotonic(), time.time()):
+                await self.tak_send(xml, hold=False)
+
     def heard_heartbeat(self, hb: dict[str, Any]) -> None:
         """Record the newest host heartbeat for ftx_failover.py to read."""
         path = getattr(self.a, "heartbeat_file", None)
@@ -2622,6 +2760,8 @@ class Gateway:
             tasks.append(self.probe())
         if getattr(self.a, "heartbeat_send", False):
             tasks.append(self.heartbeat())
+        if getattr(self.a, "phones_near", None):
+            tasks.append(self.show_nodes())
         self.background = [asyncio.create_task(c) for c in tasks]
         for task in self.background:
             task.add_done_callback(task_ended)
@@ -2706,6 +2846,12 @@ def main() -> None:
         help="as the TAK host, where to write the phones' clock offsets "
         "(os/ftx-2027-iec/ftx_clock.py)",
     )
+    p.add_argument(
+        "--phones-near",
+        help="as the TAK host, which phones each node hears, so the map shows "
+        "each node at its strongest phone (os/ftx-2027-iec/ftx_where.py)",
+    )
+    p.add_argument("--node-places", help="where to keep the nodes' last places")
     p.add_argument(
         "--heartbeat-send",
         action="store_true",

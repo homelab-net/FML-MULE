@@ -1380,6 +1380,28 @@ def test_a_node_installed_before_identities_gets_one_from_the_installer() -> Non
     assert "ftx_render.with_identity(ftx_render.pin_mesh_links(node))" in install
 
 
+def test_every_node_measures_which_phone_is_nearest(tmp_path: Path) -> None:
+    """Program Owner, 2026-12-21: a node is shown at its strongest phone."""
+    s = r.read_secrets(secrets_file(tmp_path))
+    for name in ("mule-a", "mule-b"):
+        out = tmp_path / name
+        r.render(dep(), node(name), s, out)
+        units = out / "etc/systemd/system"
+        assert "ftx_where.py --node" in (units / "ftx-where.service").read_text()
+        assert "OnUnitActiveSec=30s" in (units / "ftx-where.timer").read_text()
+        portal = (out / "etc/nginx/sites-available/ftx-portal").read_text()
+        rule = portal[portal.index("location = /nearest.json") :]
+        assert rule.index("allow 10.77.0.0/24;") < rule.index("deny all;")
+        gateway = (units / "ftx-lora-gw.service").read_text()
+        assert ("--phones-near /run/fml-ftx/phones.json" in gateway) == (
+            name == "mule-a"
+        )
+    handler = tmp_path / "mule-a/etc/systemd/system/eud_handler_ssl.service"
+    assert "RuntimeDirectory=fml-ftx-phones" in handler.read_text()
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert " ftx-where.timer " in install
+
+
 def test_every_node_runs_the_access_point_check(tmp_path: Path) -> None:
     """Program Owner, 2026-12-19: restart the Wi-Fi when it stops taking phones."""
     s = r.read_secrets(secrets_file(tmp_path))

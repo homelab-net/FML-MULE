@@ -2278,3 +2278,99 @@ def test_a_chat_without_a_message_id_is_relayed_once() -> None:
     assert t.from_tak(xml, 0) == []
     other = _without_message_id(chat_xml("IP1", IP_UID, ROOM, ROOM, "twice"))
     assert isinstance(only(t.from_tak(other, 0)), gw.LoraOut)
+
+
+# Where the nodes are, by the phones near them (Program Owner, 2026-12-21) -----
+
+
+def _node(box: str, *phones: tuple[str, int], name: str = "mule-1") -> dict:
+    return {"id": box, "node": name, "phones": list(phones)}
+
+
+def test_a_node_is_shown_at_its_strongest_phone() -> None:
+    fixes = {
+        "A": ("ALPHA", (1.0, 2.0, 0.0), 90.0),
+        "B": ("BRAVO", (3.0, 4.0, 0.0), 95.0),
+    }
+    near = [_node("x", ("NO-GPS", -30), ("B", -45), ("A", -60))]
+    got = gw.place_nodes({}, near, fixes, 100.0, 1_800_000_000.0)["x"]
+    assert got["point"] == [3.0, 4.0, 0.0] and got["live"] and got["phone"] == "BRAVO"
+    xml = gw.build_node_place("x", got, {"mule-1"})
+    assert b'callsign="mule-1"' in xml and b"BRAVO" in xml and b"-45 dBm" in xml
+    # Not a contact, so nobody can message it, and never taken for a phone.
+    assert b"endpoint" not in xml and gw.own_position(xml) is None
+
+
+def test_a_node_with_no_phone_stays_where_it_was_last() -> None:
+    fixes = {"A": ("ALPHA", (1.0, 2.0, 0.0), 90.0)}
+    first = gw.place_nodes({}, [_node("x", ("A", -40))], fixes, 100.0, 1000.0)
+    gone = gw.place_nodes(first, [_node("x")], fixes, 9000.0, 9900.0)
+    assert gone["x"]["point"] == [1.0, 2.0, 0.0] and not gone["x"]["live"]
+    assert b"Last known" in gw.build_node_place("x", gone["x"], set())
+    # A phone whose position is old does not place it either.
+    old = gw.place_nodes(first, [_node("x", ("A", -40))], fixes, 9000.0, 9900.0)
+    assert not old["x"]["live"]
+
+
+def test_the_last_person_to_walk_away_does_not_take_a_node_along() -> None:
+    close = {"A": ("ALPHA", (1.0, 2.0, 0.0), 90.0)}
+    first = gw.place_nodes({}, [_node("x", ("A", -40))], close, 100.0, 1000.0)
+    away = {"A": ("ALPHA", (1.5, 2.5, 0.0), 190.0)}
+    got = gw.place_nodes(first, [_node("x", ("A", -82))], away, 200.0, 1100.0)
+    assert got["x"]["point"] == [1.0, 2.0, 0.0] and not got["x"]["live"]
+    # With nothing better known, a faint phone is still better than nothing.
+    got = gw.place_nodes({}, [_node("x", ("A", -82))], away, 200.0, 1100.0)
+    assert got["x"]["point"] == [1.5, 2.5, 0.0]
+
+
+def test_a_lost_host_keeps_its_own_place_after_a_takeover() -> None:
+    fixes = {
+        "A": ("ALPHA", (1.0, 2.0, 0.0), 90.0),
+        "B": ("BRAVO", (3.0, 4.0, 0.0), 90.0),
+    }
+    near = [_node("x", ("A", -40)), _node("y", ("B", -40), name="mule-2")]
+    before = gw.place_nodes({}, near, fixes, 100.0, 1000.0)
+    after = gw.place_nodes(before, [_node("y", ("B", -40))], fixes, 130.0, 1030.0)
+    assert after["x"]["point"] == [1.0, 2.0, 0.0] and after["y"]["name"] == "mule-1"
+    lost = gw.build_node_place("x", after["x"], {"mule-1"})
+    assert b'callsign="mule-1 (lost)"' in lost and b"cannot reach" in lost
+
+
+def test_a_phone_without_a_fix_places_nothing() -> None:
+    good = _phone_position("ANDROID-a", 1_800_000_000.0)
+    assert gw.phone_fix(good) == ("ANDROID-a", "ALPHA", (1.0, 2.0, 0.0))
+    for a, b in (
+        (b'lat="1" lon="2"', b'lat="0.0" lon="0.0"'),
+        (b'lat="1"', b'lat="nan"'),
+        (b'lat="1"', b'lat="x"'),
+        (b'ce="9"', b'ce="9999999.0"'),
+        (b"a-f-G-U-C", b"a-h-G"),
+    ):
+        assert gw.phone_fix(good.replace(a, b)) is None
+
+
+def test_the_gateway_places_nodes_and_remembers_them(tmp_path: Path) -> None:
+    from types import SimpleNamespace as NS
+
+    near, kept = tmp_path / "near.json", tmp_path / "places.json"
+    args = NS(
+        uid=GW_UID,
+        room=[ROOM],
+        lora_format="text",
+        pli_interval=60.0,
+        phones_near=str(near),
+        node_places=str(kept),
+    )
+    g = gw.Gateway(args)
+    assert g.update_places(50.0, 1000.0) == []  # nothing measured yet
+    g.note_fix(_phone_position("ANDROID-a", 1_800_000_000.0), 90.0)
+    # A user heard over LoRa is not on anyone's Wi-Fi.
+    g.note_fix(_phone_position(g.tr.mesh_uid(NODE, "BRAVO"), 1_800_000_000.0), 90.0)
+    assert set(g.fixes) == {"ANDROID-a"}
+    near.write_text(
+        json.dumps({"mono": 95.0, "nodes": [_node("x", ("ANDROID-a", -40))]})
+    )
+    (xml,) = g.update_places(100.0, 1000.0)
+    assert b'lat="1.0000000"' in xml and json.loads(kept.read_text())["x"]["live"]
+    (xml,) = g.update_places(900.0, 1800.0)  # the measuring stopped
+    assert b"Last known" in xml

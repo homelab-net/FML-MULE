@@ -16,6 +16,8 @@ this program needs them visible:
 
 ### Takeover: sooner, and never behind a host that is not serving (bench)
 
+- The TAK map shows each node at the phone it hears best, and at its last known
+  place when it hears none (Program Owner, 2026-12-21). Not a GPS fix.
 - A new node can join by radio: its mesh radio no longer goes off a second after
   the join code is typed (BB-72).
 - One map tile in another format no longer ends a map download (BB-69).

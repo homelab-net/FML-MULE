@@ -847,6 +847,9 @@ def plan(
         # Restarts the access point when it stops taking phones (2026-12-19).
         "etc/systemd/system/ftx-ap-health.service": "units/ftx-ap-health.service",
         "etc/systemd/system/ftx-ap-health.timer": "units/ftx-ap-health.timer",
+        # Which phone is nearest each node, for the map (2026-12-21).
+        "etc/systemd/system/ftx-where.service": "units/ftx-where.service",
+        "etc/systemd/system/ftx-where.timer": "units/ftx-where.timer",
         "etc/systemd/system/ftx-mesh.service": "units/ftx-mesh.service",
         "etc/systemd/system/ftx-mesh.timer": "units/ftx-mesh.timer",
         "etc/systemd/system/ftx-status.service": "units/ftx-status.service",
@@ -1035,6 +1038,9 @@ def values_for(
                 # The phones' clock offsets, which ftx_clock.py may set the
                 # host's clock from (Program Owner, 2026-12-18).
                 "--clock-samples /run/fml-ftx-gw/clock-samples.json "
+                # Shows each node where its nearest phone is (2026-12-21).
+                "--phones-near /run/fml-ftx/phones.json "
+                "--node-places /var/lib/fml-ftx/gw/places.json "
                 # Says on LoRa that this node is the TAK host, so the standby
                 # can tell it from a broken HaLow link (B-26).
                 # Each heartbeat names the blocklist, so the standby can tell
@@ -1062,6 +1068,8 @@ def values_for(
         "anchor_mac": node_mac(deployment, n.index, 3, n.identity),
         "address": str(n.address),
         "address_section": address_section(n),
+        # Nodes take the first 256 addresses; phones get theirs from above.
+        "node_addresses": f"{n.network.network_address}/24",
         "prefixlen": n.network.prefixlen,
         "netmask": str(n.network.netmask),
         "authority": str(n.authority),

@@ -73,8 +73,9 @@ CONF_FILES = (
     "blocked-users.map",
     "meshtastic-url.txt",
 )
-#: The setup wizard's node list and exercise code, under /var/lib/fml-ftx.
-STATE_FILES = ("setup/nodes.json", "setup/signup.json")
+#: The setup wizard's node list and exercise code, and where each node was last
+#: shown on the map, under /var/lib/fml-ftx.
+STATE_FILES = ("setup/nodes.json", "setup/signup.json", "gw/places.json")
 #: Takeovers so far in this deployment, in /var/lib/fml-ftx; a promotion writes
 #: one more. The higher number wins when two hosts meet again (the Program
 #: Owner's choice, 2026-12-15; FML-ADR-049: one authority).

@@ -312,7 +312,7 @@ def test_access_nodes_check_every_minute_and_the_host_does_not(
     assert not (tmp_path / "h" / timer).exists() and (tmp_path / "c" / timer).exists()
     install = (HERE / "install.sh").read_text()
     assert "ftx-map-sync.timer ftx-ap-sync.timer" in install
-    assert "systemctl disable ftx-ap-sync.timer" in install
+    assert "units_off ftx-ap-sync.timer" in install
 
 
 def test_a_password_change_that_stops_half_way_is_tried_again(
