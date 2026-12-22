@@ -1084,8 +1084,8 @@ time the wizard's page is opened, so block from the wizard.
     Layers, Packages.
   - On Android each kind is a layer to show or hide. When the area or the ticked kinds
     change, delete the old place layers in the app first: the node cannot.
-  - Notes: a note a person adds to a place stays on that phone. Nothing on the node
-    sends it. It was kept after iTAK restarted; a new import of that kind may
+  - Notes: a note a person adds to a place stays on that phone. Neither the node nor
+    iTAK sends it by itself (seen on an iPhone that was connected). It was kept after iTAK restarted; a new import of that kind may
     lose it, so write it down first. If a marker is sent, it goes over any link the
     phone's messages use, LoRa included, where about three go out in ten minutes.
   - A sent note replaces the one others have for that place, so add to it rather

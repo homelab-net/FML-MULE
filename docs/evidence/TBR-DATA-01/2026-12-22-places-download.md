@@ -211,8 +211,11 @@ second import does to a note was not reported.
 
 ## Sharing a note (simulated, no phone)
 
-Nothing in this build sends a place or a note anywhere. Whether iTAK sends an
-edited marker by itself is not known.
+Nothing in this build sends a place or a note anywhere. **iTAK did not send an
+edited note by itself.** The Program Owner reported on 2026-12-22 that the iPhone
+was connected and sending its position the whole time, and the edited note never
+reached the server (iTAK version not recorded). Sending the marker by hand, and a
+place that is part of a mission, were not tried.
 
 What happens once one is sent was run on 2026-12-22 on a development machine:
 OpenTAKServer 1.8.4 with this track's patches (`patch-ots-position.py`), its own
