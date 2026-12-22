@@ -12,6 +12,7 @@ them. A **minor** one is an annoyance.
 | Done | ID | Severity | Bug |
 | --- | --- | --- | --- |
 | [ ] | BB-64 | Serious | A node's log is lost at every restart |
+| [ ] | BB-90 | Blocker | Large maps make every takeover minutes longer |
 | [ ] | BB-65 | Serious | Phones wait longer than they need to for the new host after a takeover |
 | [ ] | BB-66 | Serious | A takeover the old host beats leaves a node stuck for good |
 | [ ] | BB-67 | Serious | The check that repairs a cut-short takeover never starts |
@@ -312,3 +313,18 @@ A row is ticked once the fix has been retested on both nodes.
   45 day lease would have kept both records for the whole exercise.
 - **Fix:** `ftx_leases.py`: the nodes compare records, and the node with the older
   one drops it.
+
+## BB-90: Large maps make every takeover minutes longer
+
+- **What the person would see:** no TAK server for far longer than the 5 minutes the
+  exercise plans for.
+- **Evidence:** 2026-12-22, real nodes, 1.5 GB of maps: TAK came back 353 s after the
+  host went silent. 37 s of it was `install.sh` writing the map list. Reading the same
+  two maps whole took 44 s on the other Pi 4, about 30 s for each GB, so 20 GB would
+  add about 10 minutes.
+- **Cause:** `ftx_setup.py manifest` read every map whole for its SHA-256 each time a
+  node was configured, although no map had changed.
+- **Fix:** the list keeps each map's size and time of last change, and a map is read
+  again only when one of them differs.
+- **Not covered:** the first configuration after this change, or after a new map,
+  still reads each new map once.

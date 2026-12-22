@@ -1334,18 +1334,40 @@ def pull_recipe(map_id: str, path: Path) -> dict[str, Any] | None:
     }
 
 
+def known_sums(manifest: Path) -> dict[tuple[str, int, int], str]:
+    """Return each listed map's sum by its name, size and time of last change.
+
+    Reading a map whole takes a Pi 4 about 30 s for each GB, and every takeover
+    writes this list (BB-90). A list that cannot be read, or one from before it kept
+    the times, gives none, so those maps are read again.
+    """
+    try:
+        listed = json.loads(manifest.read_text("utf-8"))["maps"]
+        return {
+            (m["file"], m["size"], m["mtime_ns"]): m["sha256"]
+            for m in listed
+            if "mtime_ns" in m
+        }
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
 def publish_manifest(maps_dir: Path, entries: list[dict[str, Any]]) -> None:
     """maps/manifest.json, which access nodes copy from (served at /maps/)."""
     files = []
+    known = known_sums(maps_dir / "manifest.json")
     for e in entries:
         p = maps_dir / f"{e['id']}.mbtiles"
         recipe = pull_recipe(str(e["id"]), p)
+        now = p.stat()
+        same = (p.name, now.st_size, now.st_mtime_ns)
         files.append(
             {
                 **e,
                 "file": p.name,
-                "size": p.stat().st_size,
-                "sha256": file_sha256(p),
+                "size": now.st_size,
+                "mtime_ns": now.st_mtime_ns,
+                "sha256": known.get(same) or file_sha256(p),
                 **({"pull": recipe} if recipe else {}),
             }
         )

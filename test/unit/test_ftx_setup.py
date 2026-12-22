@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import math
+import os
 import re
 import sqlite3
 import subprocess
@@ -495,6 +496,48 @@ def test_a_store_with_photo_tiles_is_copied_and_never_rebuilt(tmp_path: Path) ->
     su.publish_manifest(tmp_path, [{"id": "aor-imagery", "title": "Satellite"}])
     listed = json.loads((tmp_path / "manifest.json").read_text())["maps"]
     assert [("pull" in f, f["file"]) for f in listed] == [(False, store.name)]
+
+
+def test_a_map_is_read_whole_only_when_it_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-90: a takeover hashed every map again, 37 s for 1.5 GB on a Pi 4."""
+    store = tmp_path / "aor-imagery.mbtiles"
+    mb.synthetic(store, BOX, (su.MIN_ZOOM, su.MIN_ZOOM + 1))
+    entries = [{"id": "aor-imagery", "title": "Satellite"}]
+    read: list[str] = []
+    whole = su.file_sha256
+
+    def counted(path: Path) -> str:
+        read.append(path.name)
+        return whole(path)
+
+    monkeypatch.setattr(su, "file_sha256", counted)
+
+    def listed() -> dict[str, Any]:
+        su.publish_manifest(tmp_path, entries)
+        (m,) = json.loads((tmp_path / "manifest.json").read_text())["maps"]
+        assert m["sha256"] == whole(store)
+        return m
+
+    listed()
+    assert listed()["title"] == "Satellite" and read == [store.name]
+    # Changed, even with the size kept: the sum is made again.
+    data = bytearray(store.read_bytes())
+    data[-1] ^= 1
+    store.write_bytes(data)
+    os.utime(store, ns=(1, 1))
+    listed()
+    assert len(read) == 2
+    # A list from before the times were kept, or a damaged one, is not trusted.
+    manifest = tmp_path / "manifest.json"
+    old = json.loads(manifest.read_text())
+    del old["maps"][0]["mtime_ns"]
+    for text in (json.dumps(old), "{", "[]", '{"maps": [1]}'):
+        manifest.write_text(text)
+        read.clear()
+        listed()
+        assert read == [store.name]
 
 
 def test_a_node_with_internet_builds_the_region_from_the_recipe(
