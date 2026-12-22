@@ -270,20 +270,21 @@ its own; the ICS preset follows the institutions instead.
 
 **Built 2026-12-22**, twenty-five layers. Tier 1: hospitals (CMS list, with no
 emergency-department mark), clinics (HRSA sites and rural health clinics),
-pharmacies, fire and EMS, airports and heliports, food stores, fuel, water points
-high-hazard dams, hazardous chemical sites (EPA Risk Management Plan sites) and
-possible shelter sites (FEMA). Tier 2: police, drinking-water plants
+pharmacies, fire and EMS, airports and heliports, food stores, fuel, water
+points high-hazard dams, hazardous chemical sites (EPA Risk Management Plan
+sites) and possible shelter sites (FEMA). Tier 2: police, drinking-water plants
 (EPA), wastewater plants (EPA), schools, nursing homes (CMS), prisons and jails
 (USGS), community centers and places of worship, hardware stores, and boat
 launches. The source named is each layer's first; more are joined to it, as
 below. The two plant layers are new, and their tier is a proposal. Tier 3, added
-the same day at the Program Owner's direction: campgrounds and trailheads (USGS), bridges closed or with a posted
-limit (FHWA), power plants (EIA, served by EPA) and radio towers (FCC). Only
-those bridges are shown because the full inventory is about 7,000 points in a
-2 by 2 degree box, most of them of no use to a driver. 911 centres are left out:
-the FCC registry was not found with positions, and the one list that has them
-holds 485 centres for the whole country, with a record dated 2008. Nothing is
-ticked until the deployer ticks it. The presets and every other layer below wait.
+the same day at the Program Owner's direction: campgrounds and trailheads
+(USGS), bridges closed or with a posted limit (FHWA), power plants (EIA, served
+by EPA) and radio towers (FCC). Only those bridges are shown because the full
+inventory is about 7,000 points in a 2 by 2 degree box, most of them of no use
+to a driver. 911 centres are left out: the FCC registry was not found with
+positions, and the one list that has them holds 485 centres for the whole
+country, with a record dated 2008. Nothing is ticked until the deployer ticks
+it. The presets and every other layer below wait.
 
 Every list a kind has is asked, and what they give is joined. OpenStreetMap adds
 to every kind it has a tag for. Overture Maps (business listings) and All the

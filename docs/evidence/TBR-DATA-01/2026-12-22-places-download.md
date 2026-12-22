@@ -137,8 +137,9 @@ what this records, not that there is none.
   75,171 places and 26 MB of files, under the 32 MB cap, in 285 seconds. The
   bridge list took 107 of those and Overture's 279 MB about 60. FEMA's shelter
   list answered 522 (timed out) twice, 47 seconds in all. Its 3,247 sites came
-  from the backup list and were marked as possibly incomplete. The program peaked at 322 MB of memory on
-  the development machine. The Kansas square took about 45 seconds.
+  from the backup list and were marked as possibly incomplete. The program
+  peaked at 322 MB of memory on the development machine. The Kansas square took
+  about 45 seconds.
 
 ## What was exercised with fakes
 
