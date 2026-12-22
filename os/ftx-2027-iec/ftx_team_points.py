@@ -48,6 +48,10 @@ def only_to_itself(event: Any, sender: str) -> bool:  # noqa: ANN401
     return len(addresses) == 1 and addresses[0].attrs == {"uid": sender}
 
 
+#: TAK's figure for a height that is not known.
+UNKNOWN = 9999999.0
+
+
 def says(event: Any) -> tuple[object, ...]:  # noqa: ANN401
     """Return what people see of a point, to tell a new version from an old one."""
     where = event.find("point")
@@ -55,11 +59,13 @@ def says(event: Any) -> tuple[object, ...]:  # noqa: ANN401
         round(float(where.attrs[axis]), 6) if where is not None else None
         for axis in ("lat", "lon")
     )
+    height = float(where.attrs.get("hae", UNKNOWN)) if where is not None else UNKNOWN
     name, note = event.find("contact"), event.find("remarks")
     icon, color = event.find("usericon"), event.find("color")
     return (
         event.attrs.get("type"),
         at,
+        round(height) if height < UNKNOWN else None,
         name.attrs.get("callsign") if name is not None else None,
         note.get_text().strip() if note is not None else "",
         icon.attrs.get("iconsetpath") if icon is not None else None,
