@@ -490,16 +490,18 @@ DELETE_NEW = (
 
 def patch_missions(source: str) -> str:
     """Let a person on iTAK take a place out of a mission, leave it or delete it."""
-    if DELETE_NEW in source and ROLE_NEW in source and REFUSED_OLD not in source:
-        return source
-    counts = [source.count(old) for old in (ROLE_OLD, REFUSED_OLD, DELETE_OLD)]
-    if counts != [1, 5, 1]:
-        raise ValueError("pinned OTS mission source differs")
-    return (
-        source.replace(ROLE_OLD, ROLE_NEW)
-        .replace(REFUSED_OLD, REFUSED_NEW)
-        .replace(DELETE_OLD, DELETE_NEW)
-    )
+    for old, new, times in (
+        (ROLE_OLD, ROLE_NEW, 1),
+        (REFUSED_OLD, REFUSED_NEW, 5),
+        (DELETE_OLD, DELETE_NEW, 1),
+    ):
+        # Each on its own: a node may hold an earlier build's part of this.
+        if source.count(new) == times:
+            continue
+        if source.count(old) != times:
+            raise ValueError("pinned OTS mission source differs")
+        source = source.replace(old, new)
+    return source
 
 
 def main() -> None:

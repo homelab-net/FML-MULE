@@ -213,6 +213,9 @@ def test_itak_can_take_a_place_out_of_a_mission() -> None:
     # A mission still tied to its group could not be deleted (virtual host).
     assert out.index("query(GroupMission)") < out.index("session.delete(mission)")
     assert patch.patch_missions(out) == out
+    # A node that holds only an earlier build of this patch gets the rest.
+    part = out.replace(patch.DELETE_NEW, patch.DELETE_OLD)
+    assert patch.patch_missions(part) == out
     with pytest.raises(ValueError):
         patch.patch_missions("x = 1\n")
 
