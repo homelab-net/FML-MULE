@@ -18,6 +18,8 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-68 | Serious | Both nodes started together after a takeover: the older host can win |
 | [ ] | BB-69 | Serious | One odd map tile ends the administrator's map download for good |
 | [ ] | BB-70 | Minor | A node that loses power while going back to standby stays stuck |
+| [ ] | BB-71 | Minor | The Wi-Fi appears about a minute before the page opens |
+| [ ] | BB-72 | Serious | A node can never join by radio |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -124,6 +126,27 @@ A row is ticked once the fix has been retested on both nodes.
 - **Related:** updating a node that is stuck this way stops with "missing or
   changed role guard". Settle the role change first.
 - **Fix:** open.
+
+## BB-71: The Wi-Fi appears about a minute before the page opens
+
+- **What the person saw:** joined the setup Wi-Fi at once, opened the page and
+  got "can't connect".
+- **Evidence:** pi-mule-2, first start in setup mode: Wi-Fi on at 26 s, page at
+  81 s. The page waits for the TAK server to take its administrator password.
+- **Fix:** open. The administrator card can say "wait a minute, then try again".
+
+## BB-72: A node can never join by radio
+
+- **What the person saw:** "Looking for the TAK host. No answer yet", for as
+  long as they waited, with the right join code.
+- **Steps:** wipe a node, choose **Join a TAK host by radio**, type the code.
+- **Evidence:** pi-mule-1. The mesh radio came up and went down 1 s later, in
+  the same 3 ms as the end of the service that runs the page's requests.
+  systemd ends everything such a service started. The tests called the function
+  directly, so none had that service around it.
+- **Workaround:** join by cable.
+- **Fix:** the program that holds the radio has a service of its own.
+- **Retest:** join by radio on a wiped node.
 
 ## B-37: A host whose start-up check fails leaves nobody serving
 

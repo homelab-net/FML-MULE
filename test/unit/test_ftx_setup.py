@@ -3580,7 +3580,14 @@ def test_the_root_step_checks_a_radio_join_again(
     ask = {"code": "0A1B2C-EXAM-PLEL-ABME-SHKY", "interface": "wlan1"}
 
     def try_(extra: dict) -> int:
-        return su.join_by_radio(conf, {**ask, **extra}, tmp_path, net, join)
+        return su.join_by_radio(
+            conf,
+            {**ask, **extra},
+            tmp_path,
+            net,
+            join,
+            run=lambda c, **_k: ran.append(c),
+        )
 
     assert try_({"bearer": "halow"}) == 1
     assert try_({"interface": "wlan9", "bearer": "wifi"}) == 1
@@ -3588,7 +3595,14 @@ def test_the_root_step_checks_a_radio_join_again(
     assert ran == []
     assert try_({"bearer": "wifi"}) == 0
     # The cable's own root step runs it, so a failure reaches the page too.
-    assert ran == [(tmp_path, "wlan1", [["joined", "wlan1", "ftx-0a1b2c"]])]
+    # BB-72: the service this runs in ends at once and takes what it started
+    # with it, the mesh radio's supplicant too, unless that has its own.
+    stop, (staging, port, [first]) = ran
+    assert stop == ["/usr/bin/systemctl", "stop", "ftx-radio-join"]
+    assert (staging, port) == (tmp_path, "wlan1")
+    assert first[0] == "/usr/bin/systemd-run"
+    assert "--unit=ftx-radio-join" in first and "--property=Type=forking" in first
+    assert first[-3:] == ["joined", "wlan1", "ftx-0a1b2c"]
     (conf / su.SETUP_MARKER).unlink()
     assert try_({"bearer": "wifi"}) == 1
 

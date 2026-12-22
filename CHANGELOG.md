@@ -16,6 +16,8 @@ this program needs them visible:
 
 ### Takeover: sooner, and never behind a host that is not serving (bench)
 
+- A new node can join by radio: its mesh radio no longer goes off a second after
+  the join code is typed (BB-72).
 - One map tile in another format no longer ends a map download (BB-69).
 - A node that has just taken over asks for 15 s, once its mesh radios have
   joined, whether another host answers, not for the full minute. A host that

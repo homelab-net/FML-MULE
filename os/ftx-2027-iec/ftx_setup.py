@@ -1910,6 +1910,9 @@ def uplink_for_join(*, mesh_exists: bool) -> list[list[str]]:
 
 #: Where a node in setup mode keeps the mesh profile it joins the host by.
 RADIO_JOIN_DIR = Path("/run/fml-ftx-join")
+#: The service that keeps the mesh radio on while a new node joins by it.
+RADIO_JOIN_UNIT = "ftx-radio-join"
+SYSTEMD_RUN = "/usr/bin/systemd-run"
 
 
 def join_code(deployment: dict[str, Any], mesh_sae: str) -> str | None:
@@ -4685,6 +4688,7 @@ def join_by_radio(
     staging: Path,
     sys_net: Path = SYS_NET,
     join: Callable[..., int] | None = None,
+    run: Callable[..., Any] = subprocess.run,
 ) -> int:
     """As root: bring up the mesh radio a node in setup mode joins the host by.
 
@@ -4715,8 +4719,26 @@ def join_by_radio(
     except (SetupError, render.DeploymentError) as e:
         print(f"radio join refused: {e}", file=sys.stderr)
         return 1
-    join = join or join_uplink
-    return join(staging, mesh_exists=mesh_exists, port=link["interface"], steps=steps)
+    # This runs in ftx-maps-apply.service, which ends in a second or two, and
+    # systemd.kill(5) then kills what it started: KillMode= "Defaults to
+    # control-group", "all remaining processes in the control group of this
+    # unit will be killed on unit stop". So the supplicant gets a service of
+    # its own (BB-72); "-B" returns once the radio is set up, or fails.
+    supplicant, *rest = steps
+    own = f"--unit={RADIO_JOIN_UNIT}"
+    kept = [SYSTEMD_RUN, "--quiet", "--collect", own, "--property=Type=forking"]
+    # A code typed again replaces the one before. Nothing to stop is no error.
+    run(
+        ["/usr/bin/systemctl", "stop", RADIO_JOIN_UNIT],
+        capture_output=True,
+        check=False,
+    )
+    return (join or join_uplink)(
+        staging,
+        mesh_exists=mesh_exists,
+        port=link["interface"],
+        steps=[[*kept, *supplicant], *rest],
+    )
 
 
 def main(argv: list[str]) -> int:
