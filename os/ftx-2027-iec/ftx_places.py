@@ -380,6 +380,18 @@ def markers(kind: ftx_points.Layer, kml: bytes, day: str) -> bytes:
 
 # --- what people read ------------------------------------------------------------
 
+STYLE = (
+    ":root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;"
+    "max-width:40rem;margin:auto;padding:1rem;overflow-wrap:anywhere}"
+    "li{margin:.5rem 0}ol,ul{padding-left:1.4rem}h3{font-size:1rem;margin:1rem 0 0}"
+    "details{border-top:1px solid #8886}"
+    "summary{padding:.8rem 0;font-weight:600}"
+    ".get{display:flex;gap:.7rem;align-items:center;min-height:48px;padding:.4rem 0;"
+    "border-top:1px solid #8884;color:inherit}.get span{flex:1}"
+    # The dot is the colour the kind has on the map.
+    ".get i{width:18px;height:18px;border-radius:50%;border:1px solid #8888}"
+)
+
 
 def line(entry: dict[str, Any]) -> str:
     """Say in words what a kind's download came to."""
@@ -396,39 +408,62 @@ def line(entry: dict[str, Any]) -> str:
 
 
 def page(listed: dict[str, Any]) -> str:
-    """Return the page a phone takes the places from."""
-    rows, by_id = "", ftx_points.BY_ID
-    for e in listed["layers"]:
-        kind = by_id[e["id"]]
-        title = html.escape(kind.title)
-        if "file" in e:
-            title = f'<a href="{marker_name(kind)}">{title}</a>'
-        about = ftx_points.note(kind, bool(e.get("second_best")))
-        note = f"<br><small>{html.escape(about)}</small>" if about else ""
-        rows += f"<li>{title}: {html.escape(line(e))}{note}</li>"
-    if any("file" in e for e in listed["layers"]):
-        how = (
-            f'<h2>Android, ATAK</h2><p><a href="{PACKAGE}">Download all places</a>, '
-            "then in ATAK open Import Manager, Local SD, and pick "
-            f"<b>{PACKAGE}</b> from Downloads.</p>"
-            "<h2>iPhone, iTAK</h2><p>Download each kind you want below. For each, in "
-            "iTAK open Layers, the plus sign, Add Mission Package, Local Device, and "
-            "pick the file. Show or hide each under Layers, Packages.</p>"
-            "<p>If the area has changed, first delete the old places in the app; "
-            "this page cannot.</p>"
-        )
-    else:
-        how = "<p>There are no places to download.</p>"
+    """Return the page a phone takes the places from: how first, then what."""
+    by_id, takes, about = ftx_points.BY_ID, "", ""
+    for tier, words in ftx_points.TIERS.items():
+        here = [e for e in listed["layers"] if by_id[e["id"]].tier == tier]
+        rows = ""
+        for e in here:
+            kind = by_id[e["id"]]
+            title = html.escape(kind.title)
+            told = ftx_points.note(kind, bool(e.get("second_best")))
+            about += f"<li><b>{title}</b>: {html.escape(line(e))}. {html.escape(told)}"
+            about += "</li>"
+            if "file" in e:
+                _, b, g, r = bytes.fromhex(kind.colour)
+                rows += (
+                    f'<a class=get href="{marker_name(kind)}">'
+                    f"<i style='background:rgb({r},{g},{b})'></i>"
+                    f"<span>{title}</span><small>{e['count']:,}</small></a>"
+                )
+        if rows:
+            takes += f"<h3>{words}</h3>{rows}"
+    how = (
+        "<p>Do this on this Wi-Fi, before you go out. After that they need no "
+        "network.</p>"
+        "<details><summary>iPhone, iTAK</summary><ol>"
+        "<li>In Safari, tap a kind below. It saves to Files, Downloads.</li>"
+        "<li>In iTAK open <b>Layers</b>, the plus sign, <b>Add Mission Package</b>, "
+        "<b>Local Device</b>, and pick the file.</li>"
+        "<li>Repeat for each kind you need. Each is one import, so take a few.</li>"
+        "<li>Show or hide each under <b>Layers</b>, <b>Packages</b>.</li></ol>"
+        f"{takes}</details>"
+        "<details><summary>Android, ATAK</summary><ol>"
+        f'<li><a href="{PACKAGE}">Download all places</a>, one file.</li>'
+        "<li>In ATAK open <b>Import Manager</b>, <b>Local SD</b>, and pick "
+        f"<b>{PACKAGE}</b> from Downloads.</li>"
+        "<li>Show or hide each kind in the overlay list.</li></ol></details>"
+        "<details><summary>Good to know</summary><ul>"
+        "<li>On an iPhone a green circle with a number is several places close "
+        "together. Tap it to list them, or zoom in.</li>"
+        "<li>Tap a place for its address and where it was listed.</li>"
+        "<li>A note you add to a place is on your phone only, unless you send it. "
+        "Write it down before you import that kind again: it may be lost.</li>"
+        "<li>If the area has changed, first delete the old places in the app. This "
+        "page cannot.</li></ul></details>"
+        if takes
+        else "<p>There are no places to download.</p>"
+    )
     area = html.escape(ftx_points.area_label(tuple(listed["area"])))
     return (
         "<!DOCTYPE html><html lang=en><head><meta charset=utf-8>"
         "<meta name=viewport content='width=device-width, initial-scale=1'>"
-        "<title>Places</title><style>body{font:16px/1.5 system-ui,sans-serif;"
-        "max-width:40rem;margin:auto;padding:1rem}li{margin:.5rem 0}</style></head>"
+        f"<title>Places</title><style>{STYLE}</style></head>"
         f"<body><h1>Places</h1><p>Area centred on {area}.</p>"
-        "<p>These are real places from public lists. Any of them may be closed, "
-        f"moved or wrong.</p>{how}<h2>Kinds</h2><ul>{rows}</ul>"
-        "<p><a href=/index.html>Back</a></p></body></html>"
+        "<p><b>Real places from public lists. Any of them may be closed, moved or "
+        f"wrong.</b></p>{how}"
+        f"<details><summary>What is here, and from when</summary><ul>{about}</ul>"
+        "</details><p><a href=/index.html>Back</a></p></body></html>"
     )
 
 

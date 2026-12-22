@@ -8,16 +8,17 @@ at setup
 **Current contents:** two records.
 [The download of 2026-12-22][download] ran every source of the first build for a
 synthetic square and exercised the path to a second node with fakes; it is
-`SIMULATED`, and no phone has opened a layer. Before it, one desk survey,
+`SIMULATED`. An iPhone has opened packages made off the node. Before it, one desk survey,
 [`2026-12-21-source-survey.md`][survey]: the public US sources that hold the
 points, their size, national counts and terms as read on the day, and how ATAK
 and iTAK import a data overlay. **It is the trade's closure evidence item 1 and
-nothing more.** No package has reached a phone. The trade stays `OPEN`.
+nothing more.** No phone has taken a package from a node. The trade stays `OPEN`.
 
-**What closure demands is being revised.** The Program Owner replaced the
-carried corpus with a download at setup on 2026-12-22; the trade's Closure gate
-proposes what changes. As first written (the trade's Closure gate, written 2026-12-21 before the
-work and revised the same day after the Program Owner's direction), it was: a corpus
+**What closure demands was revised.** The Program Owner replaced the
+carried corpus with a download at setup on 2026-12-22 and accepted
+the revised thresholds in the trade's Closure gate the same day. As first
+written (2026-12-21, before the work, and revised the same day after the Program
+Owner's direction), it was: a corpus
 built for one state from the six first-build sources, with its counts checked
 against each source; tests that the package holds every corpus entity inside
 `aor_bbox` and none outside, apart from the beyond-AOR layer within 150 miles;

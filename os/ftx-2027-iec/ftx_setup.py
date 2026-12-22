@@ -4243,8 +4243,9 @@ class Wizard:
                 if x.tier == tier
             )
             out += (
-                f"<h3>Tier {tier}</h3><label><input type=checkbox name=tier-{tier} "
-                f"value=1> <b>All of tier {tier}</b></label>{ticks}"
+                f"<h3>{html.escape(ftx_points.TIERS[tier])}</h3>"
+                f"<label><input type=checkbox name=tier-{tier} value=1> "
+                f"<b>All of tier {tier}</b></label>{ticks}"
             )
         return out
 
@@ -4283,9 +4284,11 @@ class Wizard:
                 f"<input type=hidden name=csrf value={csrf}>"
                 "<h2>Places on the map</h2>"
                 f"<p class=hint>Tick the kinds to download for the whole "
-                f"{REGION_SIDE_MILES:g} mile square. Each is a layer people can show "
-                "or hide. The ticks replace the places here now; with none ticked, "
-                "they are removed. These sources learn roughly where the area is: "
+                f"{REGION_SIDE_MILES:g} mile square. People show or hide "
+                "each kind on its own. On an iPhone each kind is a file to import, so "
+                "tick what teams need, not everything. The ticks replace the places "
+                "here now; with none ticked, they are removed. These sources learn "
+                "roughly where the area is: "
                 "USGS, HRSA, USDA, the Army Corps of Engineers, EPA, FEMA, the "
                 "Department of Transportation, the Department of Education, "
                 "All the Places, Overture Maps and OpenStreetMap's public "

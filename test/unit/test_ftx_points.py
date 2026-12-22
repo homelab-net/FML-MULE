@@ -7,6 +7,7 @@ synthetic Kansas point; every name is invented.
 
 from __future__ import annotations
 
+import dataclasses
 import http.client
 import io
 import json
@@ -356,6 +357,56 @@ def test_a_store_named_by_a_code_or_a_town_leads_with_its_brand() -> None:
         "EXAMPLE 2",
         "Example",
     }
+
+
+def test_what_is_not_a_station_is_dropped_or_says_so() -> None:
+    names = {
+        "Speed Trap....Caution": None,
+        "Example Police Equipment": None,
+        "Example Explosives Unit": "Example Explosives Unit (may not be a station)",
+        "Example Air Force Academy Police Department": "",
+        "Example Task Force Police Station": "",
+        "Example Highway Patrol Unit 1": "",
+    }
+    spots = [
+        node(n, 38.0 + n / 50, -98.0, amenity="police", name=name)
+        for n, name in enumerate(names)
+    ]
+    src = Sources(osm={"elements": spots})
+    # An official list is taken at its word.
+    official = fp.BY_ID["police"].services[0]
+    src.lists[official.url] = [
+        row(official, 1, (37.9, -98.0), name="Example Police Benevolent Association")
+    ]
+    found, failed = fp.gather(["police"], BOX, src)
+    want = {shown or name for name, shown in names.items() if shown is not None}
+    want.add("Example Police Benevolent Association")
+    assert {p.name for p in found["police"]} == want and not failed
+
+
+def test_one_persons_practice_is_left_out_of_unofficial_lists() -> None:
+    clinics = fp.BY_ID["clinics"]
+    dropped = ("Dr. Ann Example", "Ann B. Example, M.D", "Ann Example DDS")
+    kept = (
+        "City MD",
+        "Igreja Exemplo do Norte",
+        "Dr Ann Example Health Center",
+        "Example Clinic",
+    )
+    for name in dropped + kept:
+        p = fp.Place("osm:node/1", name, 38.0, -98.0, "", ())
+        assert fp._unfit(clinics, p) == (name in dropped), name
+        # An official list is taken at its word.
+        assert not fp._unfit(clinics, dataclasses.replace(p, ident="hrsa:1"))
+
+
+def test_progress_counts_its_steps_to_the_end() -> None:
+    said: list[str] = []
+    fp.gather(["police", "dams"], BOX, Sources(), said.append)
+    steps = ["Police stations", "High-hazard dams", "OpenStreetMap", "Overture Maps"]
+    assert sorted(s.split(" (")[0] for s in said) == sorted(steps)
+    counted = [f"(step {n} of {len(steps)})" for n in range(1, len(steps) + 1)]
+    assert all(s.endswith(c) for s, c in zip(said, counted, strict=True))
 
 
 def test_a_shared_list_down_marks_its_kinds_and_keeps_the_rest() -> None:

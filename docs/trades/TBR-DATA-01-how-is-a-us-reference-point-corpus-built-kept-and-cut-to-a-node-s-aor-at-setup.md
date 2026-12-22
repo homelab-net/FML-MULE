@@ -111,6 +111,16 @@ layers built so far are meant to give the first two. Whether a user can add a no
 a place in one is not shown, and is part of B-45. For iTAK they were replaced the
 same evening by packages of markers (section C).
 
+**Also settled that day by the Program Owner:** a note on a place is private until
+its author sends it, and a sent note may use any link, LoRa included, while the
+place lists still may not; special units are labelled, not hidden; the two plant
+kinds stay in tier 2; and place files stay within the exercise teams, because
+their licences are mixed. A sent note is a report about a place (section E), so
+its age, source and state stay with `TBR-OBS-01`. Taking packages through the TAK
+server waits until after the exercise: only the host runs one, so other nodes'
+phones would pull the files across the mesh by any bearer, and the standby copy
+takes the server's uploads without checking the bearer.
+
 Items 2, 3, 6, 7 and 9 stand. The Program Owner chose to build it with no
 exercise task, as an exception to the feature rule in `AGENTS.md`: a January
 stretch goal that no owner test waits for (B-45, O-24).
@@ -425,11 +435,13 @@ Committed under `docs/evidence/TBR-DATA-01/`:
 Thresholds proposed on 2026-12-21, before any of the work, for the Program
 Owner to accept or change. Items 2, 3 and 8 of the evidence and the first and
 sixth thresholds assume a carried corpus and a beyond-AOR layer, which the
-direction of 2026-12-22 withdrew. **Proposed in their place, not yet accepted:**
+direction of 2026-12-22 withdrew. **Accepted in their place by the Program Owner
+on 2026-12-22:**
 each layer's count for one test square checked against its source's own count;
 100% of the places a source returns inside `region_bbox` kept and none outside;
 and, with no WAN, every installed layer still served and copied between nodes.
-A cut for a new area with no WAN is no longer possible.
+A cut for a new area with no WAN is no longer possible. The 50 tier 1 places, the
+phone, bearer and person's-name thresholds and the ADR stand.
 
 - For every test AOR, the package holds 100% of the corpus entities whose
   coordinates fall inside `aor_bbox`, and none outside it except the beyond-AOR

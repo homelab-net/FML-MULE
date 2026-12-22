@@ -5,7 +5,7 @@
 The first build of `TBR-DATA-01`: `os/ftx-2027-iec/ftx_points.py` and
 `ftx_places.py`. The downloads below are real; the node, the phones and the
 exercise area are not. Nothing here ran on a Pi. An iPhone opened three trial
-packages, below.
+packages and two made by the node's own code, below.
 The area is the synthetic point 38.03, -98.02 used throughout the tests. It is
 not an exercise location.
 
@@ -61,9 +61,9 @@ Terms, as read on the day:
 | FAA airport file | no limit stated in its readme or on its page |
 | USDA SNAP retailers | public item with no licence text |
 | USACE dams | no licence text found on the service |
-| NCES school lists | terms not read |
+| NCES school lists | no terms found on its locations page; its data portal showed no text to read |
 | FEMA shelters | none found on the service; the 2019 copy says "None (Public Use)" |
-| FCC towers | no limit read; FCC's site refused the page |
+| FCC towers | unknown; FCC's site refused its policy, developer and download pages |
 | OpenStreetMap | ODbL, with credit |
 | Overture Maps places | CDLA-Permissive-2.0, Apache-2.0 or CC0, by contributor |
 | All the Places | CC0 |
@@ -76,7 +76,11 @@ what this records, not that there is none.
 - **OpenStreetMap.** `overpass-api.de` reset every connection from this machine.
   `overpass.private.coffee` answered 200 with a page saying its database was
   missing. `overpass.openstreetmap.fr` answered, so it is tried first and the
-  main server second. No use policy was found for the French server.
+  main server second. The French server's
+  page on the OpenStreetMap wiki, last edited in 2022, says "You are welcome to
+  use that API for any purpose", that above 1,000 queries a day a project might
+  be banned, and asks automatic users to add a contact address. A download sends
+  it a few queries and no contact, because the node must not send who runs it.
 - **FAA.** Its map service refused every request (429). Its airport file, 8.5
   MB, downloaded for the editions of 2026-11-26 and 2026-12-24. The file is the
   whole country, so FAA learns nothing of the area. An earlier header-only
@@ -142,13 +146,41 @@ what this records, not that there is none.
   peaked at 322 MB of memory on the development machine. The Kansas square took
   about 45 seconds.
 
+## Checks against the sources
+
+Run again on 2026-12-22 for the same square, after the changes below.
+
+| Check | Result |
+| --- | --- |
+| Places kept from each federal list served by query, against that service's own count for the square | equal for all 31 list queries, from 0 to 1,313. FEMA's timed out once and matched when asked again |
+| Places outside the square | 0 |
+| The same IDs in two downloads minutes apart | 6,758 of 6,758 |
+| Phone numbers and e-mail addresses in the places | none in 6,770 |
+| Names of single people | some, now dropped as below |
+
+EPA's list of drinking-water plants had 115 records for 75 plants there. FAA, FCC,
+OpenStreetMap, Overture and All the Places give no count to check
+against. Two downloads minutes apart do not show that IDs last between a
+source's editions.
+
+**Entries that did not belong.** Volunteer and business lists called a speed trap
+and a goose-control firm ("Geese Police") police stations, and listed single
+doctors as clinics. These are now dropped by name, and so are police
+associations, foundations and fire equipment sellers: 1 of 115 police entries for
+Kansas, 11 of 1,034 for New York. Official lists are never dropped by name.
+Training sites, SWAT, detective and similar units, and fire prevention offices
+stay, marked "(may not be a station)": 4 of 115 and 44 of 1,034 police entries.
+A person's name with no title before or after it cannot be told from a shop's, so
+some may remain.
+
 ## What was exercised with fakes
 
 - The whole path: ticks on the setup page, download, root install, the places
   page and its files, and a copy to a second node
   (`test/unit/test_ftx_places.py`, `test_ftx_points.py`). 46 deliberate faults in
-  the code were each caught by these tests, and 31 more in the joined lists and
-  the tile reader (`test_ftx_tiles.py`).
+  the code were each caught by these tests, 31 more in the joined lists and
+  the tile reader (`test_ftx_tiles.py`), and 13 in the name rules, the page and the
+  download steps.
 - The rendered node-page configuration in nginx 1.24 on the same machine: the
   page is shown, the layer files and `places.zip` are sent as downloads, and a
   node with no places answers 404.
@@ -171,14 +203,31 @@ remarks. The screenshots are not committed, because they show a location.
 | The largest kind, 1,613 places, loads and draws | yes; its speed was not reported |
 | Places close together | iTAK's clustering shows a green circle with a count |
 
-A place's note, a restart, and a second import were not reported. The node now
-makes these packages itself (`ftx_places.markers`), and its own files have not
-been opened on a phone.
+The node now makes these packages itself (`ftx_places.markers`). The same evening
+the Program Owner opened two of them, police and pharmacies, made by that code on
+a development machine: both loaded, and a tap on a green circle listed the places
+in it. A note added to a place was still there after iTAK was restarted. What a
+second import does to a note was not reported.
+
+## Sharing a note (read and simulated, no phone)
+
+Nothing in this build sends a place or a note anywhere. If a phone sends a marker
+to the server, OpenTAKServer 1.8.4 passes it to that user's groups (`route_cot`)
+and holds it up to a day for a phone that was connected before
+(`OTS_RABBITMQ_TTL`). Whether iTAK sends an edited marker by itself is not known.
+
+The LoRa gateway's own code (`Translator.from_tak`) was given 2,271 places from
+the download, each with a 60-character note. All fit. Most cost ten radio packets,
+and the gateway's budget is 30 in ten minutes, so about three such notes go out in
+that time and the rest are dropped. When 42 hospitals were sent at once, 4 went
+out and 2 packets were left for everyone's real pins. So a phone that sent a whole
+kind by itself would block pins: O-24 checks for that first.
 
 ## Not shown
 
 - Any phone. That ATAK imports `places.zip`, that each file is one switch, and
   that a second import replaces the first are read from ATAK-CIV source. Whether
-  iTAK opens a package taken from a node has not been tried. Owner test O-24.
+  iTAK opens a package downloaded from a real node has not been tried. Owner test
+  O-24.
 - That the places are where the lists say, or still open.
 - Speed on a Pi, and a copy over a real Wi-Fi mesh.

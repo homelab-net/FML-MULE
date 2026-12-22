@@ -135,6 +135,19 @@ def test_each_kind_is_a_package_of_markers_for_itak(tmp_path: Path) -> None:
     )
 
 
+def test_the_page_offers_only_what_is_here_under_its_tier(tmp_path: Path) -> None:
+    pl.install(
+        ask({"hospitals": [place()], "fuel": []}, {"police": "timed out"}), tmp_path
+    )
+    text = (tmp_path / pl.CURRENT / "index.html").read_text()
+    how, about = text.split("What is here, and from when")
+    assert how.count("class=get") == 1 and "rgb(255,0,0)" in how
+    assert fp.TIERS[1] in how and fp.TIERS[2] not in how
+    assert "on your phone only, unless you send it" in how
+    assert "Fuel stations</b>: none listed" in about
+    assert "Police stations</b>: did not download" in about
+
+
 def test_a_failed_kind_keeps_the_same_areas_older_copy_and_says_so(
     tmp_path: Path,
 ) -> None:

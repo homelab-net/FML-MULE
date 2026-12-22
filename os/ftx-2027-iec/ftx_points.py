@@ -114,6 +114,19 @@ SAME_UNNAMED_M = 100
 #: This near, they are one if the names agree: lists differ on where the door is.
 SAME_NAME_M = 400
 METRES_PER_DEGREE = 111_320
+#: Whose entries nobody official has checked, by how their IDs start.
+UNOFFICIAL = ("osm", "overture", "atp")
+#: One person's practice: "Dr. A Person", "A Person, MD". Two names are asked for,
+#: so "City MD" stays, and the title ends the name or a comma follows, so a church
+#: with "do" in its name stays. A name with no title cannot be told from a shop's.
+_PERSON = re.compile(
+    r"^dr\.? [\w.'-]+ [\w.' -]+|"
+    r"^[\w.'-]+ [\w.' -]+,? (m\.?d|d\.?o|d\.?d\.?s|pharmd|r\.?n)\.?(,|$| p\.?c\b)"
+)
+_PLACE_WORD = re.compile(
+    r"\b(academy|cent(er|re)|church|clinic|college|health|hospital|house|market|park"
+    r"|pharmacy|school|station|store|urgent|chapel|temple|care)\b"
+)
 #: A warning that outlives a merge, whichever list gave it.
 NOT_FOR_DRINKING = "Marked not for drinking"
 #: The side, in degrees, of the squares places are compared within and next to:
@@ -188,6 +201,10 @@ class Layer:
     overture: tuple[str, ...] = ()
     #: What an Overture name must hold to count, where many did not belong.
     named: str = ""
+    #: What a volunteer's or a business's entry is dropped for having in its name.
+    never: str = ""
+    #: What marks a place of the kind that people may not find help at.
+    aside: str = ""
     #: Another copy to ask when a federal list fails or nothing else is found.
     backup: Service | None = None
 
@@ -372,6 +389,8 @@ LAYERS = (
         osm=(("amenity", ("fire_station",)),),
         overture=("fire_station", "ambulance_or_ems_service"),
         named=r"\b(fire|ems|ambulance|rescue|station)\b",
+        never=r"equipment|extinguisher|foundation|\bfire inspection\b",
+        aside=r"\b(training|(fire|ems|services?) academy|prevention|inspector)\b",
     ),
     Layer(
         "airfields",
@@ -553,6 +572,12 @@ LAYERS = (
         osm=(("amenity", ("police",)),),
         overture=("police_station",),
         named=r"\b(police|sheriff|marshal|law enforcement|highway patrol)\b",
+        never=r"speed trap|equipment|association|f\w*ternal order|benevolent|society"
+        r"|foundation|geese",
+        aside=r"\b(swat|special weapons|explosives|bomb|training|impound|k-?9"
+        r"|(police|enforcement|safety) academy|animal control|unit|squad|task force"
+        r"|internal|detectives?|investigations?|property clerk|youth bureau"
+        r"|crime lab|special victims)\b",
     ),
     Layer(
         "water-plants",
@@ -766,6 +791,12 @@ LAYERS = (
         ),
     ),
 )
+#: What each tier means to the person choosing.
+TIERS = {
+    1: "Tier 1: needed first",
+    2: "Tier 2: useful next",
+    3: "Tier 3: getting around, power and radio",
+}
 BY_ID = {layer.ident: layer for layer in LAYERS}
 
 
@@ -1252,11 +1283,22 @@ def gather(
     first of them has it. A kind in both answers is second best: a list of its
     failed, so it may be incomplete.
     """
-    asked = set(wanted)
+    asked, done = set(wanted), 0
     layers = [layer for layer in LAYERS if layer.ident in asked]
     wide = rough(box)
     found: Found = {layer.ident: [] for layer in layers}
     failed: dict[str, str] = {}
+
+    osm = {x.ident: x.osm for x in layers if x.osm}
+    chains = [x for x in layers if x.chains]
+    listed = [x for x in layers if x.overture]
+    federal = [x for x in layers if x.services or x.national]
+    steps = len(federal) + sum(map(bool, (osm, chains, listed)))
+
+    def tell(title: str) -> None:
+        nonlocal done
+        done += 1
+        progress(f"{title} (step {done} of {steps})")
 
     def lost(ident: str, e: Exception, whose: str = "") -> None:
         why = whose + (_text(e) or type(e).__name__)
@@ -1275,14 +1317,11 @@ def gather(
         if (backup := layer.backup) is not None:
             add(layer.ident, lambda: from_service(backup, wide, fetch))
 
-    for layer in (x for x in layers if x.services or x.national):
-        progress(layer.title)
+    for layer in federal:
+        tell(layer.title)
         if not all([add(layer.ident, one) for one in _usual(layer, box, fetch, today)]):
             fall_back(layer)
     # Each of these is asked once for every kind.
-    osm = {x.ident: x.osm for x in layers if x.osm}
-    chains = [x for x in layers if x.chains]
-    listed = [x for x in layers if x.overture]
     shared: list[tuple[str, Iterable[str], Callable[[], Found]]] = [
         ("OpenStreetMap", osm, lambda: from_osm(osm, wide, fetch)),
         (
@@ -1299,7 +1338,7 @@ def gather(
     for title, idents, source in shared:
         if not idents:
             continue
-        progress(title)
+        tell(title)
         try:
             answer = source()
         except BAD_ANSWER as e:
@@ -1313,11 +1352,36 @@ def gather(
         if layer.ident in failed and not found[layer.ident] and not layer.services:
             fall_back(layer)
     for ident, places in found.items():
-        once = {p.ident: p for p in places if inside(box, p.lat, p.lon)}
+        once = {
+            p.ident: _set_aside(BY_ID[ident], p)
+            for p in places
+            if inside(box, p.lat, p.lon) and not _unfit(BY_ID[ident], p)
+        }
         found[ident] = sorted(once.values(), key=lambda p: (p.name, p.ident))
     # Second best and empty is no proof there is nothing: the kind failed.
     found = {k: v for k, v in found.items() if v or k not in failed}
     return found, failed
+
+
+def _unfit(layer: Layer, p: Place) -> bool:
+    """Say whether an unofficial entry's name shows it is not of this kind."""
+    if p.ident.split(":")[0] not in UNOFFICIAL:
+        return False
+    name = p.name.casefold()
+    if _PERSON.search(name) and not _PLACE_WORD.search(name):
+        return True
+    return bool(layer.never and re.search(layer.never, name))
+
+
+def _set_aside(layer: Layer, p: Place) -> Place:
+    """Mark a unit or office of the kind that is not a place to go for help."""
+    name = p.name.casefold()
+    # "Highway patrol unit 1" is the name of a station house.
+    if not layer.aside or re.search(r"station|highway patrol", name):
+        return p
+    if not re.search(layer.aside, name):
+        return p
+    return dataclasses.replace(p, name=f"{p.name} (may not be a station)")
 
 
 def _usual(

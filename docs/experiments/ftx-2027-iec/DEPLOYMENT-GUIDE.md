@@ -982,7 +982,7 @@ Ethernet port (`eth0`): it is part of the exercise network. On Raspberry Pi OS,
 NetworkManager may also try to manage the tethered link; owner test B-17
 checks the wizard shows "Internet for a map pull: yes".
 
-**Places on the map (*simulated; three trial packages opened in iTAK*).** The same page
+**Places on the map (*simulated; packages made off the node opened in iTAK*).** The same page
 that starts a map pull lists kinds of place, such as hospitals, fuel and water
 plants, in three tiers. Nothing is ticked for you. Tick kinds, or a whole tier,
 then **Start the map pull, with these places** or **Get only the places**. They
@@ -1009,6 +1009,10 @@ exercise, with internet.
   minutes and at least 350 MB of data on a fast connection; a rural square took
   under one minute. A phone's data plan pays for that. Ticking fewer kinds uses
   less.
+- "(may not be a station)" after a police or fire entry marks a training site, a
+  special unit or an office. Help may not be found there.
+- Keep the files within the exercise teams. They mix sources with different
+  licences.
 - The sources the page names learn roughly where the area is.
 
 Leave every kind unticked for the exercise unless owner test O-24 has passed.
@@ -1080,6 +1084,13 @@ time the wizard's page is opened, so block from the wizard.
     Layers, Packages.
   - On Android each kind is a layer to show or hide. When the area or the ticked kinds
     change, delete the old place layers in the app first: the node cannot.
+  - Notes: a note a person adds to a place stays on that phone. Nothing on the node
+    sends it. It was kept after iTAK restarted; a new import of that kind may
+    lose it, so write it down first. If a marker is sent, it goes over any link the
+    phone's messages use, LoRa included, where about three go out in ten minutes.
+  - A note can say what a team found, so treat it as exercise information. When the
+    exercise ends or a phone is handed on, delete the place packages from the app.
+    The node cannot delete them, and cannot reach a lost phone.
 
 ## 10. Day-of checks
 

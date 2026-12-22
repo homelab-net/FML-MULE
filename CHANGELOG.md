@@ -49,8 +49,13 @@ this program needs them visible:
   The page says when a usual list did not answer. A failed kind keeps the older
   copy for the same area and says so. The other nodes copy the places over the
   Wi-Fi mesh or a cable only. The teardown deletes them. All sources were
-  downloaded for a synthetic square; the rest is `SIMULATED`. Three trial
-  packages opened in iTAK; no phone has taken one from a node.
+  downloaded for a synthetic square; the rest is `SIMULATED`. Packages
+  made off the node opened in iTAK, and a note on a place was kept after a
+  restart; no phone has taken one from a node.
+- The places page starts with the steps for each phone and shows each kind's map
+  colour. Setup names what each tier is for and counts its download steps.
+  Entries that are not police or fire stations, and single doctors, are dropped
+  from the unofficial lists; training sites and special units are marked.
 
 ### FTX renderer: values that reach a configuration line (code hunt)
 
