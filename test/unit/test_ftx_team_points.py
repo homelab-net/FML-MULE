@@ -195,8 +195,11 @@ def test_the_parser_looks_before_it_stores() -> None:
 MISSIONS = (
     "def verify_itak_certificate():\n    mission_role = (1,)\n"
     + patch.ROLE_OLD
-    + "):\n    return True\n\n\ndef delete(role):\n    if True:\n"
+    + "):\n    return True\n\n\n"
+    "def delete(role, db=None, mission_name=None):\n    if True:\n"
     + (patch.REFUSED_OLD + "            return role\n") * 5
+    + "    if True:\n"
+    + patch.DELETE_OLD
 )
 
 
@@ -207,6 +210,8 @@ def test_itak_can_take_a_place_out_of_a_mission() -> None:
     assert names["verify_itak_certificate"]() == 1
     refused = ("not yours", 403)
     assert names["delete"](refused) == refused
+    # A mission still tied to its group could not be deleted (virtual host).
+    assert out.index("query(GroupMission)") < out.index("session.delete(mission)")
     assert patch.patch_missions(out) == out
     with pytest.raises(ValueError):
         patch.patch_missions("x = 1\n")

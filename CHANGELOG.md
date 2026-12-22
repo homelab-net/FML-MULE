@@ -14,6 +14,13 @@ this program needs them visible:
 
 ## Unreleased
 
+### Places on the map (bench)
+
+- An edited place in the mission "Team points" reaches everyone without a Send.
+  Notes on anything else stay private until sent (Program Owner, 2026-12-22; BB-82).
+- Someone on iTAK can take a place out of a mission, or leave one, without a server
+  error.
+
 ### Takeover: sooner, and never behind a host that is not serving (bench)
 
 - The TAK map shows each node at the phone it hears best, and at its last known

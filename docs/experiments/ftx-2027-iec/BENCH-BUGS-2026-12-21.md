@@ -277,7 +277,19 @@ A row is ticked once the fix has been retested on both nodes.
   for one place, the server gave the copy from before the edits. Removing an item
   from iTAK failed 9 times of 9 (HTTP 500).
 - **Not shown:** what a second real iPhone does.
-- **Fix:** none here. The places work (homelab-net/FML-MULE#372) owns it.
+- **Fix:** `ftx_team_points.py`. iTAK sends an edit addressed to its own phone, which
+  the server keeps to itself. For a place in the mission "Team points" only, the
+  address is taken away, so everyone gets the new version and a late phone is sent
+  it. A note on anything else stays private until its author sends it (Program Owner,
+  2026-12-22). Removing a place, leaving a mission and deleting one no longer fail.
+  These edits stay off LoRa. With no such mission, nothing changes.
+- **Result:** with OpenTAKServer 1.8.4 on a virtual node and simulated phones, all 10
+  checks of `lab_smoke.py` pass (2026-12-22). The run also found that a mission could
+  not be deleted (HTTP 500) while tied to its group; fixed in the same patch.
+- **Not built:** making that mission and joining people to it. It waits for owner test
+  O-25, which shows how many taps joining takes.
+- **Retest:** with a real iPhone in the mission, change a note without Send. It is on a
+  second phone within 10 s, 5 times of 5, and an edit of a private place is on none.
 
 ## B-37: A host whose start-up check fails leaves nobody serving
 

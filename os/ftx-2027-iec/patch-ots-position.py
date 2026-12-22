@@ -478,14 +478,28 @@ ROLE_NEW = "    return mission_role[0]\n\n\ndef check_permission("
 REFUSED_OLD = "        if isinstance(role, flask.Response):\n"
 REFUSED_NEW = "        if isinstance(role, (flask.Response, tuple)):\n"
 
+#: A mission's row for its group kept the database from deleting the mission.
+DELETE_OLD = "        db.session.delete(mission)\n        db.session.commit()\n"
+DELETE_NEW = (
+    "        from opentakserver.models.GroupMission import GroupMission\n\n"
+    "        db.session.query(GroupMission).filter_by(\n"
+    "            mission_name=mission_name\n"
+    "        ).delete()\n"
+) + DELETE_OLD
+
 
 def patch_missions(source: str) -> str:
-    """Let a person on iTAK take a place out of a mission, or leave it."""
-    if ROLE_NEW in source and REFUSED_OLD not in source:
+    """Let a person on iTAK take a place out of a mission, leave it or delete it."""
+    if DELETE_NEW in source and ROLE_NEW in source and REFUSED_OLD not in source:
         return source
-    if source.count(ROLE_OLD) != 1 or source.count(REFUSED_OLD) != 5:
+    counts = [source.count(old) for old in (ROLE_OLD, REFUSED_OLD, DELETE_OLD)]
+    if counts != [1, 5, 1]:
         raise ValueError("pinned OTS mission source differs")
-    return source.replace(ROLE_OLD, ROLE_NEW).replace(REFUSED_OLD, REFUSED_NEW)
+    return (
+        source.replace(ROLE_OLD, ROLE_NEW)
+        .replace(REFUSED_OLD, REFUSED_NEW)
+        .replace(DELETE_OLD, DELETE_NEW)
+    )
 
 
 def main() -> None:
