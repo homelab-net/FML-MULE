@@ -71,6 +71,7 @@ CONF_FILES = (
     "ots-admin.env",
     "deployment.yml",
     "blocked-users.map",
+    "pins-iphone-only",
     "meshtastic-url.txt",
 )
 #: The setup wizard's node list and exercise code, and where each node was last

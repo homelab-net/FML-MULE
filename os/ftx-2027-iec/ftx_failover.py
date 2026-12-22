@@ -34,6 +34,9 @@ On the host:
   - when it starts, it holds its address back for up to GATE_WAIT_S while it
     asks over HaLow whether another host answers for it (BB-37, below), and
     steps down if one does.
+  - two hosts tell each other their takeover numbers over the mesh, without an
+    address (ftx_peer.py, BB-68): the higher one waits for the lower to step
+    down, whichever started first.
 
   gate      on the host at boot (ftx-host-gate.service): take the host's
             address only once no other host answers for it.
@@ -95,6 +98,12 @@ GATE_WAIT_S = 60.0
 FRESH_WAIT_S = 15.0
 #: The batman-adv interface the mesh radios are members of (ftx_mesh.MESH).
 MESH = "bat0"
+#: How long another host that answers gets to say its takeover number (BB-68).
+PEER_WAIT_S = 10.0
+#: How long the newer host waits for the older one to step down. The older one
+#: checks from 2 minutes after its start, every 15 s (units/ftx-failover.timer),
+#: then stops its services and saves what it holds.
+YIELD_WAIT_S = 240.0
 #: How often the gate asks while it waits.
 GATE_EVERY_S = 3.0
 #: How long one question waits for an answer.
@@ -376,6 +385,7 @@ def gate(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     settled: Callable[[], bool] | None = None,
+    peer: Callable[[], int | None] | None = None,
 ) -> dict[str, Any]:
     """Decide whether a host that is starting takes its address.
 
@@ -383,16 +393,41 @@ def gate(
     up to GATE_WAIT_S when another host can exist, once otherwise. A node that
     has just taken over passes ``settled``, whether its mesh radios have
     joined: FRESH_WAIT_S of asking since they did is enough for it (BB-65).
+
+    ``peer`` gives the takeover number another host says over the mesh now
+    (ftx_peer.py, BB-68). The higher number wins, whichever started first: this
+    node steps down for a higher one, and waits for a lower one to step down.
     """
     start = clock()
     joined: float | None = None
+    answering: float | None = None
     while True:
-        if answered():
+        other = peer() if peer else None
+        if other is not None and other > own_epoch:
             return {
                 "action": "step_down",
-                "why": "another host answers for the host address over HaLow",
-                "epoch": None,
+                "why": f"another host has takeover number {other}, "
+                f"this one has {own_epoch}",
+                "epoch": other,
             }
+        if answered():
+            answering = clock() if answering is None else answering
+            older = other is not None and other < own_epoch
+            limit = YIELD_WAIT_S if older else PEER_WAIT_S if peer else 0.0
+            if other != own_epoch and clock() - answering < limit:
+                sleep(GATE_EVERY_S)
+                continue
+            if older:
+                return {
+                    "action": "failed",
+                    "why": f"an older host, takeover number {other}, did not "
+                    f"step down for this one, {own_epoch}",
+                }
+            why = "another host answers for the host address over HaLow"
+            if peer and other is None:
+                why += "; its takeover number is not known, so it may be the older"
+            return {"action": "step_down", "why": why, "epoch": other}
+        answering = None
         heard = heartbeat()
         action, why = decide_host(clock(), heard, own_epoch)
         if action == "step_down" and heard is not None:
@@ -529,6 +564,7 @@ def run_gate(
     gate_file: Path = GATE_STATE,
     dropin: Path = HOST_ADDRESS_DROPIN,
     settled: Callable[[], bool] | None = None,
+    peer: Callable[[], int | None] | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
@@ -545,18 +581,24 @@ def run_gate(
             "action": "failed",
             "why": f"no {BRIDGE} with carrier after {int(LINK_WAIT_S)} s",
         }
-    got = gate(
-        needs_wait(own_epoch, read_json(registry), standby),
-        lambda: answered(address),
-        lambda: read_json(heartbeat_file),
-        own_epoch,
-        clock,
-        sleep,
-        settled,
-    )
-    if got["action"] == "step_down":
+
+    def decide() -> dict[str, Any]:
+        return gate(
+            needs_wait(own_epoch, read_json(registry), standby),
+            lambda: answered(address),
+            lambda: read_json(heartbeat_file),
+            own_epoch,
+            clock,
+            sleep,
+            settled,
+            peer,
+        )
+
+    got = decide()
+    if got["action"] != "serve":
         dropin.unlink(missing_ok=True)
-        gate_file.write_text(json.dumps(got) + "\n")
+        if got["action"] == "step_down":
+            gate_file.write_text(json.dumps(got) + "\n")
         return got
     gate_file.unlink(missing_ok=True)
     dropin.parent.mkdir(parents=True, exist_ok=True)
@@ -572,13 +614,13 @@ def run_gate(
         # last question answers now: then this host steps down, as if it had
         # answered before (the address race left open on 2026-12-19).
         if answered(address):
+            # If its takeover number is lower, this one waits for it (BB-68).
             dropin.unlink(missing_ok=True)
-            took = {
-                "action": "step_down",
-                "why": "another host took the host address while this one did",
-                "epoch": None,
-            }
-            gate_file.write_text(json.dumps(took) + "\n")
+            took = decide()
+            if took["action"] == "serve":
+                continue
+            if took["action"] == "step_down":
+                gate_file.write_text(json.dumps(took) + "\n")
             return took
     # Nobody answers and the address is not up: ask a person, who reads why
     # with journalctl -u systemd-networkd. Neither host serves meanwhile.
@@ -593,6 +635,12 @@ def run_gate(
 TAKEOVER = "takeover.json"
 #: Why the last takeover attempt failed; the next check tries again.
 TAKEOVER_FAILED = "takeover-failed.txt"
+
+
+def heard_peer() -> int | None:
+    """Return the takeover number another host says over the mesh now (BB-68)."""
+    number: int | None = _load("ftx_peer").heard_epoch(time.monotonic())
+    return number
 
 
 def write_takeover(state: Path, number: int, blocks: str) -> None:
@@ -640,12 +688,14 @@ def step(
     outage_file: Path,
     gate_file: Path = GATE_STATE,
     listening: Callable[[], float | None] = lambda: None,
+    peer: Callable[[], int | None] = lambda: None,
 ) -> dict[str, Any]:
     """Run one check and act on it; return what was decided.
 
     ``listening`` says since when the standby's LoRa gateway has run
     (gateway_listening_since); by default never, so silence alone moves
-    nothing.
+    nothing. ``peer`` gives the takeover number another host says over the mesh
+    now, None when there is none (ftx_peer.py, BB-68).
     """
     own = rp.epoch(state)
     record = read_json(outage_file) or {}
@@ -657,6 +707,12 @@ def step(
             number = found.get("epoch")
             step_down({"epoch": number if type(number) is int else own})
             return {"role": "host", "action": "step_down", "why": found.get("why")}
+        other = peer()
+        if other is not None and other > own:
+            # It is starting and waits for this one to make way (BB-68).
+            why = f"another host has takeover number {other}, this one has {own}"
+            step_down({"epoch": other})
+            return {"role": "host", "action": "step_down", "why": why}
         heartbeat = read_json(heartbeat_file)
         action, why = decide_host(now, heartbeat, own)
         if action == "step_down":
@@ -749,6 +805,7 @@ def main(argv: list[str] | None = None) -> int:
             link_up=lambda: has_carrier(BRIDGE),
             reload=lambda: rp._run(["/usr/bin/networkctl", "reload"]),
             settled=(lambda: mesh_joined(node)) if fresh else None,
+            peer=heard_peer,
         )
         print(json.dumps({"ev": "host gate", **got}))
         # systemd.unit(5): Requires= and After= keep the TAK server, DHCP and
@@ -822,6 +879,7 @@ def main(argv: list[str] | None = None) -> int:
         step_down,
         outage_file=FAILOVER_STATE,
         listening=gateway_listening_since,
+        peer=heard_peer,
     )
     print(json.dumps({"ev": "failover check", **got}))
     return 0

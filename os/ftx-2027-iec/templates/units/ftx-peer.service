@@ -1,0 +1,22 @@
+# FTX 2027 experimental node ${node_name}: say this host's takeover number to
+# another host before either takes the address (ftx_peer.py, BB-68). Host only.
+[Unit]
+Description=Compare takeover numbers with another TAK host (FTX experimental)
+Wants=systemd-networkd.service
+After=systemd-networkd.service
+Before=ftx-host-gate.service
+
+[Service]
+# Root, to read the nodes' shared secret; of root's powers only the raw socket.
+# packet(7): "In order to create a packet socket, a process must have the
+# CAP_NET_RAW capability". Omitted, it would keep every other one as well.
+CapabilityBoundingSet=CAP_NET_RAW
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_peer.py
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+Restart=always
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target
