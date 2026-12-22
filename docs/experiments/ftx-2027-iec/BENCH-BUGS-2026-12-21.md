@@ -32,6 +32,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-82 | Serious | Places and notes in a shared mission do not reach the team |
 | [ ] | BB-83 | Serious | After one lost request, a phone changes address on every walk |
 | [ ] | BB-87 | Serious | The map goes blank when a person zooms in close |
+| [ ] | BB-88 | Serious | The join page shows its map buttons as code |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -326,3 +327,12 @@ A row is ticked once the fix has been retested on both nodes.
 - **Fix:** the source names up to 5 zooms more, and `ftx_closeup.py` enlarges the
   deepest stored tile for them. Whether this also makes pinching easier is not
   known.
+
+## BB-88: The join page shows its map buttons as code
+
+- **What the person saw:** `<h2>Add the maps</h2> <p>...` as text on the join page,
+  and no button to tap. Found by the Program Owner, 2026-12-22, on an iPhone.
+- **Cause:** the page builder escapes every value except those listed as HTML
+  already. The map steps, added on 2026-12-20, were not listed. The unit test
+  checked the steps alone, and `onboarding_run.py` took "no button" for "no maps".
+- **Fix:** they are listed, and both tests look at the finished page.
