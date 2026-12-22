@@ -209,12 +209,30 @@ a development machine: both loaded, and a tap on a green circle listed the place
 in it. A note added to a place was still there after iTAK was restarted. What a
 second import does to a note was not reported.
 
-## Sharing a note (read and simulated, no phone)
+## Sharing a note (simulated, no phone)
 
-Nothing in this build sends a place or a note anywhere. If a phone sends a marker
-to the server, OpenTAKServer 1.8.4 passes it to that user's groups (`route_cot`)
-and holds it up to a day for a phone that was connected before
-(`OTS_RABBITMQ_TTL`). Whether iTAK sends an edited marker by itself is not known.
+Nothing in this build sends a place or a note anywhere. Whether iTAK sends an
+edited marker by itself is not known.
+
+What happens once one is sent was run on 2026-12-22 on a development machine:
+OpenTAKServer 1.8.4 with this track's patches (`patch-ots-position.py`), its own
+broker and database, and four simulated phones, each with its own account and
+certificate on port 8089. One sent a place from `ftx_places.markers`, with an
+invented name and a note.
+
+| Case | Result |
+| --- | --- |
+| Sent to everyone, another phone connected | the note arrives, with the place's own ID |
+| The note is changed and sent again | the new text arrives under the same ID |
+| Another person edits the same place and sends it | their text arrives instead of the first |
+| Sent to everyone while a phone is disconnected | **that phone never gets it**, unless it is sent again |
+| Sent to one named person while they are disconnected | it arrives when they reconnect |
+| A phone that connects for the first time later | gets nothing |
+
+The server drops a phone's group subscription when it disconnects
+(`unbind_rabbitmq_queues`); only messages addressed to that phone wait for it. It
+does keep each sent marker in its database. So notes do not merge, the last one
+sent wins, and nobody catches up on what they missed.
 
 The LoRa gateway's own code (`Translator.from_tak`) was given 2,271 places from
 the download, each with a 60-character note. All fit. Most cost ten radio packets,
