@@ -38,6 +38,25 @@ this program needs them visible:
   it left for the TAK app; the page now says it shows the password until its
   link ends.
 
+### Places on the map, picked at setup (`TBR-DATA-01`, B-45)
+
+- The setup page can download 25 kinds of place (hospitals, clinics, police,
+  water plants and others) for the 100 mile square round the area of operations.
+  Each is a layer a phone user can show or hide. ATAK takes one package, iTAK
+  one package of markers for each kind, each with its own switch. Each kind
+  joins every list found good enough, among them federal lists, OpenStreetMap,
+  Overture Maps and All the Places, and shows a place on several of them once.
+  The page says when a usual list did not answer. A failed kind keeps the older
+  copy for the same area and says so. The other nodes copy the places over the
+  Wi-Fi mesh or a cable only. The teardown deletes them. All sources were
+  downloaded for a synthetic square; the rest is `SIMULATED`. Packages
+  made off the node opened in iTAK, and a note on a place was kept after a
+  restart; no phone has taken one from a node.
+- The places page starts with the steps for each phone and shows each kind's map
+  colour. Setup names what each tier is for and counts its download steps.
+  Entries that are not police or fire stations, and single doctors, are dropped
+  from the unofficial lists; training sites and special units are marked.
+
 ### FTX renderer: values that reach a configuration line (code hunt)
 
 - A Wi-Fi name with a line break in it, typed on the setup page, became extra

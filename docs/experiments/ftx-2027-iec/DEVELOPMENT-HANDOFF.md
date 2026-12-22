@@ -38,8 +38,8 @@ each; all of it is `SIMULATED` or covered by unit tests only.
 3. B-43 and B-39, both small.
 4. B-3 and B-10, a session each.
 5. B-38, B-40 and B-41 need the Program Owner's choice first.
-6. TBR-DATA-01, the US reference points cut to a node's area at setup, has a
-   decision packet and nothing built.
+6. B-45, places on the map (`TBR-DATA-01`), is built and `SIMULATED`. It needs
+   two phones (O-24). It is a stretch goal; nothing waits for it.
 
 **Running the checks.** `tools/install-deps.sh` makes the environments.
 `tools/lint.sh` takes about 25 minutes and must exit 0. Without the pinned

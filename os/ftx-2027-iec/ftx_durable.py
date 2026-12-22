@@ -33,10 +33,15 @@ def sync_directory(directory: Path) -> None:
 
 def publish_record(path: Path, text: str, *, public: bool = False) -> None:
     """Sync the record and its name. Keep private records owner-only."""
+    publish_bytes(path, text.encode("utf-8"), public=public)
+
+
+def publish_bytes(path: Path, data: bytes, *, public: bool = False) -> None:
+    """Publish a file that is not text, as publish_record does."""
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
         tmp = Path(stream.name)
         try:
-            stream.write(text.encode("utf-8"))
+            stream.write(data)
             stream.flush()
             if public:
                 os.fchmod(stream.fileno(), 0o644)

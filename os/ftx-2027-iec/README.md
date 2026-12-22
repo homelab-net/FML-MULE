@@ -39,6 +39,9 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_durable.py` | Serializes radio selection and role updates to node.yml. Publishes each rendered networkd definition through a synced replacement. Flushes setup inputs and recovery records, the private node registry, public account map, gateway radio selection in node.yml, radio refusal list and takeover number before reporting a completed replacement. See O-11 for power-loss checks. |
 | `ftx_replica.py` | Keeps a standby copy of the TAK host on node 2 (accounts, the CA, settings, uploads and refused radios), finishes interrupted transfers under the promotion lock, reconciles radio refusals before a standby gateway restart after interruption and checks the standby role and interruption marker before manual or automatic restore. Flushes restored files and reconciles interrupted role changes before service startup (backlog B-26). |
 | `ftx_failover.py` | Times IP and LoRa silence on this boot’s monotonic clock, requires a matching standby takeover number for automatic promotion, counts LoRa silence only while the standby's own gateway has run without a break, and decides when a returning old host steps down (backlog B-26). At start the host takes its address only once no other host answers for it over the mesh (`gate`, BB-37). |
+| `ftx_points.py` | Downloads places (hospitals, police, water plants and so on) from public sources for a square, one map layer for each kind (`TBR-DATA-01`). Runs by hand too: `--list`. |
+| `ftx_tiles.py` | Reads one area out of a world-wide file of places on the internet, without downloading the rest (`TBR-DATA-01`). |
+| `ftx_places.py` | Installs those layers on the node, makes the page and the ATAK package people take them from, and copies them between nodes. For `ftx_setup.py`. |
 | `ftx_record.py` | At ENDEX on the host, writes the readable exercise record (positions and chat as CSV, tracks as KML, positions as GeoJSON) into a root-only folder in `/root`, which the host's teardown deletes on day 30 (DEPLOYMENT-GUIDE.md section 13). |
 | `ftx_teardown.py` | After the exercise, stops writers, clears exercise files and keys, checks for residual files and returns to setup mode with software and maps retained (DEPLOYMENT-GUIDE.md section 13). |
 | `ftx_collect.py` | After an owner test: one command that gathers the node's version, settings, service states, logs and network and mesh state into one file to send back, with secrets, callsigns, uids and phones' MAC addresses and host names taken out. |
@@ -68,7 +71,7 @@ change any production decision. Every place it departs from one is listed in
 `test_ftx_failover.py`, `test_ftx_teardown.py`, `test_ftx_record.py`,
 `test_ftx_clock.py`, `test_ftx_freeze.py`, `test_ftx_callsign.py`, `test_ftx_channel.py`,
 `test_ftx_collect.py`, `test_ftx_halow_hat.py`, `test_ftx_ap.py`,
-`test_ftx_usb_power.py` and
+`test_ftx_usb_power.py`, `test_ftx_points.py`, `test_ftx_tiles.py`, `test_ftx_places.py` and
 the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`;
 `ftx_browser_tls.bats` and `ftx_install_db.bats` with `bats test/unit`. The end
 to end laboratory run is `test/ftx-2027-iec/`.

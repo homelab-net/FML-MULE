@@ -90,6 +90,45 @@ against both ends of the range:
     the map and the points. Where an app cannot take all three from one file,
     the fewest files that work.
 
+### Direction, 2026-12-22
+
+The Program Owner directed a first build for January 2027 and changed five of
+the items above. The list above is kept as it was given.
+
+| Item | Now |
+| --- | --- |
+| 1 | Every ticked layer covers the 100 by 100 mile square round the AOR (`ftx_setup.region_bbox`), not only the AOR |
+| 4 | The node carries no national corpus. It downloads the square's places at setup, so a new area needs internet |
+| 5 | No beyond-AOR layer. Everything stops at the square, 50 miles from the centre at its sides, because the node's map stops there |
+| 8 | Eighteen sources, not six, at the Program Owner's direction to strengthen the list and then to "capture as many as possible" in the same kinds. Added: the USACE dam inventory, EPA wastewater permits, chemical sites and Facility Registry, FEMA's shelter list, USGS place names, the FHWA bridge inventory, the EIA plant list, FCC's towers, the NCES school lists, Overture Maps and All the Places. EPA's fuel tank list is a backup only |
+| 10 | Not met. The places are apart from the connection file, so a bad layer cannot stop a person joining and the places do not follow that file across HaLow |
+
+Later the same day the Program Owner set what the phone format has to do, with
+the format itself to be worked out afterwards for ATAK, iTAK and WinTAK: each
+place appears as a dot on the map, "as a waypoint or point"; the places can be
+turned on or off; and a user has "the option to add notes for each one". The KML
+layers built so far are meant to give the first two. Whether a user can add a note to
+a place in one is not shown, and is part of B-45. For iTAK they were replaced the
+same evening by packages of markers (section C).
+
+**Also settled that day by the Program Owner:** a note on a place is private until
+its author sends it, and a sent note may use any link, LoRa included, while the
+place lists still may not; special units are labelled, not hidden; the two plant
+kinds stay in tier 2; and place files stay within the exercise teams, because
+their licences are mixed. A sent note is a report about a place (section E), so
+its age, source and state stay with `TBR-OBS-01`. Taking packages through the TAK
+server waits until after the exercise: only the host runs one, so other nodes'
+phones would pull the files across the mesh by any bearer, and the standby copy
+takes the server's uploads without checking the bearer.
+
+Items 2, 3, 6, 7 and 9 stand. The Program Owner chose to build it with no
+exercise task, as an exception to the feature rule in `AGENTS.md`: a January
+stretch goal that no owner test waits for (B-45, O-24).
+
+Built the same day as `os/ftx-2027-iec/ftx_points.py` and `ftx_places.py`,
+`SIMULATED` (`docs/evidence/TBR-DATA-01/2026-12-22-places-download.md`). The
+trade stays open.
+
 Deferred, not dropped: a printed sheet and a plain list on the status page cut
 from the same data, for the paper half of the PACE plan (CONOPS section 4).
 
@@ -110,7 +149,8 @@ from the same data, for the paper half of the PACE plan (CONOPS section 4).
    bandwidth. The right answer only if the corpus is rarely refreshed.
 3. **No corpus: each source queried by bounding box at setup.** The freshest,
    and nothing to keep. Needs WAN at setup and breaks when a source moves or
-   closes, as HIFLD did. Not proposed.
+   closes, as HIFLD did. Not proposed on 2026-12-21; **directed, 2026-12-22,**
+   with that cost: a source that is down on setup day leaves its layer out.
 
 ### B. What a node holds
 
@@ -123,7 +163,9 @@ layers and the USDA food-store list together are an estimated 30 to 80 MB more
    package or the image, refreshed when the node has WAN. The node cuts the
    package from it at setup, with no WAN, and can cut again for a new AOR when a
    team relocates, which in a large event is the norm. It discloses nothing to
-   anyone. **Directed, 2026-12-21.**
+   anyone. **Directed, 2026-12-21; withdrawn for the first build, 2026-12-22.**
+   What a node holds instead is one square's places. Most sources learn roughly
+   where the square is, from a box rounded out to whole degrees.
 2. **Cells.** The corpus split into 1 by 1 degree cells, and setup downloading
    only the four or fewer a 50 mile square touches. Saves tens of megabytes of
    download at the cost of a cell index, a WAN dependency at setup and edge-case
@@ -150,10 +192,21 @@ layers and the USDA food-store list together are an estimated 30 to 80 MB more
    items in its marker list and the server's history. Not proposed.
    `FML-ADR-085` puts observations on CoT; a fixed place is not an observation,
    but a report about one is (section E).
+   **Changed for iTAK, 2026-12-22.** The Program Owner asked for the places to
+   be switched under Layers, Packages, and three trial packages of CoT markers
+   showed that iTAK gives each its own switch there. These markers are files a
+   person imports, not items the server sends, so the objection about the
+   server's history does not apply. The phone's own marker list does grow.
 3. **A KML network link to the node.** ATAK refreshes one on a timer; iTAK's
    support is unknown. Kept in reserve for a layer that changes in the field.
 
 ### D. How the package reaches the phone, and over what
+
+**First build, 2026-12-22:** ATAK takes one data package, `places.zip`, from the
+page of the node the phone is on; iTAK takes one data package of
+CoT markers for each layer, from the evening of 2026-12-22. The
+connection file is not touched. The rest of this section is the analysis before
+that.
 
 Under direction 10 the points ride in the file a person already takes to join:
 the connection file the setup page makes for each person
@@ -232,7 +285,51 @@ of two presets: **Exercise / ICS** and **On your own**. A preset ticks its tier 
 layers. Tiers rank how much a layer matters to a team in the first 72 hours on
 its own; the ICS preset follows the institutions instead.
 
-**First build**, from six sources:
+**Built 2026-12-22**, twenty-five layers. Tier 1: hospitals (CMS list, with no
+emergency-department mark), clinics (HRSA sites and rural health clinics),
+pharmacies, fire and EMS, airports and heliports, food stores, fuel, water
+points high-hazard dams, hazardous chemical sites (EPA Risk Management Plan
+sites) and possible shelter sites (FEMA). Tier 2: police, drinking-water plants
+(EPA), wastewater plants (EPA), schools, nursing homes (CMS), prisons and jails
+(USGS), community centers and places of worship, hardware stores, and boat
+launches. The source named is each layer's first; more are joined to it, as
+below. The two plant layers are new, and their tier is a proposal. Tier 3, added
+the same day at the Program Owner's direction: campgrounds and trailheads
+(USGS), bridges closed or with a posted limit (FHWA), power plants (EIA, served
+by EPA) and radio towers (FCC). Only those bridges are shown because the full
+inventory is about 7,000 points in a 2 by 2 degree box, most of them of no use
+to a driver. 911 centres are left out: the FCC registry was not found with
+positions, and the one list that has them holds 485 centres for the whole
+country, with a record dated 2008. Nothing is ticked until the deployer ticks
+it. The presets and every other layer below wait.
+
+Every list a kind has is asked, and what they give is joined. OpenStreetMap adds
+to every kind it has a tag for. Overture Maps (business listings) and All the
+Places (chains' own store finders) add to the kinds where a check of their
+entries found them good enough. A place on several lists shows once, as the
+first list has it: within 40 m whatever the names, within 100 m if one has no
+name of its own, and within 400 m if the names agree. Past that both are shown,
+so some places appear twice rather than one being lost.
+
+Eleven kinds also have a backup, another agency list or copy, asked only when a
+federal list fails or, for fuel, when nothing else answers. Fuel's is EPA's 2018
+to 2021 list of tanks in use, which are not all filling stations. Boat launches
+have OpenStreetMap alone, with two servers. When one of a kind's lists fails,
+what the others gave is kept and marked as possibly incomplete.
+
+Overture is left out of hospitals, schools and boat launches: in the test square
+its hospitals included single doctors and a gem shop. Police, fire, prisons and
+clinics take only its entries with a fitting name.
+
+The chemical layer uses EPA's Risk Management Plan sites, not the Toxics Release
+Inventory the survey below named: those sites hold enough of a dangerous chemical
+to need an accident plan, and the inventory's service carried the 2020 report.
+The inventory is asked as well, for sites that
+plan does not cover. A shelter site is a building once listed; the layer
+says none is known to be open. Dialysis centres wait: the server that holds the
+other CMS lists has none.
+
+**First build as planned on 2026-12-21**, from six sources:
 
 | Tier | Layer | Source | US count | Presets | Terms |
 | --- | --- | --- | ---: | --- | --- |
@@ -265,12 +362,15 @@ and its build is checked:
 | 2 | Dialysis centres, nursing homes | CMS provider files | est. 7,500; est. 15,000 |
 | 3 | 911 answering points, towers, power plants, bridges | FCC PSAP registry; FCC antenna structures; EIA-860; FHWA National Bridge Inventory | est. 6,000; national file 38 MB; est. 12,000; est. 620,000 |
 
-**OpenStreetMap** is the only open source for pharmacies, fuel, water points,
-places of worship and boat launches. Its database licence (ODbL) requires that a
-database derived from it be offered under the same licence. The program meets
-that by keeping every OpenStreetMap layer in its own file, licensed ODbL, marked
-"© OpenStreetMap contributors", and published with the release; the
-public-domain layers stay separate and unencumbered.
+**OpenStreetMap** was the only open source this trade had found for pharmacies,
+fuel, water points and places of worship. Overture Maps and All the Places,
+found on 2026-12-22, cover all of those but water points. OpenStreetMap's
+database licence (ODbL) requires that a database derived from it be offered
+under the same licence. The plan was to keep every OpenStreetMap layer in its
+own file. The build does not: a kind's file joins its lists, and each place
+names its own source and licence. The files are made on a node for its own
+teams and this repository publishes none of them. Handing one to anyone else
+is not settled, and has to be before closure.
 
 **Left out:** live layers such as open shelters and weather alerts (stale on
 arrival in a stored corpus); repeater directories (their terms forbid it); and
@@ -333,7 +433,15 @@ Committed under `docs/evidence/TBR-DATA-01/`:
 ## Closure gate
 
 Thresholds proposed on 2026-12-21, before any of the work, for the Program
-Owner to accept or change:
+Owner to accept or change. Items 2, 3 and 8 of the evidence and the first and
+sixth thresholds assume a carried corpus and a beyond-AOR layer, which the
+direction of 2026-12-22 withdrew. **Accepted in their place by the Program Owner
+on 2026-12-22:**
+each layer's count for one test square checked against its source's own count;
+100% of the places a source returns inside `region_bbox` kept and none outside;
+and, with no WAN, every installed layer still served and copied between nodes.
+A cut for a new area with no WAN is no longer possible. The 50 tier 1 places, the
+phone, bearer and person's-name thresholds and the ADR stand.
 
 - For every test AOR, the package holds 100% of the corpus entities whose
   coordinates fall inside `aor_bbox`, and none outside it except the beyond-AOR
