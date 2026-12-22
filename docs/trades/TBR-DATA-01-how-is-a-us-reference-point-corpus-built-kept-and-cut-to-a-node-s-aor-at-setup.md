@@ -11,7 +11,7 @@ depends-on: []
 feeds: [TBR-OBS-01]
 requires-hardware: partly
 evidence: docs/evidence/TBR-DATA-01/
-adr: [FML-ADR-025, FML-ADR-072, FML-ADR-085, FML-ADR-091]
+adr: [FML-ADR-025, FML-ADR-072, FML-ADR-085, FML-ADR-092]
 target-date: TBD-SRR
 ---
 
@@ -83,7 +83,7 @@ against both ends of the range:
    source that closes loses one layer and not the build.
 9. **The package and the maps move only over 2.4 and 5 GHz, or a cable:** the
    node's own access point, the 2.4/5 GHz mesh, or the Ethernet uplink. Never
-   HaLow, LoRa or the WAN overlay. `FML-ADR-091` decides this for map copies
+   HaLow, LoRa or the WAN overlay. `FML-ADR-092` decides this for map copies
    between nodes, and the code enforces it there; the package has no code yet.
 10. **One download makes a phone ready.** A person signs in on the node's page,
     takes one file, drops it into the TAK app, and has the server connection,
@@ -101,6 +101,7 @@ the items above. The list above is kept as it was given.
 | 4 | The node carries no national corpus. It downloads the square's places at setup, so a new area needs internet |
 | 5 | No beyond-AOR layer. Everything stops at the square, 50 miles from the centre at its sides, because the node's map stops there |
 | 8 | Eighteen sources, not six, at the Program Owner's direction to strengthen the list and then to "capture as many as possible" in the same kinds. Added: the USACE dam inventory, EPA wastewater permits, chemical sites and Facility Registry, FEMA's shelter list, USGS place names, the FHWA bridge inventory, the EIA plant list, FCC's towers, the NCES school lists, Overture Maps and All the Places. EPA's fuel tank list is a backup only |
+| 9 | The package may also cross HaLow, never LoRa or the WAN overlay (`FML-ADR-092`, 2026-12-22). Maps still may not |
 | 10 | Not met. The places are apart from the connection file, so a bad layer cannot stop a person joining and the places do not follow that file across HaLow |
 
 Later the same day the Program Owner set what the phone format has to do, with
@@ -113,13 +114,13 @@ same evening by packages of markers (section C).
 
 **Also settled that day by the Program Owner:** a note on a place is private until
 its author sends it, and a sent note may use any link, LoRa included, while the
-place lists still may not; special units are labelled, not hidden; the two plant
+place lists still may not use LoRa; special units are labelled, not hidden; the two plant
 kinds stay in tier 2; and place files stay within the exercise teams, because
 their licences are mixed. A sent note is a report about a place (section E), so
 its age, source and state stay with `TBR-OBS-01`. Taking packages through the TAK
 server waits until after the exercise: only the host runs one, so other nodes'
-phones would pull the files across the mesh by any bearer, and the standby copy
-takes the server's uploads without checking the bearer.
+phones would pull the files across the mesh by any bearer. (The standby copy now
+checks the bearer for a file over 50 MB, `FML-ADR-092`.)
 
 **Asked for later that day:** a point a person adds reaches every phone with its
 note; each person can turn those points off on their own phone, as they can the

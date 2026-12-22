@@ -14,7 +14,7 @@ section is older and chronological.
 each; all of it is `SIMULATED` or covered by unit tests only.
 
 - Maps are copied between nodes only over the Wi-Fi mesh or a cable
-  (`FML-ADR-091`).
+  (`FML-ADR-092`).
 - The Android connection file carries the node's map sources (B-7). Whether
   ATAK imports them waits on O-4.
 - The web port stays closed until bootstrap finishes, shown by a cold boot
@@ -816,8 +816,8 @@ neither. No regional RF decision is made by these synthetic tests.
 
 Physical acceptance and absent-hardware scenarios are enumerated in
 [BEARER-ACCEPTANCE.md](BEARER-ACCEPTANCE.md). B-24 and B-28 remain
-open: conventional Wi-Fi mesh is renderable but full setup detection,
-channel decision and hardware qualification are not yet demonstrated.
+open: conventional Wi-Fi mesh is renderable and its channel is chosen (11, on
+2.4 GHz, 2026-12-22), but hardware qualification is not yet demonstrated.
 No physical pass is claimed.
 
 The LoRa probe now uses an internal Docker segment, checks nominal

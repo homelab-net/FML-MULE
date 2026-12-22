@@ -1,10 +1,10 @@
 ---
 id: FML-ADR-091
 title: Maps cross the mesh only over the Wi-Fi mesh radio or a cable
-status: SELECTED
+status: SUPERSEDED
 date: 2026-12-21
 supersedes: none
-superseded-by: none
+superseded-by: FML-ADR-092
 trades: [TBR-RF-01]
 verification: TBD
 ---
@@ -46,7 +46,8 @@ map source itself; that crosses no mesh link.
 
 ## Status
 
-`SELECTED`, by the Program Owner's direction of 2026-12-21. It supersedes the
+`SUPERSEDED` by `FML-ADR-092` on 2026-12-22. Selected by the Program Owner's
+direction of 2026-12-21, it supersedes the
 HaLow copy rule of 2026-12-14, which was a recorded choice and not an ADR.
 
 ## Consequences
@@ -86,7 +87,7 @@ code change is small.
 
 ## Superseded by
 
-None.
+`FML-ADR-092`.
 
 ## Verification dependency
 

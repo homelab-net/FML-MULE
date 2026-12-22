@@ -14,6 +14,16 @@ this program needs them visible:
 
 ## Unreleased
 
+### Links between nodes: 2.4 GHz, cable first, and a 50 MB limit (`SIMULATED`)
+
+- The ALFA mesh moves to channel 11 on 2.4 GHz (Program Owner, 2026-12-22). Both
+  nodes must change together, with a cable between them: see the deployment guide.
+- A cable between two nodes is used before a radio (`FML-ADR-092`).
+- Places may cross HaLow. Maps never do, and another file over 50 MB waits for
+  the Wi-Fi mesh or a cable. The TAK server refuses uploads over 50 MB.
+- The standby copies uploaded files one by one, after accounts and points, so a
+  large one no longer holds those back.
+
 ### Takeover: sooner, and never behind a host that is not serving (bench)
 
 - The TAK map shows each node at the phone it hears best, and at its last known

@@ -1,7 +1,7 @@
 # FTX 2027 experimental access node ${node_name}: copy the host's maps when
 # they change (os/ftx-2027-iec/ftx_setup.py sync). Rendered by ftx_render.py.
 # Without internet it copies only while the route to the host leaves by the
-# Wi-Fi mesh radio or the cable (FML-ADR-091), as ftx_mesh.py, run as root,
+# Wi-Fi mesh radio or the cable (FML-ADR-092), as ftx_mesh.py, run as root,
 # writes it to /run/fml-ftx; otherwise it says why in sync-waiting.txt and
 # exits, and the timer asks again.
 # With internet the node downloads the same area itself over WAN, which can

@@ -10,7 +10,7 @@
 # with a Wi-Fi mesh link standing in for the HaLow HAT: mac80211_hwsim has no
 # S1G, so the HaLow profile itself (wpa_supplicant_s1g, channel and operating
 # class) is untested here and stays owner test O-15. The region is a lab copy
-# of us-915 with the mesh on channel 1, used only by this script.
+# of us-915 with the mesh on channel 11, used only by this script.
 #
 # Each node is a network namespace with its own mount namespace, running the
 # rendered files with the same programs their units run: systemd-networkd
@@ -92,7 +92,7 @@ mkdir -p "$WORK/regions/xx-lab-hwsim"
 python3 - "$SRC/regions/us-915/profile.yml" "$WORK/regions/xx-lab-hwsim/profile.yml" <<'PY'
 import sys, yaml
 p = yaml.safe_load(open(sys.argv[1]))
-p["wifi"]["mesh_channel"] = 1  # lab only: this script's own region
+p["wifi"]["mesh_channel"] = 11  # lab only: this script's own region
 yaml.safe_dump(p, open(sys.argv[2], "w"))
 PY
 python3 - "$WORK" <<'PY'
@@ -228,7 +228,7 @@ PY
 )
 ip netns exec ftxphone ip addr add "$phone_ip" dev wlan0
 host_ip=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["lan"]["authority_address"])' "$WORK/deployment.yml")
-check "the phone associates with node B's access point" ip netns exec ftxphone sh -c 'iw dev wlan0 link | grep -q Connected'
+check "the phone associates with node B's access point" ip netns exec ftxphone sh -c 'for i in $(seq 15); do iw dev wlan0 link | grep -q Connected && exit 0; sleep 1; done; exit 1'
 check "the phone on node B reaches the host on node A across the mesh" ip netns exec ftxphone ping -c 3 -W 3 "$host_ip"
 check "the host reaches the phone back" in_node a ping -c 3 -W 3 "${phone_ip%/*}"
 
@@ -283,9 +283,40 @@ in_node c sh -c 'ip -br addr; ip route; batctl meshif bat0 interface; batctl mes
 
 # --- the cable as a second path: a veth pair standing in for eth0 ----------------
 # Plugged in only now, so the checks above went over the radio mesh alone.
-ip link add eth0 netns ftxa type veth peer name eth0 netns ftxb
+# Named after they are in place: the machine's own port may be eth0 too.
+ip link add ftxcable0 netns ftxa type veth peer name ftxcable1 netns ftxb
+ip -n ftxa link set ftxcable0 name eth0
+ip -n ftxb link set ftxcable1 name eth0
+plugged=$SECONDS
 sleep 10
 check "the cable is a batman-adv hard interface on both nodes" in_node b sh -c 'batctl meshif bat0 interface | grep -q "eth0: active"'
+# Program Owner, 2026-12-22: a cable between the nodes is the path used. ftx-mesh
+# gives each radio a hop penalty, so a clean radio link no longer ties with it.
+# BATMAN_IV scores a link over its last 64 messages, so a new cable takes a while
+# to win; the time is recorded, and 90 s is the limit.
+# The route to the other cabled node only: node c joined by radio and has no cable.
+best_link() {
+  peer=$(in_node "$([ "$1" = a ] && echo b || echo a)" cat /sys/class/net/bat0anchor/address)
+  in_node "$1" batctl meshif bat0 originators | grep "^ \* $peer" | grep -o "\[[^]]*\]$" | tr -d "[] "
+}
+check "each radio has its hop penalty" in_node b sh -c 'batctl hardif mesh0 hop_penalty | grep -qx 30'
+cable_s=none
+while [ $((SECONDS - plugged)) -lt 90 ]; do
+  if [ "$(best_link a)" = eth0 ] && [ "$(best_link b)" = eth0 ]; then cable_s=$((SECONDS - plugged)); break; fi
+  sleep 1
+done
+echo "best routes: a [$(best_link a)] b [$(best_link b)], cable in use after $cable_s s"
+in_node a batctl meshif bat0 originators
+check "within 90 s of plugging in, both nodes route by the cable" test "$cable_s" != none
+# One good moment is not enough: without the penalty the two links tie within a
+# point or two, and the route goes back and forth.
+strayed=0
+for _ in $(seq 20); do
+  [ "$(best_link a)$(best_link b)" = eth0eth0 ] || strayed=$((strayed + 1))
+  sleep 1
+done
+echo "looks in 20 s that found a radio in use: $strayed"
+check "both nodes stay on the cable" test "$strayed" -eq 0
 before=$(in_node a cat /sys/class/net/br0/statistics/rx_packets)
 sleep 10
 after=$(in_node a cat /sys/class/net/br0/statistics/rx_packets)
@@ -300,6 +331,16 @@ in_node a python3 -c 'import socket; s = socket.socket(); s.settimeout(30); s.bi
 sleep 1
 check "node B reaches port 22 on node A's administrator address over the cable" in_node b python3 -c 'import socket; socket.create_connection(("169.254.77.1", 22), 5).close()'
 wait
+# Unplug the cable: the phone must reach the host by radio again within 30 s.
+in_node a ip link set eth0 down
+unplugged=$SECONDS radio_s=none
+while [ $((SECONDS - unplugged)) -lt 30 ]; do
+  if ip netns exec ftxphone ping -c 1 -W 1 "$host_ip" >/dev/null 2>&1 && [ "$(best_link b)" = mesh0 ]; then radio_s=$((SECONDS - unplugged)); break; fi
+done
+echo "traffic by radio again $radio_s s after unplugging"
+check "within 30 s of unplugging, the phone reaches the host by radio" test "$radio_s" != none
+in_node a ip link set eth0 up
+sleep 10
 in_node a ip link set mesh0 down
 sleep 8
 check "with the radio mesh down, node A's originator address is still the anchor's" in_node a sh -c 'batctl meshif bat0 originators | head -1 | grep -q "MainIF/MAC: bat0anchor/"'
@@ -309,8 +350,8 @@ for n in a b; do
   in_node "$n" sh -c 'ip -br addr; bridge link; batctl meshif bat0 interface; batctl meshif bat0 neighbors; batctl meshif bat0 originators; ip neigh' >"$WORK/$n/state.txt" 2>&1 || true
 done
 ip netns exec ftxphone sh -c 'ip -br addr; ip route; ip neigh' >"$WORK/phone-state.txt" 2>&1 || true
-printf '{"tier": "SIMULATED", "when": "%s", "script": "test/ftx-2027-iec/mesh-hwsim.sh", "bat0_members_before_the_mesh_joined": "%s", "results": {%s}}\n' \
-  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$before_join" "${results%,}" >"$OUT"
+printf '{"tier": "SIMULATED", "when": "%s", "script": "test/ftx-2027-iec/mesh-hwsim.sh", "bat0_members_before_the_mesh_joined": "%s", "seconds_until_the_cable_is_used": "%s", "results": {%s}}\n' \
+  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$before_join" "$cable_s" "${results%,}" >"$OUT"
 case "$results" in
   *false*) printf 'SOME FAILED: logs in %s\n' "$WORK" && exit 1 ;;
   *) printf 'ALL PASS: %s\n' "$OUT" ;;

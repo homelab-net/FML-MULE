@@ -1106,7 +1106,7 @@ def test_sync_copies_only_a_store_named_for_its_map_id(
     assert len(asked) == 1
 
 
-# --- maps cross the mesh only over Wi-Fi or a cable (FML-ADR-091) ---------------
+# --- maps cross the mesh only over Wi-Fi or a cable (FML-ADR-092) ---------------
 
 
 def _host_with(tmp_path: Path, node_conf: Path, size: int = 0) -> Path:
@@ -2746,7 +2746,7 @@ def test_mesh_candidates_preserve_approved_path(
     region = render.load_region(dep["region"])
     monkeypatch.setattr(render, "load_region", lambda *_: region)
     region["halow"]["permitted"] = True
-    region["wifi"]["mesh_channel"] = "TBD"  # owner-decisions.yml sets 36
+    region["wifi"]["mesh_channel"] = "TBD"  # owner-decisions.yml sets it
     kept, note = su.with_mesh_links(dep, node, links, render)
     assert kept["mesh_links"] == links[:1] and "Wi-Fi" in note
     region["wifi"]["mesh_channel"] = 36

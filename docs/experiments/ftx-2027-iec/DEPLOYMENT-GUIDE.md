@@ -392,12 +392,26 @@ The HaLow kernel and driver have not run on a Pi or a card. Every step is in
 The setup page also recognizes an `mt76x2u` interface as a Wi-Fi mesh
 candidate (B-24). Check the installed adapter against the bench inventory.
 Setup validates each candidate against the region profile independently.
-The ALFA link uses channel 36 (5180 MHz), the Program Owner's choice of
-2026-12-18 in `os/ftx-2027-iec/owner-decisions.yml`; the access point stays
-on 149. Multiple candidates
+The ALFA link uses channel 11 on 2.4 GHz, the Program Owner's choice of
+2026-12-22 in `os/ftx-2027-iec/owner-decisions.yml`; the access points keep 6
+on the host and 1 on node 2. Multiple candidates
 for one bearer require manual review. Neither a detected driver nor a
 configured link proves a working path. Remove the provisioning cable
 before the independent radio tests in [bearer acceptance](BEARER-ACCEPTANCE.md).
+
+**An update that changes the mesh channel: cable first.** Two nodes on different
+channels cannot hear each other, and the first one updated would be cut off, or
+the standby would take over. Do this:
+
+1. Join the two nodes with an Ethernet cable. Wait 90 seconds, then run
+   `batctl meshif bat0 originators` on each: the line that starts with ` *` for
+   the other node must end in `[ eth0]`.
+2. On the standby, run `systemctl stop ftx-failover.timer`. A restart turns it on
+   again, so stop it again after the standby restarts.
+3. Update the standby, then the host. Each restarts.
+4. Run `iw dev wmesh0 info` on both. When they show the same channel, run
+   `systemctl start ftx-failover.timer` on the standby.
+5. Take the cable out. Within 30 seconds the ` *` line ends in `[ wmesh0]`.
 
 The Ethernet cable used to join a node is a second batman-adv path between
 the two nodes, not a loop (`FML-ADR-056`). Do not rely on it as a backup yet.
@@ -956,10 +970,9 @@ and the time from a sample of tiles over the node's connection, and warns when
 the card cannot hold it. Access nodes get the host's maps by themselves: a node
 with internet downloads the same area itself, and one without copies it from
 the host, but only over the Wi-Fi mesh or an Ethernet cable, never HaLow
-(`FML-ADR-091`, the Program Owner's rule of 2026-12-21, replacing the HaLow copy
-of 2026-12-14). So stage the maps before the nodes spread out: with the nodes
+(`FML-ADR-092`). So stage the maps before the nodes spread out: with the nodes
 side by side on the Wi-Fi mesh, or joined by cable. A node that reaches the host
-only over HaLow copies nothing and says why in
+only over HaLow copies no maps and says why in
 `/var/lib/fml-ftx/setup/staging/sync-waiting.txt`; it carries on from where it stopped
 once a Wi-Fi or cable path is back. An entry in the host's map list whose
 file is not its map id's own store (`<id>.mbtiles`) is copied nowhere, and the
@@ -1003,7 +1016,8 @@ exercise, with internet.
   open.
 - Bridges are only those closed or with a posted limit. A bridge that is not
   shown may still be closed.
-- The other nodes copy the places over the Wi-Fi mesh or a cable, never HaLow.
+- The other nodes copy the places over the Wi-Fi mesh, HaLow or a cable. Over
+  HaLow a large set takes some minutes.
   Check the places page of each node: a node that was off shows an older date.
 - Many places come from volunteers or business listings that nobody has checked,
   and a tap on the place says which. Some are closed, misplaced or shown twice,
@@ -1178,6 +1192,10 @@ CA, settings, uploads and radio refusals. The host writes a new copy every 5
 minutes, and at once whenever a participant is blocked or unblocked, so a
 standby that can still reach the host has the block at its next check
 (Program Owner, 2026-12-18).
+
+Files that phones uploaded follow one by one after the accounts and points, so a
+large one never holds those back. A file over 50 MB waits while HaLow is the only
+path, and the TAK server refuses an upload over 50 MB (`FML-ADR-092`).
 
 **A block the copy does not have.** If the host dies after a block and
 before node 2 has fetched the copy with it, the blocked person could sign in

@@ -11,7 +11,7 @@ depends-on: [TBR-RF-03, TBR-LINUX-01]
 feeds: [TBR-HW-01]
 requires-hardware: yes
 evidence: docs/evidence/TBR-RF-01/
-adr: [FML-ADR-025, FML-ADR-053]
+adr: [FML-ADR-025, FML-ADR-053, FML-ADR-092]
 target-date: 2026-09-30
 ---
 

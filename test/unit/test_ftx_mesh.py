@@ -168,7 +168,7 @@ def test_a_mesh_radio_that_stays_without_carrier_is_restarted() -> None:
     assert stuck(["wmesh0"], [], ages.get) == []
 
 
-# --- the route to the host, for the map sync (FML-ADR-091) ----------------------
+# --- the route to the host, for the map sync (FML-ADR-092) ----------------------
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures/radio"
 HOST_ORIGINATOR = "12:50:52:59:c6:bc"  # the one originator in the recording
@@ -307,3 +307,25 @@ def test_the_mesh_unit_cannot_hang_forever() -> None:
     assert "Type=oneshot" in lines
     limit = [x.split("=", 1)[1] for x in lines if x.startswith("TimeoutStartSec=")]
     assert limit and limit[0] not in ("", "0", "infinity")
+
+
+def test_a_radio_costs_more_than_a_cable() -> None:
+    """Program Owner, 2026-12-22: a cable between the nodes is the path used."""
+    script = runpy.run_path(str(SCRIPT))
+    want = str(script["RADIO_PENALTY"])
+    held = {"wmesh0": "0", "halow0": want, "wlan9": "0", "eth0": "0"}
+    asked: list[tuple[str, ...]] = []
+
+    def batctl(name: str, *args: str) -> str | None:
+        asked.append((name, *args))
+        if args:
+            held[name] = args[0]
+        return held[name]
+
+    links = [member(n, UP) for n in ("wmesh0", "halow0", "eth0")]
+    links.append(member("wlan9", UP, None))  # not in bat0: nothing to set
+    assert script["prefer_cable"](["wmesh0", "halow0", "wlan9"], links, batctl) == []
+    assert held == {"wmesh0": want, "halow0": want, "wlan9": "0", "eth0": "0"}
+    assert ("halow0", want) not in asked  # already right: read, not written
+    refused = script["prefer_cable"](["wmesh0"], links, lambda *_: None)
+    assert refused == ["wmesh0"]

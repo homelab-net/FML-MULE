@@ -14,7 +14,8 @@ us-915:
     # (deployment halow.channel, halow.op_class) after O-15.
     permitted: true
   wifi:
-    # Program Owner, 2026-12-18, "Small settings: y", accepting the audit's
-    # channel 36 for the ALFA 5 GHz mesh link (B-24), since the access point
-    # uses 149. UNII-1, non-DFS.
-    mesh_channel: 36
+    # Program Owner, 2026-12-22: "I think we baseline 2.4 over 5 for the mule to
+    # mule mesh" (B-24). Channel 11 is the one of 1, 6 and 11 the access points
+    # leave free: the host keeps 6 and the next node takes 1
+    # (ftx_render.node_ap). It replaces channel 36 of 2026-12-18.
+    mesh_channel: 11

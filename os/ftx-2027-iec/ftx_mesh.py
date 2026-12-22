@@ -58,6 +58,13 @@ BATCTL_TIMEOUT_S = 10.0
 #: and waited for. The TimeoutExpired exception will be re-raised".
 IP_TIMEOUT_S = 10.0
 SYSTEMCTL_TIMEOUT_S = 10.0
+#: What a radio link costs beside a cable, out of 255 (batctl hardif hop_penalty).
+#: Program Owner, 2026-12-22: "if they are connected via physical LAN or
+#: Ethernet that is the path that should be used". BATMAN_IV scores a link by
+#: loss, not speed, so a clean radio link ties with a cable and either could
+#: carry the traffic. The same for every radio, so which radio is preferred
+#: does not change (TBR-RF-01).
+RADIO_PENALTY = 30
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 Inventory = list[dict[str, Any]]
 
@@ -201,6 +208,39 @@ def apply(args: list[str]) -> None:
     )
 
 
+def _hardif(name: str, *args: str) -> str | None:
+    """Return batctl's answer about one member's hop penalty, or None."""
+    try:
+        result = subprocess.run(  # noqa: S603
+            [BATCTL, "hardif", name, "hop_penalty", *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=BATCTL_TIMEOUT_S,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def prefer_cable(
+    radios: Sequence[str],
+    links: Inventory,
+    batctl: Callable[..., str | None] = _hardif,
+) -> list[str]:
+    """Give each radio in bat0 its penalty; return those that refused it.
+
+    Checked every run: a member that left bat0 comes back with none.
+    """
+    members = {x.get("ifname") for x in links if x.get("master") == MESH}
+    want = str(RADIO_PENALTY)
+    return [
+        name
+        for name in radios
+        if name in members and batctl(name) != want and batctl(name, want) is None
+    ]
+
+
 def reconcile(
     manifest: Path,
     read: Callable[[], Inventory] = inventory,
@@ -311,6 +351,9 @@ if __name__ == "__main__":
     ):
         restart(radio)
     FAILED = reconcile(MANIFEST)
+    RADIOS = json.loads(MANIFEST.read_text()).get("mesh_links", [])
+    for radio in prefer_cable(RADIOS, inventory()):
+        print(f"{radio}: hop penalty not set, a cable may not be preferred")
     try:
         publish_route(json.loads(MANIFEST.read_text()))
     except OSError as e:  # the sync then reads an old or no route, and waits

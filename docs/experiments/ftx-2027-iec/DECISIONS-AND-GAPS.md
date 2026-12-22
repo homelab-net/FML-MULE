@@ -13,7 +13,7 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | Decision | His words | What it sets |
 | --- | --- | --- |
 | Exercise date | "23 Jan" | Exercise 2027-01-23; rehearsal 2027-01-16 (seven days before); configuration freeze 2027-01-19 (four days before) |
-| Fallback if HaLow fails | "Fine, but we should put serious testing in before failure" | The 5 GHz ALFA link plus LoRa, only after a full O-15 and N2 effort on the HATs |
+| Fallback if HaLow fails | "Fine, but we should put serious testing in before failure" | The ALFA Wi-Fi link plus LoRa, only after a full O-15 and N2 effort on the HATs |
 | HaLow FCC coverage | "Disagree. They are approved." | HaLow permitted for the FTX in `os/ftx-2027-iec/owner-decisions.yml`; the production profile stays `TBD` |
 | Exercise record | "Keep alive / stored on primary host for 30 days after endex" | Kept on the TAK host until 2027-02-22, then deleted by the teardown; the backup node's copy goes at the end of the exercise, reading "on primary host" as the host only; the recording notice says so |
 | Signed heartbeats on a nodes-only channel | "Heartbeat: yes" | Built 2026-12-18: the heartbeat goes on the nodes' own channel with a keyed hash and a counter; a forged, altered or replayed heartbeat is dropped (unit tests and the LoRa twin, `SIMULATED`). Before, one forged LoRa heartbeat could make the host step down |
@@ -21,8 +21,10 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | Pinned TAK server packages, offline rebuild kit, package list at the freeze | "Yes" | Built: 206 TAK host packages pinned by version and hash at the lab's versions; `ftx_freeze.py` makes the kit and a CycloneDX package list (guide section 4). An offline install from the x86 kit matched the lab exactly (*simulated*). Left for the freeze: make the kit on a Pi with its Debian packages and rebuild one node from it |
 | Certificate lifetime | "In setup wizard, we should give the admin the ability to set certificate life" | Built 2026-12-18: a choice on the host page, 1 month preselected; the CA, server and gateways keep 10 years, so "no expiration" means 10 years (guide section 8) |
 | Readable after-action export | "Y" | Built: `ftx_record.py` writes positions and chat as CSV, tracks as KML and positions as GeoJSON into a root-only folder on the host, which the host's day-30 teardown deletes. Run on a lab database of synthetic data only (*simulated*) |
-| Access point channels when nodes are in range | "Yes if that's the best" | Built 2026-12-18: on 2.4 GHz the host keeps channel 6, node 2 takes 1, node 3 takes 11, then round again; phones find the same network on any of them. A node that takes over as host moves to 6. Unit tests only; a phone walking between two nodes is a bench check |
-| ALFA link channel | "Small settings: y" | Channel 36 (5180 MHz), in `owner-decisions.yml` |
+| Access point channels when nodes are in range | "Yes if that's the best" | Built 2026-12-18: on 2.4 GHz the host keeps channel 6, node 2 takes 1, then round again; 11 belongs to the ALFA mesh since 2026-12-22; phones find the same network on any of them. A node that takes over as host moves to 6. Unit tests only; a phone walking between two nodes is a bench check |
+| ALFA link channel | "I think we baseline 2.4 over 5 for the mule to mule mesh" (2026-12-22) | Channel 11 on 2.4 GHz, in `owner-decisions.yml`, replacing channel 36 of 2026-12-18. The band stays open in `TBR-RF-01` until both are walked at range |
+| Cable between nodes | "if they are connected via physical LAN or Ethernet that is the path that should be used" (2026-12-22) | Each mesh radio has a batman-adv hop penalty of 30 and the cable none (`ftx_mesh.py`, `FML-ADR-092`). `SIMULATED` |
+| What may cross HaLow | "limit file transfers over 50 Mb to 2.4 or wired Ethernet"; pins and places allowed (2026-12-22) | `FML-ADR-092`: maps never; another file over 50 MB waits; uploads are capped at 50 MB |
 | Clock | "For time we should have a mesh sync or leverage the accurate clocks on EUDs" | No clock modules bought. Built: the other nodes already follow the host over the mesh; the host now takes network time, else the administrator's phone from the setup page, else three TAK phones whose clocks agree within 2 s (`ftx_clock.py`). Otherwise nothing changes and the status page shows the clock unconfirmed. Tested against fakes and real chrony (*simulated*); no phone has set a host's clock yet |
 | Cards for the bench | "Install on the current cards" | The bench installs on the Pis' current cards; O-1 from a fresh image stays open |
 | Reviving a hung radio | Asked for "the manual radio power-cycle command" | Built 2026-12-18: `ftx_radio.py power-cycle`, by hand only; nothing cuts USB power on its own |
@@ -77,7 +79,7 @@ further:
 | HaLow driver and boot path never run (O-15, B-13); the HATs are not fitted yet (2026-12-18) | HaLow may not form, or not come back after a restart | O-15; the fallback decision above |
 | A client joins by radio only in simulation (B-13 step 4) | The join code has not met a real HaLow HAT or ALFA adapter | Join by cable; O-15 and bearer acceptance test the radio join |
 | The join cable as a second path: fixed in simulation on 2026-12-18 (#316) | Unproven on hardware | Bearer acceptance D9 |
-| The ALFA 5 GHz path (B-24) | Built in simulation; shutdown timeouts still open; no channel set | Channel decision above, then N3 and D2 |
+| The ALFA Wi-Fi path (B-24) | Run between the two nodes on channel 36; channel 11 since 2026-12-22 is not yet on them | The switch with a cable in, then N3 and D2 |
 | Radio firmware 2.7.26 role behaviour (O-3) | If wrong, the radio settings in the guide are wrong | O-3 on the bench |
 | Real ATAK and iTAK phones (O-4, O-5) | Enrollment, maps and chat are proven only with synthetic clients and a browser | O-4 and O-5; phones' mobile data off |
 | LoRa fallback and direct messages over LoRa (O-16 to O-19) | Unproven with real radios and apps | Owner tests after N4 |

@@ -1,5 +1,5 @@
 # FTX 2027 experimental node ${node_name}: fetch the TAK host's standby copy
-# over HaLow (ftx_replica.py pull; backlog B-26), checked against the host's
+# over the mesh (ftx_replica.py pull; backlog B-26), checked against the host's
 # CA, HTTPS service name and archive SHA-256 before local publication.
 [Unit]
 Description=Fetch the TAK host's standby copy (FTX experimental)

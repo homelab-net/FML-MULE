@@ -370,18 +370,19 @@ def test_a_copy_checks_the_path_and_the_checksum(tmp_path: Path) -> None:
     assert not asked
 
 
-@pytest.mark.parametrize("bearer", ["halow", None])
-def test_places_never_cross_halow_and_say_why(
-    tmp_path: Path, bearer: str | None
-) -> None:
+def test_places_wait_for_a_known_path_then_may_cross_halow(tmp_path: Path) -> None:
+    """Program Owner, 2026-12-22: HaLow may carry what is under 50 MB."""
+    assert pl.MAX_BYTES < 50_000_000
     host, staging = tmp_path / "host", tmp_path / "st"
     staging.mkdir()
     pl.install(ask({"police": [place()]}), host)
-    su.sync_places("http://host", staging, lambda: bearer, served(host), tmp_path / "n")
+    su.sync_places("http://host", staging, lambda: None, served(host), tmp_path / "n")
     assert not (staging / su.REQUEST).exists()
     assert "Places are copied only over" in (staging / pl.WAITING).read_text()
     assert not (staging / su.SYNC_WAITING).exists()  # the maps' own note
-    su.sync_places("http://host", staging, lambda: "wifi", served(host), tmp_path / "n")
+    su.sync_places(
+        "http://host", staging, lambda: "halow", served(host), tmp_path / "n"
+    )
     assert (staging / su.REQUEST).exists() and not (staging / pl.WAITING).exists()
 
 
