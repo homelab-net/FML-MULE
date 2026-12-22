@@ -290,8 +290,11 @@ try{{if(localStorage.getItem('administrator')==='true')
 return say('This browser is signed in as the administrator.');
 var r=await ask('login',who);
 if(!r.ok){{var o=await ask('logout',{{}});
-if(!o.ok)return fail('Someone else is still signed in on this browser. '+
+if(!o.ok&&localStorage.getItem('loggedIn')==='true'&&
+localStorage.getItem('username')!==n)
+return fail('Someone else is still signed in on this browser. '+
 'Sign out on the map first.');
+if(!o.ok)throw o.status;
 localStorage.removeItem('loggedIn');localStorage.removeItem('username');
 r=await ask('login',who)}}
 if(!r.ok)throw r.status;

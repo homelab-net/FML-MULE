@@ -209,4 +209,6 @@ def test_the_old_join_address_leads_to_the_secure_one(ask: Ask, bench: Bench) ->
     assert ask("/stay/join", ANDROID)[:2] == (302, "/join.html")
     assert ask(GOOGLE, ANDROID)[0] == 204
     bench.table = HEAD
-    assert ask("/join.html", IPHONE)[:2] == (302, STATUS)
+    # Sent to the status page, whose link leads back here, a tap seemed to do nothing.
+    status, _, body = ask("/join.html", IPHONE)
+    assert status == 200 and b"You cannot join just now" in body

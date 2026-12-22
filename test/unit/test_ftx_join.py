@@ -273,6 +273,7 @@ globalThis.fetch = async (path, o) => {
 for (const s of scripts) (0, eval)(s);
 loads.forEach((f) => f());
 setTimeout(() => { console.log(JSON.stringify({calls, stored,
+  said: els["map-state"]?.textContent,
   open: els["map-open"]?.hidden === false, manual: els["map-manual"]?.open === true}));
   process.exit(0); }, 300);
 """
@@ -315,7 +316,11 @@ def test_joining_signs_the_browser_in_to_the_map(node: SimpleNamespace) -> None:
     # They could not be signed out: say so, and do not try to sign in over them.
     got = _run_page(page, [400, 200], dict(ann), logout=500)
     assert got["manual"] and not got["open"] and got["stored"] == ann
+    assert "Someone else is still signed in" in got["said"]
     assert sum(c.startswith("/api/login") for c in got["calls"]) == 1
+    # The server was only restarting: nobody else is signed in, so do not say so.
+    got = _run_page(page, [502], {}, logout=502)
+    assert got["manual"] and not got["open"] and "Someone" not in got["said"]
     got = _run_page(page, [], {"administrator": "true", "username": "administrator"})
     assert len(got["calls"]) == 1 and got["stored"]["username"] == "administrator"
 

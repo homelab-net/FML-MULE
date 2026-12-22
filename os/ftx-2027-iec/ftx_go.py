@@ -262,6 +262,20 @@ STAY = (
     'border-radius:8px;background:#1a4f8a;color:#fff;text-decoration:none">'
     "Keep this Wi-Fi</a></p><p>Tap this first. This window may close.</p>"
 )
+#: For someone who asked for the join steps while the host cannot give them.
+AWAY_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Joining is not ready</title></head>
+<body style="font-family:system-ui,sans-serif;margin:1.5rem;line-height:1.5">
+<h1>You cannot join just now</h1>
+<p>The TAK server is not answering. It may be starting, or another MULE may be
+taking over, which takes some minutes.</p>
+<p><b><a href="/join.html">Try again</a></b> in five minutes. If it still does not
+work, tell the administrator.</p>
+<p><a href="/index.html">This MULE's status</a></p>
+</body></html>
+"""
 KEPT = "<p><b>This phone now keeps this Wi-Fi.</b></p>"
 
 
@@ -334,7 +348,11 @@ def handler(go: Go) -> type[BaseHTTPRequestHandler]:
                 go.let_through(address)
                 self._reply(302, location="/join.html")
             elif path == "/join.html":
-                self._reply(302, location=go.target(address, "join.html"))
+                where = go.target(address, "join.html")
+                if where == "/index.html":
+                    self._reply(200, AWAY_PAGE.encode())
+                else:
+                    self._reply(302, location=where)
             else:
                 self._reply(302, location=go.target(address))
 

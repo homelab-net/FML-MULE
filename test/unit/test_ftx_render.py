@@ -1409,9 +1409,11 @@ def test_the_first_page_is_https_and_not_the_web_ui(tmp_path: Path) -> None:
     assert "8092/stay/join" in stay
     assert "error_page 502 504 https://ots.ftx.lan/join.html;" in stay  # still a page
     portal = (sites / "ftx-portal").read_text()
-    assert "location ~ ^/(join\\.html|welcome|stay|" in portal
+    old = portal.split("location = /join.html {")[1].split("\n    }")[0]
+    assert "error_page 502 504 https://ots.ftx.lan/join.html;" in old
     # On the host's own address, a bare /index.html is not this node's status page.
     page = next((tmp_path / "a").rglob("join.html")).read_text()
+    assert "mule-a" not in page  # the reader may be on another node
     assert 'href="/index.html' not in page and "http://status.ftx.lan/" in page
 
 
