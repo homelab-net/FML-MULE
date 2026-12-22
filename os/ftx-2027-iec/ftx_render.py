@@ -865,6 +865,8 @@ def plan(
         # The common page and the join steps it leads to (B-34).
         "var/lib/fml-ftx/www/join.html": "join.html",
         "etc/systemd/system/ftx-go.service": "units/ftx-go.service",
+        # A phone has one address, whichever node it walks to (BB-83).
+        "etc/systemd/system/ftx-leases.service": "units/ftx-leases.service",
         "var/lib/fml-ftx/www/browser-check.html": "browser-check.html",
         "etc/systemd/system/ftx-maps-apply.path": "units/ftx-maps-apply.path",
         "etc/systemd/system/ftx-maps-apply.service": "units/ftx-maps-apply.service",

@@ -1475,6 +1475,7 @@ def test_every_node_runs_the_access_point_check(tmp_path: Path) -> None:
         assert manifest["ap_interface"] == node(name).get("ap_interface", "wlan0")
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
     assert 'units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go ' in install
+    assert " dnsmasq ftx-leases nginx " in install
 
 
 def test_a_phone_s_internet_check_reaches_the_common_page(tmp_path: Path) -> None:
@@ -1497,6 +1498,8 @@ def test_a_phone_s_internet_check_reaches_the_common_page(tmp_path: Path) -> Non
         assert root.index("setup-mode") < root.index("proxy_pass")
         assert "error_page 502 504 =200 /index.html;" in root
         assert "ftx_go.py" in (out / "etc/systemd/system/ftx-go.service").read_text()
+        unit = (out / "etc/systemd/system/ftx-leases.service").read_text()
+        assert "ftx_leases.py" in unit
         join = (out / "var/lib/fml-ftx/www/join.html").read_text()
         assert 'href="https://ots.ftx.lan/setup/">Administrator</a>' in join
         assert "<code>ots.ftx.lan</code>" in join and "<form" not in join

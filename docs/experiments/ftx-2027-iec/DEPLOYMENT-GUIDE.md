@@ -861,7 +861,8 @@ Open the portal's browser compatibility link, which serves the diagnostic
 at `https://ots.<domain>/browser-check.html`. Record whether the page
 opens without a certificate warning. This check is for a phone with the CA
 installed: a participant's phone does not have it, and shows the one warning of
-step 3. Stop on a warning and record the failure. Check the device clock, configured hostname and approved CA.
+step 3. Stop on a warning and record the failure.
+Check the device clock, configured hostname and approved CA.
 Do not enter credentials on an unverified connection.
 
 Record the connection protocol, secure-context status, API availability

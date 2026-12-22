@@ -914,7 +914,8 @@ of every node. Rows 1, 3, 4, 6 and 9 are told apart. Rows 2, 5, 7 and 8 are not:
 a phone there gets the join page (5) or the browser map (7 and 8). A short
 page that says where to go opens by itself when a phone joins the Wi-Fi, because
 the node answers the phone's internet check. Until 2026-12-21 that was the join page
-itself, which is now on https and cannot open in that window. After the page was shown, the check is answered as passed, or an
+itself, which is now on https and cannot open in that window. After the page was shown,
+the check is answered as passed, or an
 iPhone with mobile data on keeps looking these names up there and finds nothing
 (seen 2026-12-19). The cost to test: the phone then believes this Wi-Fi has
 internet, so its other apps may get none until it leaves.

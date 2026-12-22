@@ -30,6 +30,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-80 | Serious | A person's marker hides the node's |
 | [ ] | BB-81 | Serious | Two phones can get the same address after one of them moves |
 | [ ] | BB-82 | Serious | Places and notes in a shared mission do not reach the team |
+| [ ] | BB-83 | Serious | After one lost request, a phone changes address on every walk |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -288,3 +289,17 @@ A row is ticked once the fix has been retested on both nodes.
   ran out of time, the gateway says nothing. It still speaks while the check
   runs: an older host starting at the same moment steps down on hearing it.
 - **Retest:** make the check fail on the host, and see the standby take over.
+
+## BB-83: After one lost request, a phone changes address on every walk
+
+- **What the person would see:** TAK stops for up to half a minute each time they
+  walk to the other node, for the rest of the exercise.
+- **Evidence:** both real nodes, a PC's Wi-Fi as the phone. The PC had a record of
+  10.77.1.136 on one node and 10.77.2.136 on the other. Each time it arrived,
+  dnsmasq answered "wrong address" and gave it the other one, and its connection
+  ended. Repeated with two dnsmasq 2.91 servers: a phone whose request is lost once
+  asks as a new phone, gets a second address, and is then refused on its return.
+- **Cause:** dnsmasq refuses any address but the one in its own record, and BB-81's
+  45 day lease would have kept both records for the whole exercise.
+- **Fix:** `ftx_leases.py`: the nodes compare records, and the node with the older
+  one drops it.

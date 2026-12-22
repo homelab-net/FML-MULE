@@ -26,6 +26,8 @@ this program needs them visible:
   Owner, 2026-12-21). The window a phone opens by itself only says where to go.
 - A phone keeps its address for 45 days, not 4 hours: after a move, its first node
   could give the address to someone else (BB-81).
+- A phone that was once given a second address no longer changes address, and loses
+  TAK, on every walk after that (BB-83).
 - A phone that walks to another node keeps its address, and so its TAK
   connection. It used to lose both, for up to a minute (BB-75).
 - A phone that walked away from a node can join it again: the node no longer

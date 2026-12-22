@@ -1,0 +1,17 @@
+# FTX 2027 experimental node ${node_name}: one address record for each phone
+# across the nodes (os/ftx-2027-iec/ftx_leases.py, BB-83).
+[Unit]
+Description=Keep one address record for each phone across the nodes
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_leases.py
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
