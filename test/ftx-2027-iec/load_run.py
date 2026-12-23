@@ -3,8 +3,8 @@
 
 Run it on a computer on the exercise Wi-Fi, not on a node: soak.py stops services
 and is for a disposable lab. Synthetic phones report positions, take turns to
-send a message, and connect again when they are cut off. With --far, one of them
-at a time moves to a relay on the other node and back
+send a message, and connect again when they are cut off. With --far, one person
+after another moves to a relay on the other node, and back the next time round
 (``live_picture_run.py relay 10.77.0.2 18089 10.77.0.1 8089 SECONDS``).
 
     load_run.py --password-file FILE --people 20 --minutes 120 [--far 10.77.0.2]
@@ -56,6 +56,10 @@ class Tally:
     #: message -> (sender, time, who should get it).
     open: dict[str, tuple[str, float, set[str]]] = field(default_factory=dict)
     last: dict[tuple[str, str], float] = field(default_factory=dict)
+    #: People who have heard anything since they connected.
+    hearing: set[str] = field(default_factory=set)
+    #: The longest anyone waited, once connected, for the first thing to arrive.
+    slowest_start: float = 0.0
     longest: float = 0.0
     sent: int = 0
     due: int = 0
@@ -67,8 +71,15 @@ class Tally:
     def connected(self, who: str, now: float) -> None:
         """Note a new connection. What was heard before it says nothing now."""
         self.online[who] = now
+        self.hearing.discard(who)
         for pair in [p for p in self.last if who in p]:
             del self.last[pair]
+
+    def hears(self, who: str, now: float) -> None:
+        """Note that the server has begun to send to this phone."""
+        if who in self.online and who not in self.hearing:
+            self.hearing.add(who)
+            self.slowest_start = max(self.slowest_start, now - self.online[who])
 
     def cut(self, who: str, now: float, meant: bool) -> None:
         """Note a lost connection and excuse what it would have missed."""
@@ -82,20 +93,23 @@ class Tally:
 
     def message(self, key: str, sender: str, now: float) -> None:
         """Note a message as it leaves."""
-        # A phone that connected just now may not be known to the server yet.
-        should = {p for p, at in self.online.items() if p != sender and now - at > 1}
+        # A phone is connected a little before the server knows it. That wait is
+        # counted on its own, in slowest_start.
+        should = (self.hearing & set(self.online)) - {sender}
         self.open[key] = (sender, now, should)
         self.sent += 1
         self.due += len(should)
 
     def heard(self, who: str, key: str, now: float) -> None:
         """Note a message that arrived."""
+        self.hears(who, now)
         if key in self.open and who in self.open[key][2]:
             self.open[key][2].discard(who)
             self.delays.append(now - self.open[key][1])
 
     def seen(self, who: str, sender: str, now: float) -> None:
         """Note a position that arrived."""
+        self.hears(who, now)
         self.longest = max(self.longest, now - self.last.get((who, sender), now))
         self.last[who, sender] = now
 
@@ -125,6 +139,7 @@ class Tally:
             if delays
             else None,
             "longest_gap_s": round(self.longest, 1),
+            "slowest_start_s": round(self.slowest_start, 1),
             "moves": sum(meant for _, _, meant in self.cuts),
             "cut_off": len(unmeant),
             "cut_off_first": unmeant[:10],

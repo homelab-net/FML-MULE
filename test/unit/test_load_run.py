@@ -16,6 +16,7 @@ def three() -> load_run.Tally:
     tally = load_run.Tally({"ann", "bob", "cy"})
     for who in ("ann", "bob", "cy"):
         tally.connected(who, 0)
+        tally.hears(who, 0)
     return tally
 
 
@@ -34,6 +35,22 @@ def test_a_message_everyone_got_passes_and_a_missing_one_fails() -> None:
     assert (told["deliveries_due"], told["deliveries_lost"]) == (4, 1)
     assert told["lost_first"][0][0] == "cy"
     assert not told["ok"]
+
+
+def test_a_phone_the_server_does_not_know_yet_is_timed_not_blamed() -> None:
+    tally = three()
+    tally.connected("cy", 10)
+    tally.message("m1", "ann", 12)
+    tally.heard("bob", "m1", 12.1)
+    tally.seen("cy", "ann", 14)
+    tally.sweep(40)
+    told = tally.result()
+    assert (told["deliveries_due"], told["deliveries_lost"]) == (1, 0)
+    assert told["slowest_start_s"] == 4
+    tally.message("m2", "ann", 41)  # known now, so this one counts
+    tally.heard("bob", "m2", 41.1)
+    tally.sweep(60)
+    assert tally.result()["deliveries_lost"] == 1
 
 
 def test_a_phone_that_was_moved_is_excused_and_one_cut_off_is_not() -> None:
