@@ -1130,9 +1130,10 @@ time the wizard's page is opened, so block from the wizard.
   Wi-Fi, use iTAK's download-area tool. iTAK does not document MBTiles import.
   Its menu has "Import Saved Maps"; what that accepts is not known. Record the
   result either way (owner test O-6).
-- **Places (*untested from a node, and untested on Android*, O-24).** On the node's page open **Places**.
-  - ATAK: **Download all places**, then share `places.zip` from Chrome's Downloads
-    list to ATAK.
+- **Places (*on Android, seen only on an emulator*, O-24).** On the node's page open
+  **Places**.
+  - ATAK: **Download all places** (tap **Keep** if Chrome warns), then share
+    `places.zip` from Chrome's Downloads list to ATAK.
   - iTAK: download each kind, then Layers, the plus sign, Add Mission Package,
     Local Device, and pick the file. One at a time. Show or hide each under
     Layers, Packages.
