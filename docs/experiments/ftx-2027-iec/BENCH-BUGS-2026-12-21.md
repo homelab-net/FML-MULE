@@ -42,6 +42,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [ ] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
+| [ ] | BB-101 | Minor | After an update, the places page still shows the old steps |
 
 A row is ticked once the fix has been retested on both nodes.
 
@@ -467,3 +468,15 @@ A row is ticked once the fix has been retested on both nodes.
   clean ATAK that connected the phone, named it and added both maps. `SIMULATED`:
   Android 15 emulator, one version of ATAK and Chrome.
 - **Retest:** a person who has not used ATAK joins from the card, unaided.
+
+## BB-101: After an update, the places page still shows the old steps
+
+- **What the person saw:** the Android steps on the places page named "Import Manager",
+  a day after that was corrected (BB-99).
+- **Evidence:** 2026-12-22, a Pi 4B updated to the corrected version, read in Chrome on an
+  Android emulator.
+- **Cause:** the page is written when places arrive, and an update left it alone.
+- **Fix:** every update writes the page again from the list beside it. It also says to
+  tap **Keep** when Chrome warns that the file cannot be downloaded securely: this page
+  is plain HTTP, and Chrome warned for `places.zip`.
+- **Retest:** update a node that has places, then read the page.
