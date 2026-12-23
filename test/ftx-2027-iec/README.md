@@ -72,6 +72,10 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   as root on the TAK host with `onboarding_run.py` beside it. With `--far` and its
   relay on another node, two of its three phones are reached across the link
   between the nodes. It makes three `run_` accounts and deletes them.
+- `atak_run.py` puts real ATAK on two Android emulators, imports each person's file
+  as the card says, and checks that both appear by callsign, get the maps and read
+  each other's messages. It drives the screen, so another ATAK version or screen
+  size may need new positions. Its result is `SIMULATED`.
 - `pins-twin.py` passes map pins between two simulated Meshtastic radios
   through the LoRa gateway's code, both apps' forms both ways (backlog B-20).
 - `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway

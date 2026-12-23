@@ -42,7 +42,8 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
 3. Your file downloads. Open it in your app:
    - **iTAK:** Settings, Network, Servers, the plus sign, Upload Server Package,
      and pick the file from Downloads.
-   - **ATAK:** Import Manager, Local SD, and pick the file from Downloads.
+   - **ATAK:** open ATAK once and accept its terms. Then in Chrome: three dots,
+     Downloads. Beside the file: three dots, Share, ATAK.
    Do not send the file to anyone. Delete it once your app is connected.
 4. Check: the server shows connected and you see another participant on the
    map.
@@ -57,8 +58,9 @@ available.
 
 ### Maps
 
-- **ATAK:** tap "live map" on the enroll page and open it with Import
-  Manager. If you may leave Wi-Fi range, also ask the administrator for the
+- **ATAK:** the maps come with the file you joined with. Tap the map icon at the
+  top, then **Mobile**, scroll to **Satellite** or **Topographic** and tap it.
+  If you may leave Wi-Fi range, also ask the administrator for the
   offline map file and open it with ATAK.
 - **iTAK:** save each map's file from the join page. In iTAK: Settings, Map
   Source, plus sign, **Add Map Source**, pick the file. Then use iTAK's

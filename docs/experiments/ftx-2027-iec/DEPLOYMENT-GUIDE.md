@@ -687,7 +687,8 @@ participant is out of Wi-Fi range.
    made and the file for their phone downloads. They then open it:
    - **iTAK:** Settings, Network, Servers, the plus sign, Upload Server Package,
      and pick the file from Downloads.
-   - **ATAK:** Import Manager, Local SD, and pick the file from Downloads.
+   - **ATAK:** open ATAK once and accept its terms. Then in Chrome: three dots,
+     Downloads. Beside the file: three dots, Share, ATAK.
    The file holds the server's address, its certificate authority and the
    person's own identity. The TAK app needs no password. The same page signs that
    browser in to the browser map, and shows the password for another browser until
@@ -1090,12 +1091,13 @@ time the wizard's page is opened, so block from the wizard.
 ## 9. Offline maps on phones (*untested on phones*)
 
 - **ATAK, main path: the live map.** The ATAK file a person joins with
-  already holds each map's live source (B-7, *untested on ATAK*), so after
-  joining they pick the map in ATAK's map list. Maps added after the file was
+  already holds each map's live source (B-7, `SIMULATED` on ATAK 5.5.1.8), so after
+  joining they pick the map in ATAK's map list (the map icon,
+  **Mobile**). Maps added after the file was
   made are not in it, and neither is anything in the iTAK file. Otherwise tap
   "live map" on the portal
-  (`http://maps.<domain>/sources/<id>.xml`) and open the file with ATAK's
-  Import Manager, or copy it into `atak/mobac/mapsources/` (where ATAK's
+  (`http://maps.<domain>/sources/<id>.xml`) and share the file from
+  Chrome's Downloads list to ATAK, or copy it into `atak/mobac/mapsources/` (where ATAK's
   imagery scanner looks for map source files), then pick it in the map list. Each node answers
   `maps.<domain>` with its own address, so a phone loads tiles from the node it
   is connected to and keeps its map when HaLow between the nodes drops.
@@ -1129,9 +1131,10 @@ time the wizard's page is opened, so block from the wizard.
   Wi-Fi, use iTAK's download-area tool. iTAK does not document MBTiles import.
   Its menu has "Import Saved Maps"; what that accepts is not known. Record the
   result either way (owner test O-6).
-- **Places (*untested from a node, and untested on Android*, O-24).** On the node's page open **Places**.
-  - ATAK: **Download all places**, then Import Manager, Local SD, and pick
-    `places.zip`.
+- **Places (*on Android, seen only on an emulator*, O-24).** On the node's page open
+  **Places**.
+  - ATAK: **Download all places** (tap **Keep** if Chrome warns), then share
+    `places.zip` from Chrome's Downloads list to ATAK.
   - iTAK: download each kind, then Layers, the plus sign, Add Mission Package,
     Local Device, and pick the file. One at a time. Show or hide each under
     Layers, Packages.
