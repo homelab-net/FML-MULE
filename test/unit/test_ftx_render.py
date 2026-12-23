@@ -173,8 +173,8 @@ def test_only_the_tak_host_runs_the_tak_health_check(tmp_path: Path) -> None:
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
     assert 'install -m 0755 "$HERE/ftx_heal.py"' in install
     host_units = (
-        "ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-failover.timer"
-        " ftx-host-gate ftx-peer"
+        "ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-join-copy.path"
+        " ftx-failover.timer ftx-host-gate ftx-peer"
     )
     assert f'ftx-setup {host_units}"' in install
 
@@ -203,6 +203,8 @@ def test_only_the_standby_fetches_the_hosts_copy(tmp_path: Path) -> None:
         r.render(dep(), n, r.read_secrets(secrets_file(tmp_path)), out)
         units = out / "etc/systemd/system"
         assert (units / "ftx-replica-export.timer").exists() == export, name
+        assert (units / "ftx-join-copy.path").exists() == export, name
+        assert (units / "ftx-join-copy.service").exists() == export, name
         assert (units / "ftx-replica-pull.timer").exists() == pull, name
         unit = (units / "ftx-lora-gw.service").read_text()
         assert ("--refused-radios" in unit) == (export or pull)

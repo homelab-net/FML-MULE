@@ -44,6 +44,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
 | [ ] | BB-96 | Serious | The standby's questions load the host's TAK server |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
+| [ ] | BB-97 | Serious | Someone who joins just before a takeover loses their account |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -520,6 +521,8 @@ A row is ticked once the fix has been retested on both nodes.
   3.5 s on the same node when idle. Preparing it ahead would save less than 5 s with a good
   supply, for files that could be out of date. The network files are now written by one
   process instead of 13, which saves 1 s.
+- **Result with those fixes (same day):** 269 s when mule 1 took over. Two virtual phones
+  with ATAK came back after 281 s, and a joint restart took 191 s. Mule 2 is untested.
 - **Still to check:** three takeovers onto mule 2 with a good power supply.
 
 ## BB-96: The standby's questions load the host's TAK server
@@ -536,3 +539,18 @@ A row is ticked once the fix has been retested on both nodes.
 - **Affects BB-94's results:** the bench tool ran during those takeovers, so they may have
   been faster without it.
 - **Not changed:** anyone on the Wi-Fi can load the TAK server the same way.
+
+## BB-97: Someone who joins just before a takeover loses their account
+
+- **What the person would see:** they joined, saw the map, and minutes later their app
+  cannot connect. The new host has never heard of them.
+- **Evidence:** the code, 2026-12-22. The host writes a copy every 5 minutes, and at once
+  after a block or a new Wi-Fi password, but not after someone joins.
+- **Fix:** a new account or a new phone file asks for a copy. `ftx-join-copy.path` starts
+  it, 5 s later, so that a group joining together costs one copy. Someone who joins while
+  a copy is being made gets another. The standby looks for a new copy every 30 s.
+- **Not covered:** a host lost in the first minute or so after someone joined, before the
+  standby has fetched the copy.
+- **Tests:** `test_ftx_setup.py`, `test_ftx_render.py`.
+- **Retest:** on two nodes, join, wait 1 minute, cut the host. The person connects to the
+  new host.

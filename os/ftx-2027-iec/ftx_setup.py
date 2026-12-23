@@ -1074,6 +1074,9 @@ def record_parts(
         db.close()
 
 
+#: Beside the staging folder while someone's new account waits to be copied to the
+#: standby; ftx-join-copy.service removes it.
+COPY_DUE = "copy-due"
 #: The wizard's request to the root step, and the same file once that step has
 #: taken it. A request made meanwhile waits under the first name.
 REQUEST = "request.json"
@@ -4091,6 +4094,7 @@ class Wizard:
                 files = ftx_person.connection_files(api, name, host)
         except (OSError, http.client.HTTPException, ftx_person.PersonError) as e:
             raise SetupError(f"no phone file was made: {e}") from e
+        self.copy_due()
         url = f"https://{host}{FILE_PREFIX}{self.links.add(name, files)}"
         return page(
             f"Phone file for {name}",
@@ -4153,7 +4157,20 @@ class Wizard:
             with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
                 api.post("/api/user/delete", {"username": name})
             raise SetupError(busy) from e
+        self.copy_due()
         return self.links.add(name, files, password)
+
+    def copy_due(self) -> None:
+        """Ask for a new standby copy now, for whoever just got an account.
+
+        The next one is up to 5 minutes away, and a host lost before it takes the
+        account with it. ftx-join-copy.path waits for this file. Without it the
+        person has still joined, so a failure is only written down.
+        """
+        try:
+            (self.staging.parent / COPY_DUE).touch()
+        except OSError as e:
+            print(f"standby copy not asked for: {e}", file=sys.stderr)
 
     def service_host(self) -> str:
         """Return the TAK host's name, as a phone is told it."""
@@ -4493,6 +4510,7 @@ class Wizard:
         except (OSError, http.client.HTTPException) as e:
             raise SetupError("the TAK server did not answer; nobody was added") from e
         self.added += [n for n, _pw, outcome in rows if outcome == "created"]
+        self.copy_due()
         trs = "".join(
             f"<tr><td>{html.escape(n)}</td><td><code>{html.escape(pw)}</code></td>"
             f"<td>{html.escape(o)}</td></tr>"
