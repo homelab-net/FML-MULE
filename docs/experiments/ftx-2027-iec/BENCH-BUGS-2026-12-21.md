@@ -39,6 +39,8 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-88 | Serious | The join page shows its map buttons as code |
 | [ ] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
+| [ ] | BB-100 | Blocker | A person's own radio is on another frequency than the nodes |
+
 | [ ] | BB-97 | Serious | Someone who joins just before a takeover loses their account |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 
@@ -442,6 +444,26 @@ A row is ticked once the fix has been retested on both nodes.
   host that is further behind than itself until then: 30 s back in this run.
 - **Retest:** restart both nodes without internet, with one phone. Both are within 2 s
   of the phone within 6 minutes.
+
+## BB-100: A person's own radio is on another frequency than the nodes
+
+- **What the person would see:** they scan the channel QR code, the app shows the right
+  channel, and nobody hears them.
+- **Evidence:** 2026-12-22, two Pi 4B, one radio each, firmware 2.7.26. Both nodes'
+  radios had frequency slot 20 set, from earlier bench work: 906.875 MHz, which the
+  public mesh uses. The QR code names no slot. A radio with none takes it from the
+  channel's name, which here gives slot 9, 904.125 MHz. Read from the radios and from
+  the firmware's source. No third radio was tried.
+- **Cause:** `ftx_radio.py` did not set or check the slot. LoRa tests passed because both
+  nodes had the same old setting.
+- **Fix:** every radio this sets up, and the QR code, use slot 72, 919.875 MHz. A radio on
+  another slot, or with an exact frequency or offset set, is reported and set again.
+- **Checked:** 2026-12-22, two Pi 4B on slot 72: 5 pins with a note and an edit of each
+  crossed 10 of 10 each way. One node's radio stood in for a phone's own.
+  In 30 minutes one node heard the other's radio throughout (50 packets) and no public
+  radio.
+- **Retest:** a phone's own radio, set up from the QR code only, is heard by a node and
+  hears it.
 
 ## BB-97: Someone who joins just before a takeover loses their account
 

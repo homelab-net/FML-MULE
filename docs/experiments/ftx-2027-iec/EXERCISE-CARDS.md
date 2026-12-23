@@ -69,6 +69,8 @@ available.
 - Firmware 2.7.26, role **CLIENT**. Not TAK or TAK_TRACKER.
 - Scan the channel QR code the administrator shows, inside the Meshtastic
   app. Not with the camera app.
+- If the app asks, choose **Replace**, not Add: the code also carries our own
+  frequency, and a radio on another one hears nobody.
 - iPhone, Meshtastic app, Settings, TAK Server: Read-Only Mode **off**; do
   **not** press "Fix Channel".
 - Out of Wi-Fi range, positions and chat still reach the team over the radio,
