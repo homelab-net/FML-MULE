@@ -1135,13 +1135,13 @@ def test_network_install_preserves_previous_file_on_write_failure(
 ) -> None:
     import subprocess
 
-    # Exercise the installer's copy loop alone, redirected into a disposable root.
+    # Exercise the installer's own step alone, redirected into a disposable root.
     script = (EX.parent / "install.sh").read_text()
-    loop = script[script.index('(cd "$render" && find . -type f -print)') :]
-    loop = loop[: loop.index('\nrm -rf "$render"')]
-    target = '"/${f#./}"'
-    assert target in loop
-    loop = loop.replace(target, '"$root/${f#./}"')
+    step = script[script.index("publish_network() {") :]
+    step = step[: step.index("\n}\n") + 3]
+    call = 'publish_network "$render/etc/systemd/network" /etc/systemd/network'
+    assert f"\n{call}\n" in script
+    step += call.replace(" /etc", ' "$root"/etc')
     root = tmp_path / "node"
     staged = tmp_path / "staged"
     source = staged / "etc/systemd/network" / template
@@ -1149,11 +1149,11 @@ def test_network_install_preserves_previous_file_on_write_failure(
     live = root / source.relative_to(staged)
 
     def apply(limit: str = "") -> int:
-        return subprocess.run(  # noqa: S603 - repository installer loop, isolated target
+        return subprocess.run(  # noqa: S603 - repository installer step, isolated target
             [
                 "/bin/bash",
                 "-euc",
-                "HERE=$1; render=$2; root=$3\n" + limit + loop,
+                "HERE=$1; render=$2; root=$3\n" + limit + step,
                 "test-install",
                 EX.parent,
                 staged,

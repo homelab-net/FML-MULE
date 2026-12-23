@@ -155,6 +155,29 @@ ListenStream=127.0.0.1:4369'
   systemctl start epmd.socket rabbitmq-server
 }
 
+# publish_network FROM TO: move the rendered networkd files into place.
+# O-11: an interrupted install -D can leave networkd an empty file. Publish one
+# complete public definition at a time, in one process: one for each file took 1 s
+# more on a Pi 4 (BB-94).
+publish_network() {
+  python3 - "$HERE" "$1" "$2" <<'PYEOF'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from ftx_durable import publish_record
+
+source, target = map(Path, sys.argv[2:])
+target.mkdir(parents=True, exist_ok=True)
+for made in sorted(source.glob("*")):
+    if made.suffix in (".netdev", ".network", ".link"):
+        publish_record(
+            target / made.name, made.read_text(encoding="utf-8"), public=True
+        )
+        made.unlink()
+PYEOF
+}
+
 # A node that changes role ends by restarting, and stopping the broker is 8 s of
 # that (BB-94). Nothing needs it by then, so it stops while the rest is written,
 # and starts again with the node.
@@ -742,6 +765,7 @@ if [ "$ROLE" = authority ] && [ -d "$OTS_HOME/ca/ftx-browser" ]; then
     say "browser TLS leaf invalid; retaining existing OTS certificate (not browser-trusted)"
   fi
 fi
+publish_network "$render/etc/systemd/network" /etc/systemd/network
 # File by file, with explicit modes. Never copy the render root itself: it is a
 # mktemp directory (mode 0700), and copying it onto / with its metadata made /
 # unreadable to every non-root user in the first laboratory run (2026-12-13).
@@ -749,22 +773,6 @@ fi
   mode=0644
   case "$f" in ./etc/hostapd/ftx.conf | ./etc/wpa_supplicant/* | ./etc/fml-ftx/nodes.key) mode=0600 ;; esac
   case "$f" in
-    ./etc/systemd/network/*.netdev | ./etc/systemd/network/*.network | ./etc/systemd/network/*.link)
-      # O-11: an interrupted install -D can leave networkd an empty file.
-      # Publish one complete public definition at a time.
-      python3 - "$HERE" "$render/$f" "/${f#./}" <<'PYEOF'
-import sys
-from pathlib import Path
-
-sys.path.insert(0, sys.argv[1])
-from ftx_durable import publish_record
-
-source, target = map(Path, sys.argv[2:])
-target.parent.mkdir(parents=True, exist_ok=True)
-publish_record(target, source.read_text(encoding="utf-8"), public=True)
-PYEOF
-      continue
-      ;;
     # Do not truncate the startup guards during the transition they protect.
     *.service.d/ftx-role.conf)
       if [ -e "$CONF/role.pending" ]; then

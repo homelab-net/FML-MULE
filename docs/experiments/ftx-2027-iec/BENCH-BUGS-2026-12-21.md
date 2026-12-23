@@ -516,6 +516,10 @@ A row is ticked once the fix has been retested on both nodes.
   minutes were over, and its answer took up to 5 s. It now starts early, so that the answer
   is in when they end, and an answer still starts the 3 minutes again. A check that found
   exactly 0 s left was put off by 15 s.
+- **Measured and left alone:** writing the configuration took 7 s of that takeover, and
+  3.5 s on the same node when idle. Preparing it ahead would save less than 5 s with a good
+  supply, for files that could be out of date. The network files are now written by one
+  process instead of 13, which saves 1 s.
 - **Still to check:** three takeovers onto mule 2 with a good power supply.
 
 ## BB-96: The standby's questions load the host's TAK server

@@ -21,7 +21,7 @@ STUB
   chmod +x "$BATS_TEST_TMPDIR/bin/systemctl"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   ots_flask() { echo "flask $*" >>"$CALLS"; }
-  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^bus_down_early() {$/,/^}$/p; /^no_cloud_init() {$/,/^}$/p; /^ots_patch() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
+  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^publish_network() {$/,/^}$/p; /^bus_down_early() {$/,/^}$/p; /^no_cloud_init() {$/,/^}$/p; /^ots_patch() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
     "$repo/os/ftx-2027-iec/install.sh")"
 }
 
@@ -174,4 +174,22 @@ cert() {
       *) echo "$line" && return 1 ;;
     esac
   done <<<"$output"
+}
+
+@test "every network file is published in one go, and other files are left" {
+  HERE="$repo/os/ftx-2027-iec" from="$BATS_TEST_TMPDIR/from" to="$BATS_TEST_TMPDIR/to"
+  mkdir -p "$from/br0.network.d" "$to"
+  for f in a.netdev b.network c.link; do echo "new $f" >"$from/$f"; done
+  echo old >"$to/b.network"
+  echo kept >"$from/br0.network.d/x.conf"
+  real=$(command -v python3)
+  printf '#!/bin/sh\necho python >>"%s"\nexec "%s" "$@"\n' "$CALLS" "$real" \
+    >"$BATS_TEST_TMPDIR/bin/python3"
+  chmod +x "$BATS_TEST_TMPDIR/bin/python3"
+  publish_network "$from" "$to"
+  [ "$(cat "$to"/*.*)" = "$(printf 'new %s\n' a.netdev b.network c.link)" ]
+  [ "$(stat -c %a "$to/b.network")" = 644 ]
+  # What is left goes the usual way, one file at a time.
+  [ "$(cd "$from" && find . -type f)" = "./br0.network.d/x.conf" ]
+  [ "$(calls)" = "python," ]
 }
