@@ -377,6 +377,17 @@ ARRIVED_MARKER = """        # FTX: show a phone who is there when it arrives (ft
 
             arrived(self, db)
 """  # noqa: E501
+#: EudHandler.on_message, when a phone cannot be written to.
+WRITE_FAILED = """            self.logger.error(f"{self.callsign}: {e}, closing socket")
+            self.close_connection()
+"""
+WRITE_FAILED_HANG_UP = """            self.logger.error(f"{self.callsign}: {e}, closing socket")
+            # FTX: the thread that reads from the phone ends the session. An error
+            # here would cut the broker off before it is told (ftx_channel.py).
+            from opentakserver.ftx_channel import hang_up
+
+            hang_up(self.request)
+"""  # noqa: E501
 REPLACEMENTS = (
     (PUBLISH, PUBLISH_KNOWN),
     (
@@ -385,6 +396,7 @@ REPLACEMENTS = (
     ),
     (CONSUME.format(queue="uid"), CONSUME_NEWEST.format(queue="uid")),
     (END, END_SESSION),
+    (WRITE_FAILED, WRITE_FAILED_HANG_UP),
 )
 
 
