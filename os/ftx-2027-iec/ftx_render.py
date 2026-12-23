@@ -918,6 +918,9 @@ def plan(
             "etc/systemd/system/ftx-replica-export.timer": (
                 "units/ftx-replica-export.timer"
             ),
+            # A new account is copied at once, not at the next export.
+            "etc/systemd/system/ftx-join-copy.path": "units/ftx-join-copy.path",
+            "etc/systemd/system/ftx-join-copy.service": ("units/ftx-join-copy.service"),
             # Takes the host's address once no other host answers (BB-37).
             "etc/systemd/system/ftx-host-gate.service": "units/ftx-host-gate.service",
             # Says this host's takeover number to another host (BB-68).
