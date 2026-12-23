@@ -92,7 +92,7 @@ further:
 **Partly covered.** What is built and tested, all `SIMULATED` except the
 last item:
 
-- The host exports a copy every 5 minutes, and at once after a block or
+- The host exports a copy every 5 minutes, and at once after someone joins, a block or
   unblock; node 2 checks for a new one every 30 seconds and pulls it:
   the database, the CA with its key, OpenTAKServer's settings, uploads,
   the account blocklist and refused radios (`os/ftx-2027-iec/ftx_replica.py`

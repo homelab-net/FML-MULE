@@ -1,0 +1,14 @@
+# FTX 2027 experimental node ${node_name}: write a new standby copy after someone
+# joined. Started by ftx-join-copy.path. Rendered by ftx_render.py.
+[Unit]
+Description=Copy a new TAK account to the standby (FTX experimental)
+
+[Service]
+Type=oneshot
+# People join in groups: one copy for everyone within these seconds.
+ExecStart=/bin/sleep 5
+# Before the copy is made, so that a later account starts another.
+ExecStart=/bin/rm -f /var/lib/fml-ftx/setup/copy-due
+# restart and not start: a copy already being made may be from before the account,
+# and "start" would only wait for that one. systemctl waits until it is written.
+ExecStart=/usr/bin/systemctl restart ftx-replica-export.service

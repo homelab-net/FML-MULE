@@ -40,6 +40,8 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 | [ ] | BB-100 | Blocker | A person's own radio is on another frequency than the nodes |
+
+| [ ] | BB-97 | Serious | Someone who joins just before a takeover loses their account |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -458,3 +460,18 @@ A row is ticked once the fix has been retested on both nodes.
   another slot, or with an exact frequency or offset set, is reported and set again.
 - **Retest:** 10 of 10 messages each way between the nodes. Then a phone's own radio,
   set up from the QR code only, is heard by a node and hears it.
+
+## BB-97: Someone who joins just before a takeover loses their account
+
+- **What the person would see:** they joined, saw the map, and minutes later their app
+  cannot connect. The new host has never heard of them.
+- **Evidence:** the code, 2026-12-22. The host writes a copy every 5 minutes, and at once
+  after a block or a new Wi-Fi password, but not after someone joins.
+- **Fix:** a new account or a new phone file asks for a copy. `ftx-join-copy.path` starts
+  it, 5 s later, so that a group joining together costs one copy. Someone who joins while
+  a copy is being made gets another. The standby looks for a new copy every 30 s.
+- **Not covered:** a host lost in the first minute or so after someone joined, before the
+  standby has fetched the copy.
+- **Tests:** `test_ftx_setup.py`, `test_ftx_render.py`.
+- **Retest:** on two nodes, join, wait 1 minute, cut the host. The person connects to the
+  new host.
