@@ -471,4 +471,6 @@ A row is ticked once the fix has been retested on both nodes.
   that ended the broker connection before anyone was told.
 - **Fix:** that thread now only hangs up. The thread that reads from the phone sees the
   end and closes the session, as it does for any other phone (`ftx_channel.hang_up`).
-- **Retest:** 20 simulated phones leave together, and none stays "Connected".
+- **Checked:** 2026-12-23, a Pi 4B, 20 simulated phones leaving in the same second, half
+  of them without closing, three times: all 60 were "Disconnected" within 15 s. At least
+  14 writes failed as they left, and no broker connection was lost (17 before).
