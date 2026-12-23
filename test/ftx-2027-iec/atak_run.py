@@ -9,7 +9,7 @@ and phones of 720 x 1600. The result is ``SIMULATED``.
     atak_run.py --apk FILE --phone emulator-5554=ann.zip --phone emulator-5556=bob.zip
 
 The files hold identities: keep them out of the repository, and delete the people
-from the node afterwards. Positions are in the sea at 0, 0.
+from the node afterwards. Positions are in the sea, near 0, 0.
 """
 
 from __future__ import annotations
@@ -32,6 +32,8 @@ SIZE = "720x1600"
 #: Buttons ATAK draws without a name, on a phone of SIZE held sideways.
 MENU, CONTACTS, LOCAL_SD, COPY = (1552, 97), (928, 92), (400, 376), (600, 496)
 TEAM_CHAT, CHAT_LINE, CHAT_SEND = (1552, 262), (1150, 545), (1548, 539)
+#: ATAK takes exactly 0, 0 for a phone without GPS.
+AT_SEA = ("0.01", "0.01")
 #: ATAK reports a phone that stands still every 30 s or so.
 WAIT_S = 60.0
 
@@ -122,16 +124,23 @@ class Phone:
         """Whether these exact words are on the screen."""
         return any(text == words for text, _, _ in self.see())
 
-    def press(self, words: str, tries: int = 4, *, scroll: bool = False) -> None:
-        """Touch the thing with these words, looking further down if asked."""
+    def look_for(
+        self, words: str, tries: int = 4, *, scroll: bool = False
+    ) -> list[tuple[str, tuple[int, int], str]]:
+        """Return the screen once it holds these words; scroll to find them if asked."""
         for _ in range(tries):
-            for text, at, _ in self.see():
-                if text.casefold() == words.casefold():
-                    return self.tap(at)
+            seen = self.see()
+            if any(text.casefold() == words.casefold() for text, _, _ in seen):
+                return seen
             if scroll:
-                self.shell("input swipe 1200 540 1200 330 500")
+                self.shell("input swipe 1200 540 1200 400 500")
             time.sleep(1)
         raise RunError(f"{self.callsign}: there is no {words!r} on the screen")
+
+    def press(self, words: str, tries: int = 4, *, scroll: bool = False) -> None:
+        """Touch the thing with these words."""
+        seen = self.look_for(words, tries, scroll=scroll)
+        self.tap(next(at for t, at, _ in seen if t.casefold() == words.casefold()))
 
     def install(self, apk: Path) -> None:
         """Put a clean ATAK on the phone and pass its first screens."""
@@ -144,7 +153,7 @@ class Phone:
             raise RunError(f"{self.serial}: ATAK did not install")
         self.shell(f"appops set --uid {APP} MANAGE_EXTERNAL_STORAGE allow")
         self.shell(f"dumpsys deviceidle whitelist +{APP}")
-        self.adb("emu", "geo", "fix", "0", "0")
+        self.adb("emu", "geo", "fix", *AT_SEA)
         self.shell(f"am start -n {APP}/com.atakmap.app.ATAKActivityCiv")
         time.sleep(8)
         self.press("I agree.")
@@ -156,10 +165,10 @@ class Phone:
         self.adb("push", str(self.package), f"/sdcard/Download/{name}")
         try:
             self.tap(MENU)
-            self.press("Import", tries=9, scroll=True)
+            self.press("Import", tries=14, scroll=True)
             self.tap(LOCAL_SD, pause=3)
-            self.press("Download", tries=9, scroll=True)
-            self.tap(box_beside(self.see(), name))
+            self.press("Download", tries=14, scroll=True)
+            self.tap(box_beside(self.look_for(name, tries=20, scroll=True), name))
             self.press("OK")
             self.tap(COPY, pause=5)
         finally:
