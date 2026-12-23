@@ -522,6 +522,7 @@ def sync(
     request({"places": listed | {"layers": known, "files": files}})
     return True
 
+
 def main(argv: list[str]) -> int:
     """Rewrite the places page after an update (install.sh)."""
     if argv != ["refresh"]:
