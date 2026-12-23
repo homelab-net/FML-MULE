@@ -39,6 +39,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-88 | Serious | The join page shows its map buttons as code |
 | [ ] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
+| [ ] | BB-97 | Serious | Someone who joins just before a takeover loses their account |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [ ] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -480,3 +481,18 @@ A row is ticked once the fix has been retested on both nodes.
   tap **Keep** when Chrome warns that the file cannot be downloaded securely: this page
   is plain HTTP, and Chrome warned for `places.zip`.
 - **Retest:** update a node that has places, then read the page.
+
+## BB-97: Someone who joins just before a takeover loses their account
+
+- **What the person would see:** they joined, saw the map, and minutes later their app
+  cannot connect. The new host has never heard of them.
+- **Evidence:** the code, 2026-12-22. The host writes a copy every 5 minutes, and at once
+  after a block or a new Wi-Fi password, but not after someone joins.
+- **Fix:** a new account or a new phone file asks for a copy. `ftx-join-copy.path` starts
+  it, 5 s later, so that a group joining together costs one copy. Someone who joins while
+  a copy is being made gets another. The standby looks for a new copy every 30 s.
+- **Not covered:** a host lost in the first minute or so after someone joined, before the
+  standby has fetched the copy.
+- **Tests:** `test_ftx_setup.py`, `test_ftx_render.py`.
+- **Retest:** on two nodes, join, wait 1 minute, cut the host. The person connects to the
+  new host.
