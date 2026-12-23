@@ -40,6 +40,8 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
+| [ ] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
+| [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
 
 A row is ticked once the fix has been retested on both nodes.
 
@@ -441,3 +443,27 @@ A row is ticked once the fix has been retested on both nodes.
   host that is further behind than itself until then: 30 s back in this run.
 - **Retest:** restart both nodes without internet, with one phone. Both are within 2 s
   of the phone within 6 minutes.
+
+## BB-98: An Android phone shows up under a name nobody knows
+
+- **Seen:** a person joined as `ccdroid1`. ATAK 5.5.1.8 connected, but the map and the
+  server's list showed the name ATAK had picked for itself at its first start.
+- **Cause:** the file OpenTAKServer makes has no callsign for ATAK.
+- **Fixed:** the node adds the person's callsign to ATAK's settings in that file
+  (`ftx_person.for_atak`).
+- **Limit:** ATAK ignores a second import of the same package, so someone who joined
+  before this fix sets the name in ATAK's own settings.
+- **Retest:** join with a new Android phone. The team sees the callsign typed on the
+  join page.
+
+## BB-99: The Android steps name a menu that ATAK does not have
+
+- **Seen:** the page and the card said "Import Manager". In ATAK 5.5.1.8 the tool is
+  called "Import", sits low in a long menu, and opens at the top of the phone's
+  storage, not in Downloads.
+- **Tried:** the browser's **Open** button. For a `.zip`, Android finds no app. For a
+  `.dpk`, ATAK opens and then drops the file.
+- **Fixed:** the steps now share the file to ATAK from Chrome's Downloads list. On a
+  clean ATAK that connected the phone, named it and added both maps. `SIMULATED`:
+  Android 15 emulator, one version of ATAK and Chrome.
+- **Retest:** a person who has not used ATAK joins from the card, unaided.

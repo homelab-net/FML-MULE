@@ -1598,7 +1598,7 @@ def test_the_join_page_ends_with_the_map_once_there_is_one() -> None:
     assert "Satellite &lt;1&gt;" in page and "Add Map Source" in page
     assert "once for each map" in page
     assert "once for each map" not in r.map_steps(maps[:1], "iphone")
-    assert "Import Manager" in r.map_steps(maps, "android")
+    assert "<b>Share</b>, then <b>ATAK</b>" in r.map_steps(maps, "android")
     assert r.map_steps([], "iphone") == ""
 
 

@@ -153,9 +153,9 @@ def _manifest(*entries: str) -> bytes:
     ).encode()
 
 
-def ots_android_file(name: str = "ann") -> bytes:
+def ots_android_file(name: str = "ann", settings: bytes = b"<preferences/>") -> bytes:
     inner = {
-        f"{INNER}/preference.pref": b"<preferences/>",
+        f"{INNER}/preference.pref": settings,
         f"{INNER}/truststore-root.p12": b"made-up authority",
         f"{INNER}/{name}.p12": b"made-up certificate",
     }
@@ -173,7 +173,7 @@ def test_the_android_file_carries_the_node_s_map_sources() -> None:
     sources = {"aor-imagery": b"<customMapSource>1</customMapSource>",
                "aor-topo": b"<customMapSource>2</customMapSource>"}  # fmt: skip
     before_outer, before_inner = _open(ots_android_file())
-    outer, inner = _open(person.with_map_sources(ots_android_file(), sources))
+    outer, inner = _open(person.for_atak(ots_android_file(), "ann", sources))
     assert outer.read(person.MANIFEST) == before_outer.read(person.MANIFEST)
     for map_id, data in sources.items():
         assert inner.read(f"{INNER}/{map_id}.xml") == data
@@ -182,8 +182,8 @@ def test_the_android_file_carries_the_node_s_map_sources() -> None:
         f"{INNER}/{m}.xml" for m in sorted(sources)
     ]
     assert set(listed) == set(inner.namelist()) - {person.MANIFEST}
-    for kept in before_inner.namelist():  # the settings and certificates as made
-        if kept != person.MANIFEST:
+    for kept in before_inner.namelist():  # the certificates as made
+        if kept.endswith(".p12"):
             assert inner.read(kept) == before_inner.read(kept)
 
 
@@ -194,12 +194,30 @@ def test_the_android_file_carries_the_node_s_map_sources() -> None:
 )  # fmt: skip
 def test_a_file_laid_out_otherwise_is_refused(package: bytes) -> None:
     with pytest.raises(person.PersonError):
-        person.with_map_sources(package, {"aor-topo": b"<customMapSource/>"})
+        person.for_atak(package, "ann", {"aor-topo": b"<customMapSource/>"})
 
 
-def test_a_node_with_no_maps_hands_the_file_over_as_made() -> None:
-    made = ots_android_file()
-    assert person.with_map_sources(made, {}) == made
+def test_the_android_file_names_the_person() -> None:
+    """BB-98: ATAK kept the name it picked itself, and the map showed a stranger."""
+    names = {"class": "class java.lang.String"}
+    for settings in (
+        b"<preferences/>",
+        b"<?xml version='1.0' standalone='yes'?>\n<preferences>"
+        b'<preference version="1" name="cot_streams"><entry key="count">1</entry>'
+        b'</preference><preference version="1" name="com.atakmap.app_preferences">'
+        b'<entry key="repoStartupSync">true</entry></preference></preferences>',
+    ):
+        made = ots_android_file(settings=settings)
+        _, inner = _open(person.for_atak(made, "ann", {}))
+        root = ET.fromstring(inner.read(f"{INNER}/preference.pref"))  # noqa: S314
+        groups = root.findall("preference[@name='com.atakmap.app_preferences']")
+        assert len(groups) == 1
+        entry = groups[0].find("entry[@key='locationCallsign']")
+        assert entry is not None and entry.text == "ann"
+        assert entry.attrib == names | {"key": "locationCallsign"}
+        for other in ET.fromstring(settings).iter("entry"):  # noqa: S314
+            kept = root.find(f".//entry[@key='{other.get('key')}']")
+            assert kept is not None and kept.text == other.text
 
 
 def test_only_the_android_file_gets_the_maps_and_a_bad_one_still_connects(
@@ -226,7 +244,7 @@ def test_only_the_android_file_gets_the_maps_and_a_bad_one_still_connects(
     assert f"{INNER}/aor-topo.xml" in _open(got["android"])[1].namelist()
     broken = person.connection_files(Server(), "ann", "ots.ftx.lan")
     assert broken["android"] == person.APPS["android"].encode()  # handed over as made
-    assert "no maps" in capsys.readouterr().err
+    assert "no callsign or maps" in capsys.readouterr().err
 
 
 class PagedServer(Server):

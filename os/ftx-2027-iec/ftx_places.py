@@ -433,8 +433,8 @@ def page(listed: dict[str, Any]) -> str:
         f"{takes}</details>"
         "<details><summary>Android, ATAK</summary><ol>"
         f'<li><a href="{PACKAGE}">Download all places</a>, one file.</li>'
-        "<li>In ATAK open <b>Import Manager</b>, <b>Local SD</b>, and pick "
-        f"<b>{PACKAGE}</b> from Downloads.</li>"
+        "<li>In Chrome, tap the three dots, then <b>Downloads</b>. Beside "
+        f"<b>{PACKAGE}</b>, tap the three dots, <b>Share</b>, then <b>ATAK</b>.</li>"
         "<li>Show or hide each kind in the overlay list.</li></ol></details>"
         "<details><summary>Good to know</summary><ul>"
         "<li>On an iPhone a green circle with a number is several places close "
