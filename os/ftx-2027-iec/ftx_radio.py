@@ -26,11 +26,11 @@ Usage:
       Print the channel as a Meshtastic share link, for a phone app's QR scan.
 
 What it sets, each the value DEPLOYMENT-GUIDE.md section 7 already asks for by
-hand: the region, the LongFast preset at the default hop limit, role CLIENT,
-and channel 0 with the exercise's name, its 32-byte key and full position
-precision. A node's own gateway radio also gets channel 1, the nodes' channel,
-for the TAK host's heartbeat (B-26); a participant radio never does. Nothing
-else on the radio changes.
+hand: the region, the LongFast preset at the default hop limit, our own
+frequency slot, role CLIENT, and channel 0 with the exercise's name, its 32-byte
+key and full position precision. A node's own gateway radio also gets channel 1,
+the nodes' channel, for the TAK host's heartbeat (B-26); a participant radio never
+does. Nothing else on the radio changes.
 """
 
 from __future__ import annotations
@@ -63,6 +63,12 @@ MESHTASTIC_REGION = {"us-915": "US"}
 #: The firmware's default preset; the airtime figures in DEPLOYMENT-GUIDE.md
 #: section 7 (about 1 s per TAK position) assume it.
 MODEM_PRESET = "LONG_FAST"
+#: The frequency slot, 1 to 104 at US LongFast: 902.125 MHz + 0.25 MHz for each slot
+#: after the first (firmware 2.7.26, RadioInterface.cpp), so 919.875 MHz. Left at 0
+#: the radio picks a slot from the channel's name, and a slot set before stays, so
+#: two radios could be apart without a word. The public LongFast mesh is on slot 20,
+#: 906.875 MHz (TBR-RF-02 evidence, 2026-10-16), and HaLow is planned near 925 MHz.
+FREQUENCY_SLOT = {"US": 72}
 #: The firmware's default: two relays between any two radios (section 7).
 HOP_LIMIT = 3
 #: Full precision. The default 13 puts markers about 3 km off (section 7).
@@ -175,6 +181,9 @@ def apply(node: Any, want: Wanted) -> None:  # noqa: ANN401 - meshtastic is unty
     lora.use_preset = True
     lora.modem_preset = config_pb2.Config.LoRaConfig.ModemPreset.Value(MODEM_PRESET)
     lora.hop_limit = HOP_LIMIT
+    lora.channel_num = FREQUENCY_SLOT[want.region]
+    lora.override_frequency = 0
+    lora.frequency_offset = 0
     lora.tx_enabled = True
     node.writeConfig("lora")
     time.sleep(ADMIN_GAP_S)
@@ -237,6 +246,9 @@ def mismatches(node: Any, want: Wanted) -> list[str]:  # noqa: ANN401 - as apply
         ("region", lora_t.RegionCode.Name(lora.region), want.region),
         ("modem preset", lora_t.ModemPreset.Name(lora.modem_preset), MODEM_PRESET),
         ("hop limit", lora.hop_limit, HOP_LIMIT),
+        ("frequency slot", lora.channel_num, FREQUENCY_SLOT[want.region]),
+        ("exact frequency", lora.override_frequency, 0),
+        ("frequency offset", lora.frequency_offset, 0),
         ("transmit", lora.tx_enabled, True),
         (
             "role",
@@ -293,6 +305,7 @@ def channel_url(want: Wanted) -> str:
     cs.lora_config.modem_preset = lora_t.ModemPreset.Value(MODEM_PRESET)
     cs.lora_config.region = lora_t.RegionCode.Value(want.region)
     cs.lora_config.hop_limit = HOP_LIMIT
+    cs.lora_config.channel_num = FREQUENCY_SLOT[want.region]
     cs.lora_config.tx_enabled = True
     b = base64.urlsafe_b64encode(cs.SerializeToString()).decode().rstrip("=")
     return f"https://meshtastic.org/e/#{b}"
