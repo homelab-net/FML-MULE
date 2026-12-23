@@ -4109,3 +4109,63 @@ def test_starting_points_are_chosen_behind_the_admin_sign_in(tmp_path: Path) -> 
     ask("POST", cookie, csrf=csrf, do="share", name="Day one")
     assert json.loads(wiz.start_page.path.read_text())["name"] == "Day one"
     assert "Day one: 1 shared" in wiz.home("tok").decode()
+
+
+def test_a_new_account_is_copied_to_the_standby_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-97: whoever joined in the 5 minutes before a takeover lost the account."""
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    (conf / "node.json").write_text(json.dumps({"domain": "example.test"}))
+    wiz = _wizard(tmp_path, conf, lambda _body: None)
+    due = wiz.staging.parent / su.COPY_DUE
+    made: dict[str, bytes] = {"tak.zip": b"x"}
+    monkeypatch.setattr(su.ftx_person, "connection_files", lambda *_a: made)
+
+    listed = su.list_users
+    code = wiz.sign_up.turn_on()
+    person = {"code": code, "notice": "yes", "callsign": "Alpha"}
+    wiz.join(person)
+    assert due.exists()
+    due.unlink()
+    # Nobody new: nothing to copy.
+    with pytest.raises(su.SetupError):
+        wiz.join(person | {"code": "wrong"})
+    assert not due.exists()
+    wiz.users({"names": "Bravo"})
+    assert due.exists()
+    due.unlink()
+    monkeypatch.setattr(su, "list_users", lambda *_a: [("Bravo", True)])
+    wiz.phone_file({"name": "Bravo"})  # a new certificate
+    assert due.exists()
+    due.unlink()
+
+    # The person has joined even if the copy cannot be asked for.
+    monkeypatch.setattr(su, "list_users", listed)
+    monkeypatch.setattr(su.Path, "touch", _refuses)
+    assert wiz.join(person | {"callsign": "Charlie"})
+
+
+def _refuses(*_a: object, **_k: object) -> None:
+    raise PermissionError("read-only")
+
+
+def test_the_copy_after_joining_never_misses_a_later_account() -> None:
+    units = ROOT / "os/ftx-2027-iec/templates/units"
+    marker = f"/var/lib/fml-ftx/setup/{su.COPY_DUE}"
+    # PathExists= is looked at again when the service ends; PathChanged= is not.
+    assert f"\nPathExists={marker}\n" in (units / "ftx-join-copy.path").read_text()
+    steps = [
+        x.removeprefix("ExecStart=")
+        for x in (units / "ftx-join-copy.service").read_text().splitlines()
+        if x.startswith("ExecStart=")
+    ]
+    # Everyone who joins together, then the marker, then a copy from after that.
+    assert steps == [
+        "/bin/sleep 5",
+        f"/bin/rm -f {marker}",
+        "/usr/bin/systemctl restart ftx-replica-export.service",
+    ]
+    install = (ROOT / "os/ftx-2027-iec/install.sh").read_text()
+    assert install.count("ftx-replica-export.timer ftx-join-copy.path") == 2
