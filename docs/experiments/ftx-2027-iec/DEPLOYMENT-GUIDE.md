@@ -536,7 +536,8 @@ traffic; it needs no MULE and no phone. From the 2.7.26 firmware source:
   and GeoChat that the gateway and the phones' Meshtastic apps send (TAKPacket),
   Meshtastic text messages and radio positions. Nothing IP crosses LoRa: no maps,
   files, markers, enrollment or full TAK data.
-- **Settings:** firmware 2.7.26, US region, the same modem preset, the same
+- **Settings:** firmware 2.7.26, US region, the same modem preset, **frequency slot
+  72** (919.875 MHz, not the public mesh's slot 20), the same
   private channel and key, GPS optional. Role **CLIENT**, or **ROUTER** for a
   well-placed relay because a router always repeats.
 - **A ROUTER drops TAK traffic unless you change one setting.** When a radio
