@@ -59,7 +59,8 @@ available.
 ### Maps
 
 - **ATAK:** the maps come with the file you joined with. Tap the map icon at the
-  top, then **Mobile**, scroll to **Satellite** or **Topographic** and tap it. If you may leave Wi-Fi range, also ask the administrator for the
+  top, then **Mobile**, scroll to **Satellite** or **Topographic** and tap it.
+  If you may leave Wi-Fi range, also ask the administrator for the
   offline map file and open it with ATAK.
 - **iTAK:** save each map's file from the join page. In iTAK: Settings, Map
   Source, plus sign, **Add Map Source**, pick the file. Then use iTAK's

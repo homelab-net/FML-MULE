@@ -1091,7 +1091,8 @@ time the wizard's page is opened, so block from the wizard.
 
 - **ATAK, main path: the live map.** The ATAK file a person joins with
   already holds each map's live source (B-7, `SIMULATED` on ATAK 5.5.1.8), so after
-  joining they pick the map in ATAK's map list (the map icon, **Mobile**). Maps added after the file was
+  joining they pick the map in ATAK's map list (the map icon,
+  **Mobile**). Maps added after the file was
   made are not in it, and neither is anything in the iTAK file. Otherwise tap
   "live map" on the portal
   (`http://maps.<domain>/sources/<id>.xml`) and share the file from
