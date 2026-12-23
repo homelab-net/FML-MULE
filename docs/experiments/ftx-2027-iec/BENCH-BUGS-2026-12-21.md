@@ -509,7 +509,14 @@ A row is ticked once the fix has been retested on both nodes.
 - **Results with all nine fixes (same day, same nodes):** 269 s twice when mule 1 took
   over, 298 s when mule 2 did. All are inside the limit. Accounts and points in the last
   copy were kept each time, and a point sent a minute before the cut was lost each time.
-- **Still to check:** one takeover with the BB-96 fix.
+- **Result with the BB-96 fix (same day):** 307 s when mule 2 took over, over the limit.
+  Phones came back after 309 and 313 s. It spent about 30 s deciding and writing its new
+  files, 25 s restarting and 73 s starting, with its supply still reported as low.
+- **Two more fixes after that run:** the last question to the host started when the 3
+  minutes were over, and its answer took up to 5 s. It now starts early, so that the answer
+  is in when they end, and an answer still starts the 3 minutes again. A check that found
+  exactly 0 s left was put off by 15 s.
+- **Still to check:** three takeovers onto mule 2 with a good power supply.
 
 ## BB-96: The standby's questions load the host's TAK server
 

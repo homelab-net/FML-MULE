@@ -265,22 +265,48 @@ def time_left(
 def check_when_due(
     run: Callable[[], dict[str, Any]],
     left: Callable[[], float | None],
+    finish: Callable[[float], dict[str, Any]],
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    """Run a check; if the silence ends before the next one, wait and repeat it.
+    """Run a check; if the silence ends before the next one, finish it here.
 
-    The repeated check asks the host again and decides from nothing older, so a
-    host that came back meanwhile is still seen. The silence itself is not
-    shortened (BB-91).
+    ``finish`` gets the seconds left and runs a check that keeps asking the host
+    until they are over (ask_until). It starts one question early, so the answer
+    to the last one is in when the silence ends and not up to PROBE_TIMEOUT_S
+    later (BB-91, BB-94). The silence itself is not shortened.
     """
     got = run()
     if got.get("role") != "standby" or got.get("action") != "wait":
         return got
     due = left()
-    if due is None or not 0 < due <= CHECK_S:
+    # 0 counts: the silence can run out while the first question waits.
+    if due is None or due > CHECK_S:
         return got
-    sleep(due)
-    return run()
+    early = max(0.0, due - PROBE_TIMEOUT_S)
+    if early:
+        sleep(early)
+    return finish(due - early)
+
+
+def ask_until(
+    end: float,
+    answers: Callable[[float], bool],
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bool:
+    """Ask the host again and again until ``end``; True at its first answer.
+
+    ``answers`` gets how long that question may wait: never past the end by more
+    than a second, and never so short that a live host cannot answer.
+    """
+    while True:
+        remaining = end - clock()
+        if answers(min(PROBE_TIMEOUT_S, max(1.0, remaining))):
+            return True
+        remaining = end - clock()
+        if remaining <= 0:
+            return False
+        sleep(min(1.0, remaining))
 
 
 def keep_asking(
@@ -382,10 +408,12 @@ def gateway_listening_since(
     return parse_listening_since(shown)
 
 
-def tak_port_answers(address: str, port: int = TAK_PORT) -> bool:
+def tak_port_answers(
+    address: str, port: int = TAK_PORT, wait: float = PROBE_TIMEOUT_S
+) -> bool:
     """Whether the host's TAK port accepts a connection over HaLow."""
     try:
-        with socket.create_connection((address, port), PROBE_TIMEOUT_S):
+        with socket.create_connection((address, port), wait):
             return True
     except OSError:
         return False
@@ -801,6 +829,7 @@ def step(
     gate_file: Path = GATE_STATE,
     listening: Callable[[], float | None] = lambda: None,
     peer: Callable[[], int | None] = lambda: None,
+    clock: Callable[[], float] | None = None,
 ) -> dict[str, Any]:
     """Run one check and act on it; return what was decided.
 
@@ -808,6 +837,8 @@ def step(
     (gateway_listening_since); by default never, so silence alone moves
     nothing. ``peer`` gives the takeover number another host says over the mesh
     now, None when there is none (ftx_peer.py, BB-68).
+    ``clock`` is read again after the host was asked, so that the silence is
+    judged by the time then; without it, by ``now``, when the question began.
     """
     own = rp.epoch(state)
     record = read_json(outage_file) or {}
@@ -848,6 +879,7 @@ def step(
             "why": "verify the interrupted standby transfer before takeover",
         }
     # A heartbeat can arrive while the IP probe waits for a timeout.
+    judged = clock() if clock else now
     heartbeat = read_json(heartbeat_file)
     # The first transfer can be interrupted after committing its manifest.
     # Promotion finishes the verified rename under the replica lock.
@@ -855,7 +887,7 @@ def step(
         (replica / rp.PENDING).is_file() and (replica / rp.MANIFEST).is_file()
     )
     action, why = decide_standby(
-        now,
+        judged,
         record.get("halow_down_since"),
         heartbeat,
         have_copy,
@@ -981,18 +1013,30 @@ def main(argv: list[str] | None = None) -> int:
         )
         rp._run(["/opt/fml-ftx/repo/os/ftx-2027-iec/install.sh", "--configure"])
 
-    def run(now: float) -> dict[str, Any]:
+    def run(
+        now: float, probe: Callable[[str], bool] = tak_port_answers
+    ) -> dict[str, Any]:
         return step(
             now,
             node,
             deployment,
-            tak_port_answers,
+            probe,
             rp,
             lambda number: try_promote(rp, number, STATE),
             step_down,
             outage_file=FAILOVER_STATE,
             listening=gateway_listening_since,
             peer=heard_peer,
+            clock=time.monotonic,
+        )
+
+    def finish(seconds: float) -> dict[str, Any]:
+        start = time.monotonic()
+        return run(
+            start,
+            lambda address: ask_until(
+                start + seconds, lambda wait: tak_port_answers(address, wait=wait)
+            ),
         )
 
     def left() -> float | None:
@@ -1010,6 +1054,7 @@ def main(argv: list[str] | None = None) -> int:
             clock=time.monotonic,
         ),
         left,
+        finish,
     )
     print(json.dumps({"ev": "failover check", **got}))
     return 0

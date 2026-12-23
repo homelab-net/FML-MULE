@@ -65,25 +65,102 @@ def test_a_check_near_the_end_of_the_silence_waits_for_it() -> None:
     assert left(NOW, NOW - S, {"heard_monotonic": "x"}, LONG_AGO) is None
 
     slept: list[float] = []
+    asked: list[float] = []
+    done = {"role": "standby", "action": "promote"}
 
-    def ran(first: dict[str, Any], due: float | None) -> list[dict[str, Any]]:
-        """Return each check made when the first one says this."""
+    def ran(first: dict[str, Any], due: float | None) -> bool:
+        """Whether the check is finished here when the first one says this."""
         slept.clear()
-        made: list[dict[str, Any]] = []
+        asked.clear()
 
-        def run() -> dict[str, Any]:
-            made.append(first if not made else {"role": "standby", "action": "promote"})
-            return made[-1]
+        def finish(seconds: float) -> dict[str, Any]:
+            asked.append(seconds)
+            return done
 
-        assert fo.check_when_due(run, lambda: due, slept.append) is made[-1]
-        return made
+        got = fo.check_when_due(lambda: first, lambda: due, finish, slept.append)
+        assert got is (done if asked else first)
+        return bool(asked)
 
     waits = {"role": "standby", "action": "wait"}
-    assert len(ran(waits, 9.0)) == 2 and slept == [9.0]
-    for due in (None, 0.0, fo.CHECK_S + 0.1):
-        assert len(ran(waits, due)) == 1 and slept == []
-    for done in ({"role": "standby", "action": "promote"}, {"role": "host"}):
-        assert len(ran(done, 9.0)) == 1 and slept == []
+    early = fo.PROBE_TIMEOUT_S
+    # The last question starts early, and its answer is in when the silence ends.
+    assert ran(waits, 9.0) and slept == [9.0 - early] and asked == [early]
+    assert ran(waits, 2.0) and slept == [] and asked == [2.0]
+    # It ran out while the first question waited: this was put off by 15 s.
+    assert ran(waits, 0.0) and slept == [] and asked == [0.0]
+    for due in (None, fo.CHECK_S + 0.1):
+        assert not ran(waits, due) and slept == []
+    for first in (dict(done), {"role": "host"}):
+        assert not ran(first, 9.0) and slept == []
+
+
+def test_the_last_questions_go_on_until_the_silence_ends() -> None:
+    """An answer in the last second still counts; no answer costs no more time."""
+
+    def ask(end: float, takes: float, back_at: float) -> tuple[bool, float]:
+        now = [0.0]
+
+        def answers(wait: float) -> bool:
+            assert wait >= 1.0  # a live host has time to answer
+            if now[0] >= back_at:
+                return True
+            now[0] += min(wait, takes)
+            return False
+
+        def sleep(seconds: float) -> None:
+            now[0] += seconds
+
+        return fo.ask_until(end, answers, lambda: now[0], sleep), now[0]
+
+    never = float("inf")
+    for takes in (0.0, 0.4, 3.1, 60.0):  # refused, unreachable, or no reply at all
+        came, at = ask(5.0, takes, never)
+        assert not came and 5.0 <= at <= 6.0
+    assert ask(5.0, 0.0, 4.0) == (True, 4.0)
+    came, at = ask(0.0, 60.0, never)  # already over: asked once more all the same
+    assert not came and at == 1.0
+
+
+def test_the_silence_is_judged_after_the_last_question(tmp_path: Path) -> None:
+    """Judged by when the question began, it was 5 s short, and 15 s were lost."""
+    state = _standby_files(tmp_path)
+    beat = tmp_path / "hb.json"
+    now = [NOW]
+
+    def check(answer: bool, heard: float, **more: Any) -> str:  # noqa: ANN401
+        beat.write_text(json.dumps(hb(0) | {"heard_monotonic": heard}))
+        outage = state / fo.FAILOVER_STATE.name
+        outage.write_text(json.dumps({"halow_down_since": NOW - S + 5}))
+        now[0] = NOW
+
+        def probe(_address: str) -> bool:
+            now[0] += 5
+            return answer
+
+        return fo.step(
+            NOW,
+            STANDBY,
+            DEP,
+            probe=probe,
+            rp=rp,
+            promote=lambda _number: 1,
+            step_down=lambda _hb: None,
+            state=state,
+            outage_file=outage,
+            heartbeat_file=beat,
+            listening=listening,
+            **more,
+        )["action"]
+
+    def clock() -> float:
+        return now[0]
+
+    assert check(False, NOW - S, clock=clock) == "promote"
+    assert check(False, NOW - S) == "wait"  # not a second under the 3 minutes
+    assert check(True, NOW - S, clock=clock) == "wait"  # it answered
+    assert check(False, NOW + 4, clock=clock) == "wait"  # heard on LoRa meanwhile
+    main = inspect.getsource(fo.main)
+    assert "clock=time.monotonic," in main.split("def run(")[1].split("def finish(")[0]
 
 
 def test_a_silence_is_noticed_between_checks() -> None:
@@ -521,7 +598,9 @@ def test_wall_clock_step_cannot_manufacture_silence(
         outage_file: Path,
         listening: object,
         peer: object,
+        clock: Callable[[], float],
     ) -> dict:
+        assert clock() == monotonic
         assert listening is fo.gateway_listening_since  # what main passes
         assert peer is fo.heard_peer
         return real_step(
@@ -536,6 +615,7 @@ def test_wall_clock_step_cannot_manufacture_silence(
             beat,
             outage_file=outage_file,
             listening=lambda: NOW - S,
+            clock=clock,
         )
 
     monkeypatch.setattr(fo, "step", check)
