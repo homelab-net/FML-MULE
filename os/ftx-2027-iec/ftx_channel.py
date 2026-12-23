@@ -27,7 +27,9 @@ new session's included. ``newest_first`` and ``end_session`` fix the two halves.
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import socket
 import threading
 import time
 from collections.abc import Callable
@@ -92,6 +94,17 @@ def newest_first() -> dict[str, int]:
     32-bit value for six years.
     """
     return {"x-priority": int(time.monotonic() * 10)}
+
+
+def hang_up(link: Any) -> None:  # noqa: ANN401
+    """Make the thread that reads from this phone see the end of the connection.
+
+    Called on the broker loop's thread. OpenTAKServer closed the session from there,
+    and closing a link that is already dead raised an error that ended the broker's
+    connection first: 12 of 20 phones that left together stayed "connected" (BB-102).
+    """
+    with contextlib.suppress(OSError):
+        link.shutdown(socket.SHUT_RDWR)
 
 
 def end_session(

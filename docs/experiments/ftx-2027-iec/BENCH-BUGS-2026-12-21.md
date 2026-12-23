@@ -42,6 +42,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-100 | Blocker | A person's own radio is on another frequency than the nodes |
 
 | [ ] | BB-97 | Serious | Someone who joins just before a takeover loses their account |
+| [ ] | BB-102 | Serious | Someone who drops out may still count as connected |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 
 A row is ticked once the fix has been retested on both nodes.
@@ -479,3 +480,19 @@ A row is ticked once the fix has been retested on both nodes.
 - **Tests:** `test_ftx_setup.py`, `test_ftx_render.py`.
 - **Retest:** on two nodes, join, wait 1 minute, cut the host. The person connects to the
   new host.
+
+## BB-102: Someone who drops out may still count as connected
+
+- **What the person would see:** a teammate who has gone stays on the map without the
+  notice that they left, and for up to 10 minutes someone who joins is shown them too.
+- **Evidence:** 2026-12-22, a Pi 4B, 20 simulated phones that all disconnected within a
+  second: 12 stayed "Connected" in the server's list. After the host restarted, the
+  radios sent their old positions out over LoRa.
+- **Cause:** when a write to a phone failed, OpenTAKServer closed the session on the
+  message broker's own thread. The link was already dead, so closing it raised an error
+  that ended the broker connection before anyone was told.
+- **Fix:** that thread now only hangs up. The thread that reads from the phone sees the
+  end and closes the session, as it does for any other phone (`ftx_channel.hang_up`).
+- **Checked:** 2026-12-23, a Pi 4B, 20 simulated phones leaving in the same second, half
+  of them without closing, three times: all 60 were "Disconnected" within 15 s. At least
+  14 writes failed as they left, and no broker connection was lost (17 before).

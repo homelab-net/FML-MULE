@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -56,6 +59,13 @@ HANDLER += (
         if True:
 """
     + patch.END
+    + """
+    def on_message(self, unused_channel, basic_deliver, properties, body):
+        try:
+            self.request.send(body)
+        except BaseException as e:
+"""
+    + patch.WRITE_FAILED
     + """
     def parse_device_info(self):
         if True:
@@ -118,6 +128,33 @@ def test_the_wait_lets_the_first_event_bind_the_queues() -> None:
     handler.setup()
     assert handler.rabbit_channel is not None and handler.rabbit_channel.is_open
     assert time.monotonic() - started >= 0.25
+
+
+def test_a_failed_write_does_not_end_the_session_on_the_brokers_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scope: dict = {}
+    exec(  # noqa: S102
+        compile(patch.patch_eud_handler(HANDLER), "synthetic-EudHandler.py", "exec"),
+        {"sqlalchemy": None},
+        scope,
+    )
+    channel = _load("opentakserver.ftx_channel", ROOT / "ftx_channel.py")
+    monkeypatch.setitem(sys.modules, "opentakserver", types.ModuleType("opentakserver"))
+    monkeypatch.setitem(sys.modules, "opentakserver.ftx_channel", channel)
+
+    class Dead:
+        def send(self, _body: bytes) -> None:
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def shutdown(self, _how: int) -> None:
+            raise OSError(107, "Transport endpoint is not connected")
+
+    handler = scope["EudHandler"]()
+    handler.request, handler.callsign = Dead(), "BRAVO-1"
+    handler.logger = logging.getLogger("test")
+    handler.close_connection = lambda: pytest.fail("ended on the broker's thread")
+    handler.on_message(None, None, None, b"<event/>")  # raises nothing
 
 
 def test_a_clash_is_recorded_newest_first_and_kept_short(tmp_path: Path) -> None:
