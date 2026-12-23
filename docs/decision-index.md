@@ -94,7 +94,7 @@ that "decided and built" and "decided, not yet built" stay apart.
 | `FML-ADR-089` | SELECTED | *not yet* | `docs/ROADMAP-DEV.md`, `docs/evidence/findings/GAP-09H/2026-09-26-operator-procedure.md`, `docs/evidence/findings/GAP-09H/2026-10-04-m1-runtime-on-the-image-decision-packet.md`, `docs/evidence/findings/GAP-09H/README.md` |
 | `FML-ADR-090` | PROPOSED | `os/ftx-2027-iec/ftx_join.py` | `docs/experiments/ftx-2027-iec/DEPLOYMENT-GUIDE.md`, `docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md` |
 | `FML-ADR-091` | SUPERSEDED | *not yet* | `services/map/serving-across-the-mesh.md` |
-| `FML-ADR-092` | SELECTED | `os/ftx-2027-iec/ftx_places.py`, `os/ftx-2027-iec/ftx_render.py`, `os/ftx-2027-iec/ftx_setup.py`, `test/unit/test_ftx_mesh.py`, `test/unit/test_ftx_setup.py` | `docs/experiments/ftx-2027-iec/DECISIONS-AND-GAPS.md`, `docs/experiments/ftx-2027-iec/DEPLOYMENT-GUIDE.md`, `docs/experiments/ftx-2027-iec/DEVELOPMENT-HANDOFF.md`, `docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md`, `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`, `os/ftx-2027-iec/README.md` |
+| `FML-ADR-092` | SELECTED | `os/ftx-2027-iec/ftx_places.py`, `os/ftx-2027-iec/ftx_render.py`, `os/ftx-2027-iec/ftx_setup.py`, `test/unit/test_ftx_mesh.py`, `test/unit/test_ftx_setup.py` | `docs/experiments/ftx-2027-iec/DECISIONS-AND-GAPS.md`, `docs/experiments/ftx-2027-iec/DEPLOYMENT-GUIDE.md`, `docs/experiments/ftx-2027-iec/DEVELOPMENT-HANDOFF.md`, `docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md`, `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`, `os/ftx-2027-iec/README.md`, `test/ftx-2027-iec/README.md` |
 
 ## Trades
 
