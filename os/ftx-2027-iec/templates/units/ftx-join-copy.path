@@ -1,0 +1,13 @@
+# FTX 2027 experimental node ${node_name}: copy a new account to the standby
+# without waiting for the 5 minute timer. Rendered by ftx_render.py.
+[Unit]
+Description=Watch for a new TAK account to copy to the standby (FTX experimental)
+ConditionPathExists=!/etc/fml-ftx/setup-mode
+
+[Path]
+# Looked at again when the service ends (see ftx-start-points.path), so someone who
+# joins during a copy gets the next one.
+PathExists=/var/lib/fml-ftx/setup/copy-due
+
+[Install]
+WantedBy=multi-user.target
