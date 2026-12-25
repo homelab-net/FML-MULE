@@ -8,7 +8,7 @@ set or the new one and never a mix of two areas.
 
 The setup page's service, user ftx-setup, downloads (Fetch) and asks for the
 install; ftx_setup.py apply, as root, does it (install). An access node copies
-the host's set (sync), over the Wi-Fi mesh or a cable only (FML-ADR-091).
+the host's set (sync), over the Wi-Fi mesh, HaLow or a cable (FML-ADR-092).
 """
 
 from __future__ import annotations
@@ -489,8 +489,8 @@ def sync(
 ) -> bool:
     """Ask for the host's set when it is newer than this node's; True if so.
 
-    check() raises unless the route to the host is one places may be copied
-    over (FML-ADR-091). A host with no set changes nothing here.
+    check() raises unless the route to the host is known: places may use any
+    of them (FML-ADR-092). A host with no set changes nothing here.
     """
     at = f"{base}/points/{CURRENT}"
     try:

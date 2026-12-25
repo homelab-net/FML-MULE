@@ -22,7 +22,7 @@ Commands:
   serve   the wizard itself, as user ftx-setup, on 127.0.0.1 behind nginx
   apply   as root: install the maps a pull left in staging (ftx-maps-apply.path)
   sync    an access node: copy node A's maps into staging, then apply; over
-          the Wi-Fi mesh or a cable only, never HaLow (FML-ADR-091)
+          the Wi-Fi mesh or a cable only, never HaLow (FML-ADR-092)
   code    write a new setup code's hash and print the code once
 
 Privilege split. The wizard downloads into its own staging directory and asks
@@ -1432,9 +1432,12 @@ def pull_from_source(
 
 #: The bearers a node may copy the host's maps over: the 2.4/5 GHz Wi-Fi mesh
 #: radio or an Ethernet cable, never HaLow or LoRa (Program Owner, 2026-12-21,
-#: FML-ADR-091). A store is up to the 25 GB card limit, which would hold a
+#: FML-ADR-092). A store is up to the 25 GB card limit, which would hold a
 #: HaLow link, and the traffic sharing it, for days.
 MAP_COPY_BEARERS = frozenset({"wifi", "cable"})
+#: Places may cross HaLow as well: 32 MB at most (ftx_places.MAX_BYTES), under
+#: the 50 MB that may (Program Owner, 2026-12-22).
+PLACE_COPY_BEARERS = MAP_COPY_BEARERS | {"halow"}
 #: Bytes copied between checks that the path to the host is still one of those:
 #: a route can move to HaLow part way through a copy when the Wi-Fi link drops.
 ROUTE_CHECK_BYTES = 64 << 20
@@ -1496,23 +1499,26 @@ def check_path(
     staging: Path,
     waiting: str = SYNC_WAITING,
     what: str = "Maps",
+    allowed: frozenset[str] = MAP_COPY_BEARERS,
 ) -> None:
     """Raise PathRefused, saying why in staging, unless maps may go this way.
 
-    Places follow the same rule (FML-ADR-091), with their own note.
+    Places have their own note and may cross HaLow too (PLACE_COPY_BEARERS).
     """
     bearer = route()
-    if bearer in MAP_COPY_BEARERS:
+    if bearer in allowed:
         return
     why = (
         f"the route to the host leaves by {bearer}"
         if bearer
         else "the route to the host is not known"
     )
+    path, over = "a Wi-Fi mesh or cable path", "the Wi-Fi mesh or an Ethernet cable"
+    if "halow" in allowed:
+        path, over = "a path", "the Wi-Fi mesh, HaLow or an Ethernet cable"
     note = (
-        f"Waiting for a Wi-Fi mesh or cable path to the host: {why}. {what} are "
-        "copied only over the 2.4/5 GHz Wi-Fi mesh or an Ethernet cable "
-        "(FML-ADR-091); a part-copied map is kept and finished later.\n"
+        f"Waiting for {path} to the host: {why}. {what} are copied only over {over} "
+        "(FML-ADR-092); a part-copied map is kept and finished later.\n"
     )
     staging.mkdir(parents=True, exist_ok=True)
     (staging / waiting).write_text(note)
@@ -1569,7 +1575,7 @@ def sync(
 
     The Program Owner's rules: a node with normal internet downloads each map
     itself over WAN (2026-12-14); without it, it copies the host's store only
-    over the Wi-Fi mesh or a cable, never HaLow (2026-12-21, FML-ADR-091).
+    over the Wi-Fi mesh or a cable, never HaLow (2026-12-21, FML-ADR-092).
     route() names the bearer the route to the host leaves by; it is asked
     before each store is copied and every ROUTE_CHECK_BYTES during it, and any
     other answer raises PathRefused with the part copied kept. A copy resumes
@@ -1772,7 +1778,7 @@ def sync_places(
     """Copy the host's places if newer. Whatever goes wrong, maps still sync."""
 
     def check() -> None:
-        check_path(route, staging, ftx_places.WAITING, "Places")
+        check_path(route, staging, ftx_places.WAITING, "Places", PLACE_COPY_BEARERS)
 
     try:
         asked = ftx_places.sync(base, request_apply(staging), opener, check, folder)

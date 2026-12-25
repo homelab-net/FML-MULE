@@ -32,6 +32,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import http
 import io
 import json
 import os
@@ -42,13 +43,15 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ftx_uploads
 from ftx_durable import directory_lock, publish_record, sync_directory
 
 CONF = Path("/etc/fml-ftx")
@@ -61,8 +64,10 @@ INTERRUPTED = "transfer.pending"
 #: The header the standby presents; its value is REPLICA_TOKEN from the
 #: host's secrets. New wizard joins issue it only to the standby.
 TOKEN_HEADER = "X-FTX-Replica"  # noqa: S105 (a header name, not a secret)
-#: FML-ADR-071's out-of-SQL durable set, under OpenTAKServer's data folder.
-OTS_PATHS = ("config.yml", "ca", "uploads")
+#: FML-ADR-071's out-of-SQL durable set, under OpenTAKServer's data folder. The
+#: snapshot holds the first two; uploads travel one by one (ftx_uploads.py).
+SNAPSHOT_PATHS = ("config.yml", "ca")
+OTS_PATHS = (*SNAPSHOT_PATHS, ftx_uploads.FOLDER)
 #: The host's own files a replacement host needs, under /etc/fml-ftx.
 RADIO_LIST = "refused-radios.txt"  # B-18, written by ftx_setup.write_refused
 CONF_FILES = (
@@ -221,7 +226,7 @@ def export(
         info = tarfile.TarInfo("ots.dump")
         info.size, info.mtime = len(data), int(now())
         tar.addfile(info, io.BytesIO(data))
-        for name in OTS_PATHS:
+        for name in SNAPSHOT_PATHS:
             if (ots_home / name).exists():
                 tar.add(ots_home / name, arcname=f"ots/{name}")
         for name in CONF_FILES:
@@ -231,6 +236,9 @@ def export(
             # The gateway's own user can write in gw/: never follow a link there.
             if (state / name).is_file() and not (state / name).is_symlink():
                 tar.add(state / name, arcname=f"state/{name}")
+    ftx_uploads.export(
+        ots_home, out, _share_with_wizard, lambda p: _share_with_wizard(p, 0o750)
+    )
     manifest = {
         "created": _next_created(out / MANIFEST, epoch(state), int(now())),
         "sha256": sha256(tmp),
@@ -274,7 +282,8 @@ def serve(name: str, token: str, expected: str, replica: Path = REPLICA) -> Path
     The setup wizard calls this for /setup/replica/<name>; the comparison is
     constant-time, and a deployment without a token serves nothing.
     """
-    if name not in (SNAPSHOT, MANIFEST) or not expected:
+    known = name in (SNAPSHOT, MANIFEST, ftx_uploads.LIST)
+    if not (known or ftx_uploads.NAME.fullmatch(name)) or not expected:
         return None
     if not hmac.compare_digest(token.encode(), expected.encode()):
         return None
@@ -386,6 +395,48 @@ def recover_gateway(replica: Path, conf: Path) -> None:
         sync_directory(replica)
 
 
+def _asker(base_url: str, token: str) -> Callable[[str], BinaryIO]:
+    """Return a function that opens one of the host's copy files by name."""
+    from ftx_setup import host_opener
+
+    if not base_url.startswith("https://"):
+        raise ValueError("standby transfer requires HTTPS")
+    opener = host_opener(host_context())
+
+    def ask(name: str) -> BinaryIO:
+        req = urllib.request.Request(base_url + name)  # noqa: S310 (https, fixed base)
+        req.add_unredirected_header(TOKEN_HEADER, token)
+        return opener.open(req, timeout=FETCH_TIMEOUT_S)
+
+    return ask
+
+
+def pull_uploads(
+    base_url: str,
+    token: str,
+    route: Callable[[], str | None],
+    out: Path = REPLICA,
+    ask: Callable[[str], BinaryIO] | None = None,
+) -> str:
+    """Fetch the uploaded files this standby lacks; return what is left, or "".
+
+    Runs after pull(), so accounts and points are never behind a file, and a
+    failure here never fails that copy. A host of an older version answers 403
+    for the list and still has the uploads in its snapshot.
+    """
+    ask = ask or _asker(base_url, token)
+    try:
+        with ask(ftx_uploads.LIST) as r:
+            listing = r.read()
+        return ftx_uploads.pull(
+            listing, out, ask, route, lock=lambda: _replica_lock(out)
+        )
+    except urllib.error.HTTPError as e:
+        return "" if e.code == http.HTTPStatus.FORBIDDEN else f"not copied: {e}"
+    except (OSError, ValueError) as e:
+        return f"not copied: {e}"
+
+
 def pull(
     base_url: str,
     token: str,
@@ -393,6 +444,7 @@ def pull(
     fetch: Callable[[str], bytes] | None = None,
     *,
     conf: Path | None = None,
+    route: Callable[[], str | None] = lambda: None,
 ) -> str:
     """Fetch the host's newest snapshot into ``out``; return what happened.
 
@@ -401,20 +453,14 @@ def pull(
     SHA-256 does not match its manifest is refused and the old one kept.
     The installed standby supplies conf to update its fallback gateway.
     An archive-only caller leaves the running gateway alone.
+    A copy too large for HaLow waits, the old one kept, while route() says that
+    is the way to the host (ftx_uploads.too_large_for).
     """
     if fetch is None:
-        from ftx_setup import host_opener
-
-        if not base_url.startswith("https://"):
-            raise ValueError("standby transfer requires HTTPS")
-        opener = host_opener(host_context())
+        ask = _asker(base_url, token)
 
         def fetch(name: str) -> bytes:
-            req = urllib.request.Request(  # noqa: S310 (https, fixed base)
-                base_url + name
-            )
-            req.add_unredirected_header(TOKEN_HEADER, token)
-            with opener.open(req, timeout=FETCH_TIMEOUT_S) as r:
+            with ask(name) as r:
                 return r.read()
 
     have = out / MANIFEST
@@ -435,6 +481,13 @@ def pull(
         return "refused: invalid incoming or retained snapshot metadata"
     digest = manifest.get("sha256")
     retained = stored == manifest and archive.is_file() and sha256(archive) == digest
+    size = manifest.get("size")
+    if not retained and isinstance(size, int):
+        if ftx_uploads.too_large_for(size, route()):
+            return (
+                f"refused: {size // 1_000_000} MB is too large for HaLow; "
+                "it waits for the Wi-Fi mesh or a cable"
+            )
     data = None if retained else fetch(SNAPSHOT)
     if data is not None and hashlib.sha256(data).hexdigest() != digest:
         return "refused: the snapshot does not match its manifest"
@@ -562,6 +615,9 @@ def restore(
                 os.fstat(archive.fileno()), (replica / SNAPSHOT).stat()
             ):
                 raise SystemExit("snapshot changed during unpack; retry restore")
+        missing = ftx_uploads.restore(replica, tmp / "ots" / ftx_uploads.FOLDER)
+        if missing:
+            print(f"{missing} uploaded files had not reached this node")
         dump = tmp / "ots.dump"
         dump.chmod(0o600)
         # A fresh database owned by ots, then the host's objects created as ots
@@ -982,9 +1038,15 @@ def main(argv: list[str] | None = None) -> int:
         token = read_env(CONF / "secrets.env").get("REPLICA_TOKEN", "")
         if not token:
             raise SystemExit("no REPLICA_TOKEN in secrets.env: rejoin from the host")
-        got = pull(f"https://ots.{domain}/setup/replica/", token, conf=CONF)
+        from ftx_setup import host_bearer
+
+        url = f"https://ots.{domain}/setup/replica/"
+        got = pull(url, token, conf=CONF, route=host_bearer)
         print(json.dumps({"ev": "replica pull", "result": got}))
         refused = got.startswith("refused")
+        note = "" if refused else pull_uploads(url, token, host_bearer)
+        if note:
+            print(json.dumps({"ev": "replica uploads", "result": note}))
         # The status page shows this: a standby that keeps an old copy would
         # otherwise say nothing until it takes over with it.
         publish_record(

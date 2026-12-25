@@ -51,7 +51,7 @@ REPO = HERE.parents[1]
 #: The roles a node may take. "authority" runs the one predefined OpenTAKServer
 #: (tasking section 3: "One predefined authoritative OTS instance"); "access"
 #: extends the access network over HaLow, and the maps over the Wi-Fi mesh or a
-#: cable only (FML-ADR-091). Any node may carry a
+#: cable only (FML-ADR-092). Any node may carry a
 #: LoRa gateway: the authority's relays all the time, an access node's only
 #: while the authority cannot be reached, so each message crosses LoRa once.
 ROLES = ("authority", "access")
@@ -254,19 +254,24 @@ def resolve_ap(deployment: dict[str, Any], region: dict[str, Any]) -> dict[str, 
 CHANNELS_24 = (1, 6, 11)
 
 
-def node_ap(ap: dict[str, Any], index: int) -> dict[str, Any]:
+def node_ap(
+    ap: dict[str, Any], index: int, mesh_channel: object = None
+) -> dict[str, Any]:
     """Give each node its own 2.4 GHz channel, so nodes in range do not share one.
 
     Program Owner, 2026-12-18: the host (index 1) keeps the deployment's
     channel, the next node takes the next of 1, 6 and 11, and so on round
     them, so only a fourth node within range of the first shares its channel.
     Phones find the same network name on any channel. A 5 GHz access point
-    keeps the profile's one permitted channel.
+    keeps the profile's one permitted channel. A channel the mule-to-mule mesh
+    uses, if it is ever on 2.4 GHz, is left to it: an access point there would
+    share its air with every message between the nodes.
     """
     if ap["hw_mode"] != "g" or ap["channel"] not in CHANNELS_24:
         return ap
     first = ap["channel"]
-    order = (first, *(c for c in CHANNELS_24 if c != first))
+    order = [first, *(c for c in CHANNELS_24 if c != first)]
+    order = [c for c in order if c != mesh_channel]
     return {**ap, "channel": order[(index - 1) % len(order)]}
 
 
@@ -1231,8 +1236,11 @@ def render(
     """Write every file for one node under out/, and return what was written."""
     n = check(deployment, node, root)
     _check_secrets(n, secrets)
+    region = load_region(deployment["region"], root)
     ap = node_ap(
-        resolve_ap(deployment, load_region(deployment["region"], root)), n.index
+        resolve_ap(deployment, region),
+        n.index,
+        (region.get("wifi") or {}).get("mesh_channel"),
     )
     maps = resolve_maps(deployment)
     vals = values_for(deployment, n, maps, ap, secrets)
@@ -1250,7 +1258,6 @@ def render(
         lv = {"node_name": n.name, "name": name, "driver": MESH_LINK_DRIVERS[bearer]}
         p.write_text(_fill("mesh-radio.link", lv), "utf-8")
         written.append(p)
-    region = load_region(deployment["region"], root)
     links = resolve_mesh(deployment, region, n)
     for link in links:
         lv = {

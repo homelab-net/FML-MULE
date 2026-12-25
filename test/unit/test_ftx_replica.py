@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -71,13 +72,17 @@ def test_export_holds_the_durable_set_and_its_hash(tmp_path: Path) -> None:
         "ots.dump",
         "ots/config.yml",
         "ots/ca/ca-do-not-share.key",
-        "ots/uploads/pin.zip",
         "conf/ots-admin.env",
         "conf/secrets.env",
         "state/setup/nodes.json",
     ):
         assert want in names, want
     assert not any(n.startswith("ots/logs") for n in names)
+    # Uploads go file by file, so one cannot hold back accounts and points.
+    assert not any(n.startswith("ots/uploads") for n in names)
+    (listed,) = json.loads((out / "uploads.json").read_text())
+    assert listed["path"] == "pin.zip"
+    assert (out / "uploads" / listed["sha256"]).read_bytes() == b"example upload"
     # It holds the CA's private key: nobody but root and the wizard reads it.
     assert out.stat().st_mode & 0o007 == 0
     assert (out / rp.SNAPSHOT).stat().st_mode & 0o007 == 0
@@ -97,7 +102,9 @@ def _served(tmp_path: Path, tamper: bool = False) -> dict[str, bytes]:
     ots, conf, state = host_tree(tmp_path / "host")
     out = tmp_path / "host-replica"
     rp.export(out, ots, conf, state, dump=lambda: b"PGDMP-example")
-    files = {n: (out / n).read_bytes() for n in (rp.SNAPSHOT, rp.MANIFEST)}
+    names = [rp.SNAPSHOT, rp.MANIFEST, "uploads.json"]
+    names += [f"uploads/{p.name}" for p in (out / "uploads").iterdir()]
+    files = {n: (out / n).read_bytes() for n in names}
     if tamper:
         files[rp.SNAPSHOT] += b"!"
     return files
@@ -133,6 +140,8 @@ def _standby(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
     files = _served(tmp_path)
     replica = tmp_path / "standby-replica"
     rp.pull("u", TOKEN, replica, files.__getitem__)
+    ask = lambda name: io.BytesIO(files[name])  # noqa: E731
+    assert rp.pull_uploads("u", TOKEN, lambda: "wifi", replica, ask) == ""
     ots, conf, state = tmp_path / "s-ots", tmp_path / "s-conf", tmp_path / "s-state"
     (ots / "ca").mkdir(parents=True)
     (ots / "ca" / "ca.pem").write_text("THE STANDBY'S OWN CA")
@@ -1504,3 +1513,27 @@ def test_a_link_in_the_gateways_folder_is_never_followed(tmp_path: Path) -> None
     rp.export(out, ots, conf, state, dump=lambda: b"")
     with tarfile.open(out / rp.SNAPSHOT) as tar:
         assert "state/gw/places.json" not in tar.getnames()
+
+
+def test_a_copy_over_50_mb_waits_while_halow_is_the_way(tmp_path: Path) -> None:
+    """Program Owner, 2026-12-22: over 50 MB only by the Wi-Fi mesh or a cable."""
+    files = _served(tmp_path)
+    manifest = json.loads(files[rp.MANIFEST])
+    asked: list[str] = []
+
+    def fetch(name: str) -> bytes:
+        asked.append(name)
+        return json.dumps(manifest).encode() if name == rp.MANIFEST else files[name]
+
+    out = tmp_path / "standby"
+    manifest["size"] = rp.ftx_uploads.HALOW_MAX_BYTES + 1
+    got = rp.pull("u", TOKEN, out, fetch, route=lambda: "halow")
+    assert got.startswith("refused: 50 MB is too large for HaLow")
+    assert asked == [rp.MANIFEST] and not out.exists()
+    for n, bearer in enumerate(("wifi", "cable", None)):
+        to = tmp_path / str(n)
+        assert rp.pull("u", TOKEN, to, fetch, route=lambda b=bearer: b).startswith(
+            "pulled"
+        )
+    manifest["size"] = rp.ftx_uploads.HALOW_MAX_BYTES
+    assert rp.pull("u", TOKEN, out, fetch, route=lambda: "halow").startswith("pulled")

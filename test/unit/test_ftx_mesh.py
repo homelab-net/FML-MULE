@@ -2,6 +2,7 @@
 
 import json
 import runpy
+import sys
 from pathlib import Path
 
 import pytest
@@ -168,7 +169,7 @@ def test_a_mesh_radio_that_stays_without_carrier_is_restarted() -> None:
     assert stuck(["wmesh0"], [], ages.get) == []
 
 
-# --- the route to the host, for the map sync (FML-ADR-091) ----------------------
+# --- the route to the host, for the map sync (FML-ADR-092) ----------------------
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures/radio"
 HOST_ORIGINATOR = "12:50:52:59:c6:bc"  # the one originator in the recording
@@ -307,3 +308,43 @@ def test_the_mesh_unit_cannot_hang_forever() -> None:
     assert "Type=oneshot" in lines
     limit = [x.split("=", 1)[1] for x in lines if x.startswith("TimeoutStartSec=")]
     assert limit and limit[0] not in ("", "0", "infinity")
+
+
+def test_a_cable_is_cheapest_then_the_wifi_radio_then_halow() -> None:
+    """Cable first (Program Owner, 2026-12-22), and the ALFA link before HaLow.
+
+    BATMAN_IV scores loss, not speed: two clean radio links tie, and HaLow
+    carried about 4 Mbit/s beside about 100 on the ALFA link (2026-12-25).
+    """
+    script = runpy.run_path(str(SCRIPT))
+    node = {
+        "mesh_links": ["wmesh0", "halow0", "wlan9"],
+        "mesh_drivers": {"wmesh0": "mt76x2u", "halow0": "morse", "wlan9": "mt76x2u"},
+    }
+    penalties = script["radio_penalties"](node)
+    assert 0 < penalties["wmesh0"] < penalties["halow0"] < 255
+    wifi, halow = str(penalties["wmesh0"]), str(penalties["halow0"])
+    held = {"wmesh0": "0", "halow0": halow, "wlan9": "0", "eth0": "0"}
+    asked: list[tuple[str, ...]] = []
+
+    def batctl(name: str, *args: str) -> str | None:
+        asked.append((name, *args))
+        if args:
+            held[name] = args[0]
+        return held[name]
+
+    links = [member(n, UP) for n in ("wmesh0", "halow0", "eth0")]
+    links.append(member("wlan9", UP, None))  # not in bat0: nothing to set
+    assert script["prefer_faster"](penalties, links, batctl) == []
+    assert held == {"wmesh0": wifi, "halow0": halow, "wlan9": "0", "eth0": "0"}
+    assert ("halow0", halow) not in asked  # already right: read, not written
+    refused = script["prefer_faster"]({"wmesh0": 30}, links, lambda *_: None)
+    assert refused == ["wmesh0"]
+
+
+def test_the_halow_driver_is_the_one_the_renderer_writes() -> None:
+    sys.path.insert(0, str(SCRIPT.parent))
+    import ftx_render
+
+    script = runpy.run_path(str(SCRIPT))
+    assert script["HALOW_DRIVER"] == ftx_render.MESH_DRIVERS["halow"]

@@ -14,6 +14,16 @@ this program needs them visible:
 
 ## Unreleased
 
+### Links between nodes: cable first, then Wi-Fi, and a 50 MB limit (`SIMULATED`)
+
+- A cable between two nodes is used before a radio, and the ALFA Wi-Fi link before
+  HaLow while it is sound (`FML-ADR-092`). The ALFA mesh stays on channel 36, 5 GHz
+  (Program Owner, 2026-12-25).
+- Places may cross HaLow. Maps never do, and another file over 50 MB waits for
+  the Wi-Fi mesh or a cable. The TAK server refuses uploads over 50 MB.
+- The standby copies uploaded files one by one, after accounts and points, so a
+  large one no longer holds those back.
+
 ### People and pins over LoRa (bench)
 
 - Someone who leaves the Wi-Fi with their own radio stays one marker on the map,

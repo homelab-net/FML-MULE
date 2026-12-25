@@ -62,8 +62,8 @@ O-10, O-15 through O-22 continue to apply.
   both Alfa AWUS036ACM adapters; distinct EUD access interfaces.
 - Approved regional settings for the actual card, antenna, channel
   and operating power. Do not change unresolved region fields merely
-  to make a test run. HaLow O-15 and the B-24 mesh-channel decision
-  are prerequisites, not bypasses.
+  to make a test run. HaLow O-15 is a prerequisite, not a bypass. The B-24 mesh channel is
+  decided: 36 on 5 GHz (2026-12-25).
 - Record actual commit, image revision, installed driver/firmware
   versions, interface mapping and radio inventory. Use the existing
   setup/join path and stage one synthetic map on both nodes.

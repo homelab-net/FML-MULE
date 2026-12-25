@@ -792,7 +792,7 @@ def test_a_halow_link_is_refused_until_permitted_and_decided(
 
 
 def test_the_owners_ftx_radio_decisions_apply_only_to_this_exercise() -> None:
-    """Program Owner, 2026-12-18: HaLow permitted, the ALFA mesh on channel 36."""
+    """Program Owner: HaLow permitted (2026-12-18), the ALFA mesh on 36 (12-25)."""
     region = r.load_region("us-915")
     assert region["halow"]["permitted"] is True
     assert region["wifi"]["mesh_channel"] == 36
@@ -1209,6 +1209,12 @@ def test_node_channels_cover_the_three_and_leave_5_ghz_alone() -> None:
     assert [r.node_ap(ap, i)["channel"] for i in range(1, 7)] == [6, 1, 11, 6, 1, 11]
     ap1 = {**ap, "channel": 1}
     assert [r.node_ap(ap1, i)["channel"] for i in (1, 2, 3)] == [1, 6, 11]
+    # If the mule-to-mule mesh is ever on 2.4 GHz, on channel 11,
+    # no access point takes it, not even one the deployment put there.
+    assert [r.node_ap(ap, i, 11)["channel"] for i in (1, 2, 3)] == [6, 1, 6]
+    ap11 = {**ap, "channel": 11}
+    assert [r.node_ap(ap11, i, 11)["channel"] for i in (1, 2, 3)] == [1, 6, 1]
+    assert [r.node_ap(ap, i, 36)["channel"] for i in (1, 2, 3)] == [6, 1, 11]
     five = {"hw_mode": "a", "channel": 149, "country": "US", "ieee80211ac": 1}
     assert r.node_ap(five, 2) == five
 
