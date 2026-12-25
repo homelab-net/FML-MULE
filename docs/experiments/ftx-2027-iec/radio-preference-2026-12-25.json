@@ -1,0 +1,39 @@
+{
+  "tier": "SIMULATED",
+  "runs": [
+    {
+      "tier": "SIMULATED",
+      "when": "2026-12-25T18:25:37Z",
+      "script": "test/ftx-2027-iec/radio-preference.sh",
+      "looks_in_10_on_the_wifi_link": {
+        "Wi-Fi losing 10%, no penalties": 0,
+        "both links clean": 10,
+        "Wi-Fi losing 10%": 10,
+        "Wi-Fi losing 20%": 10,
+        "Wi-Fi losing 30%": 9,
+        "Wi-Fi losing 40%": 10,
+        "Wi-Fi losing 60%": 0,
+        "Wi-Fi clean again": 10
+      },
+      "messages_a_second": 5,
+      "seconds_waited_after_each_change": 20
+    },
+    {
+      "tier": "SIMULATED",
+      "when": "2026-12-25T18:29:38Z",
+      "script": "test/ftx-2027-iec/radio-preference.sh",
+      "looks_in_10_on_the_wifi_link": {
+        "Wi-Fi losing 10%, no penalties": 0,
+        "both links clean": 10,
+        "Wi-Fi losing 10%": 10,
+        "Wi-Fi losing 20%": 10,
+        "Wi-Fi losing 30%": 10,
+        "Wi-Fi losing 40%": 6,
+        "Wi-Fi losing 60%": 0,
+        "Wi-Fi clean again": 10
+      },
+      "messages_a_second": 5,
+      "seconds_waited_after_each_change": 20
+    }
+  ]
+}
