@@ -52,6 +52,8 @@ on:
       - "os/ftx-2027-iec/**"
       - "test/ftx-2027-iec/**"
       - "test/bench/fml-lora-gw.py"
+      - "test/unit/test_fml_lora_gw.py"
+      - "test/unit/test_ftx_radio.py"
       - "tools/requirements-lora.txt"
       - "tools/toolchain-versions.sh"
   workflow_dispatch:
@@ -227,6 +229,19 @@ jobs:
           echo "  port $port did not answer within ${limit}s"
           exit 1
           SH
+
+      # Everywhere else these skip, because only this job has the client. A skip
+      # here would hide them again, so it fails the step (BB-100).
+      - name: Radio tests that need the client
+        run: |
+          set -o pipefail
+          python3 -m pip install --quiet "$(grep '^pytest==' tools/requirements-dev.txt)"
+          python3 -m pytest -q -rs test/unit/test_ftx_radio.py \
+            test/unit/test_fml_lora_gw.py | tee /tmp/radio-tests.txt
+          if grep -q ' skipped' /tmp/radio-tests.txt; then
+            echo "a radio test was skipped"
+            exit 1
+          fi
 
       - name: Build two node identities on one segment
         run: |

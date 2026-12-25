@@ -62,11 +62,20 @@ The end to end check of an FTX node on an ordinary Linux machine, after
 - `two_teams_run.py` walks two teams to a node from a computer on the exercise
   Wi-Fi and compares every phone's map with where people really were. It also
   checks that the node shows itself where its strongest phone was.
+- `load_run.py` keeps up to 20 synthetic people on the real nodes for hours from a
+  computer on the exercise Wi-Fi, moves them between the nodes with `--far`, and
+  counts lost messages, gaps and cut connections. It deletes its `load_` people at
+  the end, or at the start of the next run after a crash. It says nothing about how
+  many phones a node's Wi-Fi can hold.
 - `live_picture_run.py` checks that people see each other join, move, talk, mark,
   leave and come back, and that a message to one person reaches only them. Run it
   as root on the TAK host with `onboarding_run.py` beside it. With `--far` and its
   relay on another node, two of its three phones are reached across the link
   between the nodes. It makes three `run_` accounts and deletes them.
+- `atak_run.py` puts real ATAK on two Android emulators, imports each person's file
+  as the card says, and checks that both appear by callsign, get the maps and read
+  each other's messages. It drives the screen, so another ATAK version or screen
+  size may need new positions. Its result is `SIMULATED`.
 - `pins-twin.py` passes map pins between two simulated Meshtastic radios
   through the LoRa gateway's code, both apps' forms both ways (backlog B-20).
 - `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway

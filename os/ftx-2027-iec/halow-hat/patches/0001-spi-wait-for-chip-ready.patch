@@ -1,0 +1,112 @@
+spi: wait for the chip after a CMD53 write
+
+Morse Micro's morse_driver 1.17.9 sends the next command without waiting for
+the MM6108 to finish the last write. On a Raspberry Pi 4 the firmware load
+then fails at random: "morse_spi_find_data_ack failed", ret:-71. Morse's later
+tag mm6108-2.3.0 polls until the chip releases MISO. This is that change to
+spi.c, with its spi_post_write_status_bytes option, on 1.17.9; the one edit is
+MORSE_SPI_ERR for MORSE_SPI_ERR_RATELIMITED, which 1.17.9 does not have.
+
+Origin: github.com/MorseMicro/morse_driver, tag mm6108-2.3.0, spi.c (GPL-2.0).
+
+diff --git a/spi.c b/spi.c
+index 6447e63..d5785f9 100644
+--- a/spi.c
++++ b/spi.c
+@@ -161,6 +161,19 @@ static uint spi_clock_speed;
+ module_param(spi_clock_speed, uint, 0644);
+ MODULE_PARM_DESC(spi_clock_speed, "SPI clock speed in Hz");
+ 
++/* At maximum clock (50MHz): 8 bytes = 1.28µs per poll; 200 polls gives a ~256µs ceiling. */
++#define SPI_CHIP_BUSY_POLL_BYTES	8
++#define SPI_CHIP_BUSY_MAX_POLLS		200
++
++/*
++ * Status bytes appended to CMD53 writes to the chip, to give the chip enough clock cycles to
++ * emit the response token. May need to be increased when using old (4.x) kernels.
++ */
++static uint spi_post_write_status_bytes = 4;
++module_param(spi_post_write_status_bytes, uint, 0644);
++MODULE_PARM_DESC(spi_post_write_status_bytes,
++		 "Status bytes appended after a byte-mode CMD53 write");
++
+ /* SPI inter block delay */
+ static uint spi_inter_block_delay_bytes;
+ module_param(spi_inter_block_delay_bytes, uint, 0644);
+@@ -485,6 +498,38 @@ exit:
+ 	return NULL;
+ }
+ 
++#if KERNEL_VERSION(6, 0, 0) <= LINUX_VERSION_CODE
++/**
++ * morse_spi_wait_chip_ready() - Poll MISO until the chip is ready after a CMD53 write.
++ * @mspi: Morse SPI structure containing the shared data buffer and SPI transfer state.
++ *
++ * After a CMD53 write the chip holds MISO=0 while committing received data internally.
++ * The SDIO SPI protocol requires MISO to return to 0xFF before the next command is issued.
++ * Clocks %SPI_CHIP_BUSY_POLL_BYTES-byte bursts of 0xFF and scans the received bytes for
++ * 0xFF (MISO released). Repeats up to %SPI_CHIP_BUSY_MAX_POLLS times before giving up.
++ *
++ * @ret: 0 if MISO returned to 0xFF (chip ready), else error code
++ */
++static int morse_spi_wait_chip_ready(struct morse_spi *mspi)
++{
++	int i;
++
++	for (i = 0; i < SPI_CHIP_BUSY_MAX_POLLS; i++) {
++		int j;
++
++		memset(mspi->data, 0xFF, SPI_CHIP_BUSY_POLL_BYTES);
++		if (morse_spi_xfer(mspi, SPI_CHIP_BUSY_POLL_BYTES))
++			return -EIO;
++
++		for (j = 0; j < SPI_CHIP_BUSY_POLL_BYTES; j++) {
++			if (mspi->data[j] == 0xFF)
++				return 0;
++		}
++	}
++	return -ETIMEDOUT;
++}
++#endif
++
+ static int morse_spi_crc_verify(u8 *data, u32 data_size)
+ {
+ 	/* crc be16 */
+@@ -694,7 +739,7 @@ static int morse_spi_cmd53_write(struct morse_spi *mspi, u8 fn, u32 address, u8
+ 		cp += sizeof(crc);
+ 
+ 		/* Allow more bytes for status and chip processing (depends on CLK) */
+-		cp += block ? mspi->inter_block_delay_bytes : 4;
++		cp += block ? mspi->inter_block_delay_bytes : spi_post_write_status_bytes;
+ 	}
+ 
+ 	if (enable_ext_xtal_init) {
+@@ -727,6 +772,28 @@ static int morse_spi_cmd53_write(struct morse_spi *mspi, u8 fn, u32 address, u8
+ 			goto exit;
+ 	}
+ 
++#if KERNEL_VERSION(6, 0, 0) <= LINUX_VERSION_CODE
++	/*
++	 * After the last block's data-response token, the chip holds MISO=0 while
++	 * committing data internally. The next command must not be issued until
++	 * MISO returns to 0xFF.
++	 */
++	while (cp < end && *cp != 0xFF)
++		cp++;
++
++	if (cp == end) {
++		/* Chip still busy past the captured window; poll until MISO returns to 0xFF. */
++
++		if (morse_spi_wait_chip_ready(mspi)) {
++			struct morse *mors = spi_get_drvdata(mspi->spi);
++
++			MORSE_SPI_ERR(mors, "%s: Chip busy timeout after CMD53 write\n",
++						  __func__);
++			goto exit;
++		}
++	}
++#endif
++
+ 	return count;
+ 
+ exit:

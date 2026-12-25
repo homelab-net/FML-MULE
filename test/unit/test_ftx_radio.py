@@ -102,6 +102,7 @@ def test_a_new_radio_differs_and_is_set_in_one_transaction() -> None:
     assert lora.region == config_pb2.Config.LoRaConfig.RegionCode.US
     assert lora.modem_preset == config_pb2.Config.LoRaConfig.ModemPreset.LONG_FAST
     assert lora.hop_limit == 3 and lora.tx_enabled and lora.use_preset
+    assert (lora.channel_num, lora.override_frequency) == (72, 0)
     assert node.localConfig.device.role == config_pb2.Config.DeviceConfig.Role.CLIENT
     ch = node.channels[0]
     assert ch.role == channel_pb2.Channel.Role.PRIMARY
@@ -179,6 +180,25 @@ def test_the_share_link_carries_the_channel_and_region() -> None:
     )
     assert cs.lora_config.region == config_pb2.Config.LoRaConfig.RegionCode.US
     assert cs.lora_config.use_preset and cs.lora_config.tx_enabled
+    assert cs.lora_config.channel_num == 72
+
+
+def test_a_radio_on_another_frequency_is_found_and_moved() -> None:
+    node = FakeNode()
+    fr.apply(node, want())
+    node.localConfig.lora.channel_num = 20  # the public mesh
+    assert fr.mismatches(node, want()) == ["frequency slot: 20"]
+    node.localConfig.lora.channel_num = 0  # a slot from the channel's name
+    node.localConfig.lora.override_frequency = 906.875
+    assert len(fr.mismatches(node, want())) == 2
+    fr.apply(node, want())
+    assert fr.mismatches(node, want()) == []
+
+
+def test_our_slot_is_clear_of_the_public_mesh_and_of_halow() -> None:
+    middle = 902.125 + (fr.FREQUENCY_SLOT["US"] - 1) * 0.25
+    assert abs(middle - 906.875) >= 2
+    assert abs(middle - 925) >= 2
 
 
 def test_the_channel_comes_from_the_setup_page_configuration(tmp_path: Path) -> None:

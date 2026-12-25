@@ -1169,8 +1169,9 @@ def map_steps(maps: list[dict[str, Any]], phone: str) -> str:
     how = {
         "iphone": "Open iTAK. Go to Settings, Map Source, the plus sign, then <b>Add "
         "Map Source</b>, and pick the file from Downloads.",
-        "android": "Open ATAK. Go to Import Manager, Local SD, and pick the file "
-        "from Downloads.",
+        "android": "The file you joined with already holds the maps. For one added "
+        "later: in Chrome, tap the three dots, then <b>Downloads</b>. Beside the file, "
+        "tap the three dots, <b>Share</b>, then <b>ATAK</b>.",
     }[phone]
     return (
         f"<h2>Add the map{'s' if several else ''}</h2>\n"

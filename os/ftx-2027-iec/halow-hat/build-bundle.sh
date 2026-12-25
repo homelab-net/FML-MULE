@@ -79,6 +79,12 @@ say "sources at Morse release $RELEASE"
 fetch linux "$KERNEL_REPO" "$KERNEL_COMMIT"
 fetch morse_driver "$DRIVER_REPO" "$DRIVER_COMMIT"
 git -C "$WORK/src/morse_driver" submodule -q update --init --depth 1
+# Our fixes to the driver, from a clean tree each time so a second run applies
+# them once. Each patch file says why it is needed and where it came from.
+git -C "$WORK/src/morse_driver" checkout -q -- .
+for patch in "$HERE"/patches/*.patch; do
+  git -C "$WORK/src/morse_driver" apply "$patch" || die "$(basename "$patch") does not apply"
+done
 fetch morse-firmware "$FIRMWARE_REPO" "$FIRMWARE_COMMIT"
 fetch hostap "$HOSTAP_REPO" "$HOSTAP_COMMIT"
 fetch morse_cli "$MORSECLI_REPO" "$MORSECLI_COMMIT"
@@ -122,8 +128,9 @@ cp "$WORK/src/morse-firmware/firmware/LICENSE" "$STAGE/lib/firmware/morse/LICENS
 for name in hostap morse_cli; do
   tar -C "$WORK/src" --exclude=.git -czf "$STAGE/src/$name.tar.gz" "$name"
 done
-printf 'release=%s\nkernel=%s\nkernel_commit=%s\ndriver_commit=%s\n' \
-  "$RELEASE" "$KVER" "$KERNEL_COMMIT" "$DRIVER_COMMIT" >"$STAGE/BUNDLE"
+printf 'release=%s\nkernel=%s\nkernel_commit=%s\ndriver_commit=%s\ndriver_patches=%s\n' \
+  "$RELEASE" "$KVER" "$KERNEL_COMMIT" "$DRIVER_COMMIT" \
+  "$(cd "$HERE/patches" && echo *.patch)" >"$STAGE/BUNDLE"
 
 # The kernel compresses modules (bcm2711_defconfig sets xz), so match either.
 for ko in morse dot11ah; do

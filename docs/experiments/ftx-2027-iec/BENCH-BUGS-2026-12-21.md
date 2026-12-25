@@ -44,8 +44,13 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
 | [ ] | BB-96 | Serious | The standby's questions load the host's TAK server |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
+| [ ] | BB-100 | Blocker | A person's own radio is on another frequency than the nodes |
 | [ ] | BB-97 | Serious | Someone who joins just before a takeover loses their account |
+| [ ] | BB-102 | Serious | Someone who drops out may still count as connected |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
+| [ ] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
+| [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
+| [ ] | BB-101 | Minor | After an update, the places page still shows the old steps |
 
 A row is ticked once the fix has been retested on both nodes.
 
@@ -540,6 +545,62 @@ A row is ticked once the fix has been retested on both nodes.
   been faster without it.
 - **Not changed:** anyone on the Wi-Fi can load the TAK server the same way.
 
+## BB-98: An Android phone shows up under a name nobody knows
+
+- **Seen:** a person joined as `ccdroid1`. ATAK 5.5.1.8 connected, but the map and the
+  server's list showed the name ATAK had picked for itself at its first start.
+- **Cause:** the file OpenTAKServer makes has no callsign for ATAK.
+- **Fixed:** the node adds the person's callsign to ATAK's settings in that file
+  (`ftx_person.for_atak`).
+- **Limit:** ATAK ignores a second import of the same package, so someone who joined
+  before this fix sets the name in ATAK's own settings.
+- **Retest:** join with a new Android phone. The team sees the callsign typed on the
+  join page.
+
+## BB-99: The Android steps name a menu that ATAK does not have
+
+- **Seen:** the page and the card said "Import Manager". In ATAK 5.5.1.8 the tool is
+  called "Import", sits low in a long menu, and opens at the top of the phone's
+  storage, not in Downloads.
+- **Tried:** the browser's **Open** button. For a `.zip`, Android finds no app. For a
+  `.dpk`, ATAK opens and then drops the file.
+- **Fixed:** the steps now share the file to ATAK from Chrome's Downloads list. On a
+  clean ATAK that connected the phone, named it and added both maps. `SIMULATED`:
+  Android 15 emulator, one version of ATAK and Chrome.
+- **Retest:** a person who has not used ATAK joins from the card, unaided.
+
+## BB-101: After an update, the places page still shows the old steps
+
+- **What the person saw:** the Android steps on the places page named "Import Manager",
+  a day after that was corrected (BB-99).
+- **Evidence:** 2026-12-22, a Pi 4B updated to the corrected version, read in Chrome on an
+  Android emulator.
+- **Cause:** the page is written when places arrive, and an update left it alone.
+- **Fix:** every update writes the page again from the list beside it. It also says to
+  tap **Keep** when Chrome warns that the file cannot be downloaded securely: this page
+  is plain HTTP, and Chrome warned for `places.zip`.
+- **Retest:** update a node that has places, then read the page.
+
+## BB-100: A person's own radio is on another frequency than the nodes
+
+- **What the person would see:** they scan the channel QR code, the app shows the right
+  channel, and nobody hears them.
+- **Evidence:** 2026-12-22, two Pi 4B, one radio each, firmware 2.7.26. Both nodes'
+  radios had frequency slot 20 set, from earlier bench work: 906.875 MHz, which the
+  public mesh uses. The QR code names no slot. A radio with none takes it from the
+  channel's name, which here gives slot 9, 904.125 MHz. Read from the radios and from
+  the firmware's source. No third radio was tried.
+- **Cause:** `ftx_radio.py` did not set or check the slot. LoRa tests passed because both
+  nodes had the same old setting.
+- **Fix:** every radio this sets up, and the QR code, use slot 72, 919.875 MHz. A radio on
+  another slot, or with an exact frequency or offset set, is reported and set again.
+- **Checked:** 2026-12-22, two Pi 4B on slot 72: 5 pins with a note and an edit of each
+  crossed 10 of 10 each way. One node's radio stood in for a phone's own.
+  In 30 minutes one node heard the other's radio throughout (50 packets) and no public
+  radio.
+- **Retest:** a phone's own radio, set up from the QR code only, is heard by a node and
+  hears it.
+
 ## BB-97: Someone who joins just before a takeover loses their account
 
 - **What the person would see:** they joined, saw the map, and minutes later their app
@@ -554,3 +615,19 @@ A row is ticked once the fix has been retested on both nodes.
 - **Tests:** `test_ftx_setup.py`, `test_ftx_render.py`.
 - **Retest:** on two nodes, join, wait 1 minute, cut the host. The person connects to the
   new host.
+
+## BB-102: Someone who drops out may still count as connected
+
+- **What the person would see:** a teammate who has gone stays on the map without the
+  notice that they left, and for up to 10 minutes someone who joins is shown them too.
+- **Evidence:** 2026-12-22, a Pi 4B, 20 simulated phones that all disconnected within a
+  second: 12 stayed "Connected" in the server's list. After the host restarted, the
+  radios sent their old positions out over LoRa.
+- **Cause:** when a write to a phone failed, OpenTAKServer closed the session on the
+  message broker's own thread. The link was already dead, so closing it raised an error
+  that ended the broker connection before anyone was told.
+- **Fix:** that thread now only hangs up. The thread that reads from the phone sees the
+  end and closes the session, as it does for any other phone (`ftx_channel.hang_up`).
+- **Checked:** 2026-12-23, a Pi 4B, 20 simulated phones leaving in the same second, half
+  of them without closing, three times: all 60 were "Disconnected" within 15 s. At least
+  14 writes failed as they left, and no broker connection was lost (17 before).

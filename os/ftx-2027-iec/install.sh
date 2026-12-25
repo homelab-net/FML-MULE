@@ -786,6 +786,8 @@ done
 rm -rf "$render"
 # maps/manifest.json: what access nodes copy from the host.
 python3 "$HERE/ftx_setup.py" manifest --tools "$REPO/tools"
+# The places page keeps the wording of the version that wrote it (BB-101).
+python3 "$HERE/ftx_places.py" refresh
 # Earlier builds of this track installed OpenTAKServer's plain-TCP CoT handler
 # (port 8088, no authentication). Remove it from a node installed by one.
 if [ -f /etc/systemd/system/eud_handler.service ] &&
