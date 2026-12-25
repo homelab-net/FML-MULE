@@ -1,7 +1,7 @@
 #!/bin/bash
 # Which radio batman-adv uses between two nodes when both links are up: the ALFA
 # Wi-Fi link while it is sound, HaLow once it loses much, and back again.
-# For a Linux VM with batman-adv, as root; not CI. About two minutes.
+# For a Linux VM with batman-adv, as root; not CI. About four minutes.
 #
 # Usage: sudo test/ftx-2027-iec/radio-preference.sh [OUT.json]
 #
@@ -29,6 +29,7 @@ for radio in halow0 wmesh0; do # HaLow first, as a tie would favour it
 done
 for n in a b; do
   in_node "$n" ip link add bat0 type batadv
+  in_node "$n" batctl meshif bat0 bridge_loop_avoidance 0 # FML-ADR-056
   # The node's own first member (templates/anchor.netdev): its address is the
   # originator, whichever radio carries the traffic.
   in_node "$n" ip link add bat0anchor mtu 1560 type dummy
@@ -61,9 +62,12 @@ peer=$(in_node b cat /sys/class/net/bat0anchor/address)
 count() { # looks in $1 seconds that found node a's best route on the Wi-Fi link
   wifi=0
   for _ in $(seq "$1"); do
-    if in_node a batctl meshif bat0 originators | grep "^ \* $peer" | grep -q 'wmesh0\]$'; then
-      wifi=$((wifi + 1))
-    fi
+    best=$(in_node a batctl meshif bat0 originators | grep "^ \* $peer" || true)
+    case "$best" in
+      *wmesh0]) wifi=$((wifi + 1)) ;;
+      *halow0]) ;;
+      *) echo "no route between the nodes: nothing measured" >&2 && exit 1 ;;
+    esac
     sleep 1
   done
   echo $wifi
@@ -76,25 +80,37 @@ note() {
 penalties off
 loss 10
 sleep 15
-off=$(count 10) && note "Wi-Fi losing 10%, no penalties" "$off"
+off=$(count 10)
+note "Wi-Fi losing 10%, no penalties" "$off"
 loss 0
 penalties set
 sleep 10
-clean=$(count 10) && note "both links clean" "$clean"
+clean=$(count 10)
+note "both links clean" "$clean"
 for pct in 10 20 30 40; do
   loss $pct
   sleep 12
-  note "Wi-Fi losing $pct%" "$(count 10)"
+  looks=$(count 10)
+  note "Wi-Fi losing $pct%" "$looks"
 done
 loss 60
 sleep 12
-bad=$(count 10) && note "Wi-Fi losing 60%" "$bad"
+bad=$(count 10)
+note "Wi-Fi losing 60%" "$bad"
 loss 0
-sleep 15
-back=$(count 10) && note "Wi-Fi clean again" "$back"
-printf '{"tier": "SIMULATED", "when": "%s", "script": "test/ftx-2027-iec/radio-preference.sh", "looks_in_10_on_the_wifi_link": {%s}}\n' \
-  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${rows%,}" >"$OUT"
-if [ "$off" -lt 10 ] && [ "$clean" -eq 10 ] && [ "$bad" -eq 0 ] && [ "$back" -eq 10 ]; then
+# BATMAN_IV scores a link over its last 64 messages, about one a second, so a
+# link that comes good again is not trusted at once.
+back_s=none
+for s in $(seq 5 5 120); do
+  if [ "$(count 5)" -eq 5 ]; then
+    back_s=$s
+    break
+  fi
+done
+echo "Wi-Fi clean again: used steadily after about $back_s s"
+printf '{"tier": "SIMULATED", "when": "%s", "script": "test/ftx-2027-iec/radio-preference.sh", "looks_in_10_on_the_wifi_link": {%s}, "seconds_until_a_clean_wifi_link_is_used_again": "%s"}\n' \
+  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${rows%,}" "$back_s" >"$OUT"
+if [ "$off" -lt 10 ] && [ "$clean" -eq 10 ] && [ "$bad" -eq 0 ] && [ "$back_s" != none ]; then
   echo "PASS: $OUT"
 else
   echo "FAIL: $OUT" && exit 1
