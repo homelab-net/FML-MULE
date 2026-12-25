@@ -62,9 +62,15 @@ SYSTEMCTL_TIMEOUT_S = 10.0
 #: Program Owner, 2026-12-22: "if they are connected via physical LAN or
 #: Ethernet that is the path that should be used". BATMAN_IV scores a link by
 #: loss, not speed, so a clean radio link ties with a cable and either could
-#: carry the traffic. The same for every radio, so which radio is preferred
-#: does not change (TBR-RF-01).
+#: carry the traffic.
 RADIO_PENALTY = 30
+#: HaLow costs more, so the ALFA Wi-Fi link is used while it is sound: on
+#: 2026-12-25 HaLow carried about 4 Mbit/s and the ALFA link about 100, and a tie
+#: could have sent everything over HaLow. High enough to hold through some loss
+#: on the ALFA link; HaLow takes over once that link loses much more.
+HALOW_PENALTY = 120
+#: The driver ftx_render.MESH_DRIVERS writes in node.json for a HaLow radio.
+HALOW_DRIVER = "morse"
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 Inventory = list[dict[str, Any]]
 
@@ -223,8 +229,17 @@ def _hardif(name: str, *args: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def prefer_cable(
-    radios: Sequence[str],
+def radio_penalties(node: dict[str, Any]) -> dict[str, int]:
+    """Return each mesh radio's penalty, by its driver in the manifest."""
+    drivers = node.get("mesh_drivers") or {}
+    return {
+        name: HALOW_PENALTY if drivers.get(name) == HALOW_DRIVER else RADIO_PENALTY
+        for name in node.get("mesh_links", [])
+    }
+
+
+def prefer_faster(
+    penalties: dict[str, int],
     links: Inventory,
     batctl: Callable[..., str | None] = _hardif,
 ) -> list[str]:
@@ -233,11 +248,12 @@ def prefer_cable(
     Checked every run: a member that left bat0 comes back with none.
     """
     members = {x.get("ifname") for x in links if x.get("master") == MESH}
-    want = str(RADIO_PENALTY)
     return [
         name
-        for name in radios
-        if name in members and batctl(name) != want and batctl(name, want) is None
+        for name, penalty in penalties.items()
+        if name in members
+        and batctl(name) != str(penalty)
+        and batctl(name, str(penalty)) is None
     ]
 
 
@@ -351,9 +367,9 @@ if __name__ == "__main__":
     ):
         restart(radio)
     FAILED = reconcile(MANIFEST)
-    RADIOS = json.loads(MANIFEST.read_text()).get("mesh_links", [])
-    for radio in prefer_cable(RADIOS, inventory()):
-        print(f"{radio}: hop penalty not set, a cable may not be preferred")
+    PENALTIES = radio_penalties(json.loads(MANIFEST.read_text()))
+    for radio in prefer_faster(PENALTIES, inventory()):
+        print(f"{radio}: hop penalty not set, a faster link may not be preferred")
     try:
         publish_route(json.loads(MANIFEST.read_text()))
     except OSError as e:  # the sync then reads an old or no route, and waits

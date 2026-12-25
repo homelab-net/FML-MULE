@@ -786,10 +786,10 @@ def test_a_halow_link_is_refused_until_permitted_and_decided(
 
 
 def test_the_owners_ftx_radio_decisions_apply_only_to_this_exercise() -> None:
-    """Program Owner: HaLow permitted (2026-12-18), the ALFA mesh on 11 (12-22)."""
+    """Program Owner: HaLow permitted (2026-12-18), the ALFA mesh on 36 (12-25)."""
     region = r.load_region("us-915")
     assert region["halow"]["permitted"] is True
-    assert region["wifi"]["mesh_channel"] == 11
+    assert region["wifi"]["mesh_channel"] == 36
     production = yaml.safe_load((ROOT / "regions/us-915/profile.yml").read_text())
     assert production["halow"]["permitted"] == "TBD"  # TBR-RF-02 stays open
     assert production["wifi"]["mesh_channel"] == "TBD"  # TBR-RF-01 stays open
@@ -1194,7 +1194,7 @@ def test_each_node_broadcasts_on_its_own_24_ghz_channel(tmp_path: Path) -> None:
         r.render(d, n, s, out)
         text = (out / "etc/hostapd/ftx.conf").read_text()
         seen[index] = int(text.split("\nchannel=")[1].split("\n")[0])
-    assert seen == {1: 6, 2: 1, 3: 6, 4: 1}  # 11 is the mesh's
+    assert seen == {1: 6, 2: 1, 3: 11, 4: 6}
 
 
 def test_node_channels_cover_the_three_and_leave_5_ghz_alone() -> None:
@@ -1202,8 +1202,8 @@ def test_node_channels_cover_the_three_and_leave_5_ghz_alone() -> None:
     assert [r.node_ap(ap, i)["channel"] for i in range(1, 7)] == [6, 1, 11, 6, 1, 11]
     ap1 = {**ap, "channel": 1}
     assert [r.node_ap(ap1, i)["channel"] for i in (1, 2, 3)] == [1, 6, 11]
-    # Program Owner, 2026-12-22: the mule-to-mule mesh is on 2.4 GHz channel 11,
-    # so no access point takes it, not even one the deployment put there.
+    # If the mule-to-mule mesh is ever on 2.4 GHz, on channel 11,
+    # no access point takes it, not even one the deployment put there.
     assert [r.node_ap(ap, i, 11)["channel"] for i in (1, 2, 3)] == [6, 1, 6]
     ap11 = {**ap, "channel": 11}
     assert [r.node_ap(ap11, i, 11)["channel"] for i in (1, 2, 3)] == [1, 6, 1]

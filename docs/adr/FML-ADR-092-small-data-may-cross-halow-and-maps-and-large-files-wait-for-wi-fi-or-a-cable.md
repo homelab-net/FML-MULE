@@ -21,7 +21,7 @@ delayed the accounts and points made after it, over any link.
 
 It left the choice between radios and a cable to batman-adv. BATMAN_IV scores
 a link by the messages lost on it, not by its speed, so a clean radio link and a
-cable tie.
+cable tie, and so do HaLow and the Wi-Fi mesh, although HaLow is much slower.
 
 ## Decision
 
@@ -29,7 +29,9 @@ On 2026-12-22 the Program Owner directed that 2.4 GHz is the baseline between
 nodes, that a cable is the path used when two nodes have one, and that files
 over 50 MB move only over 2.4 GHz or a cable. Asked the same day, the Program
 Owner chose that pins, notes, positions, chat and the places package may use
-HaLow.
+HaLow. On 2026-12-25, before any node had run the 2.4 GHz mesh, the Program Owner
+kept it on 5 GHz, shown that 2.4 GHz carried about a tenth or less of the
+throughput on the bench. The rules below hold for the Wi-Fi mesh on either band.
 
 1. **Maps**, of any size, shall be copied from another node only while the best
    route to it leaves by the Wi-Fi mesh radio or the Ethernet uplink. An unknown
@@ -42,8 +44,10 @@ HaLow.
    for a map and 16 MiB for an upload.
 5. **Uploads are copied one by one, after the accounts and points**, so no file
    holds those back. The TAK host accepts uploads of 50 MB at most.
-6. **Each mesh radio carries a batman-adv hop penalty and the cable none**, so a
-   direct cable is preferred to a direct radio link.
+6. **Each mesh radio carries a batman-adv hop penalty and the cable none, and
+   HaLow's is the larger**, so the order between two nodes is a direct cable, the
+   Wi-Fi mesh, then HaLow. HaLow takes over when the Wi-Fi link loses much of its
+   traffic, not only when it is gone.
 
 LoRa carries no IP (`FML-ADR-026`), so none of this applies to it. A node with
 its own internet may still download a map area itself.
@@ -67,13 +71,16 @@ its own internet may still download a map area itself.
   and whose later hop is HaLow passes. `UNVERIFIED` on three nodes or more.
 - **The penalty applies to all traffic**, and over several hops a longer cable
   route can lose to one radio hop.
-- **2.4 GHz shares its band with the phones' access points**: channel 11 beside
-  6 and 1. Which band is better in the field stays open in `TBR-RF-01`.
+- **How much loss moves traffic to HaLow is a judgement** (`HALOW_PENALTY` in
+  `ftx_mesh.py`), tried on simulated links only. Changing over too late leaves
+  phones on a poor Wi-Fi link; too early gives up its speed.
+- **5 GHz reaches less far than 2.4 GHz.** Which band is better in the field stays
+  open in `TBR-RF-01`, until the range walk (O-26).
 
 ## Fallback
 
-`mesh_channel` in `os/ftx-2027-iec/owner-decisions.yml` moves the mesh back to
-5 GHz. `PLACE_COPY_BEARERS` in `ftx_setup.py` and `HALOW_MAX_BYTES` in
+`mesh_channel` in `os/ftx-2027-iec/owner-decisions.yml` moves the mesh to
+2.4 GHz (channel 11 is the one the access points then leave free). `PLACE_COPY_BEARERS` in `ftx_setup.py` and `HALOW_MAX_BYTES` in
 `ftx_uploads.py` hold the two HaLow rules.
 
 ## Superseded by
@@ -83,7 +90,8 @@ None.
 ## Verification dependency
 
 `TBD`. Unit tests, the simulated-radio run
-(`test/ftx-2027-iec/mesh-hwsim.sh`) and the large-file run
+(`test/ftx-2027-iec/mesh-hwsim.sh`), the choice between radios
+(`test/ftx-2027-iec/radio-preference.sh`) and the large-file run
 (`test/ftx-2027-iec/large-file-path.py`) are `SIMULATED`. The owner test that would
 confirm it: on two nodes, plug in a cable and see traffic move to it, unplug it
 and see traffic go on; then with HaLow alone, see a point and the places arrive

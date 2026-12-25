@@ -100,6 +100,9 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   takeover after 3 minutes of simulated monotonic silence, the old host
   stepping down (backlog B-26).
 
+- `radio-preference.sh`, on a Linux VM with batman-adv, as root (not CI): which of
+  two links between two nodes is used, the ALFA stand-in or the HaLow one, as the
+  first loses more and more, and that it is used again afterwards (`FML-ADR-092`).
 - `large-file-path.py`, on a Linux VM with batman-adv, as root (not CI): a file over
   50 MB waits while HaLow is the only path between two nodes, stops when the path
   turns to HaLow, and arrives once the Wi-Fi link is back (`FML-ADR-092`).

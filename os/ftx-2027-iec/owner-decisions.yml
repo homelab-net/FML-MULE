@@ -14,8 +14,10 @@ us-915:
     # (deployment halow.channel, halow.op_class) after O-15.
     permitted: true
   wifi:
-    # Program Owner, 2026-12-22: "I think we baseline 2.4 over 5 for the mule to
-    # mule mesh" (B-24). Channel 11 is the one of 1, 6 and 11 the access points
-    # leave free: the host keeps 6 and the next node takes 1
-    # (ftx_render.node_ap). It replaces channel 36 of 2026-12-18.
-    mesh_channel: 11
+    # Program Owner, 2026-12-25: "Yes keep it at 5 GHz", for the ALFA mesh link
+    # (B-24), shown that 2.4 GHz carried about a tenth or less of the 5 GHz
+    # throughput on the bench. It replaces "I think we baseline 2.4 over 5 for the
+    # mule to mule mesh" of 2026-12-22, which was never on a node, and keeps the
+    # channel 36 of 2026-12-18 (UNII-1, non-DFS). Looked at again on the outdoor
+    # range walk (O-26).
+    mesh_channel: 36

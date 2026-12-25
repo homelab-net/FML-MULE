@@ -264,8 +264,8 @@ def node_ap(
     them, so only a fourth node within range of the first shares its channel.
     Phones find the same network name on any channel. A 5 GHz access point
     keeps the profile's one permitted channel. A channel the mule-to-mule mesh
-    uses (Program Owner, 2026-12-22: 2.4 GHz) is left to it: an access point
-    there would share its air with every message between the nodes.
+    uses, if it is ever on 2.4 GHz, is left to it: an access point there would
+    share its air with every message between the nodes.
     """
     if ap["hw_mode"] != "g" or ap["channel"] not in CHANNELS_24:
         return ap

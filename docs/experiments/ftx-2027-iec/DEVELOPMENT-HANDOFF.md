@@ -816,8 +816,8 @@ neither. No regional RF decision is made by these synthetic tests.
 
 Physical acceptance and absent-hardware scenarios are enumerated in
 [BEARER-ACCEPTANCE.md](BEARER-ACCEPTANCE.md). B-24 and B-28 remain
-open: conventional Wi-Fi mesh is renderable and its channel is chosen (11, on
-2.4 GHz, 2026-12-22), but hardware qualification is not yet demonstrated.
+open: conventional Wi-Fi mesh is renderable and its channel is chosen (36, on
+5 GHz, 2026-12-25), but hardware qualification is not yet demonstrated.
 No physical pass is claimed.
 
 The LoRa probe now uses an internal Docker segment, checks nominal

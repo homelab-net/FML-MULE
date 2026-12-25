@@ -394,9 +394,9 @@ The HaLow kernel and driver have not run on a Pi or a card. Every step is in
 The setup page also recognizes an `mt76x2u` interface as a Wi-Fi mesh
 candidate (B-24). Check the installed adapter against the bench inventory.
 Setup validates each candidate against the region profile independently.
-The ALFA link uses channel 11 on 2.4 GHz, the Program Owner's choice of
-2026-12-22 in `os/ftx-2027-iec/owner-decisions.yml`; the access points keep 6
-on the host and 1 on node 2. Multiple candidates
+The ALFA link uses channel 36 (5180 MHz), the Program Owner's choice of
+2026-12-25 in `os/ftx-2027-iec/owner-decisions.yml`; the access points use 2.4 GHz,
+6 on the host and 1 on node 2. Multiple candidates
 for one bearer require manual review. Neither a detected driver nor a
 configured link proves a working path. Remove the provisioning cable
 before the independent radio tests in [bearer acceptance](BEARER-ACCEPTANCE.md).
