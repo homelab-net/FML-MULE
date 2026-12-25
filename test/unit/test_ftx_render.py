@@ -748,6 +748,8 @@ def test_a_halow_link_renders_its_mesh_profile_and_the_s1g_supplicant(
     assert conf.stat().st_mode & 0o077 == 0  # carries the mesh passphrase
     text = conf.read_text()
     assert "channel=27" in text and "op_class=68" in text and "mode=5" in text
+    # The program's default index is refused at 1 and 2 MHz (O-15, 2026-12-25).
+    assert "\ts1g_prim_1mhz_chan_index=0\n" in text
     assert 'sae_password="example-mesh-pass"' in text
     assert r.mesh_id(_halow_dep()) in text
     assert dep()["name"] not in text  # the exercise's name stays off the air
@@ -1606,7 +1608,7 @@ def test_the_join_page_ends_with_the_map_once_there_is_one() -> None:
     assert "Satellite &lt;1&gt;" in page and "Add Map Source" in page
     assert "once for each map" in page
     assert "once for each map" not in r.map_steps(maps[:1], "iphone")
-    assert "Import Manager" in r.map_steps(maps, "android")
+    assert "<b>Share</b>, then <b>ATAK</b>" in r.map_steps(maps, "android")
     assert r.map_steps([], "iphone") == ""
 
 

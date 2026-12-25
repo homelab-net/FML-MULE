@@ -202,3 +202,19 @@ def test_a_session_ends_only_once_the_broker_has_been_told() -> None:
     # The loop's own thread must not wait for itself.
     own = fc.LoopChannel(Slow(), loop, threading.current_thread())
     own.finish()
+
+
+def test_a_failed_write_wakes_the_reader_and_raises_nothing() -> None:
+    """Everyone is told when a phone that is being written to leaves (BB-102)."""
+    import socket
+
+    near, far = socket.socketpair()
+    read: list[bytes] = []
+    reader = threading.Thread(target=lambda: read.append(near.recv(10)))
+    reader.start()
+    fc.hang_up(near)
+    reader.join(5)
+    assert read == [b""]
+    near.close()
+    fc.hang_up(near)  # already dead
+    far.close()

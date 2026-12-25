@@ -41,6 +41,8 @@ MAP_SOURCES = Path("/var/lib/fml-ftx/www/sources")
 SOURCE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 #: A data package's list of what it holds (OpenTAKServer 1.8.4, generate_zip).
 MANIFEST = "MANIFEST/manifest.xml"
+#: The group of ATAK's own settings in that file.
+ATAK_SETTINGS = "com.atakmap.app_preferences"
 #: Rows asked for per listing page. OpenTAKServer 1.8.4 lists packages with no
 #: order (blueprints/ots_api/api.py paginate: "pagination = db.paginate(query,
 #: page=page, per_page=per_page)", sorted only when asked), so a new file can
@@ -102,13 +104,14 @@ def connection_files(api: Session, name: str, host: str) -> dict[str, bytes]:
             call(api, "/api/data_packages?hash=" + item["hash"], host, "DELETE")
     if set(files) != set(APPS):
         raise PersonError("the TAK server did not make the file")
-    sources = map_sources()
-    if sources:
-        try:
-            files["android"] = with_map_sources(files["android"], sources)
-        except PersonError as e:
-            # The file still connects the person; the maps can be added by hand.
-            print(f"ftx-person: the Android file has no maps: {e}", file=sys.stderr)
+    try:
+        files["android"] = for_atak(files["android"], name, map_sources())
+    except PersonError as e:
+        # The file still connects the person; the rest can be set by hand.
+        print(
+            f"ftx-person: the Android file has no callsign or maps: {e}",
+            file=sys.stderr,
+        )
     return files
 
 
@@ -160,17 +163,33 @@ def _zip(entries: dict[str, bytes]) -> bytes:
     return out.getvalue()
 
 
-def with_map_sources(package: bytes, sources: dict[str, bytes]) -> bytes:
-    """Return ATAK's connection file with the map sources in its inner package.
+def with_callsign(settings: bytes, callsign: str) -> bytes:
+    """Return ATAK's settings with this callsign.
+
+    Without it ATAK keeps the name it picked at its first start, and the map shows
+    a stranger (BB-98).
+    """
+    root = ET.fromstring(settings)  # noqa: S314 (our own server)
+    group = root.find(f"preference[@name='{ATAK_SETTINGS}']")
+    if group is None:
+        group = ET.SubElement(root, "preference", version="1", name=ATAK_SETTINGS)
+    entry = ET.SubElement(
+        group, "entry", {"key": "locationCallsign", "class": "class java.lang.String"}
+    )
+    entry.text = callsign
+    made: bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    return made
+
+
+def for_atak(package: bytes, callsign: str, sources: dict[str, bytes]) -> bytes:
+    """Return ATAK's connection file with the callsign and the map sources.
 
     OpenTAKServer's ATAK file is an outer package holding one inner package: the
     settings, the server's authority and the person's certificate, each listed in
     the inner MANIFEST/manifest.xml. The sources go beside them and into that
-    list, so one import connects the person and adds the maps. Every other entry
-    is copied unchanged. Raises PersonError if the file is not laid out so.
+    list, so one import connects the person, names them and adds the maps. Every
+    other entry is copied unchanged. Raises PersonError if the file is not laid out so.
     """
-    if not sources:
-        return package
     try:
         outer = zipfile.ZipFile(io.BytesIO(package))
         packed = [n for n in outer.namelist() if n.endswith(".zip")]
@@ -190,6 +209,7 @@ def with_map_sources(package: bytes, sources: dict[str, bytes]) -> bytes:
         for entry in added:
             ET.SubElement(contents, "Content", ignore="false", zipEntry=entry)
         kept = {n: inner.read(n) for n in names if n != MANIFEST}
+        kept[prefs[0]] = with_callsign(kept[prefs[0]], callsign)
         manifest = ET.tostring(listed, encoding="utf-8")
         repacked = _zip({**kept, **added, MANIFEST: manifest})
         return _zip(
@@ -258,8 +278,9 @@ IPHONE = """<h2>iPhone</h2><ol>
 Server Package</b>, and pick the file from Downloads.</li></ol>"""
 ANDROID = """<h2>Android</h2><ol>
 <li><a class=button href="{token}/android.zip">Download the Android file</a></li>
-<li>Open ATAK. Go to Import Manager, Local SD, and pick the file from
-Downloads.</li></ol>"""
+<li>Open ATAK once, accept its terms and let it reach its map.</li>
+<li>Back in Chrome, tap the three dots, then <b>Downloads</b>. Beside the file, tap the
+three dots, <b>Share</b>, then <b>ATAK</b>.</li></ol>"""
 WARNING = """<p class=hint>The file is your identity on TAK. Do not send it to anyone,
 and delete it once your app is connected.</p>"""
 #: Starts the download once; coming back to the page does not repeat it.

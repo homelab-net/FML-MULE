@@ -21,6 +21,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import threading
 import time
 import urllib.error
@@ -265,6 +266,21 @@ def _older(
     return {"id": entry["id"], "state": FAILED, "why": entry["why"]} | kept, here
 
 
+def refresh(folder: Path = FOLDER) -> bool:
+    """Write the page of the set in use again if this version words it differently.
+
+    It is written when places arrive, so an update alone left the old steps on it.
+    """
+    listed, at = read_set(folder), folder / CURRENT / "index.html"
+    if listed is None:
+        return False
+    text = page(listed).encode("utf-8")
+    if at.exists() and at.read_bytes() == text:
+        return False
+    publish_bytes(at, text, public=True)
+    return True
+
+
 def _publish(
     listed: dict[str, Any], entries: list[tuple[dict[str, Any], bytes]], folder: Path
 ) -> None:
@@ -432,9 +448,10 @@ def page(listed: dict[str, Any]) -> str:
         "<li>Show or hide each under <b>Layers</b>, <b>Packages</b>.</li></ol>"
         f"{takes}</details>"
         "<details><summary>Android, ATAK</summary><ol>"
-        f'<li><a href="{PACKAGE}">Download all places</a>, one file.</li>'
-        "<li>In ATAK open <b>Import Manager</b>, <b>Local SD</b>, and pick "
-        f"<b>{PACKAGE}</b> from Downloads.</li>"
+        f'<li><a href="{PACKAGE}">Download all places</a>, one file. '
+        "If Chrome says it cannot be downloaded securely, tap <b>Keep</b>.</li>"
+        "<li>In Chrome, tap the three dots, then <b>Downloads</b>. Beside "
+        f"<b>{PACKAGE}</b>, tap the three dots, <b>Share</b>, then <b>ATAK</b>.</li>"
         "<li>Show or hide each kind in the overlay list.</li></ol></details>"
         "<details><summary>Good to know</summary><ul>"
         "<li>On an iPhone a green circle with a number is several places close "
@@ -504,3 +521,17 @@ def sync(
     known = [e for e in listed["layers"] if e["id"] in ftx_points.BY_ID]
     request({"places": listed | {"layers": known, "files": files}})
     return True
+
+
+def main(argv: list[str]) -> int:
+    """Rewrite the places page after an update (install.sh)."""
+    if argv != ["refresh"]:
+        print("usage: ftx_places.py refresh", file=sys.stderr)
+        return 2
+    if refresh():
+        print("places page updated")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

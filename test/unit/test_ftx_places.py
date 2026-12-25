@@ -97,6 +97,18 @@ def test_a_set_is_installed_readable_and_packed_for_atak(tmp_path: Path) -> None
         assert named == {"uid", "name"}
 
 
+def test_an_update_rewrites_the_page_and_nothing_else(tmp_path: Path) -> None:
+    assert not pl.refresh(tmp_path)  # a node without places
+    pl.install(ask({"hospitals": [place()]}), tmp_path)
+    at = tmp_path / pl.CURRENT
+    before = {p.name: p.read_bytes() for p in at.iterdir()}
+    assert not pl.refresh(tmp_path)
+    (at / "index.html").write_text("the steps of an older version")
+    assert pl.refresh(tmp_path)
+    assert {p.name: p.read_bytes() for p in at.iterdir()} == before
+    assert stat.S_IMODE((at / "index.html").stat().st_mode) == 0o644
+
+
 def test_each_kind_is_a_package_of_markers_for_itak(tmp_path: Path) -> None:
     def read(name: str) -> tuple[dict, list[ET.Element]]:
         with zipfile.ZipFile(tmp_path / pl.CURRENT / name) as z:

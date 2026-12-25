@@ -33,6 +33,8 @@ this program needs them visible:
 - The setup page marks a radio whose name has no account "Not signed up". It is
   still let in (Program Owner, 2026-12-22).
 - A node that hears the host on LoRa only says so on its status page (BB-86).
+- Radios use one set frequency, 919.875 MHz, away from the public mesh (BB-100). A radio
+  set up before this must be set up again, or scan the new channel QR code.
 
 ### Places on the map (bench)
 

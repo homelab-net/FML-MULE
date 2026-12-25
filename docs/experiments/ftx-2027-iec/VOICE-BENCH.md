@@ -94,7 +94,7 @@ that shape, not the callsign.
    Without this, a pass proves nothing.
 4. Build a data package holding a `preference.pref` with the host, port and
    password under those key names, and a `MANIFEST/manifest.xml` that lists it.
-   `with_map_sources` in `os/ftx-2027-iec/ftx_person.py` shows the layout.
+   `for_atak` in `os/ftx-2027-iec/ftx_person.py` shows the layout.
 5. Import it in ATAK, restart ATAK, and connect. Type nothing.
 
 **Go** if voice works after the import alone. Repeat once with a wrong password in
