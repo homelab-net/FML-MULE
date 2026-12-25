@@ -35,6 +35,10 @@ CONFIG_TXT=$BOOT/config.txt
 MARK_BEGIN='# BEGIN fml-ftx-halow-hat (os/ftx-2027-iec/halow-hat)'
 MARK_END='# END fml-ftx-halow-hat'
 MODPROBE=/etc/modprobe.d/fml-ftx-halow.conf
+# The overlay asks for 50 MHz, the driver's own limit. On two Pi 4s with this HAT
+# (2026-12-25) the card failed to start at 50 MHz every time, and with the
+# driver patch in patches/ started every time at 20 and 25 MHz.
+SPI_HZ=20000000
 # FTX_HALOW_MODEL is for the same tests.
 MODEL=${FTX_HALOW_MODEL:-/proc/device-tree/model}
 PROGRAM_NAMES="morse_cli wpa_supplicant_s1g wpa_cli_s1g hostapd_s1g hostapd_cli_s1g"
@@ -159,8 +163,8 @@ cp -a "$work/lib/modules/$KVER" "/lib/modules/$KVER"
 install -d /lib/firmware/morse
 install -m 0644 "$work/lib/firmware/morse/"* /lib/firmware/morse/
 install -m 0644 "$BCF" "/lib/firmware/morse/$(basename "$BCF")"
-printf '# FTX 2027 experimental HaLow HAT (os/ftx-2027-iec/halow-hat)\noptions morse bcf=%s country=%s\n' \
-  "$(basename "$BCF")" "$COUNTRY" >"$MODPROBE"
+printf '# FTX 2027 experimental HaLow HAT (os/ftx-2027-iec/halow-hat)\noptions morse bcf=%s country=%s spi_clock_speed=%s\n' \
+  "$(basename "$BCF")" "$COUNTRY" "$SPI_HZ" >"$MODPROBE"
 
 say "boot configuration"
 # Raspberry Pi config.txt documentation: "kernel ... the alternative filename

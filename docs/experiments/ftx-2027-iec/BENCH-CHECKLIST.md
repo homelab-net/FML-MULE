@@ -13,7 +13,7 @@ ask. Use fake names, callsigns and synthetic traffic only.
   console. The current cards are fine for the bench (Program Owner,
   2026-12-18); O-1 in full needs a fresh Raspberry Pi OS Lite (64-bit,
   trixie) card.
-- [ ] Both Heltec HaLow HATs (not fitted as of 2026-12-18), both Meshtastic radios (node A's and the
+- [ ] Both Heltec HaLow HATs (fitted as of 2026-12-25), both Meshtastic radios (node A's and the
   RAK4631), both ALFA adapters, two phones (one ATAK, one iTAK).
 - [ ] Both Meshtastic radios flashed to firmware 2.7.26
   ([guide section 7](DEPLOYMENT-GUIDE.md#7-meshtastic-radios)).

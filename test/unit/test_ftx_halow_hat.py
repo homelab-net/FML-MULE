@@ -9,6 +9,7 @@ needs a Raspberry Pi 4 and is owner test O-15. SIMULATED.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -31,6 +32,7 @@ STOCK = "dtparam=audio=on\ncamera_auto_detect=1\n[all]\narm_boost=1\n"
 
 BASH = shutil.which("bash") or "/bin/bash"
 DTC = shutil.which("dtc")
+GIT = shutil.which("git") or "git"
 
 
 def run(boot: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -122,3 +124,42 @@ def test_a_failed_package_install_leaves_the_boot_files_alone(tmp_path: Path) ->
     assert result.returncode == 100, result.stderr
     assert (boot / "config.txt").read_text() == STOCK
     assert not (boot / "kernel8-halow.img").exists()
+
+
+def test_the_installer_sets_a_card_speed_the_hat_was_seen_to_start_at() -> None:
+    """O-15, 2026-12-25: 50 MHz never started; 20 and 25 MHz did, patched."""
+    text = INSTALL.read_text()
+    speed = re.search(r"^SPI_HZ=(\d+)$", text, re.MULTILINE)
+    assert speed and int(speed[1]) <= 25_000_000
+    # Only the one printf that writes the option file, never more of the script.
+    start = text.index("printf '# FTX 2027 experimental HaLow HAT")
+    write = text[start : text.index('>"$MODPROBE"', start)]
+    assert write.count("\n") == 1 and write.count("printf") == 1
+    script = f"BCF=/x/card.bin COUNTRY=US {speed[0]}\n{write}"
+    result = subprocess.run(  # noqa: S603
+        [BASH, "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    options = result.stdout.splitlines()[-1]
+    assert options == (
+        f"options morse bcf=card.bin country=US spi_clock_speed={speed[1]}"
+    )
+
+
+def test_the_build_applies_every_driver_patch_before_compiling() -> None:
+    patches = sorted((HAT / "patches").glob("*.patch"))
+    assert patches
+    build = (HAT / "build-bundle.sh").read_text()
+    apply = build.index('for patch in "$HERE"/patches/*.patch')
+    assert apply < build.index("make -C")
+    for patch in patches:
+        counted = subprocess.run(  # noqa: S603
+            [GIT, "apply", "--numstat", str(patch)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert counted.stdout.strip()
+    assert "morse_spi_wait_chip_ready(mspi)" in patches[0].read_text()
