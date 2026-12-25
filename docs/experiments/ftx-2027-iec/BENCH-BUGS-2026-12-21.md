@@ -12,6 +12,10 @@ them. A **minor** one is an annoyance.
 | Done | ID | Severity | Bug |
 | --- | --- | --- | --- |
 | [ ] | BB-64 | Serious | A node's log is lost at every restart |
+| [ ] | BB-90 | Blocker | Large maps make every takeover minutes longer |
+| [ ] | BB-91 | Minor | A takeover starts up to 15 s after the agreed silence |
+| [ ] | BB-92 | Minor | A new host makes its own radio certificate during the takeover |
+| [ ] | BB-94 | Serious | A takeover spends 40 s waiting for things that need no wait |
 | [ ] | BB-65 | Serious | Phones wait longer than they need to for the new host after a takeover |
 | [ ] | BB-66 | Serious | A takeover the old host beats leaves a node stuck for good |
 | [ ] | BB-67 | Serious | The check that repairs a cut-short takeover never starts |
@@ -38,9 +42,9 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-89 | Blocker | A map download from the setup page can never finish |
 | [ ] | BB-88 | Serious | The join page shows its map buttons as code |
 | [ ] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
+| [ ] | BB-96 | Serious | The standby's questions load the host's TAK server |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 | [ ] | BB-100 | Blocker | A person's own radio is on another frequency than the nodes |
-
 | [ ] | BB-97 | Serious | Someone who joins just before a takeover loses their account |
 | [ ] | BB-102 | Serious | Someone who drops out may still count as connected |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
@@ -448,6 +452,98 @@ A row is ticked once the fix has been retested on both nodes.
   host that is further behind than itself until then: 30 s back in this run.
 - **Retest:** restart both nodes without internet, with one phone. Both are within 2 s
   of the phone within 6 minutes.
+
+## BB-90: Large maps make every takeover minutes longer
+
+- **What the person would see:** no TAK server for far longer than the 5 minutes the
+  exercise plans for.
+- **Evidence:** 2026-12-22, real nodes, 1.5 GB of maps: TAK came back 353 s after the
+  host went silent. 37 s of it was `install.sh` writing the map list. Reading the same
+  two maps whole took 44 s on the other Pi 4, about 30 s for each GB, so 20 GB would
+  add about 10 minutes.
+- **Cause:** `ftx_setup.py manifest` read every map whole for its SHA-256 each time a
+  node was configured, although no map had changed.
+- **Fix:** the list keeps each map's size and time of last change, and a map is read
+  again only when one of them differs.
+- **Not covered:** the first configuration after this change, or after a new map,
+  still reads each new map once.
+
+## BB-91: A takeover starts up to 15 s after the agreed silence
+
+- **Cause:** the standby checks every 15 s. When the 3 minutes ran out just after a
+  check, nothing happened until the next one.
+- **Fix:** a check that finds the silence ending before the next one waits for that
+  moment, asks the host again and decides then. The 3 minutes are not shortened.
+
+## BB-92: A new host makes its own radio certificate during the takeover
+
+- **Evidence:** 2026-12-22, real nodes: `install.sh` spent 11 s on it, and the
+  certificate's time falls inside the takeover.
+- **Fix:** the host makes the standby's (`gw_mule_2`) with its own, and the standby's
+  copy already carries the host's CA directory. A standby with another name still
+  makes its own.
+- **Security:** nothing new is exposed. That copy already holds the CA key.
+
+## BB-94: A takeover spends 40 s waiting for things that need no wait
+
+- **Seen:** a real takeover with BB-90 to BB-92 fixed took 329 s from the cut, over the
+  300 s limit (2026-12-22, two Pi 4B). The 3 minutes of silence are 180 s of it.
+- **Where the time went, and the fix:**
+  - The standby asked the host only every 15 s, so the silence began up to 15 s late.
+    It now asks every 3 s while the host answers, on the web port (BB-96).
+  - The installer loaded all of OpenTAKServer to find its folder, 9 s. It looks it up.
+  - Stopping the message broker held the restart for 8 s. It stops while the rest is
+    written.
+  - The mesh radio looked round every channel before it joined its own, 10 s. It now
+    looks on its own channel only.
+  - A radio that had joined waited for a 10 s timer before it carried traffic. The
+    start-up check asks for it at once.
+  - cloud-init ran at every start, before the network, 4 s. It is switched off after
+    the first set-up.
+  - The installer loaded OpenTAKServer to patch it again, 5 to 9 s. It is skipped while
+    a checksum of the patcher and of every file it patched still matches.
+  - The start-up check asked for 15 s, and then networkd asked again for 4 to 7 s before
+    it gave the address (RFC 5227). The second asking now counts towards the 15 s.
+  - Phones wait for one of seven services that load at once. It gets the processor first.
+- **Not changed:** the 3 minutes of silence, and the 15 s in which a new host asks
+  whether another one answers.
+- **Tests:** `test_ftx_failover.py`, `test_ftx_render.py`, `ftx_install_restart.bats`.
+- **Results (2026-12-22, two Pi 4B, one run each):** with the first six fixes, 277 s when
+  mule 1 took over and 315 s when mule 2 did, which is over the limit. Mule 2 reports low
+  voltage and starts more slowly. Two simulated phones came back by themselves after 317
+  and 320 s. A point sent a minute before the cut was lost: it was newer than the last copy.
+- **Results with all nine fixes (same day, same nodes):** 269 s twice when mule 1 took
+  over, 298 s when mule 2 did. All are inside the limit. Accounts and points in the last
+  copy were kept each time, and a point sent a minute before the cut was lost each time.
+- **Result with the BB-96 fix (same day):** 307 s when mule 2 took over, over the limit.
+  Phones came back after 309 and 313 s. It spent about 30 s deciding and writing its new
+  files, 25 s restarting and 73 s starting, with its supply still reported as low.
+- **Two more fixes after that run:** the last question to the host started when the 3
+  minutes were over, and its answer took up to 5 s. It now starts early, so that the answer
+  is in when they end, and an answer still starts the 3 minutes again. A check that found
+  exactly 0 s left was put off by 15 s.
+- **Measured and left alone:** writing the configuration took 7 s of that takeover, and
+  3.5 s on the same node when idle. Preparing it ahead would save less than 5 s with a good
+  supply, for files that could be out of date. The network files are now written by one
+  process instead of 13, which saves 1 s.
+- **Result with those fixes (same day):** 269 s when mule 1 took over. Two virtual phones
+  with ATAK came back after 281 s, and a joint restart took 191 s. Mule 2 is untested.
+- **Still to check:** three takeovers onto mule 2 with a good power supply.
+
+## BB-96: The standby's questions load the host's TAK server
+
+- **What the person would see:** a slower TAK server on the host, for no visible reason.
+- **Evidence:** 2026-12-22, two Pi 4B. OpenTAKServer starts a process for each connection
+  to its TAK port, also one that closes at once. With about 80 of these a minute, 20 of
+  them from the first BB-94 fix and most of the rest from a bench tool, up to 32 such
+  processes were open on mule 2, which reports low voltage. The load reached 90, the TAK
+  server stopped answering, and the self-repair restarted it. The web pages were down
+  for 39 s. With the bench tool stopped, the load fell below 3.
+- **Fix:** between its 15 s checks, the standby asks the host's web port, which starts
+  nothing. If that is silent, a whole check asks the TAK port before any silence counts.
+- **Affects BB-94's results:** the bench tool ran during those takeovers, so they may have
+  been faster without it.
+- **Not changed:** anyone on the Wi-Fi can load the TAK server the same way.
 
 ## BB-98: An Android phone shows up under a name nobody knows
 

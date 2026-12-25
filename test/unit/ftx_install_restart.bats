@@ -21,7 +21,7 @@ STUB
   chmod +x "$BATS_TEST_TMPDIR/bin/systemctl"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   ots_flask() { echo "flask $*" >>"$CALLS"; }
-  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
+  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^publish_network() {$/,/^}$/p; /^bus_down_early() {$/,/^}$/p; /^no_cloud_init() {$/,/^}$/p; /^ots_patch() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
     "$repo/os/ftx-2027-iec/install.sh")"
 }
 
@@ -60,6 +60,55 @@ cert() {
   [ "$(calls)" = "daemon-reload,enable rabbitmq-server,stop rabbitmq-server epmd.service epmd.socket,start epmd.socket rabbitmq-server," ]
 }
 
+@test "a node that changes role stops the broker while it writes the rest (BB-94)" {
+  CONF="$BATS_TEST_TMPDIR/conf" && mkdir "$CONF"
+  bus_down_early
+  [ -z "$(calls)" ]
+  : >"$CONF/role.pending"
+  OFFLINE=0
+  bus_down_early
+  [ -z "$(calls)" ]
+  OFFLINE=1
+  bus_down_early
+  [ "$(calls)" = "stop --no-block rabbitmq-server," ]
+}
+
+@test "cloud-init runs at no later start, and is not needed (BB-94)" {
+  CLOUD="$BATS_TEST_TMPDIR/cloud"
+  no_cloud_init
+  [ ! -e "$CLOUD" ]
+  mkdir "$CLOUD"
+  no_cloud_init
+  [ -e "$CLOUD/cloud-init.disabled" ]
+}
+
+@test "OpenTAKServer is looked up, not loaded, to find its folder (BB-94)" {
+  run ! grep -q "import opentakserver" "$repo/os/ftx-2027-iec/install.sh"
+}
+
+@test "OpenTAKServer is patched again only when a file changed (BB-94)" {
+  PREFIX="$BATS_TEST_TMPDIR/p" HERE="$BATS_TEST_TMPDIR/h" site="$BATS_TEST_TMPDIR/s"
+  mkdir -p "$PREFIX/ots-venv/bin" "$HERE" "$site"
+  echo a >"$site/a.py"
+  echo p >"$HERE/patch-ots-position.py"
+  printf '#!/bin/sh\necho patched >>"%s"\nexit "${PATCH_RC:-0}"\n' "$CALLS" >"$PREFIX/ots-venv/bin/python"
+  chmod +x "$PREFIX/ots-venv/bin/python"
+  ots_patch
+  ots_patch
+  [ "$(calls)" = "patched," ]
+  echo b >"$site/a.py"
+  ots_patch
+  echo q >"$HERE/patch-ots-position.py"
+  ots_patch
+  ots_patch
+  [ "$(calls)" = "patched,patched,patched," ]
+  rm "$site/a.py"
+  export PATCH_RC=1
+  run bash -c "$(declare -f ots_patch); set -e; PREFIX='$PREFIX' HERE='$HERE' site='$site'; ots_patch"
+  [ "$status" -ne 0 ]
+  [ ! -e "$PREFIX/ots-patched.sha256" ] # so the next run patches
+}
+
 @test "the database is enabled and started only when it is not" {
   ots_database_up
   touch "$IS"
@@ -84,6 +133,27 @@ cert() {
   run ! gateway_cert_good gw_good
 }
 
+@test "the host makes the gateway certificate of the node that would take over (BB-92)" {
+  ca exercise
+  cp "$BATS_TEST_TMPDIR/exercise.pem" "$OTS_HOME/ca/ca.pem"
+  HERE="$repo/os/ftx-2027-iec" CONF="$BATS_TEST_TMPDIR"
+  standby_gateway
+  [ "$(calls)" = "flask ots issue-certificate gw_mule_2," ]
+  : >"$CALLS"
+  cert exercise gw_mule_2 20
+  standby_gateway
+  [ "$(calls)" = "" ]
+}
+
+@test "a takeover makes no certificate for another node (BB-92)" {
+  ca exercise
+  cp "$BATS_TEST_TMPDIR/exercise.pem" "$OTS_HOME/ca/ca.pem"
+  HERE="$repo/os/ftx-2027-iec" CONF="$BATS_TEST_TMPDIR"
+  touch "$CONF/role.pending"
+  standby_gateway
+  [ "$(calls)" = "" ]
+}
+
 @test "enabling and disabling units never makes systemd read every unit again" {
   mkdir "$BATS_TEST_TMPDIR/init.d" && touch "$BATS_TEST_TMPDIR/init.d/chrony"
   SYSV="$BATS_TEST_TMPDIR/init.d"
@@ -104,4 +174,22 @@ cert() {
       *) echo "$line" && return 1 ;;
     esac
   done <<<"$output"
+}
+
+@test "every network file is published in one go, and other files are left" {
+  HERE="$repo/os/ftx-2027-iec" from="$BATS_TEST_TMPDIR/from" to="$BATS_TEST_TMPDIR/to"
+  mkdir -p "$from/br0.network.d" "$to"
+  for f in a.netdev b.network c.link; do echo "new $f" >"$from/$f"; done
+  echo old >"$to/b.network"
+  echo kept >"$from/br0.network.d/x.conf"
+  real=$(command -v python3)
+  printf '#!/bin/sh\necho python >>"%s"\nexec "%s" "$@"\n' "$CALLS" "$real" \
+    >"$BATS_TEST_TMPDIR/bin/python3"
+  chmod +x "$BATS_TEST_TMPDIR/bin/python3"
+  publish_network "$from" "$to"
+  [ "$(cat "$to"/*.*)" = "$(printf 'new %s\n' a.netdev b.network c.link)" ]
+  [ "$(stat -c %a "$to/b.network")" = 644 ]
+  # What is left goes the usual way, one file at a time.
+  [ "$(cd "$from" && find . -type f)" = "./br0.network.d/x.conf" ]
+  [ "$(calls)" = "python," ]
 }

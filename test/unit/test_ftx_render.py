@@ -530,7 +530,13 @@ def test_participant_certificates_take_the_host_pages_lifetime(tmp_path: Path) -
     # server certificate and the gateway's certificate are issued.
     install = (ROOT / "os/ftx-2027-iec/install.sh").read_text()
     create_ca = install.index("ots_flask ots create-ca")
-    gateway = install.index('ots_flask ots issue-certificate "$gwname"')
+    gateway = install.index('\n    gateway_cert "$gwname"\n')
+    # The standby's is made there too, or it gets the participants' (BB-92).
+    assert (
+        gateway
+        < install.index("\n    standby_gateway\n")
+        < install.index('--certificate-days "$days"')
+    )
     lifetime = install.index('ots_config.py" "$OTS_HOME/config.yml" --certificate-days')
     assert install.index('ots_config.py" "$OTS_HOME/config.yml"\n') < create_ca
     # Those steps are a function; what counts is where the installer calls it.
@@ -827,6 +833,7 @@ def test_a_wifi_mesh_link_takes_its_frequency_from_the_region_profile(
     )
     text = (out / "etc/wpa_supplicant/wpa_supplicant-wlan2.conf").read_text()
     assert "frequency=5180" in text
+    assert "scan_freq=5180" in text  # no look round every channel first (BB-94)
     unit = out / "etc/systemd/system/wpa_supplicant@wlan2.service.d"
     assert not (unit / "ftx-s1g.conf").exists()  # the distribution's program
 
@@ -1132,13 +1139,13 @@ def test_network_install_preserves_previous_file_on_write_failure(
 ) -> None:
     import subprocess
 
-    # Exercise the installer's copy loop alone, redirected into a disposable root.
+    # Exercise the installer's own step alone, redirected into a disposable root.
     script = (EX.parent / "install.sh").read_text()
-    loop = script[script.index('(cd "$render" && find . -type f -print)') :]
-    loop = loop[: loop.index('\nrm -rf "$render"')]
-    target = '"/${f#./}"'
-    assert target in loop
-    loop = loop.replace(target, '"$root/${f#./}"')
+    step = script[script.index("publish_network() {") :]
+    step = step[: step.index("\n}\n") + 3]
+    call = 'publish_network "$render/etc/systemd/network" /etc/systemd/network'
+    assert f"\n{call}\n" in script
+    step += call.replace(" /etc", ' "$root"/etc')
     root = tmp_path / "node"
     staged = tmp_path / "staged"
     source = staged / "etc/systemd/network" / template
@@ -1146,11 +1153,11 @@ def test_network_install_preserves_previous_file_on_write_failure(
     live = root / source.relative_to(staged)
 
     def apply(limit: str = "") -> int:
-        return subprocess.run(  # noqa: S603 - repository installer loop, isolated target
+        return subprocess.run(  # noqa: S603 - repository installer step, isolated target
             [
                 "/bin/bash",
                 "-euc",
-                "HERE=$1; render=$2; root=$3\n" + limit + loop,
+                "HERE=$1; render=$2; root=$3\n" + limit + step,
                 "test-install",
                 EX.parent,
                 staged,
