@@ -8,6 +8,9 @@
 # Channel and operating class: a row of Morse's US table (morse-regdb
 # repo_channels.csv: s1g_chan and s1g_op_class), chosen clear of the
 # Meshtastic radios' frequency. The deployment value is TBD (TBR-RF-02).
+# s1g_prim_1mhz_chan_index: which 1 MHz part of the channel is the primary. The
+# program's default is 3, which only an 8 or 4 MHz channel has, so a 2 MHz mesh
+# does not start (seen 2026-12-25). 0 is valid at every width.
 ctrl_interface=/var/run/wpa_supplicant_s1g
 country=TBD
 sae_pwe=1
@@ -17,6 +20,7 @@ network={
 	mode=5
 	channel=TBD
 	op_class=TBD
+	s1g_prim_1mhz_chan_index=0
 	country="TBD"
 	dtim_period=1
 	beacon_int=1000

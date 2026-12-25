@@ -1,7 +1,9 @@
 # HaLow HAT on the node itself
 
-**Status:** experimental and `UNVERIFIED`. The bundle builds in a laboratory;
-nothing here has run on a Raspberry Pi, a HaLow card or a radio link.
+**Status:** experimental. On 2026-12-25 it ran on two Raspberry Pi 4s with the
+HATs fitted: the card starts after a restart and the two nodes linked by 802.11s
+(bench test steps 1 to 5). Steps 6 to 9 have not been run, so owner test O-15 is
+open. Range and throughput are not measured.
 
 This puts Wi-Fi HaLow on an FTX 2027 node with the Heltec HT-HC01P Raspberry Pi
 HAT and its HC01P V2 card (Morse Micro MM6108 on the SPI bus). It is the HaLow
@@ -29,6 +31,7 @@ supply either, because it runs on the host's kernel.
 | --- | --- |
 | `build-bundle.sh` | On a build machine: fetches Morse release 1.17.9 at pinned commits, cross-compiles Morse's Raspberry Pi 4 kernel (6.12.21) and the driver, and packs them with the firmware, the overlay and the sources of `morse_cli` and Morse's `hostap` |
 | `install-on-pi.sh` | On the Pi 4: installs the bundle beside the stock kernel, adds a marked block to `config.txt`, sets the driver's board file and country, and builds `morse_cli`, `wpa_supplicant_s1g` and `hostapd_s1g` natively. It changes the boot files last, so without internet it stops with the stock kernel still in use. `--remove` undoes the boot change |
+| `patches/` | Fixes to Morse's driver that `build-bundle.sh` applies, each with its reason and origin. See [Card start failures](#card-start-failures) |
 | `mm610x-spi-overlay.dts` | Morse's SPI overlay for its EKH01 evaluation HAT, whose pinout the HT-HC01P shares |
 | `halow-mesh.conf.example` | An 802.11s mesh profile for the bench test |
 
@@ -40,6 +43,25 @@ was 1,113 bytes, SHA-256 starting `cfff9880cae774b6`; a V1 card needs the other 
 start shows whether they match; or copy it from `/lib/firmware/morse/` on Heltec's
 OpenWrt image).
 
+## Card start failures
+
+Seen on 2026-12-25 on a Pi 4 with an HC01P V2 card: release 1.17.9 as Morse
+ships it failed to load the card's firmware, at random, with
+`morse_spi_find_data_ack failed` and `ret:-71`. The driver sent the next command
+before the chip had finished the last write. Counts are starts that gave a HaLow
+interface, with the Pi's clock held at full speed:
+
+| SPI clock | As shipped | With `patches/0001-spi-wait-for-chip-ready.patch` |
+| --- | --- | --- |
+| 20 MHz | 0 of 5 | 10 of 10 |
+| 25 MHz | 1 of 4 | 10 of 10 |
+| 50 MHz (the overlay's value) | not run in this comparison | 0 of 5 |
+
+So the bundle needs the patch and a lower clock, and the installer sets
+`spi_clock_speed=20000000` in `/etc/modprobe.d/fml-ftx-halow.conf`. A longer
+`spi_inter_block_delay_bytes` alone did not cure it. A bundle whose `BUNDLE` file
+has no `driver_patches` line was built before this and needs building again.
+
 ## Before transmitting
 
 - **FCC:** Heltec's grant 2A2GJ-HT-HC01 names model HT-HC01 (903.5-926.5 MHz,
@@ -48,7 +70,7 @@ OpenWrt image).
   HT-HC01P V2 files. Neither names V2, so check that the card's label
   reads `2A2GJ-HT-HC01` before the first transmission.
 - **Card and antennas:** the cards on the bench are marked V2 (Program Owner, 2026-12-18).
-  Their antennas have not arrived, so nothing may transmit on HaLow yet.
+  The antennas were fitted by 2026-12-25 (Program Owner).
 - **Channel:** the region file has no default yet (`regions/us-915/profile.yml`,
   `halow.default_channel: TBD`, trade `TBR-RF-02`). Read the Meshtastic radios' LoRa
   frequency in the Meshtastic app and choose a HaLow channel from Morse's US table
