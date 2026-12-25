@@ -35,6 +35,11 @@ this program needs them visible:
 - Someone on iTAK can take a place out of a mission, or leave one, without a server
   error.
 
+### Power: rules for the ALFA radio's sleep (stretch goal, not in use)
+
+- Rules for letting the ALFA radio sleep while only HaLow reaches the other node
+  (`ftx_alfa_sleep.py`, B-46). Off by default and not connected to a radio.
+
 ### Takeover: sooner, and never behind a host that is not serving (bench)
 
 - Two nodes that both believe they are the host compare takeover numbers before
