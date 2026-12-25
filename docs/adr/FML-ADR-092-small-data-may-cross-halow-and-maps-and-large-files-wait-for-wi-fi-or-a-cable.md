@@ -80,8 +80,9 @@ its own internet may still download a map area itself.
 ## Fallback
 
 `mesh_channel` in `os/ftx-2027-iec/owner-decisions.yml` moves the mesh to
-2.4 GHz (channel 11 is the one the access points then leave free). `PLACE_COPY_BEARERS` in `ftx_setup.py` and `HALOW_MAX_BYTES` in
-`ftx_uploads.py` hold the two HaLow rules.
+2.4 GHz (channel 11 is the one the access points then leave free).
+`PLACE_COPY_BEARERS` in `ftx_setup.py` and `HALOW_MAX_BYTES` in `ftx_uploads.py`
+hold the two HaLow rules.
 
 ## Superseded by
 

@@ -12,6 +12,7 @@
 
 set -eu
 OUT=${1:-/tmp/radio-preference.json}
+WINDOW=20 # seconds: 64 messages at five a second, and some more
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2 && exit 1; }
 modprobe batman_adv
@@ -39,6 +40,9 @@ for n in a b; do
     in_node "$n" ip link set "$radio" mtu 1560 up
     in_node "$n" ip link set "$radio" master bat0
   done
+  # BATMAN_IV scores a link over its last 64 messages, one a second on a node.
+  # Five a second here, so each step below can wait for a whole window.
+  in_node "$n" batctl meshif bat0 orig_interval 200
   in_node "$n" ip link set bat0 up
 done
 penalties() { # $1: "set", or "off" for the run without them
@@ -79,38 +83,31 @@ note() {
 }
 penalties off
 loss 10
-sleep 15
+sleep "$WINDOW"
 off=$(count 10)
 note "Wi-Fi losing 10%, no penalties" "$off"
 loss 0
 penalties set
-sleep 10
+sleep "$WINDOW"
 clean=$(count 10)
 note "both links clean" "$clean"
 for pct in 10 20 30 40; do
-  loss $pct
-  sleep 12
+  loss "$pct"
+  sleep "$WINDOW"
   looks=$(count 10)
   note "Wi-Fi losing $pct%" "$looks"
 done
 loss 60
-sleep 12
+sleep "$WINDOW"
 bad=$(count 10)
 note "Wi-Fi losing 60%" "$bad"
 loss 0
-# BATMAN_IV scores a link over its last 64 messages, about one a second, so a
-# link that comes good again is not trusted at once.
-back_s=none
-for s in $(seq 5 5 120); do
-  if [ "$(count 5)" -eq 5 ]; then
-    back_s=$s
-    break
-  fi
-done
-echo "Wi-Fi clean again: used steadily after about $back_s s"
-printf '{"tier": "SIMULATED", "when": "%s", "script": "test/ftx-2027-iec/radio-preference.sh", "looks_in_10_on_the_wifi_link": {%s}, "seconds_until_a_clean_wifi_link_is_used_again": "%s"}\n' \
-  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${rows%,}" "$back_s" >"$OUT"
-if [ "$off" -lt 10 ] && [ "$clean" -eq 10 ] && [ "$bad" -eq 0 ] && [ "$back_s" != none ]; then
+sleep "$WINDOW"
+back=$(count 10)
+note "Wi-Fi clean again" "$back"
+printf '{"tier": "SIMULATED", "when": "%s", "script": "test/ftx-2027-iec/radio-preference.sh", "looks_in_10_on_the_wifi_link": {%s}, "messages_a_second": 5, "seconds_waited_after_each_change": %s}\n' \
+  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${rows%,}" "$WINDOW" >"$OUT"
+if [ "$off" -lt 10 ] && [ "$clean" -eq 10 ] && [ "$bad" -eq 0 ] && [ "$back" -eq 10 ]; then
   echo "PASS: $OUT"
 else
   echo "FAIL: $OUT" && exit 1
