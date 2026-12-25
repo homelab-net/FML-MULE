@@ -22,6 +22,7 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_start_points.py` | The administrator's starting points, at most 50: keeps the list, gives new and changed ones to connected phones (`ftx-start-points.service`) and the rest to each phone as it arrives. Somebody's later edit or removal wins, the standby has the list, and none of it goes over LoRa. |
 | `ftx_start_page.py` | The setup page's Starting points step: search and tick places, drop points on the map, then share. For `ftx_setup.py`. |
 | `patch-ots-position.py` | Patches the pinned OpenTAKServer 1.8.4 at install: map positions, GeoChat audience, the callsign report hook, and a new TAK connection waiting for its RabbitMQ channel so a phone's first position cannot leave it receiving nothing. Each patch refuses a source that differs from 1.8.4. |
+| `ftx_alfa_sleep.py` | Rules only, used by nothing yet (B-46): when the ALFA radio may sleep to save power and when it looks for its mesh again. |
 | `ftx_heat.py` | On every node, once a minute: records temperature, power warnings, processor speed and load, and keeps a week. `show` prints one line for each day. |
 | `ftx_clock.py` | On the TAK host, sets its clock from the phones' own clocks (three that agree, or one after a start that left it behind; read from their TAK positions by the LoRa gateway) or from the administrator's phone on the setup page, only while it has no network time; otherwise changes nothing. |
 | `ftx_freeze.py` | At the freeze, makes the offline rebuild kit (pinned packages, release files, Debian packages, a repository bundle) and each node's CycloneDX package list. |
@@ -79,7 +80,8 @@ change any production decision. Every place it departs from one is listed in
 `test/unit/test_ftx_render.py`, `test_ftx_status.py`, `test_ftx_heal.py`,
 `test_ftx_radio.py`, `test_ftx_mbtiles.py`, `test_ftx_replica.py`,
 `test_ftx_failover.py`, `test_ftx_teardown.py`, `test_ftx_record.py`,
-`test_ftx_clock.py`, `test_ftx_heat.py`, `test_ftx_freeze.py`, `test_ftx_callsign.py`, `test_ftx_channel.py`,
+`test_ftx_clock.py`, `test_ftx_heat.py`, `test_ftx_alfa_sleep.py`,
+`test_ftx_freeze.py`, `test_ftx_callsign.py`, `test_ftx_channel.py`,
 `test_ftx_team_points.py`, `test_ftx_start_points.py`, `test_ftx_start_page.py`,
 `test_ftx_collect.py`, `test_ftx_halow_hat.py`, `test_ftx_ap.py`,
 `test_ftx_usb_power.py`, `test_ftx_points.py`, `test_ftx_tiles.py`, `test_ftx_places.py` and
