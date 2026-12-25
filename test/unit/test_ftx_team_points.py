@@ -232,6 +232,4 @@ def test_itak_can_take_a_place_out_of_a_mission() -> None:
 
 def test_the_installer_puts_the_module_beside_the_server() -> None:
     install = (OS / "install.sh").read_text()
-    assert install.index("ftx_team_points.py") < install.index(
-        'python" "$HERE/patch-ots-position.py"'
-    )
+    assert install.index("ftx_team_points.py") < install.index("\n  ots_patch\n")

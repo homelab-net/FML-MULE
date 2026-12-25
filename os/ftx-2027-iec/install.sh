@@ -155,6 +155,58 @@ ListenStream=127.0.0.1:4369'
   systemctl start epmd.socket rabbitmq-server
 }
 
+# publish_network FROM TO: move the rendered networkd files into place.
+# O-11: an interrupted install -D can leave networkd an empty file. Publish one
+# complete public definition at a time, in one process: one for each file took 1 s
+# more on a Pi 4 (BB-94).
+publish_network() {
+  python3 - "$HERE" "$1" "$2" <<'PYEOF'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from ftx_durable import publish_record
+
+source, target = map(Path, sys.argv[2:])
+target.mkdir(parents=True, exist_ok=True)
+for made in sorted(source.glob("*")):
+    if made.suffix in (".netdev", ".network", ".link"):
+        publish_record(
+            target / made.name, made.read_text(encoding="utf-8"), public=True
+        )
+        made.unlink()
+PYEOF
+}
+
+# A node that changes role ends by restarting, and stopping the broker is 8 s of
+# that (BB-94). Nothing needs it by then, so it stops while the rest is written,
+# and starts again with the node.
+bus_down_early() {
+  [ "$OFFLINE" -eq 1 ] && [ -f "$CONF/role.pending" ] || return 0
+  systemctl stop --no-block rabbitmq-server || true
+}
+
+# Raspberry Pi OS runs cloud-init at every start, before the network: 4 s of a
+# takeover (BB-94). Its work, the first start, is done once this runs. The file
+# is the documented switch: cloud-init documentation, "Disable cloud-init".
+no_cloud_init() {
+  [ ! -d "${CLOUD:-/etc/cloud}" ] || touch "${CLOUD:-/etc/cloud}/cloud-init.disabled"
+}
+
+# Patching loads OpenTAKServer to check its database versions, 5 to 9 s of a
+# takeover (BB-94). It is skipped only while the patcher and every file it was
+# last run on are as it left them: any other version, or a changed file, runs it.
+ots_patch() {
+  sums=$PREFIX/ots-patched.sha256
+  if [ -s "$sums" ] && sha256sum --check --status --strict "$sums" 2>/dev/null; then
+    return 0
+  fi
+  rm -f "$sums"
+  "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-position.py" "$site"
+  find "$site" "$HERE/patch-ots-position.py" -type f -name '*.py' -exec sha256sum {} + >"$sums.new"
+  mv "$sums.new" "$sums"
+}
+
 # Whether the gateway's certificate can stay: from this CA, good for another
 # week, and for the key beside it.
 gateway_cert_good() {
@@ -164,6 +216,22 @@ gateway_cert_good() {
   openssl x509 -in "$pem" -noout -checkend 604800 >/dev/null 2>&1 || return 1
   public=$(openssl pkey -in "$key" -passin pass: -pubout 2>/dev/null) || return 1
   [ "$public" = "$(openssl x509 -in "$pem" -noout -pubkey)" ]
+}
+
+# The exit status is ignored and the files are checked instead: see where the
+# host's own is made, below.
+gateway_cert() {
+  gateway_cert_good "$1" ||
+    ots_flask ots issue-certificate "$1" >/dev/null 2>&1 || true
+}
+# The certificate the standby's gateway needs once it is the host. Making it
+# took a Pi 4 11 s of the takeover (BB-92); the standby's copy carries this
+# host's whole CA directory. The setup page names the standby mule-<index>; one
+# with another name still makes its own when it takes over, and nothing is made
+# for another node during a takeover.
+standby_gateway() {
+  [ ! -e "$CONF/role.pending" ] || return 0
+  gateway_cert "gw_mule_$(python3 -c 'import sys; sys.path.insert(0,sys.argv[1]); import ftx_render; print(ftx_render.STANDBY_INDEX)' "$HERE")"
 }
 
 DEPLOYMENT='' NODE='' SECRETS='' MAPS='' LAB=0 STANDARD=0 OFFLINE=0
@@ -497,7 +565,8 @@ if [ "$SOFT_ROLE" = authority ]; then
 
   # The installer's own steps, from site-packages/opentakserver as upstream's
   # debian_installer.sh runs them, as the ots user with the generated secrets.
-  site=$("$PREFIX/ots-venv/bin/python" -c 'import opentakserver,os; print(os.path.dirname(opentakserver.__file__))')
+  # Looked up, not imported: loading OpenTAKServer took 9 s of a takeover (BB-94).
+  site=$("$PREFIX/ots-venv/bin/python" -c 'import importlib.util as u; print(u.find_spec("opentakserver").submodule_search_locations[0])')
   # Narrow opt-in adapter; installed locally, no extra service or dependency.
   install -m 0644 "$HERE/ftx_browser_position.py" "$site/ftx_browser_position.py"
   # Reports a callsign a second device tries to use, which OTS 1.8.4 drops
@@ -517,7 +586,7 @@ if [ "$SOFT_ROLE" = authority ]; then
   # Set-group-ID: the report OpenTAKServer writes there as ots takes the
   # directory's group, so the setup page can read it.
   install -d -m 2750 -o ots -g ftx-setup "$STATE/ots-reports"
-  "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-position.py" "$site"
+  ots_patch
   ots_flask() {
     # The secrets reach flask through the environment file the units use, read
     # by the ots user itself, so they never appear on a command line.
@@ -598,11 +667,11 @@ if [ "$SOFT_ROLE" = authority ]; then
     # Underscores: OpenTAKServer refuses hyphens in the user name the
     # certificate's common name must match.
     gwname="gw_$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["name"].replace("-", "_"))' "$NODE")"
-    gateway_cert_good "$gwname" ||
-      ots_flask ots issue-certificate "$gwname" >/dev/null 2>&1 || true
+    gateway_cert "$gwname"
     for f in "$gwname.pem" "$gwname.nopass.key"; do
       [ -s "$OTS_HOME/ca/certs/$gwname/$f" ] || die "gateway certificate $f was not issued"
     done
+    standby_gateway
   fi
   # Only now, after the CA, the server and the gateway have their 10 years:
   # the participants' certificate lifetime the host page chose (ots_config.py).
@@ -677,6 +746,7 @@ install -m 0755 "$HERE/ftx_clock.py" "$PREFIX/ftx_clock.py"
 install -m 0755 "$HERE/ftx_heat.py" "$PREFIX/ftx_heat.py"
 
 # --- render and apply ---------------------------------------------------------
+bus_down_early
 say "render configuration"
 render=$(mktemp -d)
 python3 "$HERE/ftx_render.py" render --deployment "$CONF/deployment.yml" --node "$CONF/node.yml" \
@@ -695,6 +765,7 @@ if [ "$ROLE" = authority ] && [ -d "$OTS_HOME/ca/ftx-browser" ]; then
     say "browser TLS leaf invalid; retaining existing OTS certificate (not browser-trusted)"
   fi
 fi
+publish_network "$render/etc/systemd/network" /etc/systemd/network
 # File by file, with explicit modes. Never copy the render root itself: it is a
 # mktemp directory (mode 0700), and copying it onto / with its metadata made /
 # unreadable to every non-root user in the first laboratory run (2026-12-13).
@@ -702,22 +773,6 @@ fi
   mode=0644
   case "$f" in ./etc/hostapd/ftx.conf | ./etc/wpa_supplicant/* | ./etc/fml-ftx/nodes.key) mode=0600 ;; esac
   case "$f" in
-    ./etc/systemd/network/*.netdev | ./etc/systemd/network/*.network | ./etc/systemd/network/*.link)
-      # O-11: an interrupted install -D can leave networkd an empty file.
-      # Publish one complete public definition at a time.
-      python3 - "$HERE" "$render/$f" "/${f#./}" <<'PYEOF'
-import sys
-from pathlib import Path
-
-sys.path.insert(0, sys.argv[1])
-from ftx_durable import publish_record
-
-source, target = map(Path, sys.argv[2:])
-target.parent.mkdir(parents=True, exist_ok=True)
-publish_record(target, source.read_text(encoding="utf-8"), public=True)
-PYEOF
-      continue
-      ;;
     # Do not truncate the startup guards during the transition they protect.
     *.service.d/ftx-role.conf)
       if [ -e "$CONF/role.pending" ]; then
@@ -767,6 +822,7 @@ say "network and services"
 [ "$OFFLINE" -eq 1 ] ||
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony \
     wpasupplicant batctl iproute2
+no_cloud_init
 # Keep NetworkManager (Raspberry Pi OS default) off the interfaces networkd owns.
 if [ -d /etc/NetworkManager/conf.d ]; then
   cat >/etc/NetworkManager/conf.d/ftx-unmanaged.conf <<EOF

@@ -224,9 +224,7 @@ def test_everyone_is_told_when_a_person_without_a_group_leaves(
 
 def test_the_installer_puts_the_module_beside_the_server() -> None:
     install = (ROOT / "install.sh").read_text()
-    assert install.index("ftx_presence.py") < install.index(
-        'python" "$HERE/patch-ots-position.py"'
-    )
+    assert install.index("ftx_presence.py") < install.index("\n  ots_patch\n")
 
 
 def test_the_address_of_each_tak_client_is_recorded(tmp_path: Path) -> None:

@@ -74,8 +74,19 @@ FAILOVER_STATE = Path("/run/fml-ftx-failover.json")
 #: The Program Owner's choice, 2026-12-15 ("Use the defaults"): 3 minutes of
 #: silence on both HaLow and LoRa before a takeover.
 SILENCE_S = 180.0
+#: How often a check runs (units/ftx-failover.timer, OnUnitActiveSec=).
+CHECK_S = 15.0
+#: What decide_standby says while the host answers.
+HOST_ANSWERS = "the host answers over IP"
+#: How often one check asks again while the host answers (BB-94). The silence is
+#: counted from the first question without an answer, so this is how late it can
+#: begin; a check each 15 s made that 15 s.
+ASK_EVERY_S = 3.0
 #: The host's TAK port, which phones use: the standby's HaLow check.
 TAK_PORT = 8089
+#: What the standby asks between two checks. TAK is left alone then: it starts a
+#: process for every connection, and asking it each 3 s loaded the host (BB-96).
+WEB_PORT = 80
 PROBE_TIMEOUT_S = 5.0
 #: The standby's LoRa gateway (ftx_render plan). It exits when its radio goes
 #: and a hung one is restarted by its watchdog (units/ftx-lora-gw.service), so
@@ -96,6 +107,10 @@ GATE_WAIT_S = 60.0
 #: the radio joined 13 s after the gate began, and a peer link formed within
 #: 1 s of both radios being on the mesh.
 FRESH_WAIT_S = 15.0
+#: networkd asks too, before it gives the address (host_address_dropin): RFC 5227
+#: section 1.1, three probes at least 1 s apart and then 2 s, so 4 s or more. They
+#: count, so the asking is still FRESH_WAIT_S in all and not 4 to 7 s longer (BB-94).
+ADDRESS_ASKS_S = 4.0
 #: The batman-adv interface the mesh radios are members of (ftx_mesh.MESH).
 MESH = "bat0"
 #: How long another host that answers gets to say its takeover number (BB-68).
@@ -105,7 +120,7 @@ PEER_WAIT_S = 10.0
 #: then stops its services and saves what it holds.
 YIELD_WAIT_S = 240.0
 #: How often the gate asks while it waits.
-GATE_EVERY_S = 3.0
+GATE_EVERY_S = 1.0
 #: How long one question waits for an answer.
 ARP_WAIT_S = 1.0
 #: How long the gate waits for br0 to exist, and then for its address to come up.
@@ -200,7 +215,7 @@ def decide_standby(
     if silent_lora < SILENCE_S and heartbeat.get("state") == "handover":
         return "promote", "the host handed over"
     if halow_down_since is None:
-        return "wait", "the host answers over IP"
+        return "wait", HOST_ANSWERS
     if silent_lora < SILENCE_S:
         return "wait", "the host is alive on LoRa: the HaLow link is down"
     silent_halow = elapsed(now, halow_down_since)
@@ -224,6 +239,99 @@ def decide_standby(
         f"the host silent on HaLow for {int(silent_halow)} s and on LoRa for "
         f"{int(silent_lora)} s"
     )
+
+
+def time_left(
+    now: float,
+    halow_down_since: float | None,
+    heartbeat: dict[str, Any] | None,
+    listening_since: float | None,
+) -> float | None:
+    """Return the seconds until all three silences of decide_standby are over.
+
+    None when one of them has not begun, or its time cannot be read.
+    """
+    silences = (
+        elapsed(now, halow_down_since),
+        elapsed(now, (heartbeat or {}).get("heard_monotonic")),
+        elapsed(now, listening_since),
+    )
+    known = [s for s in silences if s is not None]
+    if len(known) < len(silences):
+        return None
+    return max(0.0, SILENCE_S - min(known))
+
+
+def check_when_due(
+    run: Callable[[], dict[str, Any]],
+    left: Callable[[], float | None],
+    finish: Callable[[float], dict[str, Any]],
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Run a check; if the silence ends before the next one, finish it here.
+
+    ``finish`` gets the seconds left and runs a check that keeps asking the host
+    until they are over (ask_until). It starts one question early, so the answer
+    to the last one is in when the silence ends and not up to PROBE_TIMEOUT_S
+    later (BB-91, BB-94). The silence itself is not shortened.
+    """
+    got = run()
+    if got.get("role") != "standby" or got.get("action") != "wait":
+        return got
+    due = left()
+    # 0 counts: the silence can run out while the first question waits.
+    if due is None or due > CHECK_S:
+        return got
+    early = max(0.0, due - PROBE_TIMEOUT_S)
+    if early:
+        sleep(early)
+    return finish(due - early)
+
+
+def ask_until(
+    end: float,
+    answers: Callable[[float], bool],
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bool:
+    """Ask the host again and again until ``end``; True at its first answer.
+
+    ``answers`` gets how long that question may wait: never past the end by more
+    than a second, and never so short that a live host cannot answer.
+    """
+    while True:
+        remaining = end - clock()
+        if answers(min(PROBE_TIMEOUT_S, max(1.0, remaining))):
+            return True
+        remaining = end - clock()
+        if remaining <= 0:
+            return False
+        sleep(min(1.0, remaining))
+
+
+def keep_asking(
+    run: Callable[[float], dict[str, Any]],
+    answers: Callable[[], bool],
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Run a check; while the host answers the standby, ask again until the next.
+
+    The first question without an answer is followed by a whole check, which asks
+    the TAK port. If that is silent too, the silence counts from the first
+    question (BB-94).
+    """
+    start = clock()
+    got = run(start)
+    while (
+        got.get("why") == HOST_ANSWERS
+        and clock() - start + ASK_EVERY_S + PROBE_TIMEOUT_S < CHECK_S
+    ):
+        sleep(ASK_EVERY_S)
+        asked = clock()
+        if not answers():
+            return run(asked)
+    return got
 
 
 def decide_host(
@@ -300,13 +408,20 @@ def gateway_listening_since(
     return parse_listening_since(shown)
 
 
-def tak_port_answers(address: str) -> bool:
+def tak_port_answers(
+    address: str, port: int = TAK_PORT, wait: float = PROBE_TIMEOUT_S
+) -> bool:
     """Whether the host's TAK port accepts a connection over HaLow."""
     try:
-        with socket.create_connection((address, TAK_PORT), PROBE_TIMEOUT_S):
+        with socket.create_connection((address, port), wait):
             return True
     except OSError:
         return False
+
+
+def web_port_answers(address: str) -> bool:
+    """Whether the host is there, asked without costing its TAK server anything."""
+    return tak_port_answers(address, WEB_PORT)
 
 
 def host_address_dropin(address: str, prefixlen: int) -> str:
@@ -392,7 +507,8 @@ def gate(
     It asks over HaLow, and reads the LoRa heartbeats, every GATE_EVERY_S for
     up to GATE_WAIT_S when another host can exist, once otherwise. A node that
     has just taken over passes ``settled``, whether its mesh radios have
-    joined: FRESH_WAIT_S of asking since they did is enough for it (BB-65).
+    joined: FRESH_WAIT_S of asking since they did is enough for it (BB-65), the
+    last ADDRESS_ASKS_S of it by networkd.
 
     ``peer`` gives the takeover number another host says over the mesh now
     (ftx_peer.py, BB-68). The higher number wins, whichever started first: this
@@ -438,7 +554,7 @@ def gate(
             joined = None
         elif joined is None:
             joined = now
-        asked = joined is not None and now - joined >= FRESH_WAIT_S
+        asked = joined is not None and now - joined >= FRESH_WAIT_S - ADDRESS_ASKS_S
         if not wait or asked or waited >= GATE_WAIT_S:
             return {
                 "action": "serve",
@@ -482,6 +598,30 @@ def mesh_joined(node: dict[str, Any], joined: Callable[[str], bool] = in_mesh) -
     """
     links = node.get("mesh_links") or []
     return bool(links) and all(joined(str(x["interface"])) for x in links)
+
+
+def join_mesh(
+    node: dict[str, Any],
+    joined: Callable[[str], bool] = in_mesh,
+    run: Callable[..., Any] = subprocess.run,
+) -> bool:
+    """Whether the mesh radios are in; if not, ask for them to be added now.
+
+    ftx_mesh.py adds a radio on a 10 s timer. The gate counts from then, so
+    waiting for the timer made every takeover that much longer (BB-94).
+    """
+    if mesh_joined(node, joined):
+        return True
+    try:
+        run(
+            ["/usr/bin/systemctl", "start", "--no-block", "ftx-mesh.service"],
+            capture_output=True,
+            check=False,
+            timeout=PROBE_TIMEOUT_S,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"the mesh timer adds the radio instead: {e}", file=sys.stderr)
+    return False
 
 
 def takeover_open(marker: Path, own_epoch: int, boot: str | None) -> bool:
@@ -689,6 +829,7 @@ def step(
     gate_file: Path = GATE_STATE,
     listening: Callable[[], float | None] = lambda: None,
     peer: Callable[[], int | None] = lambda: None,
+    clock: Callable[[], float] | None = None,
 ) -> dict[str, Any]:
     """Run one check and act on it; return what was decided.
 
@@ -696,6 +837,8 @@ def step(
     (gateway_listening_since); by default never, so silence alone moves
     nothing. ``peer`` gives the takeover number another host says over the mesh
     now, None when there is none (ftx_peer.py, BB-68).
+    ``clock`` is read again after the host was asked, so that the silence is
+    judged by the time then; without it, by ``now``, when the question began.
     """
     own = rp.epoch(state)
     record = read_json(outage_file) or {}
@@ -736,6 +879,7 @@ def step(
             "why": "verify the interrupted standby transfer before takeover",
         }
     # A heartbeat can arrive while the IP probe waits for a timeout.
+    judged = clock() if clock else now
     heartbeat = read_json(heartbeat_file)
     # The first transfer can be interrupted after committing its manifest.
     # Promotion finishes the verified rename under the replica lock.
@@ -743,7 +887,7 @@ def step(
         (replica / rp.PENDING).is_file() and (replica / rp.MANIFEST).is_file()
     )
     action, why = decide_standby(
-        now,
+        judged,
         record.get("halow_down_since"),
         heartbeat,
         have_copy,
@@ -804,7 +948,7 @@ def main(argv: list[str] | None = None) -> int:
             has_address=bridge_has,
             link_up=lambda: has_carrier(BRIDGE),
             reload=lambda: rp._run(["/usr/bin/networkctl", "reload"]),
-            settled=(lambda: mesh_joined(node)) if fresh else None,
+            settled=(lambda: join_mesh(node)) if fresh else None,
             peer=heard_peer,
         )
         print(json.dumps({"ev": "host gate", **got}))
@@ -869,17 +1013,48 @@ def main(argv: list[str] | None = None) -> int:
         )
         rp._run(["/opt/fml-ftx/repo/os/ftx-2027-iec/install.sh", "--configure"])
 
-    got = step(
-        time.monotonic(),
-        node,
-        deployment,
-        tak_port_answers,
-        rp,
-        lambda number: try_promote(rp, number, STATE),
-        step_down,
-        outage_file=FAILOVER_STATE,
-        listening=gateway_listening_since,
-        peer=heard_peer,
+    def run(
+        now: float, probe: Callable[[str], bool] = tak_port_answers
+    ) -> dict[str, Any]:
+        return step(
+            now,
+            node,
+            deployment,
+            probe,
+            rp,
+            lambda number: try_promote(rp, number, STATE),
+            step_down,
+            outage_file=FAILOVER_STATE,
+            listening=gateway_listening_since,
+            peer=heard_peer,
+            clock=time.monotonic,
+        )
+
+    def finish(seconds: float) -> dict[str, Any]:
+        start = time.monotonic()
+        return run(
+            start,
+            lambda address: ask_until(
+                start + seconds, lambda wait: tak_port_answers(address, wait=wait)
+            ),
+        )
+
+    def left() -> float | None:
+        return time_left(
+            time.monotonic(),
+            (read_json(FAILOVER_STATE) or {}).get("halow_down_since"),
+            read_json(HEARTBEAT_FILE),
+            gateway_listening_since(),
+        )
+
+    got = check_when_due(
+        lambda: keep_asking(
+            run,
+            lambda: web_port_answers(deployment["lan"]["authority_address"]),
+            clock=time.monotonic,
+        ),
+        left,
+        finish,
     )
     print(json.dumps({"ev": "failover check", **got}))
     return 0

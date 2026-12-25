@@ -224,9 +224,7 @@ def test_the_standby_gets_the_list_and_the_host_shares_it() -> None:
     page = (units / "ftx-setup.service").read_text()
     assert str(sp.LIST.parent) in page
     install = (OS / "install.sh").read_text()
-    assert install.index("ftx_start_points.py") < install.index(
-        'python" "$HERE/patch-ots-position.py"'
-    )
+    assert install.index("ftx_start_points.py") < install.index("\n  ots_patch\n")
     lines = install.splitlines()
     named = [x for x in lines if "ftx-start-points.path ftx-start-points" in x]
     assert len(named) == 2  # on for the host, off for any other node
