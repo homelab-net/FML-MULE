@@ -63,11 +63,11 @@ sudo FML_FTX_HALOW=/media/usb/halow os/ftx-2027-iec/install.sh --standard
 ```
 
 `install.sh` checks the folder before it changes anything, and refuses one with a file
-missing, changed or not in the list, or a bundle from before the driver fix. It installs
-HaLow last, with the region profile's country. If that fails, the node is installed and
-starts on the kernel it had, and the last line says that HaLow is not installed. The list shows damage, not who made the files:
-keep the folder with the kit. Do not publish it, because it holds Morse's and Heltec's
-files (B-13).
+missing, changed or not in the list, or a bundle from before the driver fix. It installs HaLow
+last, with the region profile's country. If that fails, the node is installed and starts on
+the kernel it had, and the last line says that HaLow is not installed. The list shows damage,
+not who made the files: keep the folder with the kit. Do not publish it, because it holds
+Morse's and Heltec's files (B-13).
 
 On a node installed already, run `install-on-pi.sh --folder DIR --country US` instead.
 
