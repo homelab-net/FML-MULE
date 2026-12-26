@@ -23,6 +23,13 @@ this program needs them visible:
 - LoRa on 919.875 MHz interrupts HaLow on 925 MHz; on 902.875 MHz it had one
   5 s outage in an hour on the bench (B-47, `TBR-RF-02`).
 
+### Test reports and the real-ATAK check
+
+- The report from `ftx_collect.py` no longer names people in the certificate lines the
+  TAK server prints when someone joins (B-43).
+- `atak_run.py` turns off the emulators' shared Wi-Fi. ATAK talked phone to phone over
+  it, so the check could pass with the server out of reach.
+
 ### Links between nodes: cable first, then Wi-Fi, and a 50 MB limit (`SIMULATED`)
 
 - A cable between two nodes is used before a radio, and the ALFA Wi-Fi link before
