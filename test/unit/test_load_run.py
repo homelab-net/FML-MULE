@@ -103,6 +103,39 @@ def test_people_are_deleted_when_the_run_fails(
     assert deleted == [load_run.PREFIX] * 2
 
 
+def test_the_relay_hangs_up_when_the_server_takes_no_more(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A phone whose data cannot be passed on is told, not left waiting."""
+
+    class Stuck(socket.socket):
+        def sendall(self, *_: object) -> None:
+            raise TimeoutError("timed out")
+
+    with socket.create_server(("127.0.0.1", 0)) as spare:
+        port = spare.getsockname()[1]
+    real = socket.create_connection
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        target = server.getsockname()
+        monkeypatch.setattr(
+            live.socket,
+            "create_connection",
+            lambda address, timeout: Stuck(
+                fileno=real(address, timeout=timeout).detach()
+            ),
+        )
+        thread = threading.Thread(
+            target=live.relay, args=(("127.0.0.1", port), target, 3), daemon=True
+        )
+        thread.start()
+        time.sleep(0.3)
+        with real(("127.0.0.1", port), timeout=2) as phone:
+            phone.sendall(b"hello")
+            assert phone.recv(1) == b""
+        thread.join(6)
+    assert not thread.is_alive()
+
+
 def test_the_relay_outlives_a_server_it_cannot_reach(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

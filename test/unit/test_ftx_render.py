@@ -741,9 +741,17 @@ def test_every_node_joins_the_mesh_by_batman_adv_not_by_bridging_its_port(
     assert len({m[0] for m in macs.values()}) == 3, macs
 
 
+def test_a_full_packet_on_halow_fits_what_its_card_carries() -> None:
+    """It drops more than 1518 bytes after the Ethernet header (2026-12-25)."""
+    card_limit = 1518
+    assert r.MESH_MTU["halow"] <= card_limit
+
+
 def test_a_halow_link_renders_its_mesh_profile_and_the_s1g_supplicant(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Not the real sizes, so a size written anywhere else shows.
+    monkeypatch.setattr(r, "MESH_MTU", {"halow": 1401, "wifi": 1402})
     n = {**node("mule-b"), "mesh_links": [{"interface": "wlan1", "bearer": "halow"}]}
     out = tmp_path / "root"
     files = r.render(
@@ -764,8 +772,7 @@ def test_a_halow_link_renders_its_mesh_profile_and_the_s1g_supplicant(
     member = (out / "etc/systemd/network/15-ftx-mesh-wlan1.network").read_text()
     assert "KeepMaster=yes" in member and "\nBatmanAdvanced=" not in member
     assert "ConfigureWithoutCarrier" not in member.split("[Match]")[1]
-    # The card drops frames over 1518 bytes; bat0 splits a packet over the MTU.
-    assert "\nMTUBytes=1500\n" in member
+    assert "\nMTUBytes=1401\n" in member
     manifest = (out / "etc/fml-ftx/node.json").read_text()
     assert '"wlan1"' in manifest
 

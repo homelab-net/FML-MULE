@@ -68,6 +68,20 @@ at 15:49 after one failed connection, which locked out the people sent through i
 fixed, and that hour's loss count is therefore too high. The cut-offs that stopped the
 relay were real.
 
+## Same bench, same day: the largest packet, sign-up and the ALFA link
+
+These are other results from that day, kept here because the setup is the one above.
+
+| Check | Result |
+| --- | --- |
+| 40 pings of 1,472 bytes over HaLow, its MTU at 1560 | 0 answered |
+| 60 of the same, HaLow MTU at 1500 | 60 answered |
+| Simulated phone over HaLow alone, `onboarding_run.py` from the second node's Wi-Fi | 33 of 33 checks |
+| ALFA link turned on and off, 5 changes, both links otherwise up | In use 7 to 13 s after turning on, HaLow about 2 s after turning off, no silence over 0.7 s |
+
+At 1560 the kernel log of the sending node had `morse_pageset_write Data larger than
+pagesize: [1634:1632]` for each full packet. Only unicast pings were tried.
+
 ## What it does and does not show
 
 - It shows that these LoRa radios on 919.875 MHz interrupt HaLow on this bench, and that
