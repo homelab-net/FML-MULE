@@ -189,7 +189,10 @@ def clock_note(path: Path = CLOCK_STATE) -> str:
     except (OSError, ValueError, AttributeError):
         return ""
     if source == "network":
-        note = "follows network time"
+        lost = state.get("network") is False
+        note = (
+            "set by network time, which is gone now" if lost else "follows network time"
+        )
     elif source in {"phones", "administrator"} and set_at:
         when = time.strftime("%H:%M on %d %b", time.localtime(set_at))
         note = f"set by the {source} at {when} node time"

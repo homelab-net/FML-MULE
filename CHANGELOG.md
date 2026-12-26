@@ -14,6 +14,12 @@ this program needs them visible:
 
 ## Unreleased
 
+### The clock button after network time is lost
+
+- The setup page offers **Set the clock from this phone** again when network time set
+  the clock and has gone, unless enough phones check it. It said the host corrects the
+  clock by itself, and nothing did.
+
 ### Links between nodes: cable first, then Wi-Fi, and a 50 MB limit (`SIMULATED`)
 
 - A cable between two nodes is used before a radio, and the ALFA Wi-Fi link before

@@ -309,6 +309,7 @@ def write_state(
     now: float,
     phones: float | None = None,
     drift_checks: int = 0,
+    network: bool | None = None,
 ) -> None:
     """Record what was decided, for the status page and the next run."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -325,6 +326,8 @@ def write_state(
         "set_mono": set_mono,
         "phones_offset": phones,
         "drift_checks": drift_checks,
+        # Whether network time is there now; ``source`` outlives it.
+        "network": network,
     }
     tmp = path.with_suffix(".new")
     tmp.write_text(json.dumps(body), "utf-8")
@@ -362,7 +365,7 @@ def run(
         source = str(previous.get("source", "none")) if already else "none"
     # Against the clock as it is now: after a step the old samples mean nothing.
     differ = None if d.action == "step" else phones_offset(held, now())
-    write_state(state, d, source, now(), differ, checks)
+    write_state(state, d, source, now(), differ, checks, network)
     return d
 
 
