@@ -64,11 +64,13 @@ MESHTASTIC_REGION = {"us-915": "US"}
 #: section 7 (about 1 s per TAK position) assume it.
 MODEM_PRESET = "LONG_FAST"
 #: The frequency slot, 1 to 104 at US LongFast: 902.125 MHz + 0.25 MHz for each slot
-#: after the first (firmware 2.7.26, RadioInterface.cpp), so 919.875 MHz. Left at 0
-#: the radio picks a slot from the channel's name, and a slot set before stays, so
-#: two radios could be apart without a word. The public LongFast mesh is on slot 20,
-#: 906.875 MHz (TBR-RF-02 evidence, 2026-10-16), and HaLow is planned near 925 MHz.
-FREQUENCY_SLOT = {"US": 72}
+#: after the first (firmware 2.7.26, RadioInterface.cpp), so 906.875 MHz, where the
+#: public LongFast mesh is (TBR-RF-02 evidence, 2026-10-16). Public radios can then
+#: relay our packets, which stay encrypted with our own channel key (Program Owner,
+#: 2026-12-25). Left at 0 the radio picks a slot from the channel's name, and a slot
+#: set before stays, so two radios could be apart without a word. It is also 17 MHz
+#: below HaLow at 925 MHz; slot 72, 4 MHz below it, cut HaLow off (B-47).
+FREQUENCY_SLOT = {"US": 20}
 #: The firmware's default: two relays between any two radios (section 7).
 HOP_LIMIT = 3
 #: Full precision. The default 13 puts markers about 3 km off (section 7).
