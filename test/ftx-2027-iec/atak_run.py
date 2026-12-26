@@ -142,11 +142,25 @@ class Phone:
         seen = self.look_for(words, tries, scroll=scroll)
         self.tap(next(at for t, at, _ in seen if t.casefold() == words.casefold()))
 
+    def off_shared_wifi(self, tries: int = 10) -> bool:
+        """Whether the phone has left the Wi-Fi it shares with the other emulator."""
+        for _ in range(tries):
+            if "inet " not in self.shell("ip -4 addr show wlan0"):
+                return True
+            time.sleep(1)
+        return False
+
     def install(self, apk: Path) -> None:
         """Put a clean ATAK on the phone and pass its first screens."""
         if SIZE not in self.shell("wm size"):
             raise RunError(f"{self.serial} is not {SIZE}")
         self.shell("settings put secure stylus_handwriting_enabled 0")
+        # Emulators on one PC share a virtual Wi-Fi, and ATAK also talks phone to
+        # phone (UDP 6969 and 17012), so messages crossed with the server cut off
+        # (2026-12-26). Without it each phone has only its own way to the host.
+        self.shell("svc wifi disable")
+        if not self.off_shared_wifi():
+            raise RunError(f"{self.serial}: the emulators' shared Wi-Fi stays on")
         self.adb("uninstall", APP)
         self.shell("rm -rf /sdcard/atak")
         if "Success" not in self.adb("install", "-g", str(apk)):

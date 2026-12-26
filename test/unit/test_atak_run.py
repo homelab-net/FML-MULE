@@ -49,3 +49,28 @@ def test_a_file_that_does_not_name_its_person_fails_the_check() -> None:
     assert atak_run.person(package(named + "</preference></preferences>")) == "ann"
     with pytest.raises(atak_run.RunError, match="BB-98"):
         atak_run.person(package("<preferences/>"))
+
+
+def test_no_phone_starts_atak_while_it_shares_a_wifi_with_the_other(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Over that Wi-Fi ATAK talks phone to phone, and the check passed with the
+    # server cut off (2026-12-26).
+    monkeypatch.setattr(atak_run.time, "sleep", lambda _s: None)
+    settings = '<preferences><preference><entry key="locationCallsign">ann</entry>'
+    file = tmp_path / "ann.zip"
+    file.write_bytes(package(settings + "</preference></preferences>"))
+    ran: list[str] = []
+
+    def adb(self: atak_run.Phone, *args: str) -> str:
+        ran.append(" ".join(args))
+        if "wm size" in ran[-1]:
+            return atak_run.SIZE
+        # An address on wlan0 however often it is asked: the Wi-Fi stays on.
+        return "inet 10.0.2.16/24" if "wlan0" in ran[-1] else "Success"
+
+    monkeypatch.setattr(atak_run.Phone, "adb", adb)
+    with pytest.raises(atak_run.RunError, match="Wi-Fi"):
+        atak_run.Phone("emulator-5554", file).install(Path("atak.apk"))
+    assert "shell svc wifi disable" in ran
+    assert not any("am start" in line for line in ran)
