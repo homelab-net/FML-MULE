@@ -27,6 +27,7 @@ on record.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import re
@@ -61,6 +62,8 @@ VENVS = (Path("/opt/fml-ftx/ots-venv"), Path("/opt/fml-ftx/gw-venv"))
 DPKG_STATUS = Path("/var/lib/dpkg/status")
 COMMIT_FILE = Path("/opt/fml-ftx/repo/COMMIT")
 GIT = "/usr/bin/git"
+#: What halow-hat/install-on-pi.sh --folder needs, one of each.
+HALOW_FILES = ("halow-hat-bundle-*.tar.gz", "halow-programs.tar.gz", "bcf_*.bin")
 
 
 def scripts() -> str:
@@ -256,8 +259,8 @@ DEPLOYMENT-GUIDE.md section 4, "At the freeze".
 def copy_halow(source: Path, dest: Path) -> int:
     """Copy the HaLow files ``source``'s SHA256SUMS names; return how many.
 
-    install-on-pi.sh --folder decides whether the set is complete; this only
-    refuses to put a file in the kit that is missing or not as listed.
+    Refuses what install-on-pi.sh --folder would refuse on the day of a rebuild: a
+    set that is not complete, or a file that is not as listed.
     """
     sums = source / "SHA256SUMS"
     if not sums.is_file():
@@ -268,6 +271,9 @@ def copy_halow(source: Path, dest: Path) -> int:
         path = source / name
         if Path(name).name != name or not path.is_file() or sha256(path) != digest:
             raise SystemExit(f"{name} in {source} is missing or changed")
+    for wanted in HALOW_FILES:
+        if len([n for _digest, n in names if fnmatch.fnmatch(n, wanted)]) != 1:
+            raise SystemExit(f"SHA256SUMS in {source} must name one {wanted}")
     dest.mkdir()
     for _digest, name in names:
         shutil.copyfile(source / name, dest / name)

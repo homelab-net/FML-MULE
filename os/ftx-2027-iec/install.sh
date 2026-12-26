@@ -921,11 +921,12 @@ done
 # Word splitting is intended: units_on takes a unit list.
 # shellcheck disable=SC2086
 units_on $units
+HALOW_FAILED=0
 if [ -n "$HALOW" ]; then
-  # Last, so the stock kernel stays in charge if anything above failed.
+  # Last, so nothing about the start changes if anything above failed. A failure here
+  # is told at the end: the node is installed, and its Wi-Fi details still have to be read.
   COUNTRY=$(python3 -c 'import sys,yaml; sys.path.insert(0,sys.argv[1]); import ftx_render; print(ftx_render.load_region(yaml.safe_load(open(sys.argv[2]))["region"])["region"]["country_code"])' "$HERE" "$DEPLOYMENT")
-  "$HERE/halow-hat/install-on-pi.sh" --folder "$HALOW" --country "$COUNTRY" ||
-    die "installed without HaLow, on the stock kernel: fix the cause above and run this again"
+  "$HERE/halow-hat/install-on-pi.sh" --folder "$HALOW" --country "$COUNTRY" || HALOW_FAILED=1
 fi
 if [ "$STANDARD" -eq 1 ]; then
   say "installed in setup mode"
@@ -952,4 +953,6 @@ if [ "$OFFLINE" -eq 1 ]; then
   systemctl reboot
   exit 0
 fi
+[ "$HALOW_FAILED" -eq 0 ] ||
+  die "the node is installed, but HaLow is not: fix the cause above, then run this again"
 say "installed; reboot to bring the access point up"

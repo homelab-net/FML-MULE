@@ -117,27 +117,52 @@ def test_the_kit_uses_the_tak_hosts_pip_when_installed(tmp_path: Path) -> None:
     assert fz.pip_python(tmp_path / "venv") == str(tmp_path / "venv/bin/python")
 
 
+def _halow_folder(at: Path) -> Path:
+    at.mkdir()
+    for name in ("halow-hat-bundle-1.tar.gz", "halow-programs.tar.gz", "bcf_t.bin"):
+        (at / name).write_text(name)
+    fz.write_sums(at)
+    return at
+
+
 def test_the_kit_takes_only_halow_files_that_match_their_list(tmp_path: Path) -> None:
-    source = tmp_path / "halow"
-    source.mkdir()
-    (source / "bcf_test.bin").write_text("board")
+    source = _halow_folder(tmp_path / "halow")
     (source / "notes.txt").write_text("not listed")
-    listed = f"{fz.sha256(source / 'bcf_test.bin')}  bcf_test.bin\n"
-    (source / "SHA256SUMS").write_text(listed)
-    assert fz.copy_halow(source, tmp_path / "kit") == 1
+    assert fz.copy_halow(source, tmp_path / "kit") == len(fz.HALOW_FILES)
     got = {f.name for f in (tmp_path / "kit").iterdir()}
-    assert got == {"bcf_test.bin", "SHA256SUMS"}
+    assert got == {f.name for f in source.iterdir()} - {"notes.txt"}
+    listed = (source / "SHA256SUMS").read_text()
     outside = tmp_path / "secret"
     outside.write_text("x")
-    for wrong in (
-        "0" * 64 + "  bcf_test.bin\n",
-        listed + "0" * 64 + "  gone.bin\n",
-        f"{fz.sha256(outside)}  ../secret\n",
+    for wrong, said in (
+        (listed + "0" * 64 + "  gone.bin\n", "missing or changed"),
+        (listed + f"{fz.sha256(outside)}  ../secret\n", "missing or changed"),
+        # What build-bundle.sh leaves: the bundle alone.
+        (listed.splitlines()[1] + "\n", "must name one"),
+        ("", "must name one"),
     ):
         (source / "SHA256SUMS").write_text(wrong)
-        with pytest.raises(SystemExit, match="missing or changed"):
+        with pytest.raises(SystemExit, match=said):
             fz.copy_halow(source, tmp_path / "no")
         assert not (tmp_path / "no").exists()
     (source / "SHA256SUMS").unlink()
     with pytest.raises(SystemExit, match="no SHA256SUMS"):
         fz.copy_halow(source, tmp_path / "no")
+
+
+def test_the_kit_command_checks_the_halow_folder_before_any_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _halow_folder(tmp_path / "halow")
+
+    def download(*_: object) -> str:
+        raise RuntimeError("downloading")
+
+    monkeypatch.setattr(fz, "download_one", download)
+    out = tmp_path / "kit"
+    with pytest.raises(RuntimeError, match="downloading"):
+        fz.main(["kit", "--out", str(out), "--halow", str(source)])
+    assert (out / "halow" / "bcf_t.bin").exists()
+    (source / "bcf_t.bin").unlink()
+    with pytest.raises(SystemExit, match="missing or changed"):
+        fz.main(["kit", "--out", str(tmp_path / "k2"), "--halow", str(source)])

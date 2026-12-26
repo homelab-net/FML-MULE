@@ -334,6 +334,9 @@ def test_install_sh_checks_the_halow_files_first_and_installs_them_last() -> Non
     install = text.index('install-on-pi.sh" --folder "$HALOW" --country "$COUNTRY"')
     assert text.index('die "run as root"') < check < text.index("setup-mode --conf")
     assert text.index("units_on $units\n") < install < text.index("systemctl reboot\n")
+    # A failure is told after the setup Wi-Fi's details, not instead of them.
+    failed = text.index('[ "$HALOW_FAILED" -eq 0 ]')
+    assert text.index('/setup-wifi.txt"\nfi') < failed
     # The country it passes is the region profile's own.
     program = re.search(r"COUNTRY=\$\(python3 -c '([^']+)'", text)
     assert program
