@@ -691,6 +691,8 @@ def check(deployment: dict[str, Any], node: dict[str, Any], root: Path = REPO) -
             f"meshtastic.channel_name {channel!r} must match "
             f"{CHANNEL_NAME_PATTERN.pattern}"
         )
+    if lora.get("frequency", "public") not in ("public", "private"):
+        raise DeploymentError("meshtastic.frequency must be public or private")
     return n
 
 

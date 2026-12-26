@@ -25,6 +25,9 @@ meshtastic:
   # The radios' private primary channel name. Its key is set on the radios, not
   # here (deployment guide, "Meshtastic radios").
   channel_name: FTXEXAMPLE
+  # public: 906.875 MHz, where public Meshtastic radios can relay the packets,
+  # still encrypted. private: 902.875 MHz, away from them. The same on every radio.
+  frequency: public
   # Show standalone GPS radios (trackers) on the TAK map.
   relay_node_positions: true
 maps:
