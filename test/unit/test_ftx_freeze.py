@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import re
 import sys
+import tarfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -117,10 +119,14 @@ def test_the_kit_uses_the_tak_hosts_pip_when_installed(tmp_path: Path) -> None:
     assert fz.pip_python(tmp_path / "venv") == str(tmp_path / "venv/bin/python")
 
 
-def _halow_folder(at: Path) -> Path:
+def _halow_folder(at: Path, bundle: str = "driver_patches=0001.patch\n") -> Path:
     at.mkdir()
-    for name in ("halow-hat-bundle-1.tar.gz", "halow-programs.tar.gz", "bcf_t.bin"):
+    for name in ("halow-programs.tar.gz", "bcf_t.bin"):
         (at / name).write_text(name)
+    with tarfile.open(at / "halow-hat-bundle-1.tar.gz", "w:gz") as tar:
+        told = tarfile.TarInfo("./BUNDLE")
+        told.size = len(bundle)
+        tar.addfile(told, io.BytesIO(bundle.encode()))
     fz.write_sums(at)
     return at
 
@@ -138,7 +144,7 @@ def test_the_kit_takes_only_halow_files_that_match_their_list(tmp_path: Path) ->
         (listed + "0" * 64 + "  gone.bin\n", "missing or changed"),
         (listed + f"{fz.sha256(outside)}  ../secret\n", "missing or changed"),
         # What build-bundle.sh leaves: the bundle alone.
-        (listed.splitlines()[1] + "\n", "must name one"),
+        (next(x for x in listed.splitlines() if "bundle" in x) + "\n", "must name one"),
         ("", "must name one"),
     ):
         (source / "SHA256SUMS").write_text(wrong)
@@ -148,6 +154,13 @@ def test_the_kit_takes_only_halow_files_that_match_their_list(tmp_path: Path) ->
     (source / "SHA256SUMS").unlink()
     with pytest.raises(SystemExit, match="no SHA256SUMS"):
         fz.copy_halow(source, tmp_path / "no")
+
+
+def test_the_kit_refuses_a_bundle_the_installer_would_refuse(tmp_path: Path) -> None:
+    source = _halow_folder(tmp_path / "old", bundle="kernel=6.12\n")
+    with pytest.raises(SystemExit, match="before the driver fix"):
+        fz.copy_halow(source, tmp_path / "no")
+    assert not (tmp_path / "no").exists()
 
 
 def test_the_kit_command_checks_the_halow_folder_before_any_download(

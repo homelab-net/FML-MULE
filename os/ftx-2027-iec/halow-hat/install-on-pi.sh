@@ -74,14 +74,18 @@ done
 [ "$(id -u)" -eq 0 ] || [ -n "${FTX_HALOW_BOOT:-}" ] || die "run as root"
 [ -f "$CONFIG_TXT" ] || die "$CONFIG_TXT not found: not Raspberry Pi OS?"
 
-# Removes the marked block by exact line match (the markers contain slashes,
-# so a sed address would need escaping).
-drop_block() {
+# set_block [LINES]: config.txt without the marked block, then LINES. The block is
+# found by exact line match (the markers contain slashes, so a sed address would
+# need escaping). The whole new file is on the card before it takes the old one's
+# name: writing into config.txt itself, a power cut could leave it empty or cut off.
+set_block() {
   awk -v b="$MARK_BEGIN" -v e="$MARK_END" \
     '$0 == b { skip = 1 } !skip { print } $0 == e { skip = 0 }' \
     "$CONFIG_TXT" >"$CONFIG_TXT.ftx-tmp"
-  cat "$CONFIG_TXT.ftx-tmp" >"$CONFIG_TXT"
-  rm -f "$CONFIG_TXT.ftx-tmp"
+  [ $# -eq 0 ] || printf '%s\n' "$1" >>"$CONFIG_TXT.ftx-tmp"
+  sync
+  mv -f "$CONFIG_TXT.ftx-tmp" "$CONFIG_TXT"
+  sync
 }
 
 # only_one PATTERN: the one file in FOLDER matching it.
@@ -93,7 +97,7 @@ only_one() {
 }
 
 if [ "$REMOVE" -eq 1 ]; then
-  drop_block
+  set_block
   if [ -z "${FTX_HALOW_BOOT:-}" ] || [ -n "$ROOT" ]; then rm -f "$MODPROBE"; fi
   say "removed: the stock kernel boots on the next restart"
   exit 0
@@ -134,7 +138,13 @@ if [ -f "$sums" ]; then
 fi
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+WAS_ON=0
+at_exit() {
+  rm -rf "$work"
+  [ "$WAS_ON" -eq 0 ] || printf 'install-on-pi.sh: %s\n' \
+    "HaLow was on and is now off: from the next restart this node has no HaLow, until this succeeds" >&2
+}
+trap at_exit EXIT
 tar -C "$work" -xzf "$BUNDLE"
 [ -f "$work/BUNDLE" ] || die "not a halow-hat bundle"
 KVER=$(sed -n 's/^kernel=//p' "$work/BUNDLE")
@@ -200,8 +210,8 @@ say "kernel $KVER, overlay, modules, firmware"
 # On a node that has HaLow already, a power cut while these are copied would
 # leave config.txt naming half a kernel. So the stock kernel is in charge first,
 # and the block goes back once every file is on the card.
-drop_block
-sync
+if grep -qxF "$MARK_BEGIN" "$CONFIG_TXT"; then WAS_ON=1; fi
+set_block
 install -m 0644 "$work/boot/firmware/kernel8-halow.img" "$BOOT/kernel8-halow.img"
 install -m 0644 "$work/boot/firmware/overlays/mm610x-spi.dtbo" \
   "$BOOT/overlays/mm610x-spi.dtbo"
@@ -223,17 +233,15 @@ say "boot configuration"
 # on the boot partition for loading the kernel"; the [pi4] filter limits it to
 # a Pi 4. auto_initramfs is turned off because this kernel ships no initramfs
 # and boots the SD card with built-in drivers.
-cat >>"$CONFIG_TXT" <<EOF
-$MARK_BEGIN
+set_block "$MARK_BEGIN
 [pi4]
 kernel=kernel8-halow.img
 auto_initramfs=0
 dtparam=spi=on
 dtoverlay=mm610x-spi
 [all]
-$MARK_END
-EOF
-sync
+$MARK_END"
+WAS_ON=0
 
 # For a node with no internet: copy this file there and pass it as --programs.
 if [ -z "$PROGRAMS" ]; then

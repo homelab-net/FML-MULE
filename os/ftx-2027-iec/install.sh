@@ -954,5 +954,5 @@ if [ "$OFFLINE" -eq 1 ]; then
   exit 0
 fi
 [ "$HALOW_FAILED" -eq 0 ] ||
-  die "the node is installed, but HaLow is not: fix the cause above, then run this again"
+  die "the node is installed, but HaLow is not, and it starts on the stock kernel: fix the cause above, then run this again"
 say "installed; reboot to bring the access point up"

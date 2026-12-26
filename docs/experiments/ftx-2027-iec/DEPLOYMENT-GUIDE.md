@@ -353,7 +353,7 @@ arm64"). That used `install.sh --lab`, not `--standard`. Not tested: a Pi, its
 kernel, systemd starting the services, the rebuild above on a card, and a kit
 with HaLow.
 
-## 5. Connect the HaLow link (*untested on HaLow; the mesh is simulated*)
+## 5. Connect the HaLow link (*bench-tested on two Pi 4s; no range test yet*)
 
 Each node carries a Heltec HT-HC01P HAT with an HC01P V2 card (Morse Micro
 MM6108). The nodes link by 802.11s, a mesh that finds its peers by itself once

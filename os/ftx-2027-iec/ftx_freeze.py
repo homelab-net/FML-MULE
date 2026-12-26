@@ -34,6 +34,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
 import uuid
@@ -256,6 +257,17 @@ DEPLOYMENT-GUIDE.md section 4, "At the freeze".
 """
 
 
+def has_driver_fix(bundle: Path) -> bool:
+    """Say whether build-bundle.sh patched the driver, as install-on-pi.sh asks."""
+    try:
+        with tarfile.open(bundle) as tar:
+            told = tar.extractfile("./BUNDLE")
+            text = told.read().decode() if told else ""
+    except (tarfile.TarError, KeyError) as e:
+        raise SystemExit(f"{bundle} is not a HaLow bundle: {e}") from e
+    return re.search(r"^driver_patches=.", text, re.M) is not None
+
+
 def copy_halow(source: Path, dest: Path) -> int:
     """Copy the HaLow files ``source``'s SHA256SUMS names; return how many.
 
@@ -274,6 +286,9 @@ def copy_halow(source: Path, dest: Path) -> int:
     for wanted in HALOW_FILES:
         if len([n for _digest, n in names if fnmatch.fnmatch(n, wanted)]) != 1:
             raise SystemExit(f"SHA256SUMS in {source} must name one {wanted}")
+    bundle = next(n for _digest, n in names if fnmatch.fnmatch(n, HALOW_FILES[0]))
+    if not has_driver_fix(source / bundle):
+        raise SystemExit(f"{bundle} was built before the driver fix: build it again")
     dest.mkdir()
     for _digest, name in names:
         shutil.copyfile(source / name, dest / name)

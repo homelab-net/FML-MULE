@@ -319,13 +319,44 @@ def test_a_bundle_from_before_the_driver_fix_is_refused(tmp_path: Path) -> None:
     assert "before the driver fix" in result.stderr
 
 
-def test_an_update_cut_short_leaves_the_stock_kernel_in_charge(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("tool", "body"),
+    [
+        ("cp", "exit 1"),  # the modules
+        (
+            "install",
+            'case "$*" in */kernel8-halow.img) exit 1;; esac\n'
+            'exec /usr/bin/install "$@"',
+        ),
+    ],
+)
+def test_an_update_cut_short_leaves_the_stock_kernel_in_charge(
+    tmp_path: Path, tool: str, body: str
+) -> None:
     """The block must not name a kernel or modules that are half copied."""
     node = Node(tmp_path)
     (node.boot / "config.txt").write_text(STOCK + BLOCK)
-    node.tool("cp", "exit 1")
-    assert node.install("--country", "US").returncode != 0
+    node.tool(tool, body)
+    result = node.install("--country", "US")
+    assert result.returncode != 0
     assert (node.boot / "config.txt").read_text() == STOCK
+    assert "HaLow was on and is now off" in result.stderr
+
+
+@pytest.mark.parametrize("more", [["--country", "US"], ["--remove"]])
+def test_config_txt_is_never_written_in_place(tmp_path: Path, more: list[str]) -> None:
+    """A power cut before the new file takes the name leaves the old one whole."""
+    node = Node(tmp_path)
+    config = node.boot / "config.txt"
+    config.write_text(STOCK + BLOCK)
+    node.tool("mv", f'cat "{config}" > "{tmp_path}/then"; exit 1')
+    args = [BASH, str(INSTALL), *more]
+    if "--remove" not in more:
+        args += ["--folder", str(node.folder)]
+    done = subprocess.run(args, env=node.env, capture_output=True, check=False)  # noqa: S603
+    assert done.returncode != 0
+    assert (tmp_path / "then").read_text() == STOCK + BLOCK
+    assert config.read_text() == STOCK + BLOCK
 
 
 def test_install_sh_checks_the_halow_files_first_and_installs_them_last() -> None:
