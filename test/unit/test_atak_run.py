@@ -51,8 +51,9 @@ def test_a_file_that_does_not_name_its_person_fails_the_check() -> None:
         atak_run.person(package("<preferences/>"))
 
 
-def test_no_phone_starts_atak_while_it_shares_a_wifi_with_the_other(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("wifi", ["inet 10.0.2.16/24\nasked", ""])
+def test_no_phone_starts_atak_while_it_may_share_a_wifi_with_the_other(
+    wifi: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # Over that Wi-Fi ATAK talks phone to phone, and the check passed with the
     # server cut off (2026-12-26).
@@ -66,8 +67,8 @@ def test_no_phone_starts_atak_while_it_shares_a_wifi_with_the_other(
         ran.append(" ".join(args))
         if "wm size" in ran[-1]:
             return atak_run.SIZE
-        # An address on wlan0 however often it is asked: the Wi-Fi stays on.
-        return "inet 10.0.2.16/24" if "wlan0" in ran[-1] else "Success"
+        # However often it is asked: an address, or a phone that says nothing.
+        return wifi if "wlan0" in ran[-1] else "Success"
 
     monkeypatch.setattr(atak_run.Phone, "adb", adb)
     with pytest.raises(atak_run.RunError, match="Wi-Fi"):

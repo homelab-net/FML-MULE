@@ -145,7 +145,9 @@ class Phone:
     def off_shared_wifi(self, tries: int = 10) -> bool:
         """Whether the phone has left the Wi-Fi it shares with the other emulator."""
         for _ in range(tries):
-            if "inet " not in self.shell("ip -4 addr show wlan0"):
+            # The word proves the phone answered: silence is no sign of no Wi-Fi.
+            said = self.shell("ip -4 addr show wlan0; echo asked")
+            if "asked" in said and "inet " not in said:
                 return True
             time.sleep(1)
         return False
