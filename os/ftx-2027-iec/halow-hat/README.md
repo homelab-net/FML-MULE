@@ -162,11 +162,13 @@ with the file `sudo python3 os/ftx-2027-iec/ftx_collect.py` prints on each node.
      shows width and MCS per peer (`mmrc_table_csv` and `mesh_stats` beside it
      too).
      Stop two steps after the peer leaves `station dump`.
-   - **Then the same sweep without batman-adv,** for each width: take `halow0` out of
-     `bat0` (`sudo ip link set halow0 nomaster`), give it the addresses of step 5, and
+   - **Then the same sweep without batman-adv,** for each width: on both nodes
+     `sudo systemctl stop ftx-mesh.timer`, which would put the radio back within 10 s, take
+     `halow0` out of `bat0` (`sudo ip link set halow0 nomaster`), give it the addresses of step 5, and
      at each step record `station dump` and ping loss to the other node's `halow0`
      address. A ping across `bat0` stops with batman-adv's route, so it cannot show how
-     far unicast reaches. Put `halow0` back in `bat0` afterwards.
+     far unicast reaches. Afterwards `sudo ip addr flush dev halow0` and `sudo systemctl start
+     ftx-mesh.timer`; the timer puts `halow0` back in `bat0`.
    - **Go** if, at the provisional 2 MHz, the count of successful sends at 1 MHz in
      the rate table grows from one step to the next before the link drops. The table
      lists 1 MHz from the start, so an entry with no count shows nothing. Record for

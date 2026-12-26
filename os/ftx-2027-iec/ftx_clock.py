@@ -326,7 +326,9 @@ def write_state(
         "set_mono": set_mono,
         "phones_offset": phones,
         "drift_checks": drift_checks,
-        # Whether network time is there now; ``source`` outlives it.
+        # Whether chrony still follows network time; ``source`` outlives it.
+        # chrony gives a lost source up only once its error has grown past the
+        # local mode's, so this can stay true for a long time after the link went.
         "network": network,
     }
     tmp = path.with_suffix(".new")
