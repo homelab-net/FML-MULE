@@ -2442,7 +2442,7 @@ def clock_keeps_itself(path: Path = CLOCK_STATE) -> bool:
     """
     try:
         state = json.loads(path.read_text("utf-8"))
-        if state.get("source") == "network":
+        if state.get("network") is True:
             return True
         # Just set from the phones: they are compared again within a minute.
         stepped = state.get("source") == "phones" and state.get("action") == "step"

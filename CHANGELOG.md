@@ -14,6 +14,13 @@ this program needs them visible:
 
 ## Unreleased
 
+### The clock button after network time is lost
+
+- The setup page offers **Set the clock from this phone** again when network time set
+  the clock and the node has given it up, unless enough phones check it. It said the host
+  corrects the clock by itself, and nothing did. The node gives network time up some time
+  after the internet is lost, not at once.
+
 ### HaLow between the nodes (bench)
 
 - A simulated phone signed up and used TAK over HaLow alone, on two Pi 4s (O-15).
