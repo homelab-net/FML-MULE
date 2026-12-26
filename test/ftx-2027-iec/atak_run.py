@@ -209,6 +209,24 @@ def appears(phone: Phone, words: str, seconds: float = WAIT_S) -> float:
     raise RunError(f"{phone.callsign} did not see {words!r} in {seconds:.0f} s")
 
 
+def talk(phone: Phone, other: Phone, tries: int = 3) -> int:
+    """Send messages until one is read; return how many it took.
+
+    A chat reaches only the people connected when it is sent, and for about 20 s
+    after it imports a person's file ATAK connects again by itself, two or three
+    times (2026-12-26).
+    """
+    for count in range(1, tries + 1):
+        words = f"check-{secrets.token_hex(3)}"
+        phone.say(words)
+        try:
+            appears(other, words, WAIT_S / tries)
+        except RunError:
+            continue
+        return count
+    raise RunError(f"{other.callsign} read none of {phone.callsign}'s messages")
+
+
 def run(apk: Path, phones: list[Phone]) -> None:
     """Join both people, then check each sees and hears the other."""
     with ThreadPoolExecutor(len(phones)) as pool:
@@ -227,10 +245,8 @@ def run(apk: Path, phones: list[Phone]) -> None:
     for phone in phones:
         phone.tap(TEAM_CHAT)
     for phone, other in ((first, second), (second, first)):
-        words = f"check-{secrets.token_hex(3)}"
-        phone.say(words)
-        appears(other, words)
-        print(f"{other.callsign} read {phone.callsign}'s message")
+        tries = talk(phone, other)
+        print(f"{other.callsign} read {phone.callsign}'s message, try {tries}")
 
 
 def main() -> int:

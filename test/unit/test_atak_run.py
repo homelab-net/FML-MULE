@@ -74,3 +74,30 @@ def test_no_phone_starts_atak_while_it_shares_a_wifi_with_the_other(
         atak_run.Phone("emulator-5554", file).install(Path("atak.apk"))
     assert "shell svc wifi disable" in ran
     assert not any("am start" in line for line in ran)
+
+
+def test_a_message_sent_while_the_other_phone_reconnects_is_sent_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Talker:
+        callsign = "ann"
+
+        def __init__(self) -> None:
+            self.said: list[str] = []
+
+        def say(self, words: str) -> None:
+            self.said.append(words)
+
+    phone, heard_from = Talker(), 2
+
+    def appears(_other: object, words: str, _seconds: float) -> float:
+        if phone.said.index(words) + 1 < heard_from:
+            raise atak_run.RunError("not seen")
+        return 0.0
+
+    monkeypatch.setattr(atak_run, "appears", appears)
+    assert atak_run.talk(phone, phone) == heard_from
+    assert len(set(phone.said)) == heard_from  # a new message each time
+    heard_from, phone.said = 9, []
+    with pytest.raises(atak_run.RunError, match="none"):
+        atak_run.talk(phone, phone)
