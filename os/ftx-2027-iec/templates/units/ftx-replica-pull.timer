@@ -7,7 +7,11 @@
 Description=Check for the TAK host's standby copy every 30 s (FTX experimental)
 
 [Timer]
-OnBootSec=4min
+# After a takeover the old host starts as the standby with its own older copy, and
+# may not take over until it holds the new host's (ftx_failover.py). At 4 minutes a
+# second loss in that time left nobody serving (BB-103, bench, 2026-12-26). A fetch
+# that comes too early fails and is tried again 30 s later.
+OnBootSec=30s
 OnUnitActiveSec=30s
 AccuracySec=5s
 

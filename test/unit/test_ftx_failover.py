@@ -1104,6 +1104,79 @@ def test_a_slow_networkd_gets_a_second_go(tmp_path: Path) -> None:
     assert got["action"] == "serve" and len(reloads) == 2
 
 
+@pytest.mark.parametrize(
+    ("has", "passed", "taken", "action", "silent"),
+    [
+        (True, True, None, None, False),  # it has its address: nothing to do
+        (False, False, None, None, True),  # the start-up check failed: B-37
+        (False, True, {"action": "serve"}, "serve", False),
+        (False, True, {"action": "step_down", "epoch": 9}, "step_down", False),
+        # Something answers without a number: this host stays, and says nothing.
+        (False, True, {"action": "step_down", "epoch": None}, "failed", True),
+        (False, True, {"action": "failed"}, "failed", True),
+    ],
+)
+def test_a_running_host_takes_a_lost_address_back(
+    tmp_path: Path,
+    has: bool,
+    passed: bool,
+    taken: dict | None,
+    action: str | None,
+    silent: bool,
+) -> None:
+    """BB-104: the old host came back, and then neither had the address."""
+    failed, gate_file = tmp_path / "failed", tmp_path / "gate.json"
+    if not has:
+        failed.write_text("")  # from the last try, or from the start-up check
+
+    def take() -> dict:
+        assert taken is not None
+        assert not failed.exists()  # or ftx_peer.py would not say our number
+        gate_file.write_text("{}")
+        return taken
+
+    got = fo.keep_address(
+        DEP["lan"]["authority_address"],
+        take,
+        has_address=lambda _a: has,
+        passed=lambda: passed,
+        failed_file=failed,
+        gate_file=gate_file,
+    )
+    assert (got and got["action"]) == action
+    assert failed.exists() == silent
+    # What the next check steps down on (step): only for a known newer host.
+    if action == "failed" and taken == {"action": "step_down", "epoch": None}:
+        assert not gate_file.exists()
+
+
+def test_the_check_looks_after_the_address_on_the_host_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    conf.mkdir()
+    state.mkdir()
+    (conf / "deployment.yml").write_text(yaml.safe_dump(DEP))
+    rp.write_epoch(3, state)
+    monkeypatch.setattr(fo, "CONF", conf)
+    monkeypatch.setattr(fo, "STATE", state)
+    monkeypatch.setattr(fo, "GATE_STATE", tmp_path / "gate.json")
+    monkeypatch.setattr(fo, "_load", lambda name: rp if name == "ftx_replica" else rd)
+    monkeypatch.setattr(fo, "step", lambda *_a, **_k: {"action": "serve"})
+    monkeypatch.setattr(fo, "check_when_due", lambda run, *_a: run())
+    monkeypatch.setattr(fo, "keep_asking", lambda run, *_a, **_k: run(0.0))
+    asked: list[str] = []
+    monkeypatch.setattr(fo, "keep_address", lambda a, _take: asked.append(a))
+    for node in (STANDBY, HOST):
+        (conf / "node.yml").write_text(yaml.safe_dump(node))
+        assert fo.main(["check"]) == 0
+    assert asked == [DEP["lan"]["authority_address"]]
+
+
+def test_the_gate_failed_file_is_the_one_the_gateway_reads() -> None:
+    assert str(fo.GATE_FAILED) == rd.GATE_FAILED_FILE
+
+
 def test_an_access_node_has_no_gate(tmp_path: Path) -> None:
     dropin = tmp_path / "run" / "br0.network.d" / "50-ftx-host-address.conf"
     dropin.parent.mkdir(parents=True)

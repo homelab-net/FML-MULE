@@ -23,6 +23,13 @@ this program needs them visible:
 - LoRa on 919.875 MHz interrupts HaLow on 925 MHz; on 902.875 MHz it had one
   5 s outage in an hour on the bench (B-47, `TBR-RF-02`).
 
+### Takeovers (bench)
+
+- A host whose old host comes back no longer loses its address for good, which left
+  nobody serving (BB-104, seen on two Pi 4s; the fix is `SIMULATED`).
+- A node that has just become the standby fetches the host's copy after 30 s, not 4
+  minutes, so a second loss soon after a takeover is covered (BB-103).
+
 ### Links between nodes: cable first, then Wi-Fi, and a 50 MB limit (`SIMULATED`)
 
 - A cable between two nodes is used before a radio, and the ALFA Wi-Fi link before

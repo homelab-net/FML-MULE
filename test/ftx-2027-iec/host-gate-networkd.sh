@@ -16,7 +16,10 @@
 #      down and br0 gets no address;
 #   3. the gate's drop-in is written while the other host holds the address:
 #      networkd's Duplicate Address Detection refuses it, the gate asks again
-#      and steps down (the address race).
+#      and steps down (the address race);
+#   4. an old host comes back while this one serves and claims the address twice:
+#      networkd drops it for good, and once the old host has stepped down the 15 s
+#      check (ftx_failover.keep_address) takes it back (BB-104).
 # `SIMULATED`: no Pi, no mesh, no radio.
 
 set -eu
@@ -145,9 +148,66 @@ wait
 check "race: networkd's address check refuses it and the gate steps down" test "$(action race)" = step_down
 check "race: br0 gets no host address" sh -c '! ip -4 -br addr show br0 | grep -q "10.77.0.1"'
 
+# 4. The old host is back, says twice that the address is its own, steps down.
+ip -n ftxother addr del 10.77.0.1/16 dev eth0
+ip neigh flush dev br0
+gate serving
+check "old host back: this one had the address" sh -c 'ip -4 -br addr show br0 | grep -q "10.77.0.1/16"'
+ip netns exec ftxother python3 - "$SRC" <<'PY'
+import socket, sys, time
+from pathlib import Path
+sys.path.insert(0, f"{sys.argv[1]}/os/ftx-2027-iec")
+import ftx_failover as fo
+mac = bytes.fromhex(Path("/sys/class/net/eth0/address").read_text().strip().replace(":", ""))
+address = socket.inet_aton("10.77.0.1")
+frame = bytearray(fo.arp_frame(mac, address))
+frame[28:32] = address  # the sender's address: an announcement, RFC 5227 section 2.3
+with socket.socket(socket.AF_PACKET, socket.SOCK_RAW) as s:
+    s.bind(("eth0", 0))
+    for _ in range(3):
+        s.send(bytes(frame))
+        time.sleep(1)
+PY
+sleep 1
+check "old host back: networkd drops the address" sh -c '! ip -4 -br addr show br0 | grep -q "10.77.0.1"'
+sleep 20
+check "old host gone: networkd does not take the address back" sh -c '! ip -4 -br addr show br0 | grep -q "10.77.0.1"'
+python3 - "$SRC" "$WORK" <<'PY'
+import json, subprocess, sys
+from pathlib import Path
+src, work = sys.argv[1], Path(sys.argv[2])
+sys.path.insert(0, f"{src}/os/ftx-2027-iec")
+import ftx_failover as fo, yaml
+ex = Path(src) / "os/ftx-2027-iec/examples"
+here = work / "back"
+here.mkdir()
+(here / "nodes.json").write_text(json.dumps({"nodes": {}}))
+deployment = yaml.safe_load((ex / "deployment.yml").read_text())
+got = fo.keep_address(
+    deployment["lan"]["authority_address"],
+    lambda: fo.run_gate(
+        yaml.safe_load((ex / "nodes/mule-a.yml").read_text()),
+        deployment, 0, 2,
+        answered=lambda a: fo.arp_answered(fo.BRIDGE, a),
+        has_address=fo.bridge_has,
+        link_up=lambda: fo.has_carrier(fo.BRIDGE),
+        reload=lambda: subprocess.run(["networkctl", "reload"], check=True),
+        registry=here / "nodes.json",
+        heartbeat_file=here / "heartbeat.json",
+        gate_file=here / "gate.json",
+    ),
+    passed=lambda: True,
+    failed_file=here / "failed",
+    gate_file=here / "gate.json",
+)
+(here / "result.json").write_text(json.dumps(got))
+PY
+check "the 15 s check: this host serves again" test "$(action back)" = serve
+check "the 15 s check: br0 has the host address again" sh -c 'ip -4 -br addr show br0 | grep -q "10.77.0.1/16"'
+
 printf '{"tier": "SIMULATED", "when": "%s", "script": "test/ftx-2027-iec/host-gate-networkd.sh", "systemd": "%s", "results": {%s}}\n' \
   "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(systemctl --version | head -1)" "${results%,}" >"$OUT"
-for c in alone taken race; do printf '%s: %s\n' "$c" "$(cat "$WORK/$c/result.json")"; done
+for c in alone taken race serving back; do printf '%s: %s\n' "$c" "$(cat "$WORK/$c/result.json")"; done
 case "$results" in
   *false*) echo "SOME FAILED: $WORK" && exit 1 ;;
   *) echo "ALL PASS: $OUT" ;;

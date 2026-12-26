@@ -45,8 +45,10 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-96 | Serious | The standby's questions load the host's TAK server |
 | [ ] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 | [ ] | BB-100 | Blocker | A person's own radio is on another frequency than the nodes |
-| [ ] | BB-97 | Serious | Someone who joins just before a takeover loses their account |
+| [x] | BB-97 | Serious | Someone who joins just before a takeover loses their account |
 | [ ] | BB-102 | Serious | Someone who drops out may still count as connected |
+| [ ] | BB-103 | Serious | For 4 minutes after a takeover, a second loss leaves nobody serving |
+| [ ] | BB-104 | Blocker | The old host comes back, and then neither node serves |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [ ] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -615,6 +617,9 @@ A row is ticked once the fix has been retested on both nodes.
 - **Tests:** `test_ftx_setup.py`, `test_ftx_render.py`.
 - **Retest:** on two nodes, join, wait 1 minute, cut the host. The person connects to the
   new host.
+- **Retested:** 2026-12-26, two Pi 4B, twice, once in each direction, with all the host's
+  radios off. The person's file (a simulated phone) was accepted by the new host. The same
+  check refused an account that had been deleted.
 
 ## BB-102: Someone who drops out may still count as connected
 
@@ -631,3 +636,37 @@ A row is ticked once the fix has been retested on both nodes.
 - **Checked:** 2026-12-23, a Pi 4B, 20 simulated phones leaving in the same second, half
   of them without closing, three times: all 60 were "Disconnected" within 15 s. At least
   14 writes failed as they left, and no broker connection was lost (17 before).
+
+## BB-103: For 4 minutes after a takeover, a second loss leaves nobody serving
+
+- **What the person would see:** TAK is back after a takeover. The new host is lost too,
+  and nobody takes over.
+- **Evidence:** two Pi 4B, 2026-12-26. The old host came back as the standby and the new
+  host was cut off 3.5 minutes later. The standby said "check the active host and fetch a
+  matching standby copy" until the host returned.
+- **Cause:** the standby's first fetch was 4 minutes after its start. Until then it held
+  its own copy, with the old takeover number, which it must not use.
+- **Fix:** the first fetch is 30 s after the start (`units/ftx-replica-pull.timer`).
+- **Test:** `test_ftx_render.py`.
+- **Retest:** a takeover, the old host back for 2 minutes, then the new host lost.
+
+## BB-104: The old host comes back, and then neither node serves
+
+- **What the person would see:** TAK works again after a takeover. When the old host comes
+  back into range, TAK stops on every phone and stays stopped.
+- **Evidence:** two Pi 4B, 2026-12-26. pi-mule-1 had taken over with number 11. As
+  pi-mule-2's radios returned, pi-mule-1 logged "Dropping address 10.77.0.1,
+  as an address conflict was detected". pi-mule-2 then stepped down, as it should. Two
+  minutes later neither node had the address. The same test had passed 20 minutes before.
+- **Cause:** for some seconds both nodes hold the address. networkd defends an address
+  once; at the second claim it gives it up for good (RFC 5227, section 2.4). The new host
+  went on saying "up" on LoRa, so the standby waited.
+- **Fix:** the host's 15 s check (`ftx_failover.keep_address`) sees that its address is
+  gone and runs the start-up check again: it waits for the older host to step down, then
+  takes the address. While it cannot, it says nothing on LoRa, so the standby takes over.
+- **Until then:** restart the node that was host last.
+- **Tests:** `test_ftx_failover.py`. `SIMULATED` on Debian 13 with systemd 257, the same
+  as the nodes (`host-gate-networkd-2026-12-26.json`): networkd dropped the address with
+  the same message, did not take it back by itself, and the check did.
+- **Retest:** three takeovers on two nodes. Each time the old host's radios come back
+  while the new one serves, and the phones stay connected or are back within a minute.
