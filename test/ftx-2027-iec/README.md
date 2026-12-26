@@ -119,7 +119,8 @@ The end to end check of an FTX node on an ordinary Linux machine, after
 - `host-gate-networkd.sh`, on a disposable VM whose network systemd-networkd
   manages (not CI, never a node): the TAK host's start-up gate (BB-37) against
   the machine's own networkd, with the host's rendered `br0` files: a lone
-  host, a host whose address another holds, and the address race.
+  host, a host whose address another holds, the address race, and a serving host
+  that loses its address to an old one and takes it back (BB-104).
 
 - `bootstrap-cold-boot.sh`, with Docker that can run a privileged container (not
   CI, never a node): the TAK host's web front end stays closed until the

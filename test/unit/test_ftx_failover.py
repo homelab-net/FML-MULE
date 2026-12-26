@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import json
+import subprocess
 import sys
 import threading
 import types
@@ -1102,6 +1103,124 @@ def test_a_slow_networkd_gets_a_second_go(tmp_path: Path) -> None:
         sleep=clock.sleep,
     )
     assert got["action"] == "serve" and len(reloads) == 2
+
+
+@pytest.mark.parametrize(
+    ("has", "passed", "taken", "action", "silent"),
+    [
+        (True, True, None, None, False),  # back by itself: it speaks again
+        (False, False, None, None, True),  # the start-up check failed: B-37
+        (False, True, {"action": "serve"}, "serve", False),
+        # The old silence stays until the address is back or the node restarts.
+        (False, True, {"action": "step_down", "epoch": 9}, "step_down", True),
+        # Something answers without a number: this host stays, and says nothing.
+        (False, True, {"action": "step_down", "epoch": None}, "failed", True),
+        (False, True, {"action": "failed"}, "failed", True),
+        # networkd does not answer: the check must go on to step down or not.
+        (False, True, subprocess.CalledProcessError(1, "networkctl"), "failed", True),
+        (False, True, OSError("no such device"), "failed", True),
+    ],
+)
+def test_a_running_host_takes_a_lost_address_back(
+    tmp_path: Path,
+    has: bool,
+    passed: bool,
+    taken: dict | Exception | None,
+    action: str | None,
+    silent: bool,
+) -> None:
+    """BB-104: the old host came back, and then neither had the address."""
+    lost, gate_file = tmp_path / "lost", tmp_path / "gate.json"
+    lost.write_text("")  # an earlier try failed
+
+    def take() -> dict:
+        assert taken is not None
+        # One "up" during a try would start the standby's 3 minutes again.
+        assert lost.exists()
+        gate_file.write_text("{}")
+        if isinstance(taken, Exception):
+            raise taken
+        return taken
+
+    got = fo.keep_address(
+        DEP["lan"]["authority_address"],
+        take,
+        has_address=lambda _a: has,
+        passed=lambda: passed,
+        lost_file=lost,
+        gate_file=gate_file,
+    )
+    assert (got and got["action"]) == action
+    assert lost.exists() == silent
+    # What the next check steps down on (step): only for a known newer host.
+    if taken == {"action": "step_down", "epoch": None}:
+        assert not gate_file.exists()
+
+
+def test_the_first_failed_try_silences_the_host(tmp_path: Path) -> None:
+    fo.keep_address(
+        DEP["lan"]["authority_address"],
+        lambda: {"action": "failed"},
+        has_address=lambda _a: False,
+        passed=lambda: True,
+        lost_file=tmp_path / "lost",
+        gate_file=tmp_path / "gate.json",
+    )
+    assert (tmp_path / "lost").exists()
+
+
+@pytest.mark.parametrize(
+    ("role", "looked"),
+    [("authority", True), ("access", False)],  # taking over; stepping down
+)
+def test_a_lost_address_is_seen_while_a_takeover_is_still_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str, looked: bool
+) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    conf.mkdir()
+    state.mkdir()
+    (conf / "deployment.yml").write_text(yaml.safe_dump(DEP))
+    (conf / "node.yml").write_text(yaml.safe_dump(HOST))
+    marker = {"role": role, "epoch": 3, "installed_boot": "an older one"}
+    (conf / "role.pending").write_text(json.dumps(marker))
+    rp.write_epoch(3, state)
+    monkeypatch.setattr(fo, "CONF", conf)
+    monkeypatch.setattr(fo, "STATE", state)
+    monkeypatch.setattr(fo, "GATE_STATE", tmp_path / "gate.json")
+    monkeypatch.setattr(fo, "_load", lambda name: rp if name == "ftx_replica" else rd)
+    monkeypatch.setattr(rp, "_boot_id", lambda: "now")
+    asked: list[str] = []
+    monkeypatch.setattr(fo, "keep_address", lambda a, _take: asked.append(a))
+    with pytest.raises(SystemExit, match="unresolved"):
+        fo.main(["check"])
+    assert bool(asked) == looked
+
+
+def test_the_check_looks_after_the_address_on_the_host_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    conf.mkdir()
+    state.mkdir()
+    (conf / "deployment.yml").write_text(yaml.safe_dump(DEP))
+    rp.write_epoch(3, state)
+    monkeypatch.setattr(fo, "CONF", conf)
+    monkeypatch.setattr(fo, "STATE", state)
+    monkeypatch.setattr(fo, "GATE_STATE", tmp_path / "gate.json")
+    monkeypatch.setattr(fo, "_load", lambda name: rp if name == "ftx_replica" else rd)
+    monkeypatch.setattr(fo, "step", lambda *_a, **_k: {"action": "serve"})
+    monkeypatch.setattr(fo, "check_when_due", lambda run, *_a: run())
+    monkeypatch.setattr(fo, "keep_asking", lambda run, *_a, **_k: run(0.0))
+    asked: list[str] = []
+    monkeypatch.setattr(fo, "keep_address", lambda a, _take: asked.append(a))
+    for node in (STANDBY, HOST):
+        (conf / "node.yml").write_text(yaml.safe_dump(node))
+        assert fo.main(["check"]) == 0
+    assert asked == [DEP["lan"]["authority_address"]]
+
+
+def test_the_address_lost_file_is_the_one_the_gateway_reads() -> None:
+    assert str(fo.ADDRESS_LOST) == rd.ADDRESS_LOST_FILE
 
 
 def test_an_access_node_has_no_gate(tmp_path: Path) -> None:

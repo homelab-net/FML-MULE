@@ -103,6 +103,15 @@ def test_people_are_deleted_when_the_run_fails(
     assert deleted == [load_run.PREFIX] * 2
 
 
+def free_port() -> int:
+    """Return a port for the relay. Ask while the server holds its own.
+
+    Asked before, the server was once given the same one (GitHub, 2026-12-26).
+    """
+    with socket.create_server(("127.0.0.1", 0)) as spare:
+        return int(spare.getsockname()[1])
+
+
 def test_the_relay_hangs_up_when_the_server_takes_no_more(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -112,11 +121,9 @@ def test_the_relay_hangs_up_when_the_server_takes_no_more(
         def sendall(self, *_: object) -> None:
             raise TimeoutError("timed out")
 
-    with socket.create_server(("127.0.0.1", 0)) as spare:
-        port = spare.getsockname()[1]
     real = socket.create_connection
     with socket.create_server(("127.0.0.1", 0)) as server:
-        target = server.getsockname()
+        target, port = server.getsockname(), free_port()
         monkeypatch.setattr(
             live.socket,
             "create_connection",
@@ -140,8 +147,6 @@ def test_the_relay_outlives_a_server_it_cannot_reach(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """One failed connection must not end the relay for everyone after it."""
-    with socket.create_server(("127.0.0.1", 0)) as spare:
-        port = spare.getsockname()[1]
     real, tries = socket.create_connection, []
 
     def connect(address: tuple[str, int], timeout: float) -> socket.socket:
@@ -151,7 +156,7 @@ def test_the_relay_outlives_a_server_it_cannot_reach(
         return real(address, timeout=timeout)
 
     with socket.create_server(("127.0.0.1", 0)) as server:
-        target = server.getsockname()
+        target, port = server.getsockname(), free_port()
         monkeypatch.setattr(live.socket, "create_connection", connect)
         thread = threading.Thread(
             target=live.relay, args=(("127.0.0.1", port), target, 4), daemon=True
