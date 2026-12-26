@@ -266,6 +266,24 @@ def test_an_escaped_quote_does_not_end_the_redaction() -> None:
     assert "EX" not in fc.redact(uid, [])
 
 
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "subject=C=WW, ST=XX, L=YY, O=ZZ, OU=OpenTAKServer, CN=EXAMPLE 7",
+        "subject=C = WW, ST = XX, OU = OpenTAKServer, CN = EXAMPLE 7",
+        "subject=/C=WW/ST=XX/OU=OpenTAKServer/CN=EXAMPLE 7",
+    ],
+)
+def test_a_new_persons_certificate_does_not_name_them(subject: str) -> None:
+    # What a bench host's journal held for each person who joined (2026-12-26).
+    start = "2027-01-23T10:00:00+0000 mule-2 opentakserver[99]: "
+    after = f"{start}Certificate request self-signature ok"
+    out = fc.redact(f"{start}{subject}\n{after}\n", [])
+    assert "EXAMPLE" not in out
+    assert out.splitlines()[0].endswith(fc.CALLSIGN_MARK)
+    assert out.splitlines()[1] == after
+
+
 # dnsmasq(8) logs every lease with the phone's MAC address and, on DHCPACK,
 # the host name it sent (dnsmasq rfc2131.c log_packet()); hostapd logs each
 # station's MAC address. All made up.

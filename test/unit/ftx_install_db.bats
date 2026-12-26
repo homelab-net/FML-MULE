@@ -30,3 +30,45 @@ STUB
   [ "$status" -eq 1 ]
   grep -qF "PASSWORD '$password'" "$BATS_TEST_TMPDIR/stdin"
 }
+
+# A stand-in that refuses one statement as psql does. psql(1), "Exit Status":
+# 1 "if a fatal error of its own occurs", 3 "if an error occurred in a script
+# and the variable ON_ERROR_STOP was set"; without it a script's error ends
+# with 0. "-c" with a refused statement ends with 1.
+refuse() {
+  cat >"$bin/runuser" <<STUB
+#!/bin/sh
+printf '%s\n' "\$*" >>"$BATS_TEST_TMPDIR/argv"
+sql=\$*
+[ -t 0 ] || sql="\$sql \$(cat)"
+case \$sql in *'$1'*) ;; *) exit 0 ;; esac
+case \$* in *' -c '*) exit 1 ;; *ON_ERROR_STOP=1*) exit 3 ;; esac
+STUB
+}
+
+# install.sh runs with set -eu; the function must end the install.
+step() {
+  PATH="$bin:$PATH" run bash -euc "$(declare -f ots_database)
+    ots_database '$BATS_TEST_TMPDIR/ots.env' </dev/null; echo went on"
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"went on"* ]]
+}
+
+@test "the install stops when the database refuses the role" {
+  refuse 'CREATE ROLE'
+  step
+  run grep -F 'CREATE DATABASE' "$BATS_TEST_TMPDIR/argv"
+  [ "$status" -eq 1 ]
+}
+
+@test "the install stops when the database refuses to be made" {
+  refuse 'CREATE DATABASE'
+  step
+  run grep -F 'CREATE EXTENSION' "$BATS_TEST_TMPDIR/argv"
+  [ "$status" -eq 1 ]
+}
+
+@test "the install stops when the database refuses PostGIS" {
+  refuse 'CREATE EXTENSION'
+  step
+}

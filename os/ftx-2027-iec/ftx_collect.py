@@ -18,7 +18,8 @@ password, OpenTAKServer's secrets, the Wi-Fi and mesh profiles, the radio
 channel link, the CA). It then replaces any secret value from secrets.env that
 still appears in a log with [secret], callsigns and radio senders in the
 gateway's log lines with [callsign] and the uids it logs (one it mints carries
-a callsign) with [uid], and phones' MAC addresses and host names in the DHCP
+a callsign) with [uid], the name in each certificate the TAK server signs with
+[callsign], and phones' MAC addresses and host names in the DHCP
 and access point logs with [mac] and [hostname], because a report may be pasted
 into a chat or an evidence note; a report is still not for the repository (CLAUDE.md:
 nothing real is committed). For synthetic smoke/workload JSON, --evidence
@@ -100,6 +101,13 @@ CALLSIGN_MARK = "[callsign]"
 #: FMLR-<node>-<callsign>), and one an EUD brought is its device's own.
 UID_FIELDS = re.compile(r'("(?:uid|via|to_uid)":\s*)' + JSON_STRING)
 UID_MARK = "[uid]"
+#: OpenSSL prints the subject of each certificate OpenTAKServer signs, and its CN is
+#: the person's account name (OpenTAKServer 1.8.4, certificate_authority.py): 58 such
+#: lines in 20 h on a bench host (2026-12-26). openssl-x509(1) separates the fields
+#: with ", ", or with "/" in older forms. OpenTAKServer's own log lines name people
+#: too, but with DEBUG off they go only to files in its data folder, which the
+#: report does not take.
+CERT_NAME = re.compile(r"(\bsubject\s?=.*?\bCN\s?=\s?).+$", re.MULTILINE)
 #: The programs whose log lines name a phone: dnsmasq logs every DHCP lease
 #: with the phone's MAC address (dnsmasq rfc2131.c log_packet(); this node's
 #: dnsmasq.conf leaves quiet-dhcp off, so tests can see why a phone got no
@@ -173,6 +181,7 @@ def redact(text: str, secrets: list[str]) -> str:
         text = text.replace(s, "[secret]")
     text = NAME_FIELDS.sub(rf'\1"{CALLSIGN_MARK}"', text)
     text = UID_FIELDS.sub(rf'\1"{UID_MARK}"', text)
+    text = CERT_NAME.sub(rf"\1{CALLSIGN_MARK}", text)
     return "".join(redact_phones(line) for line in text.splitlines(keepends=True))
 
 

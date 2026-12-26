@@ -35,7 +35,7 @@ each; all of it is `SIMULATED` or covered by unit tests only.
 1. B-1: the owner tests on real hardware. O-1, then O-15, then O-3 to O-5.
    Nothing here replaces them.
 2. B-37: a failed start check leaves no TAK host and nothing takes over.
-3. B-43 and B-39, both small.
+3. B-39, small. B-43 is done.
 4. B-3 and B-10, a session each.
 5. B-38, B-40 and B-41 need the Program Owner's choice first.
 6. B-45, places on the map (`TBR-DATA-01`), is built and `SIMULATED`. It needs
