@@ -417,6 +417,18 @@ the standby would take over. Do this:
    `systemctl start ftx-failover.timer` on the standby.
 5. Take the cable out. Within 30 seconds the `*` line ends in `[ wmesh0]`.
 
+**An update that changes the LoRa frequency: stop the takeover first.** Each node's
+radio moves when that node restarts, so until both are updated neither hears the other
+on LoRa. If the host's other links are then down for 3 minutes, the standby takes over
+from a host that may still be running. The first update to a version with the
+frequency choice does this: it moves the radios from 919.875 to 906.875 MHz.
+
+1. Do steps 2 and 3 above. No cable is needed.
+2. On the standby, run `cat /run/fml-ftx-gw/heartbeat.json` twice, a minute apart. When
+   `heard_monotonic` grows, it hears the host again: run
+   `systemctl start ftx-failover.timer`.
+3. Set up people's own radios again, or have them scan the new QR code.
+
 The Ethernet cable used to join a node is a second batman-adv path between
 the two nodes, not a loop (`FML-ADR-056`). Do not rely on it as a backup yet.
 Before December 18 it failed to carry traffic after the radio dropped in about
@@ -558,7 +570,10 @@ traffic; it needs no MULE and no phone. From the 2.7.26 firmware source:
   private channel and key, GPS optional. Role **CLIENT**, or **ROUTER** for a
   well-placed relay because a router always repeats.
 - **What a node's own radio relays:** only our packets (rebroadcast mode **Local
-  only**), so it does not spend power on the public mesh's. Leave people's radios and
+  only**), so it does not spend power on the public mesh's. It still hears that mesh,
+  and waits while others send: on a busy public frequency our messages can be slower and
+  a tracker's own position rarer. How busy a site is has not been measured. If it
+  matters more than the relays, choose your own frequency. Leave people's radios and
   relays on **All**: they cannot read the nodes' heartbeat and would stop relaying it.
 - **A ROUTER drops TAK traffic unless you change one setting.** When a radio
   is switched to ROUTER, 2.7.26 sets its rebroadcast mode to "core port numbers

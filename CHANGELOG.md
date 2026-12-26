@@ -45,7 +45,8 @@ this program needs them visible:
 - Radios use one set frequency, 906.875 MHz, the public Meshtastic mesh's, so public
   radios can relay our packets, which stay encrypted (BB-100, B-47). It was
   919.875 MHz. A radio set up before this must be set up again, or scan the new
-  channel QR code.
+  channel QR code. Stop the takeover on the standby before updating the nodes: they
+  do not hear each other on LoRa until both are updated (guide, section 5).
 - A node's own radio no longer relays other people's packets on that mesh.
 - The host's setup page asks for the public frequency or the exercise's own,
   902.875 MHz.
