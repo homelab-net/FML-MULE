@@ -4218,3 +4218,25 @@ def test_the_copy_after_joining_never_misses_a_later_account() -> None:
     ]
     install = (ROOT / "os/ftx-2027-iec/install.sh").read_text()
     assert install.count("ftx-replica-export.timer ftx-join-copy.path") == 2
+
+
+def test_the_host_page_offers_the_public_or_the_exercises_own_frequency(
+    tmp_path: Path,
+) -> None:
+    dep, _node, _env = su.host_config("Ex", "EX", "a-long-admin-pw")
+    assert dep["meshtastic"]["frequency"] == "public"
+    dep, _node, _env = su.host_config("Ex", "EX", "a-long-admin-pw", lora="private")
+    assert dep["meshtastic"]["frequency"] == "private"
+    with pytest.raises(su.SetupError, match="frequency"):
+        su.host_config("Ex", "EX", "a-long-admin-pw", lora="other")
+    wiz = _setup_mode_wizard(tmp_path)
+    assert "<option value=public selected>" in wiz.host_form_page().decode()
+    typed = {"exercise": "Lab", "ssid": "LAB", "lora": "private"}
+    again = wiz.host_form_page("too short", typed).decode()
+    assert "<option value=private selected>" in again
+    asked: list[dict] = []
+    wiz.request = asked.append
+    other = "another example one"
+    wiz.setup_host({**typed, "password": other, "password2": other})
+    sent = asked[-1]["configure"]["deployment"]
+    assert sent["meshtastic"]["frequency"] == "private"

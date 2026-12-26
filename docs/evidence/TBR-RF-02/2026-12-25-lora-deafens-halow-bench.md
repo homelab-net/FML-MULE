@@ -1,7 +1,7 @@
-# LoRa on 919.875 MHz interrupts HaLow on 925 MHz; on 902.875 MHz it did not
+# LoRa on 919.875 MHz interrupts HaLow on 925 MHz; on 902.875 and 906.875 MHz it did not
 
 **Trade:** `TBR-RF-02`.
-**Date:** 2026-12-25, 15:31 to 20:32 local time.
+**Date:** 2026-12-25, 15:31 to 20:32 local time; result 4 on 2026-12-26, 07:10 to 08:51.
 **Taken by:** a Claude Code session for the Program Owner, over SSH.
 **Status of this artifact:** `MEASURED` on one bench, as counts of lost packets and
 messages. It is **not** a sensitivity figure and does not meet the closure gate:
@@ -68,6 +68,37 @@ at 15:49 after one failed connection, which locked out the people sent through i
 fixed, and that hour's loss count is therefore too high. The cut-offs that stopped the
 relay were real.
 
+## Result 4: 906.875 MHz, the public mesh's frequency (2026-12-26)
+
+Same bench and load. Both nodes were on `caab933`, which sets slot 20, sends at the same
+30 dBm and relays only our own packets. Each radio's settings were read back.
+
+One continuous load, with both radios moved and moved back:
+
+| LoRa | Gap between the two signals | Pings unanswered, host / second node | Outages | LoRa messages the host sent |
+| --- | --- | --- | --- | --- |
+| 906.875 MHz (slot 20), 10 min | 17 MHz | 0 of 599 / 1 of 599 | none | 53 |
+| 902.875 MHz (slot 4), 10 min | 21 MHz | 0 of 599 / 1 of 599 | none | 54 |
+| 906.875 MHz (slot 20), 10 min | 17 MHz | 0 of 599 / 1 of 599 | none | 55 |
+
+That load, 37 minutes in all, lost 0 of 438 TAK deliveries, with no cut-off.
+
+Then one hour on 906.875 MHz. The marks were set before it ran:
+
+| Mark | Result |
+| --- | --- |
+| No TAK delivery lost | 0 of 716, no cut-off, longest gap 12.4 s |
+| No HaLow outage over 5 s | None over 2.5 s; 6 of 3,669 and 6 of 3,670 pings unanswered |
+| No card errors | None in either node's kernel log |
+| LoRa crosses both ways | Host to second node: 331 messages sent, 324 TAK packets and 61 heartbeats heard. Second node to host: a position a minute, 57 passed on to TAK |
+
+In that hour the second node's gateway was stopped and its radio used as a person's
+radio (`pli` packets a minute on our own channel), so that both radios sent. The host's
+supply was under-voltage.
+
+How busy the public frequency was, and whether a public radio relayed anything, was not
+measured.
+
 ## Same bench, same day: the largest packet, sign-up and the ALFA link
 
 These are other results from that day, kept here because the setup is the one above.
@@ -85,7 +116,7 @@ pagesize: [1634:1632]` for each full packet. Only unicast pings were tried.
 ## What it does and does not show
 
 - It shows that these LoRa radios on 919.875 MHz interrupt HaLow on this bench, and that
-  a wider gap in frequency was enough to stop it here.
+  a gap of 17 MHz or more was enough to stop it here.
 - It does not say how: strong nearby signals can overload a receiver, and a transmitter
   also makes noise beside its own channel. Nothing here separates the two.
 - It does not show the reverse, what HaLow does to LoRa reception, which is this trade's

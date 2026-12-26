@@ -42,8 +42,14 @@ this program needs them visible:
 - The setup page marks a radio whose name has no account "Not signed up". It is
   still let in (Program Owner, 2026-12-22).
 - A node that hears the host on LoRa only says so on its status page (BB-86).
-- Radios use one set frequency, 919.875 MHz, away from the public mesh (BB-100). A radio
-  set up before this must be set up again, or scan the new channel QR code.
+- Radios use one set frequency, 906.875 MHz, the public Meshtastic mesh's, so public
+  radios can relay our packets, which stay encrypted (BB-100, B-47). It was
+  919.875 MHz. A radio set up before this must be set up again, or scan the new
+  channel QR code. Stop the takeover on the standby before updating the nodes: they
+  do not hear each other on LoRa until both are updated (guide, section 5).
+- A node's own radio no longer relays other people's packets on that mesh.
+- The host's setup page asks for the public frequency or the exercise's own,
+  902.875 MHz.
 
 ### Places on the map (bench)
 
