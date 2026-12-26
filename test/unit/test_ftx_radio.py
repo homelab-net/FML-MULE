@@ -103,7 +103,8 @@ def test_a_new_radio_differs_and_is_set_in_one_transaction() -> None:
     assert lora.region == config_pb2.Config.LoRaConfig.RegionCode.US
     assert lora.modem_preset == config_pb2.Config.LoRaConfig.ModemPreset.LONG_FAST
     assert lora.hop_limit == 3 and lora.tx_enabled and lora.use_preset
-    assert (lora.channel_num, lora.override_frequency) == (20, 0)
+    assert lora.channel_num == fr.FREQUENCY_SLOT["US"]["public"]
+    assert lora.override_frequency == 0
     assert node.localConfig.device.role == config_pb2.Config.DeviceConfig.Role.CLIENT
     ch = node.channels[0]
     assert ch.role == channel_pb2.Channel.Role.PRIMARY
@@ -182,7 +183,7 @@ def test_the_share_link_carries_the_channel_and_region() -> None:
     )
     assert cs.lora_config.region == config_pb2.Config.LoRaConfig.RegionCode.US
     assert cs.lora_config.use_preset and cs.lora_config.tx_enabled
-    assert cs.lora_config.channel_num == 20
+    assert cs.lora_config.channel_num == fr.FREQUENCY_SLOT["US"]["public"]
 
 
 def test_a_radio_on_another_frequency_is_found_and_moved() -> None:
@@ -234,14 +235,14 @@ def test_the_frequency_chosen_at_setup_reaches_the_radio_and_the_link(
             base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
         )
         assert link.lora_config.channel_num == slots[choice]
-    assert slots == {"public": 20, "private": 4}
+    assert slots == fr.FREQUENCY_SLOT["US"]
 
 
 def test_a_deployment_that_names_no_frequency_is_public(tmp_path: Path) -> None:
     dep, node, sec = su.host_config("Ex", "EX", "a-long-admin-pw")
     del dep["meshtastic"]["frequency"]  # made before the choice existed
     su.write_conf(tmp_path / "conf", dep, node, sec)
-    assert fr.wanted(tmp_path / "conf").slot == 20
+    assert fr.wanted(tmp_path / "conf").slot == fr.FREQUENCY_SLOT["US"]["public"]
 
 
 def test_the_channel_comes_from_the_setup_page_configuration(tmp_path: Path) -> None:
