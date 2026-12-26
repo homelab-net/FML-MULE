@@ -100,4 +100,5 @@ ask. Use fake names, callsigns and synthetic traffic only.
 - [ ] Send the report, the setup notes from step 1 of each radio test,
   and pass, fail or partial for each case. Failures are as useful as
   passes.
-- [ ] Nothing is tagged until O-1, O-15 and O-3 to O-5 pass (B-29).
+- [ ] Nothing is tagged until O-1, O-15 and O-3 to O-5 pass (B-29). O-4 may pass on
+  emulators with real ATAK (Program Owner, 2026-12-26).

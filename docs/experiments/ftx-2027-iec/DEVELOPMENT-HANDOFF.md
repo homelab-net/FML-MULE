@@ -33,7 +33,8 @@ each; all of it is `SIMULATED` or covered by unit tests only.
 **Next, in order.**
 
 1. B-1: the owner tests on real hardware. O-1, then O-15, then O-3 to O-5.
-   Nothing here replaces them.
+   Nothing here replaces them. O-4 runs on emulators with real ATAK
+   (Program Owner, 2026-12-26).
 2. B-37: a failed start check leaves no TAK host and nothing takes over.
 3. B-39, small. B-43 is done.
 4. B-3 and B-10, a session each.
