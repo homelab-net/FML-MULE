@@ -379,6 +379,7 @@ def test_dhcp_slices_never_overlap_across_nine_nodes() -> None:
         (lambda d, n: d["maps"].append(dict(d["maps"][0])), "unique"),
         (lambda d, n: d["wifi"].__setitem__("ssid", "x" * 33), "1 to 32 bytes"),
         (lambda d, n: d["meshtastic"].pop("channel_name"), "channel_name"),
+        (lambda d, n: d["meshtastic"].update(frequency="x"), "public or private"),
         (lambda d, n: n.__setitem__("index", 0), "index must be"),
     ],
 )

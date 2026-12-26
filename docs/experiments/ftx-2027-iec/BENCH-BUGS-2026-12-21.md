@@ -594,6 +594,7 @@ A row is ticked once the fix has been retested on both nodes.
   nodes had the same old setting.
 - **Fix:** every radio this sets up, and the QR code, use slot 72, 919.875 MHz. A radio on
   another slot, or with an exact frequency or offset set, is reported and set again.
+  Since 2026-12-25 it is slot 20, 906.875 MHz, on purpose (Program Owner).
 - **Checked:** 2026-12-22, two Pi 4B on slot 72: 5 pins with a note and an edit of each
   crossed 10 of 10 each way. One node's radio stood in for a phone's own.
   In 30 minutes one node heard the other's radio throughout (50 packets) and no public
