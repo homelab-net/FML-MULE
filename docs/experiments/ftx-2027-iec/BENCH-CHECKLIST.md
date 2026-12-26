@@ -17,7 +17,8 @@ ask. Use fake names, callsigns and synthetic traffic only.
   RAK4631), both ALFA adapters, two phones (one ATAK, one iTAK).
 - [ ] Both Meshtastic radios flashed to firmware 2.7.26
   ([guide section 7](DEPLOYMENT-GUIDE.md#7-meshtastic-radios)).
-- [ ] The HaLow kernel bundle built on a PC
+- [ ] The HaLow kernel bundle built on a PC, from this version: an older bundle lacks the
+  driver fix and is refused
   ([halow-hat README](../../../os/ftx-2027-iec/halow-hat/README.md)).
 - [ ] For every radio test, write down antenna, separation, orientation
   and transmit power **before** taking a reading
@@ -87,7 +88,7 @@ ask. Use fake names, callsigns and synthetic traffic only.
    stay connected and receive nothing (*simulated only* so far).
 10. [ ] **D8 and O-22, host loss**, last: it changes which node is host.
 11. [ ] **Freeze kit, optional now, required by 2027-01-19:** on the host,
-    `ftx_freeze.py kit --out /root/ftx-kit --debs` and
+    `ftx_freeze.py kit --out /root/ftx-kit --debs --halow DIR` and
     `ftx_freeze.py sbom --out /root/ftx-sbom.json`
     ([guide section 4](DEPLOYMENT-GUIDE.md#at-the-freeze-the-offline-rebuild-kit-and-package-list)).
 

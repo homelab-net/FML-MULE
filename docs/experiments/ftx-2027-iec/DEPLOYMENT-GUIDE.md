@@ -29,9 +29,8 @@ kept as an alternative.
 
 HaLow between the nodes is the Heltec HT-HC01P HAT on each Pi, the hardware
 already owned (Program Owner, 2026-12-14: no HaLowLink 2). The one line does
-not set the HAT up yet: its kernel is installed once by hand and the link is
-started by hand, both per section 5, until backlog B-13 puts it on the setup
-page.
+not set the HAT up. `install.sh` does when it is given the HaLow files
+(section 5, step 2; not yet run on a fresh Pi).
 
 *Lab-tested:* the line ran twice in a clean Ubuntu 24.04 container (`--lab`,
 no restart), and the second run kept the setup Wi-Fi. On 2026-12-18 it ran on
@@ -315,6 +314,9 @@ ran on, and `install.sh` refuses a file whose hash does not match.
 sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_freeze.py kit --out /root/ftx-kit --debs
 ```
 
+Add `--halow DIR` to put the HaLow files in it too (section 5, step 2). That folder is
+not for publishing.
+
 It holds the Python packages for the Pis (checked against their hashes), the
 LoRa gateway's packages, Martin and the TAK web interface (checked against
 `install.sh`'s SHA-256), the Debian packages, a git bundle of the repository
@@ -336,6 +338,9 @@ git clone ftx.bundle /opt/fml-ftx/src
 sudo FML_FTX_KIT=/media/usb/ftx-kit /opt/fml-ftx/src/os/ftx-2027-iec/install.sh --standard
 ```
 
+With HaLow in the kit, set `FML_FTX_HALOW=/media/usb/ftx-kit/halow` on the last line as
+well.
+
 Tested (*simulated*): the kit made on the cloud lab machine for x86, and the
 TAK host's and gateway's Python packages installed from it with the network
 cut off, giving exactly the lab's versions. Since 2026-12-18 the Pis'
@@ -345,10 +350,10 @@ smoke test, then a fresh container with no network installed the kit's Debian
 packages, cloned the bundle, installed with `FML_FTX_KIT` and got the same
 Python packages and the same smoke result (CI job "FTX host on Debian 13
 arm64"). That used `install.sh --lab`, not `--standard`. Not tested: a Pi, its
-kernel, systemd starting the services, and the rebuild above on a card. The
-HaLow HAT's driver build (`halow-hat/`) is not in the kit.
+kernel, systemd starting the services, the rebuild above on a card, and a kit
+with HaLow.
 
-## 5. Connect the HaLow link (*untested on HaLow; the mesh is simulated*)
+## 5. Connect the HaLow link (*bench-tested on two Pi 4s; no range test yet*)
 
 Each node carries a Heltec HT-HC01P HAT with an HC01P V2 card (Morse Micro
 MM6108). The nodes link by 802.11s, a mesh that finds its peers by itself once
@@ -360,7 +365,7 @@ bridge, `FML-ADR-056`; the Program Owner chose batman-adv for the exercise on
 2026-12-15), and it needs no box, supply or cable between the Pi and the
 radio.
 
-The HaLow kernel and driver have not run on a Pi or a card. Every step is in
+The HaLow kernel and driver ran on two Pi 4s on 2026-12-25 (O-15). Every step is in
 `os/ftx-2027-iec/halow-hat/README.md`; in short:
 
 1. **Build the kernel bundle once** on a Linux PC with internet (about an
@@ -370,7 +375,9 @@ The HaLow kernel and driver have not run on a Pi or a card. Every step is in
    (`CONFIG_BATMAN_ADV=m` in its `bcm2711_defconfig`).
 2. **Install it on each Pi** with Heltec's board file `bcf_HC01P-V2.bin` (from
    Heltec's HT-HC01P V2 page), then reboot. The stock kernel stays installed
-   beside it, and `--remove` goes back to it.
+   beside it, and `--remove` goes back to it. After the first Pi, put its files in
+   a folder and set `FML_FTX_HALOW` to it, and `install.sh --standard` does this step
+   without internet (halow-hat README, "The folder for install.sh"; *simulated only*).
 3. **Bench test it by hand** (owner test O-15), which also settles the channel
    and operating class: away from the Meshtastic radios' frequency, both being
    in 902-928 MHz. Mount the HaLow and LoRa antennas as far apart as the case

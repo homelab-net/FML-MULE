@@ -5,6 +5,7 @@
 # Usage:
 #   sudo os/ftx-2027-iec/halow-hat/install-on-pi.sh --bundle FILE --bcf FILE \
 #        --country CC
+#   sudo os/ftx-2027-iec/halow-hat/install-on-pi.sh --folder DIR --country CC
 #   sudo os/ftx-2027-iec/halow-hat/install-on-pi.sh --remove
 #
 #   --bundle   halow-hat-bundle-<release>.tar.gz from build-bundle.sh; a
@@ -14,6 +15,11 @@
 #              /lib/firmware/morse/ on Heltec's OpenWrt image
 #   --country  the regulatory country, the region profile's country_code
 #              (regions/<id>/profile.yml), e.g. US
+#   --folder   a folder with everything a node without internet needs: one
+#              halow-hat-bundle-*.tar.gz, halow-programs.tar.gz, one bcf_*.bin
+#              and a SHA256SUMS naming all three. Refused if any is missing,
+#              not named or changed. install.sh uses this (FML_FTX_HALOW)
+#   --check    with the inputs above, check them and this Pi, change nothing
 #   --remove   take the HaLow kernel out of the boot configuration; the stock
 #              kernel boots again on the next restart
 #
@@ -29,12 +35,14 @@
 set -eu
 
 # FTX_HALOW_BOOT points the boot-configuration edits elsewhere, for the tests
-# in test/unit/test_ftx_halow_hat.py only.
+# in test/unit/test_ftx_halow_hat.py only. FTX_HALOW_ROOT does the same for
+# every other file this installs.
 BOOT=${FTX_HALOW_BOOT:-/boot/firmware}
+ROOT=${FTX_HALOW_ROOT:-}
 CONFIG_TXT=$BOOT/config.txt
 MARK_BEGIN='# BEGIN fml-ftx-halow-hat (os/ftx-2027-iec/halow-hat)'
 MARK_END='# END fml-ftx-halow-hat'
-MODPROBE=/etc/modprobe.d/fml-ftx-halow.conf
+MODPROBE=$ROOT/etc/modprobe.d/fml-ftx-halow.conf
 # The overlay asks for 50 MHz, the driver's own limit. On two Pi 4s with this HAT
 # (2026-12-25) the card failed to start at 50 MHz every time, and with the
 # driver patch in patches/ started every time at 20 and 25 MHz.
@@ -49,13 +57,15 @@ die() {
 }
 say() { printf '\n== %s ==\n' "$*"; }
 
-BUNDLE='' BCF='' COUNTRY='' PROGRAMS='' REMOVE=0
+BUNDLE='' BCF='' COUNTRY='' PROGRAMS='' FOLDER='' REMOVE=0 CHECK=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --bundle) BUNDLE=$2 && shift 2 ;;
     --bcf) BCF=$2 && shift 2 ;;
     --country) COUNTRY=$2 && shift 2 ;;
     --programs) PROGRAMS=$2 && shift 2 ;;
+    --folder) FOLDER=$2 && shift 2 ;;
+    --check) CHECK=1 && shift ;;
     --remove) REMOVE=1 && shift ;;
     *) die "unknown argument $1" ;;
   esac
@@ -64,30 +74,57 @@ done
 [ "$(id -u)" -eq 0 ] || [ -n "${FTX_HALOW_BOOT:-}" ] || die "run as root"
 [ -f "$CONFIG_TXT" ] || die "$CONFIG_TXT not found: not Raspberry Pi OS?"
 
-# Removes the marked block by exact line match (the markers contain slashes,
-# so a sed address would need escaping).
-drop_block() {
+# set_block [LINES]: config.txt without the marked block, then LINES. The block is
+# found by exact line match (the markers contain slashes, so a sed address would
+# need escaping). The whole new file is on the card before it takes the old one's
+# name: writing into config.txt itself, a power cut could leave it empty or cut off.
+set_block() {
   awk -v b="$MARK_BEGIN" -v e="$MARK_END" \
     '$0 == b { skip = 1 } !skip { print } $0 == e { skip = 0 }' \
     "$CONFIG_TXT" >"$CONFIG_TXT.ftx-tmp"
-  cat "$CONFIG_TXT.ftx-tmp" >"$CONFIG_TXT"
-  rm -f "$CONFIG_TXT.ftx-tmp"
+  [ $# -eq 0 ] || printf '%s\n' "$1" >>"$CONFIG_TXT.ftx-tmp"
+  sync
+  mv -f "$CONFIG_TXT.ftx-tmp" "$CONFIG_TXT"
+  sync
+}
+
+# only_one PATTERN: the one file in FOLDER matching it.
+only_one() {
+  found=$(find "$FOLDER" -maxdepth 1 -type f -name "$1")
+  [ -n "$found" ] || die "no $1 in $FOLDER"
+  [ "$(printf '%s\n' "$found" | wc -l)" -eq 1 ] || die "more than one $1 in $FOLDER"
+  printf '%s\n' "$found"
 }
 
 if [ "$REMOVE" -eq 1 ]; then
-  drop_block
-  [ -n "${FTX_HALOW_BOOT:-}" ] || rm -f "$MODPROBE"
+  set_block
+  if [ -z "${FTX_HALOW_BOOT:-}" ] || [ -n "$ROOT" ]; then rm -f "$MODPROBE"; fi
   say "removed: the stock kernel boots on the next restart"
   exit 0
 fi
 
-if [ -z "$BUNDLE" ] || [ -z "$BCF" ] || [ -z "$COUNTRY" ]; then
+if [ -n "$FOLDER" ]; then
+  [ -z "$BUNDLE$BCF$PROGRAMS" ] || die "--folder replaces --bundle, --bcf and --programs"
+  [ -f "$FOLDER/SHA256SUMS" ] || die "no SHA256SUMS in $FOLDER"
+  BUNDLE=$(only_one 'halow-hat-bundle-*.tar.gz')
+  PROGRAMS=$(only_one halow-programs.tar.gz)
+  BCF=$(only_one 'bcf_*.bin')
+  # sha256sum -c says nothing of a file the list leaves out.
+  for file in "$BUNDLE" "$PROGRAMS" "$BCF"; do
+    awk -v f="$(basename "$file")" '{ n = $2; sub(/^\*/, "", n) } n == f { ok = 1 } END { exit !ok }' \
+      "$FOLDER/SHA256SUMS" || die "SHA256SUMS does not name $(basename "$file")"
+  done
+  (cd "$FOLDER" && sha256sum --check --quiet --strict SHA256SUMS) ||
+    die "a file in $FOLDER is missing or changed"
+fi
+
+if [ -z "$BUNDLE" ] || [ -z "$BCF" ] || { [ -z "$COUNTRY" ] && [ "$CHECK" -eq 0 ]; }; then
   die "need --bundle, --bcf and --country"
 fi
 [ -f "$BUNDLE" ] || die "no bundle $BUNDLE"
 [ -f "$BCF" ] || die "no board file $BCF"
 [ -z "$PROGRAMS" ] || [ -f "$PROGRAMS" ] || die "no programs file $PROGRAMS"
-printf '%s' "$COUNTRY" | grep -Eq '^[A-Z]{2}$' || die "country is two capitals, e.g. US"
+[ -z "$COUNTRY" ] || printf '%s' "$COUNTRY" | grep -Eq '^[A-Z]{2}$' || die "country is two capitals, e.g. US"
 [ "$(uname -m)" = aarch64 ] || die "needs 64-bit Raspberry Pi OS"
 # The overlay and Heltec's image are for the Pi 4 only (Morse staff: a Pi 5
 # needs its own overlays, community.morsemicro.com topic 88).
@@ -101,11 +138,26 @@ if [ -f "$sums" ]; then
 fi
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+WAS_ON=0
+at_exit() {
+  rm -rf "$work"
+  [ "$WAS_ON" -eq 0 ] || printf 'install-on-pi.sh: %s\n' \
+    "HaLow was on and is now off: from the next restart this node has no HaLow, until this succeeds" >&2
+}
+trap at_exit EXIT
 tar -C "$work" -xzf "$BUNDLE"
 [ -f "$work/BUNDLE" ] || die "not a halow-hat bundle"
 KVER=$(sed -n 's/^kernel=//p' "$work/BUNDLE")
-[ -d "$work/lib/modules/$KVER" ] || die "bundle has no modules for $KVER"
+if [ -z "$KVER" ] || [ ! -d "$work/lib/modules/$KVER" ]; then
+  die "bundle has no modules for $KVER"
+fi
+# Without the driver patch the card did not start (README, "Card start failures").
+grep -q '^driver_patches=.' "$work/BUNDLE" ||
+  die "this bundle was built before the driver fix: build it again with build-bundle.sh"
+if [ "$CHECK" -eq 1 ]; then
+  say "HaLow files checked: kernel $KVER, $(basename "$BCF")"
+  exit 0
+fi
 
 # The programs come before anything that changes how the node starts: a node
 # without internet stops here with its stock kernel still in charge (BB-24).
@@ -155,37 +207,42 @@ for name in $PROGRAM_NAMES; do
 done
 
 say "kernel $KVER, overlay, modules, firmware"
+# On a node that has HaLow already, a power cut while these are copied would
+# leave config.txt naming half a kernel. So the stock kernel is in charge first,
+# and the block goes back once every file is on the card.
+if grep -qxF "$MARK_BEGIN" "$CONFIG_TXT"; then WAS_ON=1; fi
+set_block
 install -m 0644 "$work/boot/firmware/kernel8-halow.img" "$BOOT/kernel8-halow.img"
 install -m 0644 "$work/boot/firmware/overlays/mm610x-spi.dtbo" \
   "$BOOT/overlays/mm610x-spi.dtbo"
-rm -rf "/lib/modules/${KVER:?}"
-cp -a "$work/lib/modules/$KVER" "/lib/modules/$KVER"
-install -d /lib/firmware/morse
-install -m 0644 "$work/lib/firmware/morse/"* /lib/firmware/morse/
-install -m 0644 "$BCF" "/lib/firmware/morse/$(basename "$BCF")"
+install -d "$ROOT/lib/modules" "$ROOT/lib/firmware/morse" "$ROOT/usr/local/sbin" "$(dirname "$MODPROBE")"
+rm -rf "$ROOT/lib/modules/${KVER:?}"
+cp -a "$work/lib/modules/$KVER" "$ROOT/lib/modules/$KVER"
+install -m 0644 "$work/lib/firmware/morse/"* "$ROOT/lib/firmware/morse/"
+install -m 0644 "$BCF" "$ROOT/lib/firmware/morse/$(basename "$BCF")"
 printf '# FTX 2027 experimental HaLow HAT (os/ftx-2027-iec/halow-hat)\noptions morse bcf=%s country=%s spi_clock_speed=%s\n' \
   "$(basename "$BCF")" "$COUNTRY" "$SPI_HZ" >"$MODPROBE"
+
+for name in $PROGRAM_NAMES; do
+  install -m 0755 "$programs/$name" "$ROOT/usr/local/sbin/$name"
+done
+sync
 
 say "boot configuration"
 # Raspberry Pi config.txt documentation: "kernel ... the alternative filename
 # on the boot partition for loading the kernel"; the [pi4] filter limits it to
 # a Pi 4. auto_initramfs is turned off because this kernel ships no initramfs
 # and boots the SD card with built-in drivers.
-drop_block
-cat >>"$CONFIG_TXT" <<EOF
-$MARK_BEGIN
+set_block "$MARK_BEGIN
 [pi4]
 kernel=kernel8-halow.img
 auto_initramfs=0
 dtparam=spi=on
 dtoverlay=mm610x-spi
 [all]
-$MARK_END
-EOF
+$MARK_END"
+WAS_ON=0
 
-for name in $PROGRAM_NAMES; do
-  install -m 0755 "$programs/$name" "/usr/local/sbin/$name"
-done
 # For a node with no internet: copy this file there and pass it as --programs.
 if [ -z "$PROGRAMS" ]; then
   tar -C "$programs" -czf "$(dirname "$BUNDLE")/halow-programs.tar.gz" .
