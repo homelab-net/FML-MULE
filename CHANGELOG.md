@@ -24,8 +24,8 @@ this program needs them visible:
   A real phone is still to do.
 - HaLow now has MTU 1500. At 1560 the card dropped every full-size packet, so pings
   passed while web pages hung.
-- LoRa on 919.875 MHz interrupts HaLow on 925 MHz; on 902.875 MHz it did not on the
-  bench (B-47, `TBR-RF-02`).
+- LoRa on 919.875 MHz interrupts HaLow on 925 MHz; on 902.875 MHz it had one
+  5 s outage in an hour on the bench (B-47, `TBR-RF-02`).
 
 ### Links between nodes: cable first, then Wi-Fi, and a 50 MB limit (`SIMULATED`)
 
@@ -49,7 +49,8 @@ this program needs them visible:
 - Radios use one set frequency, 906.875 MHz, the public Meshtastic mesh's, so public
   radios can relay our packets, which stay encrypted (BB-100, B-47). It was
   919.875 MHz. A radio set up before this must be set up again, or scan the new
-  channel QR code.
+  channel QR code. Stop the takeover on the standby before updating the nodes: they
+  do not hear each other on LoRa until both are updated (guide, section 5).
 - A node's own radio no longer relays other people's packets on that mesh.
 - The host's setup page asks for the public frequency or the exercise's own,
   902.875 MHz.

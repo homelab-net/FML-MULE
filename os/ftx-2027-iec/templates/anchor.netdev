@@ -10,6 +10,7 @@ Name=bat0anchor
 Kind=dummy
 # Per node, for the reason br0.netdev gives (ftx_render.node_mac).
 MACAddress=${anchor_mac}
-# The same MTU as the other members, so bat0's own MTU does not drop to 1500
-# because of the anchor (os/config/networkd.conf.template).
+# The MTU of the Wi-Fi mesh and the cable, so that the anchor never lowers
+# bat0's own (os/config/networkd.conf.template). A HaLow member has 1500, the
+# most its card carries (ftx_render.MESH_MTU).
 MTUBytes=1560
