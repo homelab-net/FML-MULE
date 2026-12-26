@@ -123,6 +123,8 @@ HANDOVER_FILE = "/run/fml-ftx-gw/handover"
 HEARTBEAT_FILE = "/run/fml-ftx-gw/heartbeat.json"
 #: Exists while the host's start-up gate has failed (units/ftx-host-gate.service).
 GATE_FAILED_FILE = "/run/fml-ftx-host-gate-failed"
+#: Exists while a running host cannot get its address back (ftx_failover.py, BB-104).
+ADDRESS_LOST_FILE = "/run/fml-ftx-host-address-lost"
 
 #: hostapd ssid limit (IEEE 802.11: SSID is 0-32 octets).
 SSID_MAX_BYTES = 32
@@ -1077,7 +1079,8 @@ def values_for(
                 f"--heartbeat-send --epoch-file {EPOCH_FILE} "
                 f"--handover-file {HANDOVER_FILE} --heartbeat-file {HEARTBEAT_FILE} "
                 # Silent once the start-up gate has failed (B-37).
-                f"--gate-failed-file {GATE_FAILED_FILE}"
+                f"--gate-failed-file {GATE_FAILED_FILE} "
+                f"--address-lost-file {ADDRESS_LOST_FILE}"
             )
         else:
             # The LoRa fallback between nodes (INITIAL-CAPABILITY.md section 5):

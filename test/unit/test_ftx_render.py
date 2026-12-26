@@ -161,7 +161,8 @@ def test_a_failed_start_up_check_silences_the_host(tmp_path: Path) -> None:
         f"'[ \"$SERVICE_RESULT\" = success ] || : > {path}'\n" in gate
     )
     gateway = (units / "ftx-lora-gw.service").read_text()
-    assert f"--gate-failed-file {path}" in gateway
+    assert f"--gate-failed-file {path} " in gateway
+    assert f"--address-lost-file {r.ADDRESS_LOST_FILE}" in gateway
 
 
 def test_only_the_tak_host_runs_the_tak_health_check(tmp_path: Path) -> None:
@@ -212,6 +213,17 @@ def test_only_the_standby_fetches_the_hosts_copy(tmp_path: Path) -> None:
         assert (recovery in unit) == pull
         if pull:
             assert unit.index(recovery) < unit.index("ftx_radio.py ensure")
+
+
+def test_a_new_standby_has_a_copy_before_it_may_have_to_take_over(
+    tmp_path: Path,
+) -> None:
+    """BB-103: the host lost soon after a takeover, and the copy was still the old."""
+    r.render(dep(), node("mule-b"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    timer = tmp_path / "etc/systemd/system/ftx-replica-pull.timer"
+    first = re.search(r"^OnBootSec=(\d+)s$", timer.read_text(), re.MULTILINE)
+    # Time left for a slow start of the network and one more try.
+    assert first and int(first[1]) <= _failover().SILENCE_S / 3
 
 
 def test_the_gateway_service_can_open_its_certificate_and_its_radio(

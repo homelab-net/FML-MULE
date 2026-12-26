@@ -1395,7 +1395,9 @@ with synthetic accounts and use the independent communications plan.
   what it holds to `/var/lib/fml-ftx/split-<time>` and restarts as the
   standby. With no mesh path it serves until it hears the new host's heartbeat
   with a higher takeover number, and then steps down the same way. Read why
-  with `journalctl -u ftx-host-gate`.
+  with `journalctl -u ftx-host-gate`. For a few seconds both may hold the
+  address, and the new host can lose it: its 15 s check then takes it back
+  (BB-104). If phones have no TAK 2 minutes later, restart the new host.
 - **Every host start waits:** once a standby has been approved, the host
   waits up to a minute after power-on before phones can connect, even when it
   is the only host. A host with no standby starts at once. A host whose

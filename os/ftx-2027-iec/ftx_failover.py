@@ -34,6 +34,8 @@ On the host:
   - when it starts, it holds its address back for up to GATE_WAIT_S while it
     asks over HaLow whether another host answers for it (BB-37, below), and
     steps down if one does.
+  - when its address is gone while it runs, it takes it back the same way, or
+    says nothing on LoRa until it can, so that the standby takes over (BB-104).
   - two hosts tell each other their takeover numbers over the mesh, without an
     address (ftx_peer.py, BB-68): the higher one waits for the lower to step
     down, whichever started first.
@@ -134,6 +136,12 @@ GATE_STATE = Path("/run/fml-ftx-host-gate.json")
 #: that boot gets the short wait, not a later one that finds the role change
 #: still open (BB-65).
 TAKEOVER_BOOT = "takeover-boot.json"
+#: The unit that runs the gate. Active only once the gate gave the address.
+GATE_UNIT = "ftx-host-gate.service"
+#: The LoRa gateway says nothing while this exists (ftx_render.ADDRESS_LOST_FILE).
+#: Not the file of a failed gate: that one also silences ftx_peer.py, which has to
+#: tell an older host to step down.
+ADDRESS_LOST = Path("/run/fml-ftx-host-address-lost")
 #: The host's address, written by the gate. systemd.network(5): "Along with the
 #: network file foo.network, a "drop-in" directory foo.network.d/ may exist.
 #: All files with the suffix ".conf" from this directory will be merged in the
@@ -771,6 +779,68 @@ def run_gate(
     }
 
 
+def gate_passed(
+    query: Callable[..., Any] = subprocess.run,
+) -> bool:
+    """Whether the start-up check gave this host its address in this boot.
+
+    systemctl(1), is-active: "Returns an exit code 0 if at least one is active".
+    Not while it still asks, and not after it failed: that one is for the
+    standby to take over from (B-37).
+    """
+    try:
+        done = query(
+            ["/usr/bin/systemctl", "is-active", "--quiet", GATE_UNIT],
+            check=False,
+            timeout=PROBE_TIMEOUT_S,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return bool(done.returncode == 0)
+
+
+def keep_address(
+    address: str,
+    take: Callable[[], dict[str, Any]],
+    *,
+    has_address: Callable[[str], bool] = bridge_has,
+    passed: Callable[[], bool] = gate_passed,
+    lost_file: Path = ADDRESS_LOST,
+    gate_file: Path = GATE_STATE,
+) -> dict[str, Any] | None:
+    """Give a running host its address back; return what was done, None if nothing.
+
+    networkd drops an address for good when another node claims it twice
+    (DuplicateAddressDetection=ipv4, RFC 5227 section 2.4). An old host that comes
+    back does that before it hears the newer number and steps down, and then
+    neither had the address: seen on the bench on 2026-12-26 (BB-104).
+
+    Once a try has failed, lost_file stays until the address is back, through every
+    later try: the standby takes over only after SILENCE_S without a break.
+    """
+    if not passed():
+        return None
+    if has_address(address):
+        lost_file.unlink(missing_ok=True)
+        return None
+    try:
+        got = take()
+    except (OSError, subprocess.SubprocessError) as e:
+        # networkd does not answer, say. The check goes on: this host may still
+        # have to step down.
+        got = {"action": "failed", "why": f"{type(e).__name__}: {e}"}
+    if got["action"] == "step_down" and got.get("epoch") is None:
+        # Something answers and says no number. At start-up that may be the host.
+        # Here this one was the host, so it asks again and does not step down.
+        gate_file.unlink(missing_ok=True)
+        got = {**got, "action": "failed"}
+    if got["action"] == "failed":
+        lost_file.write_text("")
+    elif got["action"] == "serve":
+        lost_file.unlink(missing_ok=True)
+    return got
+
+
 #: What the last takeover found about the blocklist, for the status page.
 TAKEOVER = "takeover.json"
 #: Why the last takeover attempt failed; the next check tries again.
@@ -933,29 +1003,33 @@ def main(argv: list[str] | None = None) -> int:
     )
     a = p.parse_args(argv)
     rp = _load("ftx_replica")
-    if a.action == "gate":
-        # Before the role-change check below: the boot that finishes a
-        # takeover needs the address for check-role (ftx_replica) to pass.
-        node = yaml.safe_load((CONF / "node.yml").read_text())
-        own = rp.epoch(STATE)
-        fresh = just_took_over(CONF / rp.ROLE_PENDING, own, rp._boot_id())
-        got = run_gate(
+    node = yaml.safe_load((CONF / "node.yml").read_text())
+    deployment = yaml.safe_load((CONF / "deployment.yml").read_text())
+    own = rp.epoch(STATE)
+
+    def take_address(settled: Callable[[], bool] | None) -> dict[str, Any]:
+        return run_gate(
             node,
-            yaml.safe_load((CONF / "deployment.yml").read_text()),
+            deployment,
             own,
             _load("ftx_render").STANDBY_INDEX,
             answered=lambda address: arp_answered(BRIDGE, address),
             has_address=bridge_has,
             link_up=lambda: has_carrier(BRIDGE),
             reload=lambda: rp._run(["/usr/bin/networkctl", "reload"]),
-            settled=(lambda: join_mesh(node)) if fresh else None,
+            settled=settled,
             peer=heard_peer,
         )
+
+    if a.action == "gate":
+        # Before the role-change check below: the boot that finishes a
+        # takeover needs the address for check-role (ftx_replica) to pass.
+        fresh = just_took_over(CONF / rp.ROLE_PENDING, own, rp._boot_id())
+        got = take_address((lambda: join_mesh(node)) if fresh else None)
         print(json.dumps({"ev": "host gate", **got}))
         # systemd.unit(5): Requires= and After= keep the TAK server, DHCP and
         # the web server stopped when this fails (units/ftx-host-gate.conf).
         return 0 if got["action"] in ("serve", "none") else 1
-    own = rp.epoch(STATE)
     # The old host came back while this node restarted to take over, and the
     # gate found it. This node never served, so it goes back to being the
     # standby instead of waiting for a person with no part in either (BB-66).
@@ -964,6 +1038,21 @@ def main(argv: list[str] | None = None) -> int:
         and (read_json(GATE_STATE) or {}).get("action") == "step_down"
         and takeover_open(CONF / rp.ROLE_PENDING, own, rp._boot_id())
     )
+    # Before the role-change check: a host that has just taken over can lose its
+    # address while that change is still open. Not while it steps down.
+    pending = CONF / rp.ROLE_PENDING
+    if (
+        a.action == "check"
+        and node.get("role") == "authority"
+        and not beaten
+        and (not pending.exists() or takeover_open(pending, own, rp._boot_id()))
+    ):
+        kept = keep_address(
+            deployment["lan"]["authority_address"],
+            lambda: take_address(lambda: join_mesh(node)),
+        )
+        if kept is not None:
+            print(json.dumps({"ev": "host address lost", **kept}))
     if (
         not beaten
         and (CONF / rp.ROLE_PENDING).exists()
@@ -975,8 +1064,6 @@ def main(argv: list[str] | None = None) -> int:
         HANDOVER_FILE.write_text("")
         print(json.dumps({"ev": "handover asked"}))
         return 0
-    node = yaml.safe_load((CONF / "node.yml").read_text())
-    deployment = yaml.safe_load((CONF / "deployment.yml").read_text())
 
     def step_down(heartbeat: dict[str, Any]) -> None:
         # Keep what this host recorded while cut off, then become the standby.

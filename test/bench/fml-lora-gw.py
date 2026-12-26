@@ -2864,9 +2864,18 @@ class Gateway:
         check failed serves nobody, and its standby must hear silence (B-37).
         It does speak while the check runs, which is how an older host that is
         starting at the same time learns that it must step down.
+        --address-lost-file does the same for a host that lost its address and
+        cannot get it back (BB-104).
         """
         handover = Path(getattr(self.a, "handover_file", None) or "/nonexistent")
-        failed = getattr(self.a, "gate_failed_file", None)
+        silent = [
+            Path(name)
+            for name in (
+                getattr(self.a, "gate_failed_file", None),
+                getattr(self.a, "address_lost_file", None),
+            )
+            if name
+        ]
         while True:
             if handover.exists():
                 for _ in range(3):
@@ -2874,7 +2883,7 @@ class Gateway:
                     await asyncio.sleep(HANDOVER_REPEAT_S)
                 log("handover sent")
                 return
-            if failed and Path(failed).exists():
+            if any(file.exists() for file in silent):
                 await asyncio.sleep(FAILED_POLL_S)
                 continue
             self.send_heartbeat("up")
@@ -3020,6 +3029,7 @@ def main() -> None:
     p.add_argument("--epoch-file", help="the deployment's takeover number")
     p.add_argument("--handover-file", help="if it exists, send handover heartbeats")
     p.add_argument("--gate-failed-file", help="send no heartbeat while this exists")
+    p.add_argument("--address-lost-file", help="send no heartbeat while this exists")
     a = p.parse_args()
     a.room = a.room or [ALL_CHAT]
     if a.tak == "server" and not (a.cert and a.key and a.ca):
