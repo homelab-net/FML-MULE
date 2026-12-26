@@ -3547,7 +3547,12 @@ def test_a_new_host_gets_a_join_code() -> None:
     assert render.mesh_id(dep) == dep["mesh_id"]
 
 
-def test_a_radio_join_writes_the_rendered_mesh_profile(tmp_path: Path) -> None:
+def test_a_radio_join_writes_the_rendered_mesh_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Not the real sizes, so a size written anywhere else shows.
+    monkeypatch.setattr(render, "MESH_MTU", {"halow": 1401, "wifi": 1402})
+    monkeypatch.setattr(su, "_load", lambda _name, _path: render)
     region = render.load_region("us-915")
     code = su.parse_join_code("0A1B2C-EXAM-PLEL-ABME-SHKY")
     link = {"interface": "wlan1", "bearer": "wifi"}
@@ -3562,7 +3567,7 @@ def test_a_radio_join_writes_the_rendered_mesh_profile(tmp_path: Path) -> None:
     # The cable's steps, with the radio in the cable's place (BB-6, BB-31).
     assert cmds[1] == ["/usr/sbin/ip", "link", "add", "bat0", "type", "batadv"]
     assert ["/usr/sbin/batctl", "meshif", "bat0", "bridge_loop_avoidance", "0"] in cmds
-    assert ["/usr/sbin/ip", "link", "set", "wlan1", "mtu", "1560"] in cmds
+    assert ["/usr/sbin/ip", "link", "set", "wlan1", "mtu", "1402"] in cmds
     reload = cmds.index(["/usr/bin/networkctl", "reload"])
     assert reload < cmds.index(
         ["/usr/sbin/ip", "link", "set", "wlan1", "master", "bat0"]
@@ -3577,7 +3582,8 @@ def test_a_radio_join_writes_the_rendered_mesh_profile(tmp_path: Path) -> None:
     code = su.parse_join_code("0A1B2C-EXAM-PLEL-ABME-SHKY-28-68")
     with pytest.raises(su.SetupError, match="not marked permitted"):
         su.radio_join_commands(halow, code, off, mesh_exists=True, out=tmp_path)
-    su.radio_join_commands(halow, code, region, mesh_exists=True, out=tmp_path)
+    cmds = su.radio_join_commands(halow, code, region, mesh_exists=True, out=tmp_path)
+    assert ["/usr/sbin/ip", "link", "set", "wlan1", "mtu", "1401"] in cmds
     s1g = (tmp_path / "wpa_supplicant-wlan1.conf").read_text()
     assert "channel=28" in s1g and "op_class=68" in s1g
 

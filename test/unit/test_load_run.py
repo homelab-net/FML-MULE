@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import socket
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "ftx-2027-iec"))
 
+import live_picture_run as live
 import load_run
 
 
@@ -97,3 +101,71 @@ def test_people_are_deleted_when_the_run_fails(
     with pytest.raises(RuntimeError):
         load_run.main()
     assert deleted == [load_run.PREFIX] * 2
+
+
+def test_the_relay_hangs_up_when_the_server_takes_no_more(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A phone whose data cannot be passed on is told, not left waiting."""
+
+    class Stuck(socket.socket):
+        def sendall(self, *_: object) -> None:
+            raise TimeoutError("timed out")
+
+    with socket.create_server(("127.0.0.1", 0)) as spare:
+        port = spare.getsockname()[1]
+    real = socket.create_connection
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        target = server.getsockname()
+        monkeypatch.setattr(
+            live.socket,
+            "create_connection",
+            lambda address, timeout: Stuck(
+                fileno=real(address, timeout=timeout).detach()
+            ),
+        )
+        thread = threading.Thread(
+            target=live.relay, args=(("127.0.0.1", port), target, 3), daemon=True
+        )
+        thread.start()
+        time.sleep(0.3)
+        with real(("127.0.0.1", port), timeout=2) as phone:
+            phone.sendall(b"hello")
+            assert phone.recv(1) == b""
+        thread.join(6)
+    assert not thread.is_alive()
+
+
+def test_the_relay_outlives_a_server_it_cannot_reach(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One failed connection must not end the relay for everyone after it."""
+    with socket.create_server(("127.0.0.1", 0)) as spare:
+        port = spare.getsockname()[1]
+    real, tries = socket.create_connection, []
+
+    def connect(address: tuple[str, int], timeout: float) -> socket.socket:
+        tries.append(address)
+        if len(tries) == 1:
+            raise TimeoutError("timed out")
+        return real(address, timeout=timeout)
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        target = server.getsockname()
+        monkeypatch.setattr(live.socket, "create_connection", connect)
+        thread = threading.Thread(
+            target=live.relay, args=(("127.0.0.1", port), target, 4), daemon=True
+        )
+        thread.start()
+        time.sleep(0.3)
+        with real(("127.0.0.1", port), timeout=3) as first:
+            assert first.recv(1) == b"", "the phone is told, so it tries again"
+        with real(("127.0.0.1", port), timeout=3) as second:
+            server.settimeout(3)
+            far, _ = server.accept()
+            with far:
+                second.sendall(b"hello")
+                far.settimeout(3)
+                assert far.recv(5) == b"hello"
+        thread.join(6)
+    assert not thread.is_alive()

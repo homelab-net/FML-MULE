@@ -17,17 +17,22 @@ an artifact's presence is not owner acceptance.
   the HaLow driver's rate control does with channel width, read from source and
   run in user space against a link model, with its harness, shim, runner and
   results. No radio.
+- [2026-12-25-lora-deafens-halow-bench.md][artifact-4]: LoRa on 919.875 MHz interrupts
+  HaLow on 925 MHz on the bench, and on 902.875 MHz it did not. Counts of lost packets,
+  not sensitivity.
 
 [artifact-1]: 2026-08-30-sx1262-usb-modem-identified.md
 [artifact-2]: 2026-10-16-lora-channel-rf-witness.md
 [artifact-3]: 2026-12-20-halow-width-rate-control-sim.md
+[artifact-4]: 2026-12-25-lora-deafens-halow-bench.md
 
-The two are complementary and neither is a coexistence result. The first
+The first two are complementary and neither is a coexistence result. The first
 identifies a sub-GHz modem and transmitted nothing. The second measures the
 operating channel of the other sub-GHz radio on this bench and establishes an
-independent RF witness for it, with **no HaLow radio present**. The
-coexistence measurement this trade actually turns on needs a HaLow radio
-beside a LoRa radio, and has not been taken.
+independent RF witness for it, with **no HaLow radio present**. The fourth is the
+first with a HaLow radio beside a LoRa radio. It shows what LoRa does to HaLow, by
+packets lost, with antennas and distances not recorded. The measurement this trade
+turns on, LoRa receive sensitivity with HaLow idle and transmitting, has not been taken.
 
 This directory exists before the work does, deliberately. The closure gate is
 written in the trade file before evidence is gathered, so the result cannot be

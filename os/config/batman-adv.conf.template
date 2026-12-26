@@ -78,9 +78,11 @@ hard_interfaces=TBD
 # Observed, not derived. It applies to every interface added to the mesh, and
 # bat0 itself then presents 1500 to IP, which is what everything above expects.
 #
-# Whether the selected radios can carry a 1560 byte frame is NOT established.
-# An interface that cannot will fragment regardless, and TBR-RF-01 and
-# TBR-LINUX-01 own that question.
+# Whether the selected radios can carry a 1560 byte frame is NOT established,
+# and TBR-RF-01 and TBR-LINUX-01 own that question. An interface that cannot does
+# not always say so: the Heltec HC01P HaLow card on the FTX 2027 bench accepts
+# 1560 and silently drops frames over 1518 bytes, so it needs 1500 here
+# (os/ftx-2027-iec/halow-hat/README.md, "Largest packet").
 hard_interface_mtu=1560
 
 # --- Parameters -------------------------------------------------------------
