@@ -2,7 +2,7 @@
 """Make the exercise freeze's offline rebuild kit and software bill of materials.
 
 Usage: ftx_freeze.py packages [--pg VERSION]
-       ftx_freeze.py kit --out DIR [--arch aarch64|x86_64] [--debs]
+       ftx_freeze.py kit --out DIR [--arch aarch64|x86_64] [--debs] [--halow DIR]
        ftx_freeze.py sbom --out FILE [--venv DIR ...] [--dpkg-status FILE]
 
 FTX 2027 only. Program Owner, 2026-12-18: pinned TAK packages, an offline
@@ -17,7 +17,8 @@ on record.
   (``wheels/``); the LoRa gateway's (requirements-lora.txt and pytak, pinned
   by version); a git bundle of this repository at HEAD; with ``--debs``, run as
   root on a Debian 13 Pi, the Debian packages and their dependencies
-  (``debs/``); and SHA256SUMS over all of it.
+  (``debs/``); with ``--halow``, the HaLow files install.sh takes
+  (``halow/``); and SHA256SUMS over all of it.
 - ``sbom`` writes a CycloneDX 1.5 JSON inventory of what is installed on the
   node it runs on: the Python packages in each virtual environment and the
   Debian packages dpkg records, with this repository's commit.
@@ -26,12 +27,14 @@ on record.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
 import uuid
@@ -60,6 +63,8 @@ VENVS = (Path("/opt/fml-ftx/ots-venv"), Path("/opt/fml-ftx/gw-venv"))
 DPKG_STATUS = Path("/var/lib/dpkg/status")
 COMMIT_FILE = Path("/opt/fml-ftx/repo/COMMIT")
 GIT = "/usr/bin/git"
+#: What halow-hat/install-on-pi.sh --folder needs, one of each.
+HALOW_FILES = ("halow-hat-bundle-*.tar.gz", "halow-programs.tar.gz", "bcf_*.bin")
 
 
 def scripts() -> str:
@@ -243,6 +248,7 @@ wheels/      the TAK host's Python packages for {arch}, each checked against
              requirements-ots.txt's hash when it was downloaded
 wheels-lora/ the LoRa gateway's Python packages (pinned by version)
 debs/        Debian packages and dependencies, when made with --debs on a Pi
+halow/       the HaLow kernel, programs and board file, when made with --halow
 ftx.bundle   this repository at that commit (git clone ftx.bundle src)
 SHA256SUMS   check with: sha256sum -c SHA256SUMS
 
@@ -251,10 +257,52 @@ DEPLOYMENT-GUIDE.md section 4, "At the freeze".
 """
 
 
-def kit(out: Path, arch: str, debs: bool) -> dict[str, int]:
+def has_driver_fix(bundle: Path) -> bool:
+    """Say whether build-bundle.sh patched the driver, as install-on-pi.sh asks."""
+    try:
+        with tarfile.open(bundle) as tar:
+            told = tar.extractfile("./BUNDLE")
+            text = told.read().decode() if told else ""
+    except (tarfile.TarError, KeyError) as e:
+        raise SystemExit(f"{bundle} is not a HaLow bundle: {e}") from e
+    return re.search(r"^driver_patches=.", text, re.M) is not None
+
+
+def copy_halow(source: Path, dest: Path) -> int:
+    """Copy the HaLow files ``source``'s SHA256SUMS names; return how many.
+
+    Refuses what install-on-pi.sh --folder would refuse on the day of a rebuild: a
+    set that is not complete, or a file that is not as listed.
+    """
+    sums = source / "SHA256SUMS"
+    if not sums.is_file():
+        raise SystemExit(f"no SHA256SUMS in {source}")
+    listed = [line.split(maxsplit=1) for line in sums.read_text().splitlines() if line]
+    names = [(digest, name.lstrip("*")) for digest, name in listed]
+    for digest, name in names:
+        path = source / name
+        if Path(name).name != name or not path.is_file() or sha256(path) != digest:
+            raise SystemExit(f"{name} in {source} is missing or changed")
+    for wanted in HALOW_FILES:
+        if len([n for _digest, n in names if fnmatch.fnmatch(n, wanted)]) != 1:
+            raise SystemExit(f"SHA256SUMS in {source} must name one {wanted}")
+    bundle = next(n for _digest, n in names if fnmatch.fnmatch(n, HALOW_FILES[0]))
+    if not has_driver_fix(source / bundle):
+        raise SystemExit(f"{bundle} was built before the driver fix: build it again")
+    dest.mkdir()
+    for _digest, name in names:
+        shutil.copyfile(source / name, dest / name)
+    shutil.copyfile(sums, dest / "SHA256SUMS")
+    return len(names)
+
+
+def kit(out: Path, arch: str, debs: bool, halow: Path | None = None) -> dict[str, int]:
     """Download the offline rebuild kit into ``out``; return what it holds."""
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"{out} is not empty")
+    if halow:
+        out.mkdir(parents=True, exist_ok=True)
+        copy_halow(halow, out / "halow")
     wheels, lora = out / "wheels", out / "wheels-lora"
     wheels.mkdir(parents=True)
     lora.mkdir()
@@ -398,6 +446,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--out", type=Path)
     p.add_argument("--arch", default="aarch64", choices=["aarch64", "x86_64"])
     p.add_argument("--debs", action="store_true")
+    p.add_argument("--halow", type=Path)
     p.add_argument("--venv", type=Path, action="append")
     p.add_argument("--dpkg-status", type=Path, default=DPKG_STATUS)
     a = p.parse_args(argv)
@@ -407,7 +456,7 @@ def main(argv: list[str]) -> int:
     if a.out is None:
         p.error(f"{a.command} needs --out")
     if a.command == "kit":
-        counts = kit(a.out, a.arch, a.debs)
+        counts = kit(a.out, a.arch, a.debs, a.halow)
         print(", ".join(f"{v} {k}" for k, v in counts.items()))
         return 0
     commit = COMMIT_FILE.read_text().strip() if COMMIT_FILE.exists() else "unknown"

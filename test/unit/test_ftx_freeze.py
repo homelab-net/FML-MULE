@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import re
 import sys
+import tarfile
 from datetime import UTC, datetime
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 FTX = ROOT / "os" / "ftx-2027-iec"
@@ -113,3 +117,65 @@ def test_the_kit_uses_the_tak_hosts_pip_when_installed(tmp_path: Path) -> None:
     (tmp_path / "venv" / "bin").mkdir(parents=True)
     (tmp_path / "venv" / "bin" / "python").write_text("")
     assert fz.pip_python(tmp_path / "venv") == str(tmp_path / "venv/bin/python")
+
+
+def _halow_folder(at: Path, bundle: str = "driver_patches=0001.patch\n") -> Path:
+    at.mkdir()
+    for name in ("halow-programs.tar.gz", "bcf_t.bin"):
+        (at / name).write_text(name)
+    with tarfile.open(at / "halow-hat-bundle-1.tar.gz", "w:gz") as tar:
+        told = tarfile.TarInfo("./BUNDLE")
+        told.size = len(bundle)
+        tar.addfile(told, io.BytesIO(bundle.encode()))
+    fz.write_sums(at)
+    return at
+
+
+def test_the_kit_takes_only_halow_files_that_match_their_list(tmp_path: Path) -> None:
+    source = _halow_folder(tmp_path / "halow")
+    (source / "notes.txt").write_text("not listed")
+    assert fz.copy_halow(source, tmp_path / "kit") == len(fz.HALOW_FILES)
+    got = {f.name for f in (tmp_path / "kit").iterdir()}
+    assert got == {f.name for f in source.iterdir()} - {"notes.txt"}
+    listed = (source / "SHA256SUMS").read_text()
+    outside = tmp_path / "secret"
+    outside.write_text("x")
+    for wrong, said in (
+        (listed + "0" * 64 + "  gone.bin\n", "missing or changed"),
+        (listed + f"{fz.sha256(outside)}  ../secret\n", "missing or changed"),
+        # What build-bundle.sh leaves: the bundle alone.
+        (next(x for x in listed.splitlines() if "bundle" in x) + "\n", "must name one"),
+        ("", "must name one"),
+    ):
+        (source / "SHA256SUMS").write_text(wrong)
+        with pytest.raises(SystemExit, match=said):
+            fz.copy_halow(source, tmp_path / "no")
+        assert not (tmp_path / "no").exists()
+    (source / "SHA256SUMS").unlink()
+    with pytest.raises(SystemExit, match="no SHA256SUMS"):
+        fz.copy_halow(source, tmp_path / "no")
+
+
+def test_the_kit_refuses_a_bundle_the_installer_would_refuse(tmp_path: Path) -> None:
+    source = _halow_folder(tmp_path / "old", bundle="kernel=6.12\n")
+    with pytest.raises(SystemExit, match="before the driver fix"):
+        fz.copy_halow(source, tmp_path / "no")
+    assert not (tmp_path / "no").exists()
+
+
+def test_the_kit_command_checks_the_halow_folder_before_any_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _halow_folder(tmp_path / "halow")
+
+    def download(*_: object) -> str:
+        raise RuntimeError("downloading")
+
+    monkeypatch.setattr(fz, "download_one", download)
+    out = tmp_path / "kit"
+    with pytest.raises(RuntimeError, match="downloading"):
+        fz.main(["kit", "--out", str(out), "--halow", str(source)])
+    assert (out / "halow" / "bcf_t.bin").exists()
+    (source / "bcf_t.bin").unlink()
+    with pytest.raises(SystemExit, match="missing or changed"):
+        fz.main(["kit", "--out", str(tmp_path / "k2"), "--halow", str(source)])
