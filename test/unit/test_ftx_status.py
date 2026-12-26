@@ -332,6 +332,10 @@ def test_the_clock_row_says_who_set_it_and_fails_when_phones_differ(
     assert st.clock_note(path).endswith("the phones are 44 s ahead of it")
     path.write_text(json.dumps({"source": "none"}))
     assert "setup page" in st.clock_note(path)
+    path.write_text(json.dumps({"source": "network", "network": True}))
+    assert st.clock_note(path) == "follows network time"
+    path.write_text(json.dumps({"source": "network", "network": False}))
+    assert "gone" in st.clock_note(path)
 
 
 def test_a_weak_power_supply_is_shown() -> None:

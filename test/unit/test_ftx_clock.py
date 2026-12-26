@@ -352,6 +352,18 @@ def test_the_record_says_when_the_clock_was_set_and_how_phones_differ(
     assert got["phones_offset"] == pytest.approx(44.1)
 
 
+def test_the_record_says_when_network_time_has_gone(tmp_path: Path) -> None:
+    """The clock keeps its source, so that alone cannot say it is still checked."""
+    samples, state = tmp_path / "samples.json", tmp_path / "clock.json"
+    samples.write_text("{}")
+    here = "C0A80001,192.168.0.1,3" + ",0" * 10 + ",Normal"
+    gone = "7F7F0101,,10" + ",0" * 10 + ",Normal"
+    for tracking, network in ((here, True), (gone, False)):
+        clk.run(samples, state, lambda t=tracking: t, lambda _cmd: 0)
+        got = json.loads(state.read_text())
+        assert (got["source"], got["network"]) == ("network", network)
+
+
 def _drift_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple:
     """Return a clock already set, a way to run a check, and the commands it ran."""
     samples, state = tmp_path / "samples.json", tmp_path / "clock.json"

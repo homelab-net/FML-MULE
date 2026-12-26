@@ -142,11 +142,27 @@ class Phone:
         seen = self.look_for(words, tries, scroll=scroll)
         self.tap(next(at for t, at, _ in seen if t.casefold() == words.casefold()))
 
+    def off_shared_wifi(self, tries: int = 10) -> bool:
+        """Whether the phone has left the Wi-Fi it shares with the other emulator."""
+        for _ in range(tries):
+            # The word proves the phone answered: silence is no sign of no Wi-Fi.
+            said = self.shell("ip -4 addr show wlan0; echo asked")
+            if "asked" in said and "inet " not in said:
+                return True
+            time.sleep(1)
+        return False
+
     def install(self, apk: Path) -> None:
         """Put a clean ATAK on the phone and pass its first screens."""
         if SIZE not in self.shell("wm size"):
             raise RunError(f"{self.serial} is not {SIZE}")
         self.shell("settings put secure stylus_handwriting_enabled 0")
+        # Emulators on one PC share a virtual Wi-Fi, and ATAK also talks phone to
+        # phone (UDP 6969 and 17012), so messages crossed with the server cut off
+        # (2026-12-26). Without it each phone has only its own way to the host.
+        self.shell("svc wifi disable")
+        if not self.off_shared_wifi():
+            raise RunError(f"{self.serial}: the emulators' shared Wi-Fi stays on")
         self.adb("uninstall", APP)
         self.shell("rm -rf /sdcard/atak")
         if "Success" not in self.adb("install", "-g", str(apk)):
@@ -195,6 +211,24 @@ def appears(phone: Phone, words: str, seconds: float = WAIT_S) -> float:
     raise RunError(f"{phone.callsign} did not see {words!r} in {seconds:.0f} s")
 
 
+def talk(phone: Phone, other: Phone, tries: int = 3) -> int:
+    """Send messages until one is read; return how many it took.
+
+    A chat reaches only the people connected when it is sent, and for about 20 s
+    after it imports a person's file ATAK connects again by itself, two or three
+    times (2026-12-26).
+    """
+    for count in range(1, tries + 1):
+        words = f"check-{secrets.token_hex(3)}"
+        phone.say(words)
+        try:
+            appears(other, words, WAIT_S / tries)
+        except RunError:
+            continue
+        return count
+    raise RunError(f"{other.callsign} read none of {phone.callsign}'s messages")
+
+
 def run(apk: Path, phones: list[Phone]) -> None:
     """Join both people, then check each sees and hears the other."""
     with ThreadPoolExecutor(len(phones)) as pool:
@@ -213,10 +247,8 @@ def run(apk: Path, phones: list[Phone]) -> None:
     for phone in phones:
         phone.tap(TEAM_CHAT)
     for phone, other in ((first, second), (second, first)):
-        words = f"check-{secrets.token_hex(3)}"
-        phone.say(words)
-        appears(other, words)
-        print(f"{other.callsign} read {phone.callsign}'s message")
+        tries = talk(phone, other)
+        print(f"{other.callsign} read {phone.callsign}'s message, try {tries}")
 
 
 def main() -> int:

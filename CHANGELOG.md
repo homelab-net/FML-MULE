@@ -14,6 +14,13 @@ this program needs them visible:
 
 ## Unreleased
 
+### The clock button after network time is lost
+
+- The setup page offers **Set the clock from this phone** again when network time set
+  the clock and the node has given it up, unless enough phones check it. It said the host
+  corrects the clock by itself, and nothing did. The node gives network time up some time
+  after the internet is lost, not at once.
+
 ### HaLow between the nodes (bench)
 
 - A simulated phone signed up and used TAK over HaLow alone, on two Pi 4s (O-15).
@@ -29,6 +36,13 @@ this program needs them visible:
   nobody serving (BB-104, seen on two Pi 4s; the fix is `SIMULATED`).
 - A node that has just become the standby fetches the host's copy after 30 s, not 4
   minutes, so a second loss soon after a takeover is covered (BB-103).
+
+### Test reports and the real-ATAK check
+
+- The report from `ftx_collect.py` no longer names people in the certificate lines the
+  TAK server prints when someone joins (B-43).
+- `atak_run.py` turns off the emulators' shared Wi-Fi. ATAK talked phone to phone over
+  it, so the check could pass with the server out of reach.
 
 ### Links between nodes: cable first, then Wi-Fi, and a 50 MB limit (`SIMULATED`)
 
@@ -49,8 +63,14 @@ this program needs them visible:
 - The setup page marks a radio whose name has no account "Not signed up". It is
   still let in (Program Owner, 2026-12-22).
 - A node that hears the host on LoRa only says so on its status page (BB-86).
-- Radios use one set frequency, 919.875 MHz, away from the public mesh (BB-100). A radio
-  set up before this must be set up again, or scan the new channel QR code.
+- Radios use one set frequency, 906.875 MHz, the public Meshtastic mesh's, so public
+  radios can relay our packets, which stay encrypted (BB-100, B-47). It was
+  919.875 MHz. A radio set up before this must be set up again, or scan the new
+  channel QR code. Stop the takeover on the standby before updating the nodes: they
+  do not hear each other on LoRa until both are updated (guide, section 5).
+- A node's own radio no longer relays other people's packets on that mesh.
+- The host's setup page asks for the public frequency or the exercise's own,
+  902.875 MHz.
 
 ### Places on the map (bench)
 

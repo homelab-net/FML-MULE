@@ -2247,13 +2247,19 @@ def test_the_host_page_puts_what_needs_the_administrator_first(
     # Enough phones check the clock: nothing for a person to press.
     for state in (
         {"reason": "set since this boot", "source": "phones", "phones_offset": 0.2},
-        {"reason": "network time", "source": "network", "phones_offset": None},
+        {"reason": "network time", "source": "network", "network": True},
         {"reason": "set from the phones", "source": "phones", "action": "step"},
     ):
         wiz.clock_state.write_text(json.dumps(state))
         body = wiz.home("tok").decode()
         assert "Set the clock from this phone" not in body
         assert "corrects it by itself" in body
+    # Network time that set the clock and then went away corrects nothing.
+    gone = {"reason": "set since this boot", "source": "network", "network": False}
+    wiz.clock_state.write_text(json.dumps(gone))
+    body = wiz.home("tok").decode()
+    assert "Set the clock from this phone" in body
+    assert "corrects it by itself" not in body
 
 
 def test_the_setup_pages_follow_the_phones_dark_mode() -> None:
@@ -4218,3 +4224,25 @@ def test_the_copy_after_joining_never_misses_a_later_account() -> None:
     ]
     install = (ROOT / "os/ftx-2027-iec/install.sh").read_text()
     assert install.count("ftx-replica-export.timer ftx-join-copy.path") == 2
+
+
+def test_the_host_page_offers_the_public_or_the_exercises_own_frequency(
+    tmp_path: Path,
+) -> None:
+    dep, _node, _env = su.host_config("Ex", "EX", "a-long-admin-pw")
+    assert dep["meshtastic"]["frequency"] == "public"
+    dep, _node, _env = su.host_config("Ex", "EX", "a-long-admin-pw", lora="private")
+    assert dep["meshtastic"]["frequency"] == "private"
+    with pytest.raises(su.SetupError, match="frequency"):
+        su.host_config("Ex", "EX", "a-long-admin-pw", lora="other")
+    wiz = _setup_mode_wizard(tmp_path)
+    assert "<option value=public selected>" in wiz.host_form_page().decode()
+    typed = {"exercise": "Lab", "ssid": "LAB", "lora": "private"}
+    again = wiz.host_form_page("too short", typed).decode()
+    assert "<option value=private selected>" in again
+    asked: list[dict] = []
+    wiz.request = asked.append
+    other = "another example one"
+    wiz.setup_host({**typed, "password": other, "password2": other})
+    sent = asked[-1]["configure"]["deployment"]
+    assert sent["meshtastic"]["frequency"] == "private"

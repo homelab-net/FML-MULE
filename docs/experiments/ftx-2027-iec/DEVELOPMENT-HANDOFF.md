@@ -35,7 +35,7 @@ each; all of it is `SIMULATED` or covered by unit tests only.
 1. B-1: the owner tests on real hardware. O-1, then O-15, then O-3 to O-5.
    Nothing here replaces them.
 2. B-37: a failed start check leaves no TAK host and nothing takes over.
-3. B-43 and B-39, both small.
+3. B-39, small. B-43 is done.
 4. B-3 and B-10, a session each.
 5. B-38, B-40 and B-41 need the Program Owner's choice first.
 6. B-45, places on the map (`TBR-DATA-01`), is built and `SIMULATED`. It needs
@@ -582,8 +582,9 @@ maps. Confirm actual namespace isolation, startup, teardown, no stale
 evidence on failure, and absence of necessary external dependencies.
 
 The workload uses native synthetic EUDs on one authority endpoint. It
-measures aggregate peer group-chat fan-out, not position delivery,
-per-message latency, browser capacity, RF capacity or Pi endurance.
+measures aggregate peer group-chat fan-out, not per-message latency, browser
+capacity, RF capacity or Pi endurance. Position delivery and map tiles were added
+later (`test/ftx-2027-iec/README.md`), and `load_run.py` times chat on real nodes.
 Check OTS group-chat routing semantics, message identity, concurrent
 stream reads, timeouts, late events, cleanup and resource limits in a
 real lab. Early enrollment or connection errors may produce no report;
@@ -601,7 +602,7 @@ treat that as a failed run, not a passing empty report.
    if the preceding case works. Verify delivery accounting against
    real server behavior, including loss and duplicates. Do not publish
    raw identities, credentials, coordinates or traffic.
-4. Add position, map and resource characterization incrementally;
+4. Positions, map tiles and client resources are measured since; add the server's;
    distributed and browser cases follow their available interfaces.
    The Offline FTX workload job runs the smoke and native client ladder on
    a separate disposable runner. Check its exit status and all four
