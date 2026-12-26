@@ -18,8 +18,7 @@ an artifact's presence is not owner acceptance.
   run in user space against a link model, with its harness, shim, runner and
   results. No radio.
 - [2026-12-25-lora-deafens-halow-bench.md][artifact-4]: LoRa on 919.875 MHz interrupts
-  HaLow on 925 MHz on the bench, and on 902.875 MHz it did not. Counts of lost packets,
-  not sensitivity.
+  HaLow on 925 MHz; on 902.875 and 906.875 MHz it did not. One bench, no antenna record.
 
 [artifact-1]: 2026-08-30-sx1262-usb-modem-identified.md
 [artifact-2]: 2026-10-16-lora-channel-rf-witness.md
