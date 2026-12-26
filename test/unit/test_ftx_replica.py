@@ -98,6 +98,18 @@ def test_only_the_token_gets_the_copy(tmp_path: Path) -> None:
     assert rp.serve("../secrets.env", TOKEN, TOKEN, tmp_path) is None
 
 
+def test_a_copy_keeps_the_number_its_records_were_made_under(tmp_path: Path) -> None:
+    """A host stepping down takes the newer number while its last copy is written."""
+    ots, conf, state = host_tree(tmp_path / "host")
+    (state / rp.EPOCH).write_text("4\n")
+
+    def dump() -> bytes:
+        (state / rp.EPOCH).write_text("5\n")
+        return b"PGDMP-example"
+
+    assert rp.export(tmp_path / "out", ots, conf, state, dump=dump)["epoch"] == 4
+
+
 def _served(tmp_path: Path, tamper: bool = False) -> dict[str, bytes]:
     ots, conf, state = host_tree(tmp_path / "host")
     out = tmp_path / "host-replica"

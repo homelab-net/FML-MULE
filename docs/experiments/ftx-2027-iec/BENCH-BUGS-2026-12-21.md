@@ -97,7 +97,9 @@ A row is ticked once the fix has been retested on both nodes.
   phone's reconnection.
 - **Retested:** 2026-12-26, two Pi 4B, all the host's radios off, two emulated phones with
   ATAK. They were back after 307 and 321 s, 317 and 319 s, and 313 and 321 s, by
-  themselves. That is over the 300 s wished for. pi-mule-1 reported low voltage throughout.
+  themselves. That is over the 300 s wished for. In the first and third, where the start
+  was timed, that was 77 to 92 s after the new host started. pi-mule-1 reported low
+  voltage throughout.
 
 ## BB-66: A takeover the old host beats leaves a node stuck for good
 
@@ -657,9 +659,11 @@ A row is ticked once the fix has been retested on both nodes.
   its own copy, with the old takeover number, which it must not use.
 - **Fix:** the first fetch is 30 s after the start (`units/ftx-replica-pull.timer`).
 - **What was left (bench, 2026-12-26):** the new host wrote its first copy 3 minutes after
-  its start, and refused the standby until then ("403 Forbidden"). It now writes it after
-  100 s. A second loss before the standby has that copy, about 2 minutes, still leaves
-  nobody serving until a host returns.
+  its start, and refused the standby until then ("403 Forbidden"). The timer is
+  now 100 s, not yet retested on the nodes. A second loss before the standby has that copy
+  still leaves nobody serving until a host returns. By the timers that is a little over 2
+  minutes from the new host's start, plus the transfer, and longer if the old host is not
+  back by then.
 - **Test:** `test_ftx_render.py`.
 - **Retest:** a takeover, the old host back for 2 minutes, then the new host lost.
 

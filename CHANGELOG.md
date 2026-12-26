@@ -39,8 +39,10 @@ this program needs them visible:
 - A host whose old host comes back no longer loses its address for good, which left
   nobody serving (BB-104, seen and retested on two Pi 4s).
 - A node that has just become the standby fetches the host's copy after 30 s, not 4
-  minutes, and a new host writes it after 100 s, not 3 minutes. A second loss in the
-  first 2 minutes or so after a takeover still leaves nobody serving (BB-103).
+  minutes, and a new host writes it after 100 s, not 3 minutes. Until the standby has
+  it, a second loss still leaves nobody serving (BB-103; not yet retested on the nodes).
+- A copy written while a host steps down keeps the old takeover number, so its records
+  cannot pass for the new host's.
 
 ### Test reports and the real-ATAK check
 
