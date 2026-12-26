@@ -73,11 +73,19 @@ MODEM_PRESET = "LONG_FAST"
 #: be apart without a word. Both are 17 MHz or more below HaLow at 925 MHz; slot 72,
 #: 4 MHz below it, cut HaLow off (B-47).
 FREQUENCY_SLOT = {"US": {"public": 20, "private": 4}}
-#: What a radio relays. A node's own radio relays only packets it can decrypt, so it
-#: spends no power or airtime on the public mesh's (Program Owner, 2026-12-25); public
-#: radios relay ours all the same. A person's radio keeps the default: it does not
-#: hold the nodes' channel, so LOCAL_ONLY would stop it relaying the TAK host's
-#: heartbeat (firmware 2.7.26, RoutingModule.cpp).
+#: What a radio relays (Program Owner, 2026-12-25). config.proto of firmware 2.7.26,
+#: RebroadcastMode: ALL is "Default behavior. Rebroadcast any observed message, if it
+#: was on our private channel or from another mesh with the same lora params."
+#: LOCAL_ONLY "Ignores observed messages from foreign meshes that are open or those
+#: which it cannot decrypt. Only rebroadcasts message on the nodes local primary /
+#: secondary channels." So a node's own radio spends no power or airtime on the public
+#: mesh's packets; public radios relay ours all the same.
+#: The default is ALL (NodeDB.cpp, installDefaultConfig: "rebroadcast_mode =
+#: meshtastic_Config_DeviceConfig_RebroadcastMode_ALL"). Left out, a node's radio would
+#: relay the public mesh's packets too. A person's radio must stay on ALL: it does not
+#: hold the nodes' channel, and RoutingModule.cpp says for a packet it cannot decrypt
+#: "if (!maybePKI) return false;" in LOCAL_ONLY, so it would stop relaying the TAK
+#: host's heartbeat. Both are set, so a radio used before is put right.
 RELAY_NODE, RELAY_PERSON = "LOCAL_ONLY", "ALL"
 #: The firmware's default: two relays between any two radios (section 7).
 HOP_LIMIT = 3

@@ -14,6 +14,13 @@ this program needs them visible:
 
 ## Unreleased
 
+### The clock button after network time is lost
+
+- The setup page offers **Set the clock from this phone** again when network time set
+  the clock and the node has given it up, unless enough phones check it. It said the host
+  corrects the clock by itself, and nothing did. The node gives network time up some time
+  after the internet is lost, not at once.
+
 ### HaLow between the nodes (bench)
 
 - `install.sh` installs the HaLow kernel too when `FML_FTX_HALOW` names a folder of its
@@ -26,6 +33,13 @@ this program needs them visible:
   passed while web pages hung.
 - LoRa on 919.875 MHz interrupts HaLow on 925 MHz; on 902.875 MHz it had one
   5 s outage in an hour on the bench (B-47, `TBR-RF-02`).
+
+### Test reports and the real-ATAK check
+
+- The report from `ftx_collect.py` no longer names people in the certificate lines the
+  TAK server prints when someone joins (B-43).
+- `atak_run.py` turns off the emulators' shared Wi-Fi. ATAK talked phone to phone over
+  it, so the check could pass with the server out of reach.
 
 ### Links between nodes: cable first, then Wi-Fi, and a 50 MB limit (`SIMULATED`)
 
