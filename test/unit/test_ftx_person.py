@@ -191,6 +191,8 @@ def test_the_android_file_carries_the_node_s_map_sources() -> None:
     "package",
     [b"not a zip", _zip({"MANIFEST/manifest.xml": b"<x/>"}),
      _zip({f"{OUTER}/a.zip": _zip({"a.p12": b"k"}), f"{OUTER}/b.zip": b""})],
+    # A zip holds the time, so names made from it differ between parallel workers.
+    ids=["not a zip", "no inner package", "two inner packages"],
 )  # fmt: skip
 def test_a_file_laid_out_otherwise_is_refused(package: bytes) -> None:
     with pytest.raises(person.PersonError):
