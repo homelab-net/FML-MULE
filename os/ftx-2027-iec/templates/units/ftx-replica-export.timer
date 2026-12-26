@@ -4,9 +4,12 @@
 Description=Write the TAK host's standby copy every 5 minutes (FTX experimental)
 
 [Timer]
-OnBootSec=3min
+# After a takeover nobody can take over from this host until the standby holds its
+# first copy (BB-103). Not sooner: phones were back 90 s after a new host's start
+# (two Pi 4B, 2026-12-26), and the copy would compete with that start.
+OnBootSec=100s
 OnUnitActiveSec=5min
-AccuracySec=30s
+AccuracySec=10s
 
 [Install]
 WantedBy=timers.target

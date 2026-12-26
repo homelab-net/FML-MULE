@@ -33,9 +33,10 @@ this program needs them visible:
 ### Takeovers (bench)
 
 - A host whose old host comes back no longer loses its address for good, which left
-  nobody serving (BB-104, seen on two Pi 4s; the fix is `SIMULATED`).
+  nobody serving (BB-104, seen and retested on two Pi 4s).
 - A node that has just become the standby fetches the host's copy after 30 s, not 4
-  minutes, so a second loss soon after a takeover is covered (BB-103).
+  minutes, and a new host writes it after 100 s, not 3 minutes. A second loss in the
+  first 2 minutes or so after a takeover still leaves nobody serving (BB-103).
 
 ### Test reports and the real-ATAK check
 

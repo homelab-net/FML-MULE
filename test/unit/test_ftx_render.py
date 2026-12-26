@@ -226,6 +226,20 @@ def test_a_new_standby_has_a_copy_before_it_may_have_to_take_over(
     assert first and int(first[1]) <= _failover().SILENCE_S / 3
 
 
+def test_a_new_host_writes_its_first_copy_before_a_takeover_could_follow() -> None:
+    """BB-103: the standby asked in time, and the new host had nothing to give yet."""
+    units = ROOT / "os" / "ftx-2027-iec" / "templates" / "units"
+    waits = 0
+    for name in ("ftx-replica-export.timer", "ftx-replica-pull.timer"):
+        text = (units / name).read_text()
+        key = "OnBootSec" if "export" in name else "OnUnitActiveSec"
+        for setting in (key, "AccuracySec"):
+            found = re.search(rf"^{setting}=(\d+)s$", text, re.MULTILINE)
+            assert found, f"{name} {setting}"
+            waits += int(found[1])
+    assert waits < _failover().SILENCE_S
+
+
 def test_the_gateway_service_can_open_its_certificate_and_its_radio(
     tmp_path: Path,
 ) -> None:

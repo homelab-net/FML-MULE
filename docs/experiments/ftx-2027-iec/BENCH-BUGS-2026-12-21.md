@@ -16,7 +16,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-91 | Minor | A takeover starts up to 15 s after the agreed silence |
 | [ ] | BB-92 | Minor | A new host makes its own radio certificate during the takeover |
 | [ ] | BB-94 | Serious | A takeover spends 40 s waiting for things that need no wait |
-| [ ] | BB-65 | Serious | Phones wait longer than they need to for the new host after a takeover |
+| [x] | BB-65 | Serious | Phones wait longer than they need to for the new host after a takeover |
 | [ ] | BB-66 | Serious | A takeover the old host beats leaves a node stuck for good |
 | [ ] | BB-67 | Serious | The check that repairs a cut-short takeover never starts |
 | [ ] | BB-68 | Serious | Both nodes started together after a takeover: the older host can win |
@@ -48,7 +48,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-97 | Serious | Someone who joins just before a takeover loses their account |
 | [ ] | BB-102 | Serious | Someone who drops out may still count as connected |
 | [ ] | BB-103 | Serious | For 4 minutes after a takeover, a second loss leaves nobody serving |
-| [ ] | BB-104 | Blocker | The old host comes back, and then neither node serves |
+| [x] | BB-104 | Blocker | The old host comes back, and then neither node serves |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [ ] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -95,6 +95,9 @@ A row is ticked once the fix has been retested on both nodes.
   a certificate it already has (22 s).
 - **Retest:** three takeovers in a row, timed from the loss of the host to a
   phone's reconnection.
+- **Retested:** 2026-12-26, two Pi 4B, all the host's radios off, two emulated phones with
+  ATAK. They were back after 307 and 321 s, 317 and 319 s, and 313 and 321 s, by
+  themselves. That is over the 300 s wished for. pi-mule-1 reported low voltage throughout.
 
 ## BB-66: A takeover the old host beats leaves a node stuck for good
 
@@ -108,6 +111,11 @@ A row is ticked once the fix has been retested on both nodes.
 - **Fix:** a node beaten that way goes back to being the standby, with the old
   host's takeover number so that it accepts that host's heartbeats.
 - **Retest:** the steps above on two nodes, then lose the host again.
+- **Tried:** 2026-12-26, two Pi 4B, the host's radios off for 219 s. They were back 20 s
+  before the standby decided, but the mesh was not. The standby started with the higher
+  takeover number, so the old host stepped down and kept its records in a `split-` folder.
+  One host was left and neither node was stuck. Phones used the old host for 2 min 24 s,
+  then had no TAK for about a minute. The second loss is still to do.
 
 ## BB-67: The check that repairs a cut-short takeover never starts
 
@@ -648,6 +656,10 @@ A row is ticked once the fix has been retested on both nodes.
 - **Cause:** the standby's first fetch was 4 minutes after its start. Until then it held
   its own copy, with the old takeover number, which it must not use.
 - **Fix:** the first fetch is 30 s after the start (`units/ftx-replica-pull.timer`).
+- **What was left (bench, 2026-12-26):** the new host wrote its first copy 3 minutes after
+  its start, and refused the standby until then ("403 Forbidden"). It now writes it after
+  100 s. A second loss before the standby has that copy, about 2 minutes, still leaves
+  nobody serving until a host returns.
 - **Test:** `test_ftx_render.py`.
 - **Retest:** a takeover, the old host back for 2 minutes, then the new host lost.
 
@@ -666,8 +678,12 @@ A row is ticked once the fix has been retested on both nodes.
   gone and runs the start-up check again: it waits for the older host to step down, then
   takes the address. While it cannot, it says nothing on LoRa, so the standby takes over.
 - **Until then:** restart the node that was host last.
-- **Tests:** `test_ftx_failover.py`. `SIMULATED` on Debian 13 with systemd 257, the same
+- **Tests:** `test_ftx_failover.py`. Also `SIMULATED` on Debian 13 with systemd 257, the same
   as the nodes (`host-gate-networkd-2026-12-26.json`): networkd dropped the address with
   the same message, did not take it back by itself, and the check did.
 - **Retest:** three takeovers on two nodes. Each time the old host's radios come back
   while the new one serves, and the phones stay connected or are back within a minute.
+- **Retested:** 2026-12-26, two Pi 4B, three in a row. In the second, networkd dropped the
+  new host's address with the same message, and the host had it back after 38 s by its own
+  log. The phones were seen off TAK at 12:00:27 and back at 12:00:55. In the other two the
+  new host kept its address.
