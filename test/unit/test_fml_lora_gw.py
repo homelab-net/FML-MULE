@@ -1438,10 +1438,11 @@ def test_the_host_sends_its_takeover_number_and_hands_over(tmp_path: Path) -> No
     assert states == ["handover"] * 3
 
 
-def test_a_host_that_failed_its_start_up_check_does_not_say_it_is_up(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("option", ["gate_failed_file", "address_lost_file"])
+def test_a_host_that_serves_nobody_does_not_say_it_is_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: str
 ) -> None:
-    """B-37: "up" from a host whose start-up check failed held the standby back."""
+    """B-37, BB-104: "up" from a host nobody can reach held the standby back."""
     from types import SimpleNamespace as NS
 
     sent: list = []
@@ -1449,7 +1450,7 @@ def test_a_host_that_failed_its_start_up_check_does_not_say_it_is_up(
     g.iface = NS(sendData=lambda payload, **kw: sent.append(payload))
     failed = tmp_path / "failed"
     failed.write_text("")
-    g.a.gate_failed_file = str(failed)
+    setattr(g.a, option, str(failed))
     naps: list[float] = []
 
     async def nap(seconds: float) -> None:

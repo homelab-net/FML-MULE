@@ -138,8 +138,10 @@ GATE_STATE = Path("/run/fml-ftx-host-gate.json")
 TAKEOVER_BOOT = "takeover-boot.json"
 #: The unit that runs the gate. Active only once the gate gave the address.
 GATE_UNIT = "ftx-host-gate.service"
-#: The LoRa gateway says nothing while this exists (ftx_render.GATE_FAILED_FILE).
-GATE_FAILED = Path("/run/fml-ftx-host-gate-failed")
+#: The LoRa gateway says nothing while this exists (ftx_render.ADDRESS_LOST_FILE).
+#: Not the file of a failed gate: that one also silences ftx_peer.py, which has to
+#: tell an older host to step down.
+ADDRESS_LOST = Path("/run/fml-ftx-host-address-lost")
 #: The host's address, written by the gate. systemd.network(5): "Along with the
 #: network file foo.network, a "drop-in" directory foo.network.d/ may exist.
 #: All files with the suffix ".conf" from this directory will be merged in the
@@ -803,7 +805,7 @@ def keep_address(
     *,
     has_address: Callable[[str], bool] = bridge_has,
     passed: Callable[[], bool] = gate_passed,
-    failed_file: Path = GATE_FAILED,
+    lost_file: Path = ADDRESS_LOST,
     gate_file: Path = GATE_STATE,
 ) -> dict[str, Any] | None:
     """Give a running host its address back; return what was done, None if nothing.
@@ -812,19 +814,30 @@ def keep_address(
     (DuplicateAddressDetection=ipv4, RFC 5227 section 2.4). An old host that comes
     back does that before it hears the newer number and steps down, and then
     neither had the address: seen on the bench on 2026-12-26 (BB-104).
+
+    Once a try has failed, lost_file stays until the address is back, through every
+    later try: the standby takes over only after SILENCE_S without a break.
     """
-    if has_address(address) or not passed():
+    if not passed():
         return None
-    # ftx_peer.py says nothing while this exists, and the older host has to hear it.
-    failed_file.unlink(missing_ok=True)
-    got = take()
+    if has_address(address):
+        lost_file.unlink(missing_ok=True)
+        return None
+    try:
+        got = take()
+    except (OSError, subprocess.SubprocessError) as e:
+        # networkd does not answer, say. The check goes on: this host may still
+        # have to step down.
+        got = {"action": "failed", "why": f"{type(e).__name__}: {e}"}
     if got["action"] == "step_down" and got.get("epoch") is None:
         # Something answers and says no number. At start-up that may be the host.
         # Here this one was the host, so it asks again and does not step down.
         gate_file.unlink(missing_ok=True)
         got = {**got, "action": "failed"}
     if got["action"] == "failed":
-        failed_file.write_text("")
+        lost_file.write_text("")
+    elif got["action"] == "serve":
+        lost_file.unlink(missing_ok=True)
     return got
 
 
@@ -1025,6 +1038,21 @@ def main(argv: list[str] | None = None) -> int:
         and (read_json(GATE_STATE) or {}).get("action") == "step_down"
         and takeover_open(CONF / rp.ROLE_PENDING, own, rp._boot_id())
     )
+    # Before the role-change check: a host that has just taken over can lose its
+    # address while that change is still open. Not while it steps down.
+    pending = CONF / rp.ROLE_PENDING
+    if (
+        a.action == "check"
+        and node.get("role") == "authority"
+        and not beaten
+        and (not pending.exists() or takeover_open(pending, own, rp._boot_id()))
+    ):
+        kept = keep_address(
+            deployment["lan"]["authority_address"],
+            lambda: take_address(lambda: join_mesh(node)),
+        )
+        if kept is not None:
+            print(json.dumps({"ev": "host address lost", **kept}))
     if (
         not beaten
         and (CONF / rp.ROLE_PENDING).exists()
@@ -1036,13 +1064,6 @@ def main(argv: list[str] | None = None) -> int:
         HANDOVER_FILE.write_text("")
         print(json.dumps({"ev": "handover asked"}))
         return 0
-    if node.get("role") == "authority" and not beaten:
-        kept = keep_address(
-            deployment["lan"]["authority_address"],
-            lambda: take_address(lambda: join_mesh(node)),
-        )
-        if kept is not None:
-            print(json.dumps({"ev": "host address lost", **kept}))
 
     def step_down(heartbeat: dict[str, Any]) -> None:
         # Keep what this host recorded while cut off, then become the standby.

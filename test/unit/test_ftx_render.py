@@ -161,7 +161,8 @@ def test_a_failed_start_up_check_silences_the_host(tmp_path: Path) -> None:
         f"'[ \"$SERVICE_RESULT\" = success ] || : > {path}'\n" in gate
     )
     gateway = (units / "ftx-lora-gw.service").read_text()
-    assert f"--gate-failed-file {path}" in gateway
+    assert f"--gate-failed-file {path} " in gateway
+    assert f"--address-lost-file {r.ADDRESS_LOST_FILE}" in gateway
 
 
 def test_only_the_tak_host_runs_the_tak_health_check(tmp_path: Path) -> None:

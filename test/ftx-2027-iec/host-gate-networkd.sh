@@ -197,7 +197,7 @@ got = fo.keep_address(
         gate_file=here / "gate.json",
     ),
     passed=lambda: True,
-    failed_file=here / "failed",
+    lost_file=here / "lost",
     gate_file=here / "gate.json",
 )
 (here / "result.json").write_text(json.dumps(got))
