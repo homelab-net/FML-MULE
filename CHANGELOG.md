@@ -14,6 +14,15 @@ this program needs them visible:
 
 ## Unreleased
 
+### HaLow between the nodes (bench)
+
+- A simulated phone signed up and used TAK over HaLow alone, on two Pi 4s (O-15).
+  A real phone is still to do.
+- HaLow now has MTU 1500. At 1560 the card dropped every full-size packet, so pings
+  passed while web pages hung.
+- LoRa on 919.875 MHz interrupts HaLow on 925 MHz; on 902.875 MHz it did not on the
+  bench (B-47, `TBR-RF-02`).
+
 ### Links between nodes: cable first, then Wi-Fi, and a 50 MB limit (`SIMULATED`)
 
 - A cable between two nodes is used before a radio, and the ALFA Wi-Fi link before

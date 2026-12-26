@@ -62,7 +62,7 @@ further:
 | Decision | Risk | Mitigation |
 | --- | --- | --- |
 | All three paths required (2026-12-16) | Any one failing on the bench blocks the full exercise | Decide the fallback options above before the bench |
-| HaLow on the owned Heltec HATs, no HaLowLink 2 (2026-12-14), permitted on the Program Owner's call (2026-12-18) | The Morse kernel and driver have never run; SPI start-up failures are reported on Pi 4s; the audit read the FCC grant as naming another model | O-15 first, with serious testing before the ALFA plus LoRa fallback |
+| HaLow on the owned Heltec HATs, no HaLowLink 2 (2026-12-14), permitted on the Program Owner's call (2026-12-18) | The Morse kernel and driver first ran on 2026-12-25, after a fix for SPI start-up failures; LoRa on 919.875 MHz interrupts HaLow (B-47); the audit read the FCC grant as naming another model | O-15 first, with serious testing before the ALFA plus LoRa fallback |
 | Automatic TAK host takeover, 3 minute defaults (2026-12-15) | Changes since the last copy are lost; a stale copy can restore revoked access; timers cannot stop two hosts during a split | Check the copy time on the setup page; reconcile access after a takeover (section 4 below) |
 | Administrator-issued accounts with one shared Wi-Fi passphrase (2026-12-16) | Anyone with the passphrase reaches the portal and maps | Rotate the passphrase at teardown; keep it off shared screens |
 | A new node's access point is open until its password is set (2026-12-18) | Anyone in range can set the password first, or watch the node's first page; `GAP-09E` calls an open access point a defect for the production design | The page accepts only a password while open, and only once; provision with the node in front of you; every later secret is typed after WPA2 is on; the renderer refuses an open access point outside setup mode |
@@ -77,7 +77,7 @@ further:
 | --- | --- | --- |
 | O-1 is only partly done: one Pi installed and restarted into setup mode on 2026-12-18, before the open setup Wi-Fi was built; no node has been made host or client | Services under a real role, and the open Wi-Fi with a phone, are unknown on hardware | The bench session ([BENCH-CHECKLIST](BENCH-CHECKLIST.md)) |
 | A RAK4631 gateway radio went silent on USB after the Pi restarted (2026-12-18, firmware 2.7.15; after the update to 2.7.26 it was silent, restarted itself 90 s after the Pi started, then answered, in three of three restarts) | A node has no LoRa for about the first 90 s after a restart | `ftx_radio.py power-cycle`, by hand; repeat restarts on 2.7.26 at the bench (O-21) |
-| HaLow driver and boot path never run (O-15, B-13); the HATs are not fitted yet (2026-12-18) | HaLow may not form, or not come back after a restart | O-15; the fallback decision above |
+| HaLow driver and boot path ran on two bench nodes from 2026-12-25; no real phone, range or enclosure test yet (O-15, B-13) | HaLow may not form, or not come back after a restart | O-15; the fallback decision above |
 | A client joins by radio only in simulation (B-13 step 4) | The join code has not met a real HaLow HAT or ALFA adapter | Join by cable; O-15 and bearer acceptance test the radio join |
 | The join cable as a second path: fixed in simulation on 2026-12-18 (#316) | Unproven on hardware | Bearer acceptance D9 |
 | The ALFA Wi-Fi path (B-24) | Run between the two nodes on channel 36 | N3 and D2 |

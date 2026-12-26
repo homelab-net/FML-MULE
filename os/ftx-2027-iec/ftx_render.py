@@ -69,6 +69,11 @@ MESH_NAMES = {"halow": "halow0", "wifi": "wmesh0"}
 #: What systemd.link(5) Driver= matches: the bound driver's own name.
 #: MorseMicro/morse_driver 7a636e45, spi.c: .name = "morse_spi".
 MESH_LINK_DRIVERS = {"halow": "morse_spi", "wifi": "mt76x2u"}
+#: The largest packet given to each mesh radio. A full 1500-byte packet is 1524
+#: with batman-adv's header, and its kernel message asks for 1560. The HaLow HAT
+#: carries at most 1518 and drops the rest without a word (two Pi 4s, 2026-12-25),
+#: although its driver accepts 2304. At 1500 batman-adv splits the packet itself.
+MESH_MTU = {"halow": 1500, "wifi": 1560}
 #: secrets.env key for every mesh link's SAE passphrase.
 MESH_SECRET = "MESH_SAE"  # noqa: S105 (a key name, not a secret)
 #: The nodes' shared secret: the nodes' LoRa channel key and the TAK host's
@@ -1264,6 +1269,7 @@ def render(
             "node_name": n.name,
             "mesh_id": mesh_id(deployment),
             "sae": secrets.get(MESH_SECRET, ""),
+            "mtu": MESH_MTU[link["bearer"]],
             **link,
         }
         iface = link["interface"]

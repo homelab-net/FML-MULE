@@ -764,6 +764,8 @@ def test_a_halow_link_renders_its_mesh_profile_and_the_s1g_supplicant(
     member = (out / "etc/systemd/network/15-ftx-mesh-wlan1.network").read_text()
     assert "KeepMaster=yes" in member and "\nBatmanAdvanced=" not in member
     assert "ConfigureWithoutCarrier" not in member.split("[Match]")[1]
+    # The card drops frames over 1518 bytes; bat0 splits a packet over the MTU.
+    assert "\nMTUBytes=1500\n" in member
     manifest = (out / "etc/fml-ftx/node.json").read_text()
     assert '"wlan1"' in manifest
 

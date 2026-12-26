@@ -43,17 +43,22 @@ def relay(listen: tuple[str, int], target: tuple[str, int], seconds: float) -> N
             for key, _ in ready.select(1):
                 if key.data is None:
                     near, _ = server.accept()
-                    far = socket.create_connection(target, timeout=8)
+                    try:
+                        far = socket.create_connection(target, timeout=8)
+                    except OSError:
+                        near.close()  # the phone tries again
+                        continue
                     for one, other in ((near, far), (far, near)):
                         one.settimeout(8)
                         ready.register(one, selectors.EVENT_READ, other)
                     continue
-                data = b""
+                passed = False
                 with contextlib.suppress(OSError):
                     data = key.fileobj.recv(65536)  # type: ignore[union-attr]
                     if data:
                         key.data.sendall(data)
-                if not data:
+                        passed = True
+                if not passed:
                     for one in (key.fileobj, key.data):
                         with contextlib.suppress(KeyError, ValueError):
                             ready.unregister(one)

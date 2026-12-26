@@ -3577,7 +3577,8 @@ def test_a_radio_join_writes_the_rendered_mesh_profile(tmp_path: Path) -> None:
     code = su.parse_join_code("0A1B2C-EXAM-PLEL-ABME-SHKY-28-68")
     with pytest.raises(su.SetupError, match="not marked permitted"):
         su.radio_join_commands(halow, code, off, mesh_exists=True, out=tmp_path)
-    su.radio_join_commands(halow, code, region, mesh_exists=True, out=tmp_path)
+    cmds = su.radio_join_commands(halow, code, region, mesh_exists=True, out=tmp_path)
+    assert ["/usr/sbin/ip", "link", "set", "wlan1", "mtu", "1500"] in cmds
     s1g = (tmp_path / "wpa_supplicant-wlan1.conf").read_text()
     assert "channel=28" in s1g and "op_class=68" in s1g
 
