@@ -2078,7 +2078,7 @@ def radio_join_commands(
     ip = "/usr/sbin/ip"
     steps.insert(
         steps.index([ip, "link", "set", iface, "up"]),
-        [ip, "link", "set", iface, "mtu", "1560"],
+        [ip, "link", "set", iface, "mtu", str(render.MESH_MTU[link["bearer"]])],
     )
     return [
         [supplicant, "-B", "-D", "nl80211", "-i", iface, "-c", str(profile)],

@@ -2,8 +2,10 @@
 
 **Status:** experimental. On 2026-12-25 it ran on two Raspberry Pi 4s with the
 HATs fitted: the card starts after a restart and the two nodes linked by 802.11s
-(bench test steps 1 to 5). Steps 6 to 9 have not been run, so owner test O-15 is
-open. Range and throughput are not measured.
+(bench test steps 1 to 5). The same day a simulated phone joined TAK over HaLow alone
+(step 6) and the one-hour soak was run (step 7), with the results below. Owner test
+O-15 stays open until a real phone has done step 6. Range and throughput are not
+measured.
 
 This puts Wi-Fi HaLow on an FTX 2027 node with the Heltec HT-HC01P Raspberry Pi
 HAT and its HC01P V2 card (Morse Micro MM6108 on the SPI bus). It is the HaLow
@@ -62,6 +64,16 @@ So the bundle needs the patch and a lower clock, and the installer sets
 `spi_inter_block_delay_bytes` alone did not cure it. A bundle whose `BUNDLE` file
 has no `driver_patches` line was built before this and needs building again.
 
+## Largest packet
+
+The card carries at most 1,518 bytes after the Ethernet header. The driver accepts
+a larger MTU (it reports a maximum of 2304), then drops each larger packet, and
+only the kernel log says so: `morse_pageset_write Data larger than pagesize:
+[1634:1632]`. The mesh needs 1,524 for a full packet, so at MTU 1560 small pings
+pass while web pages and SSH hang. The rendered setup gives HaLow 1500 and
+batman-adv splits the larger packets. Measured on 2026-12-25 between the two
+nodes: at 1560, 0 of 40 pings of 1,472 bytes arrived; at 1500, 60 of 60.
+
 ## Before transmitting
 
 - **FCC:** Heltec's grant 2A2GJ-HT-HC01 names model HT-HC01 (903.5-926.5 MHz,
@@ -72,14 +84,15 @@ has no `driver_patches` line was built before this and needs building again.
 - **Card and antennas:** the cards on the bench are marked V2 (Program Owner, 2026-12-18).
   The antennas were fitted by 2026-12-25 (Program Owner).
 - **Channel:** the region file has no default yet (`regions/us-915/profile.yml`,
-  `halow.default_channel: TBD`, trade `TBR-RF-02`). Read the Meshtastic radios' LoRa
-  frequency in the Meshtastic app and choose a HaLow channel from Morse's US table
-  that does not overlap it. Use the same channel on both nodes. Decided by the
-  Program Owner, 2026-12-18: channel 46, operating class 2 (2 MHz at 925.0 MHz). The
-  report tested 2 MHz up to that frequency, and it is 17 MHz clear of LoRa on
-  906.875. 2 MHz is provisional until step 9 below: it keeps
-  about 3 dB more mesh reach than 4 MHz and twice the strong-link speed of
-  1 MHz, as far as source and simulation tell
+  `halow.default_channel: TBD`, trade `TBR-RF-02`). Read the Meshtastic radios' LoRa frequency
+  in the Meshtastic app and choose a HaLow channel from Morse's US table that does not overlap
+  it. Use the same channel on both nodes. Decided by the Program Owner, 2026-12-18: channel 46,
+  operating class 2 (2 MHz at 925.0 MHz). The report tested 2 MHz up to that frequency. Not
+  overlapping is not enough: on 2026-12-25 LoRa on 919.875 MHz, 4 MHz below this channel,
+  interrupted HaLow for up to 22 s at a time, and on 902.875 MHz it did not
+  (`docs/evidence/TBR-RF-02/2026-12-25-lora-deafens-halow-bench.md`). 2 MHz is provisional
+  until step 9 below: it keeps about 3 dB more mesh reach than 4 MHz and twice the strong-link
+  speed of 1 MHz, as far as source and simulation tell
   (`docs/evidence/TBR-RF-02/2026-12-20-halow-width-rate-control-sim.md`).
 - **Pins:** the HAT uses GPIO3 and GPIO7, so an I2C clock module on the standard
   pins cannot share the header. Heltec's HT-HC01PHAT V1.0 schematic gives the same
@@ -128,14 +141,15 @@ with the file `sudo python3 os/ftx-2027-iec/ftx_collect.py` prints on each node.
    ```
 
    Go if the peer appears and the ping loses nothing.
-6. **Mesh.** On each node: `sudo ip addr flush dev halow0; sudo ip link set halow0
-   master bat0`. A node installed by `install.sh` has `bat0` in `br0` already,
-   with `bat0anchor` as its primary; `sudo batctl meshif bat0 originators |
-   head -1` should name it as `MainIF`. Remove any cable between the nodes for
-   this step, so the ping proves HaLow alone.
-   Go if a phone on node B's Wi-Fi gets an address, opens
-   `http://status.<domain>/` on node A, and enrolls with OpenTAKServer.
-7. **Soak.** Leave positions and chat running for one hour. Go if nothing drops.
+6. **Mesh.** On each node: `sudo ip addr flush dev halow0; sudo ip link set halow0 mtu 1500
+   master bat0`. Not 1560: see [Largest packet](#largest-packet). A node installed by
+   `install.sh` has `bat0` in `br0` already, with `bat0anchor` as its primary; `sudo batctl
+   meshif bat0 originators | head -1` should name it as `MainIF`. Remove any cable between the
+   nodes for this step, so the ping proves HaLow alone. Go if a phone on node B's Wi-Fi gets an
+   address, opens `http://status.<domain>/` on node A, and enrolls with OpenTAKServer.
+7. **Soak.** Leave positions and chat running for one hour, with the LoRa radios on.
+   Go if nothing drops. On 2026-12-25, with 5 simulated people: failed with LoRa on
+   919.875 MHz, passed with LoRa silent, and passed with LoRa on 902.875 MHz.
 8. **Back out** at any time: `sudo os/ftx-2027-iec/halow-hat/install-on-pi.sh --remove`
    and reboot.
 9. **Channel width, by cable** (after step 6; needs the parts below). This
