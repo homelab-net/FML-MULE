@@ -137,8 +137,10 @@ side. The first setup is three steps, each on its own page: the Wi-Fi password
 join code (step 3). Step 2 offers two choices:
 
 1. **Run the exercise**, on the first node. Its page, **Name the exercise**,
-   asks for the exercise name, the Wi-Fi name participants will see, and the
-   administrator password twice; the HaLow channel and the certificate life
+   asks for the exercise name, the Wi-Fi name participants will see, the
+   administrator password twice, and the LoRa radio frequency: the public
+   Meshtastic mesh's, so other people's radios can relay your packets (they
+   cannot read them), or the exercise's own. The HaLow channel and the certificate life
    are under **More options**. Then press **Make this the TAK host**.
    The Wi-Fi keeps the password you set. A Meshtastic channel key is made for
    you, and radios are set to it (section 7).
@@ -551,9 +553,13 @@ traffic; it needs no MULE and no phone. From the 2.7.26 firmware source:
   Meshtastic text messages and radio positions. Nothing IP crosses LoRa: no maps,
   files, markers, enrollment or full TAK data.
 - **Settings:** firmware 2.7.26, US region, the same modem preset, **frequency slot
-  20** (906.875 MHz, the public LongFast mesh's), the same
+  20** (906.875 MHz, the public LongFast mesh's) or, if the host's setup page was
+  given the exercise's own frequency, **slot 4** (902.875 MHz), the same
   private channel and key, GPS optional. Role **CLIENT**, or **ROUTER** for a
   well-placed relay because a router always repeats.
+- **What a node's own radio relays:** only our packets (rebroadcast mode **Local
+  only**), so it does not spend power on the public mesh's. Leave people's radios and
+  relays on **All**: they cannot read the nodes' heartbeat and would stop relaying it.
 - **A ROUTER drops TAK traffic unless you change one setting.** When a radio
   is switched to ROUTER, 2.7.26 sets its rebroadcast mode to "core port numbers
   only", which drops TAK packets (`NodeDB::installRoleDefaults`,

@@ -46,6 +46,9 @@ this program needs them visible:
   radios can relay our packets, which stay encrypted (BB-100, B-47). It was
   919.875 MHz. A radio set up before this must be set up again, or scan the new
   channel QR code.
+- A node's own radio no longer relays other people's packets on that mesh.
+- The host's setup page asks for the public frequency or the exercise's own,
+  902.875 MHz.
 
 ### Places on the map (bench)
 

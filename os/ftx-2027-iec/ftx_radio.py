@@ -64,13 +64,21 @@ MESHTASTIC_REGION = {"us-915": "US"}
 #: section 7 (about 1 s per TAK position) assume it.
 MODEM_PRESET = "LONG_FAST"
 #: The frequency slot, 1 to 104 at US LongFast: 902.125 MHz + 0.25 MHz for each slot
-#: after the first (firmware 2.7.26, RadioInterface.cpp), so 906.875 MHz, where the
-#: public LongFast mesh is (TBR-RF-02 evidence, 2026-10-16). Public radios can then
-#: relay our packets, which stay encrypted with our own channel key (Program Owner,
-#: 2026-12-25). Left at 0 the radio picks a slot from the channel's name, and a slot
-#: set before stays, so two radios could be apart without a word. It is also 17 MHz
-#: below HaLow at 925 MHz; slot 72, 4 MHz below it, cut HaLow off (B-47).
-FREQUENCY_SLOT = {"US": 20}
+#: after the first (firmware 2.7.26, RadioInterface.cpp). Slot 20, 906.875 MHz, is
+#: where the public LongFast mesh is (TBR-RF-02 evidence, 2026-10-16): public radios
+#: can relay our packets, which stay encrypted with our own channel key. Slot 4,
+#: 902.875 MHz, is the exercise's own. The administrator picks one at setup
+#: (ftx_setup.LORA_FREQUENCIES; Program Owner, 2026-12-25). Left at 0 the radio picks
+#: a slot from the channel's name, and a slot set before stays, so two radios could
+#: be apart without a word. Both are 17 MHz or more below HaLow at 925 MHz; slot 72,
+#: 4 MHz below it, cut HaLow off (B-47).
+FREQUENCY_SLOT = {"US": {"public": 20, "private": 4}}
+#: What a radio relays. A node's own radio relays only packets it can decrypt, so it
+#: spends no power or airtime on the public mesh's (Program Owner, 2026-12-25); public
+#: radios relay ours all the same. A person's radio keeps the default: it does not
+#: hold the nodes' channel, so LOCAL_ONLY would stop it relaying the TAK host's
+#: heartbeat (firmware 2.7.26, RoutingModule.cpp).
+RELAY_NODE, RELAY_PERSON = "LOCAL_ONLY", "ALL"
 #: The firmware's default: two relays between any two radios (section 7).
 HOP_LIMIT = 3
 #: Full precision. The default 13 puts markers about 3 km off (section 7).
@@ -119,6 +127,7 @@ class Wanted:
     region: str
     #: The nodes' channel key, on a node's own gateway radio only.
     nodes_psk: bytes | None = None
+    slot: int = FREQUENCY_SLOT["US"]["public"]
 
 
 def nodes_channel_psk(secret: bytes) -> bytes:
@@ -142,7 +151,8 @@ def wanted(conf: Path, gateway: bool = False) -> Wanted:
     gateway: the node's own radio, which also carries the nodes' channel.
     """
     dep = yaml.safe_load((conf / "deployment.yml").read_text())
-    name = (dep.get("meshtastic") or {}).get("channel_name") or ""
+    lora = dep.get("meshtastic") or {}
+    name = lora.get("channel_name") or ""
     secrets = read_env(conf / "secrets.env")
     psk = base64.b64decode(secrets.get("MESHTASTIC_PSK", ""))
     region = MESHTASTIC_REGION.get(dep.get("region", ""))
@@ -151,6 +161,10 @@ def wanted(conf: Path, gateway: bool = False) -> Wanted:
             "no Meshtastic channel in this node's configuration: set the node "
             "up on the setup page first"
         )
+    choice = lora.get("frequency", "public")
+    slot = FREQUENCY_SLOT[region].get(choice)
+    if slot is None:
+        raise SystemExit(f"meshtastic.frequency {choice!r} is not public or private")
     nodes_psk = None
     if gateway:
         secret = base64.b64decode(secrets.get(NODES_SECRET, ""))
@@ -160,7 +174,12 @@ def wanted(conf: Path, gateway: bool = False) -> Wanted:
                 "on the setup page again so the host hands it over"
             )
         nodes_psk = nodes_channel_psk(secret)
-    return Wanted(name, psk, region, nodes_psk)
+    return Wanted(name, psk, region, nodes_psk, slot)
+
+
+def relay_mode(want: Wanted) -> str:
+    """Return the rebroadcast mode: only a node's radio holds the nodes' channel."""
+    return RELAY_PERSON if want.nodes_psk is None else RELAY_NODE
 
 
 def apply(node: Any, want: Wanted) -> None:  # noqa: ANN401 - meshtastic is untyped
@@ -183,7 +202,7 @@ def apply(node: Any, want: Wanted) -> None:  # noqa: ANN401 - meshtastic is unty
     lora.use_preset = True
     lora.modem_preset = config_pb2.Config.LoRaConfig.ModemPreset.Value(MODEM_PRESET)
     lora.hop_limit = HOP_LIMIT
-    lora.channel_num = FREQUENCY_SLOT[want.region]
+    lora.channel_num = want.slot
     lora.override_frequency = 0
     lora.frequency_offset = 0
     lora.tx_enabled = True
@@ -191,6 +210,9 @@ def apply(node: Any, want: Wanted) -> None:  # noqa: ANN401 - meshtastic is unty
     time.sleep(ADMIN_GAP_S)
     node.localConfig.device.role = config_pb2.Config.DeviceConfig.Role.Value(
         DEVICE_ROLE
+    )
+    node.localConfig.device.rebroadcast_mode = (
+        config_pb2.Config.DeviceConfig.RebroadcastMode.Value(relay_mode(want))
     )
     node.writeConfig("device")
     time.sleep(ADMIN_GAP_S)
@@ -248,7 +270,7 @@ def mismatches(node: Any, want: Wanted) -> list[str]:  # noqa: ANN401 - as apply
         ("region", lora_t.RegionCode.Name(lora.region), want.region),
         ("modem preset", lora_t.ModemPreset.Name(lora.modem_preset), MODEM_PRESET),
         ("hop limit", lora.hop_limit, HOP_LIMIT),
-        ("frequency slot", lora.channel_num, FREQUENCY_SLOT[want.region]),
+        ("frequency slot", lora.channel_num, want.slot),
         ("exact frequency", lora.override_frequency, 0),
         ("frequency offset", lora.frequency_offset, 0),
         ("transmit", lora.tx_enabled, True),
@@ -256,6 +278,11 @@ def mismatches(node: Any, want: Wanted) -> list[str]:  # noqa: ANN401 - as apply
             "role",
             config_pb2.Config.DeviceConfig.Role.Name(dev.role),
             DEVICE_ROLE,
+        ),
+        (
+            "relaying",
+            config_pb2.Config.DeviceConfig.RebroadcastMode.Name(dev.rebroadcast_mode),
+            relay_mode(want),
         ),
         ("channel name", ch.name if ch else None, want.channel_name),
         ("channel key", ch.psk if ch else None, want.psk),
@@ -307,7 +334,7 @@ def channel_url(want: Wanted) -> str:
     cs.lora_config.modem_preset = lora_t.ModemPreset.Value(MODEM_PRESET)
     cs.lora_config.region = lora_t.RegionCode.Value(want.region)
     cs.lora_config.hop_limit = HOP_LIMIT
-    cs.lora_config.channel_num = FREQUENCY_SLOT[want.region]
+    cs.lora_config.channel_num = want.slot
     cs.lora_config.tx_enabled = True
     b = base64.urlsafe_b64encode(cs.SerializeToString()).decode().rstrip("=")
     return f"https://meshtastic.org/e/#{b}"

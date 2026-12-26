@@ -11,6 +11,7 @@ import base64
 import importlib.util
 import sys
 import types
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -145,6 +146,7 @@ def test_a_gateway_radio_also_gets_the_nodes_channel_and_a_participant_never_doe
     assert participant.channels[1].role == channel_pb2.Channel.Role.DISABLED
     # A gateway radio set up before the nodes' channel existed is told apart.
     assert fr.mismatches(participant, gateway) == [
+        "relaying: 'ALL'",
         "nodes channel: ''",
         "nodes channel role: 'DISABLED'",
         "nodes channel key: (key differs)",
@@ -195,11 +197,51 @@ def test_a_radio_on_another_frequency_is_found_and_moved() -> None:
     assert fr.mismatches(node, want()) == []
 
 
-def test_our_slot_is_the_public_meshs_and_far_from_halow() -> None:
-    middle = 902.125 + (fr.FREQUENCY_SLOT["US"] - 1) * 0.25
-    assert middle == 906.875
+def test_a_nodes_radio_relays_only_our_packets_and_a_persons_relays_all() -> None:
+    mode = config_pb2.Config.DeviceConfig.RebroadcastMode
+    person, gateway = want(), replace(want(), nodes_psk=b"n" * 32)
+    node = FakeNode()
+    fr.apply(node, gateway)
+    assert node.localConfig.device.rebroadcast_mode == mode.LOCAL_ONLY
+    # A person's radio cannot read the nodes' heartbeat, so it must relay all.
+    assert "relaying: 'LOCAL_ONLY'" in fr.mismatches(node, person)
+    fr.apply(node, person)
+    assert node.localConfig.device.rebroadcast_mode == mode.ALL
+    assert "relaying: 'ALL'" in fr.mismatches(node, gateway)
+
+
+def test_both_slots_are_far_from_halow_and_public_is_the_public_meshs() -> None:
+    slots = fr.FREQUENCY_SLOT["US"]
+    middle = {k: 902.125 + (slot - 1) * 0.25 for k, slot in slots.items()}
+    assert middle == {"public": 906.875, "private": 902.875}
     # LoRa 5 MHz below HaLow's 925 MHz cut it off on the bench (B-47).
-    assert 925 - middle >= 15
+    assert all(925 - m >= 15 for m in middle.values())
+
+
+def test_the_frequency_chosen_at_setup_reaches_the_radio_and_the_link(
+    tmp_path: Path,
+) -> None:
+    slots = {}
+    for choice in ("public", "private"):
+        conf = tmp_path / choice
+        su.write_conf(conf, *su.host_config("Ex", "EX", "a-long-admin-pw", lora=choice))
+        node = FakeNode()
+        fr.apply(node, fr.wanted(conf, gateway=True))
+        slots[choice] = node.localConfig.lora.channel_num
+        url = fr.channel_url(fr.wanted(conf))
+        raw = url.split("#")[1]
+        link = apponly_pb2.ChannelSet.FromString(
+            base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+        )
+        assert link.lora_config.channel_num == slots[choice]
+    assert slots == {"public": 20, "private": 4}
+
+
+def test_a_deployment_that_names_no_frequency_is_public(tmp_path: Path) -> None:
+    dep, node, sec = su.host_config("Ex", "EX", "a-long-admin-pw")
+    del dep["meshtastic"]["frequency"]  # made before the choice existed
+    su.write_conf(tmp_path / "conf", dep, node, sec)
+    assert fr.wanted(tmp_path / "conf").slot == 20
 
 
 def test_the_channel_comes_from_the_setup_page_configuration(tmp_path: Path) -> None:

@@ -1812,6 +1812,15 @@ CERT_LIFETIMES = {
 DEFAULT_CERT_LIFETIME = "30"
 
 
+#: The LoRa frequency, fixed at setup: every radio must be on the same one
+#: (ftx_radio.FREQUENCY_SLOT; Program Owner, 2026-12-25).
+LORA_FREQUENCIES = {
+    "public": "Public Meshtastic mesh (906.875 MHz)",
+    "private": "Our own frequency (902.875 MHz)",
+}
+DEFAULT_LORA_FREQUENCY = "public"
+
+
 def host_config(
     exercise: str,
     ssid: str,
@@ -1819,6 +1828,7 @@ def host_config(
     rand: Callable[[int], bytes] = os.urandom,
     halow: tuple[str, str] = ("", ""),
     cert_days: str = DEFAULT_CERT_LIFETIME,
+    lora: str = DEFAULT_LORA_FREQUENCY,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
     """Make a new deployment from the host page: deployment, node, secrets.
 
@@ -1845,6 +1855,8 @@ def host_config(
         raise SetupError("the administrator password cannot start or end with a space")
     if cert_days not in CERT_LIFETIMES:
         raise SetupError("pick how long participants' certificates last")
+    if lora not in LORA_FREQUENCIES:
+        raise SetupError("pick a LoRa radio frequency from the list")
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
     psk = "".join(alphabet[b % len(alphabet)] for b in rand(WIFI_PSK_LENGTH))
     channel = re.sub(r"[^A-Za-z0-9]", "", exercise.upper())[:11] or "FTX"
@@ -1857,7 +1869,11 @@ def host_config(
             "authority_address": node_for(1)["address"],
         },
         "wifi": {"ssid": ssid, "channel": DEFAULT_WIFI_CHANNEL},
-        "meshtastic": {"channel_name": channel, "relay_node_positions": True},
+        "meshtastic": {
+            "channel_name": channel,
+            "frequency": lora,
+            "relay_node_positions": True,
+        },
         "maps": [],
         # ots_config.py --certificate-days: participants' certificates only;
         # the CA, the server and the gateways keep OpenTAKServer's 10 years.
@@ -3247,6 +3263,12 @@ class Wizard:
             f"{html.escape(v)}</option>"
             for k, v in CERT_LIFETIMES.items()
         )
+        lora = typed.get("lora", DEFAULT_LORA_FREQUENCY)
+        frequencies = "".join(
+            f"<option value={k}{' selected' if k == lora else ''}>"
+            f"{html.escape(v)}</option>"
+            for k, v in LORA_FREQUENCIES.items()
+        )
         extra = any(typed.get(k) for k in ("halow_channel", "halow_op_class"))
         opened = " open" if extra or days != DEFAULT_CERT_LIFETIME else ""
 
@@ -3265,6 +3287,12 @@ class Wizard:
                 "required></label>"
                 "<label>Same password again<input name=password2 type=password "
                 "autocomplete=new-password required></label>"
+                "<label>LoRa radio frequency"
+                f"<select name=lora>{frequencies}</select></label>"
+                "<p class=hint>On the public mesh, other people's Meshtastic radios "
+                "nearby can carry your messages further, but cannot read them. Your "
+                "own frequency is not shared with it. Every radio must use the one "
+                "you pick, and it cannot be changed after setup.</p>"
                 f"<details{opened}><summary>More options</summary>"
                 "<label>HaLow channel (only with a HaLow HAT; leave empty "
                 f"otherwise)<input {put('halow_channel')} inputmode=numeric></label>"
@@ -3344,6 +3372,7 @@ class Wizard:
             pw,
             halow=(form.get("halow_channel", ""), form.get("halow_op_class", "")),
             cert_days=form.get("cert_days", DEFAULT_CERT_LIFETIME),
+            lora=form.get("lora", DEFAULT_LORA_FREQUENCY),
         )
         node, note = with_mesh_links(
             deployment, node, detect_mesh_links(self.sys_net), self.render()
