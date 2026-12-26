@@ -10,8 +10,9 @@ measured.
 This puts Wi-Fi HaLow on an FTX 2027 node with the Heltec HT-HC01P Raspberry Pi
 HAT and its HC01P V2 card (Morse Micro MM6108 on the SPI bus). It is the HaLow
 path for the exercise: on 2026-12-14 the Program Owner chose the HATs already
-owned over buying HaLowLink 2 units. `install.sh` does not install it yet
-(backlog B-13), and `--remove` puts the stock kernel back. Owner test O-15 is
+owned over buying HaLowLink 2 units. `install.sh` installs it from
+[a folder of files](#the-folder-for-installsh) (backlog B-13; not yet run on a fresh Pi),
+and `--remove` puts the stock kernel back. Owner test O-15 is
 the go or no-go; if it fails, the nodes fall back to LoRa between them
 (`docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`).
 
@@ -44,6 +45,31 @@ was 1,113 bytes, SHA-256 starting `cfff9880cae774b6`; a V1 card needs the other 
 `bcf_HC0P.bin`; Heltec names driver 1.15.3 and this bundle has 1.17.9, so the first
 start shows whether they match; or copy it from `/lib/firmware/morse/` on Heltec's
 OpenWrt image).
+
+## The folder for install.sh
+
+With this folder, a node gets HaLow in the one install and needs no internet for it.
+Make it once, after the first Pi was set up by hand (bench test step 2):
+
+| File | From |
+| --- | --- |
+| `halow-hat-bundle-1.17.9.tar.gz` | `build-bundle.sh` |
+| `halow-programs.tar.gz` | written beside the bundle by step 2 on that first Pi |
+| `bcf_HC01P-V2.bin` | Heltec, as above |
+| `SHA256SUMS` | `sha256sum *.tar.gz bcf_*.bin > SHA256SUMS`, run in the folder |
+
+```sh
+sudo FML_FTX_HALOW=/media/usb/halow os/ftx-2027-iec/install.sh --standard
+```
+
+`install.sh` checks the folder before it changes anything, and refuses one with a file
+missing, changed or not in the list, or a bundle from before the driver fix. It installs
+HaLow last, with the region profile's country. If that fails, the node is installed and
+starts on the stock kernel, without HaLow. The list shows damage, not who made the files:
+keep the folder with the kit. Do not publish it, because it holds Morse's and Heltec's
+files (B-13).
+
+On a node installed already, run `install-on-pi.sh --folder DIR --country US` instead.
 
 ## Card start failures
 

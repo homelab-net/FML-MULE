@@ -8,6 +8,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 FTX = ROOT / "os" / "ftx-2027-iec"
 spec = importlib.util.spec_from_file_location("ftx_freeze", FTX / "ftx_freeze.py")
@@ -113,3 +115,29 @@ def test_the_kit_uses_the_tak_hosts_pip_when_installed(tmp_path: Path) -> None:
     (tmp_path / "venv" / "bin").mkdir(parents=True)
     (tmp_path / "venv" / "bin" / "python").write_text("")
     assert fz.pip_python(tmp_path / "venv") == str(tmp_path / "venv/bin/python")
+
+
+def test_the_kit_takes_only_halow_files_that_match_their_list(tmp_path: Path) -> None:
+    source = tmp_path / "halow"
+    source.mkdir()
+    (source / "bcf_test.bin").write_text("board")
+    (source / "notes.txt").write_text("not listed")
+    listed = f"{fz.sha256(source / 'bcf_test.bin')}  bcf_test.bin\n"
+    (source / "SHA256SUMS").write_text(listed)
+    assert fz.copy_halow(source, tmp_path / "kit") == 1
+    got = {f.name for f in (tmp_path / "kit").iterdir()}
+    assert got == {"bcf_test.bin", "SHA256SUMS"}
+    outside = tmp_path / "secret"
+    outside.write_text("x")
+    for wrong in (
+        "0" * 64 + "  bcf_test.bin\n",
+        listed + "0" * 64 + "  gone.bin\n",
+        f"{fz.sha256(outside)}  ../secret\n",
+    ):
+        (source / "SHA256SUMS").write_text(wrong)
+        with pytest.raises(SystemExit, match="missing or changed"):
+            fz.copy_halow(source, tmp_path / "no")
+        assert not (tmp_path / "no").exists()
+    (source / "SHA256SUMS").unlink()
+    with pytest.raises(SystemExit, match="no SHA256SUMS"):
+        fz.copy_halow(source, tmp_path / "no")

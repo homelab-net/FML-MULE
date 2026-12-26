@@ -49,6 +49,10 @@ PYTAK_VERSION=7.6.1
 # set, every download above comes from the kit instead of the internet, still
 # checked against the same versions and hashes.
 KIT=${FML_FTX_KIT:-}
+# A folder of HaLow files for a Pi 4 with the HT-HC01P HAT (backlog B-13): the
+# node then also gets the HaLow kernel. Its contents are described at --folder in
+# halow-hat/install-on-pi.sh. Without it the stock kernel stays.
+HALOW=${FML_FTX_HALOW:-}
 
 PREFIX=/opt/fml-ftx
 CONF=/etc/fml-ftx
@@ -251,6 +255,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ "$(id -u)" -eq 0 ] || die "run as root"
+if [ -n "$HALOW" ]; then
+  # Wrong files stop the install here, before it changes anything.
+  [ "$LAB$OFFLINE" = 00 ] || die "FML_FTX_HALOW does not go with --lab or --configure"
+  HALOW=$(realpath "$HALOW")
+  "$HERE/halow-hat/install-on-pi.sh" --check --folder "$HALOW"
+fi
 if [ -n "$BROWSER_UI" ] || [ -n "$BROWSER_UI_SHA256" ]; then
   [ -f "$BROWSER_UI" ] || die "browser UI archive missing"
   printf '%s\n' "$BROWSER_UI_SHA256" | grep -Eq '^[a-f0-9]{64}$' || die "browser UI SHA-256 required"
@@ -911,6 +921,12 @@ done
 # Word splitting is intended: units_on takes a unit list.
 # shellcheck disable=SC2086
 units_on $units
+if [ -n "$HALOW" ]; then
+  # Last, so the stock kernel stays in charge if anything above failed.
+  COUNTRY=$(python3 -c 'import sys,yaml; sys.path.insert(0,sys.argv[1]); import ftx_render; print(ftx_render.load_region(yaml.safe_load(open(sys.argv[2]))["region"])["region"]["country_code"])' "$HERE" "$DEPLOYMENT")
+  "$HERE/halow-hat/install-on-pi.sh" --folder "$HALOW" --country "$COUNTRY" ||
+    die "installed without HaLow, on the stock kernel: fix the cause above and run this again"
+fi
 if [ "$STANDARD" -eq 1 ]; then
   say "installed in setup mode"
   printf 'After a reboot, join the Wi-Fi below and open https://ots.ftx.lan/setup/\n'

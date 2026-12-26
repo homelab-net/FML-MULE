@@ -16,6 +16,10 @@ this program needs them visible:
 
 ### HaLow between the nodes (bench)
 
+- `install.sh` installs the HaLow kernel too when `FML_FTX_HALOW` names a folder of its
+  files, and the offline kit can hold that folder (`SIMULATED`; a fresh Pi is to do).
+- A HaLow update cut short leaves the stock kernel in charge. It could leave the node
+  set to start a half-copied one. A bundle from before the driver fix is refused.
 - A simulated phone signed up and used TAK over HaLow alone, on two Pi 4s (O-15).
   A real phone is still to do.
 - HaLow now has MTU 1500. At 1560 the card dropped every full-size packet, so pings

@@ -56,7 +56,7 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_record.py` | At ENDEX on the host, writes the readable exercise record (positions and chat as CSV, tracks as KML, positions as GeoJSON) into a root-only folder in `/root`, which the host's teardown deletes on day 30 (DEPLOYMENT-GUIDE.md section 13). |
 | `ftx_teardown.py` | After the exercise, stops writers, clears exercise files and keys, checks for residual files and returns to setup mode with software and maps retained (DEPLOYMENT-GUIDE.md section 13). |
 | `ftx_collect.py` | After an owner test: one command that gathers the node's version, settings, service states, logs and network and mesh state into one file to send back, with secrets, callsigns, uids and phones' MAC addresses and host names taken out. |
-| `halow-hat/` | Optional: Wi-Fi HaLow on the node itself with a Heltec HT-HC01P HAT, by a Morse-patched kernel bundle and a bench test. Not used by `install.sh`. |
+| `halow-hat/` | Optional: Wi-Fi HaLow on the node itself with a Heltec HT-HC01P HAT, by a Morse-patched kernel bundle and a bench test. `install.sh` installs it when `FML_FTX_HALOW` names a folder of its files. |
 
 ## Three kinds of data, kept apart
 
