@@ -53,8 +53,8 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-106 | Serious | The after-action record and the server's web page show times hours off and call them UTC |
 | [ ] | BB-107 | Serious | The guide's command for the offline rebuild kit fails on every node |
 | [ ] | BB-108 | Blocker | A power cut during an install or a takeover can leave a node that never starts again |
-| [x] | BB-109 | Serious | The browser map has no map behind the people when there is no internet |
-| [x] | BB-110 | Serious | The browser map shows nobody until each phone next reports |
+| [ ] | BB-109 | Serious | The browser map has no map behind the people when there is no internet |
+| [ ] | BB-110 | Serious | The browser map shows nobody until each phone next reports |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -74,6 +74,7 @@ What each open row still needs (2026-12-26):
 | A good power supply on both nodes, then three takeovers onto mule 2 | BB-94 |
 | A wiped node, so a spare SD card | BB-72 |
 | A node with internet | BB-107 |
+| Both nodes, and the browser map opened on a real iPhone | BB-109, BB-110 |
 | The next rehearsal's record | BB-106 |
 | Someone who has never used ATAK | BB-99 |
 | Four hours or more and many phones; the lab test stands until then | BB-81 |
