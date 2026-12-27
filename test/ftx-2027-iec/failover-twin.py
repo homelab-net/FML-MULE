@@ -62,23 +62,15 @@ def wait(pred: Callable[[], bool], secs: float = 40) -> bool:
     return False
 
 
-def main() -> int:
-    """Run the twin and write its record."""
+def pair(tmp: Path, gw: Any, fr: Any) -> tuple[dict[str, Any], dict[str, Any], bytes]:  # noqa: ANN401
+    """Join a host's and a standby's gateway by the two simulated radios.
+
+    Return the sides (state folder, heartbeat file, gateway), the radios and the
+    nodes' shared key.
+    """
     import meshtastic.tcp_interface as tcp
     from pubsub import pub
 
-    gw = load("fml_lora_gw", ROOT / "test" / "bench" / "fml-lora-gw.py")
-    fr = load("ftx_radio", ROOT / "os" / "ftx-2027-iec" / "ftx_radio.py")
-    fo = load("ftx_failover", ROOT / "os" / "ftx-2027-iec" / "ftx_failover.py")
-    rp = fo._load("ftx_replica")
-    logging.disable(logging.CRITICAL)
-    results: dict[str, bool] = {}
-
-    def check(name: str, ok: object) -> None:
-        results[name] = bool(ok)
-        print(("PASS " if ok else "FAIL ") + name, flush=True)
-
-    tmp = Path(tempfile.mkdtemp(prefix="failover-twin-"))
     # A fixed lab secret: both nodes share it, as the host's join hands it over.
     nodes_key = bytes(range(32))
     (tmp / "nodes-key").write_text(base64.b64encode(nodes_key).decode() + "\n")
@@ -100,11 +92,6 @@ def main() -> int:
             heartbeat_seq=str(state / "heartbeat-seq"),
             heartbeat_seen=str(state / "heartbeat-seen.json"),
         )
-    (sides["standby"].state / "replica" / rp.SNAPSHOT).write_bytes(b"copy")
-
-    manifest = sides["standby"].state / "replica" / rp.MANIFEST
-    original = json.dumps({"epoch": rp.epoch(sides["host"].state), "created": 0})
-    manifest.write_text(original)
     radios: dict[str, Any] = {}
 
     def on_recv(packet: dict | None = None, interface: object = None) -> None:
@@ -115,6 +102,8 @@ def main() -> int:
             g.heard_heartbeat(got)
 
     pub.subscribe(on_recv, "meshtastic.receive")
+    # pubsub holds a listener weakly: without this it is gone when pair() returns.
+    sides["standby"].listener = on_recv
     radios["host"] = tcp.TCPInterface("127.0.0.1", portNumber=P1)
     radios["standby"] = tcp.TCPInterface("127.0.0.1", portNumber=P2)
     from meshtastic.protobuf import channel_pb2
@@ -140,6 +129,29 @@ def main() -> int:
                 for c in radios[name].localNode.channels
             ]
         )
+    return sides, radios, nodes_key
+
+
+def main() -> int:
+    """Run the twin and write its record."""
+    gw = load("fml_lora_gw", ROOT / "test" / "bench" / "fml-lora-gw.py")
+    fr = load("ftx_radio", ROOT / "os" / "ftx-2027-iec" / "ftx_radio.py")
+    fo = load("ftx_failover", ROOT / "os" / "ftx-2027-iec" / "ftx_failover.py")
+    rp = fo._load("ftx_replica")
+    logging.disable(logging.CRITICAL)
+    results: dict[str, bool] = {}
+
+    def check(name: str, ok: object) -> None:
+        results[name] = bool(ok)
+        print(("PASS " if ok else "FAIL ") + name, flush=True)
+
+    tmp = Path(tempfile.mkdtemp(prefix="failover-twin-"))
+    sides, radios, nodes_key = pair(tmp, gw, fr)
+    (sides["standby"].state / "replica" / rp.SNAPSHOT).write_bytes(b"copy")
+
+    manifest = sides["standby"].state / "replica" / rp.MANIFEST
+    original = json.dumps({"epoch": rp.epoch(sides["host"].state), "created": 0})
+    manifest.write_text(original)
     check(
         "both radios carry the nodes' channel",
         all(sides[n].gw.nodes_ch == fr.NODES_CHANNEL_INDEX for n in sides),

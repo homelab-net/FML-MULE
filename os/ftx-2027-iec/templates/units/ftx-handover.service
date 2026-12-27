@@ -1,0 +1,12 @@
+# FTX 2027 experimental node ${node_name}: hand the TAK host over to the standby
+# when the administrator asks on the setup page (ftx_handover.py; backlog B-26).
+# Started by ftx_setup.py apply, never at boot. Rendered by ftx_render.py.
+[Unit]
+Description=Hand the TAK host over to the standby (FTX experimental)
+ConditionPathExists=!/etc/fml-ftx/setup-mode
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py handover
+# Also when it was killed: a host that goes on must say "up" on LoRa again.
+ExecStopPost=/usr/bin/rm -f /run/fml-ftx-gw/handover

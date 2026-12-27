@@ -338,6 +338,8 @@ HEARTBEAT_S = 60.0
 FAILED_POLL_S = 3.0
 #: A host handing over sends three heartbeats this far apart, then stops.
 HANDOVER_REPEAT_S = 10.0
+#: And how many times: one lost packet must not cost the handover.
+HANDOVER_REPEATS = 3
 HEARTBEAT_MAX = 120
 #: How far ahead of this node's clock the floor for a sender's next counter may
 #: be set. A sender's counter is its clock (next_heartbeat_seq), so one further
@@ -1469,7 +1471,7 @@ def sd_notify(message: str, env: dict[str, str] | None = None) -> bool:
 def task_ended(task: asyncio.Task) -> None:
     """Exit when a background task fails, so systemd starts the gateway again."""
     if task.cancelled() or task.exception() is None:
-        return  # stopped on purpose, or finished its work (heartbeat handover)
+        return  # stopped on purpose, or finished its work
     name = task.get_coro().__name__
     log("task failed", task=name, err=repr(task.exception())[:200])
     sys.stdout.flush()
@@ -2891,8 +2893,9 @@ class Gateway:
     async def heartbeat(self) -> None:
         """As the TAK host: say so on LoRa once a minute (backlog B-26).
 
-        While the handover file exists (ftx_failover.py handover), send three
-        handover heartbeats and stop, so the standby takes over at once.
+        While the handover file exists (ftx_handover.py), send three handover
+        heartbeats and then nothing, so the standby takes over at once. When the
+        file is gone the handover was called off, and this host is "up" again.
         While --gate-failed-file exists, say nothing: a host whose start-up
         check failed serves nobody, and its standby must hear silence (B-37).
         It does speak while the check runs, which is how an older host that is
@@ -2909,13 +2912,19 @@ class Gateway:
             )
             if name
         ]
+        said = 0
         while True:
             if handover.exists():
-                for _ in range(3):
+                if said < HANDOVER_REPEATS:
                     self.send_heartbeat("handover")
+                    said += 1
                     await asyncio.sleep(HANDOVER_REPEAT_S)
-                log("handover sent")
-                return
+                else:
+                    await asyncio.sleep(FAILED_POLL_S)
+                continue
+            if said:
+                log("handover called off")
+                said = 0
             if any(file.exists() for file in silent):
                 await asyncio.sleep(FAILED_POLL_S)
                 continue

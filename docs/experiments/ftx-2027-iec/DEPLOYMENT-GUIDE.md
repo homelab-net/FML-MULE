@@ -1322,7 +1322,10 @@ heartbeat unless it is a ROUTER left at its default rebroadcast mode
 On the host, sign in to **Setup** and find **Standby backup** under **Nodes**. Refresh
 the page to read the local export time in UTC. If unavailable, check
 the host clock, storage and export service. This time comes from the
-host manifest. It does not verify archive contents or receipt on node 2.
+host manifest. It does not verify archive contents. Below it the page says
+whether node 2 holds the newest copy: node 2 names the copy it has each time it
+asks for one, every 30 s. It says **Standby receipt unconfirmed** when node 2 has
+not asked for 2 minutes.
 The export and pull timers run separately. Their intervals do not bound
 data loss.
 
@@ -1433,9 +1436,22 @@ with synthetic accounts and use the independent communications plan.
   they are in range of node 2's. Anything newer than the last copy is lost.
 - **IP is down but the host is heard on LoRa:** no takeover. The LoRa
   fallback carries positions and chat until IP service returns.
-- **A planned shutdown of the host:** run `sudo python3
-  /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py handover` on it and wait a
-  minute before powering it off. Check that node 2 accepted the copy and took over.
+- **A planned shutdown of the host** (*simulated only*): sign in to **Setup**, open
+  **Nodes**, and choose **Review handover**, then **Hand over now**. The setup
+  page then takes no more changes, and nobody can join. The host writes a fresh copy,
+  waits until node 2 says it holds that copy and every file people sent, and has it take
+  over at once. TAK stops for about 2 minutes. Open the page again: it now comes from
+  the new host. Switch the old one off when the page says that the standby holds the
+  newest copy. The same without the page: `sudo python3
+  /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py handover`.
+  - It needs a working Meshtastic radio on both nodes, and node 2 in reach. Otherwise the
+    page says what is missing.
+  - A file over 50 MB does not cross HaLow. With one missing on node 2 the handover stops
+    and says so: connect the nodes by the Wi-Fi mesh or a cable first.
+  - If node 2 does nothing for 2 minutes, or no new host answers within 6, the host goes
+    on as before and the page says why. The log is `journalctl -u ftx-handover`.
+  - Messages and points sent between the copy and the new host's start are not on the new
+    host. The old one keeps them in `/var/lib/fml-ftx/split-<time>`.
 - **The old host comes back:** before it takes the host's address it asks
   over the mesh, for up to a minute, whether another host answers for it
   (`ftx-host-gate.service`, BB-37). If one does, it takes no address and

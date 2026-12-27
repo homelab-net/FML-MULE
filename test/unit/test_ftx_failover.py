@@ -718,9 +718,10 @@ def test_returning_host_stops_before_export_and_holds_after_cut(
     monkeypatch.setattr(fo, "CONF", conf)
     monkeypatch.setattr(fo, "STATE", state)
     load = fo._load
-    monkeypatch.setattr(
-        fo, "_load", lambda name: rp if name == "ftx_replica" else load(name)
-    )
+    ho = load("ftx_handover")
+    monkeypatch.setattr(ho, "STATE_FILE", tmp_path / "handover.json")
+    mine = {"ftx_replica": rp, "ftx_handover": ho}
+    monkeypatch.setattr(fo, "_load", lambda name: mine.get(name) or load(name))
     steps = []
 
     def stop(cmd: list[str]) -> None:
@@ -752,6 +753,37 @@ def test_returning_host_stops_before_export_and_holds_after_cut(
         with pytest.raises(SystemExit, match="unresolved"):
             fo.main([action])
     assert steps == ["stop", "export"]
+
+
+def test_the_handover_command_reports_a_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    conf.mkdir()
+    state.mkdir()
+    (conf / "deployment.yml").write_text(yaml.safe_dump(DEP))
+    monkeypatch.setattr(fo, "CONF", conf)
+    monkeypatch.setattr(fo, "STATE", state)
+    real = fo._load
+    ho = real("ftx_handover")
+    load = {"ftx_replica": rp, "ftx_handover": ho}
+    monkeypatch.setattr(fo, "_load", lambda name: load.get(name) or real(name))
+    monkeypatch.setattr(ho, "STATE_FILE", tmp_path / "handover.json")
+    (conf / "node.yml").write_text(yaml.safe_dump({"role": "access", "index": 2}))
+    with pytest.raises(SystemExit, match="not the TAK host"):
+        fo.main(["handover"])
+    (conf / "node.yml").write_text(yaml.safe_dump({"role": "authority", "index": 1}))
+    with pytest.raises(SystemExit, match="no working Meshtastic radio"):
+        fo.main(["handover"])
+    assert json.loads((tmp_path / "handover.json").read_text())["phase"] == "failed"
+    assert '"phase": "failed"' in capsys.readouterr().out
+    # An unfinished role change is said on the page too, not only in the log.
+    (tmp_path / "handover.json").unlink()
+    (conf / rp.ROLE_PENDING).write_text("{}")
+    with pytest.raises(SystemExit, match="unresolved"):
+        fo.main(["handover"])
+    said = json.loads((tmp_path / "handover.json").read_text())
+    assert said["phase"] == "failed" and "unresolved" in said["why"]
 
 
 # A takeover from a copy older than the host's latest block (2026-12-18) -------

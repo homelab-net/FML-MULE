@@ -3074,6 +3074,161 @@ def test_host_export_is_admin_only_and_distinct_from_standby_receipt(
     assert stamp not in _req(port, "GET", "/setup/", cookie=cookie)[2]
 
 
+def _host_with_a_standby(
+    tmp_path: Path, asked: list[dict], *, radio: bool = True
+) -> tuple[su.Wizard, Path]:
+    """Return a host that has written a copy, and the file its standby shows up in."""
+    import ftx_handover as ho
+
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    if radio:
+        node["lora_device"] = "/dev/serial/by-id/usb-example"
+    su.write_conf(conf, dep, node, sec)
+    (conf / su.JOIN_SECRETS).write_text("REPLICA_TOKEN=example-token\n")
+    wiz = _wizard(tmp_path / "host", conf, asked.append)
+    wiz.replica_dir = tmp_path / "copy"
+    wiz.replica_dir.mkdir()
+    (wiz.replica_dir / "snapshot.json").write_text(json.dumps({"sha256": "b" * 64}))
+    wiz.holds = tmp_path / "standby.json"
+    wiz.handover_state = tmp_path / "handover.json"
+    wiz.changes = ho.Changes(tmp_path / "changing", wiz.handover_state)
+    return wiz, wiz.holds
+
+
+def test_only_a_standby_with_the_token_says_what_it_holds(tmp_path: Path) -> None:
+    import ftx_handover as ho
+
+    wiz, holds = _host_with_a_standby(tmp_path, [])
+    port = _serve(wiz)
+    path = "/setup/replica/snapshot.json"
+
+    def ask(token: str, held: str) -> int:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.request(
+            "GET", path, headers={su.REPLICA_HEADER: token, ho.HOLDS_HEADER: held}
+        )
+        return c.getresponse().status
+
+    import ftx_replica as rp
+
+    rp_new = rp.SNAPSHOT + ".new"
+    assert rp_new == su.COPY_BEING_MADE
+    assert ask("wrong", f"{'b' * 64} none 0") == 403 and not holds.exists()
+    assert "Standby receipt unconfirmed" in wiz.home("x").decode()
+    assert ask("example-token", f"{'a' * 64} none 0") == 200
+    assert "is fetching the newest copy" in wiz.home("x").decode()
+    assert ask("example-token", f"{'b' * 64} none 2") == 200
+    assert "but not 2 files" in wiz.home("x").decode()
+    assert ask("example-token", f"{'b' * 64} none 0") == 200
+    assert "can be switched off" in wiz.home("x").decode()
+    # Someone has joined since: the next copy is due, or being made.
+    for sign in (wiz.staging.parent / su.COPY_DUE, wiz.replica_dir / rp_new):
+        sign.touch()
+        assert "can be switched off" not in wiz.home("x").decode()
+        sign.unlink()
+
+
+def test_a_handover_needs_its_own_review(tmp_path: Path) -> None:
+    import ftx_handover as ho
+
+    asked: list[dict] = []
+    wiz, holds = _host_with_a_standby(tmp_path, asked)
+    port = _serve(wiz)
+    _, headers, _ = _req(port, "POST", "/setup/login", {"password": "right"})
+    cookie = headers["Set-Cookie"].split(";")[0]
+    home = _req(port, "GET", "/setup/", cookie=cookie)[2]
+    csrf = home.split("name=csrf value=")[1].split(">")[0]
+    assert "action=review-handover" not in home
+    assert "not asked for this host" in home  # the reason, not only no button
+    ho.note_standby(f"{'a' * 64} none 0", path=holds)
+    home = _req(port, "GET", "/setup/", cookie=cookie)[2]
+    assert "action=review-handover" in home and "action=handover>" not in home
+
+    def review(action: str) -> dict[str, str]:
+        body = _req(port, "POST", f"/setup/review-{action}", {"csrf": csrf}, cookie)[2]
+        token = body.split("name=review value=")[1].split(">")[0]
+        return {"csrf": csrf, "review": token, "decision": "confirm"}
+
+    def act(action: str, form: dict[str, str]) -> str:
+        return _req(port, "POST", f"/setup/{action}", form, cookie)[2]
+
+    act("handover", {"csrf": csrf})
+    act("handover", review("disconnect"))  # it confirmed something else
+    act("disconnect", review("handover"))
+    act("handover", {**review("handover"), "decision": "cancel"})
+    assert asked == []
+    form = review("handover")
+    assert "Handover requested" in act("handover", form)
+    act("handover", form)
+    assert asked == [{"handover": True}]
+
+
+def test_a_host_without_a_radio_offers_no_handover(tmp_path: Path) -> None:
+    import ftx_handover as ho
+
+    wiz, holds = _host_with_a_standby(tmp_path, [], radio=False)
+    ho.note_standby(f"{'b' * 64} none 0", path=holds)
+    body = wiz.home("x").decode()
+    assert "no working Meshtastic radio" in body
+    assert "action=review-handover" not in body
+
+
+def test_nothing_changes_while_the_host_is_handed_over(tmp_path: Path) -> None:
+    """A block, a node or an account made meanwhile would be gone afterwards."""
+    asked: list[dict] = []
+    wiz, _holds = _host_with_a_standby(tmp_path, asked)
+    port = _serve(wiz)
+    login = {"password": "right"}
+    cookie = _req(port, "POST", "/setup/login", login)[1]["Set-Cookie"].split(";")[0]
+    home = _req(port, "GET", "/setup/", cookie=cookie)[2]
+    csrf = home.split("name=csrf value=")[1].split(">")[0]
+    record = {"phase": "copying", "why": "", "monotonic": time.monotonic()}
+    wiz.handover_state.write_text(json.dumps(record))
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    for path in (
+        *("users", "block", "approve", "remove-node", "refuse", "pins-for", "radio"),
+        *("ap-password", "start-points", "clock", "signup", "phone-file", "plan"),
+        *("start", "disconnect", "review-handover", "handover", "node/request"),
+    ):
+        status, _h, body = _req(port, "POST", f"/setup/{path}", {"csrf": csrf}, cookie)
+        assert (status, "another node" in body) == (503, True), path
+    status, _h, body = _req(port, "POST", su.JOIN_PREFIX, {"name": "late"})
+    assert (status, "another node" in body) == (503, True)
+    assert asked == []
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+    # Signing in still works, to see how it stands.
+    assert _req(port, "POST", "/setup/login", login)[0] == 303
+    assert "Handing over" in wiz.home("x").decode()
+    record.update(phase="failed", why="The standby did <not> take over")
+    wiz.handover_state.write_text(json.dumps(record))
+    body = _req(port, "GET", "/setup/", cookie=cookie)[2]
+    assert "Not handed over" in body and "did &lt;not&gt; take over" in body
+    form = {"csrf": csrf}
+    assert _req(port, "POST", "/setup/review-disconnect", form, cookie)[0] == 200
+
+
+def test_the_root_step_starts_the_handover_and_does_not_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran: list[list[str]] = []
+
+    def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess:
+        ran.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(su.subprocess, "run", run)
+    old = tmp_path / "handover.json"
+    old.write_text("{}")  # how the last one ended
+    monkeypatch.setattr(su.ftx_handover, "STATE_FILE", old)
+    su.request_apply(tmp_path / "staging")({"handover": True})
+    args = ["apply", "--conf", str(tmp_path / "c"), "--state", str(tmp_path)]
+    assert su.main(args) == 0
+    want = ["/usr/bin/systemctl", "start", "--no-block", "ftx-handover.service"]
+    assert ran == [want] and not old.exists()
+    assert not su.request_waiting(tmp_path / "staging")
+
+
 def test_export_view_refuses_unusable_local_evidence(tmp_path: Path) -> None:
     conf = tmp_path / "conf"
     su.write_conf(conf, *su.host_config("Ex", "EX-WIFI", "a-long-admin-pw"))

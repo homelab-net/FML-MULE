@@ -585,10 +585,13 @@ class Gate:
             self.sessions[sid] = (self.clock() + SESSION_S, secrets.token_urlsafe(16))
             return sid
 
-    def review_disconnect(self, sid: str) -> str:
-        """Replace any earlier review for this administrator session."""
+    def review_disconnect(self, sid: str, action: str = "disconnect") -> str:
+        """Replace any earlier review for this administrator session.
+
+        The token names what was reviewed, so that it confirms nothing else.
+        """
         with self.lock:
-            token = secrets.token_urlsafe(16)
+            token = f"{action}.{secrets.token_urlsafe(16)}"
             self.disconnect_reviews[sid] = token
             return token
 
@@ -1124,6 +1127,10 @@ ROOT_STEPS = {
     "disconnect": "The phones were not disconnected",
     "places": "The places were not installed",
 }
+#: What anyone who joins or changes something here is told meanwhile.
+HANDING_OVER = (
+    "The TAK host is moving to another node. Try again in 5 minutes, on the same Wi-Fi."
+)
 
 
 def report_step(staging: Path, step: str, error: str | None) -> None:
@@ -1692,6 +1699,7 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
 
 
 sys.path.insert(0, str(HERE))
+import ftx_handover  # noqa: E402
 import ftx_join  # noqa: E402
 import ftx_people  # noqa: E402
 import ftx_person  # noqa: E402
@@ -1932,6 +1940,10 @@ NMCLI = Path("/usr/bin/nmcli")
 JOIN_SECRETS = "join-secrets.env"
 #: The header a standby presents to fetch the host's copy (ftx_replica.py).
 REPLICA_HEADER = "X-FTX-Replica"
+#: ftx_replica.MANIFEST, the first thing a standby asks for.
+MANIFEST_NAME = "snapshot.json"
+#: What ftx_replica.export writes to until the copy is whole.
+COPY_BEING_MADE = "snapshot.tar.new"
 
 
 def join_network(prefix: str = DEFAULT_PREFIX) -> ipaddress.IPv4Network:
@@ -3107,6 +3119,9 @@ class Wizard:
         self.conf, self.host, self.radios, self.heard = conf, host, radios, heard
         self.sys_net = sys_net
         self.replica_dir = replica_dir
+        self.holds = ftx_handover.HOLDS_FILE
+        self.handover_state = ftx_handover.STATE_FILE
+        self.changes = ftx_handover.Changes()
         self.registry = NodeRegistry(staging.parent / "nodes.json")
         self.joining: dict[str, Any] | None = None
         #: A join's steps, from its page and from the thread that finishes it
@@ -3590,15 +3605,91 @@ class Wizard:
             # root's, until its own first export replaces it.
             return None
 
-    def _backup_html(self) -> str:
-        """Show only the B-26 host export record, never infer a successful pull."""
+    def _backup_html(self, csrf: str) -> str:
+        """Show the B-26 host export record and what the standby says it holds."""
         _, status = self._backup_state()
         return (
-            f"<h3>Standby backup</h3><p>{status}</p>"
-            "<details><summary>Before a handover</summary>"
-            "<p><b>Standby receipt unconfirmed.</b> Confirm the standby fetched "
-            "a copy after the last account change. If unsure, keep recovery "
-            "isolated and use backup communications.</p></details>"
+            f"<h3>Standby backup</h3><p>{status}</p>{self._receipt_html()}"
+            f"{self._handover_html(csrf)}"
+        )
+
+    def _receipt_html(self) -> str:
+        """Say whether the standby holds the newest copy, by its own word."""
+        has = ftx_handover.standby(self.holds)
+        if has.age > ftx_handover.STANDBY_S:
+            return (
+                "<p><b>Standby receipt unconfirmed.</b> No standby has asked for a "
+                "copy in the last 2 minutes.</p>"
+            )
+        if self._copy_coming() or has.copy != self._newest_copy():
+            return "<p>The standby is fetching the newest copy.</p>"
+        if has.missing:
+            return (
+                f"<p>The standby holds the newest copy, but not {has.missing} files "
+                "that people sent. Files over 50 MB need the Wi-Fi mesh or a cable "
+                "between the nodes.</p>"
+            )
+        return (
+            '<p><span class="dot ok"></span>The standby holds the newest copy '
+            f"(it said so {int(has.age)} s ago). The standby can be switched off, for "
+            "example to swap its battery. Until it is back, nothing takes over from "
+            "this node.</p>"
+        )
+
+    def _copy_coming(self) -> bool:
+        """Whether a copy newer than the last one is due or being made."""
+        return (
+            (self.staging.parent / COPY_DUE).exists()
+            or request_waiting(self.staging)
+            or (self.replica_dir / COPY_BEING_MADE).exists()
+        )
+
+    def _newest_copy(self) -> str | None:
+        """Return the SHA-256 of the copy this host last wrote."""
+        try:
+            record = json.loads((self.replica_dir / MANIFEST_NAME).read_text())
+            return str(record["sha256"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def handover_refused(self) -> str:
+        """Return why the host cannot be handed over now, or an empty string."""
+        if ftx_handover.under_way(self.handover_state):
+            return "A handover is under way"
+        if request_waiting(self.staging):
+            return "A setup action is pending"
+        radio = bool(self.conf and gateway_radio(self.conf))
+        return ftx_handover.cannot(radio, ftx_handover.standby(self.holds).age)
+
+    def _handover_html(self, csrf: str) -> str:
+        """Offer to hand the host over, or say what stands in the way."""
+        if ftx_handover.under_way(self.handover_state):
+            return (
+                "<h3>Handing over</h3><p>The standby is taking over. This page stops "
+                "for about 3 minutes. Then open it again: it comes from the new host, "
+                "and says when this node can be switched off.</p>"
+            )
+        if why := self.handover_refused():
+            return (
+                "<h3>Hand over to the standby</h3>"
+                f"<p class=hint>Not possible now. {html.escape(why)}.</p>"
+            )
+        return (
+            "<h3>Hand over to the standby</h3><p class=hint>To switch this node off, "
+            "for example to swap its battery.</p>"
+            "<form method=post action=review-handover>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            "<button>Review handover</button></form>"
+        )
+
+    def hand_over(self) -> str:
+        """Ask the root step to hand the host over."""
+        if why := self.handover_refused():
+            raise SetupError(f"Not handed over. {why}.")
+        self.request({"handover": True})
+        return (
+            "Handover requested. This page stops for about 3 minutes. Then open it "
+            "again. If this node is still the host, it says why."
         )
 
     def _backup_state(self) -> tuple[bool, str]:
@@ -3799,6 +3890,12 @@ class Wizard:
             f"<h3>Did not work</h3><p class=bad>{html.escape(line)}. Try again.</p>"
             for line in failed_steps(self.staging)
         ]
+        phase, why = ftx_handover.state(self.handover_state)
+        if phase == "failed":
+            needs.append(
+                f"<h3>Not handed over</h3><p class=bad>{html.escape(why)}.</p>"
+                "<p>This node is still the TAK host.</p>"
+            )
         needs += [self._nodes_html(csrf), self._callsign_html()]
         if not clock_set:
             needs.append(
@@ -3894,7 +3991,7 @@ class Wizard:
             card(
                 "<h2>Nodes</h2>"
                 + self._join_code_html()
-                + self._backup_html()
+                + self._backup_html(csrf)
                 + self._remove_html(csrf)
             )
         )
@@ -4668,6 +4765,30 @@ def disconnect_page(csrf: str, review: str) -> bytes:
     )
 
 
+def handover_page(csrf: str, review: str) -> bytes:
+    """Say what a handover does before asking for it."""
+    return page(
+        "Hand over to the standby?",
+        '<div class="card warn"><p>The standby becomes the TAK host. Everyone keeps '
+        "their account and their app reconnects by itself.</p><ul>"
+        "<li><b>TAK stops for about 2 minutes</b>, in about 2 minutes from now.</li>"
+        "<li>Messages and points sent in the next 5 minutes may not reach everyone. "
+        "Tell people first.</li>"
+        "<li>Nobody new can join meanwhile, and nothing can be changed on this "
+        "page.</li>"
+        "<li><b>Leave this node on</b> until this page, opened again, says that the "
+        "standby holds the newest copy.</li></ul>"
+        "<p>If the standby does not take over, this node goes on as the host and says "
+        "why.</p>"
+        "<form method=post action=handover>"
+        f"<input type=hidden name=csrf value={csrf}>"
+        f"<input type=hidden name=review value={review}>"
+        "<p><button name=decision value=cancel>Cancel</button></p>"
+        "<p><button name=decision value=confirm>Hand over now</button></p>"
+        "</form></div>",
+    )
+
+
 def make_handler(wiz: Wizard) -> type:
     """Build the request handler class bound to one Wizard."""
 
@@ -4894,6 +5015,10 @@ def make_handler(wiz: Wizard) -> type:
                 path = wiz.replica_file(name, self.headers.get(REPLICA_HEADER, ""))
                 if path is None:
                     return self._send(b"", 403, ctype="text/plain")
+                if name == MANIFEST_NAME:
+                    ftx_handover.note_standby(
+                        self.headers.get(ftx_handover.HOLDS_HEADER), path=wiz.holds
+                    )
                 return self._send(path.read_bytes(), ctype="application/octet-stream")
             if self.path.startswith(FILE_PREFIX):
                 return self._person_file(self.path[len(FILE_PREFIX) :])
@@ -4920,7 +5045,18 @@ def make_handler(wiz: Wizard) -> type:
             return self._send(wiz.home(csrf))
 
         def do_POST(self) -> None:
+            # Read first: a slow phone must not hold up a handover.
             form = self._form()
+            if self.path == SETUP_PREFIX + "login":
+                return self._post(form)  # to see how a handover stands
+            with wiz.changes.one() as allowed:
+                if allowed:
+                    return self._post(form)
+            if self.path == SETUP_PREFIX + "node/request":
+                return self._json(503, {"error": HANDING_OVER})
+            return self._send(page("Not now", f"<p>{HANDING_OVER}</p>"), 503)
+
+        def _post(self, form: dict[str, str]) -> None:
             action = self.path.rstrip("/").rsplit("/", 1)[-1]
             if (
                 action == "retry-setup"
@@ -5033,17 +5169,24 @@ def make_handler(wiz: Wizard) -> type:
                     return self._send(wiz.set_ap_password(form))
                 if action == "clock":
                     return self._send(wiz.home(csrf, html.escape(wiz.set_clock(form))))
-                if action == "disconnect":
+                if action == "review-handover":
+                    if why := wiz.handover_refused():
+                        raise SetupError(f"Not possible now. {why}.")
+                    review = wiz.gate.review_disconnect(self._sid() or "", "handover")
+                    return self._send(handover_page(csrf, review))
+                if action in ("disconnect", "handover"):
+                    review = form.get("review", "")
                     if not wiz.gate.consume_disconnect(
-                        self._sid() or "", form.get("review", "")
-                    ):
+                        self._sid() or "", review
+                    ) or not review.startswith(f"{action}."):
                         return self._send(
                             page("Review expired", '<a href="./">Return to setup</a>'),
                             403,
                         )
                     if form.get("decision") != "confirm":
                         return self._redirect()
-                    return self._send(wiz.home(csrf, html.escape(wiz.disconnect())))
+                    act = wiz.disconnect if action == "disconnect" else wiz.hand_over
+                    return self._send(wiz.home(csrf, html.escape(act())))
                 if action == "approve":
                     return self._send(wiz.home(csrf, html.escape(wiz.approve(form))))
                 if action == "remove-node":
@@ -5282,6 +5425,16 @@ def main(argv: list[str]) -> int:
                     "set-offset",
                     str(float(body["clock_offset"])),
                 ],
+                check=False,
+            )
+            return r.returncode
+        if "handover" in body:
+            req.unlink()
+            # What the last one ended with says nothing about this one.
+            ftx_handover.STATE_FILE.unlink(missing_ok=True)
+            # Its own unit: it takes minutes, and other requests must not wait.
+            r = subprocess.run(
+                ["/usr/bin/systemctl", "start", "--no-block", "ftx-handover.service"],
                 check=False,
             )
             return r.returncode

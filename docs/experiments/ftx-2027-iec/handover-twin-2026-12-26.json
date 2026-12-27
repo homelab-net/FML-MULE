@@ -1,0 +1,22 @@
+{
+ "tier": "SIMULATED",
+ "radios": "two meshtasticd 2.7.26 (pinned image), simulated, linked by UDP",
+ "not_simulated_here": "RF, HaLow, a Pi, a TAK server, the role change itself",
+ "when": "2026-12-27T05:48:49Z",
+ "times": {
+  "given up after (s)": 154.9,
+  "from the button to the takeover (s)": 60.1
+ },
+ "results": {
+  "the standby hears the host and says which copy it holds": true,
+  "a standby that does nothing: the host says so": true,
+  "the page says it too": true,
+  "the host is up on LoRa again": true,
+  "and the standby then waits": true,
+  "nobody took over": true,
+  "the standby takes over": true,
+  "with the account that was being made when it began": true,
+  "only after the host had told it to": true,
+  "its takeover number is one higher": true
+ }
+}

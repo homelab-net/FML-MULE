@@ -1484,6 +1484,20 @@ def test_the_host_address_comes_only_from_the_start_up_gate(tmp_path: Path) -> N
             access / f"etc/systemd/system/{service}.service.d/ftx-host-gate.conf"
         ).exists()
     assert not (access / "etc/systemd/system/ftx-host-gate.service").exists()
+    # A handover is asked for on the host's setup page, and a killed one must not
+    # leave the gateway silent.
+    over = (host / "etc/systemd/system/ftx-handover.service").read_text()
+    assert "ftx_failover.py handover\n" in over
+    assert f"\nExecStopPost=/usr/bin/rm -f {r.HANDOVER_FILE}\n" in over
+    assert "[Install]" not in over
+    assert not (access / "etc/systemd/system/ftx-handover.service").exists()
+    # What the standby says it holds is kept in memory, not on the card.
+    page = (host / "etc/systemd/system/ftx-setup.service").read_text()
+    import ftx_handover
+
+    assert str(ftx_handover.HANDOVER_FILE) == r.HANDOVER_FILE
+    folder = ftx_handover.HOLDS_FILE.parent
+    assert folder == Path("/run") / page.split("\nRuntimeDirectory=")[1].split()[0]
     # BB-68: the numbers are said before the gate asks, on the host only.
     peer = (host / "etc/systemd/system/ftx-peer.service").read_text()
     assert "ftx_peer.py" in peer and "\nBefore=ftx-host-gate.service\n" in peer

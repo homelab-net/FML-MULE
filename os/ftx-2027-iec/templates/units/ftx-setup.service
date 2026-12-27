@@ -16,6 +16,8 @@ ProtectSystem=strict
 ProtectHome=yes
 NoNewPrivileges=yes
 PrivateTmp=yes
+# What the standby last said it holds (ftx_handover.HOLDS_FILE).
+RuntimeDirectory=fml-ftx-setup
 ReadWritePaths=/var/lib/fml-ftx/setup /var/lib/fml-ftx/start
 Restart=on-failure
 RestartSec=5s

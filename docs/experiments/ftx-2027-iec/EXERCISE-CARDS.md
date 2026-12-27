@@ -191,9 +191,10 @@ Check a fresh position and chat. Record any repair or missing change.
   participant and issue a separate exercise account. Confirm the new
   device and an unaffected user can exchange fresh messages. Record
   whether the old credentials were actually tested.
-- **Planned host shutdown:** on the host run
-  `sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py handover`,
-  wait a minute, then power it off. Node 2 takes over.
+- **Planned host shutdown or battery swap:** tell people TAK stops for about 2
+  minutes. On the setup page, under **Nodes**, choose **Review handover**, then
+  **Hand over now**. After about 5 minutes open the page again. Switch the old host
+  off when the page says the standby holds the newest copy.
 - Keep the provisioning cable disconnected for radio acceptance.
 
 ### After
