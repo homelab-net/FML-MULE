@@ -1391,8 +1391,10 @@ A completed install can release the hold on a subsequent boot only if
 the role, index, number, rendered settings and live bridge address agree.
 This local check cannot establish that the other host stopped.
 If the power fails while a host steps down, the next start finishes the step
-by itself (BB-70). The rest of this section is for a hold that stays longer
-than five minutes after a start.
+by itself (BB-70). If it fails while the standby takes over, the next start makes
+that node the standby again. It then waits the full three minutes of silence and
+takes over if the host is still gone (BB-67). The rest of this section is for a
+hold that stays longer than five minutes after a start.
 
 If a gateway radio was replaced during restore, verify the new radio on
 the returning node. The role update keeps the latest saved radio name.

@@ -20,7 +20,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-66 | Serious | A takeover the old host beats leaves a node stuck for good |
 | [ ] | BB-67 | Serious | The check that repairs a cut-short takeover never starts |
 | [x] | BB-68 | Serious | Both nodes started together after a takeover: the older host can win |
-| [ ] | BB-69 | Serious | One odd map tile ends the administrator's map download for good |
+| [x] | BB-69 | Serious | One odd map tile ends the administrator's map download for good |
 | [ ] | BB-70 | Minor | A node that loses power while going back to standby stays stuck |
 | [x] | BB-71 | Minor | The Wi-Fi appears about a minute before the page opens |
 | [ ] | BB-72 | Serious | A node can never join by radio |
@@ -39,7 +39,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-85 | Serious | An edited pin does not cross LoRa for half an hour |
 | [x] | BB-86 | Serious | On a node cut off from the host, nothing says that TAK cannot work |
 | [x] | BB-87 | Serious | The map goes blank when a person zooms in close |
-| [ ] | BB-89 | Blocker | A map download from the setup page can never finish |
+| [x] | BB-89 | Blocker | A map download from the setup page can never finish |
 | [x] | BB-88 | Serious | The join page shows its map buttons as code |
 | [ ] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
 | [x] | BB-96 | Serious | The standby's questions load the host's TAK server |
@@ -52,6 +52,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-105 | Serious | An iPhone that lost the Wi-Fi in a takeover did not come back by itself |
 | [ ] | BB-106 | Serious | The after-action record and the server's web page show times hours off and call them UTC |
 | [ ] | BB-107 | Serious | The guide's command for the offline rebuild kit fails on every node |
+| [ ] | BB-108 | Blocker | A power cut during an install or a takeover can leave a node that never starts again |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -67,14 +68,13 @@ What each open row still needs (2026-12-26):
 | A real iPhone | BB-76, BB-77, BB-78, BB-79, BB-80, BB-82, BB-93, BB-105 |
 | A person's own Meshtastic radio | BB-84, BB-100 |
 | Two nodes and simulated phones | BB-73, BB-95 |
-| Power cut by hand during a role change | BB-67, BB-70 |
+| Power cut by hand during a role change | BB-67, BB-70, BB-108 |
 | A good power supply on both nodes, then three takeovers onto mule 2 | BB-94 |
 | A wiped node, so a spare SD card | BB-72 |
 | A node with internet | BB-107 |
 | The next rehearsal's record | BB-106 |
 | Someone who has never used ATAK | BB-99 |
 | Four hours or more and many phones; the lab test stands until then | BB-81 |
-| The map of the exercise area downloaded whole | BB-69, BB-89 |
 
 ## BB-64: A node's log is lost at every restart
 
@@ -153,6 +153,15 @@ What each open row still needs (2026-12-26):
   role change. The unit test called the function directly.
 - **Fix:** the guard on this one service no longer stops it. The check makes the
   same test itself.
+- **Found when it was tried, 2026-12-26 (`SIMULATED`, two virtual nodes):** the repair now
+  started, but the standby then waited for good. It had forgotten that it had heard the
+  host before the cut. A cut a little later, after the restore, left it at "role change
+  unresolved".
+- **Fix, second part:** the standby notes on its disk that a takeover has begun. After a
+  power cut it goes back to standby, gives the host the full 180 s again on both paths, and
+  takes over if the host is still silent.
+- **Result (`SIMULATED`):** cut during the restore, it was the host 392 s after it had
+  started again, with both accounts. Cut 2 s into the installer, 543 s.
 - **Retest:** cut the standby's power during a restore, and see it take over.
 
 ## BB-68: Both nodes started together after a takeover: the older host can win
@@ -194,7 +203,10 @@ What each open row still needs (2026-12-26):
   times out of three. The picture itself is whole.
 - **Fix:** such a tile is converted to the map's own format, with an image
   library every node already has.
-- **Retest:** finish the download over the exercise area, then `validate`.
+- **Retested:** 2026-12-26, on a computer with the tool the node uses, zooms 10 to 16
+  over the exercise area. Both maps finished with 38,727 tiles each (photos 1003 MB,
+  topographic 514 MB). `validate`, which reads 50 of them, passed, and a separate look
+  at all of them found only JPEG.
 
 ## BB-70: A node that loses power while going back to standby stays stuck
 
@@ -211,8 +223,12 @@ What each open row still needs (2026-12-26):
   Until then the node takes no address and says no takeover number, because its own can
   be the higher one and would make the other host step down too. It tries once in each
   start. If that fails, a person has to look.
-- **Not covered:** a power cut after a takeover has restored the host's copy and before its
-  restart. That node still waits for a person (`DEPLOYMENT-GUIDE.md` section 10).
+- **A cut later in a takeover,** after the restore, also goes back to standby (BB-67).
+  Once the install has finished, the node comes back as the host, and an old host that
+  serves by then steps down.
+- **Result (`SIMULATED`, 2026-12-26, two virtual nodes):** cut at the start of the step
+  back, the old host was the standby 149 s after it had started again. The other node
+  served throughout. Cut in the installer that makes it the standby, 157 s.
 - **Tests:** `test_ftx_failover.py`, with the power cut at four points, and
   `test_ftx_peer.py`.
 - **Retest:** cut the old host's power while it steps down. It comes back as the standby.
@@ -503,6 +519,10 @@ What each open row still needs (2026-12-26):
 - **Cause:** zoom 18 was chosen before the servers could be reached from the bench.
 - **Fix:** the page starts at 16 and refuses more. Closer photos come from
   `tools/ftx-map-photos.py`, on a computer.
+- **Retested:** 2026-12-26, the whole exercise area at zooms 10 to 16 with the tool the
+  page runs, on a computer: 38,727 tiles from each service. One topographic tile
+  failed in the first run, and a second start fetched only that one. Not run from the
+  page on a node.
 
 ## BB-95: After a restart without internet, the nodes' clocks stay minutes behind
 
@@ -830,3 +850,25 @@ What each open row still needs (2026-12-26):
 - **Fix:** the guide names `src`. Run from anywhere without the history, the tool now stops
   before it downloads anything and says where to run it.
 - **Retest:** make the kit on a Pi with the guide's own command.
+
+## BB-108: A power cut during an install or a takeover can leave a node that never starts again
+
+- **What the person would see:** a node loses power while it is updated or changes roles.
+  Afterwards it has no TAK server and does not become the standby, however long they wait.
+- **Evidence:** two virtual nodes, 2026-12-27 (`SIMULATED`). The standby's power was cut 2 s
+  into the installer of a takeover. After 20 minutes it still served nothing. Dozens of its
+  files were empty, among them `node.json` and the units that repair a cut role change.
+  `secrets.env` was partly zeros, so installing again by hand was refused too.
+- **Cause:** the installer wrote its files in place. The new content waits in memory for
+  some seconds, and a power cut in that time loses it.
+- **Fix:** each file is written beside its place, flushed to the card and then renamed, so a
+  cut leaves the old one or the new one. The files with passwords are handled the same way,
+  and only when something in them changes. An update flushes the node's copy of the
+  software before it is used.
+- **Tests:** `test_ftx_durable.py`, `ftx_install_restart.bats`.
+- **Result (`SIMULATED`):** the same cut again, and the node was the host by itself after
+  543 s. Two more cuts in the installer, one in a takeover and one in a step back,
+  also ended with one host and one standby, after 155 and 157 s.
+- **Left:** files that packages install, and a card that is itself damaged by the cut. Do
+  not unplug a node that is updating or changing roles.
+- **Retest:** with the cuts of BB-67 and BB-70, on a Pi.
