@@ -50,6 +50,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-103 | Serious | For 4 minutes after a takeover, a second loss leaves nobody serving |
 | [x] | BB-104 | Blocker | The old host comes back, and then neither node serves |
 | [ ] | BB-105 | Serious | An iPhone that lost the Wi-Fi in a takeover did not come back by itself |
+| [ ] | BB-106 | Serious | The after-action record and the server's web page show times hours off and call them UTC |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [ ] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -729,3 +730,26 @@ A row is ticked once the fix has been retested on both nodes.
 - **Retest:** first join with the VPN off and see whether the page opens by itself and the
   phone stays. Then the same takeover, with **Auto-Join** off for every other network in
   reach.
+
+## BB-106: The after-action record and the server's web page show times hours off
+
+- **What the person would see:** in the exercise record, everything happened 7 hours
+  before it did (in Colorado in winter), marked as UTC. OpenTAKServer's own web page is
+  off by the same amount.
+- **Evidence:** pi-mule-1 on `6eceb77`, 2026-12-26. A chat message sent at 03:17 UTC was
+  exported as `20:17:14Z`. At 03:29 UTC the server's web API gave the newest position as
+  `20:29:16Z`. The lab machine that tested the record runs in UTC, so nothing showed.
+- **Cause:** OpenTAKServer hands PostgreSQL times in UTC, for columns that hold no time
+  zone. PostgreSQL turns them into its own time zone, which it takes from the node.
+- **Not affected:** delivery of positions, chat and pins, and what a phone that joins late
+  is sent. Those compare two times that were turned the same way.
+- **Fix, the record:** `ftx_record.py` turns the times back to UTC. Tried on PostgreSQL 16
+  set to Denver, UTC and Tokyo, and on the host's 83,360 positions and 3,623 messages: the
+  newest position then matched the clock.
+- **Open, the web page:** setting PostgreSQL itself to UTC at install would correct it.
+  Times already stored would then be read wrongly, so do it on a new install or an empty
+  database, never during an exercise. The browser map's limit on how often a person can
+  check in has the same mistake: west of UTC it does not limit, and east of it a person
+  could be refused for hours (read in the code, not tried).
+- **Retest:** after the next rehearsal, compare the record with a message sent at a known
+  time.
