@@ -9,6 +9,7 @@ tapped, all text can be read, and it has the shared look (ftx_look.py).
 
 from __future__ import annotations
 
+import http
 import json
 import sys
 import urllib.parse
@@ -44,11 +45,16 @@ AGENTS = {
     "Android": "Mozilla/5.0 (Linux; Android 16)",
 }
 #: How far a phone has come, as ftx_go.py's /phone.json says it.
-PHONES = {
+PHONES: dict[str, Any] = {
     "not connected": {"server": True, "tak": "never", "position": False},
     "no position": {"server": True, "tak": "on", "position": False},
     "connected": {"server": True, "tak": "on", "position": True},
     "server down": {"server": False, "tak": "never", "position": False},
+    "a moment ago": {"server": True, "tak": "recent", "position": True},
+    "came off": {"server": True, "tak": "before", "position": True},
+    # The MULE answers with an error, and does not answer at all.
+    "starting": http.HTTPStatus.BAD_GATEWAY,
+    "silent": None,
 }
 
 #: What the signal line must say for each: Wi-Fi, TAK app, on the map.
@@ -57,6 +63,10 @@ LINES = {
     "no position": ["done", "done", "now"],
     "connected": ["done", "done", "done"],
     "server down": ["done", "stop", ""],
+    "a moment ago": ["done", "done", "done"],
+    "came off": ["done", "now", ""],
+    "starting": ["done", "", ""],
+    "silent": ["", "", ""],
 }
 
 UNREADABLE = """([low, large]) => {
@@ -75,7 +85,8 @@ UNREADABLE = """([low, large]) => {
     const el = walk.currentNode.parentElement, s = getComputedStyle(el);
     if (!walk.currentNode.data.trim() || !el.checkVisibility() ||
         ['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(el.tagName)) continue;
-    const a = light(parts(s.color)), b = light(behind(el));
+    const ink = el instanceof SVGElement ? s.fill : s.color;
+    const a = light(parts(ink)), b = light(behind(el));
     const ratio = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
     const px = parseFloat(s.fontSize), bold = Number(s.fontWeight) >= 700;
     if (ratio < (px >= 24 || (bold && px >= 18.66) ? large : low))
@@ -113,7 +124,11 @@ def check_line(page: Page, where: str, state: str) -> None:
     )
     if said != LINES[state]:
         raise RuntimeError(f"{where}: the signal line says {said}")
-    arrived = page.locator("#trail + .arrived").count() == 1
+    aloud = page.locator("#trail b").all_text_contents()
+    unknown = "not yet" if isinstance(PHONES[state], dict) else "not known"
+    if aloud != [f": {ftx_look.STATES[s] if s else unknown}" for s in LINES[state]]:
+        raise RuntimeError(f"{where}: a screen reader hears {aloud}")
+    arrived = page.locator("#trail + [role=status] > .arrived").count() == 1
     if arrived != (state == "connected"):
         raise RuntimeError(f"{where}: 'You are in' shown: {arrived}")
 
@@ -187,6 +202,10 @@ def answer(files: dict[str, bytes], told: dict[str, Any]) -> Callable[[Route], N
         body = told.get(at.path, files.get(at.path))
         if at.netloc != urllib.parse.urlsplit(ORIGIN).netloc or body is None:
             return route.abort()
+        if isinstance(body, int):
+            return route.fulfill(status=body)
+        if isinstance(body, dict):
+            body = json.dumps(body)
         ends = {".js": "text/javascript", ".json": "application/json"}
         kind = ends.get(Path(at.path).suffix, "text/html; charset=utf-8")
         route.fulfill(status=200, body=body, content_type=kind)
@@ -208,7 +227,7 @@ def open_page(page: Page, files: dict[str, bytes], name: str, state: str) -> Non
     address, body = pages(files)[name]
     told = {
         address.partition("#")[0]: body,
-        "/phone.json": json.dumps(PHONES[state]).encode(),
+        "/phone.json": PHONES[state],
         "/status.json": status(),
     }
     page.unroute_all()

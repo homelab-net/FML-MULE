@@ -16,6 +16,7 @@
     var steps = Array.prototype.slice.call(list.children), at = 0;
     if (steps.length < 2) return;
     list.className = "one";
+    list.setAttribute("role", "list");
     var bar = document.createElement("p");
     bar.className = "pager";
     list.parentNode.insertBefore(bar, list.nextSibling);
@@ -39,7 +40,11 @@
   var box = document.getElementById("phone-check");
   if (!box) return;
 
-  function rows(phone) {
+  // answered: the MULE replied, but not with how far this phone is.
+  function rows(phone, answered) {
+    if (!phone && answered) return [[true, "This phone is on the exercise Wi-Fi", ""],
+      [null, "The MULE cannot say if your app is connected",
+        "It may be starting. This page tries again by itself."]];
     if (!phone) return [[false, "This page cannot reach the MULE",
       "Check that this phone is still on the exercise Wi-Fi. If it is, the server " +
       "may be starting: wait a few minutes."]];
@@ -66,48 +71,50 @@
     return out;
   }
 
-  // The line of stops above the steps: done, next, broken or not yet.
-  function trail(phone) {
+  // The line of stops above the steps: done, next, broken or not yet. A stop the MULE
+  // said nothing about is not known: the phone may be fine and the MULE restarting.
+  function trail(phone, answered) {
     var stops = document.querySelectorAll("#trail li");
     if (stops.length !== 3) return;
     var app = phone && phone.server, on = app && ["on", "recent"].includes(phone.tak);
-    [phone ? "done" : "stop",
+    [phone || answered ? "done" : "",
       !phone ? "" : !app ? "stop" : on ? "done" : "now",
       !on ? "" : phone.position ? "done" : "now"].forEach(function (state, i) {
       stops[i].className = state;
-      stops[i].querySelector("b").textContent = ": " +
-        { done: "done", now: "next", stop: "not working", "": "not yet" }[state];
+      stops[i].querySelector("b").textContent = ": " + (state ?
+        { done: "done", now: "next", stop: "not working" }[state] :
+        phone ? "not yet" : "not known");
     });
   }
 
-  function show(phone) {
-    trail(phone);
+  function show(phone, answered) {
+    trail(phone, answered);
     box.textContent = "";
-    var list = add(box, "ul"), all = rows(phone);
+    var list = add(box, "ul"), all = rows(phone, answered);
     list.className = "checks";
+    list.setAttribute("role", "list");
     all.forEach(function (r) {
       var item = add(list, "li");
       item.className = r[0] ? "ok" : r[0] === null ? "" : "bad";
       add(item, "b", (r[0] ? "\u2713 " : r[0] === null ? "" : "\u2717 ") + r[1]);
       if (r[2]) add(item, "br"), add(item, "span", r[2]);
     });
-    var arrived = document.querySelector(".arrived"), line = document.getElementById("trail");
+    // This place is on the page from the start, so a screen reader says what lands in it.
+    var news = document.getElementById("arrived");
     var isIn = Boolean(phone) && all.every(function (r) { return r[0]; });
     document.body.classList.toggle("in", isIn);
-    if (!isIn) return arrived && arrived.remove();
-    if (arrived) return;
-    arrived = add(box, "p",
-      "You are in. Send a message to All Chat Rooms and ask someone to answer.");
-    arrived.className = "arrived";
-    arrived.setAttribute("role", "status");
-    if (line) line.after(arrived);
+    if (!news || Boolean(news.firstChild) === isIn) return;
+    news.textContent = "";
+    if (isIn) add(news, "p",
+      "You are in. Send a message to All Chat Rooms and ask someone to answer.")
+      .className = "arrived";
   }
 
   function ask() {
     if (document.hidden) return;
     fetch("/phone.json", { cache: "no-store" })
       .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
-      .then(show, function () { show(null); });
+      .then(show, function (why) { show(null, typeof why === "number"); });
   }
   // Coming back from the TAK app asks at once.
   document.addEventListener("visibilitychange", ask);

@@ -183,7 +183,9 @@ STYLE = (
     "height:auto;margin:.4rem auto;border-radius:12px}.phones{display:grid;gap:14px}"
     "@media (min-width:600px){.scan,.phones{grid-template-columns:1fr 1fr}}"
     "@media print{@page{margin:12mm}:root{color-scheme:light;--bg:#fff;--card:#fff;"
-    "--ink:#000;--sub:#333;--line:#999;--acc:#1d694d}html{font-size:12.5px}"
+    "--ink:#000;--sub:#333;--line:#999;--acc:#1d694d;--chip:#fff;"
+    "--warn:#994800;--bad:#b3261e}"
+    ".note{border:1px solid var(--line)}html{font-size:12.5px}"
     "main,.top{max-width:none;padding:0}.top{min-height:0;margin:0 0 8px}"
     ".noprint{display:none!important}.scan,.phones{grid-template-columns:1fr 1fr}"
     ".card{break-inside:avoid;padding:12px;margin:0}.scan,.phones{margin:0 0 10px}"
@@ -223,7 +225,10 @@ def trail(*states: str) -> str:
         f'<li class="{state}">{name}<b>: {STATES[state]}</b></li>'
         for name, state in zip(STOPS, states, strict=True)
     )
-    return f"<ol class=trail id=trail>{stops}</ol>"
+    return (
+        f"<ol class=trail id=trail role=list>{stops}</ol>"
+        "<div id=arrived role=status></div>"
+    )
 
 
 def document(title: str, body: str, *, head: str = "", link: str = "") -> str:

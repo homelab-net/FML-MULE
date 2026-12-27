@@ -150,6 +150,7 @@ def card_pass(browser: Any, card: bytes) -> None:  # noqa: ANN401
     page.emulate_media(media="print")
     if page.locator(".noprint >> visible=true").count():
         raise RuntimeError("the join card prints its buttons")
+    participant_layout.check_readable(page, "the printed join card")
     # A person holds the phone closer than this: twice the printed size.
     picture = Image.open(io.BytesIO(page.screenshot(full_page=True)))
     read = sorted(code.text for code in zxingcpp.read_barcodes(picture))
