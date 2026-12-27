@@ -1155,11 +1155,11 @@ def test_the_takeover_check_starts_during_a_role_change(
 
 def test_install_preserves_guards_and_flushes_before_reconciliation() -> None:
     install = (EX.parent / "install.sh").read_text()
-    guard = install.index("*.service.d/ftx-role.conf)")
+    guard = install.index("*.service.d/ftx-role.conf; do")
     assert (
         guard
         < install.index("cmp -s", guard)
-        < install.index('install -D -m "$mode"', guard)
+        < install.index('\npublish_rendered "$render" /\n', guard)
     )
     completed = install.index("\nunits_on $units")
     assert (
@@ -1178,11 +1178,11 @@ def test_network_install_preserves_previous_file_on_write_failure(
 
     # Exercise the installer's own step alone, redirected into a disposable root.
     script = (EX.parent / "install.sh").read_text()
-    step = script[script.index("publish_network() {") :]
+    step = script[script.index("publish_rendered() {") :]
     step = step[: step.index("\n}\n") + 3]
-    call = 'publish_network "$render/etc/systemd/network" /etc/systemd/network'
+    call = 'publish_rendered "$render" /'
     assert f"\n{call}\n" in script
-    step += call.replace(" /etc", ' "$root"/etc')
+    step += call.replace(" /", ' "$root"')
     root = tmp_path / "node"
     staged = tmp_path / "staged"
     source = staged / "etc/systemd/network" / template

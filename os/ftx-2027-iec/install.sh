@@ -159,26 +159,52 @@ ListenStream=127.0.0.1:4369'
   systemctl start epmd.socket rabbitmq-server
 }
 
-# publish_network FROM TO: move the rendered networkd files into place.
-# O-11: an interrupted install -D can leave networkd an empty file. Publish one
-# complete public definition at a time, in one process: one for each file took 1 s
-# more on a Pi 4 (BB-94).
-publish_network() {
+# keep_line FILE KEY [VALUE]: leave one KEY=VALUE line in FILE, at its end; without
+# VALUE leave none. The password files are not made again from anything, and one that
+# was written in place came back full of zeros after a power cut (2026-12-27).
+keep_line() {
+  (
+    umask 077
+    {
+      sed "/^$2=/d" "$1"
+      [ "$#" -lt 3 ] || printf '%s=%s\n' "$2" "$3"
+    } >"$1.new"
+  )
+  swap_in "$1.new" "$1"
+}
+
+# swap_in NEW FILE: put NEW in FILE's place, whole and on the card, with FILE's owner
+# and mode. The same content is not written again. sync(1): "If one or more files are
+# specified, sync only them, or their containing file systems."
+swap_in() {
+  if cmp -s "$1" "$2"; then
+    rm -f "$1"
+    return 0
+  fi
+  chown --reference="$2" "$1"
+  chmod --reference="$2" "$1"
+  sync "$1"
+  mv -f "$1" "$2"
+  sync "$(dirname "$2")"
+}
+
+# publish_rendered FROM TO: move the rendered files into place, each one whole even if
+# the power fails (ftx_durable.publish_tree). O-11 found it for networkd's files. In
+# one process: one for each file took 1 s more on a Pi 4 (BB-94).
+publish_rendered() {
   python3 - "$HERE" "$1" "$2" <<'PYEOF'
 import sys
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
-from ftx_durable import publish_record
+from ftx_durable import publish_tree
 
-source, target = map(Path, sys.argv[2:])
-target.mkdir(parents=True, exist_ok=True)
-for made in sorted(source.glob("*")):
-    if made.suffix in (".netdev", ".network", ".link"):
-        publish_record(
-            target / made.name, made.read_text(encoding="utf-8"), public=True
-        )
-        made.unlink()
+SECRET = ("etc/hostapd/ftx.conf", "etc/fml-ftx/nodes.key")
+publish_tree(
+    Path(sys.argv[2]),
+    Path(sys.argv[3]),
+    lambda name: name in SECRET or name.startswith("etc/wpa_supplicant/"),
+)
 PYEOF
 }
 
@@ -340,14 +366,13 @@ fi
 if [ "$ROLE" = authority ] && ! grep -q '^MESH_SAE=' "$CONF/secrets.env"; then
   # The setup page's symbols (ftx_setup.py JOIN_ALPHABET), so it can be typed
   # in a join code: 400 random bytes keep about 50 of them, 16 are used.
-  printf 'MESH_SAE=%s\n' "$(head -c 400 /dev/urandom |
-    LC_ALL=C tr -dc 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' | head -c 16)" \
-    >>"$CONF/secrets.env"
+  keep_line "$CONF/secrets.env" MESH_SAE "$(head -c 400 /dev/urandom |
+    LC_ALL=C tr -dc 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' | head -c 16)"
 fi
 # The nodes' shared secret: their own LoRa channel and the TAK host's heartbeat
 # key (B-26), made once on the host and shared through join-secrets.env.
 if [ "$ROLE" = authority ] && ! grep -q '^NODES_KEY=' "$CONF/secrets.env"; then
-  printf 'NODES_KEY=%s\n' "$(openssl rand -base64 32)" >>"$CONF/secrets.env"
+  keep_line "$CONF/secrets.env" NODES_KEY "$(openssl rand -base64 32)"
 fi
 chmod 0600 "$CONF/secrets.env"
 if [ "$ROLE" = authority ]; then
@@ -369,13 +394,14 @@ if [ "$ROLE" = authority ]; then
         >"$CONF/ots-admin.env"
     fi
     umask 022
+    sync "$CONF/ots-admin.env" "$CONF"
   fi
-  sed -i '/^OTS_ADMIN_PASSWORD=/d' "$CONF/secrets.env"
+  keep_line "$CONF/secrets.env" OTS_ADMIN_PASSWORD
   chmod 0600 "$CONF/ots-admin.env"
   # The token the standby presents to fetch this host's copy (ftx_replica.py,
   # backlog B-26). Only the standby receives it in an approved join.
   grep -q '^REPLICA_TOKEN=' "$CONF/secrets.env" ||
-    printf 'REPLICA_TOKEN=%s\n' "$(openssl rand -hex 24)" >>"$CONF/secrets.env"
+    keep_line "$CONF/secrets.env" REPLICA_TOKEN "$(openssl rand -hex 24)"
 fi
 
 # --- the setup wizard's user and state -----------------------------------------
@@ -390,8 +416,15 @@ if [ "$ROLE" = authority ]; then
   chmod 0640 "$CONF/ots-admin.env"
   # Host inputs for the wizard. NodeRegistry.bundle in ftx_setup.py
   # filters by assigned index before sending any join response.
-  install -m 0640 -g ftx-setup /dev/null "$CONF/join-secrets.env"
-  grep -E '^(WIFI_PSK|MESHTASTIC_PSK|MESH_SAE|NODES_KEY|REPLICA_TOKEN)=' "$CONF/secrets.env" >"$CONF/join-secrets.env" || true
+  [ -e "$CONF/join-secrets.env" ] || install -m 0640 /dev/null "$CONF/join-secrets.env"
+  chgrp ftx-setup "$CONF/join-secrets.env"
+  chmod 0640 "$CONF/join-secrets.env"
+  (
+    umask 077
+    grep -E '^(WIFI_PSK|MESHTASTIC_PSK|MESH_SAE|NODES_KEY|REPLICA_TOKEN|HOST_CA_PEM_B64)=' \
+      "$CONF/secrets.env" >"$CONF/join-secrets.env.new" || true
+  )
+  swap_in "$CONF/join-secrets.env.new" "$CONF/join-secrets.env"
   # Accounts refused on the Marti API (templates/nginx-ots.conf includes it);
   # kept across reinstalls, rewritten by the wizard's root step.
   [ -e "$CONF/blocked-users.map" ] || install -m 0644 /dev/null "$CONF/blocked-users.map"
@@ -633,9 +666,8 @@ if [ "$SOFT_ROLE" = authority ]; then
     # A returning host keeps secrets.env when it becomes the standby.
     host_ca=$(base64 -w0 "$OTS_HOME/ca/ca.pem")
     [ -n "$host_ca" ] || die "the host CA is empty"
-    sed -i '/^HOST_CA_PEM_B64=/d' "$CONF/secrets.env"
-    printf 'HOST_CA_PEM_B64=%s\n' "$host_ca" >>"$CONF/secrets.env"
-    printf 'HOST_CA_PEM_B64=%s\n' "$host_ca" >>"$CONF/join-secrets.env"
+    keep_line "$CONF/secrets.env" HOST_CA_PEM_B64 "$host_ca"
+    keep_line "$CONF/join-secrets.env" HOST_CA_PEM_B64 "$host_ca"
   fi
 
   say "OpenTAKServer UI $OTS_UI_VERSION"
@@ -745,6 +777,9 @@ if [ "$REPO" != "$(realpath "$PREFIX/repo" 2>/dev/null || true)" ]; then
     install -d "$PREFIX/repo/$d"
     cp -a "$REPO/$d/." "$PREFIX/repo/$d/"
   done
+  # On the card before anything uses it: this copy is what repairs a node whose power
+  # fails later on. sync(1), -f: "sync the file systems that contain the files".
+  sync -f "$PREFIX/repo"
   # Only a copy from a source tree changes what is installed. The configure
   # step runs from the installed copy, which has no git history, and wrote
   # "unknown" over the commit on a Pi (2026-12-18).
@@ -775,24 +810,18 @@ if [ "$ROLE" = authority ] && [ -d "$OTS_HOME/ca/ftx-browser" ]; then
     say "browser TLS leaf invalid; retaining existing OTS certificate (not browser-trusted)"
   fi
 fi
-publish_network "$render/etc/systemd/network" /etc/systemd/network
 # File by file, with explicit modes. Never copy the render root itself: it is a
 # mktemp directory (mode 0700), and copying it onto / with its metadata made /
 # unreadable to every non-root user in the first laboratory run (2026-12-13).
-(cd "$render" && find . -type f -print) | while IFS= read -r f; do
-  mode=0644
-  case "$f" in ./etc/hostapd/ftx.conf | ./etc/wpa_supplicant/* | ./etc/fml-ftx/nodes.key) mode=0600 ;; esac
-  case "$f" in
-    # Do not truncate the startup guards during the transition they protect.
-    *.service.d/ftx-role.conf)
-      if [ -e "$CONF/role.pending" ]; then
-        cmp -s "$render/$f" "/${f#./}" || die "missing or changed role guard"
-        continue
-      fi
-      ;;
-  esac
-  install -D -m "$mode" "$render/$f" "/${f#./}"
-done
+if [ -e "$CONF/role.pending" ]; then
+  # Do not touch the startup guards during the transition they protect.
+  for guard in "$render"/etc/systemd/system/*.service.d/ftx-role.conf; do
+    [ -e "$guard" ] || continue
+    cmp -s "$guard" "${guard#"$render"}" || die "missing or changed role guard"
+    rm -f "$guard"
+  done
+fi
+publish_rendered "$render" /
 rm -rf "$render"
 # maps/manifest.json: what access nodes copy from the host.
 python3 "$HERE/ftx_setup.py" manifest --tools "$REPO/tools"

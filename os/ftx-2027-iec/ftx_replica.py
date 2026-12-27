@@ -46,7 +46,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -789,8 +789,14 @@ ROLE_PENDING = "role.pending"
 
 #: What the standby's last fetch of the host's copy came to.
 PULL_RESULT = "replica-pull.json"
-#: The hold while a standby restores the host's copy, before its role changes.
-RESTORING = {"restoring": True}
+#: In the hold while a standby restores the host's copy, before its role changes.
+RESTORING = "restoring"
+#: In the hold of a standby that takes over: the start that began it, and the
+#: takeover number it had before.
+TAKING_OVER = "taking_over"
+#: In the hold of a host that steps down: the start that began it, and the
+#: takeover number it goes on with.
+STEPPING_DOWN = "stepping_down"
 
 
 def begin_role(conf: Path, hold: dict[str, Any] | None = None) -> None:
@@ -801,12 +807,56 @@ def begin_role(conf: Path, hold: dict[str, Any] | None = None) -> None:
         publish_record(conf / ROLE_PENDING, json.dumps(hold or {}) + "\n")
 
 
-def reopen_role(conf: Path) -> None:
+def reopen_role(conf: Path, hold: dict[str, Any] | None = None) -> None:
     """Turn the hold of a takeover that never served into a new role change."""
     with directory_lock(conf):
         if not (conf / ROLE_PENDING).exists():
             raise SystemExit("no role change to give up")
-        publish_record(conf / ROLE_PENDING, json.dumps({}) + "\n")
+        publish_record(conf / ROLE_PENDING, json.dumps(hold or {}) + "\n")
+
+
+def step_down_hold(number: int) -> dict[str, Any]:
+    """Return the hold of a host that goes back to being the standby.
+
+    It names the start that began it, so that a later one can tell that the
+    power failed in between and finish the work (BB-70).
+    """
+    return {STEPPING_DOWN: {"boot": _boot_id(), "epoch": number}}
+
+
+def takeover_hold(number: int) -> dict[str, Any]:
+    """Return the hold of a standby that begins a takeover from host ``number``."""
+    return {RESTORING: True, TAKING_OVER: {"boot": _boot_id(), "epoch": number}}
+
+
+def cut_role_change(conf: Path) -> int | None:
+    """Return the number to go back to standby with, after a power cut.
+
+    A step-down is finished. A takeover is given up: the power can have been off for
+    hours, with the old host back and serving, and this node's higher number would
+    push it out with all that people sent since. As the standby it waits the full
+    silence again and then takes over.
+
+    None when an earlier start left nothing unfinished, or when the installer had
+    finished: then check_role closes it. Also None while node.yml still names the
+    standby: then release_failed_restore only drops the hold.
+    """
+    import yaml
+
+    try:
+        marker = json.loads((conf / ROLE_PENDING).read_text())
+        if TAKING_OVER in marker:
+            node = yaml.safe_load((conf / "node.yml").read_text())
+            if node["role"] != "authority":
+                return None
+        began = marker.get(STEPPING_DOWN) or marker[TAKING_OVER]
+        boot, number = began["boot"], began["epoch"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    now = _boot_id()
+    if "installed_boot" in marker or not boot or not now or boot == now:
+        return None
+    return number if type(number) is int else None
 
 
 def _release_restore(conf: Path) -> bool:
@@ -818,9 +868,9 @@ def _release_restore(conf: Path) -> bool:
     marker = conf / ROLE_PENDING
     with directory_lock(conf):
         try:
-            if json.loads(marker.read_text()) != RESTORING:
+            if json.loads(marker.read_text()).get(RESTORING) is not True:
                 return False
-        except (OSError, ValueError):
+        except (OSError, ValueError, AttributeError):
             return False
         _standby_node(conf)
         marker.unlink()
@@ -850,6 +900,10 @@ def stage_role(conf: Path, state: Path, node: dict[str, Any], number: int) -> No
         publish_record(path, yaml.safe_dump(node, sort_keys=False), public=True)
     write_epoch(number, state)
     target = {"role": node["role"], "epoch": number, "address": node["address"]}
+    with suppress(OSError, ValueError, KeyError, TypeError):
+        # Until the installer has finished, a power cut must still be seen (BB-70).
+        held = json.loads((conf / ROLE_PENDING).read_text())
+        target |= {k: held[k] for k in (STEPPING_DOWN, TAKING_OVER) if k in held}
     publish_record(conf / ROLE_PENDING, json.dumps(target) + "\n")
 
 
@@ -979,7 +1033,8 @@ def promote(
             raise SystemExit("standby transfer interrupted; verify the copy first")
         if expected_epoch is not None and snapshot_epoch(replica) != expected_epoch:
             raise SystemExit("snapshot takeover number changed; retry failover check")
-        begin_role(conf, RESTORING)
+        before = max(snapshot_epoch(replica) or 0, epoch(state))
+        begin_role(conf, takeover_hold(before))
         try:
             manifest = (
                 restore_fn()

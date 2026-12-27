@@ -131,8 +131,8 @@ def heard_epoch(now: float, path: Path = PEER_FILE) -> int | None:
     return number if math.isfinite(age) and 0 <= age < FRESH_S else None
 
 
-def talk(key: bytes, own: int) -> None:
-    """Send this number and listen on the bridge until something fails."""
+def talk(key: bytes, own: int | None) -> None:
+    """Send this number, if any, and listen on the bridge until something fails."""
     raw = Path(f"/sys/class/net/{BRIDGE}/address").read_text().strip()
     with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETHERTYPE)) as s:
         s.bind((BRIDGE, ETHERTYPE))
@@ -141,7 +141,7 @@ def talk(key: bytes, own: int) -> None:
         while True:
             now = time.monotonic()
             if now >= due:
-                if not GATE_FAILED.exists():
+                if own is not None and not GATE_FAILED.exists():
                     s.send(me.say(own))
                 due = now + SEND_S
             s.settimeout(max(0.01, due - time.monotonic()))
@@ -161,7 +161,13 @@ def main() -> int:
     # Read once. A host that steps down stores the winner's number while it still
     # holds the address; saying that one would make the winner step down as well.
     # Every change of role ends in a restart, so the number is never out of date.
-    own, said = rp.epoch(STATE), ""
+    own: int | None = rp.epoch(STATE)
+    said = ""
+    if rp.cut_role_change(CONF) is not None:
+        # The power failed while this node changed roles, and it goes back to being
+        # the standby (BB-70). Its number can still be the higher one, and saying it
+        # would make the host that serves step down too: nobody would serve.
+        own = None
     while True:
         try:
             shared = rp.read_env(CONF / "secrets.env").get("NODES_KEY", "")

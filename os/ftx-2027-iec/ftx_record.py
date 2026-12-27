@@ -42,8 +42,11 @@ from pathlib import Path
 #: "euds", models/GeoChat.py "geochat", models/Chatrooms.py "chatrooms"). A
 #: device's own position is a point whose uid is the device's uid; a marker it
 #: dropped has another uid.
+#: The columns are "timestamp without time zone". PostgreSQL turned the UTC times
+#: OpenTAKServer gave it into its own TimeZone, the node's, when it stored them.
 POSITIONS_SQL = """
-SELECT to_char(p.timestamp, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS time_utc,
+SELECT to_char(p.timestamp AT TIME ZONE current_setting('TimeZone')
+                 AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS time_utc,
        e.callsign, p.device_uid, p.latitude, p.longitude, p.hae AS height_m,
        p.speed AS speed_mps, p.course AS course_deg, p.battery,
        p.location_source AS fix_source
@@ -52,7 +55,8 @@ SELECT to_char(p.timestamp, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS time_utc,
  ORDER BY p.timestamp, p.id
 """
 CHAT_SQL = """
-SELECT to_char(g.timestamp, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS time_utc,
+SELECT to_char(g.timestamp AT TIME ZONE current_setting('TimeZone')
+                 AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS time_utc,
        e.callsign AS sender, g.sender_uid,
        COALESCE(c.name, g.chatroom_id) AS room, g.remarks AS message,
        p.latitude, p.longitude

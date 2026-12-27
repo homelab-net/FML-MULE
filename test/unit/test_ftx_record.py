@@ -81,3 +81,13 @@ def test_only_a_devices_own_positions_count_and_the_query_is_read_only() -> None
     assert "p.uid = p.device_uid" in rec.POSITIONS_SQL  # not markers it dropped
     for sql in (rec.POSITIONS_SQL, rec.CHAT_SQL):
         assert sql.lstrip().upper().startswith("SELECT")
+
+
+def test_times_are_utc_wherever_the_node_is() -> None:
+    # PostgreSQL stores OpenTAKServer's UTC times in the node's own time zone, so
+    # a record made in Denver was 7 hours early and still said UTC (BB-106).
+    for sql, column in ((rec.POSITIONS_SQL, "p"), (rec.CHAT_SQL, "g")):
+        assert (
+            f"to_char({column}.timestamp AT TIME ZONE current_setting('TimeZone')"
+            " AT TIME ZONE 'UTC'," in " ".join(sql.split())
+        )

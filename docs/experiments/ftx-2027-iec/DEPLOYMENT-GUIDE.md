@@ -122,6 +122,8 @@ Quick start, which runs `os/ftx-2027-iec/install.sh --standard` from its copy
 of the branch. It installs the software for either role and puts the node in
 setup mode. The
 last lines it prints name the node's setup Wi-Fi, `FTX-SETUP-` and four letters.
+The Wi-Fi appears about a minute before the page opens. If the page does not
+open at once, wait a minute and try again.
 **That Wi-Fi is open** (Program Owner, 2026-12-18). Join it from a phone or
 laptop, open `https://ots.ftx.lan/setup/`, accept the certificate warning, and
 set the Wi-Fi password (12 to 63 characters). The page offers nothing else until
@@ -311,8 +313,12 @@ ran on, and `install.sh` refuses a file whose hash does not match.
 **Make the kit** on a Pi already installed, with internet, as root:
 
 ```sh
-sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_freeze.py kit --out /root/ftx-kit --debs
+sudo python3 /opt/fml-ftx/src/os/ftx-2027-iec/ftx_freeze.py kit --out /root/ftx-kit --debs
 ```
+
+Run it from `src`, not `repo`: only `src` has the history that goes into the kit
+(BB-107). `git -C /opt/fml-ftx/src rev-parse HEAD` must match `/opt/fml-ftx/repo/COMMIT`,
+or the kit is not what the node runs.
 
 Add `--halow DIR` to put the HaLow files in it too (section 5, step 2). That folder is
 not for publishing.
@@ -349,9 +355,10 @@ runner, the kit was made with `--debs`, a TAK host installed and passed the
 smoke test, then a fresh container with no network installed the kit's Debian
 packages, cloned the bundle, installed with `FML_FTX_KIT` and got the same
 Python packages and the same smoke result (CI job "FTX host on Debian 13
-arm64"). That used `install.sh --lab`, not `--standard`. Not tested: a Pi, its
-kernel, systemd starting the services, the rebuild above on a card, and a kit
-with HaLow.
+arm64"). That used `install.sh --lab`, not `--standard`. On 2026-12-26 the steps
+above rebuilt an x86 virtual machine with no internet, with `--standard`, and it
+started in setup mode with nothing failed. Not tested: a Pi, its kernel, the
+rebuild above on a card, and a kit with HaLow.
 
 ## 5. Connect the HaLow link (*bench-tested on two Pi 4s; no range test yet*)
 
@@ -1383,6 +1390,11 @@ Host startup and automatic takeover stay on hold while unresolved.
 A completed install can release the hold on a subsequent boot only if
 the role, index, number, rendered settings and live bridge address agree.
 This local check cannot establish that the other host stopped.
+If the power fails while a host steps down, the next start finishes the step
+by itself (BB-70). If it fails while the standby takes over, the next start makes
+that node the standby again. It then waits the full three minutes of silence and
+takes over if the host is still gone (BB-67). The rest of this section is for a
+hold that stays longer than five minutes after a start.
 
 If a gateway radio was replaced during restore, verify the new radio on
 the returning node. The role update keeps the latest saved radio name.

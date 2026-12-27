@@ -498,7 +498,13 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
         "tmp": str(tmp_path),
         "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
     }
-    fragment = 'say() { echo "$*"; }\n' + fragment
+    helpers = "".join(
+        f"{name}() {{"
+        + installer.split(f"\n{name}() {{", 1)[1].split("\n}\n", 1)[0]
+        + "\n}\n"
+        for name in ("keep_line", "swap_in")
+    )
+    fragment = 'say() { echo "$*"; }\n' + helpers + fragment
     private = conf / "secrets.env"
     private.chmod(0o600)
     for _ in range(2):
@@ -1486,7 +1492,7 @@ def test_a_takeover_whose_restore_fails_can_run_again(tmp_path: Path) -> None:
         rp.promote(replica, conf, state, lambda: None, fails)
     assert not marker.exists()
     # A power cut in the restore leaves the hold; the next check releases it.
-    rp.begin_role(conf, rp.RESTORING)
+    rp.begin_role(conf, rp.takeover_hold(0))
     assert rp.release_failed_restore(replica, conf)
     assert not marker.exists()
     # A step down, or a takeover whose role is already written, is not undone.

@@ -354,6 +354,65 @@ def test_the_standby_promotes_after_three_silent_minutes(
     assert promoted == [1]
 
 
+def test_a_takeover_cut_by_a_power_failure_is_begun_again(tmp_path: Path) -> None:
+    """BB-67: a restart forgets what was heard on LoRa, and the host is still gone."""
+    state = _standby_files(tmp_path)
+    beat = tmp_path / "heartbeat.json"
+    outage = tmp_path / "outage.json"
+    begun = state / fo.TAKEOVER_BEGUN
+
+    def run(
+        now: float, cut: bool = False, answers: bool = False, since: float = 5.0
+    ) -> str:
+        def promote(number: int) -> int:
+            if cut:
+                raise KeyboardInterrupt
+            return number + 1
+
+        return fo.step(
+            now,
+            STANDBY,
+            DEP,
+            probe=lambda _a: answers,
+            rp=rp,
+            promote=promote,
+            step_down=lambda _hb: None,
+            state=state,
+            outage_file=outage,
+            heartbeat_file=beat,
+            listening=lambda: since,
+        )["action"]
+
+    def power_cut() -> None:
+        beat.write_text(json.dumps(hb(NOW)))
+        outage.write_text(json.dumps({"halow_down_since": NOW}))
+        with pytest.raises(KeyboardInterrupt):
+            run(NOW + S + 1, cut=True)
+        beat.unlink()
+        outage.unlink()  # both are in /run
+
+    # A standby that only restarted, with no takeover begun, still waits.
+    assert [run(t) for t in (10, 11 + S, 900)] == ["wait"] * 3
+    outage.unlink()
+    power_cut()
+    # The host gets the full silence again, on both paths.
+    assert run(10) == "wait"
+    assert run(9 + S) == "wait"
+    assert run(11 + S, since=50.0) == "wait"  # its own radio came up later
+    assert run(11 + S) == "promote"
+    assert not begun.exists()
+    # One sign of the host ends it: on HaLow, or on LoRa.
+    power_cut()
+    assert run(10, answers=True) == "wait"
+    assert not begun.exists()
+    assert [run(t) for t in (20, 21 + S)] == ["wait"] * 2
+    outage.unlink()
+    power_cut()
+    beat.write_text(json.dumps(hb(12.0)))
+    assert run(20) == "wait"
+    assert not begun.exists()
+
+
 def test_halow_coming_back_resets_the_wait(tmp_path: Path) -> None:
     state = _standby_files(tmp_path)
     beat = tmp_path / "hb.json"
@@ -969,6 +1028,153 @@ def test_a_takeover_the_old_host_beat_goes_back_to_standby(
     pending = json.loads((conf / "role.pending").read_text())
     assert (pending["role"], pending["epoch"]) == ("access", number)
     assert ran[-1][-1] == "--configure"
+
+
+class PowerCutError(BaseException):
+    """The power fails here: nothing after this line runs."""
+
+
+def _stopped_step_down(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple:
+    """Set up a host told to step down, and return what a check needs and does."""
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    conf.mkdir()
+    state.mkdir()
+    (conf / "node.yml").write_text(yaml.safe_dump(HOST))
+    (conf / "deployment.yml").write_text(yaml.safe_dump(DEP))
+    rp.write_epoch(3, state)
+    gate_file = tmp_path / "gate.json"
+    gate_file.write_text(json.dumps({"action": "step_down", "epoch": 4}))
+    monkeypatch.setattr(fo, "CONF", conf)
+    monkeypatch.setattr(fo, "STATE", state)
+    monkeypatch.setattr(fo, "GATE_STATE", gate_file)
+    monkeypatch.setattr(fo, "FAILOVER_STATE", tmp_path / "failover.json")
+    monkeypatch.setattr(fo, "step", partial(fo.step, state=state, gate_file=gate_file))
+    monkeypatch.setattr(fo, "_load", lambda name: rp if name == "ftx_replica" else rd)
+    monkeypatch.setattr(fo, "keep_address", lambda *_args: None)
+    monkeypatch.setattr(rp, "_boot_id", lambda: "first")
+    monkeypatch.setattr(rp, "export", lambda **_kw: None)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(rp, "_run", ran.append)
+    return conf, state, gate_file, ran
+
+
+@pytest.mark.parametrize("cut", ["export", "stage_role", "write_epoch", "_run"])
+def test_a_step_down_that_lost_power_is_finished_at_the_next_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: str
+) -> None:
+    """BB-70: every later check stopped at "role change unresolved"."""
+    conf, state, gate_file, ran = _stopped_step_down(tmp_path, monkeypatch)
+    real = getattr(rp, cut)
+
+    def lost(*args: object, **_kwargs: object) -> None:
+        if cut == "_run" and "--configure" not in args[0]:  # type: ignore[operator]
+            return
+        raise PowerCutError
+
+    monkeypatch.setattr(rp, cut, lost)
+    with pytest.raises(PowerCutError):
+        fo.main(["check"])
+    monkeypatch.setattr(rp, cut, ran.append if cut == "_run" else real)
+    # In the same start another check leaves it alone.
+    with pytest.raises(SystemExit, match="unresolved"):
+        fo.main(["check"])
+    gate_file.unlink()  # /run is empty after a restart
+    ran.clear()
+    monkeypatch.setattr(rp, "_boot_id", lambda: "second")
+    # It takes no address meanwhile, whatever its number (run_gate is not asked).
+    monkeypatch.setattr(fo, "run_gate", lambda *_a, **_kw: pytest.fail("asked"))
+    assert fo.main(["gate"]) == 1
+    assert fo.main(["check"]) == 0
+    node = yaml.safe_load((conf / "node.yml").read_text())
+    assert (node["role"], node["index"]) == ("access", 2)
+    assert rp.epoch(state) == 4
+    pending = json.loads((conf / "role.pending").read_text())
+    assert (pending["role"], pending["epoch"]) == ("access", 4)
+    assert ran[-1][-1] == "--configure"
+
+
+@pytest.mark.parametrize("cut", ["write_epoch", "configure"])
+def test_a_takeover_cut_after_its_restore_goes_back_to_standby(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: str
+) -> None:
+    """The old host may serve again by now: this node must not come up over it."""
+    conf, state, gate_file, ran = _stopped_step_down(tmp_path, monkeypatch)
+    gate_file.unlink()
+    own = {"role": "access", "index": 2, "address": "10.77.0.2", "name": "mule-2"}
+    (conf / "node.yml").write_text(yaml.safe_dump(own))
+    rp.write_epoch(4, state)
+    replica = state / "replica"
+    replica.mkdir(exist_ok=True)
+    (replica / rp.MANIFEST).write_text(json.dumps({"epoch": 5, "created": 0}))
+
+    def lost(*_args: object, **_kwargs: object) -> None:
+        raise PowerCutError
+
+    def take_over() -> None:
+        rp.promote(
+            replica,
+            conf,
+            state,
+            configure=lost if cut == "configure" else lambda: None,
+            restore_fn=lambda: {"epoch": 5},
+        )
+
+    with monkeypatch.context() as patched:
+        if cut == "write_epoch":
+            patched.setattr(rp, "write_epoch", lost)
+        with pytest.raises(PowerCutError):
+            take_over()
+    assert yaml.safe_load((conf / "node.yml").read_text())["role"] == "authority"
+    with pytest.raises(SystemExit, match=r"unresolved|not the configured standby"):
+        fo.main(["check"])  # in the same start the installer may still be at work
+    monkeypatch.setattr(rp, "_boot_id", lambda: "second")
+    monkeypatch.setattr(fo, "run_gate", lambda *_a, **_kw: pytest.fail("asked"))
+    assert fo.main(["gate"]) == 1
+    ran.clear()
+    assert fo.main(["check"]) == 0
+    node = yaml.safe_load((conf / "node.yml").read_text())
+    assert (node["role"], node["address"]) == ("access", "10.77.0.2")
+    # The number from before, or the old host's heartbeats would count as too old.
+    assert rp.epoch(state) == 5
+    pending = json.loads((conf / "role.pending").read_text())
+    assert (pending["role"], pending["epoch"]) == ("access", 5)
+    assert ran[-1][-1] == "--configure"
+
+
+def test_a_step_down_that_fails_again_is_tried_once_in_each_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It would have stopped the services and copied the data every 15 s."""
+    conf, state, _gate_file, ran = _stopped_step_down(tmp_path, monkeypatch)
+    hold = {"stepping_down": {"boot": "earlier", "epoch": 2}}
+    (conf / "role.pending").write_text(json.dumps(hold))
+
+    def full(**_kw: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(rp, "export", full)
+    with pytest.raises(OSError, match="disk full"):
+        fo.main(["check"])
+    tried = len(ran)
+    with pytest.raises(SystemExit, match="unresolved"):
+        fo.main(["check"])
+    assert len(ran) == tried
+    monkeypatch.setattr(rp, "_boot_id", lambda: "second")
+    monkeypatch.setattr(rp, "export", lambda **_kw: None)
+    assert fo.main(["check"]) == 0
+    assert rp.epoch(state) == 2
+
+
+def test_a_finished_step_down_waits_for_its_own_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The installer has run: check-role closes this change, not a second run."""
+    conf, _state, _gate_file, ran = _stopped_step_down(tmp_path, monkeypatch)
+    marker = {"role": "access", "epoch": 3, "stepping_down": {"boot": "x", "epoch": 3}}
+    (conf / "role.pending").write_text(json.dumps({**marker, "installed_boot": "x"}))
+    with pytest.raises(SystemExit, match="unresolved"):
+        fo.main(["check"])
+    assert not ran
 
 
 def test_every_mesh_radio_must_have_joined() -> None:

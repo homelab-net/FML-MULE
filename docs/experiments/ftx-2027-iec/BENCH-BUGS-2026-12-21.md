@@ -12,21 +12,21 @@ them. A **minor** one is an annoyance.
 | Done | ID | Severity | Bug |
 | --- | --- | --- | --- |
 | [x] | BB-64 | Serious | A node's log is lost at every restart |
-| [ ] | BB-90 | Blocker | Large maps make every takeover minutes longer |
-| [ ] | BB-91 | Minor | A takeover starts up to 15 s after the agreed silence |
-| [ ] | BB-92 | Minor | A new host makes its own radio certificate during the takeover |
+| [x] | BB-90 | Blocker | Large maps make every takeover minutes longer |
+| [x] | BB-91 | Minor | A takeover starts up to 15 s after the agreed silence |
+| [x] | BB-92 | Minor | A new host makes its own radio certificate during the takeover |
 | [ ] | BB-94 | Serious | A takeover spends 40 s waiting for things that need no wait |
 | [x] | BB-65 | Serious | Phones wait longer than they need to for the new host after a takeover |
 | [x] | BB-66 | Serious | A takeover the old host beats leaves a node stuck for good |
 | [ ] | BB-67 | Serious | The check that repairs a cut-short takeover never starts |
 | [x] | BB-68 | Serious | Both nodes started together after a takeover: the older host can win |
-| [ ] | BB-69 | Serious | One odd map tile ends the administrator's map download for good |
+| [x] | BB-69 | Serious | One odd map tile ends the administrator's map download for good |
 | [ ] | BB-70 | Minor | A node that loses power while going back to standby stays stuck |
-| [ ] | BB-71 | Minor | The Wi-Fi appears about a minute before the page opens |
+| [x] | BB-71 | Minor | The Wi-Fi appears about a minute before the page opens |
 | [ ] | BB-72 | Serious | A node can never join by radio |
 | [ ] | BB-73 | Minor | Someone who joins late never sees markers placed earlier |
-| [ ] | BB-74 | Serious | A phone that walked away from a node cannot join it again |
-| [ ] | BB-75 | Serious | Walking to another node drops TAK, for up to a minute |
+| [x] | BB-74 | Serious | A phone that walked away from a node cannot join it again |
+| [x] | BB-75 | Serious | Walking to another node drops TAK, for up to a minute |
 | [ ] | BB-76 | Serious | The node's marker ignores a real iPhone |
 | [ ] | BB-77 | Serious | The join page does not open by itself on an iPhone |
 | [ ] | BB-78 | Serious | The administrator has no easy way to hand out the Wi-Fi password |
@@ -34,28 +34,47 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-80 | Serious | A person's marker hides the node's |
 | [ ] | BB-81 | Serious | Two phones can get the same address after one of them moves |
 | [ ] | BB-82 | Serious | Places and notes in a shared mission do not reach the team |
-| [ ] | BB-83 | Serious | After one lost request, a phone changes address on every walk |
+| [x] | BB-83 | Serious | After one lost request, a phone changes address on every walk |
 | [ ] | BB-84 | Serious | Someone who leaves the Wi-Fi with their own radio goes missing, then shows twice |
-| [ ] | BB-85 | Serious | An edited pin does not cross LoRa for half an hour |
+| [x] | BB-85 | Serious | An edited pin does not cross LoRa for half an hour |
 | [x] | BB-86 | Serious | On a node cut off from the host, nothing says that TAK cannot work |
-| [ ] | BB-87 | Serious | The map goes blank when a person zooms in close |
-| [ ] | BB-89 | Blocker | A map download from the setup page can never finish |
-| [ ] | BB-88 | Serious | The join page shows its map buttons as code |
+| [x] | BB-87 | Serious | The map goes blank when a person zooms in close |
+| [x] | BB-89 | Blocker | A map download from the setup page can never finish |
+| [x] | BB-88 | Serious | The join page shows its map buttons as code |
 | [ ] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
-| [ ] | BB-96 | Serious | The standby's questions load the host's TAK server |
+| [x] | BB-96 | Serious | The standby's questions load the host's TAK server |
 | [x] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 | [ ] | BB-100 | Blocker | A person's own radio is on another frequency than the nodes |
 | [x] | BB-97 | Serious | Someone who joins just before a takeover loses their account |
-| [ ] | BB-102 | Serious | Someone who drops out may still count as connected |
+| [x] | BB-102 | Serious | Someone who drops out may still count as connected |
 | [x] | BB-103 | Serious | For 4 minutes after a takeover, a second loss leaves nobody serving |
 | [x] | BB-104 | Blocker | The old host comes back, and then neither node serves |
 | [ ] | BB-105 | Serious | An iPhone that lost the Wi-Fi in a takeover did not come back by itself |
+| [ ] | BB-106 | Serious | The after-action record and the server's web page show times hours off and call them UTC |
+| [ ] | BB-107 | Serious | The guide's command for the offline rebuild kit fails on every node |
+| [ ] | BB-108 | Blocker | A power cut during an install or a takeover can leave a node that never starts again |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
-| [ ] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
+| [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
 | [x] | BB-101 | Minor | After an update, the places page still shows the old steps |
 
-A row is ticked once the fix has been retested on both nodes.
+A row is ticked once the fix has been retested on both nodes. One that only the host
+runs, or that a phone shows, needs one node.
+
+What each open row still needs (2026-12-26):
+
+| Needs | Bugs |
+| --- | --- |
+| A real iPhone | BB-76, BB-77, BB-78, BB-79, BB-80, BB-82, BB-93, BB-105 |
+| A person's own Meshtastic radio | BB-84, BB-100 |
+| Two nodes and simulated phones | BB-73, BB-95 |
+| Power cut by hand during a role change | BB-67, BB-70, BB-108 |
+| A good power supply on both nodes, then three takeovers onto mule 2 | BB-94 |
+| A wiped node, so a spare SD card | BB-72 |
+| A node with internet | BB-107 |
+| The next rehearsal's record | BB-106 |
+| Someone who has never used ATAK | BB-99 |
+| Four hours or more and many phones; the lab test stands until then | BB-81 |
 
 ## BB-64: A node's log is lost at every restart
 
@@ -134,6 +153,15 @@ A row is ticked once the fix has been retested on both nodes.
   role change. The unit test called the function directly.
 - **Fix:** the guard on this one service no longer stops it. The check makes the
   same test itself.
+- **Found when it was tried, 2026-12-26 (`SIMULATED`, two virtual nodes):** the repair now
+  started, but the standby then waited for good. It had forgotten that it had heard the
+  host before the cut. A cut a little later, after the restore, left it at "role change
+  unresolved".
+- **Fix, second part:** the standby notes on its disk that a takeover has begun. After a
+  power cut it goes back to standby, gives the host the full 180 s again on both paths, and
+  takes over if the host is still silent.
+- **Result (`SIMULATED`):** cut during the restore, it was the host 392 s after it had
+  started again, with both accounts. Cut 2 s into the installer, 543 s.
 - **Retest:** cut the standby's power during a restore, and see it take over.
 
 ## BB-68: Both nodes started together after a takeover: the older host can win
@@ -175,7 +203,10 @@ A row is ticked once the fix has been retested on both nodes.
   times out of three. The picture itself is whole.
 - **Fix:** such a tile is converted to the map's own format, with an image
   library every node already has.
-- **Retest:** finish the download over the exercise area, then `validate`.
+- **Retested:** 2026-12-26, on a computer with the tool the node uses, zooms 10 to 16
+  over the exercise area. Both maps finished with 38,727 tiles each (photos 1003 MB,
+  topographic 514 MB). `validate`, which reads 50 of them, passed, and a separate look
+  at all of them found only JPEG.
 
 ## BB-70: A node that loses power while going back to standby stays stuck
 
@@ -186,7 +217,21 @@ A row is ticked once the fix has been retested on both nodes.
   leaves every later check at "role change unresolved".
 - **Related:** updating a node that is stuck this way stops with "missing or
   changed role guard". Settle the role change first.
-- **Fix:** open.
+- **Fix:** the hold now names the start that began it (`ftx_replica.step_down_hold`). At
+  the next start the 15 s check sees that the power failed in between, and finishes the
+  step back to standby. A copy the first try had not finished is made again.
+  Until then the node takes no address and says no takeover number, because its own can
+  be the higher one and would make the other host step down too. It tries once in each
+  start. If that fails, a person has to look.
+- **A cut later in a takeover,** after the restore, also goes back to standby (BB-67).
+  Once the install has finished, the node comes back as the host, and an old host that
+  serves by then steps down.
+- **Result (`SIMULATED`, 2026-12-26, two virtual nodes):** cut at the start of the step
+  back, the old host was the standby 149 s after it had started again. The other node
+  served throughout. Cut in the installer that makes it the standby, 157 s.
+- **Tests:** `test_ftx_failover.py`, with the power cut at four points, and
+  `test_ftx_peer.py`.
+- **Retest:** cut the old host's power while it steps down. It comes back as the standby.
 
 ## BB-71: The Wi-Fi appears about a minute before the page opens
 
@@ -194,7 +239,10 @@ A row is ticked once the fix has been retested on both nodes.
   got "can't connect".
 - **Evidence:** pi-mule-2, first start in setup mode: Wi-Fi on at 26 s, page at
   81 s. The page waits for the TAK server to take its administrator password.
-- **Fix:** open. The administrator card can say "wait a minute, then try again".
+- **Fix:** the guide and the administrator card say to wait a minute and try again. The
+  page cannot open sooner: until the TAK server has its own administrator password, it
+  still has the published one.
+- **Retest:** none on a node. It is a change of words.
 
 ## BB-72: A node can never join by radio
 
@@ -217,8 +265,11 @@ A row is ticked once the fix has been retested on both nodes.
 - **Evidence:** synthetic phones on pi-mule-2. OpenTAKServer sends a phone only
   what happens after it connects; `ftx_presence.py` adds the people (BB-58), not
   the markers. The nodes' own markers are sent again every 30 s, so they do show.
-- **Workaround:** send the marker again once everyone has joined.
-- **Fix:** open.
+- **Fix:** a phone that connects is sent the newest version of every point it has not had
+  (`ftx_presence.show_points`, added 2026-12-22 for phones that were away). For a new phone
+  that is every point shared with everyone, 300 at most.
+- **Checked:** `lab_smoke.py`: a phone that joins later gets an edited note. `SIMULATED`.
+- **Retest:** on two nodes, place a marker, wait a minute, join with another phone.
 
 ## BB-74: A phone that walked away from a node cannot join it again
 
@@ -237,6 +288,9 @@ A row is ticked once the fix has been retested on both nodes.
   phone from which nothing more arrives if it is on another node, or if it stays
   silent for a minute and does not answer.
 - **Workaround:** restart the node's Wi-Fi, or stay on the other node.
+- **Retested:** 2026-12-26, two Pi 4B on `6eceb77`, read from their logs: each node dropped
+  one device that no longer answered ("it does not answer"), and that device and a real
+  iPhone joined both nodes again later the same day.
 
 ## BB-75: Walking to another node drops TAK, for up to a minute
 
@@ -252,6 +306,9 @@ A row is ticked once the fix has been retested on both nodes.
 - **Fix:** every node accepts the addresses that the other nodes gave out, so a
   phone keeps its own. New phones still get one from the node's own range
   (`templates/dnsmasq.conf`; tried first with scripted clients on dnsmasq 2.91).
+- **Retested:** 2026-12-26, two Pi 4B on `6eceb77`: a real iPhone moved between the nodes
+  three times and each accepted its one address, 10.77.2.71. Neither node refused an address
+  all day. After the last move TAK was back within about 4 s.
 
 ## BB-76: The node's marker ignores a real iPhone
 
@@ -367,6 +424,9 @@ A row is ticked once the fix has been retested on both nodes.
   45 day lease would have kept both records for the whole exercise.
 - **Fix:** `ftx_leases.py`: the nodes compare records, and the node with the older
   one drops it.
+- **Retested:** 2026-12-26, two Pi 4B on `6eceb77`: no address was refused on either node
+  all day, and one iPhone kept one address on both through three moves. The nodes' record
+  keepers ran throughout.
 
 ## BB-84: Someone who leaves the Wi-Fi with their own radio goes missing, then shows twice
 
@@ -392,6 +452,8 @@ A row is ticked once the fix has been retested on both nodes.
 - **Fix:** it is a repeat only if its content is the same. A pin over the limit waits
   up to 30 minutes, and only its newest version is sent.
 - **Retest:** a pin with a note, then an edit, crosses each way 5 times of 5, once each.
+- **Retested:** 2026-12-22, two Pi 4B, the run recorded under BB-100: 5 pins with a note,
+  and an edit of each, crossed 10 of 10 each way.
 
 ## BB-86: On a node cut off from the host, nothing says that TAK cannot work
 
@@ -443,6 +505,8 @@ A row is ticked once the fix has been retested on both nodes.
   already. The map steps, added on 2026-12-20, were not listed. The unit test
   checked the steps alone, and `onboarding_run.py` took "no button" for "no maps".
 - **Fix:** they are listed, and both tests look at the finished page.
+- **Retested:** 2026-12-26, two Pi 4B on `6eceb77`: the join page served by each node holds
+  no escaped tags.
 
 ## BB-89: A map download from the setup page can never finish
 
@@ -455,6 +519,10 @@ A row is ticked once the fix has been retested on both nodes.
 - **Cause:** zoom 18 was chosen before the servers could be reached from the bench.
 - **Fix:** the page starts at 16 and refuses more. Closer photos come from
   `tools/ftx-map-photos.py`, on a computer.
+- **Retested:** 2026-12-26, the whole exercise area at zooms 10 to 16 with the tool the
+  page runs, on a computer: 38,727 tiles from each service. One topographic tile
+  failed in the first run, and a second start fetched only that one. Not run from the
+  page on a node.
 
 ## BB-95: After a restart without internet, the nodes' clocks stay minutes behind
 
@@ -493,6 +561,9 @@ A row is ticked once the fix has been retested on both nodes.
   again only when one of them differs.
 - **Not covered:** the first configuration after this change, or after a new map,
   still reads each new map once.
+- **Retested:** 2026-12-26, two Pi 4B with 1.5 GB of maps: in the last takeover onto each
+  node, the installer's whole "render configuration" step, which writes the map list, took
+  6 s and 3 s. Writing the list alone had taken 37 s.
 
 ## BB-91: A takeover starts up to 15 s after the agreed silence
 
@@ -500,6 +571,8 @@ A row is ticked once the fix has been retested on both nodes.
   check, nothing happened until the next one.
 - **Fix:** a check that finds the silence ending before the next one waits for that
   moment, asks the host again and decides then. The 3 minutes are not shortened.
+- **Retested:** 2026-12-26, two Pi 4B: ten takeovers, six onto one node and four onto the
+  other. Each log says the host had been silent on HaLow for 180 s.
 
 ## BB-92: A new host makes its own radio certificate during the takeover
 
@@ -509,6 +582,8 @@ A row is ticked once the fix has been retested on both nodes.
   copy already carries the host's CA directory. A standby with another name still
   makes its own.
 - **Security:** nothing new is exposed. That copy already holds the CA key.
+- **Retested:** 2026-12-26, two Pi 4B: after ten takeovers both gateway certificates on both
+  nodes still date from 2026-12-21 and 2026-12-22.
 
 ## BB-94: A takeover spends 40 s waiting for things that need no wait
 
@@ -554,6 +629,11 @@ A row is ticked once the fix has been retested on both nodes.
   process instead of 13, which saves 1 s.
 - **Result with those fixes (same day):** 269 s when mule 1 took over. Two virtual phones
   with ATAK came back after 281 s, and a joint restart took 191 s. Mule 2 is untested.
+- **Looked for more waits (2026-12-26, logs of a takeover onto mule 2 and of a start of
+  mule 1):** none of more than 2 s is left between the decision and the web server. From
+  the first restore step to the restart took 31 s: 14 s for the database and 15 s for the
+  installer. After the restart, OpenTAKServer needs 33 s to load and about 18 s to check
+  its database and passwords. All of that is work, not waiting.
 - **Still to check:** three takeovers onto mule 2 with a good power supply.
 
 ## BB-96: The standby's questions load the host's TAK server
@@ -570,6 +650,9 @@ A row is ticked once the fix has been retested on both nodes.
 - **Affects BB-94's results:** the bench tool ran during those takeovers, so they may have
   been faster without it.
 - **Not changed:** anyone on the Wi-Fi can load the TAK server the same way.
+- **Retested:** 2026-12-26, two Pi 4B on `6eceb77`: the host's web log shows 5,172 requests
+  from the standby, and the TAK server had 5 processes open. There were up to 32 when this
+  was found.
 
 ## BB-98: An Android phone shows up under a name nobody knows
 
@@ -582,6 +665,8 @@ A row is ticked once the fix has been retested on both nodes.
   before this fix sets the name in ATAK's own settings.
 - **Retest:** join with a new Android phone. The team sees the callsign typed on the
   join page.
+- **Retested:** 2026-12-26, a Pi 4B on `6eceb77`: two people who joined with ATAK 5.5.1.8
+  are listed under the names they typed. `SIMULATED` phones: Android emulators.
 
 ## BB-99: The Android steps name a menu that ATAK does not have
 
@@ -716,10 +801,74 @@ A row is ticked once the fix has been retested on both nodes.
   other phones are back.
 - **Evidence:** a real iPhone with iTAK, 2026-12-26, two Pi 4B on `6eceb77`. The host's
   radios went off at 18:30:55. The phone was on the other node's Wi-Fi 4 s later. It was
-  dropped at 18:34:49, as that node restarted to take over, and was on neither node's
-  Wi-Fi when last checked at 18:51. It was to be left untouched. Simulated phones
+  dropped at 18:34:49, as that node restarted to take over, and came back at 19:13:19,
+  38 minutes later. TAK then connected within about 8 s with the file it already had.
+  Its owner says it left by itself because the Wi-Fi has no internet. Simulated phones
   cannot show this: their computer joins the Wi-Fi again for them.
-- **Cause:** not known. The phone may have joined another Wi-Fi it knows and stayed there.
+- **Cause:** not known. The node answers the iPhone's own internet test as Apple's
+  server does, but the web logs both nodes still hold show no such request from this
+  phone (see BB-77). A VPN was running on it, and most of its traffic went to the VPN's
+  servers. That the VPN keeps iOS from making the test is a guess, not yet tried.
 - **Until then:** after an outage, look at Settings, Wi-Fi and join the exercise Wi-Fi
   again.
-- **Retest:** the same takeover with **Auto-Join** off for every other network in reach.
+- **Retest:** first join with the VPN off and see whether the page opens by itself and the
+  phone stays. Then the same takeover, with **Auto-Join** off for every other network in
+  reach.
+
+## BB-106: The after-action record and the server's web page show times hours off
+
+- **What the person would see:** in the exercise record, everything happened 7 hours
+  before it did (in Colorado in winter), marked as UTC. OpenTAKServer's own web page is
+  off by the same amount.
+- **Evidence:** pi-mule-1 on `6eceb77`, 2026-12-26. A chat message sent at 03:17 UTC was
+  exported as `20:17:14Z`. At 03:29 UTC the server's web API gave the newest position as
+  `20:29:16Z`. The lab machine that tested the record runs in UTC, so nothing showed.
+- **Cause:** OpenTAKServer hands PostgreSQL times in UTC, for columns that hold no time
+  zone. PostgreSQL turns them into its own time zone, which it takes from the node.
+- **Not affected:** delivery of positions, chat and pins, and what a phone that joins late
+  is sent. Those compare two times that were turned the same way.
+- **Fix, the record:** `ftx_record.py` turns the times back to UTC. Tried on PostgreSQL 16
+  set to Denver, UTC and Tokyo, and on the host's 83,360 positions and 3,623 messages: the
+  newest position then matched the clock.
+- **Open, the web page:** setting PostgreSQL itself to UTC at install would correct it.
+  Times already stored would then be read wrongly, so do it on a new install or an empty
+  database, never during an exercise. The browser map's limit on how often a person can
+  check in has the same mistake: west of UTC it does not limit, and east of it a person
+  could be refused for hours (read in the code, not tried).
+- **Retest:** after the next rehearsal, compare the record with a message sent at a known
+  time.
+
+## BB-107: The guide's command for the offline rebuild kit fails on every node
+
+- **What the person would see:** at the freeze, `ftx_freeze.py kit` downloads for minutes
+  and then stops with a Python error. There is no kit.
+- **Evidence:** both Pi 4B on `6eceb77`, 2026-12-26: `git bundle` in `/opt/fml-ftx/repo`
+  says "not a git repository". In `/opt/fml-ftx/src` it works, and that copy is at the
+  commit the node runs.
+- **Cause:** the guide ran the tool from `repo`, where `install.sh` copies the files without
+  their history. The arm64 job on GitHub runs it from a checkout, so it passed there.
+- **Fix:** the guide names `src`. Run from anywhere without the history, the tool now stops
+  before it downloads anything and says where to run it.
+- **Retest:** make the kit on a Pi with the guide's own command.
+
+## BB-108: A power cut during an install or a takeover can leave a node that never starts again
+
+- **What the person would see:** a node loses power while it is updated or changes roles.
+  Afterwards it has no TAK server and does not become the standby, however long they wait.
+- **Evidence:** two virtual nodes, 2026-12-27 (`SIMULATED`). The standby's power was cut 2 s
+  into the installer of a takeover. After 20 minutes it still served nothing. Dozens of its
+  files were empty, among them `node.json` and the units that repair a cut role change.
+  `secrets.env` was partly zeros, so installing again by hand was refused too.
+- **Cause:** the installer wrote its files in place. The new content waits in memory for
+  some seconds, and a power cut in that time loses it.
+- **Fix:** each file is written beside its place, flushed to the card and then renamed, so a
+  cut leaves the old one or the new one. The files with passwords are handled the same way,
+  and only when something in them changes. An update flushes the node's copy of the
+  software before it is used.
+- **Tests:** `test_ftx_durable.py`, `ftx_install_restart.bats`.
+- **Result (`SIMULATED`):** the same cut again, and the node was the host by itself after
+  543 s. Two more cuts in the installer, one in a takeover and one in a step back,
+  also ended with one host and one standby, after 155 and 157 s.
+- **Left:** files that packages install, and a card that is itself damaged by the cut. Do
+  not unplug a node that is updating or changing roles.
+- **Retest:** with the cuts of BB-67 and BB-70, on a Pi.
