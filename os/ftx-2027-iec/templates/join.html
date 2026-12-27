@@ -11,6 +11,8 @@ li { margin: .5rem 0; } small { color: #555; }
 .tabs a, .button { display: inline-block; padding: .7rem 1rem; margin: .2rem .3rem .2rem 0; border: 2px solid #1a4f8a; border-radius: 8px; text-decoration: none; color: #1a4f8a; }
 .tabs a.on, .button { background: #1a4f8a; color: #fff; }
 .admin { float: right; margin: .3rem 0 0 .6rem; padding: .35rem .7rem; border: 1px solid #555; border-radius: 6px; color: #555; font-size: .85rem; text-decoration: none; }
+button { font: inherit; padding: .6rem 1.1rem; margin-right: .4rem; }
+summary { padding: .5rem 0; font-weight: 600; }
 .note { border-left: 4px solid #b26a00; padding: .3rem .8rem; }
 code { font-size: 1.05em; }
 </style>
@@ -42,11 +44,14 @@ You already accepted this network's certificate for <code>ots.${domain}</code>. 
 Safari asks again, check that address, then select Show Details and visit the
 website.</li>
 <li>On the next page, type your callsign and the exercise code, then select
-<b>Join</b>. Your file downloads.</li>
+<b>Join</b>. Your file downloads, and that page shows what is left.</li>
+</ol>
+<details><summary>I have my file already</summary>
+<ol data-steps>
 <li>Open iTAK. Go to Settings, Network, Servers, the plus sign, then <b>Upload
 Server Package</b>, and pick the file from Downloads.</li>
 <li>Allow <b>Local Network</b> and <b>Location</b> if asked.</li>
-</ol>
+</ol></details>
 ${map_steps_iphone}
 </section>
 
@@ -59,27 +64,33 @@ ${map_steps_iphone}
 You already accepted this network's certificate for <code>ots.${domain}</code>. If
 the browser asks again, check that address, then select Advanced and continue.</li>
 <li>On the next page, type your callsign and the exercise code, then select
-<b>Join</b>. Your file downloads.</li>
+<b>Join</b>. Your file downloads, and that page shows what is left.</li>
+</ol>
+<details><summary>I have my file already</summary>
+<ol data-steps>
 <li>Open ATAK once, accept its terms and let it reach its map.</li>
 <li>Back in Chrome, tap the three dots, then <b>Downloads</b>. Beside the file, tap
 the three dots, <b>Share</b>, then <b>ATAK</b>.</li>
-</ol>
+</ol></details>
 ${map_steps_android}
 </section>
 
-<h2>Check that it works</h2>
-<ol>
+<h2>Are you connected?</h2>
+<div id="phone-check"><ol>
 <li>Your own position appears on the map in your TAK app.</li>
 <li>Send a message to <b>All Chat Rooms</b> and ask someone to answer.</li>
-</ol>
+</ol></div>
 <p>Once your app is connected, <b>http://go.${domain}</b> opens the browser map.</p>
 
 <p class="note">Stop and ask the administrator if you have no exercise code, or if
 your TAK app shows a certificate warning. This page never asks for a password.</p>
 
+<p><a href="https://ots.${domain}/away.html">Going out of Wi-Fi range with your own
+radio</a></p>
 <p><a href="http://status.${domain}/index.html">Maps, browser access, radios, privacy and service
 status</a></p>
 
+<script src="/phone-check.js"></script>
 <script>
 // Show one phone's steps. Without JavaScript both stay visible.
 const tabs = document.querySelectorAll("[data-tab]");

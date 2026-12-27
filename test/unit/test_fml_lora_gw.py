@@ -2581,3 +2581,23 @@ def test_a_pin_and_its_edit_cross_from_the_host_to_a_cut_off_node() -> None:
         assert isinstance(down, gw.TakOut) and note.encode() in down.xml
         up = over(cut_off, host, noted(note, i, "theirs"), 60.0 * i)
         assert isinstance(up, gw.TakOut) and note.encode() in up.xml
+
+
+def test_a_radio_with_the_newer_tak_format_is_listed(tmp_path: Path) -> None:
+    """B-19: its messages are not read, and nothing said so."""
+    from types import SimpleNamespace as NS
+
+    g = gw.Gateway.__new__(gw.Gateway)
+    g.a, g.newer = NS(heard=str(tmp_path / "heard.json")), {}
+    g.tr = NS(node_seen={NODE: ("Ann", "u1", time.monotonic(), False)})
+    g.note_newer("!0000beef", {"longName": "Eve"})
+    g.note_newer(NODE, {})
+    g.note_newer("", {})
+    g.write_heard()
+    rows = {r["node"]: r for r in json.loads((tmp_path / "heard.json").read_text())}
+    assert set(rows) == {NODE, "!0000beef"}
+    assert rows["!0000beef"]["callsign"] == "Eve" and rows["!0000beef"]["newer"] is True
+    assert rows[NODE]["callsign"] == "Ann" and rows[NODE]["newer"] is True
+    g.newer = {}
+    g.write_heard()
+    assert "newer" not in (tmp_path / "heard.json").read_text()

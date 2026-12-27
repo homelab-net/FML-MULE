@@ -329,3 +329,12 @@ def test_the_page_says_truly_how_long_the_map_password_is_shown() -> None:
     assert "not shown again" not in first  # the old, untrue promise
     now.t += person.LINK_S
     assert links.note(token) == ""
+
+
+def test_the_steps_page_checks_the_connection_live() -> None:
+    page = person.steps("tok", "ann", "iPhone")
+    assert 'src="/phone-check.js"' in page and "id=phone-check" in page
+    assert page.count("<ol data-steps>") == 2
+    assert "Local Network" in page
+    # Without JavaScript the page still says how to tell.
+    assert "your own position shows on the map" in page.replace("\n", " ")

@@ -1,0 +1,84 @@
+// Shows a joining person one step at a time, and whether their TAK app has
+// connected (ftx_go.py, /phone.json). Without JavaScript the pages show every step.
+(function () {
+  "use strict";
+  var EVERY_MS = 5000;
+  var iphone = /iPhone|iPad/.test(navigator.userAgent);
+
+  function add(parent, tag, text) {
+    var made = document.createElement(tag);
+    if (text) made.textContent = text;
+    parent.appendChild(made);
+    return made;
+  }
+
+  function stepper(list) {
+    var steps = Array.prototype.slice.call(list.children), at = 0;
+    if (steps.length < 2) return;
+    var bar = document.createElement("p");
+    list.parentNode.insertBefore(bar, list.nextSibling);
+    var back = add(bar, "button", "Back"), next = add(bar, "button", "Next");
+    var where = add(bar, "span");
+    back.type = next.type = "button";
+    function show(to) {
+      at = to;
+      steps.forEach(function (s, i) { s.hidden = i !== at; });
+      back.hidden = at === 0;
+      next.hidden = at === steps.length - 1;
+      where.textContent = " Step " + (at + 1) + " of " + steps.length;
+    }
+    back.onclick = function () { show(at - 1); };
+    next.onclick = function () { show(at + 1); };
+    show(0);
+  }
+  document.querySelectorAll("ol[data-steps]").forEach(stepper);
+
+  var box = document.getElementById("phone-check");
+  if (!box) return;
+
+  function rows(phone) {
+    if (!phone) return [[false, "This page cannot reach the MULE",
+      "Check that this phone is still on the exercise Wi-Fi. If it is, the server " +
+      "may be starting: wait a few minutes."]];
+    var on = phone.tak === "on";
+    var out = [[true, "This phone is on the exercise Wi-Fi", ""]];
+    if (!phone.server) out.push([false, "The TAK server is not answering",
+      "It may be starting. Wait a few minutes. This page tries again by itself."]);
+    else out.push([on, on ? "Your TAK app is connected" : "Your TAK app is not connected",
+      on ? "" : phone.tak === "before" ?
+        "It was connected earlier. Open it and wait a minute." :
+        "Do the steps above, then open " + (iphone ? "iTAK" : "your TAK app") +
+        ". If it still does not connect" +
+        (iphone ? ", allow Local Network for iTAK in the phone's Settings." :
+          ", turn off any VPN and ask the administrator.")]);
+    if (on) out.push([phone.position,
+      phone.position ? "Your position has arrived" : "No position from you yet",
+      phone.position ? "" :
+        "Allow Location for the app in the phone's Settings, and go near a window or " +
+        "outside. It can take three minutes."]);
+    return out;
+  }
+
+  function show(phone) {
+    box.textContent = "";
+    var list = add(box, "ul"), all = rows(phone);
+    all.forEach(function (r) {
+      var item = add(list, "li");
+      add(item, "b", (r[0] ? "\u2713 " : "\u2717 ") + r[1]);
+      if (r[2]) add(item, "br"), add(item, "span", r[2]);
+    });
+    if (phone && all.every(function (r) { return r[0]; }))
+      add(box, "p", "You are in. Send a message to All Chat Rooms and ask someone to answer.");
+  }
+
+  function ask() {
+    if (document.hidden) return;
+    fetch("/phone.json", { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
+      .then(show, function () { show(null); });
+  }
+  // Coming back from the TAK app asks at once.
+  document.addEventListener("visibilitychange", ask);
+  setInterval(ask, EVERY_MS);
+  ask();
+})();

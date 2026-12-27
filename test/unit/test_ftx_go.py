@@ -212,3 +212,32 @@ def test_the_old_join_address_leads_to_the_secure_one(ask: Ask, bench: Bench) ->
     # Sent to the status page, whose link leads back here, a tap seemed to do nothing.
     status, _, body = ask("/join.html", IPHONE)
     assert status == 200 and b"You cannot join just now" in body
+
+
+def test_a_phone_is_told_how_far_it_has_come(
+    ask: Ask, bench: Bench, tmp_path: Path
+) -> None:
+    def told(address: str = PHONE) -> dict[str, object]:
+        status, _, body = ask("/phone", IPHONE, address)
+        assert status == 200
+        found: dict[str, object] = json.loads(body)
+        return found
+
+    bench.go.positions = tmp_path / "phones"
+    bench.go.positions.mkdir()
+    assert told() == {"server": True, "tak": "never", "position": False}
+    bench.table += CONNECTED
+    assert told() == {"server": True, "tak": "on", "position": False}
+    (bench.go.positions / PHONE).write_text("uid-1")
+    assert told() == {"server": True, "tak": "on", "position": True}
+    # Another phone learns nothing about this one.
+    assert told("10.77.1.51")["tak"] == "never"
+    # A made-up address must not become a path.
+    assert told("../phones/" + PHONE)["position"] is False
+    bench.table = HEAD + LISTENING
+    bench.now += g.RECENT_S - 1
+    assert told()["tak"] == "on"  # the app is only paused behind the browser
+    bench.now += 2
+    assert told() == {"server": True, "tak": "before", "position": False}
+    bench.table = HEAD
+    assert told()["server"] is False

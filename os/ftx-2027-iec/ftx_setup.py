@@ -1693,9 +1693,11 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
 
 sys.path.insert(0, str(HERE))
 import ftx_join  # noqa: E402
+import ftx_people  # noqa: E402
 import ftx_person  # noqa: E402
 import ftx_places  # noqa: E402
 import ftx_points  # noqa: E402
+import ftx_radio  # noqa: E402
 import ftx_start_page  # noqa: E402
 from ftx_ap import (  # noqa: E402
     AP_OPEN,
@@ -3970,6 +3972,8 @@ class Wizard:
         rows = []
         for node in sorted(set(heard) | refused):
             name = str(heard.get(node, {}).get("callsign", "")) or "(not heard lately)"
+            newer = heard.get(node, {}).get("newer") is True
+            fix = "<br><b class=bad>newer firmware: TAK messages not read</b>"
             off = node in refused
             verb, value = ("Allow", "0") if off else ("Refuse", "1")
             rows.append(
@@ -3977,6 +3981,7 @@ class Wizard:
                 f"<code>{html.escape(node)}</code>, "
                 f"{'<b class=bad>refused</b>' if off else 'relayed'}"
                 f"{account_note(name, signed_up) if node in heard else ''}"
+                f"{fix if newer else ''}"
                 "</span></span>"
                 "<form method=post action=refuse>"
                 f"<input type=hidden name=csrf value={csrf}>"
@@ -3986,8 +3991,16 @@ class Wizard:
             )
         if not rows:
             return ""
+        late = sum(1 for r in heard.values() if r.get("newer") is True)
+        warning = (
+            f"<p class=bad>{late} radio(s) heard use a newer TAK format this MULE "
+            f"cannot read. Put firmware {ftx_radio.FIRMWARE} on them, or their "
+            "positions and messages do not arrive.</p>"
+            if late
+            else ""
+        )
         return (
-            f"<details><summary>{len(rows)} heard on LoRa in the last hour"
+            f"{warning}<details><summary>{len(rows)} heard on LoRa in the last hour"
             "</summary><p class=hint><b>Refuse</b> stops this node relaying a "
             "lost radio or a blocked person's. A radio's number can be copied, so "
             "only a new channel key stops someone determined.</p>"
@@ -4073,19 +4086,28 @@ class Wizard:
         return page("Join the exercise", card(body) + "<p><a href=./>Back</a></p>")
 
     def _accounts_html(self, csrf: str) -> str:
+        api = self.api()
         try:
-            accounts = list_users(self.admin_password(), self.api())
+            accounts = list_users(self.admin_password(), api)
         except (SetupError, OSError, ValueError):
             return "<p class=bad>The account list could not be read.</p>"
         self.sync_blocked(accounts)
         if not accounts:
             return ""
+        state, quiet = self._progress([n for n, active in accounts if active], api)
         rows = []
-        for name, active in accounts:
+        for name, active in sorted(
+            accounts,
+            key=lambda a: (
+                ftx_people.ORDER.index(state[a[0]]) if a[0] in state else 9,
+                a[0],
+            ),
+        ):
             verb, value = ("Block", "1") if active else ("Unblock", "0")
+            stage = f"<br><span class=sub>{state[name]}</span>" if name in state else ""
             rows.append(
                 f"<div class=row><span>{html.escape(name)}"
-                f"{'' if active else ', <b class=bad>blocked</b>'}</span>"
+                f"{'' if active else ', <b class=bad>blocked</b>'}{stage}</span>"
                 "<form method=post action=block>"
                 f"<input type=hidden name=csrf value={csrf}>"
                 f"<input type=hidden name=name value={html.escape(name)}>"
@@ -4110,13 +4132,36 @@ class Wizard:
             )
         )
         blocked = sum(1 for _name, active in accounts if not active)
+        count = "".join(
+            f", {n} {s}"
+            for s in reversed(ftx_people.ORDER)
+            if (n := sum(1 for v in state.values() if v == s))
+        )
+        help_line = (
+            f"<p class=bad>{quiet} connected with no position. Have them allow "
+            "Location for their TAK app. They may show here as not joined.</p>"
+            if quiet
+            else ""
+        )
         return (
-            f"<details id=accounts><summary>{len(accounts)} accounts, {blocked} "
-            "blocked</summary><p class=hint>Check the name. Block affects every "
+            f"<details id=accounts><summary>{len(accounts)} accounts{count}, {blocked} "
+            f"blocked</summary>{help_line}<p class=hint><b>Phone file</b> makes a new "
+            "file for someone who is stuck, has a new phone or lost theirs.</p>"
+            "<p class=hint>Check the name. Block affects every "
             "device on that account. Existing connections may continue.</p>"
             f"{''.join(rows)}<p class=hint>To end existing TAK connections, review "
             f"the impact on all users first.</p>{control}</details>"
         )
+
+    def _progress(self, names: list[str], api: OtsApi) -> tuple[dict[str, str], int]:
+        """How far each person has come; nothing when that cannot be read.
+
+        The list itself must still show: it is where someone is blocked.
+        """
+        try:
+            return ftx_people.read(names, lambda path: ots_get(api, path))
+        except (SetupError, OSError, http.client.HTTPException, ValueError, KeyError):
+            return {}, 0
 
     def phone_file(self, form: dict[str, str]) -> bytes:
         """Make one person's connection file and show the link to it (B-36)."""
@@ -4722,7 +4767,9 @@ def make_handler(wiz: Wizard) -> type:
             # This page signs the browser in to the map on the same address.
             self._send(
                 page(f"Connect as {name}", card(steps)),
-                csp=PAGE_CSP + "; connect-src 'self'",
+                # Its check script is a file of this node's (phone-check.js).
+                csp=PAGE_CSP.replace("script-src", "script-src 'self'")
+                + "; connect-src 'self'",
             )
 
         def _form(self) -> dict[str, str]:
