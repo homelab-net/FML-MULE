@@ -845,6 +845,9 @@ def keep_address(
 TAKEOVER = "takeover.json"
 #: Why the last takeover attempt failed; the next check tries again.
 TAKEOVER_FAILED = "takeover-failed.txt"
+#: The host whose silence made this standby begin a takeover. What it heard on LoRa
+#: is lost with the power, and a standby that never heard the host waits (BB-67).
+TAKEOVER_BEGUN = "takeover-begun.json"
 
 
 def heard_peer() -> int | None:
@@ -873,6 +876,21 @@ def try_promote(rp: Any, number: int, state: Path) -> int:  # noqa: ANN401
         raise
     note.unlink(missing_ok=True)
     return new
+
+
+def last_heard(
+    heartbeat: dict[str, Any] | None, begun: Path, *, answers: bool
+) -> dict[str, Any] | None:
+    """Return the newest host heartbeat; after a power cut in a takeover, that host.
+
+    The host counts as heard when this start began. So it gets the full silence
+    again on both paths, and one sign of it ends the takeover that was begun.
+    """
+    if answers or heartbeat is not None:
+        begun.unlink(missing_ok=True)
+        return heartbeat
+    record = read_json(begun)
+    return record and {**record, "state": "up", "heard_monotonic": 0.0}
 
 
 def read_json(path: Path) -> dict[str, Any] | None:
@@ -937,7 +955,8 @@ def step(
     replica = state / "replica"
     # A paused gateway cannot distinguish host silence from its own outage.
     interrupted = (replica / rp.INTERRUPTED).exists()
-    if interrupted or probe(authority):
+    answers = not interrupted and probe(authority)
+    if interrupted or answers:
         record["halow_down_since"] = None
     elif record.get("halow_down_since") is None:
         record["halow_down_since"] = now
@@ -950,7 +969,8 @@ def step(
         }
     # A heartbeat can arrive while the IP probe waits for a timeout.
     judged = clock() if clock else now
-    heartbeat = read_json(heartbeat_file)
+    begun = state / TAKEOVER_BEGUN
+    heartbeat = last_heard(read_json(heartbeat_file), begun, answers=answers)
     # The first transfer can be interrupted after committing its manifest.
     # Promotion finishes the verified rename under the replica lock.
     have_copy = (replica / rp.SNAPSHOT).exists() or (
@@ -987,7 +1007,10 @@ def step(
                 if heard == copy
                 else "older"
             )
+            host = {"epoch": heartbeat["epoch"], "blocked": heard}
+            rp.publish_record(begun, json.dumps(host) + "\n")
             new = promote(heartbeat["epoch"])
+            begun.unlink(missing_ok=True)
             write_takeover(state, new, blocks)
             why += f"; takeover number {new}; blocked list {blocks}"
     return {"role": "standby", "action": action, "why": why}

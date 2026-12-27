@@ -354,6 +354,65 @@ def test_the_standby_promotes_after_three_silent_minutes(
     assert promoted == [1]
 
 
+def test_a_takeover_cut_by_a_power_failure_is_begun_again(tmp_path: Path) -> None:
+    """BB-67: a restart forgets what was heard on LoRa, and the host is still gone."""
+    state = _standby_files(tmp_path)
+    beat = tmp_path / "heartbeat.json"
+    outage = tmp_path / "outage.json"
+    begun = state / fo.TAKEOVER_BEGUN
+
+    def run(
+        now: float, cut: bool = False, answers: bool = False, since: float = 5.0
+    ) -> str:
+        def promote(number: int) -> int:
+            if cut:
+                raise KeyboardInterrupt
+            return number + 1
+
+        return fo.step(
+            now,
+            STANDBY,
+            DEP,
+            probe=lambda _a: answers,
+            rp=rp,
+            promote=promote,
+            step_down=lambda _hb: None,
+            state=state,
+            outage_file=outage,
+            heartbeat_file=beat,
+            listening=lambda: since,
+        )["action"]
+
+    def power_cut() -> None:
+        beat.write_text(json.dumps(hb(NOW)))
+        outage.write_text(json.dumps({"halow_down_since": NOW}))
+        with pytest.raises(KeyboardInterrupt):
+            run(NOW + S + 1, cut=True)
+        beat.unlink()
+        outage.unlink()  # both are in /run
+
+    # A standby that only restarted, with no takeover begun, still waits.
+    assert [run(t) for t in (10, 11 + S, 900)] == ["wait"] * 3
+    outage.unlink()
+    power_cut()
+    # The host gets the full silence again, on both paths.
+    assert run(10) == "wait"
+    assert run(9 + S) == "wait"
+    assert run(11 + S, since=50.0) == "wait"  # its own radio came up later
+    assert run(11 + S) == "promote"
+    assert not begun.exists()
+    # One sign of the host ends it: on HaLow, or on LoRa.
+    power_cut()
+    assert run(10, answers=True) == "wait"
+    assert not begun.exists()
+    assert [run(t) for t in (20, 21 + S)] == ["wait"] * 2
+    outage.unlink()
+    power_cut()
+    beat.write_text(json.dumps(hb(12.0)))
+    assert run(20) == "wait"
+    assert not begun.exists()
+
+
 def test_halow_coming_back_resets_the_wait(tmp_path: Path) -> None:
     state = _standby_files(tmp_path)
     beat = tmp_path / "hb.json"
