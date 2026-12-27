@@ -716,10 +716,16 @@ A row is ticked once the fix has been retested on both nodes.
   other phones are back.
 - **Evidence:** a real iPhone with iTAK, 2026-12-26, two Pi 4B on `6eceb77`. The host's
   radios went off at 18:30:55. The phone was on the other node's Wi-Fi 4 s later. It was
-  dropped at 18:34:49, as that node restarted to take over, and was on neither node's
-  Wi-Fi when last checked at 18:51. It was to be left untouched. Simulated phones
+  dropped at 18:34:49, as that node restarted to take over, and came back at 19:13:19,
+  38 minutes later. TAK then connected within about 8 s with the file it already had.
+  Its owner says it left by itself because the Wi-Fi has no internet. Simulated phones
   cannot show this: their computer joins the Wi-Fi again for them.
-- **Cause:** not known. The phone may have joined another Wi-Fi it knows and stayed there.
+- **Cause:** not known. The node answers the iPhone's own internet test as Apple's
+  server does, but the web logs both nodes still hold show no such request from this
+  phone (see BB-77). A VPN was running on it, and most of its traffic went to the VPN's
+  servers. That the VPN keeps iOS from making the test is a guess, not yet tried.
 - **Until then:** after an outage, look at Settings, Wi-Fi and join the exercise Wi-Fi
   again.
-- **Retest:** the same takeover with **Auto-Join** off for every other network in reach.
+- **Retest:** first join with the VPN off and see whether the page opens by itself and the
+  phone stays. Then the same takeover, with **Auto-Join** off for every other network in
+  reach.
