@@ -226,6 +226,21 @@ def test_a_new_standby_has_a_copy_before_it_may_have_to_take_over(
     assert first and int(first[1]) <= _failover().SILENCE_S / 3
 
 
+#: BB-103: until the standby holds the new host's first copy, a second loss leaves
+#: nobody serving. The host starts writing it this long after its start at the latest.
+FIRST_COPY_BY_S = 120
+
+
+def test_a_new_host_writes_its_first_copy_within_two_minutes() -> None:
+    """BB-103: the standby asked in time, and the new host had nothing to give yet."""
+    unit = ROOT / "os/ftx-2027-iec/templates/units/ftx-replica-export.timer"
+    text = unit.read_text()
+    settings = dict(re.findall(r"^(OnBootSec|AccuracySec)=(\d+)s$", text, re.MULTILINE))
+    # Without AccuracySec= systemd may wait a minute more (systemd.timer(5)).
+    assert set(settings) == {"OnBootSec", "AccuracySec"}
+    assert sum(map(int, settings.values())) <= FIRST_COPY_BY_S
+
+
 def test_the_gateway_service_can_open_its_certificate_and_its_radio(
     tmp_path: Path,
 ) -> None:

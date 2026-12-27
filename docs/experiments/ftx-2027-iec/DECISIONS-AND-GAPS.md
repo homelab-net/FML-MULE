@@ -31,6 +31,7 @@ On the independent audit of 2026-12-18 (the "FTX recommendations audit").
 | Setup Wi-Fi and its password | "On first providing / pull the AP comes up open. Admin joins and sets password" and "they should be able to change the password" | Built 2026-12-18: a new node's access point is open and its page takes only a Wi-Fi password; once set, setup goes on over WPA2 and the administrator can change it on the host's setup page. Replaces the passphrase the installer generated |
 | SSH to the nodes | "SSH with the device credentials is acceptable over any means" (2026-12-19) | Built 2026-12-19: each node's Ethernet port also holds 169.254.77.N, N the node number, so a laptop cabled to it reaches `ssh USER@169.254.77.N` with the node's own login and no address set, while the port still carries the mesh (`admin-cable.sh`, `mesh-hwsim.sh`, `SIMULATED`). Over the exercise Wi-Fi and the mesh nothing blocks SSH to a node's own address; that path is not tested. Anyone who has the Wi-Fi password can reach the login prompt, so the device password matters |
 | Whole map files | "I do think we should give people the option to download the 20 GB of map files from the MULE though via Ethernet connection only" (2026-12-22) | Built, `SIMULATED`: `http://169.254.77.N/` on the node's Ethernet port; refused to people on Wi-Fi, still open to the other nodes |
+| Android phones for tests | "Keep using the sims for android" (2026-12-26) | O-4 runs on emulators with real ATAK, and the release tag (B-29) does not wait for a real Android phone. Results stay `SIMULATED` |
 | Places on the map | "It should download the list and tiers ticked by the admin at set up, put them as layers someone can turn on or off" (2026-12-22); chosen the same day: stop at the 100 mile square, no exercise task, government and volunteer data | Built, `SIMULATED` (B-45). A January stretch goal: every kind stays unticked unless O-24 passes by the rehearsal |
 
 ## 2. Decisions still open
@@ -82,7 +83,8 @@ further:
 | The join cable as a second path: fixed in simulation on 2026-12-18 (#316) | Unproven on hardware | Bearer acceptance D9 |
 | The ALFA Wi-Fi path (B-24) | Run between the two nodes on channel 36 | N3 and D2 |
 | Radio firmware 2.7.26 role behaviour (O-3) | If wrong, the radio settings in the guide are wrong | O-3 on the bench |
-| Real ATAK and iTAK phones (O-4, O-5) | Enrollment, maps and chat are proven only with synthetic clients and a browser | O-4 and O-5; phones' mobile data off |
+| A real Android phone | Wi-Fi and GPS on a real phone, mobile data drawing it off the Wi-Fi, and battery saving are untested. O-4 runs on emulators by the Program Owner's choice (2026-12-26) | A check at a rehearsal if someone brings one |
+| A real iPhone with iTAK (O-5) | Joining, offline maps and chat are only partly tried | O-5; mobile data off |
 | LoRa fallback and direct messages over LoRa (O-16 to O-19) | Unproven with real radios and apps | Owner tests after N4 |
 | Two devices with one callsign | OpenTAKServer silently drops the second | Unique callsigns by procedure |
 | After-action record | The readable export has not been run on an exercise database or on a Pi; chat export is untested against real messages because the lab database holds no chat | Run `ftx_record.py` on the bench host after a short exercise with chat (bench week) |

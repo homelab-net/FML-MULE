@@ -217,6 +217,9 @@ def export(
     """
     if dump is None:
         dump = pg_dump
+    # Read first: a host that steps down meanwhile takes the newer host's number,
+    # and its older records must not carry that.
+    number = epoch(state)
     out.mkdir(parents=True, exist_ok=True)
     out.chmod(0o750)  # the snapshot holds the CA key: root and the wizard only
     _share_with_wizard(out, 0o750)
@@ -240,10 +243,10 @@ def export(
         ots_home, out, _share_with_wizard, lambda p: _share_with_wizard(p, 0o750)
     )
     manifest = {
-        "created": _next_created(out / MANIFEST, epoch(state), int(now())),
+        "created": _next_created(out / MANIFEST, number, int(now())),
         "sha256": sha256(tmp),
         "size": tmp.stat().st_size,
-        "epoch": epoch(state),
+        "epoch": number,
         # The standby compares this with the host's heartbeat at takeover.
         "blocked": blocked_digest(conf),
     }

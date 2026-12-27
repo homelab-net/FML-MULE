@@ -40,13 +40,14 @@ ask. Use fake names, callsigns and synthetic traffic only.
    `sudo batctl meshif bat0 originators | head -1` names `bat0anchor` as
    `MainIF`.
 6. [ ] **O-4 and O-5, phones:** enroll, positions, All Chat, direct
-   message, maps, with no internet.
-   Then the browser trust check on both phones with cellular and the node's
+   message, maps, with no internet. Android runs on emulators with real ATAK
+   (Program Owner, 2026-12-26); the iPhone is real.
+   Then the browser trust check on the iPhone with cellular and the node's
    WAN off: does `https://ots.<domain>/browser-check.html` open with no
    certificate warning, and does Test location give a fix
    ([guide section 8](DEPLOYMENT-GUIDE.md#8-enroll-participants-lab-tested-with-synthetic-clients),
    "Browser trust characterization"). This is the phone trust and GPS
-   check that nothing short of a phone can answer.
+   check that nothing short of a phone can answer, so on Android it stays untested.
    Optional, and nothing waits for it: O-24, places on the map. First check that
    an import on one phone puts nothing on another. If it does, tick no kinds.
 7. [ ] **Added 2026-12-18**, while both phones are enrolled (none of
@@ -100,4 +101,5 @@ ask. Use fake names, callsigns and synthetic traffic only.
 - [ ] Send the report, the setup notes from step 1 of each radio test,
   and pass, fail or partial for each case. Failures are as useful as
   passes.
-- [ ] Nothing is tagged until O-1, O-15 and O-3 to O-5 pass (B-29).
+- [ ] Nothing is tagged until O-1, O-15 and O-3 to O-5 pass (B-29). O-4 may pass on
+  emulators with real ATAK (Program Owner, 2026-12-26).

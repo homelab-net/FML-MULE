@@ -53,7 +53,8 @@ for any exercise with less scope. Epic 5 stays open until demonstrated.
 
 B-13, B-14, B-24, B-26 and B-28 remain open until their existing
 verification gates are met. Existing owner tests O-1, O-3, O-4 through
-O-10, O-15 through O-22 continue to apply.
+O-10, O-15 through O-22 continue to apply. O-4 runs on emulators with real
+ATAK (Program Owner, 2026-12-26), recorded as `SIMULATED`.
 
 ## Physical prerequisites
 

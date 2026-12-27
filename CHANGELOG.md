@@ -37,9 +37,17 @@ this program needs them visible:
 ### Takeovers (bench)
 
 - A host whose old host comes back no longer loses its address for good, which left
-  nobody serving (BB-104, seen on two Pi 4s; the fix is `SIMULATED`).
+  nobody serving (BB-104, seen and retested on two Pi 4s).
 - A node that has just become the standby fetches the host's copy after 30 s, not 4
-  minutes, so a second loss soon after a takeover is covered (BB-103).
+  minutes, and a new host writes it after 100 s, not 3 minutes. Until the standby has
+  it, a second loss still leaves nobody serving (BB-103, retested on two Pi 4s).
+- LoRa alone between two Pi 4s carried positions and All Chat, and the standby's status
+  page said that TAK does not work there (O-16, BB-86; simulated phones).
+- Retested on two Pi 4s with simulated phones: a second loss (BB-66), a failed start-up
+  check (B-37) and three joint restarts (BB-68). A real iPhone did not come back to the
+  Wi-Fi by itself after one takeover (BB-105, open).
+- A copy written while a host steps down keeps the old takeover number, so its records
+  cannot pass for the new host's.
 
 ### Test reports and the real-ATAK check
 
