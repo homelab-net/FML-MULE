@@ -4248,6 +4248,26 @@ def test_the_host_page_offers_the_public_or_the_exercises_own_frequency(
     assert sent["meshtastic"]["frequency"] == "private"
 
 
+def test_a_persons_page_may_run_its_check_script(tmp_path: Path) -> None:
+    """Without this the browser blocks phone-check.js, and nothing says so."""
+    wizard = _wizard(tmp_path, tmp_path, lambda _r: None)
+    token = wizard.links.add("ann", {"iphone": b"x"})
+    srv = su.http.server.ThreadingHTTPServer(("127.0.0.1", 0), su.make_handler(wizard))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        status, headers, body = _req(port, "GET", f"{su.FILE_PREFIX}{token}")
+    finally:
+        srv.shutdown()
+    assert status == 200 and "/phone-check.js" in body
+    policy = dict(
+        part.strip().split(" ", 1)
+        for part in headers["Content-Security-Policy"].split(";")
+    )
+    assert "'self'" in policy["script-src"].split()
+    assert policy["connect-src"] == "'self'"
+
+
 def test_the_people_list_shows_who_needs_help_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

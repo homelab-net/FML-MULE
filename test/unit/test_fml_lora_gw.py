@@ -290,9 +290,18 @@ def test_radio_listener_survives_garbage_collection(
         "fromId": NODE,
     }
     pub.sendMessage("meshtastic.receive", packet=packet, interface=FakeIface("x"))
+    # A radio on Meshtastic 2.8 is noted, on this channel only (B-19).
+    for port, channel, frm in (
+        ("ATAK_PLUGIN_V2", 3, "!0000beef"),
+        (78, 3, "!0000cafe"),
+        (78, 0, "!0000dead"),
+    ):
+        newer = {"decoded": {"portnum": port}, "channel": channel, "fromId": frm}
+        pub.sendMessage("meshtastic.receive", packet=newer, interface=FakeIface("x"))
     pub.unsubscribe(g.on_rx, "meshtastic.receive")
     assert len(got) == 1
     assert got[0].text == "hi"
+    assert set(g.newer) == {"!0000beef", "!0000cafe"}
 
 
 def test_the_same_chat_arriving_on_several_sessions_is_relayed_once() -> None:

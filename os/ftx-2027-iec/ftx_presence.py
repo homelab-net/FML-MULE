@@ -45,6 +45,9 @@ GONE_S = 60
 #: The eud_handler_ssl unit's RuntimeDirectory.
 CONNECTED = Path("/run/fml-ftx-phones")
 UID_LIMIT = 200
+#: Beside a phone's file there once this connection has sent a position. ftx_go.py
+#: reads it, and has the same name.
+FIX = ".fix"
 #: On each starting point the server shared (ftx_start_points.OURS).
 START_TAG = '<ftx_auto made="'
 
@@ -73,6 +76,31 @@ def note_address(handler: Any, folder: Path = CONNECTED) -> None:  # noqa: ANN40
     new = folder / f".{address}.{threading.get_ident()}"
     new.write_text(str(handler.uid)[:UID_LIMIT], "utf-8")
     new.replace(folder / address)
+    (folder / f"{address}{FIX}").unlink(missing_ok=True)
+
+
+def note_fix(handler: Any, event: Any, folder: Path = CONNECTED) -> bool:  # noqa: ANN401
+    """Record that this phone has said where it is; return whether it is recorded.
+
+    A phone that does not know sends 0, 0, and OpenTAKServer takes that as who it
+    is all the same. A marker it shares says nothing about the phone.
+    """
+    if event.attrs.get("uid") != handler.uid:
+        return False
+    try:
+        point = event.find("point").attrs
+        lat, lon = float(point["lat"]), float(point["lon"])
+    except (AttributeError, KeyError, ValueError):
+        return False
+    if not (abs(lat) <= 90 and abs(lon) <= 180) or (lat, lon) == (0.0, 0.0):
+        return False
+    try:
+        address = ipaddress.IPv4Address(handler.request.getpeername()[0])
+        (folder / f"{address}{FIX}").touch()
+    except (OSError, ValueError):
+        log.exception("could not record that %s has a position", handler.uid)
+        return False
+    return True
 
 
 def may_see(reader: Iterable[str], sender: Iterable[str]) -> bool:

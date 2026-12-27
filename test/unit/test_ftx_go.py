@@ -229,6 +229,8 @@ def test_a_phone_is_told_how_far_it_has_come(
     bench.table += CONNECTED
     assert told() == {"server": True, "tak": "on", "position": False}
     (bench.go.positions / PHONE).write_text("uid-1")
+    assert told()["position"] is False  # known, but it has not said where it is
+    (bench.go.positions / f"{PHONE}{g.FIX}").touch()
     assert told() == {"server": True, "tak": "on", "position": True}
     # Another phone learns nothing about this one.
     assert told("10.77.1.51")["tak"] == "never"
@@ -236,7 +238,8 @@ def test_a_phone_is_told_how_far_it_has_come(
     assert told("../phones/" + PHONE)["position"] is False
     bench.table = HEAD + LISTENING
     bench.now += g.RECENT_S - 1
-    assert told()["tak"] == "on"  # the app is only paused behind the browser
+    # Perhaps only paused behind the browser: not "connected", nor lost.
+    assert told() == {"server": True, "tak": "recent", "position": True}
     bench.now += 2
     assert told() == {"server": True, "tak": "before", "position": False}
     bench.table = HEAD

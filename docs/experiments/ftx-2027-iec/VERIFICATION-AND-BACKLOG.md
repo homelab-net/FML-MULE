@@ -936,7 +936,7 @@ internet, so its other apps may get none until it leaves.
 **Rows 5 to 7 on the page itself, 2026-12-26 (unit tests only).** The join page and a
 person's own page now ask the node every 5 s (`/phone.json`, answered only about the phone
 that asks) and show whether its TAK app is connected and has sent a position, with what
-to do if not. The position means one arrived since the TAK server started, not how old
+to do if not. The position is one other than 0, 0 that this connection sent, not how old
 it is. Row 8 is still not told apart.
 
 A signed-in administrator goes to the setup page in rows 4 to 9.

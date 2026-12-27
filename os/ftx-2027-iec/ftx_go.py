@@ -50,6 +50,8 @@ HOST_TIMEOUT_S = 1.5
 ESTABLISHED, LISTEN = "01", "0A"
 #: ftx_presence.py: one file for each address a TAK app sent a position from.
 POSITIONS = Path("/run/fml-ftx-phones")
+#: Beside a phone's file there once it has sent a position (ftx_presence.FIX).
+FIX = ".fix"
 
 APPLE_HOST = "captive.apple.com"
 #: What the iPhone expects when there is internet.
@@ -110,6 +112,7 @@ class Go:
         self.node_path, self.setup_mode = node, setup_mode
         self.read_table, self.reach, self.clock = read_table, reach, clock
         self.seen: dict[str, float] = {}
+        self.peers: set[str] = set()
         self.passed: dict[str, float] = {}
         self.listening = False
         self.memory, self.ask_host = memory, ask_host
@@ -178,7 +181,7 @@ class Go:
             before = set(self.seen)
             kept = {a: t for a, t in self.seen.items() if now - t < KNOWN_S}
             self.seen = {**kept, **dict.fromkeys(peers, now)}
-            self.listening = listening
+            self.listening, self.peers = listening, set(peers)
             if set(self.seen) != before:
                 self._remember()
 
@@ -205,22 +208,24 @@ class Go:
     def phone(self, address: str) -> dict[str, Any]:
         """Say how far the phone at this address has come, for its own page.
 
-        "on" includes a connection lost a moment ago: a phone may pause its TAK
-        app while the browser is in front. The position is one the server got from
-        this address since the server started, not how old it is.
+        "recent" is a connection lost a moment ago: a phone may pause its TAK app
+        while the browser is in front. The position is one that connection sent,
+        not how old it is.
         """
         self.sample()
         with self._lock:
-            at = self.seen.get(address)
+            at, connected = self.seen.get(address), address in self.peers
         if at is None:
             tak = "never"
+        elif connected:
+            tak = "on"
         else:
-            tak = "on" if self.clock() - at < RECENT_S else "before"
-        sent = valid(address) and (self.positions / address).exists()
+            tak = "recent" if self.clock() - at < RECENT_S else "before"
+        sent = valid(address) and (self.positions / f"{address}{FIX}").exists()
         return {
             "server": self.listening,
             "tak": tak,
-            "position": tak == "on" and sent,
+            "position": tak in ("on", "recent") and sent,
         }
 
     def target(self, address: str, page: str = "") -> str:

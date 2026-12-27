@@ -4,7 +4,8 @@ EXPERIMENTAL TRACK (``docs/experiments/ftx-2027-iec/``). OpenTAKServer's own
 ``last_status`` is not used: four synthetic phones still read ``Connected`` a
 minute after they had closed (Pi 4 host, 2026-12-18). The kernel's connection
 table says which addresses hold a TAK connection now, ftx_presence.py which TAK
-app sent a position from each address, and OpenTAKServer whose app that is.
+app is at each address and whether it has said where it is, and OpenTAKServer
+whose app that is.
 """
 
 from __future__ import annotations
@@ -21,9 +22,12 @@ import ftx_where
 
 NOT_JOINED = "not joined yet"
 AWAY = "not connected now"
+BROWSER = "browser map only"
 CONNECTED = "connected"
 #: The order in the list: whoever may need help first.
-ORDER = (NOT_JOINED, AWAY, CONNECTED)
+ORDER = (NOT_JOINED, AWAY, BROWSER, CONNECTED)
+#: The browser map's own devices (ftx_browser_position.py): never on the TAK port.
+WEB = "fml-web-"
 #: Each node has addresses of its own in this much of the network, phones do not.
 NODES_PREFIX = 24
 #: The most the TAK server gives at once, in an order that holds between pages.
@@ -53,11 +57,16 @@ def states(
     names: Iterable[str], owner: dict[str, str], online: Iterable[str]
 ) -> dict[str, str]:
     """Return each person's state; one connected device is enough."""
-    joined = set(owner.values())
     now = {owner[uid] for uid in online if uid in owner}
-    return {
-        n: CONNECTED if n in now else AWAY if n in joined else NOT_JOINED for n in names
-    }
+    found = {name: BROWSER for uid, name in owner.items() if uid.startswith(WEB)}
+    found |= {name: AWAY for uid, name in owner.items() if not uid.startswith(WEB)}
+    found |= dict.fromkeys(now, CONNECTED)
+    return {n: found.get(n, NOT_JOINED) for n in names}
+
+
+def placed(folder: Path = ftx_go.POSITIONS) -> set[str]:
+    """Return the addresses whose TAK app has said where it is."""
+    return {f.name.removesuffix(ftx_go.FIX) for f in folder.glob(f"*{ftx_go.FIX}")}
 
 
 def silent(peers: Iterable[str], known: Iterable[str], own: str) -> int:
@@ -76,9 +85,10 @@ def read(
     node: Path = Path("/etc/fml-ftx/node.json"),
     table: Callable[[], str] = Path("/proc/net/tcp").read_text,
     users: Callable[[], dict[str, str]] = ftx_where.tak_users,
+    fixes: Callable[[], set[str]] = placed,
 ) -> tuple[dict[str, str], int]:
     """Return each person's state, and how many phones have sent no position."""
     own = str(json.loads(node.read_text("utf-8"))["address"])
     peers, here = ftx_go.connections(table())[1], users()
     online = [here[a] for a in peers if a in here]
-    return states(names, owners(get), online), silent(peers, here, own)
+    return states(names, owners(get), online), silent(peers, fixes(), own)

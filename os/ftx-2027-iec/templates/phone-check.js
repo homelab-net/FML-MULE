@@ -40,10 +40,12 @@
     if (!phone) return [[false, "This page cannot reach the MULE",
       "Check that this phone is still on the exercise Wi-Fi. If it is, the server " +
       "may be starting: wait a few minutes."]];
-    var on = phone.tak === "on";
+    var on = phone.tak === "on", recent = phone.tak === "recent";
     var out = [[true, "This phone is on the exercise Wi-Fi", ""]];
     if (!phone.server) out.push([false, "The TAK server is not answering",
       "It may be starting. Wait a few minutes. This page tries again by itself."]);
+    else if (recent) out.push([null, "Your TAK app was connected a moment ago",
+      "It can pause while this page is in front. Open it to check."]);
     else out.push([on, on ? "Your TAK app is connected" : "Your TAK app is not connected",
       on ? "" : phone.tak === "before" ?
         "It was connected earlier. Open it and wait a minute." :
@@ -51,7 +53,7 @@
         ". If it still does not connect" +
         (iphone ? ", allow Local Network for iTAK in the phone's Settings." :
           ", turn off any VPN and ask the administrator.")]);
-    if (on) out.push([phone.position,
+    if (on || (recent && phone.server)) out.push([phone.position,
       phone.position ? "Your position has arrived" : "No position from you yet",
       phone.position ? "" :
         "Allow Location for the app in the phone's Settings, and go near a window or " +
@@ -64,7 +66,7 @@
     var list = add(box, "ul"), all = rows(phone);
     all.forEach(function (r) {
       var item = add(list, "li");
-      add(item, "b", (r[0] ? "\u2713 " : "\u2717 ") + r[1]);
+      add(item, "b", (r[0] ? "\u2713 " : r[0] === null ? "" : "\u2717 ") + r[1]);
       if (r[2]) add(item, "br"), add(item, "span", r[2]);
     });
     if (phone && all.every(function (r) { return r[0]; }))
