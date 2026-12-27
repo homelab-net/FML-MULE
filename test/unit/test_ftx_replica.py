@@ -498,7 +498,13 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
         "tmp": str(tmp_path),
         "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
     }
-    fragment = 'say() { echo "$*"; }\n' + fragment
+    helpers = "".join(
+        f"{name}() {{"
+        + installer.split(f"\n{name}() {{", 1)[1].split("\n}\n", 1)[0]
+        + "\n}\n"
+        for name in ("keep_line", "swap_in")
+    )
+    fragment = 'say() { echo "$*"; }\n' + helpers + fragment
     private = conf / "secrets.env"
     private.chmod(0o600)
     for _ in range(2):

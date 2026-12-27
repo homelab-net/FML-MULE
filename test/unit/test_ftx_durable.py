@@ -80,12 +80,12 @@ def test_a_cut_between_two_files_leaves_each_old_or_new(
 def test_a_file_that_is_right_is_not_written_again(tmp_path: Path) -> None:
     source, target = trees(tmp_path)
     publish(source, target)
-    before = {n: (target / n).stat().st_ino for n in NAMES}
+    right = NAMES[:2]
+    before = [(target / n).stat().st_ino for n in right]
     (target / "etc/key").chmod(0o644)  # readable by all: put right
     (target / "etc/c.conf").unlink()
     (target / "etc/c.conf").symlink_to(source / "etc/c.conf")  # not a file of its own
     assert publish(source, target) == 2
     assert (target / "etc/key").stat().st_mode & 0o777 == 0o600
     assert not (target / "etc/c.conf").is_symlink()
-    same = [n for n in NAMES if (target / n).stat().st_ino == before[n]]
-    assert same == ["etc/a.service", "etc/b.d/x.conf"]
+    assert [(target / n).stat().st_ino for n in right] == before
