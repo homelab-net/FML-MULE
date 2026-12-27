@@ -605,6 +605,11 @@ What each open row still needs (2026-12-26):
   process instead of 13, which saves 1 s.
 - **Result with those fixes (same day):** 269 s when mule 1 took over. Two virtual phones
   with ATAK came back after 281 s, and a joint restart took 191 s. Mule 2 is untested.
+- **Looked for more waits (2026-12-26, logs of a takeover onto mule 2 and of a start of
+  mule 1):** none of more than 2 s is left between the decision and the web server. From
+  the first restore step to the restart took 31 s: 14 s for the database and 15 s for the
+  installer. After the restart, OpenTAKServer needs 33 s to load and about 18 s to check
+  its database and passwords. All of that is work, not waiting.
 - **Still to check:** three takeovers onto mule 2 with a good power supply.
 
 ## BB-96: The standby's questions load the host's TAK server
