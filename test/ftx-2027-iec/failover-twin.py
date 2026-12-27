@@ -102,6 +102,8 @@ def pair(tmp: Path, gw: Any, fr: Any) -> tuple[dict[str, Any], dict[str, Any], b
             g.heard_heartbeat(got)
 
     pub.subscribe(on_recv, "meshtastic.receive")
+    # pubsub holds a listener weakly: without this it is gone when pair() returns.
+    sides["standby"].listener = on_recv
     radios["host"] = tcp.TCPInterface("127.0.0.1", portNumber=P1)
     radios["standby"] = tcp.TCPInterface("127.0.0.1", portNumber=P2)
     from meshtastic.protobuf import channel_pb2
