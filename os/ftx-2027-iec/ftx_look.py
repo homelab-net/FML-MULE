@@ -138,7 +138,7 @@ STYLE = (
     "details[open]>summary::after{transform:rotate(-45deg)}"
     "table{width:100%;border-collapse:collapse;margin:.5rem 0}"
     "td,th{border-top:1px solid var(--line);padding:.5rem .4rem;text-align:left;"
-    "}td:last-child,th:last-child{white-space:nowrap}"
+    "}td:last-child,th:last-child,td code{white-space:nowrap}"
     ".chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;"
     "margin:0 0 14px}.chip{background:var(--card);border:1px solid var(--line);"
     "border-radius:12px;padding:12px;font-size:.95rem}"

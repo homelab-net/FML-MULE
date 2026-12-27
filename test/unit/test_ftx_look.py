@@ -58,3 +58,8 @@ def test_the_card_has_the_steps_for_both_phones_and_the_safety_line() -> None:
     page = ftx_person.steps("tok", "ann", "Android") + ftx_go.STAY
     for button in ("Get ATAK ready", "Connect ATAK", "Keep this Wi-Fi"):
         assert f"<b>{button}</b>" in card and f">{button}</a>" in page
+
+
+def test_a_password_in_a_table_stays_on_one_line() -> None:
+    """Broken over two lines it is read, and typed, with a space in it."""
+    assert re.search(r"td code\{white-space:nowrap\}", ftx_look.STYLE)

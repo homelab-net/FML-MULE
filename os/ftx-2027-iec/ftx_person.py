@@ -310,7 +310,8 @@ server and the maps.</span></li></ol>
 #: Filled in by templates/phone-check.js, with what ftx_go.py knows.
 #: WinTAK 5.8 takes the ATAK file whole, but keeps the callsign it had.
 COMPUTER = """<h2>Computer with WinTAK</h2>
-<a class=button href="{token}/android.zip">Download the WinTAK file</a>
+<p class=next>
+<a class=button href="{token}/android.zip">Download the WinTAK file</a></p>
 <ol><li>In WinTAK, open the menu at the top left. Choose <b>Import Manager</b>, then
 <b>Import Files</b>, and pick <b>tak-android.zip</b> from Downloads.</li>
 <li><b>TAK Network Status</b>, at the bottom right, turns green.</li>

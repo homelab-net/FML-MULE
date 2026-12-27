@@ -34,21 +34,22 @@
 
   // answered: the MULE replied, but not with how far this phone is.
   function rows(phone, answered) {
-    if (!phone && answered) return [[true, "This phone is on the exercise Wi-Fi", ""],
+    if (!phone && answered) return [[true, "You are on the exercise Wi-Fi", ""],
       [null, "The MULE cannot say if your app is connected",
         "It may be starting. This page tries again by itself."]];
     if (!phone) return [[false, "This page cannot reach the MULE",
       "Check that this phone is still on the exercise Wi-Fi. If it is, the server " +
       "may be starting: wait a few minutes."]];
     var on = phone.tak === "on", recent = phone.tak === "recent";
-    var out = [[true, "This phone is on the exercise Wi-Fi", ""]];
+    var out = [[true, "You are on the exercise Wi-Fi", ""]];
     if (!phone.server) out.push([false, "The TAK server is not answering",
       "It may be starting. Wait a few minutes. This page tries again by itself."]);
     else if (recent) out.push([null, "Your TAK app was connected a moment ago",
       "It can pause while this page is in front. Open it to check."]);
     // Someone still on the steps has done nothing wrong: say what is next, calmly.
     else out.push([on || (phone.tak === "never" ? null : false),
-      on ? "Your TAK app is connected" : "Your TAK app is not connected yet",
+      on ? "Your TAK app is connected" : phone.tak === "before" ?
+        "Your TAK app is no longer connected" : "Your TAK app is not connected yet",
       on ? "" : phone.tak === "before" ?
         "It was connected earlier. Open it and wait a minute." :
         "Do the steps above, then open " + (iphone ? "iTAK" : "your TAK app") +
