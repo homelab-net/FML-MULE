@@ -14,6 +14,16 @@ this program needs them visible:
 
 ## Unreleased
 
+### Joining
+
+- The join pages show one step at a time, and whether the phone's TAK app is connected
+  and its position has arrived. If not, they say what to try (unit tests only).
+- The accounts list says who has not joined, is not connected now or is connected.
+- A new page for someone going out of Wi-Fi range with their own radio. No real phone
+  has done it yet, and the page says so.
+- The setup page warns when it hears a radio on Meshtastic 2.8 or later, whose TAK
+  messages the gateway cannot read. Nothing said so before.
+
 ### The clock button after network time is lost
 
 - The setup page offers **Set the clock from this phone** again when network time set

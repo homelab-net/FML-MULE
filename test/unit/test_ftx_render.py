@@ -1815,3 +1815,25 @@ def test_the_gateway_knows_every_option_its_unit_gives_it() -> None:
     gateway = (root / "test/bench/fml-lora-gw.py").read_text("utf-8")
     assert "--pins-iphone-only" in given
     assert [o for o in sorted(given) if f'"{o}"' not in gateway] == []
+
+
+def test_the_check_and_the_radio_page_are_on_the_join_site(tmp_path: Path) -> None:
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), tmp_path)
+    www = tmp_path / "var/lib/fml-ftx/www"
+    site = next(
+        t
+        for p in (tmp_path / "etc/nginx/sites-available").iterdir()
+        if "8092/phone;" in (t := p.read_text())
+    )
+    assert "listen 443" in site or ":443 ssl" in site
+    told = site.split("location = /phone.json {")[1].split("\n    }")[0]
+    assert "X-Real-IP $remote_addr" in told
+    assert r"location ~ ^/(away\.html|phone-check\.js)$ {" in site
+    assert (www / "phone-check.js").exists()
+    away = (www / "away.html").read_text()
+    radio = (ROOT / "os" / "ftx-2027-iec" / "ftx_radio.py").read_text()
+    firmware = re.search(r'^FIRMWARE = "([\d.]+)"', radio, re.M)
+    assert firmware and firmware[1] in away
+    assert "Read-Only Mode off" in away and "Never tap Fix Channel" in away
+    assert "Not yet proven on a real phone" in away
+    assert "https://ots.ftx.lan/away.html" in (www / "join.html").read_text()

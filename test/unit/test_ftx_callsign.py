@@ -290,8 +290,32 @@ def _early_handler(sent: list, warned: list) -> object:
 
     handler.parse_device_info = identify
     handler.ftx_arrived = True  # test_ftx_presence.py covers the arrival
+    handler.ftx_fixed = True
     handler.publish_cot = lambda event: sent.append((handler.uid, event))
     return handler
+
+
+def test_each_event_is_checked_for_a_position_until_one_comes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A phone may say who it is first, and where it is minutes later."""
+    import types
+
+    asked: list = []
+
+    def note_fix(_handler: object, event: str) -> bool:
+        asked.append(event)
+        return event == "position 2"
+
+    fake = types.ModuleType("opentakserver.ftx_presence")
+    fake.note_fix = note_fix  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "opentakserver", types.ModuleType("opentakserver"))
+    monkeypatch.setitem(sys.modules, "opentakserver.ftx_presence", fake)
+    handler = _early_handler([], [])
+    handler.ftx_fixed = False  # type: ignore[attr-defined]
+    for event in ("chat", "position 1", "position 2", "position 3"):
+        handler.handle_cot(event)  # type: ignore[attr-defined]
+    assert asked == ["position 1", "position 2"]
 
 
 def test_a_message_sent_before_the_first_position_is_kept() -> None:

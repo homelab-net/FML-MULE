@@ -326,6 +326,9 @@ DIRECT_PORT = 4242
 #: a keyed hash over its fields, the sender and a counter that only grows, so a
 #: forged, altered or replayed heartbeat is dropped. The key is shared by every
 #: node; any node can speak for itself, nobody else can.
+#: portnums.proto: ATAK_PLUGIN_V2 = 78, how the phone apps send TAK from firmware
+#: 2.8.0 on. Not read here (B-19); a library that does not know it gives the number.
+NEWER_TAK = ("ATAK_PLUGIN_V2", 78)
 HEARTBEAT_PORT = 256  # meshtastic.protobuf.portnums_pb2.PRIVATE_APP
 HEARTBEAT_MAGIC = b"FTXHB2 "
 #: The keyed hash kept, in bytes: 128 bits, sent as 22 base64 characters.
@@ -1996,6 +1999,8 @@ class Gateway:
         self.radio_sent = -math.inf
         # Notices to senders on this side (Translator._too_long).
         self.notices: asyncio.Queue[TakOut] = asyncio.Queue()
+        #: node -> its name and when a TAK message not read here came from it.
+        self.newer: dict[str, tuple[str, float]] = {}
         # The phones' clock offsets, for ftx_clock.py on the TAK host.
         self.clock: dict[str, dict[str, Any]] = {}
         self.clock_written = 0.0
@@ -2056,6 +2061,8 @@ class Gateway:
                 self.heard_heartbeat(hb)
                 return
             port = (packet.get("decoded") or {}).get("portnum")
+            if port in NEWER_TAK and packet.get("channel", 0) == self.ch:
+                self.note_newer(str(packet.get("fromId") or ""), user or {})
             if port in ("ATAK_PLUGIN", "TEXT_MESSAGE_APP"):
                 # Metadata only, never content: shows where an EUD's traffic
                 # lands when it is not on the relayed channel.
@@ -2635,6 +2642,13 @@ class Gateway:
         self.refused_version = version
         log("refused radios", count=len(nodes))
 
+    def note_newer(self, node: str, user: dict[str, Any]) -> None:
+        """Remember a radio whose TAK messages are in the format not read (B-19)."""
+        if node and node not in self.newer:
+            log("newer tak format, not read", frm=node)
+        name = str(user.get("longName") or node)
+        remember(self.newer, node, (name, time.monotonic()))
+
     def write_heard(self, now: float | None = None, wall: float | None = None) -> None:
         """Write the TAK users heard on LoRa recently, for the setup wizard."""
         path = getattr(self.a, "heard", None)
@@ -2652,6 +2666,25 @@ class Gateway:
             }
             for node, (cs, uid, t, _amb) in sorted(self.tr.node_seen.items())
             if now - t < HEARD_WINDOW_S
+        ]
+        # The radio's thread adds to this table: copy it before walking it.
+        newer = {
+            node: (name, t)
+            for node, (name, t) in list(self.newer.items())
+            if node and now - t < HEARD_WINDOW_S
+        }
+        rows = [r | {"newer": True} if r["node"] in newer else r for r in rows]
+        known = {r["node"] for r in rows}
+        rows += [
+            {
+                "node": node,
+                "callsign": name,
+                "uid": "",
+                "last_heard": int(wall - (now - t)),
+                "newer": True,
+            }
+            for node, (name, t) in sorted(newer.items())
+            if node not in known
         ]
         tmp = f"{path}.new"
         with open(tmp, "w", encoding="utf-8") as f:

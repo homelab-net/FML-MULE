@@ -11,7 +11,9 @@ page timer, the administrator-password bootstrap, the LoRa gateway, the setup
 wizard, the root map install it requests, and access nodes' map copy timer.
 `units/ftx-role.conf` holds service startup during an incomplete host change.
 `units/ftx-role-failover.conf` lets the takeover check run then, to repair one.
-`units/ftx-go.service` runs the common page on every node (B-34); `join.html` is the
+`units/ftx-go.service` runs the common page on every node (B-34); `phone-check.js` shows
+the steps one at a time and asks it how far the phone has come; `away.html` is for
+someone going out of Wi-Fi range; `join.html` is the
 join page it leads to.
 `units/ftx-closeup.service` enlarges the deepest map tiles for close-up views (BB-87).
 `units/ftx-leases.service` keeps one address record for each phone (BB-83).
