@@ -24,7 +24,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-70 | Minor | A node that loses power while going back to standby stays stuck |
 | [x] | BB-71 | Minor | The Wi-Fi appears about a minute before the page opens |
 | [ ] | BB-72 | Serious | A node can never join by radio |
-| [ ] | BB-73 | Minor | Someone who joins late never sees markers placed earlier |
+| [x] | BB-73 | Minor | Someone who joins late never sees markers placed earlier |
 | [x] | BB-74 | Serious | A phone that walked away from a node cannot join it again |
 | [x] | BB-75 | Serious | Walking to another node drops TAK, for up to a minute |
 | [ ] | BB-76 | Serious | The node's marker ignores a real iPhone |
@@ -41,7 +41,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-87 | Serious | The map goes blank when a person zooms in close |
 | [x] | BB-89 | Blocker | A map download from the setup page can never finish |
 | [x] | BB-88 | Serious | The join page shows its map buttons as code |
-| [ ] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
+| [x] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
 | [x] | BB-96 | Serious | The standby's questions load the host's TAK server |
 | [x] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 | [ ] | BB-100 | Blocker | A person's own radio is on another frequency than the nodes |
@@ -61,13 +61,12 @@ them. A **minor** one is an annoyance.
 A row is ticked once the fix has been retested on both nodes. One that only the host
 runs, or that a phone shows, needs one node.
 
-What each open row still needs (2026-12-26):
+What each open row still needs (2026-12-27):
 
 | Needs | Bugs |
 | --- | --- |
 | A real iPhone | BB-76, BB-77, BB-78, BB-79, BB-80, BB-82, BB-93, BB-105 |
 | A person's own Meshtastic radio | BB-84, BB-100 |
-| Two nodes and simulated phones | BB-73, BB-95 |
 | Power cut by hand during a role change | BB-67, BB-70, BB-108 |
 | A good power supply on both nodes, then three takeovers onto mule 2 | BB-94 |
 | A wiped node, so a spare SD card | BB-72 |
@@ -269,7 +268,9 @@ What each open row still needs (2026-12-26):
   (`ftx_presence.show_points`, added 2026-12-22 for phones that were away). For a new phone
   that is every point shared with everyone, 300 at most.
 - **Checked:** `lab_smoke.py`: a phone that joins later gets an edited note. `SIMULATED`.
-- **Retest:** on two nodes, place a marker, wait a minute, join with another phone.
+- **Retested:** 2026-12-27, two Pi 4B on `77df314`. A marker was placed through
+  pi-mule-2. After 60 s a phone that had never connected joined through pi-mule-1 and was
+  sent the marker 6.0 s later. `SIMULATED` phones.
 
 ## BB-74: A phone that walked away from a node cannot join it again
 
@@ -544,8 +545,12 @@ What each open row still needs (2026-12-26):
 - **Not changed:** each restart without internet still starts about a minute behind,
   until a phone connects. A Pi 4 has no clock battery. The other node also follows a
   host that is further behind than itself until then: 30 s back in this run.
-- **Retest:** restart both nodes without internet, with one phone. Both are within 2 s
-  of the phone within 6 minutes.
+- **Retested:** 2026-12-27, two Pi 4B on `0c61ce3`, restarted without internet and left
+  with no phone: both ran about 375 s slow. One ATAK 5.5.1.8 then connected. The host was
+  corrected 87 s after ATAK opened, and logged "set from one phone". The other node
+  followed at 146 s, and was 1.0 s off. `SIMULATED` phone, on an Android 15 emulator.
+- **Still true:** until a phone connects, the clocks stay as far behind as the restart
+  left them. The setup page's Clock check sets the host from the administrator's phone.
 
 ## BB-90: Large maps make every takeover minutes longer
 
