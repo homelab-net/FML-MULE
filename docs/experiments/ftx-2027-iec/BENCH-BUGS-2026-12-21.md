@@ -678,6 +678,11 @@ What each open row still needs (2026-12-26):
 - **Fixed:** the steps now share the file to ATAK from Chrome's Downloads list. On a
   clean ATAK that connected the phone, named it and added both maps. `SIMULATED`:
   Android 15 emulator, one version of ATAK and Chrome.
+- **Shorter way, 2026-12-27:** two buttons on the person's page open ATAK and import by
+  themselves (`tak://` links); the Downloads way stays below them. A clean ATAK refuses
+  the person's file until it trusts this host, so the first button brings the public
+  certificate (`ftx_trust.py`). Seen working from the card's code to **You are in**, with
+  an ATAK that had never been opened. `SIMULATED`: the same versions, a virtual host.
 - **Retest:** a person who has not used ATAK joins from the card, unaided.
 
 ## BB-101: After an update, the places page still shows the old steps
