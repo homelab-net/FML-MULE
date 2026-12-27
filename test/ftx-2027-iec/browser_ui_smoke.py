@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import time
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -21,6 +22,7 @@ from offline_smoke import check_isolation
 VIEWPORTS = ((390, 844), (844, 390), (1440, 900))
 # Reuse the existing map layout observation window for the QR canvas.
 LAYOUT_TIMEOUT_S = 5.0
+SHOW_TOOLS = "document.body.classList.add('ftx-can-check-in', 'ftx-can-chat')"
 WRITE_PATHS = {
     "/api/ftx/browser/position",
     "/api/ftx/browser/group-chat",
@@ -278,24 +280,27 @@ def main() -> int:
                     stage = "snapshot"
                     # A real socket and successful API snapshot, not a fake login.
                     expect(page.locator(".ftx-connection")).to_contain_text(
-                        "Map: snapshot current", timeout=30000
+                        re.compile("^Connected$"), timeout=30000
+                    )
+                    stage = "map-drawn"
+                    # Gray squares are the failure a person would see in the field.
+                    expect(page.locator("img.leaflet-tile-loaded").first).to_be_visible(
+                        timeout=30000
                     )
                     stage = "map-size"
                     check_map_size(map_view, width, height)
 
-                    stage = "account-access"
-                    access = page.locator(".ftx-access summary")
-                    access.click()
-                    expect(page.locator(".ftx-access [role=status]")).to_contain_text(
-                        "Map only"
-                    )
-                    expect(page.locator(".ftx-access li")).to_have_count(0)
-                    assert page.evaluate("window.ftxGeoCalls") == 0
-                    stage = "tools"
+                    stage = "tools-hidden"
+                    # The server's flags are off, so none of these is offered.
                     location = page.locator(".ftx-location summary")
                     chat = page.locator(".ftx-chat summary")
+                    for tool in (location, chat, page.locator(".ftx-access")):
+                        expect(tool).to_be_hidden()
+                    assert page.evaluate("window.ftxGeoCalls") == 0
+                    stage = "tools"
+                    # Shown by hand to check the panels; the server still refuses.
+                    page.evaluate(SHOW_TOOLS)
                     location.click()
-                    expect(page.locator(".ftx-access[open]")).to_have_count(0)
                     expect(
                         page.get_by_role("button", name="Share one location")
                     ).to_be_visible()
@@ -313,10 +318,9 @@ def main() -> int:
                     expect(page.locator(".ftx-chat[open]")).to_have_count(0)
                     expect(chat).to_be_focused()
                     controls = (
-                        access,
                         location,
                         chat,
-                        page.locator(".ftx-kiosk-toggle"),
+                        page.locator(".ftx-map-tools button").first,
                     )
                     for control in controls:
                         rect = control.bounding_box()
@@ -329,17 +333,13 @@ def main() -> int:
 
                     stage = "fullscreen"
                     fullscreen = page.locator(".ftx-kiosk-toggle")
-                    if fullscreen.is_enabled():
+                    if fullscreen.is_visible():
                         fullscreen.click()
                         expect(fullscreen).to_have_attribute("aria-pressed", "true")
                         fullscreen.click()
                         expect(fullscreen).to_have_attribute("aria-pressed", "false")
-                    else:
-                        expect(page.locator(".ftx-map-tools")).to_contain_text(
-                            "Browser fullscreen unavailable"
-                        )
                     stage = "standard-view"
-                    page.get_by_role("link", name="Standard view").click()
+                    page.goto(base + "/map")
                     expect(page.locator("body.ftx-participant-map")).to_have_count(0)
                     expect(page.locator(".ftx-kiosk-toggle")).to_have_count(0)
                     stage = "request-audit"

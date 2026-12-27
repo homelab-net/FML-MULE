@@ -63,3 +63,14 @@ def test_the_card_has_the_steps_for_both_phones_and_the_safety_line() -> None:
 def test_a_password_in_a_table_stays_on_one_line() -> None:
     """Broken over two lines it is read, and typed, with a space in it."""
     assert re.search(r"td code\{white-space:nowrap\}", ftx_look.STYLE)
+
+
+def test_the_browser_map_uses_the_same_colours() -> None:
+    css = (Path(ftx_look.__file__).parent / "ftx-participant.css").read_text()
+    for theme in (0, 1):
+        look = ftx_look.STYLE.split("prefers-color-scheme:dark")[theme]
+        page = css.split("prefers-color-scheme: dark")[theme]
+        names = re.findall(r"--(\w+): (#[0-9a-f]+)", page)
+        assert len(names) >= 8
+        for name, colour in names:
+            assert f"--{name}:{colour}" in look, (name, colour)

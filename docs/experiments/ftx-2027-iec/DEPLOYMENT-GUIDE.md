@@ -827,74 +827,58 @@ native client; Meshtastic is complementary. Desktop TAK qualification
 remains outstanding. Use an existing account with a unique
 callsign for each device. Client selection grants no permissions.
 The portal links to the existing OTS login and map routes (Epic 3.1).
-Sign in with an ordinary exercise account and select Map; the pinned UI
-redirects a fresh login to its dashboard. The unmodified upstream map
-requests external basemaps. For Epic 3.2,
-stage the local-map UI artifact on **both** nodes before the exercise,
-using the procedure below. Until the artifact is built, staged and tested,
-use the upstream map only in an isolated laboratory.
+Sign in with an ordinary exercise account and open the participant map.
+It draws the node's own maps and asks the internet for nothing.
 The browser offers experimental single-fix check-in and unified live
 GeoChat, disabled by default. Sending needs enabled native IN membership.
 Receiving needs enabled native OUT membership. Connect live chat, refresh
 contacts and choose a group or eligible device before sending. Messages missed while disconnected
 are not replayed. When live reception is connected, bounded recovery
 attempts are automatic; connect manually if recovery is exhausted.
-The map reports snapshot state separately from the socket. Faded
-participant markers indicate last-known, stale or unknown-age positions.
-The initial 120-second age threshold is a lab display heuristic, not
-a native delivery guarantee. The initial participant-layout slice
-adds a portal link to `/map?participant=1` after login; the standard
-OTS map remains accessible.
+The line at the top left says whether the map is connected and whether
+positions may be old. Each person is drawn at their latest stored position
+as soon as the map opens, those who have dropped off included, with how long
+ago it was beside the name ("10 min ago"). A name alone means a position from
+the last 120 seconds, a display choice and not a delivery guarantee.
+The map does not zoom out or in past the levels installed on the node.
 
-Select **Access** on the signed-in participant map for the account's
-browser permissions. **Map only** means no additional actions are listed.
-Choose **Check again** after a role change or reconnect. If the check
-fails, use native TAK or ask the administrator. The list reports permissions
-at the time shown. It does not establish service health, message delivery
-or access to an individual recipient. Each action checks access again.
+Chat and check-in are not shown unless the server allows them for the
+account, and the server checks every request again.
 Keep browser publication and chat off outside the disposable lab.
 Share one location checks current permission before prompting. If that
 check fails, the browser requests no fix. Canceling also requests no fix.
 The server checks the account again before accepting a submitted point.
 Local centering is a separate control.
 
-Select Fullscreen in the participant view
-to request complete browser screen fill where supported; select Exit
-fullscreen to return. Unsupported devices retain viewport fill.
+**Full screen** appears where the browser supports it; an iPhone does not,
+and its map still fills the page.
 No OS kiosk lockdown or guaranteed iPhone fullscreen is provided.
-Its recenter control does not publish a TAK position, although viewing
-the area may request local map tiles. Reception and live interoperability
-are not qualified. Native apps must be installed before the exercise.
+**My location** shows the person's own position to them only.
+Native apps must be installed before the exercise.
 Personal radios retain administrator-mediated channel onboarding as in the
 radio section above; no public channel key or separate OTS account is
 needed for radio-only participation. The portal and map downloads remain
 local to the connected node. Verify all four paths with WAN and cellular
 data disabled; browser sign-in requires verified HTTPS.
 
-**Offline browser basemaps (Epic 3.2; build and integration pending).**
-The Lint workflow's Offline OTS UI build checks out the pinned UI commit,
-applies the map and iTAK layout changes, installs its immutable Yarn lockfile
-and runs the upstream build. Download the successful run's
-`ftx-browser-ui` artifact from the trusted repository and verify its
-archive against the accompanying SHA-256. Stage the same reviewed artifact
-on both prospective authority and standby during standard provisioning:
+**Offline browser basemaps (Epic 3.2).**
+`install.sh` installs the browser map by default: OpenTAKServer's pages at a
+pinned commit, changed by `patch-ots-map.mjs` to use the node's maps, built
+once and published as a release of this repository. The archive is checked
+against the SHA-256 in `install.sh`, and `ftx_freeze.py kit` puts it in the
+offline kit. No Node or Yarn runtime is needed on the node.
+
+An update without internet keeps the pages already there and says so. Give
+such a node the archive by hand, on **both** nodes:
 
 ```sh
-sha256sum -c ftx-browser-ui.zip.sha256
-sudo os/ftx-2027-iec/install.sh --standard \
-  --browser-ui "$PWD/ftx-browser-ui.zip" \
-  --browser-ui-sha256 "$(cut -d ' ' -f 1 ftx-browser-ui.zip.sha256)"
+sudo os/ftx-2027-iec/install.sh --configure \
+  --browser-ui "$PWD/ftx-browser-map-1.zip" \
+  --browser-ui-sha256 "$(sed -n 's/^FTX_UI_SHA256=//p' os/ftx-2027-iec/install.sh)"
 ```
 
-For an already provisioned authority on a disposable lab, the same
-artifact arguments can be supplied to `install.sh --configure --lab`.
-Do not run standard setup again on an active deployment. The artifact is
-static UI only; subsequent configure and promotion keep the staged build.
-No Node or Yarn runtime is needed on the field node. The source checkout
-and dependency installation are build-time operations, not field steps.
-Without the optional archive, the original pinned upstream UI remains;
-that fallback is not an offline-map client. An offline configure refuses
-to download a missing UI.
+To change the map, follow the note at the top of `tools/build-ftx-ui.sh`.
+A unit test fails if the source changed and no new build was recorded.
 
 The HTTP map portal and the authority HTTPS ingress share a single
 `/tiles/<source>/z/x/y` contract and `/map-manifest.json` endpoint.
@@ -931,9 +915,7 @@ and cellular, sign in, select Map, and inspect the browser network log.
 Verify imagery and topo at staged zoom levels, native position display,
 layer switching, empty/missing manifest behavior and tile service errors.
 Confirm no external map requests and compare tile bytes to the original
-store. Repeat on a promoted standby. The first UI build passed before the map
-alignment changes. The revised build, live Martin integration, browser
-behavior and other UI network requests remain to be checked.
+store. Repeat on a promoted standby.
 
 **Browser trust characterization (Epic 2.1; handset results pending).**
 Before entering credentials, confirm the deployment's network and server

@@ -382,3 +382,19 @@ def test_recheck_each_contributing_sender_before_releasing_history() -> None:
     ):
         current["second"] = replaced
         assert not position.history_senders_current(observed, current.get)
+
+
+def test_a_stored_position_reads_like_a_live_one() -> None:
+    row = {
+        "device_uid": "ANDROID-1",
+        "latitude": 38.86,
+        "longitude": -104.8,
+        "ce": 5.0,
+        "course": None,
+        "speed": None,
+        "timestamp": datetime(2026, 12, 27, 18, 40, 31, 769926),
+    }
+    fix = position.last_position(row)
+    assert fix["timestamp"] == "2026-12-27T18:40:31.769926Z"
+    assert (fix["device_uid"], fix["latitude"]) == ("ANDROID-1", 38.86)
+    assert set(fix) == set(row)

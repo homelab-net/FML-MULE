@@ -39,8 +39,16 @@ set -eu
 # Every download is a fixed version, and every binary is checked against the
 # SHA-256 recorded here on 2026-12-13 from the upstream release.
 OTS_VERSION=1.8.4
-OTS_UI_VERSION=1.8.2
-OTS_UI_SHA256=1978133347ff92a7ef3c4ad8fba62683417729e50a8a75f7136d636a0656322c
+# The TAK server's web pages, with this node's own maps in place of internet ones:
+# OpenTAKServer-UI at FTX_UI_SOURCE, changed by patch-ots-map.mjs and built by
+# tools/build-ftx-ui.sh. The published build is stock pages plus those changes.
+FTX_UI=ftx-browser-map-1
+FTX_UI_URL=https://github.com/homelab-net/FML-MULE/releases/download
+FTX_UI_SHA256=611cb8784f4b74ac1ea9601482ae6c947fad68741d546f6646f8d4833b2f6bd6
+# SHA-256 of patch-ots-map.mjs then ftx-participant.css, as built.
+# shellcheck disable=SC2034 # read by test_ftx_freeze.py
+FTX_UI_INPUTS=4cd6d2d3109ccb0f75333db20bddca301278d393e9d48cc2f2fe20119b557094
+FTX_UI_SOURCE=e2a9976b0494acadc777a2f94923c84348ff48a1
 MARTIN_VERSION=2.1.0
 MARTIN_SHA256_X86_64=180a590355aae41814fdac53e352a99127c5828fd6ca587089b9a3cfcf3e1744
 MARTIN_SHA256_AARCH64=bdef9aeada6fe20965e3dc2007265e18bca81761c2147dc391c6fd46f7fd1007
@@ -271,6 +279,24 @@ gateway_cert() {
 standby_gateway() {
   [ ! -e "$CONF/role.pending" ] || return 0
   gateway_cert "gw_mule_$(python3 -c 'import sys; sys.path.insert(0,sys.argv[1]); import ftx_render; print(ftx_render.STANDBY_INDEX)' "$HERE")"
+}
+
+# Put a checked browser map archive in place. The pages already there stay until
+# the new ones are unpacked and known to be ours.
+install_ui() {
+  echo "$2  $1" | sha256sum -c -
+  stage=$(mktemp -d /var/www/html/.ftx-ui.XXXXXX)
+  unzip -q "$1" -d "$stage"
+  if [ ! -f "$stage/index.html" ] || [ "$(cat "$stage/.fml-local-maps" 2>/dev/null)" != "$FTX_UI_SOURCE" ]; then
+    rm -rf "$stage"
+    die "not an FTX browser map archive for this version"
+  fi
+  # Only the published build counts as installed; one given by hand is replaced
+  # by the next install that has internet.
+  [ "$2" != "$FTX_UI_SHA256" ] || printf '%s\n' "$FTX_UI" >"$stage/.fml-ui-version"
+  chmod 0755 "$stage"
+  rm -rf /var/www/html/opentakserver
+  mv "$stage" /var/www/html/opentakserver
 }
 
 DEPLOYMENT='' NODE='' SECRETS='' MAPS='' LAB=0 STANDARD=0 OFFLINE=0
@@ -682,33 +708,23 @@ if [ "$SOFT_ROLE" = authority ]; then
       say "no quick way in for ATAK; its page still has the longer steps"
   fi
 
-  say "OpenTAKServer UI $OTS_UI_VERSION"
+  say "browser map $FTX_UI"
+  ui=/var/www/html/opentakserver
   if [ -n "$BROWSER_UI" ]; then
-    # A reviewed build artifact from the pinned UI source, supplied locally.
-    # Keep it in place on subsequent configure/recovery; never build on a node.
-    echo "$BROWSER_UI_SHA256  $BROWSER_UI" | sha256sum -c -
-    stage=$(mktemp -d /var/www/html/.ftx-ui.XXXXXX)
-    unzip -q "$BROWSER_UI" -d "$stage"
-    if [ ! -f "$stage/index.html" ] || [ ! -f "$stage/.fml-local-maps" ]; then
-      die "not an FTX browser UI archive"
-    fi
-    [ "$(cat "$stage/.fml-local-maps")" = "e2a9976b0494acadc777a2f94923c84348ff48a1" ] || die "browser UI source revision mismatch"
-    printf '%s\n' "$OTS_UI_VERSION" >"$stage/.fml-ui-version"
-    chmod 0755 "$stage"
-    rm -rf /var/www/html/opentakserver
-    mv "$stage" /var/www/html/opentakserver
-  elif [ "$(cat /var/www/html/opentakserver/.fml-ui-version 2>/dev/null)" != "$OTS_UI_VERSION" ]; then
-    [ "$OFFLINE" -eq 0 ] || die "UI not staged; provision before offline configure"
-    if [ -n "$KIT" ]; then
-      cp "$KIT/OpenTAKServer-UI-v$OTS_UI_VERSION.zip" "$tmp/ui.zip"
-    else
-      curl -fsSL -o "$tmp/ui.zip" \
-        "https://github.com/brian7704/OpenTAKServer-UI/releases/download/v$OTS_UI_VERSION/OpenTAKServer-UI-v$OTS_UI_VERSION.zip"
-    fi
-    echo "$OTS_UI_SHA256  $tmp/ui.zip" | sha256sum -c -
-    rm -rf /var/www/html/opentakserver
-    unzip -q "$tmp/ui.zip" -d /var/www/html/
-    printf '%s\n' "$OTS_UI_VERSION" >/var/www/html/opentakserver/.fml-ui-version
+    # A build supplied by hand, for a test or a node with no internet.
+    install_ui "$BROWSER_UI" "$BROWSER_UI_SHA256"
+  elif [ "$(cat "$ui/.fml-ui-version" 2>/dev/null)" = "$FTX_UI" ]; then
+    : # already here
+  elif [ -n "$KIT" ]; then
+    install_ui "$KIT/$FTX_UI.zip" "$FTX_UI_SHA256"
+  elif [ "$OFFLINE" -eq 0 ]; then
+    curl -fsSL -o "$tmp/ui.zip" "$FTX_UI_URL/$FTX_UI/$FTX_UI.zip"
+    install_ui "$tmp/ui.zip" "$FTX_UI_SHA256"
+  elif [ -f "$ui/index.html" ]; then
+    # A takeover or a change of settings must not stop for this.
+    say "keeping the browser map already here; $FTX_UI needs internet or --browser-ui"
+  else
+    die "UI not staged; provision before offline configure"
   fi
 
   if [ -n "$LORA" ]; then

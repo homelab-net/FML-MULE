@@ -50,6 +50,19 @@ function mapOrigin(config: unknown): string {
     return local.origin;
 }
 
+// Installed levels, as the manifest gives them. Outside them there is only gray.
+function installedZooms(m: LocalMap): [number, number] | null {
+    const min = m.min_zoom, max = m.max_zoom;
+    return Number.isInteger(min) && Number.isInteger(max) && min! >= 0 && max! <= 20
+        && min! <= max! ? [min!, max!] : null;
+}
+
+// The title alone, unless two maps share one.
+function layerName(m: LocalMap, maps: LocalMap[]): string {
+    return maps.filter(other => other.title === m.title).length > 1
+        ? m.title + ' (' + m.id + ')' : m.title;
+}
+
 function escapeAttribution(value: string): string {
     return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
         .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
@@ -58,7 +71,7 @@ function escapeAttribution(value: string): string {
 function LocalBasemaps() {
     const map = useMap();
     const [maps, setMaps] = useState<LocalMap[]>([]);
-    const [status, setStatus] = useState('Loading local maps');
+    const [status, setStatus] = useState('Loading the map');
     const [origin, setOrigin] = useState('');
     const [selected, setSelected] = useState('');
     useEffect(() => {
@@ -88,16 +101,21 @@ function LocalBasemaps() {
                     ? previous : entries);
                 setSelected(previous => entries.some(m => m.id === previous)
                     ? previous : (entries[0]?.id ?? ''));
-                setStatus(entries.length ? '' : 'No local map sources available');
+                setStatus(entries.length ? '' : 'No map is loaded on this node. People still show.');
                 const b = entries[0]?.pull?.bounds;
                 if (!fitted && Array.isArray(b) && b.length === 4 && b.every(Number.isFinite)
                     && b[0] >= -180 && b[2] <= 180 && b[1] >= -85 && b[3] <= 85
                     && b[0] < b[2] && b[1] < b[3]) {
                     map.fitBounds([[b[1], b[0]], [b[3], b[2]]]);
+                    // A small screen fits the area only by zooming out past the
+                    // map's first level, where nothing is drawn.
+                    const first = installedZooms(entries[0])?.[0];
+                    if (first !== undefined && map.getZoom() < first)
+                        map.setView(map.getCenter(), first, {animate: false});
                 }
                 if (entries.length) fitted = true;
             } catch {
-                if (!controller.signal.aborted) setStatus('Local map service unavailable');
+                if (!controller.signal.aborted) setStatus('The map did not load. Trying again.');
             } finally {
                 loading = false;
             }
@@ -114,6 +132,7 @@ function LocalBasemaps() {
             el.style.background = 'white';
             el.style.color = 'black';
             el.style.padding = '0.5rem';
+            el.setAttribute('role', 'status');
             el.textContent = status;
             return el;
         };
@@ -122,19 +141,28 @@ function LocalBasemaps() {
     }, [map, status]);
     useEffect(() => {
         function changed(event: L.LayersControlEvent) {
-            const source = maps.find(m => event.name === escapeAttribution(m.title + ' (' + m.id + ')'));
+            const source = maps.find(m => event.name === escapeAttribution(layerName(m, maps)));
             if (source) setSelected(source.id);
         }
         map.on('baselayerchange', changed);
         return () => { map.off('baselayerchange', changed); };
     }, [map, maps]);
+    useEffect(() => {
+        if (!participantMode()) return;
+        const source = maps.find(m => m.id === selected);
+        const levels = source && installedZooms(source);
+        if (!levels) return;
+        map.setMinZoom(levels[0]);
+        map.setMaxZoom(levels[1]);
+        return () => { map.setMinZoom(0); map.setMaxZoom(20); };
+    }, [map, maps, selected]);
     return (
         <LayersControl>
             {maps.map(m => {
                 const [minZoom, maxZoom] = requestZooms(m);
                 return (
                     <LayersControl.BaseLayer key={m.id}
-                        name={escapeAttribution(m.title + ' (' + m.id + ')')}
+                        name={escapeAttribution(layerName(m, maps))}
                         checked={selected === m.id}>
                         <TileLayer url={origin + '/tiles/' + m.id + '/{z}/{x}/{y}'}
                             attribution={escapeAttribution(m.attribution)}
@@ -164,6 +192,16 @@ function toolLabel(element: HTMLElement, label: string, path: string) {
     const caption = document.createElement('span');
     caption.textContent = label;
     element.replaceChildren(svg, caption);
+}
+
+// One plain line for the person; the exact state stays on the map container.
+function plainStatus(connected: boolean, state: string): string {
+    if (state === 'Map: access denied') return 'Sign in again to see people';
+    if (!connected) return 'Not connected. Showing last known positions';
+    if (state === 'Map: snapshot current' || state === 'Map: refreshing snapshot')
+        return 'Connected';
+    if (state === 'Map: awaiting snapshot') return 'Connected. Finding people';
+    return 'Connected. Positions may be old';
 }
 
 function toolPanel(label: string, name: string) {
@@ -270,8 +308,8 @@ function ParticipantTools() {
         const statusControl = new L.Control({position: 'topleft'});
         let status: HTMLDivElement;
         const update = () => {
-            const socketText = socket.connected ? 'TAK socket connected' : 'TAK socket disconnected';
-            status.textContent = socketText + ' · ' + (map.getContainer().dataset.ftxMapState || 'Map: awaiting snapshot');
+            const state = map.getContainer().dataset.ftxMapState || 'Map: awaiting snapshot';
+            status.textContent = plainStatus(socket.connected, state);
             status.dataset.connected = String(socket.connected);
         };
         statusControl.onAdd = () => {
@@ -281,6 +319,24 @@ function ParticipantTools() {
             return status;
         };
         statusControl.addTo(map);
+        map.attributionControl?.setPrefix(false);
+        // Chat and check-in appear only when the server says this account may
+        // use them. The server still checks every request.
+        const asked = new AbortController();
+        const offer = async () => {
+            let actions: string[] = [];
+            try {
+                actions = await browserActions(asked.signal);
+            } catch {
+                // Unknown is treated as not allowed; asked again on reconnect.
+            }
+            if (asked.signal.aborted) return;
+            const chat = ['send', 'receive', 'history'].some(key => actions.includes(key));
+            document.body.classList.toggle('ftx-can-check-in', actions.includes('check-in'));
+            document.body.classList.toggle('ftx-can-chat', chat);
+        };
+        void offer();
+        socket.on('connect', offer);
         socket.on('connect', update);
         socket.on('disconnect', update);
         map.on('ftxmapstate', update);
@@ -299,7 +355,7 @@ function ParticipantTools() {
             center.disabled = !window.isSecureContext || !navigator.geolocation;
             const note = document.createElement('div');
             note.setAttribute('role', 'status');
-            note.textContent = 'No TAK publication; map tiles may be requested.';
+            note.hidden = true;
             center.onclick = () => {
                 if (disposed || center.disabled) return;
                 center.disabled = true;
@@ -311,17 +367,16 @@ function ParticipantTools() {
                     localFix = L.circle(point, {radius: accuracy, color: '#1677d2',
                         fillOpacity: 0.15}).addTo(map);
                     map.setView(point, Math.max(map.getZoom(), 14));
-                    note.textContent = 'Fix not published to TAK';
+                    note.textContent = 'Only you can see this';
+                    note.hidden = false;
                     center.disabled = false;
                 }, () => {
                     if (disposed) return;
-                    note.textContent = 'Location unavailable';
+                    note.textContent = 'Your phone did not share its location';
+                    note.hidden = false;
                     center.disabled = false;
                 }, {maximumAge: 0, timeout: 30000});
             };
-            const exit = document.createElement('a');
-            exit.href = '/map';
-            toolLabel(exit, 'Standard view', 'M4 4h16v16H4z M9 4v16');
             const fullscreen = document.createElement('button');
             fullscreen.type = 'button';
             fullscreen.className = 'ftx-kiosk-toggle';
@@ -331,18 +386,16 @@ function ParticipantTools() {
                 && typeof document.documentElement.requestFullscreen === 'function';
             const updateFullscreen = () => {
                 const active = Boolean(document.fullscreenElement);
-                toolLabel(fullscreen, active ? 'Exit fullscreen' : 'Fullscreen', active
+                toolLabel(fullscreen, active ? 'Exit full screen' : 'Full screen', active
                     ? 'M4 9h5V4 M20 9h-5V4 M4 15h5v5 M20 15h-5v5'
                     : 'M9 4H4v5 M15 4h5v5 M4 15v5h5 M20 15v5h-5');
                 fullscreen.setAttribute('aria-pressed', String(active));
                 fullscreen.disabled = !canFullscreen && !active;
+                fullscreen.hidden = fullscreen.disabled;
                 if (!active) ownsFullscreen = false;
                 map.invalidateSize();
             };
             updateFullscreen();
-            if (!canFullscreen) {
-                fullscreenStatus.textContent = 'Browser fullscreen unavailable. Map still fills the viewport.';
-            }
             document.addEventListener('fullscreenchange', updateFullscreen);
             removeFullscreenListener = () =>
                 document.removeEventListener('fullscreenchange', updateFullscreen);
@@ -362,12 +415,12 @@ function ParticipantTools() {
                     }
                     fullscreenStatus.textContent = '';
                 } catch {
-                    if (!disposed) fullscreenStatus.textContent = 'Fullscreen unavailable or declined.';
+                    if (!disposed) fullscreenStatus.textContent = 'Full screen did not open';
                 } finally {
                     if (!disposed) updateFullscreen();
                 }
             };
-            panel.append(fullscreen, fullscreenStatus, center, note, exit);
+            panel.append(center, note, fullscreen, fullscreenStatus);
             return panel;
         };
         tools.addTo(map);
@@ -378,6 +431,8 @@ function ParticipantTools() {
         const frame = window.requestAnimationFrame(() => map.invalidateSize());
         return () => {
             disposed = true;
+            asked.abort();
+            socket.off('connect', offer);
             window.cancelAnimationFrame(frame);
             socket.off('connect', update);
             socket.off('disconnect', update);
@@ -390,7 +445,7 @@ function ParticipantTools() {
             statusControl.remove();
             tools.remove();
             localFix?.remove();
-            document.body.classList.remove('ftx-participant-map');
+            document.body.classList.remove('ftx-participant-map', 'ftx-can-check-in', 'ftx-can-chat');
         };
     }, [map]);
     return null;
@@ -833,6 +888,17 @@ export function positionAge(stamp, now, connected) {
     return connected ? "Recent position" : "Last known";
 }
 
+// What a searcher needs beside a name: how long ago they were there.
+export function positionLabel(name, age, stamp, now) {
+    if (age === "Recent position") return name;
+    if (age === "Unknown age" || stamp === null) return name + ", time unknown";
+    const minutes = Math.max(0, Math.floor((now - stamp) / 60000));
+    if (minutes < 1) return name + ", last seen just now";
+    if (minutes < 60) return name + ", " + minutes + " min ago";
+    const hours = Math.floor(minutes / 60);
+    return name + ", " + (hours < 48 ? hours + " h ago" : Math.floor(hours / 24) + " days ago");
+}
+
 export function acceptPosition(previous, incoming) {
     return previous === null || (incoming !== null && incoming >= previous);
 }
@@ -867,6 +933,9 @@ export function patchRecovery(source) {
         + "\n" + positionAge.toString().replace("export ", "")
         .replace("positionAge(stamp, now, connected)",
             "positionAge(stamp: number | null, now: number, connected: boolean): string")
+        + "\n" + positionLabel.toString().replace("export ", "")
+        .replace("positionLabel(name, age, stamp, now)",
+            "positionLabel(name: string, age: string, stamp: number | null, now: number): string")
         + "\n" + acceptPosition.toString().replace("export ", "")
         .replace("acceptPosition(previous, incoming)",
             "acceptPosition(previous: number | null, incoming: number | null): boolean")
@@ -892,9 +961,10 @@ export function patchRecovery(source) {
         if (!marker || !eud) return;
         const age = positionAge(participantTimes.get(uid) ?? null, Date.now(),
             socket.connected && eud.last_status !== 'Disconnected');
-        marker.setOpacity(age === 'Recent position' ? 1 : 0.45);
+        marker.setOpacity(age === 'Recent position' ? 1 : 0.7);
         const tooltip = document.createElement('span');
-        tooltip.textContent = (eud.callsign || uid) + ' — ' + age;
+        tooltip.textContent = positionLabel(eud.callsign || uid, age,
+            participantTimes.get(uid) ?? null, Date.now());
         marker.setTooltipContent(tooltip);
         if (age !== 'Recent position' && Object.hasOwn(fovs, uid)) {
             fovsLayer.removeLayer(fovs[uid]);
@@ -1041,20 +1111,30 @@ export function patchRecovery(source) {
                 const started = serial;
                 status('Map: refreshing snapshot');
                 try {
-                    const response = await axios.get(apiRoutes.mapState, {
-                        signal: request.signal, timeout: 10000, withCredentials: true
-                    });
+                    const options = {signal: request.signal, timeout: 10000,
+                        withCredentials: true};
+                    // The server's snapshot leaves out where people are. Without
+                    // this the map is empty until each phone reports again.
+                    const [response, last] = await Promise.all([
+                        axios.get(apiRoutes.mapState, options),
+                        axios.get('/api/ftx/browser/last-positions', options)
+                            .catch(() => null)
+                    ]);
                     if (disposed || request.signal.aborted || !socket.connected) return;
                     const data = response.data;
                     if (response.status !== 200 || !Array.isArray(data?.euds)
                         || !Array.isArray(data.markers) || !Array.isArray(data.rb_lines)
                         || !Array.isArray(data.casevacs))
                         throw new Error('Invalid map snapshot');
+                    const positions = new globalThis.Map<string, any>();
+                    if (Array.isArray(last?.data?.positions))
+                        for (const fix of last.data.positions) positions.set(fix?.device_uid, fix);
                     const present = new Set<string>();
                     for (const eud of data.euds) {
                         if (!eud || typeof eud.uid !== 'string') continue;
                         present.add(eud.uid);
-                        if ((touched.get(eud.uid) ?? 0) <= started) addEud(eud);
+                        if ((touched.get(eud.uid) ?? 0) <= started)
+                            addEud({...eud, last_point: eud.last_point ?? positions.get(eud.uid) ?? null});
                     }
                     for (const uid of participantInfo.keys()) {
                         if (present.has(uid) || (touched.get(uid) ?? 0) > started) continue;
