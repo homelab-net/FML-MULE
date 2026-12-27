@@ -84,6 +84,15 @@ ots_database() {
   if ! runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_database WHERE datname='ots'" | grep -q 1; then
     runuser -u postgres -- psql -q -c "CREATE DATABASE ots OWNER ots;"
   fi
+  # OpenTAKServer hands PostgreSQL times in UTC for columns that hold no time
+  # zone, and PostgreSQL turns them into its own (BB-106). Only while the database
+  # has none of OpenTAKServer's tables: stored times would be read hours off. Not
+  # tied to making it, or an install cut short there would never do this. ALTER
+  # DATABASE: "Whenever a new session is subsequently started in that database,
+  # the specified value becomes the session default value."
+  if ! runuser -u postgres -- psql -d ots -tAc "SELECT 1 FROM pg_tables WHERE tablename='alembic_version'" | grep -q 1; then
+    runuser -u postgres -- psql -q -c "ALTER DATABASE ots SET timezone TO 'UTC';"
+  fi
   runuser -u postgres -- psql -q -d ots -c "CREATE EXTENSION IF NOT EXISTS postgis;"
 }
 

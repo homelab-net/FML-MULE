@@ -304,6 +304,51 @@ def test_restore_brings_the_host_back_on_the_standbys_database(tmp_path: Path) -
     assert not any(rp.ALLOW_SRS_COPY in cmd for cmd in ran)
 
 
+@pytest.mark.parametrize(
+    ("zone", "kept"),
+    [("UTC", True), ("America/Denver", True), ("", False), ("x'; DROP", False)],
+)
+def test_a_takeover_reads_the_hosts_times_as_the_host_did(
+    tmp_path: Path, zone: str, kept: bool
+) -> None:
+    """BB-106: the database is made anew, and pg_dump leaves its time zone out."""
+    replica, ots, conf, state = _standby(tmp_path)
+    manifest = json.loads((replica / rp.MANIFEST).read_text())
+    (replica / rp.MANIFEST).write_text(json.dumps({**manifest, "timezone": zone}))
+    ran: list[tuple[list[str], bool]] = []
+    rp.restore(replica, ots, conf, state, run=lambda cmd, ck: ran.append((cmd, ck)))
+    steps = [" ".join(c) for c, _ in ran]
+    set_at = [i for i, s in enumerate(steps) if "SET timezone" in s]
+    assert bool(set_at) is kept
+    if kept:
+        assert f"ALTER DATABASE ots SET timezone TO '{zone}'" in steps[set_at[0]]
+        assert "createdb" in steps[set_at[0] - 1]
+        assert ran[set_at[0]][1] is False  # it must not stop a takeover
+
+
+def test_the_copy_names_the_time_zone_of_its_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-106: and a database that does not say still gives a copy."""
+    ots, conf = tmp_path / "ots", tmp_path / "conf"
+    ots.mkdir()
+    conf.mkdir()
+    monkeypatch.setattr(rp, "pg_dump", lambda: b"dump")
+
+    def answers(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess:
+        assert "SHOW timezone" in cmd and cmd[-1] == "ots"
+        return subprocess.CompletedProcess(cmd, 0, stdout="UTC\n")
+
+    def silent(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess:
+        raise subprocess.TimeoutExpired(cmd, 60)
+
+    for run, zone in ((answers, "UTC"), (silent, "")):
+        monkeypatch.setattr(rp.subprocess, "run", run)
+        rp.export(tmp_path / "out", ots, conf, tmp_path)
+        manifest = json.loads((tmp_path / "out" / rp.MANIFEST).read_text())
+        assert manifest["timezone"] == zone
+
+
 @pytest.mark.parametrize("failed", [False, True])
 def test_import_grant_is_never_committed_separately(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed: bool

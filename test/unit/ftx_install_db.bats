@@ -68,6 +68,34 @@ step() {
   [ "$status" -eq 1 ]
 }
 
+@test "a new database keeps its times in UTC, and one with times in it is left alone" {
+  # BB-106: times stored in the node's own time zone would be read hours off.
+  PATH="$bin:$PATH" ots_database "$BATS_TEST_TMPDIR/ots.env" </dev/null
+  grep -qF "ALTER DATABASE ots SET timezone TO 'UTC'" "$BATS_TEST_TMPDIR/argv"
+  rm "$BATS_TEST_TMPDIR/argv"
+  cat >"$bin/runuser" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"$BATS_TEST_TMPDIR/argv"
+case $* in *'SELECT 1'*) echo 1 ;; esac
+STUB
+  PATH="$bin:$PATH" ots_database "$BATS_TEST_TMPDIR/ots.env" </dev/null
+  grep -qF 'pg_database' "$BATS_TEST_TMPDIR/argv"
+  run grep -F 'ALTER DATABASE' "$BATS_TEST_TMPDIR/argv"
+  [ "$status" -eq 1 ]
+}
+
+@test "an install cut short after making the database still sets UTC" {
+  cat >"$bin/runuser" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"$BATS_TEST_TMPDIR/argv"
+case $* in *alembic_version*) ;; *'SELECT 1'*) echo 1 ;; esac
+STUB
+  PATH="$bin:$PATH" ots_database "$BATS_TEST_TMPDIR/ots.env" </dev/null
+  run grep -F 'CREATE DATABASE' "$BATS_TEST_TMPDIR/argv"
+  [ "$status" -eq 1 ]
+  grep -qF "ALTER DATABASE ots SET timezone TO 'UTC'" "$BATS_TEST_TMPDIR/argv"
+}
+
 @test "the install stops when the database refuses PostGIS" {
   refuse 'CREATE EXTENSION'
   step

@@ -30,7 +30,9 @@
 # path when the radio mesh goes down. A third node in setup mode, with only a
 # mesh radio and the host's join code, joins bat0 by radio and reaches the
 # host (B-13 step 4), using the setup page's own commands
-# (ftx_setup.radio_join_commands). The host takes its address through its
+# (ftx_setup.radio_join_commands). With nodes A and C out of each other's
+# range, batman-adv relays between them through node B, and stops when node B's
+# radio does (B-10). The host takes its address through its
 # start-up gate, and a host that comes back while another serves finds it
 # over the mesh and holds the address back (BB-37, host-gate-hwsim.py).
 # Each node's Ethernet port holds its administrator address beside the mesh,
@@ -281,6 +283,66 @@ check "the new node reaches the host from its join address" in_node c sh -c \
   "for i in \$(seq 15); do ping -c 1 -W 2 $host_ip && exit 0; sleep 2; done; exit 1"
 in_node c sh -c 'ip -br addr; ip route; batctl meshif bat0 interface; batctl meshif bat0 neighbors; batctl meshif bat0 originators; ip neigh' >"$WORK/c/state.txt" 2>&1 || true
 
+# --- three nodes in a line: node B relays (B-10) --------------------------------
+# mac80211_hwsim.c: a radio receives a frame only "if (!(data->group &
+# data2->group))" is false, and "group" is a bit mask in the radio's debugfs
+# folder. Node A gets bit 1, node C bit 2 and node B both, so A and C are deaf to
+# each other. The access points and the phone keep the default, 1.
+mountpoint -q /sys/kernel/debug || mount -t debugfs debugfs /sys/kernel/debug
+radio_group() { echo "$2" >"/sys/kernel/debug/ieee80211/$1/hwsim/group"; }
+a_mesh=$(in_node a cat /sys/class/net/mesh0/address)
+b_mesh=$(in_node b cat /sys/class/net/mesh0/address)
+c_route_to_a() {
+  # The neighbor that node C sends through to reach node A, by its radio.
+  peer=$(in_node a cat /sys/class/net/bat0anchor/address)
+  in_node c batctl meshif bat0 originators | grep "^ \* $peer" |
+    grep -oE '([0-9a-f]{2}:){5}[0-9a-f]{2}' | sed -n 2p
+}
+# wpa_supplicant leaves the radios' own 802.11s forwarding on, under batman-adv, and
+# the rendered files do not change that. Off here, so that a relayed frame shows
+# batman-adv at work.
+fwding=$(in_node b iw dev mesh0 get mesh_param mesh_fwding)
+echo "802.11s forwarding as the node files leave it: $fwding"
+for n in a b c; do in_node "$n" iw dev mesh0 set mesh_param mesh_fwding 0; done
+echo "in range of both: node C reaches node A through $(c_route_to_a) (A is $a_mesh, B is $b_mesh)"
+radio_group "${phys[0]}" 1
+radio_group "${phys[2]}" 3
+radio_group "${phys[5]}" 2
+apart=$SECONDS relay_s=none
+while [ $((SECONDS - apart)) -lt 120 ]; do
+  if [ "$(c_route_to_a)" = "$b_mesh" ] && in_node c ping -c 1 -W 1 "$host_ip" >/dev/null 2>&1; then
+    relay_s=$((SECONDS - apart))
+    break
+  fi
+  sleep 1
+done
+echo "node C out of node A's range: relayed by node B after $relay_s s"
+check "node C reaches the host through node B when node A is out of range" test "$relay_s" != none
+check "and keeps doing so: 20 pings, at most 1 lost" in_node c sh -c \
+  "ping -c 20 -i 0.5 -W 2 $host_ip | grep -Eq ' (19|20) received'"
+relay_ms=$(in_node c ping -c 20 -i 0.2 -W 2 "$host_ip" | sed -n 's|^rtt [^=]*= [^/]*/\([^/]*\)/.*|\1|p')
+# Without node B there is no path: the two really are out of range.
+# Out of range, and not "ip link set mesh0 down": wpa_supplicant 2.10 does not join
+# again after that ("Avoiding join because we already joined a mesh group").
+radio_group "${phys[2]}" 4
+sleep 3
+check "without node B, node C does not reach the host" sh -c \
+  "! nsenter --net=/run/netns/ftxc ping -c 3 -W 2 $host_ip"
+radio_group "${phys[2]}" 3
+back=$SECONDS healed_s=none
+while [ $((SECONDS - back)) -lt 120 ]; do
+  if in_node c ping -c 1 -W 1 "$host_ip" >/dev/null 2>&1; then
+    healed_s=$((SECONDS - back))
+    break
+  fi
+  sleep 1
+done
+echo "node B in range again: relayed after $healed_s s"
+check "node C reaches the host again once node B is back in range" test "$healed_s" != none
+echo "round trip over two hops: $relay_ms ms"
+for p in 0 2 5; do radio_group "${phys[$p]}" 1; done
+sleep 5
+
 # --- the cable as a second path: a veth pair standing in for eth0 ----------------
 # Plugged in only now, so the checks above went over the radio mesh alone.
 # Named after they are in place: the machine's own port may be eth0 too.
@@ -356,8 +418,8 @@ for n in a b; do
   in_node "$n" sh -c 'ip -br addr; bridge link; batctl meshif bat0 interface; batctl meshif bat0 neighbors; batctl meshif bat0 originators; ip neigh' >"$WORK/$n/state.txt" 2>&1 || true
 done
 ip netns exec ftxphone sh -c 'ip -br addr; ip route; ip neigh' >"$WORK/phone-state.txt" 2>&1 || true
-printf '{"tier": "SIMULATED", "when": "%s", "script": "test/ftx-2027-iec/mesh-hwsim.sh", "bat0_members_before_the_mesh_joined": "%s", "seconds_until_the_cable_is_used": "%s", "results": {%s}}\n' \
-  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$before_join" "$cable_s" "${results%,}" >"$OUT"
+printf '{"tier": "SIMULATED", "when": "%s", "script": "test/ftx-2027-iec/mesh-hwsim.sh", "bat0_members_before_the_mesh_joined": "%s", "seconds_until_the_cable_is_used": "%s", "mesh_fwding_as_rendered": "%s", "seconds_until_node_b_relays": "%s", "seconds_until_it_relays_again": "%s", "results": {%s}}\n' \
+  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$before_join" "$cable_s" "$fwding" "$relay_s" "$healed_s" "${results%,}" >"$OUT"
 case "$results" in
   *false*) printf 'SOME FAILED: logs in %s\n' "$WORK" && exit 1 ;;
   *) printf 'ALL PASS: %s\n' "$OUT" ;;
