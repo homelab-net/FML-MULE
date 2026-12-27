@@ -51,6 +51,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-104 | Blocker | The old host comes back, and then neither node serves |
 | [ ] | BB-105 | Serious | An iPhone that lost the Wi-Fi in a takeover did not come back by itself |
 | [ ] | BB-106 | Serious | The after-action record and the server's web page show times hours off and call them UTC |
+| [ ] | BB-107 | Serious | The guide's command for the offline rebuild kit fails on every node |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [ ] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -753,3 +754,16 @@ A row is ticked once the fix has been retested on both nodes.
   could be refused for hours (read in the code, not tried).
 - **Retest:** after the next rehearsal, compare the record with a message sent at a known
   time.
+
+## BB-107: The guide's command for the offline rebuild kit fails on every node
+
+- **What the person would see:** at the freeze, `ftx_freeze.py kit` downloads for minutes
+  and then stops with a Python error. There is no kit.
+- **Evidence:** both Pi 4B on `6eceb77`, 2026-12-26: `git bundle` in `/opt/fml-ftx/repo`
+  says "not a git repository". In `/opt/fml-ftx/src` it works, and that copy is at the
+  commit the node runs.
+- **Cause:** the guide ran the tool from `repo`, where `install.sh` copies the files without
+  their history. The arm64 job on GitHub runs it from a checkout, so it passed there.
+- **Fix:** the guide names `src`. Run from anywhere without the history, the tool now stops
+  before it downloads anything and says where to run it.
+- **Retest:** make the kit on a Pi with the guide's own command.

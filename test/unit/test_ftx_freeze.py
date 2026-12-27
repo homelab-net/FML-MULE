@@ -172,6 +172,7 @@ def test_the_kit_command_checks_the_halow_folder_before_any_download(
         raise RuntimeError("downloading")
 
     monkeypatch.setattr(fz, "download_one", download)
+    monkeypatch.setattr(fz, "source_commit", lambda _repo: "0" * 40)
     out = tmp_path / "kit"
     with pytest.raises(RuntimeError, match="downloading"):
         fz.main(["kit", "--out", str(out), "--halow", str(source)])
@@ -179,3 +180,23 @@ def test_the_kit_command_checks_the_halow_folder_before_any_download(
     (source / "bcf_t.bin").unlink()
     with pytest.raises(SystemExit, match="missing or changed"):
         fz.main(["kit", "--out", str(tmp_path / "k2"), "--halow", str(source)])
+
+
+def test_the_kit_stops_before_any_download_without_a_git_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # /opt/fml-ftx/repo, which the guide named, holds the files and no history: the
+    # kit downloaded everything and then failed on the bundle (BB-107).
+    monkeypatch.setattr(fz, "REPO", tmp_path)
+    monkeypatch.setattr(fz, "download_one", lambda *_: pytest.fail("downloading"))
+    with pytest.raises(SystemExit, match="/opt/fml-ftx/src"):
+        fz.main(["kit", "--out", str(tmp_path / "kit")])
+    assert not (tmp_path / "kit").exists()
+
+
+def test_the_guide_makes_the_kit_from_the_nodes_git_copy() -> None:
+    guide = ROOT / "docs/experiments/ftx-2027-iec/DEPLOYMENT-GUIDE.md"
+    (command,) = re.findall(r"^sudo python3 (\S+) kit ", guide.read_text("utf-8"), re.M)
+    bootstrap = (FTX / "bootstrap.sh").read_text("utf-8")
+    (home,) = re.findall(r"^SRC=\$\{FML_FTX_SRC:-(\S+)\}$", bootstrap, re.M)
+    assert command == f"{home}/os/ftx-2027-iec/ftx_freeze.py"

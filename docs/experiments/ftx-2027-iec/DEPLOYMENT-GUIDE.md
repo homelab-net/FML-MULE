@@ -311,8 +311,12 @@ ran on, and `install.sh` refuses a file whose hash does not match.
 **Make the kit** on a Pi already installed, with internet, as root:
 
 ```sh
-sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_freeze.py kit --out /root/ftx-kit --debs
+sudo python3 /opt/fml-ftx/src/os/ftx-2027-iec/ftx_freeze.py kit --out /root/ftx-kit --debs
 ```
+
+Run it from `src`, not `repo`: only `src` has the history that goes into the kit
+(BB-107). `git -C /opt/fml-ftx/src rev-parse HEAD` must match `/opt/fml-ftx/repo/COMMIT`,
+or the kit is not what the node runs.
 
 Add `--halow DIR` to put the HaLow files in it too (section 5, step 2). That folder is
 not for publishing.

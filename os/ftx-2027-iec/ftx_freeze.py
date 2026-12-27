@@ -296,10 +296,28 @@ def copy_halow(source: Path, dest: Path) -> int:
     return len(names)
 
 
+def source_commit(repo: Path) -> str:
+    """Return the commit the kit is made from, or say where to run it instead."""
+    found = subprocess.run(  # noqa: S603 - fixed program
+        [GIT, "-C", str(repo), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if found.returncode:
+        # install.sh copies only the files into /opt/fml-ftx/repo.
+        raise SystemExit(
+            f"{repo} is not a git copy, so it cannot go into the kit. Run "
+            "/opt/fml-ftx/src/os/ftx-2027-iec/ftx_freeze.py instead."
+        )
+    return found.stdout.strip()
+
+
 def kit(out: Path, arch: str, debs: bool, halow: Path | None = None) -> dict[str, int]:
     """Download the offline rebuild kit into ``out``; return what it holds."""
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"{out} is not empty")
+    commit = source_commit(REPO)
     if halow:
         out.mkdir(parents=True, exist_ok=True)
         copy_halow(halow, out / "halow")
@@ -322,12 +340,6 @@ def kit(out: Path, arch: str, debs: bool, halow: Path | None = None) -> dict[str
         ],
         check=True,
     )
-    commit = subprocess.run(  # noqa: S603 - fixed program
-        [GIT, "-C", str(REPO), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
     subprocess.run(  # noqa: S603 - fixed program
         [GIT, "-C", str(REPO), "bundle", "create", str(out / "ftx.bundle"), "HEAD"],
         capture_output=True,
