@@ -428,6 +428,39 @@ def test_a_pull_builds_every_map_then_asks_for_them_to_be_added(
     assert pull.state["done"] == pull.state["total"]
 
 
+def test_a_pull_clears_what_an_abandoned_plan_left(tmp_path: Path) -> None:
+    """Stopped and planned elsewhere, its stores only filled the card (B-42)."""
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    pull = _pull(tmp_path, tmp_path / "maps", 10**12, lambda _r: None)
+    ours = staging / f"{pull.maps[0]['id']}.mbtiles"
+    left = [staging / "aor-old.mbtiles", staging / "aor-old.mbtiles-journal"]
+    for f in (ours, *left, staging / "failed-x.txt"):
+        f.write_bytes(b"")
+    pull.clear_abandoned()
+    assert not any(f.exists() for f in left)
+    # Its own part is resumed, and what is not a map is not a pull's to delete.
+    assert ours.exists() and (staging / "failed-x.txt").exists()
+
+
+def test_a_pull_leaves_maps_that_wait_to_be_installed(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    (staging / "aor-old.mbtiles").write_bytes(b"")
+    (staging / su.REQUEST).write_text("{}")
+    _pull(tmp_path, tmp_path / "maps", 10**12, lambda _r: None).run()
+    assert (staging / "aor-old.mbtiles").exists()
+
+
+def test_a_pull_starts_by_clearing(tmp_path: Path) -> None:
+    (tmp_path / "staging").mkdir()
+    left = tmp_path / "staging/aor-old.mbtiles"
+    left.write_bytes(b"")
+    pull = _pull(tmp_path, tmp_path / "maps", 10**12, lambda _r: None)
+    pull.run()
+    assert pull.state["finished"] and not left.exists()
+
+
 def _tiles(store: Path) -> set[tuple[int, int, int]]:
     with sqlite3.connect(store) as db:
         rows = db.execute("SELECT zoom_level, tile_column, tile_row FROM tiles")
@@ -1790,6 +1823,8 @@ def test_the_host_page_makes_a_deployment_the_renderer_accepts(tmp_path: Path) -
         ("", "W", "a-long-admin-pw", "name"),
         ("X", "", "a-long-admin-pw", "Wi-Fi"),
         ("X", "W" * 33, "a-long-admin-pw", "Wi-Fi"),
+        ("X", "W\tF", "a-long-admin-pw", "Wi-Fi"),
+        ("X", "W\u200bF", "a-long-admin-pw", "Wi-Fi"),
         ("X", "W", "short", "password"),
     ],
 )

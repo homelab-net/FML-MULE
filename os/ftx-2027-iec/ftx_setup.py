@@ -937,11 +937,24 @@ class Pull:
         self.request({"add": [], "remove": remove})
         self.state["removed"] += remove
 
+    def clear_abandoned(self) -> None:
+        """Delete the stores another plan left in staging; this plan's are resumed.
+
+        A finished pull's stores wait there to be installed: those stay.
+        """
+        if request_waiting(self.staging):
+            return
+        keep = {m["id"] for m in self.maps}
+        for path in self.staging.glob(f"*{STORE_SUFFIX}*"):
+            if path.name.split(STORE_SUFFIX)[0] not in keep:
+                path.unlink(missing_ok=True)
+
     def run(self) -> None:
         """Pull every map, then ask for them to be installed."""
         self.staging.mkdir(parents=True, exist_ok=True)
         base = 0
         try:
+            self.clear_abandoned()
             for m in self.maps:
                 self.state["map"] = m["title"]
 
@@ -1851,6 +1864,11 @@ def host_config(
         raise SetupError("give the exercise a name of up to 60 characters")
     if not 1 <= len(ssid.encode()) <= 32:
         raise SetupError("the Wi-Fi name must be 1 to 32 characters")
+    if not ssid.isprintable():
+        # ftx_render.check refuses it too, but only once everything is typed.
+        raise SetupError(
+            "the Wi-Fi name has a hidden character in it. Type it instead of pasting it"
+        )
     if len(admin_password) < MIN_ADMIN_PASSWORD:
         raise SetupError(
             f"the administrator password must be at least {MIN_ADMIN_PASSWORD} "
