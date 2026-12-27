@@ -208,9 +208,13 @@ What each open row still needs (2026-12-26):
 - **Fix:** the hold now names the start that began it (`ftx_replica.step_down_hold`). At
   the next start the 15 s check sees that the power failed in between, and finishes the
   step back to standby. A copy the first try had not finished is made again.
+  Until then the node takes no address and says no takeover number, because its own can
+  be the higher one and would make the other host step down too. It tries once in each
+  start. If that fails, a person has to look.
 - **Not covered:** a power cut after a takeover has restored the host's copy and before its
   restart. That node still waits for a person (`DEPLOYMENT-GUIDE.md` section 10).
-- **Tests:** `test_ftx_failover.py`, with the power cut at four points.
+- **Tests:** `test_ftx_failover.py`, with the power cut at four points, and
+  `test_ftx_peer.py`.
 - **Retest:** cut the old host's power while it steps down. It comes back as the standby.
 
 ## BB-71: The Wi-Fi appears about a minute before the page opens

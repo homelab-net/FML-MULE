@@ -1022,6 +1022,11 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if a.action == "gate":
+        if rp.cut_step_down(CONF) is not None:
+            # It is no longer the host: the next check finishes that (BB-70).
+            why = "a power cut stopped this node while it stepped down"
+            print(json.dumps({"ev": "host gate", "action": "failed", "why": why}))
+            return 1
         # Before the role-change check below: the boot that finishes a
         # takeover needs the address for check-role (ftx_replica) to pass.
         fresh = just_took_over(CONF / rp.ROLE_PENDING, own, rp._boot_id())
@@ -1082,6 +1087,10 @@ def main(argv: list[str] | None = None) -> int:
             rp.reopen_role(CONF, rp.step_down_hold(number))
         elif unfinished is None:
             rp.begin_role(CONF, rp.step_down_hold(number))
+        else:
+            # One try in each start: if this one fails, a person has to look, and a
+            # second check meanwhile must leave it alone.
+            rp.reopen_role(CONF, rp.step_down_hold(number))
         services = [
             "nginx",
             "ftx-setup",

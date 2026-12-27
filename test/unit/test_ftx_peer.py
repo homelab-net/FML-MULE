@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -142,3 +143,31 @@ def test_a_host_stepping_down_never_says_the_winners_number(
     with pytest.raises(KeyboardInterrupt):
         peer.main()
     assert said == [3, 3]
+
+
+@pytest.mark.parametrize(("boot", "said"), [("earlier", None), ("now", 7)])
+def test_a_host_cut_off_while_stepping_down_says_no_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boot: str, said: int | None
+) -> None:
+    """BB-70: its higher number made the host that beat it step down as well.
+
+    In the start that began the step-down it still says it: the winner waits for
+    this node only as long as it knows that the number is the lower one (BB-68).
+    """
+    import ftx_replica as rp
+
+    rp.write_epoch(7, tmp_path)
+    hold = {"stepping_down": {"boot": boot, "epoch": 6}}
+    (tmp_path / rp.ROLE_PENDING).write_text(json.dumps(hold))
+    monkeypatch.setattr(peer, "peer_key", lambda _s: b"k")
+    monkeypatch.setattr(rp, "_boot_id", lambda: "now")
+    monkeypatch.setattr(peer, "CONF", tmp_path)
+    monkeypatch.setattr(peer, "STATE", tmp_path)
+
+    def talk(_key: bytes, own: int | None) -> None:
+        assert own == said
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(peer, "talk", talk)
+    with pytest.raises(KeyboardInterrupt):
+        peer.main()

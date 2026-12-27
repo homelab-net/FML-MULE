@@ -1022,6 +1022,9 @@ def test_a_step_down_that_lost_power_is_finished_at_the_next_start(
     gate_file.unlink()  # /run is empty after a restart
     ran.clear()
     monkeypatch.setattr(rp, "_boot_id", lambda: "second")
+    # It takes no address meanwhile, whatever its number (run_gate is not asked).
+    monkeypatch.setattr(fo, "run_gate", lambda *_a, **_kw: pytest.fail("asked"))
+    assert fo.main(["gate"]) == 1
     assert fo.main(["check"]) == 0
     node = yaml.safe_load((conf / "node.yml").read_text())
     assert (node["role"], node["index"]) == ("access", 2)
@@ -1029,6 +1032,30 @@ def test_a_step_down_that_lost_power_is_finished_at_the_next_start(
     pending = json.loads((conf / "role.pending").read_text())
     assert (pending["role"], pending["epoch"]) == ("access", 4)
     assert ran[-1][-1] == "--configure"
+
+
+def test_a_step_down_that_fails_again_is_tried_once_in_each_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It would have stopped the services and copied the data every 15 s."""
+    conf, state, _gate_file, ran = _stopped_step_down(tmp_path, monkeypatch)
+    hold = {"stepping_down": {"boot": "earlier", "epoch": 2}}
+    (conf / "role.pending").write_text(json.dumps(hold))
+
+    def full(**_kw: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(rp, "export", full)
+    with pytest.raises(OSError, match="disk full"):
+        fo.main(["check"])
+    tried = len(ran)
+    with pytest.raises(SystemExit, match="unresolved"):
+        fo.main(["check"])
+    assert len(ran) == tried
+    monkeypatch.setattr(rp, "_boot_id", lambda: "second")
+    monkeypatch.setattr(rp, "export", lambda **_kw: None)
+    assert fo.main(["check"]) == 0
+    assert rp.epoch(state) == 2
 
 
 def test_a_finished_step_down_waits_for_its_own_start(
