@@ -304,6 +304,28 @@ def test_restore_brings_the_host_back_on_the_standbys_database(tmp_path: Path) -
     assert not any(rp.ALLOW_SRS_COPY in cmd for cmd in ran)
 
 
+@pytest.mark.parametrize(
+    ("zone", "kept"),
+    [("UTC", True), ("America/Denver", True), ("", False), ("x'; DROP", False)],
+)
+def test_a_takeover_reads_the_hosts_times_as_the_host_did(
+    tmp_path: Path, zone: str, kept: bool
+) -> None:
+    """BB-106: the database is made anew, and pg_dump leaves its time zone out."""
+    replica, ots, conf, state = _standby(tmp_path)
+    manifest = json.loads((replica / rp.MANIFEST).read_text())
+    (replica / rp.MANIFEST).write_text(json.dumps({**manifest, "timezone": zone}))
+    ran: list[tuple[list[str], bool]] = []
+    rp.restore(replica, ots, conf, state, run=lambda cmd, ck: ran.append((cmd, ck)))
+    steps = [" ".join(c) for c, _ in ran]
+    set_at = [i for i, s in enumerate(steps) if "SET timezone" in s]
+    assert bool(set_at) is kept
+    if kept:
+        assert f"ALTER DATABASE ots SET timezone TO '{zone}'" in steps[set_at[0]]
+        assert "createdb" in steps[set_at[0] - 1]
+        assert ran[set_at[0]][1] is False  # it must not stop a takeover
+
+
 @pytest.mark.parametrize("failed", [False, True])
 def test_import_grant_is_never_committed_separately(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed: bool

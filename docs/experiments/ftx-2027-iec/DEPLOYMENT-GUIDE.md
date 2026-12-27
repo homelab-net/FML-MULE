@@ -145,7 +145,9 @@ join code (step 3). Step 2 offers two choices:
    you, and radios are set to it (section 7).
    The node configures itself with no internet
    and restarts. The administrator password is also the TAK administrator's
-   (step 8).
+   (step 8). It must differ from the Wi-Fi password: everyone in the exercise
+   gets that one, and this one controls the host. The page refuses the same
+   password for both, here and when the Wi-Fi password is changed later.
    Plug the node's Meshtastic radio into a USB port first: it is found and
    set to the exercise's channel during this step (*simulated only*).
 2. **Approve the designated standby first.** The first approved node

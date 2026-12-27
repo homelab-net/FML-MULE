@@ -2246,6 +2246,36 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
     return {"ssid": ssid}
 
 
+#: Tells the setup page whether a password is the Wi-Fi one, until the node is
+#: configured (B-35). The page may not read the password itself, and forgets the
+#: one it was given when it restarts. Salted and slow to guess from: 2**14, 8, 1
+#: are RFC 7914's example for an interactive login.
+WIFI_CHECK = "wifi-password.check"
+
+
+def _wifi_digest(salt: bytes, password: str) -> bytes:
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+
+
+def note_wifi_password(conf: Path, password: str) -> None:
+    """As root: leave the page a way to recognize the Wi-Fi password."""
+    salt = os.urandom(16)
+    text = f"{salt.hex()}:{_wifi_digest(salt, password).hex()}\n"
+    publish_record(conf / WIFI_CHECK, text, public=True)
+
+
+def is_wifi_password(conf: Path, password: str) -> bool:
+    """Whether this is the Wi-Fi password set before; False if nothing says so."""
+    try:
+        salt, digest = (conf / WIFI_CHECK).read_text().strip().split(":")
+        kept = bytes.fromhex(digest)
+        return bool(kept) and hmac.compare_digest(
+            _wifi_digest(bytes.fromhex(salt), password), kept
+        )
+    except (OSError, ValueError):
+        return False
+
+
 def configure(conf: Path, req: dict[str, Any]) -> None:
     """As root: write the wizard's chosen configuration and leave setup mode.
 
@@ -2259,6 +2289,7 @@ def configure(conf: Path, req: dict[str, Any]) -> None:
             raise SetupError("set the Wi-Fi password first")
         secrets_env = {"WIFI_PSK": psk, **secrets_env}
     write_conf(conf, req["deployment"], req["node"], secrets_env)
+    (conf / WIFI_CHECK).unlink(missing_ok=True)
     (conf / AP_OPEN).unlink(missing_ok=True)
     (conf / SETUP_MARKER).unlink(missing_ok=True)
     sync_directory(conf)
@@ -2768,14 +2799,18 @@ class NodeRegistry:
 
 # --- the pages ----------------------------------------------------------------
 
+#: B-35: who gets each password, said wherever one is set.
+WIFI_FOR = "Everyone in the exercise gets this one."
+ADMIN_FOR = "Only for whoever runs the exercise. It controls this host."
 #: BB-3: what the page says when one password is given for both.
 REUSED_NOTE = (
     "use different passwords: everyone in the exercise gets the Wi-Fi one, and "
-    "the admin one controls this host"
+    "the administrator one controls this host"
 )
 
 #: The two password boxes of the Wi-Fi password form.
 AP_PASSWORD_FIELDS = (
+    f"<p class=hint>{WIFI_FOR} It is not the administrator password.</p>"
     f"<label>Wi-Fi password ({MIN_PASSWORD} to {MAX_PASSWORD} characters)"
     "<input name=password type=password autocomplete=new-password required>"
     "</label><label>Same password again<input name=password2 type=password "
@@ -3133,8 +3168,7 @@ class Wizard:
             "Set a Wi-Fi password",
             problem(note)
             + card(
-                f"<p>Everyone in the exercise will use it. Right now "
-                f"<b>{html.escape(self.wifi_name())}</b> has none.</p>"
+                f"<p>Right now <b>{html.escape(self.wifi_name())}</b> has none.</p>"
                 f"<form method=post action=ap-password>{AP_PASSWORD_FIELDS}"
                 "<button class=primary>Save the password</button></form>"
             )
@@ -3284,7 +3318,9 @@ class Wizard:
                 "<form method=post action=host>"
                 f"<label>Exercise name<input {put('exercise')} required></label>"
                 f"<label>Wi-Fi name<input {put('ssid')} required></label>"
-                f"<label>Admin password ({MIN_ADMIN_PASSWORD} or more characters)"
+                f"<p class=hint>{ADMIN_FOR} It is not the Wi-Fi password.</p>"
+                "<label>Administrator password "
+                f"({MIN_ADMIN_PASSWORD} or more characters)"
                 "<input name=password type=password autocomplete=new-password "
                 "required></label>"
                 "<label>Same password again<input name=password2 type=password "
@@ -3365,9 +3401,10 @@ class Wizard:
         pw = form.get("password", "")
         if pw != form.get("password2", ""):
             raise SetupError("the two passwords do not match")
-        if self.wifi_password and hmac.compare_digest(
-            pw.encode(), self.wifi_password.encode()
-        ):
+        if (
+            self.wifi_password
+            and hmac.compare_digest(pw.encode(), self.wifi_password.encode())
+        ) or is_wifi_password(self.conf, pw):
             raise SetupError(REUSED_NOTE)
         deployment, node, env = host_config(
             form.get("exercise", ""),
@@ -3642,7 +3679,7 @@ class Wizard:
             "<input name=code inputmode=numeric autocomplete=off required></label>"
             "<button class=primary>Approve</button></form>"
             "<p class=hint>The first node you approve becomes the standby: it gets "
-            "a copy of the CA private key and the admin password.</p>"
+            "a copy of the CA private key and the administrator password.</p>"
         )
 
     def approve(self, form: dict[str, str]) -> str:
@@ -5160,6 +5197,8 @@ def main(argv: list[str]) -> int:
                 print(f"Wi-Fi password not changed: {e}", file=sys.stderr)
                 report_step(staging, "wifi-password", str(e))
                 return 1
+            if (a.conf / SETUP_MARKER).exists():
+                note_wifi_password(a.conf, str(body["ap_password"]))
             report_step(staging, "wifi-password", None)
             print("Wi-Fi password changed")
             if Path(REPLICA_EXPORT_UNIT).exists():

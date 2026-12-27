@@ -3811,6 +3811,49 @@ def test_the_admin_and_wifi_passwords_must_differ(tmp_path: Path) -> None:
     )
 
 
+def test_the_passwords_must_differ_after_the_page_restarted_too(tmp_path: Path) -> None:
+    """B-35: only the page's memory knew the Wi-Fi password, so a restart lost it."""
+    _setup_mode_wizard(tmp_path)
+    conf = tmp_path / "conf"
+    su.note_wifi_password(conf, AP_PASSWORD)  # what the root step does
+    kept = (conf / su.WIFI_CHECK).read_text()
+    assert AP_PASSWORD not in kept
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)  # started again
+    form = {"exercise": "Lab", "ssid": "LAB", "cert_days": "30"}
+    with pytest.raises(su.SetupError, match="different passwords"):
+        wiz.setup_host({**form, "password": AP_PASSWORD, "password2": AP_PASSWORD})
+    assert asked == []
+    other = "another example one"
+    assert b"Setting up" in wiz.setup_host(
+        {**form, "password": other, "password2": other}
+    )
+
+
+@pytest.mark.parametrize("broken", ["", "x", "00:zz", ":"])
+def test_a_damaged_password_check_does_not_stop_setup(
+    tmp_path: Path, broken: str
+) -> None:
+    (tmp_path / su.WIFI_CHECK).write_text(broken)
+    assert not su.is_wifi_password(tmp_path, AP_PASSWORD)
+    assert not su.is_wifi_password(tmp_path / "none", AP_PASSWORD)
+
+
+def test_each_password_box_says_who_gets_it(tmp_path: Path) -> None:
+    """B-35: the Program Owner wants it "distinctly clear" which one is being set."""
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+    wiz = _wizard(tmp_path, conf, lambda _req: None)
+    wifi = wiz.ap_password_page().decode()
+    assert "Wi-Fi password" in wifi and su.WIFI_FOR in wifi
+    assert "administrator password" in wifi  # that it is not this one
+    (conf / su.AP_OPEN).unlink()
+    host = wiz.host_form_page().decode()
+    assert "Administrator password" in host and su.ADMIN_FOR in host
+    assert "Admin password" not in host
+    assert "not the Wi-Fi password" in host
+
+
 def test_a_wifi_password_change_cannot_reuse_the_admin_one(tmp_path: Path) -> None:
     conf = tmp_path / "conf"
     su.setup_mode(conf)

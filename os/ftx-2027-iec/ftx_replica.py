@@ -36,6 +36,7 @@ import http
 import io
 import json
 import os
+import re
 import shutil
 import ssl
 import subprocess
@@ -208,6 +209,7 @@ def export(
     state: Path = STATE,
     dump: Callable[[], bytes] | None = None,
     now: Callable[[], float] = time.time,
+    timezone: Callable[[], str] | None = None,
 ) -> dict[str, Any]:
     """Write a new snapshot and its manifest into ``out``; return the manifest.
 
@@ -216,7 +218,7 @@ def export(
     and renamed over it, so a standby never fetches half a snapshot.
     """
     if dump is None:
-        dump = pg_dump
+        dump, timezone = pg_dump, timezone or pg_timezone
     # Read first: a host that steps down meanwhile takes the newer host's number,
     # and its older records must not carry that.
     number = epoch(state)
@@ -249,6 +251,8 @@ def export(
         "epoch": number,
         # The standby compares this with the host's heartbeat at takeover.
         "blocked": blocked_digest(conf),
+        # pg_dump leaves this out, and the stored times mean nothing without it.
+        "timezone": timezone() if timezone else "",
     }
     os.replace(tmp, out / SNAPSHOT)
     mtmp = out / (MANIFEST + ".new")
@@ -257,6 +261,27 @@ def export(
     for f in (out / SNAPSHOT, out / MANIFEST):
         _share_with_wizard(f)
     return manifest
+
+
+#: A time zone's name, as in "America/Denver", "Etc/GMT+7" or "UTC".
+TIMEZONE = re.compile(r"[A-Za-z][A-Za-z0-9_+/-]{0,63}")
+
+
+def pg_timezone() -> str:
+    """Return the time zone that the times in the ots database are kept in.
+
+    PostgreSQL's own unless the database has one set (BB-106). Empty if it does
+    not say: a copy without it is still worth having.
+    """
+    sql = "SHOW timezone"
+    r = subprocess.run(  # noqa: S603 - fixed program and arguments
+        ["/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-XAtc", sql, "ots"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def pg_dump() -> bytes:
@@ -629,6 +654,12 @@ def restore(
         pg = ["/usr/sbin/runuser", "-u", "postgres", "--"]
         run([*pg, "dropdb", "--if-exists", "ots"], True)
         run([*pg, "createdb", "-O", "ots", "ots"], True)
+        zone = manifest.get("timezone")
+        if isinstance(zone, str) and TIMEZONE.fullmatch(zone):
+            # The host's times, read as the host read them (BB-106). Without it a
+            # takeover would show them hours off, but it goes on.
+            sql = f"ALTER DATABASE ots SET timezone TO '{zone}'"
+            run([*pg, "psql", "-q", "-d", "ots", "-c", sql], False)
         run([*pg, "psql", "-q", "-d", "ots", "-c", POSTGIS], True)
         # The destination already owns its PostGIS extension metadata.
         # Fail on any error restoring the application objects.
