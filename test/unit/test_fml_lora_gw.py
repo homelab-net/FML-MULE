@@ -1420,7 +1420,9 @@ def test_a_heard_heartbeat_is_recorded_for_the_failover_check(tmp_path: Path) ->
     assert before <= got["heard_monotonic"] <= time.monotonic()
 
 
-def test_the_host_sends_its_takeover_number_and_hands_over(tmp_path: Path) -> None:
+def test_the_host_sends_its_takeover_number_and_hands_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from types import SimpleNamespace as NS
 
     (tmp_path / "epoch").write_text("4\n")
@@ -1434,17 +1436,25 @@ def test_the_host_sends_its_takeover_number_and_hands_over(tmp_path: Path) -> No
     assert sent[0][1]["channelIndex"] == 1  # the nodes' channel, never 0
     sent.clear()
     (tmp_path / "ho").write_text("")
-    old = gw.HANDOVER_REPEAT_S
-    gw.HANDOVER_REPEAT_S = 0
-    try:
-        asyncio.run(asyncio.wait_for(g.heartbeat(), 5))
-    finally:
-        gw.HANDOVER_REPEAT_S = old
+    naps: list[float] = []
+
+    async def nap(seconds: float) -> None:
+        naps.append(seconds)
+        if len(naps) == gw.HANDOVER_REPEATS + 2:
+            (tmp_path / "ho").unlink()  # called off
+        if len(naps) == gw.HANDOVER_REPEATS + 3:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(gw.asyncio, "sleep", nap)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(g.heartbeat())
     seen: dict[str, int] = {}
     states = [
         gw.read_heartbeat(_hb_packet(p), 1, HB_KEY, seen)["state"] for p, _ in sent
     ]
-    assert states == ["handover"] * 3
+    # Nothing between the third and the end of the handover, and then "up": a host
+    # that is still serving must not sound like a dead one.
+    assert states == ["handover"] * 3 + ["up"]
 
 
 @pytest.mark.parametrize("option", ["gate_failed_file", "address_lost_file"])

@@ -46,11 +46,12 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, BinaryIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ftx_handover
 import ftx_uploads
 from ftx_durable import directory_lock, publish_record, sync_directory
 
@@ -398,8 +399,11 @@ def recover_gateway(replica: Path, conf: Path) -> None:
         sync_directory(replica)
 
 
-def _asker(base_url: str, token: str) -> Callable[[str], BinaryIO]:
-    """Return a function that opens one of the host's copy files by name."""
+def _asker(base_url: str, token: str, out: Path = REPLICA) -> Callable[[str], BinaryIO]:
+    """Return a function that opens one of the host's copy files by name.
+
+    Asking for the manifest also says which copy this node holds in ``out``.
+    """
     from ftx_setup import host_opener
 
     if not base_url.startswith("https://"):
@@ -409,6 +413,9 @@ def _asker(base_url: str, token: str) -> Callable[[str], BinaryIO]:
     def ask(name: str) -> BinaryIO:
         req = urllib.request.Request(base_url + name)  # noqa: S310 (https, fixed base)
         req.add_unredirected_header(TOKEN_HEADER, token)
+        if name == MANIFEST:
+            held = ftx_handover.held_copy(out / MANIFEST, out / SNAPSHOT)
+            req.add_unredirected_header(ftx_handover.HOLDS_HEADER, held)
         return opener.open(req, timeout=FETCH_TIMEOUT_S)
 
     return ask
@@ -460,7 +467,7 @@ def pull(
     is the way to the host (ftx_uploads.too_large_for).
     """
     if fetch is None:
-        ask = _asker(base_url, token)
+        ask = _asker(base_url, token, out)
 
         def fetch(name: str) -> bytes:
             with ask(name) as r:
@@ -1047,6 +1054,11 @@ def main(argv: list[str] | None = None) -> int:
         got = pull(url, token, conf=CONF, route=host_bearer)
         print(json.dumps({"ev": "replica pull", "result": got}))
         refused = got.startswith("refused")
+        if got.startswith("pulled"):
+            # Say at once that it is here: a handover waits for this, and the next
+            # question is up to 30 s away.
+            with suppress(OSError), _asker(url, token)(MANIFEST) as r:
+                r.read()
         note = "" if refused else pull_uploads(url, token, host_bearer)
         if note:
             print(json.dumps({"ev": "replica uploads", "result": note}))

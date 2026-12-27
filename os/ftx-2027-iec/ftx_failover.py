@@ -42,8 +42,8 @@ On the host:
 
   gate      on the host at boot (ftx-host-gate.service): take the host's
             address only once no other host answers for it.
-  handover  on the host: send handover heartbeats, so the standby takes over
-            at once (for a planned shutdown).
+  handover  on the host: give the standby a fresh copy and have it take over
+            at once, or go on as before and say why (ftx_handover.py).
 """
 
 from __future__ import annotations
@@ -68,8 +68,6 @@ CONF = Path("/etc/fml-ftx")
 STATE = Path("/var/lib/fml-ftx")
 #: Written by the LoRa gateway when it hears another node's host heartbeat.
 HEARTBEAT_FILE = Path("/run/fml-ftx-gw/heartbeat.json")
-#: The gateway sends handover heartbeats while this exists.
-HANDOVER_FILE = Path("/run/fml-ftx-gw/handover")
 # TBR-HA-01: monotonic timestamps are comparable only within this boot.
 # Keep the probe in root-owned /run, outside the gateway's writable directory.
 FAILOVER_STATE = Path("/run/fml-ftx-failover.json")
@@ -1060,9 +1058,20 @@ def main(argv: list[str] | None = None) -> int:
     ):
         raise SystemExit("role change unresolved; reconcile before takeover")
     if a.action == "handover":
-        HANDOVER_FILE.parent.mkdir(parents=True, exist_ok=True)
-        HANDOVER_FILE.write_text("")
-        print(json.dumps({"ev": "handover asked"}))
+        if node.get("role") != "authority":
+            raise SystemExit("this node is not the TAK host")
+        ho = _load("ftx_handover")
+        try:
+            ho.hand_over(
+                ho.this_host(
+                    node,
+                    STATE / "replica" / rp.MANIFEST,
+                    STATE / "setup" / _load("ftx_setup").COPY_DUE,
+                    pending,
+                )
+            )
+        except ho.HandoverError as e:
+            raise SystemExit(f"not handed over: {e}.") from e
         return 0
 
     def step_down(heartbeat: dict[str, Any]) -> None:

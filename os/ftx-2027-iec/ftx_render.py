@@ -932,6 +932,8 @@ def plan(
             # A new account is copied at once, not at the next export.
             "etc/systemd/system/ftx-join-copy.path": "units/ftx-join-copy.path",
             "etc/systemd/system/ftx-join-copy.service": ("units/ftx-join-copy.service"),
+            # Hands the host over when the administrator asks (B-26).
+            "etc/systemd/system/ftx-handover.service": "units/ftx-handover.service",
             # Takes the host's address once no other host answers (BB-37).
             "etc/systemd/system/ftx-host-gate.service": "units/ftx-host-gate.service",
             # Says this host's takeover number to another host (BB-68).
