@@ -21,7 +21,7 @@ STUB
   chmod +x "$BATS_TEST_TMPDIR/bin/systemctl"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   ots_flask() { echo "flask $*" >>"$CALLS"; }
-  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^publish_rendered() {$/,/^}$/p; /^bus_down_early() {$/,/^}$/p; /^no_cloud_init() {$/,/^}$/p; /^ots_patch() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
+  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^keep_line() {$/,/^}$/p; /^swap_in() {$/,/^}$/p; /^publish_rendered() {$/,/^}$/p; /^bus_down_early() {$/,/^}$/p; /^no_cloud_init() {$/,/^}$/p; /^ots_patch() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
     "$repo/os/ftx-2027-iec/install.sh")"
 }
 
@@ -196,4 +196,33 @@ cert() {
     "./etc/fml-ftx/nodes.key ./etc/hostapd/ftx.conf ./etc/wpa_supplicant/w.conf " ]
   [ "$(cd "$to" && find . -type f -perm 644 | wc -l)" -eq 2 ]
   [ "$(calls)" = "python," ]
+}
+
+@test "a password file is replaced whole, flushed first, and only when it changes" {
+  f="$BATS_TEST_TMPDIR/secrets.env"
+  printf 'WIFI_PSK=example\nOTS_ADMIN_PASSWORD=example\nKEY=old\n' >"$f"
+  chmod 640 "$f"
+  for t in sync mv; do
+    real=$(command -v $t)
+    printf '#!/bin/sh\necho "%s $*" >>"%s"\nexec "%s" "$@"\n' $t "$CALLS" "$real" \
+      >"$BATS_TEST_TMPDIR/bin/$t"
+    chmod +x "$BATS_TEST_TMPDIR/bin/$t"
+  done
+  keep_line "$f" OTS_ADMIN_PASSWORD
+  [ "$(calls)" = "sync $f.new,mv -f $f.new $f,sync $BATS_TEST_TMPDIR," ]
+  [ "$(cat "$f")" = "$(printf 'WIFI_PSK=example\nKEY=old')" ]
+  keep_line "$f" KEY a+b/c==
+  [ "$(cat "$f")" = "$(printf 'WIFI_PSK=example\nKEY=a+b/c==')" ]
+  [ "$(stat -c %a "$f")" = 640 ]
+  # A takeover runs all of this on files that are already right.
+  : >"$CALLS"
+  keep_line "$f" KEY a+b/c==
+  keep_line "$f" OTS_ADMIN_PASSWORD
+  [ "$(calls)" = "" ]
+  [ ! -e "$f.new" ]
+}
+
+@test "the installer writes its password files no other way once they exist" {
+  run grep -nE '(sed -i.*|>>.*)(secrets|ots-admin)\.env' "$repo/os/ftx-2027-iec/install.sh"
+  [ "$status" -eq 1 ]
 }
