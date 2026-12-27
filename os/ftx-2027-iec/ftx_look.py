@@ -27,11 +27,11 @@ MARK = (
 STYLE = (
     ":root{color-scheme:light dark;--bg:#edf1ee;--card:#fff;--ink:#14211b;"
     "--sub:#4d5d55;--line:#cbd6cf;--acc:#1d694d;--ok:#1d694d;--warn:#994800;"
-    "--bad:#b3261e;--btn:#1d694d;--onbtn:#fff;--chip:#e2eae5;--blaze:#e8590c}"
+    "--bad:#b3261e;--btn:#1d694d;--onbtn:#fff;--chip:#e2eae5;--blaze:#e8590c;--tab:#fff}"
     "@media (prefers-color-scheme:dark){:root{--bg:#101a15;--card:#192620;"
     "--ink:#e9f0eb;--sub:#aabab1;--line:#33453c;--acc:#7cd0a9;--ok:#7cd0a9;"
     "--warn:#f3a45c;--bad:#ff9a8a;--btn:#7cd0a9;--onbtn:#0e2018;--chip:#23332b;"
-    "--blaze:#ff7a2e}}"
+    "--blaze:#ff7a2e;--tab:#41574c}}"
     "*,*::before,*::after{box-sizing:border-box}[hidden]{display:none!important}"
     "html{-webkit-text-size-adjust:100%}"
     "body{margin:0;background:var(--bg);color:var(--ink);overflow-wrap:anywhere;"
@@ -127,7 +127,7 @@ STYLE = (
     ".tabs{display:flex;gap:4px;padding:4px;margin:0 0 14px;border-radius:14px;"
     "background:var(--chip)}.tabs a{flex:1;min-height:46px;padding:.6rem;"
     "border-radius:11px;text-align:center;text-decoration:none;font-weight:600}"
-    ".tabs .on{background:var(--card);box-shadow:0 1px 3px #0003}"
+    ".tabs .on{background:var(--tab);box-shadow:0 1px 3px #0003}"
     # A row that leads somewhere, or opens.
     ".go,summary{display:flex;align-items:center;justify-content:space-between;"
     "gap:12px;min-height:52px;padding:.7rem 0;font-weight:600;"
