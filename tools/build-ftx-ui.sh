@@ -11,7 +11,10 @@
 # To publish a change: raise FTX_UI in os/ftx-2027-iec/install.sh, build, attach
 # the archive to a release of that name, and record both digests there.
 set -eu
-[ $# -eq 2 ] || { sed -n '2,13p' "$0" >&2; exit 2; }
+[ $# -eq 2 ] || {
+  sed -n '2,13p' "$0" >&2
+  exit 2
+}
 root=$(cd "$(dirname "$0")/.." && pwd)
 src=$1
 case "$2" in /*) out=$2 ;; *) out=$(pwd)/$2 ;; esac
@@ -23,7 +26,10 @@ if [ ! -d "$src" ]; then
   git -C "$src" fetch -q --depth 1 https://github.com/brian7704/OpenTAKServer-UI "$commit"
   git -C "$src" checkout -q FETCH_HEAD
 fi
-[ "$(git -C "$src" rev-parse HEAD)" = "$commit" ] || { echo "$src is not at $commit" >&2; exit 1; }
+[ "$(git -C "$src" rev-parse HEAD)" = "$commit" ] || {
+  echo "$src is not at $commit" >&2
+  exit 1
+}
 [ -z "$(git -C "$src" status --porcelain --untracked-files=no)" ] || {
   echo "$src already has changes" >&2
   exit 1

@@ -528,7 +528,7 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
     # The former authority keeps secrets.env when it steps down.
     installer = (ROOT / "os/ftx-2027-iec/install.sh").read_text()
     fragment = installer.split("  ots_steps\n", 1)[1].split(
-        '  say "OpenTAKServer UI', 1
+        '  say "browser map', 1
     )[0]
     (tmp_path / "ca").mkdir()
     (tmp_path / "ca/ca.pem").write_bytes(cert.read_bytes())
