@@ -428,6 +428,39 @@ def test_a_pull_builds_every_map_then_asks_for_them_to_be_added(
     assert pull.state["done"] == pull.state["total"]
 
 
+def test_a_pull_clears_what_an_abandoned_plan_left(tmp_path: Path) -> None:
+    """Stopped and planned elsewhere, its stores only filled the card (B-42)."""
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    pull = _pull(tmp_path, tmp_path / "maps", 10**12, lambda _r: None)
+    ours = staging / f"{pull.maps[0]['id']}.mbtiles"
+    left = [staging / "aor-old.mbtiles", staging / "aor-old.mbtiles-journal"]
+    for f in (ours, *left, staging / "failed-x.txt"):
+        f.write_bytes(b"")
+    pull.clear_abandoned()
+    assert not any(f.exists() for f in left)
+    # Its own part is resumed, and what is not a map is not a pull's to delete.
+    assert ours.exists() and (staging / "failed-x.txt").exists()
+
+
+def test_a_pull_leaves_maps_that_wait_to_be_installed(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    (staging / "aor-old.mbtiles").write_bytes(b"")
+    (staging / su.REQUEST).write_text("{}")
+    _pull(tmp_path, tmp_path / "maps", 10**12, lambda _r: None).run()
+    assert (staging / "aor-old.mbtiles").exists()
+
+
+def test_a_pull_starts_by_clearing(tmp_path: Path) -> None:
+    (tmp_path / "staging").mkdir()
+    left = tmp_path / "staging/aor-old.mbtiles"
+    left.write_bytes(b"")
+    pull = _pull(tmp_path, tmp_path / "maps", 10**12, lambda _r: None)
+    pull.run()
+    assert pull.state["finished"] and not left.exists()
+
+
 def _tiles(store: Path) -> set[tuple[int, int, int]]:
     with sqlite3.connect(store) as db:
         rows = db.execute("SELECT zoom_level, tile_column, tile_row FROM tiles")
@@ -1430,7 +1463,8 @@ def test_setup_outage_does_not_blame_password_or_grant_access(
     assert "Set-Cookie" not in headers and "Location" not in headers
     assert headers["Cache-Control"] == "no-store"
     assert "unavailable" in body and "wait" in body.lower()
-    assert "private detail" not in body and login["password"] not in body
+    said = body.partition("</style>")[2]  # the style has its own "right"
+    assert "private detail" not in body and login["password"] not in said
     assert "type=password" not in body
     monkeypatch.setattr(api, "post", original)
     assert _req(port, "POST", "/setup/login", login)[0] == http.client.SEE_OTHER
@@ -1789,6 +1823,8 @@ def test_the_host_page_makes_a_deployment_the_renderer_accepts(tmp_path: Path) -
         ("", "W", "a-long-admin-pw", "name"),
         ("X", "", "a-long-admin-pw", "Wi-Fi"),
         ("X", "W" * 33, "a-long-admin-pw", "Wi-Fi"),
+        ("X", "W\tF", "a-long-admin-pw", "Wi-Fi"),
+        ("X", "W\u200bF", "a-long-admin-pw", "Wi-Fi"),
         ("X", "W", "short", "password"),
     ],
 )
@@ -2263,8 +2299,8 @@ def test_the_host_page_puts_what_needs_the_administrator_first(
 
 
 def test_the_setup_pages_follow_the_phones_dark_mode() -> None:
-    assert "@media (prefers-color-scheme:dark)" in su.STYLE
-    assert "color-scheme:light dark" in su.STYLE
+    assert "@media (prefers-color-scheme:dark)" in su.ftx_look.STYLE
+    assert "color-scheme:light dark" in su.ftx_look.STYLE
 
 
 # --- Meshtastic radios (backlog B-16) ------------------------------------------
@@ -4468,6 +4504,7 @@ def test_the_host_page_offers_the_public_or_the_exercises_own_frequency(
 
 def test_a_persons_page_may_run_its_check_script(tmp_path: Path) -> None:
     """Without this the browser blocks phone-check.js, and nothing says so."""
+    (tmp_path / "node.json").write_text('{"domain": "ftx.lan"}')
     wizard = _wizard(tmp_path, tmp_path, lambda _r: None)
     token = wizard.links.add("ann", {"iphone": b"x"})
     srv = su.http.server.ThreadingHTTPServer(("127.0.0.1", 0), su.make_handler(wizard))

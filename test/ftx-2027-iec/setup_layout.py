@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import re
 import secrets
 import sys
 import tempfile
@@ -24,6 +25,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import zxingcpp
+from PIL import Image
 from playwright.sync_api import Page, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,6 +35,7 @@ import ftx_callsign  # noqa: E402
 import ftx_places  # noqa: E402
 import ftx_points  # noqa: E402
 import ftx_setup as setup  # noqa: E402
+import participant_layout  # noqa: E402
 
 #: The screens checked: two common phones and a small one (Playwright's own
 #: device descriptors: viewport, scale, touch and mobile layout), the
@@ -135,6 +139,35 @@ def start_points(w: setup.Wizard, root: Path) -> str:
     return step.body("example", {"kind": kind.ident, "page": "2"})
 
 
+def card_pass(browser: Any, card: bytes) -> None:  # noqa: ANN401
+    """Check that the join card prints on one page and both its codes read back."""
+    page = browser.new_page(color_scheme="dark")  # paper is white all the same
+    page.set_content(card.decode())
+    for paper in ("Letter", "A4"):
+        sheets = len(re.findall(rb"/Type\s*/Page\b", page.pdf(format=paper)))
+        if sheets != 1:
+            raise RuntimeError(f"the join card takes {sheets} pages of {paper}")
+    page.emulate_media(media="print")
+    if page.locator(".noprint >> visible=true").count():
+        raise RuntimeError("the join card prints its buttons")
+    participant_layout.check_readable(page, "the printed join card")
+    # A person holds the phone closer than this: twice the printed size.
+    picture = Image.open(io.BytesIO(page.screenshot(full_page=True)))
+    read = sorted(code.text for code in zxingcpp.read_barcodes(picture))
+    if [text[:20] for text in read] != ["WIFI:T:WPA;S:WWWWWWW", "https://ots.ftx.lan/"]:
+        raise RuntimeError(f"the join card's codes read as {read}")
+    page.close()
+    print("PASS  the join card prints on one page and both codes read back")
+
+
+def join_card(w: setup.Wizard, conf: Path) -> bytes:
+    """Return the card with sign-up on and the longest Wi-Fi password."""
+    (conf / "node.json").write_text(json.dumps({"domain": "ftx.lan"}))
+    (conf / "join-secrets.env").write_text(f"WIFI_PSK={'w' * setup.MAX_PASSWORD}\n")
+    w.sign_up.turn_on()
+    return w.invite_page()
+
+
 def pages(root: Path) -> dict[str, bytes]:
     """Every setup page, rendered from the real code with synthetic inputs."""
     w = wizard(root / "pages", setup.Gate(lambda _: False))
@@ -148,6 +181,7 @@ def pages(root: Path) -> dict[str, bytes]:
         "starting points": setup.page(
             "Starting points", start_points(w, root / "pages")
         ),
+        "join card": join_card(w, root / "pages"),
         "new users": w.users({"names": "alpha_team_lead\nbravo\ncharlie_long_name"}),
         "disconnect review": setup.disconnect_page("example", "example-review"),
         "map plan": w.make_plan({"position": "38.03390, -98.02140"}, "example"),
@@ -184,7 +218,7 @@ def screens(driver: Any) -> list[tuple[str, dict[str, Any]]]:  # noqa: ANN401
 
 
 def check_layout(page: Page, where: str) -> None:
-    """No sideways scrolling, and every control big enough to tap."""
+    """Check that nothing scrolls sideways, and that every control big enough to tap."""
     if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
         raise RuntimeError(f"{where}: the page scrolls sideways")
     small = page.evaluate(
@@ -231,6 +265,12 @@ def pages_pass(driver: Any, browser: Any, forms: dict[str, bytes]) -> None:  # n
         for name, body in forms.items():
             page.set_content(body.decode())
             check_layout(page, f"{name} on {screen}")
+            for scheme in ("light", "dark"):
+                page.emulate_media(color_scheme=scheme)
+                where = f"{name} on {screen}, {scheme}"
+                participant_layout.check_look(page, where, scheme)
+                participant_layout.check_readable(page, where)
+            page.emulate_media(color_scheme=None)
         page.set_content(forms["places"].decode())
         for summary in ("iPhone", "Android", "Good to know", "What is here"):
             page.locator("summary", has_text=summary).click()
@@ -319,6 +359,10 @@ def main() -> None:
         browser = driver.chromium.launch()
         try:
             pages_pass(driver, browser, forms)
+            card_pass(browser, forms["join card"])
+            participant_layout.participant_pass(
+                browser, screens(driver), root, check_layout
+            )
             served_pass(driver, browser, root)
         finally:
             browser.close()

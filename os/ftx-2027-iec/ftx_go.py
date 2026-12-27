@@ -27,6 +27,7 @@ import json
 import os
 import socket
 import struct
+import sys
 import threading
 import time
 import urllib.request
@@ -34,6 +35,9 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ftx_look
 
 #: OpenTAKServer's TLS port for TAK apps.
 TAK_PORT = 8089
@@ -258,55 +262,61 @@ class Go:
         return f"{join}#reconnect"
 
 
-SETUP_PAGE = """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Set up this MULE</title></head>
-<body style="font-family:system-ui,sans-serif;margin:1.5rem;line-height:1.5">
-<h1>This MULE is not set up yet</h1>
-<p>If you are the administrator, open your browser (Safari or Chrome) and go to:</p>
-<p><b>https://{ots}/setup/</b></p>
-<p>If you are a participant, wait for the administrator.</p>
-</body></html>
-"""
+def setup_mode_page(ots: str) -> str:
+    """Say where the administrator sets this node up."""
+    return ftx_look.document(
+        "Set up this MULE",
+        "<h1>This MULE is not set up yet</h1>"
+        "<section class=card><h2>You are the administrator</h2>"
+        "<p>Open your browser (Safari or Chrome) and go to:</p>"
+        f"<p class='address long'><b>https://{html.escape(ots)}/setup/</b></p></section>"
+        "<p class=note>If you are a participant, wait for the administrator.</p>",
+    )
 
-#: The window a phone opens by itself on joining the Wi-Fi.
-WELCOME_PAGE = """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Join the exercise</title></head>
-<body style="font-family:system-ui,sans-serif;margin:1.5rem;line-height:1.5">
-<h1>You are on the exercise Wi-Fi</h1>
-<p>This is an exercise system. It does <b>not</b> replace your radio or 911.</p>
-{first}
-<p>Then open <b>Safari</b> or <b>Chrome</b> and go to:</p>
-<p style="font-size:1.5rem"><b>go.{domain}</b></p>
-<p>Your browser warns <b>once</b> that the connection is not private, because this
-network has its own certificate. Check that the address is <b>ots.{domain}</b>,
-then continue. Stop at any other warning and ask the administrator.</p>
-</body></html>
-"""
-CLOSE = "<p>Close this window: <b>Done</b>, or Cancel and then use this Wi-Fi.</p>"
-STAY = (
-    '<p><a href="/stay" style="display:inline-block;padding:.8rem 1.2rem;'
-    'border-radius:8px;background:#1a4f8a;color:#fff;text-decoration:none">'
-    "Keep this Wi-Fi</a></p><p>Tap this first. This window may close.</p>"
+
+def welcome_page(domain: str, first: str) -> str:
+    """Return the window a phone opens by itself on joining the Wi-Fi."""
+    at = html.escape(domain)
+    return ftx_look.document(
+        "Join the exercise",
+        "<h1>You are on the exercise Wi-Fi</h1>"
+        "<p class=safety>This is an exercise system. It does <b>not</b> replace your "
+        f"radio or 911.</p>{ftx_look.trail('done', 'now', '')}{first}"
+        "<section class=card><h2>Then open Safari or Chrome</h2><p>Go to:</p>"
+        f"<p class=address><b>go.{at}</b></p>"
+        "<p class=hint>Your browser warns <b>once</b> that the connection is not "
+        "private, because this network has its own certificate. Check that the "
+        f"address is <b>ots.{at}</b>, then continue. Stop at any other warning and "
+        "ask the administrator.</p></section>",
+    )
+
+
+CLOSE = (
+    "<section class=card><h2>First, close this window</h2>"
+    "<p>Tap <b>Done</b>, or Cancel and then use this Wi-Fi.</p></section>"
 )
-#: For someone who asked for the join steps while the host cannot give them.
-AWAY_PAGE = """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Joining is not ready</title></head>
-<body style="font-family:system-ui,sans-serif;margin:1.5rem;line-height:1.5">
-<h1>You cannot join just now</h1>
-<p>The TAK server is not answering. It may be starting, or another MULE may be
-taking over, which takes some minutes.</p>
-<p><b><a href="/join.html">Try again</a></b> in five minutes. If it still does not
-work, tell the administrator.</p>
-<p><a href="/index.html">This MULE's status</a></p>
-</body></html>
-"""
-KEPT = "<p><b>This phone now keeps this Wi-Fi.</b></p>"
+STAY = (
+    "<section class=card><h2>First, stay connected</h2>"
+    '<div class=next><a class=button href="/stay">Keep this Wi-Fi</a></div>'
+    "<p class=hint>Your phone may leave a Wi-Fi without internet. This window may "
+    "close.</p></section>"
+)
+KEPT = "<p class=arrived>This phone now keeps this Wi-Fi.</p><br>"
+
+
+def away_page() -> str:
+    """Tell someone who asked to join while the host cannot take them."""
+    return ftx_look.document(
+        "Joining is not ready",
+        "<h1>You cannot join just now</h1>"
+        f"{ftx_look.trail('done', 'stop', '')}"
+        "<section class=card><p>The TAK server is not answering. It may be starting, "
+        "or another MULE may be taking over, which takes some minutes.</p>"
+        '<div class=next><a class=button href="/join.html">Try again</a></div>'
+        "<p class=hint>Give it five minutes. If it still does not work, tell the "
+        "administrator.</p></section>"
+        '<a class=go href="/index.html">This MULE\'s status</a>',
+    )
 
 
 def valid(address: str) -> bool:
@@ -342,7 +352,7 @@ def handler(go: Go) -> type[BaseHTTPRequestHandler]:
                 self.wfile.write(body)
 
         def _welcome(self, domain: str, first: str) -> None:
-            page = WELCOME_PAGE.format(domain=html.escape(domain), first=first)
+            page = welcome_page(domain, first)
             self._reply(200, page.encode())
 
         def do_GET(self) -> None:
@@ -370,7 +380,7 @@ def handler(go: Go) -> type[BaseHTTPRequestHandler]:
                     go.let_through(address)
                 if go.setup_mode.exists():
                     go.let_through(address)
-                    page = SETUP_PAGE.format(ots=html.escape(f"ots.{domain}"))
+                    page = setup_mode_page(f"ots.{domain}")
                     self._reply(200, page.encode())
                 else:
                     self._welcome(domain, CLOSE if iphone else STAY)
@@ -388,7 +398,7 @@ def handler(go: Go) -> type[BaseHTTPRequestHandler]:
             elif path == "/join.html":
                 where = go.target(address, "join.html")
                 if where == "/index.html":
-                    self._reply(200, AWAY_PAGE.encode())
+                    self._reply(200, away_page().encode())
                 else:
                     self._reply(302, location=where)
             else:
