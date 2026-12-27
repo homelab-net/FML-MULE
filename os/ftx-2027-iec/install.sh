@@ -159,26 +159,23 @@ ListenStream=127.0.0.1:4369'
   systemctl start epmd.socket rabbitmq-server
 }
 
-# publish_network FROM TO: move the rendered networkd files into place.
-# O-11: an interrupted install -D can leave networkd an empty file. Publish one
-# complete public definition at a time, in one process: one for each file took 1 s
-# more on a Pi 4 (BB-94).
-publish_network() {
+# publish_rendered FROM TO: move the rendered files into place, each one whole even if
+# the power fails (ftx_durable.publish_tree). O-11 found it for networkd's files. In
+# one process: one for each file took 1 s more on a Pi 4 (BB-94).
+publish_rendered() {
   python3 - "$HERE" "$1" "$2" <<'PYEOF'
 import sys
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
-from ftx_durable import publish_record
+from ftx_durable import publish_tree
 
-source, target = map(Path, sys.argv[2:])
-target.mkdir(parents=True, exist_ok=True)
-for made in sorted(source.glob("*")):
-    if made.suffix in (".netdev", ".network", ".link"):
-        publish_record(
-            target / made.name, made.read_text(encoding="utf-8"), public=True
-        )
-        made.unlink()
+SECRET = ("etc/hostapd/ftx.conf", "etc/fml-ftx/nodes.key")
+publish_tree(
+    Path(sys.argv[2]),
+    Path(sys.argv[3]),
+    lambda name: name in SECRET or name.startswith("etc/wpa_supplicant/"),
+)
 PYEOF
 }
 
@@ -745,6 +742,9 @@ if [ "$REPO" != "$(realpath "$PREFIX/repo" 2>/dev/null || true)" ]; then
     install -d "$PREFIX/repo/$d"
     cp -a "$REPO/$d/." "$PREFIX/repo/$d/"
   done
+  # On the card before anything uses it: this copy is what repairs a node whose power
+  # fails later on. sync(1), -f: "sync the file systems that contain the files".
+  sync -f "$PREFIX/repo"
   # Only a copy from a source tree changes what is installed. The configure
   # step runs from the installed copy, which has no git history, and wrote
   # "unknown" over the commit on a Pi (2026-12-18).
@@ -775,24 +775,18 @@ if [ "$ROLE" = authority ] && [ -d "$OTS_HOME/ca/ftx-browser" ]; then
     say "browser TLS leaf invalid; retaining existing OTS certificate (not browser-trusted)"
   fi
 fi
-publish_network "$render/etc/systemd/network" /etc/systemd/network
 # File by file, with explicit modes. Never copy the render root itself: it is a
 # mktemp directory (mode 0700), and copying it onto / with its metadata made /
 # unreadable to every non-root user in the first laboratory run (2026-12-13).
-(cd "$render" && find . -type f -print) | while IFS= read -r f; do
-  mode=0644
-  case "$f" in ./etc/hostapd/ftx.conf | ./etc/wpa_supplicant/* | ./etc/fml-ftx/nodes.key) mode=0600 ;; esac
-  case "$f" in
-    # Do not truncate the startup guards during the transition they protect.
-    *.service.d/ftx-role.conf)
-      if [ -e "$CONF/role.pending" ]; then
-        cmp -s "$render/$f" "/${f#./}" || die "missing or changed role guard"
-        continue
-      fi
-      ;;
-  esac
-  install -D -m "$mode" "$render/$f" "/${f#./}"
-done
+if [ -e "$CONF/role.pending" ]; then
+  # Do not touch the startup guards during the transition they protect.
+  for guard in "$render"/etc/systemd/system/*.service.d/ftx-role.conf; do
+    [ -e "$guard" ] || continue
+    cmp -s "$guard" "${guard#"$render"}" || die "missing or changed role guard"
+    rm -f "$guard"
+  done
+fi
+publish_rendered "$render" /
 rm -rf "$render"
 # maps/manifest.json: what access nodes copy from the host.
 python3 "$HERE/ftx_setup.py" manifest --tools "$REPO/tools"
