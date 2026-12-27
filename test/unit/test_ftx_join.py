@@ -236,7 +236,7 @@ def test_the_administrator_can_show_everything_a_person_needs(
     assert su.ftx_join.shown(code) in page and "MESH" not in page
     assert drawn == [
         "WIFI:T:WPA;S:Winter <FTX>;P:let me&in;;",
-        f"https://ots.ftx.lan/join.html#code={code}",
+        f"https://ots.ftx.lan/join/#code={code}",
     ]
     # The host is down, or the QR code will not scan: another way in, and one warning.
     assert "<b>http://go.ftx.lan</b>" in page and "warns <b>once</b>" in page

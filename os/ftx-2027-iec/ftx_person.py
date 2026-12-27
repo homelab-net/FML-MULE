@@ -29,6 +29,7 @@ from typing import Any, Protocol
 
 import ftx_look
 import ftx_pictures
+import ftx_trust
 
 #: The app and the end of OpenTAKServer's file name for it (1.8.4, generate_zip).
 APPS = {"iphone": "_CONFIG_iTAK.zip", "android": "_CONFIG.zip"}
@@ -275,23 +276,34 @@ class Links:
         return held[1][app]
 
 
-IPHONE = """<h2>iPhone</h2><ol data-steps>
-<li class=next><a class=button href="{token}/iphone.zip">Download the iPhone file</a>
-</li>
+IPHONE = """<h2>iPhone</h2><ol>
+<li>{got}</li>
 <li>Open iTAK. Go to Settings, Network, Servers, the plus sign, then <b>Upload
 Server Package</b>, and pick the file from Downloads.</li>
-<li>Allow <b>Local Network</b> and <b>Location</b> if asked. Then come back here: the
-list below shows when you are in.</li></ol>"""
+<li>Allow <b>Local Network</b> and <b>Location</b> if asked. Then come back here.</li>
+</ol>"""
+#: On the phone's own page the file comes by itself (START); elsewhere it is a button.
+FETCHED = """Your file downloads by itself. Nothing came?
+<a href="{token}/iphone.zip">Download it again</a>."""
+FETCH = """<a class=button href="{token}/iphone.zip">Download the iPhone file</a>"""
+#: ATAK fetches both files itself (ftx_trust.py). The order matters: a new ATAK
+#: refuses the second until it has the first.
 ANDROID = (
-    """<h2>Android</h2><ol data-steps>
-<li class=next><a class=button href="{token}/android.zip">Download the Android file</a>
-</li>
-<li>Open ATAK once, accept its terms and let it reach its map.</li>
-<li>Back in Chrome, tap the three dots, then <b>Downloads</b>.{menu}</li>
-<li>Beside the file, tap the three dots, then <b>Share</b>.{file}</li>
+    """<h2>Android</h2><ol class=taps>
+<li><a class=button href="{trust}">Get ATAK ready</a>
+<span>ATAK opens. New to it? Agree to its terms. When it asks to import, tap
+<b>Yes</b>, then <b>Done</b> if it shows a setup page. Come back here.</span></li>
+<li><a class=button href="{connect}">Connect ATAK</a>
+<span>Tap <b>Yes</b> again. Allow <b>Location</b> if asked. ATAK now has your name, the
+server and the maps.</span></li></ol>
+<details><summary>If ATAK does not open or connect</summary><ol>
+<li>Open ATAK once, accept its terms and let it reach its map. Then come back and
+<a href="{token}/android.zip">download the Android file</a>.</li>
+<li>In Chrome, tap the three dots, then <b>Downloads</b>.{menu}</li>
+<li>Beside the file, tap the three dots, then <b>Share</b>. Do not tap
+<b>Open</b>.{file}</li>
 <li>Choose <b>ATAK</b>. It opens and takes the file.{share}</li>
-<li>Allow <b>Location</b> if asked. Then come back here: the list below shows when you
-are in.</li></ol>""".replace("{menu}", ftx_pictures.MENU)
+</ol></details>""".replace("{menu}", ftx_pictures.MENU)
     .replace("{file}", ftx_pictures.FILE)
     .replace("{share}", ftx_pictures.SHARE)
 )
@@ -300,15 +312,15 @@ CHECK = """<section class=card><h2>Are you connected?</h2>
 <p class=hint>Your account is made.</p>
 <div id=phone-check><p>You are when your own position shows on the map in your TAK
 app.</p></div></section><script src="/phone-check.js"></script>"""
-WARNING = """<p class=note>The file is your identity on TAK. Do not send it to anyone,
-and delete it once your app is connected.</p>"""
-#: Starts the download once; coming back to the page does not repeat it.
+WARNING = """<p class=note>This page and its file are your identity on TAK. Do not send
+them to anyone. Delete the file, if you have one, once your app is connected.</p>"""
+#: Starts the iPhone's download once; coming back to the page does not repeat it.
 #: It waits for the sign-in below, which leaving the page could cut off.
 START = """<script>
-addEventListener('load',function(){{var k='ftx-{app}-{token}';
+addEventListener('load',function(){{var k='ftx-iphone-{token}';
 if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,1);
 Promise.race([window.signedIn,new Promise(function(r){{setTimeout(r,6000)}})])
-.then(function(){{location.href='{token}/{app}.zip'}});}});
+.then(function(){{location.href='{token}/iphone.zip'}});}});
 </script>"""
 #: Signs this browser in to OpenTAKServer's map (1.8.4), as its own sign-in page
 #: does: POST /api/login, then the two entries its pages look for. An
@@ -346,27 +358,32 @@ say('This browser is signed in as '+n+'.');q('map-open').hidden=false;
 </script>"""
 
 
-def steps(token: str, name: str, agent: str = "", password: str = "") -> str:
+def steps(
+    token: str, name: str, agent: str = "", password: str = "", domain: str = "ftx.lan"
+) -> str:
     """Return the steps for this phone, with the other kind's folded away."""
-    app = next(
-        (
-            a
-            for a, mark in (("iphone", "iPhone"), ("android", "Android"))
-            if mark in agent
-        ),
-        "",
-    )
-    parts = {"iphone": IPHONE, "android": ANDROID}
     safe = html.escape(token)
-    if app:
-        first = parts.pop(app) + START
-        body = first.format(token=safe, app=app) + (
-            "<details><summary>Another kind of phone</summary>"
-            + "".join(p.format(token=safe) for p in parts.values())
-            + "</details>"
-        )
+    host = f"ots.{domain}"
+    links = {
+        "token": safe,
+        # Public, so plain HTTP will do; the person's own file never goes that way.
+        "trust": html.escape(ftx_trust.link(f"http://{host}/{ftx_trust.NAME}")),
+        "connect": html.escape(
+            ftx_trust.link(f"https://{host}/setup/file/{token}/android.zip")
+        ),
+    }
+    android = ANDROID.format(**links)
+
+    def iphone(got: str) -> str:
+        return IPHONE.format(got=got.format(token=safe))
+
+    other = "<details><summary>Another kind of phone</summary>{}</details>"
+    if "iPhone" in agent:
+        body = iphone(FETCHED) + START.format(token=safe) + other.format(android)
+    elif "Android" in agent:
+        body = android + other.format(iphone(FETCH))
     else:
-        body = "".join(p.format(token=safe) for p in parts.values())
+        body = iphone(FETCH) + android
     body = f"{ftx_look.trail('done', 'now', '')}<section class=card>{body}</section>"
     body += CHECK
     if password:

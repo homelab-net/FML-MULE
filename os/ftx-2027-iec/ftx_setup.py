@@ -4257,7 +4257,10 @@ class Wizard:
     def join(self, form: dict[str, str]) -> str:
         """Make an account and its file for whoever has the code; return the token."""
         if not self.sign_up.accepts(form.get("code", "")):
-            raise SetupError("That exercise code is not right.")
+            raise SetupError(
+                "That exercise code is not right. Check it on the join card, or "
+                "ask the administrator."
+            )
         if form.get("notice") != "yes":
             raise SetupError("Tick the box about what the exercise records.")
         names = parse_usernames(ftx_join.callsign_name(form.get("callsign", "")))
@@ -4812,7 +4815,11 @@ def make_handler(wiz: Wizard) -> type:
             body = ftx_join.form(
                 secrets.token_urlsafe(16), typed.get("callsign", ""), code
             )
-            line = ftx_look.trail("done", "now", "")
+            # Someone from the card's QR code sees this page first.
+            line = (
+                "<p class=safety>This is an exercise system. It does <b>not</b> "
+                "replace your radio or 911.</p>" + ftx_look.trail("done", "now", "")
+            )
             self._send(
                 page("Join the exercise", line + problem(note) + card(body)), status
             )
@@ -4854,7 +4861,11 @@ def make_handler(wiz: Wizard) -> type:
                     410,
                 )
             steps = ftx_person.steps(
-                token, name, self.headers.get("User-Agent", ""), wiz.links.note(token)
+                token,
+                name,
+                self.headers.get("User-Agent", ""),
+                wiz.links.note(token),
+                wiz.service_host().removeprefix("ots."),
             )
             # This page signs the browser in to the map on the same address.
             self._send(

@@ -78,9 +78,22 @@ def shown(code: str) -> str:
     return f"{code[:4]}-{code[4:]}"
 
 
+#: The card's code comes after the #, which no request and no log holds. Asking for
+#: /stay marks this phone as let through, so it keeps a Wi-Fi without internet; asked
+#: for as a picture, which this page's policy allows, and never shown.
+FROM_CARD = """<script>
+(function(){var c=/^#code=([A-Z0-9]{8})$/.exec(location.hash),
+i=document.querySelector('input[name=code]');
+if(c&&!i.value)i.value=c[1];
+new Image().src='/stay';})();
+</script>"""
+
+
 def form(once: str, callsign: str = "", code: str = "") -> str:
     """Return the sign-up form. `once` makes a second tap harmless."""
     return (
+        "<p class=hint>Have <b>iTAK</b> or <b>ATAK</b> on this phone already, and turn "
+        "any VPN off.</p>"
         "<form method=post action=/join/ "
         "onsubmit=\"var b=this.querySelector('button');b.disabled=true;"
         "b.textContent='Making your file...'\">"
@@ -98,7 +111,7 @@ def form(once: str, callsign: str = "", code: str = "") -> str:
         "was connected.</span></label>"
         "<button class=primary>Join</button></form>"
         "<p class=hint>The administrator gives out the code. Letters, digits, spaces "
-        "and dashes are fine in a callsign. It must be yours alone.</p>"
+        "and dashes are fine in a callsign. It must be yours alone.</p>" + FROM_CARD
     )
 
 
@@ -115,19 +128,17 @@ def wifi_text(ssid: str, password: str) -> str:
 CARD_STEPS = {
     "iPhone, with iTAK": (
         "Scan code 1 and join the Wi-Fi. If a window opens, tap <b>Done</b>.",
-        "Scan code 2 and open the page.",
-        "Tap <b>Get your iTAK file</b>. Type your callsign and the exercise code.",
+        "Scan code 2 and open the page. Type your callsign and tap <b>Join</b>. Your "
+        "file downloads.",
         "In iTAK: Settings, Network, Servers, the plus sign, <b>Upload Server "
         "Package</b>. Pick the file from Downloads.",
         "Allow <b>Local Network</b> and <b>Location</b>.",
     ),
     "Android, with ATAK": (
         "Scan code 1 and join the Wi-Fi. If asked, tap <b>Keep this Wi-Fi</b>.",
-        "Scan code 2 and open the page.",
-        "Tap <b>Get your ATAK file</b>. Type your callsign and the exercise code.",
-        "Open ATAK once. Then in Chrome: the three dots, <b>Downloads</b>, the dots "
-        "beside the file, <b>Share</b>, <b>ATAK</b>.",
-        "Allow <b>Location</b>.",
+        "Scan code 2 and open the page. Type your callsign and tap <b>Join</b>.",
+        "Tap <b>Get ATAK ready</b>, then <b>Yes</b> in ATAK. Go back to the page.",
+        "Tap <b>Connect ATAK</b>, then <b>Yes</b>. Allow <b>Location</b>.",
     ),
 }
 
@@ -164,9 +175,9 @@ def invite(
     if code is None:
         join = "<p>Joining with a code is <b>off</b>. Turn it on under People.</p>"
     else:
-        # After the #, so the code is in no request and no log (join.html).
+        # After the #, so the code is in no request and no log (FROM_CARD).
         join = (
-            (draw(f"https://ots.{domain}/join.html#code={code}") or missing)
+            (draw(f"https://ots.{domain}/join/#code={code}") or missing)
             + f"<p>Or go to <b>http://go.{safe}</b><br>Exercise code "
             f"<code>{shown(code)}</code></p>"
         )

@@ -42,6 +42,7 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_look.py` | How every page a person sees looks: colours, type, the mark, and the signal line that shows how far a phone's connection reaches. Used by the setup pages, `ftx_go.py`, `ftx_places.py` and the page templates. |
 | `ftx_pictures.py` | Our own small drawings of where to tap, for the Android steps (BB-99). |
 | `ftx_person.py` | One person's TAK connection file and the short-lived private link to it, for `ftx_setup.py` (B-36). |
+| `ftx_trust.py` | The file that lets an ATAK which has never seen this host trust it, so the page's buttons can open ATAK directly. It holds the public certificate only, and `install.sh` makes it. |
 | `templates/` | The configuration files the renderer fills: network, access point, DNS and DHCP, nginx, Martin, and the systemd units in `templates/units/`. |
 | `examples/` | An example deployment and two example nodes in `examples/nodes/`, with fake values only. |
 | `ftx_radio.py` | Checks for a local Meshtastic response without changing settings. Separately sets a Meshtastic radio plugged in by USB to the exercise's channel, region and settings (and, on a node's own gateway radio, the nodes' channel for the TAK host's heartbeat), and writes the channel as the Meshtastic apps' share link for the setup page's QR code. Runs as root in the LoRa gateway's environment. Before each gateway start it finds the node's radio, or sets up a replacement plugged in its place. |

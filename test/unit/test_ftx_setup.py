@@ -4469,6 +4469,7 @@ def test_the_host_page_offers_the_public_or_the_exercises_own_frequency(
 
 def test_a_persons_page_may_run_its_check_script(tmp_path: Path) -> None:
     """Without this the browser blocks phone-check.js, and nothing says so."""
+    (tmp_path / "node.json").write_text('{"domain": "ftx.lan"}')
     wizard = _wizard(tmp_path, tmp_path, lambda _r: None)
     token = wizard.links.add("ann", {"iphone": b"x"})
     srv = su.http.server.ThreadingHTTPServer(("127.0.0.1", 0), su.make_handler(wizard))

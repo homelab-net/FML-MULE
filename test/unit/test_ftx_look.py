@@ -8,8 +8,10 @@ import pytest
 
 FTX = Path(__file__).resolve().parents[2] / "os" / "ftx-2027-iec"
 sys.path.insert(0, str(FTX))
+import ftx_go  # noqa: E402
 import ftx_join  # noqa: E402
 import ftx_look  # noqa: E402
+import ftx_person  # noqa: E402
 import ftx_pictures  # noqa: E402
 
 TEMPLATES = FTX / "templates"
@@ -52,8 +54,7 @@ def test_a_screen_reader_skips_the_drawings() -> None:
 def test_the_card_has_the_steps_for_both_phones_and_the_safety_line() -> None:
     card = ftx_join.invite("FTX", "pass word 12", "ABCDEFGH", "ftx.lan", lambda _: "")
     assert "does <b>not</b> replace your radio or 911" in card
-    assert "Get your iTAK file" in card and "Get your ATAK file" in card
-    # The buttons the card names are the ones the join page has.
-    join = (TEMPLATES / "join.html").read_text("utf-8")
-    for button in ("Get your iTAK file", "Get your ATAK file", "Keep this Wi-Fi"):
-        assert f">{button}</a>" in join
+    # The buttons the card names are the ones the pages have.
+    page = ftx_person.steps("tok", "ann", "Android") + ftx_go.STAY
+    for button in ("Get ATAK ready", "Connect ATAK", "Keep this Wi-Fi"):
+        assert f"<b>{button}</b>" in card and f">{button}</a>" in page

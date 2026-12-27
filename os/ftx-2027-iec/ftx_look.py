@@ -117,13 +117,10 @@ STYLE = (
     "padding:.85rem 1.1rem;text-align:center;background:var(--btn);"
     "border-color:var(--btn);color:var(--onbtn)}"
     ".in .next .button{background:none;color:inherit;border-color:var(--line)}"
-    ".pager{display:flex;align-items:center;gap:10px;margin:.8rem 0 1rem;"
-    "padding:.8rem 0 0;border-top:1px solid var(--line);color:var(--sub)}"
-    ".pager span{order:1;flex:1;font-size:.95rem}.pager button{order:2}"
-    ".pager .on{background:var(--btn);border-color:var(--btn);color:var(--onbtn);"
-    "font-weight:650;order:3}"
-    # One step at a time (phone-check.js): the pager says which, so no number.
-    ".one{list-style:none;padding:0}.one li{margin:0}"
+    # Two taps that open ATAK, each with what it will ask.
+    ".taps{list-style:none;padding:0}.taps li{margin:0 0 1.1rem}"
+    ".taps .button{display:flex;align-items:center;justify-content:center;"
+    "min-height:54px;margin:0 0 .5rem}.taps span{color:var(--sub);font-size:.95rem}"
     ".tabs{display:flex;gap:4px;padding:4px;margin:0 0 14px;border-radius:14px;"
     "background:var(--chip)}.tabs a{flex:1;min-height:46px;padding:.6rem;"
     "border-radius:11px;text-align:center;text-decoration:none;font-weight:600}"

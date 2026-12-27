@@ -677,6 +677,9 @@ if [ "$SOFT_ROLE" = authority ]; then
     [ -n "$host_ca" ] || die "the host CA is empty"
     keep_line "$CONF/secrets.env" HOST_CA_PEM_B64 "$host_ca"
     keep_line "$CONF/join-secrets.env" HOST_CA_PEM_B64 "$host_ca"
+    # The public certificate, for an ATAK that has never seen this host.
+    python3 "$HERE/ftx_trust.py" "$OTS_HOME/ca/ca.pem" "$web_host" "$STATE/www/mule.zip" ||
+      say "no quick way in for ATAK; its page still has the longer steps"
   fi
 
   say "OpenTAKServer UI $OTS_UI_VERSION"

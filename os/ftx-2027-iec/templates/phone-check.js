@@ -1,5 +1,5 @@
-// Shows a joining person one step at a time, and whether their TAK app has
-// connected (ftx_go.py, /phone.json). Without JavaScript the pages show every step.
+// Shows a joining person which tap is next, and whether their TAK app has connected
+// (ftx_go.py, /phone.json). Without JavaScript the pages still show every step.
 (function () {
   "use strict";
   var EVERY_MS = 5000;
@@ -12,30 +12,22 @@
     return made;
   }
 
-  function stepper(list) {
-    var steps = Array.prototype.slice.call(list.children), at = 0;
-    if (steps.length < 2) return;
-    list.className = "one";
-    list.setAttribute("role", "list");
-    var bar = document.createElement("p");
-    bar.className = "pager";
-    list.parentNode.insertBefore(bar, list.nextSibling);
-    var back = add(bar, "button", "Back"), next = add(bar, "button", "Next");
-    var where = add(bar, "span");
-    back.type = next.type = "button";
-    next.className = "on";
-    function show(to) {
-      at = to;
-      steps.forEach(function (s, i) { s.hidden = i !== at; });
-      back.hidden = at === 0;
-      next.hidden = at === steps.length - 1;
-      where.textContent = "Step " + (at + 1) + " of " + steps.length;
+  // Two taps in turn: the one to do now stands out, also after coming back from ATAK.
+  document.querySelectorAll(".taps").forEach(function (list) {
+    var taps = Array.prototype.slice.call(list.children), key = "at" + location.pathname;
+    function at(now) {
+      taps.forEach(function (tap, i) { tap.className = i === now ? "next" : ""; });
     }
-    back.onclick = function () { show(at - 1); };
-    next.onclick = function () { show(at + 1); };
-    show(0);
-  }
-  document.querySelectorAll("ol[data-steps]").forEach(stepper);
+    function kept() { try { return Number(sessionStorage.getItem(key)); } catch (e) { return 0; } }
+    taps.forEach(function (tap, i) {
+      tap.querySelector("a").addEventListener("click", function () {
+        var now = Math.min(i + 1, taps.length - 1);
+        try { sessionStorage.setItem(key, now); } catch (e) { /* private browsing */ }
+        at(now);
+      });
+    });
+    at(kept());
+  });
 
   var box = document.getElementById("phone-check");
   if (!box) return;
