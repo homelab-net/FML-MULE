@@ -882,3 +882,17 @@ What each open row still needs (2026-12-27):
 - **Left:** files that packages install, and a card that is itself damaged by the cut. Do
   not unplug a node that is updating or changing roles.
 - **Retest:** with the cuts of BB-67 and BB-70, on a Pi.
+
+## BB-111: Phones connect slowly and chat is late once the host has a long history
+
+- **Seen:** 2026-12-27, pi-mule-1, 10 `SIMULATED` phones: 80 of 89 chat deliveries took
+  over 15 s, and the slowest phone waited 39 s for its first position.
+- **Cause:** OpenTAKServer 1.8.4 has no index on its message history (`cot`) but the row
+  number, and several searches for each phone that connects read all of it. Two are ours
+  (`ftx_presence.py`). The host held 118,853 messages, and low voltage held its clock at
+  600 MHz.
+- **Fix:** the installer makes two indexes, on the sender and on the kind of message. One
+  search went from 798 to 65 ms, another from 201 to 4 ms.
+- **After, same Pi, same clock:** 10 phones, 0 of 137 late. 20 phones, 55 of 309 late, all
+  of them sent while phones were still connecting (B-49). 40 phones: too many.
+- **Left:** a run on good power at full clock.

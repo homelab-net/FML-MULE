@@ -17,7 +17,7 @@ setup() {
   chmod +x "$BATS_TEST_TMPDIR/bin/runuser"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   ots_flask() { printf '%s\n' "$*" >>"$CALLS"; }
-  eval "$(sed -n '/^ots_schema_current() {$/,/^}$/p; /^ots_steps() {$/,/^}$/p' \
+  eval "$(sed -n '/^ots_schema_current() {$/,/^}$/p; /^ots_indexes() {$/,/^}$/p; /^ots_steps() {$/,/^}$/p' \
     "$repo/os/ftx-2027-iec/install.sh")"
 }
 
@@ -62,9 +62,19 @@ calls() { tr '\n' ',' <"$CALLS"; }
   [ "$(python3 "$HERE/ots_schema_head.py" "$site/migrations/versions")" = four ]
 }
 
+@test "the message history has the indexes a connecting phone needs (BB-111)" {
+  touch "$OTS_HOME/config.yml" "$OTS_HOME/ca/ca.pem"
+  echo two >"$BATS_TEST_TMPDIR/db"
+  printf '#!/bin/sh\necho "$*" >>"%s/sql"\ncat "%s/db"\n' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" \
+    >"$BATS_TEST_TMPDIR/bin/runuser"
+  ots_steps
+  grep -q "CREATE INDEX IF NOT EXISTS ftx_cot_uid ON cot (uid, id)" "$BATS_TEST_TMPDIR/sql"
+  grep -q "CREATE INDEX IF NOT EXISTS ftx_cot_type ON cot (type, id)" "$BATS_TEST_TMPDIR/sql"
+}
+
 @test "a failed step stops the install" {
   ots_flask() { return 1; }
-  run bash -c "set -eu; $(declare -f ots_flask ots_schema_current ots_steps); HERE='$HERE' OTS_HOME='$OTS_HOME' site='$site'; ots_steps; echo went on"
+  run bash -c "set -eu; $(declare -f ots_flask ots_schema_current ots_indexes ots_steps); HERE='$HERE' OTS_HOME='$OTS_HOME' site='$site'; ots_steps; echo went on"
   [ "$status" -eq 1 ]
   [[ "$output" != *"went on"* ]]
 }

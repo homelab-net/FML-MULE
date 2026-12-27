@@ -104,6 +104,16 @@ ots_schema_current() {
   [ -n "$newest" ] && [ "$held" = "$newest" ]
 }
 
+# OpenTAKServer 1.8.4 makes no index on its message history but the row number,
+# and reads all of it several times for each phone that connects. With 118,853
+# messages on a Pi 4 held at 600 MHz by low voltage (2026-12-27), 10 phones waited
+# over 15 s for most chat; with these, for none (BB-111). A replica carries them.
+ots_indexes() {
+  runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 -d ots \
+    -c "CREATE INDEX IF NOT EXISTS ftx_cot_uid ON cot (uid, id)" \
+    -c "CREATE INDEX IF NOT EXISTS ftx_cot_type ON cot (type, id)"
+}
+
 # OpenTAKServer's own set-up steps. Each flask start costs 17.6 s on a Pi 4
 # (2026-12-21), which people wait through on a takeover, so a step whose work
 # is there already is not started. OpenTAKServer 1.8.4 does nothing in those
@@ -114,6 +124,8 @@ ots_steps() {
   [ -e "$OTS_HOME/config.yml" ] || ots_flask ots generate-config
   python3 "$HERE/ots_config.py" "$OTS_HOME/config.yml"
   ots_schema_current || ots_flask db upgrade
+  # Without them the node is slow, not broken.
+  ots_indexes || echo "warning: the message history has no index; phones connect slowly" >&2
   [ -e "$OTS_HOME/ca/ca.pem" ] || ots_flask ots create-ca
 }
 
