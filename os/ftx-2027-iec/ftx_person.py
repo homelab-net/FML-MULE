@@ -27,6 +27,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
+import ftx_look
+import ftx_pictures
+
 #: The app and the end of OpenTAKServer's file name for it (1.8.4, generate_zip).
 APPS = {"iphone": "_CONFIG_iTAK.zip", "android": "_CONFIG.zip"}
 LINK_S = 60 * 60
@@ -273,23 +276,31 @@ class Links:
 
 
 IPHONE = """<h2>iPhone</h2><ol data-steps>
-<li><a class=button href="{token}/iphone.zip">Download the iPhone file</a></li>
+<li class=next><a class=button href="{token}/iphone.zip">Download the iPhone file</a>
+</li>
 <li>Open iTAK. Go to Settings, Network, Servers, the plus sign, then <b>Upload
 Server Package</b>, and pick the file from Downloads.</li>
 <li>Allow <b>Local Network</b> and <b>Location</b> if asked. Then come back here: the
 list below shows when you are in.</li></ol>"""
-ANDROID = """<h2>Android</h2><ol data-steps>
-<li><a class=button href="{token}/android.zip">Download the Android file</a></li>
+ANDROID = (
+    """<h2>Android</h2><ol data-steps>
+<li class=next><a class=button href="{token}/android.zip">Download the Android file</a>
+</li>
 <li>Open ATAK once, accept its terms and let it reach its map.</li>
-<li>Back in Chrome, tap the three dots, then <b>Downloads</b>. Beside the file, tap the
-three dots, <b>Share</b>, then <b>ATAK</b>.</li>
+<li>Back in Chrome, tap the three dots, then <b>Downloads</b>.{menu}</li>
+<li>Beside the file, tap the three dots, then <b>Share</b>.{file}</li>
+<li>Choose <b>ATAK</b>. It opens and takes the file.{share}</li>
 <li>Allow <b>Location</b> if asked. Then come back here: the list below shows when you
-are in.</li></ol>"""
+are in.</li></ol>""".replace("{menu}", ftx_pictures.MENU)
+    .replace("{file}", ftx_pictures.FILE)
+    .replace("{share}", ftx_pictures.SHARE)
+)
 #: Filled in by templates/phone-check.js, with what ftx_go.py knows.
-CHECK = """<h2>Are you connected?</h2><p>✓ Your account is made.</p>
+CHECK = """<section class=card><h2>Are you connected?</h2>
+<p class=hint>Your account is made.</p>
 <div id=phone-check><p>You are when your own position shows on the map in your TAK
-app.</p></div><script src="/phone-check.js"></script>"""
-WARNING = """<p class=hint>The file is your identity on TAK. Do not send it to anyone,
+app.</p></div></section><script src="/phone-check.js"></script>"""
+WARNING = """<p class=note>The file is your identity on TAK. Do not send it to anyone,
 and delete it once your app is connected.</p>"""
 #: Starts the download once; coming back to the page does not repeat it.
 #: It waits for the sign-in below, which leaving the page could cut off.
@@ -302,12 +313,13 @@ Promise.race([window.signedIn,new Promise(function(r){{setTimeout(r,6000)}})])
 #: Signs this browser in to OpenTAKServer's map (1.8.4), as its own sign-in page
 #: does: POST /api/login, then the two entries its pages look for. An
 #: administrator's browser is left alone.
-BROWSER = """<h2>Browser map</h2><p id=map-state class=hint>Use this if you have no
-TAK app.</p><p id=map-open hidden><a class=button href="/map?participant=1">Open the
+BROWSER = """<section class=card><h2>Browser map</h2>
+<p id=map-state class=hint>Use this if you have no TAK app.</p>
+<p id=map-open hidden><a class=button href="/map?participant=1">Open the
 browser map</a></p><details id=map-manual><summary>Sign in on another
 browser</summary><p>User name <code id=map-user>{name}</code>, password
 <code id=map-password>{password}</code>. Your TAK app does not need them. Note them
-now: this page shows them only until this link ends.</p></details><script>
+now: this page shows them only until this link ends.</p></details></section><script>
 window.signedIn=(async function(){{
 var q=function(i){{return document.getElementById(i)}},n=q('map-user').textContent,
 say=function(t){{q('map-state').textContent=t}},
@@ -355,6 +367,7 @@ def steps(token: str, name: str, agent: str = "", password: str = "") -> str:
         )
     else:
         body = "".join(p.format(token=safe) for p in parts.values())
+    body = f"{ftx_look.trail('done', 'now', '')}<section class=card>{body}</section>"
     body += CHECK
     if password:
         body += BROWSER.format(name=html.escape(name), password=html.escape(password))

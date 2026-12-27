@@ -4,21 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Going out of Wi-Fi range</title>
-<style>
-body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 1rem auto; padding: 0 1rem; line-height: 1.5; font-size: 1.05rem; }
-h1 { font-size: 1.5rem; } h2 { font-size: 1.2rem; margin-top: 1.6rem; }
-li { margin: .5rem 0; }
-.note { border-left: 4px solid #b26a00; padding: .3rem .8rem; }
-button { font: inherit; padding: .6rem 1.1rem; margin-right: .4rem; }
-</style>
+<style>${style}</style>
 </head>
 <body>
+<header class="top">${brand}<a href="https://ots.${domain}/join.html">Join</a></header>
+<main>
 <h1>Going out of Wi-Fi range</h1>
 <p>With your own Meshtastic radio, your TAK app can still share your position and
 messages when you are too far for this Wi-Fi. Set it up <b>before you leave</b>.</p>
-<p class="note"><b>Not yet proven on a real phone.</b> Do the last step before you
+<p class="note act"><b>Not yet proven on a real phone.</b> Do the last step before you
 rely on it, and keep your voice radio.</p>
 
+<section class="card">
 <h2>Set up</h2>
 <ol data-steps>
 <li><b>Join on Wi-Fi first.</b> Connect your TAK app and
@@ -40,17 +37,22 @@ servers. Out there, the exercise one shows as disconnected. That is normal.</li>
 Rooms</b> and wait for an answer. Ask someone if they see you on the map: give it
 three minutes. Then turn Wi-Fi back on.</li>
 </ol>
+</section>
 
+<section class="card">
 <h2>What works out there</h2>
 <ul>
 <li>Your position and the team's, about every two minutes.</li>
 <li>All Chat Rooms and direct messages. Keep them short.</li>
 <li>Pins, slowly. On Android, do not count on pins.</li>
 </ul>
-<p>Files, new maps and joining do not work. Anyone with the channel QR code can read
+<p><b>Files, new maps and joining do not work.</b></p>
+<p>Anyone with the channel QR code can read
 what you send, so never post a picture of it.</p>
 <p>If the test fails, stay in Wi-Fi range or use your voice radio, and tell the
 administrator.</p>
+</section>
+</main>
 <script src="/phone-check.js"></script>
 </body>
 </html>

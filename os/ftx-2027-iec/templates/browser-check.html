@@ -4,21 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Local browser compatibility check</title>
-<style>
-body { font: 1rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 1rem auto; padding: 0 1rem; }
-button { font: inherit; padding: .7rem; }
-dt { font-weight: bold; }
-dd { margin: 0 0 .8rem; }
-</style>
+<style>${style}</style>
 </head>
 <body>
-<h1>Local browser compatibility check</h1>
+<header class="top">${brand}</header>
+<main>
+<h1>Check this browser</h1>
 <p>This diagnostic tests the existing local web service. It does not enroll
 you, sign you in or share your location. Confirm the network and server
 with the exercise administrator before proceeding.</p>
 <p>Browser secure-context status is not proof that the certificate has a
 valid name or is trusted. Record any certificate warning separately.
 Do not enter credentials on an unverified connection.</p>
+<section class="card">
 <dl>
 <dt>Connection protocol</dt><dd id="protocol">Not checked</dd>
 <dt>Secure context</dt><dd id="secure">Not checked</dd>
@@ -26,13 +24,14 @@ Do not enter credentials on an unverified connection.</p>
 <dt>Location permission</dt><dd id="permission">Not checked</dd>
 <dt>Position test</dt><dd id="result" role="status" aria-live="polite">Not requested</dd>
 </dl>
-<button id="test" type="button" disabled>Test location once</button>
-<p>Pressing the button asks your browser for a single position.
+<button id="test" class="primary" type="button" disabled>Test location once</button>
+<p class="hint">Pressing the button asks your browser for a single position.
 Only success or the error category is shown. Coordinates are not displayed,
 stored or sent by this page. If a permission prompt appears, you may decline.
 The browser or device may use its own location services; switch off cellular
 data and disconnect WAN for the offline test.</p>
-<h2>Offline certificate trust</h2>
+</section>
+<details><summary>Offline certificate trust</summary>
 <p>If the browser still warns about its certificate, ask the administrator
 for the exercise's verified public CA certificate and the corresponding
 hostname-valid browser service. Install a CA only after confirming it
@@ -40,8 +39,9 @@ through a trusted independent channel. This grants broader device trust;
 remove the exercise CA when finished. Do not install any private key.
 With that CA installed, repeat this check: there should be no certificate
 warning. A participant's phone does not have the CA, and shows the one warning
-the join steps describe.</p>
+the join steps describe.</p></details>
 <noscript>JavaScript is required for the diagnostic. Native TAK enrollment is unchanged.</noscript>
+</main>
 <script>
 "use strict";
 const field = (id, value) => { document.getElementById(id).textContent = value; };

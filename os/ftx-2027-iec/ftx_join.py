@@ -93,9 +93,9 @@ def form(once: str, callsign: str = "", code: str = "") -> str:
         f'<input name=code value="{html.escape(code)}" required maxlength=20 '
         "autocapitalize=characters autocorrect=off autocomplete=off "
         "spellcheck=false></label>"
-        "<label><input type=checkbox name=notice value=yes required> I know that "
-        "this exercise records my position, my messages and when I was "
-        "connected.</label>"
+        "<label class=agree><input type=checkbox name=notice value=yes required>"
+        "<span>I know that this exercise records my position, my messages and when I "
+        "was connected.</span></label>"
         "<button class=primary>Join</button></form>"
         "<p class=hint>The administrator gives out the code. Letters, digits, spaces "
         "and dashes are fine in a callsign. It must be yours alone.</p>"
@@ -111,6 +111,38 @@ def wifi_text(ssid: str, password: str) -> str:
     return f"WIFI:T:WPA;S:{safe(ssid)};P:{safe(password)};;"
 
 
+#: What to do on each phone, for the card. The pages say the same as they go.
+CARD_STEPS = {
+    "iPhone, with iTAK": (
+        "Scan code 1 and join the Wi-Fi. If a window opens, tap <b>Done</b>.",
+        "Scan code 2 and open the page.",
+        "Tap <b>Get your iTAK file</b>. Type your callsign and the exercise code.",
+        "In iTAK: Settings, Network, Servers, the plus sign, <b>Upload Server "
+        "Package</b>. Pick the file from Downloads.",
+        "Allow <b>Local Network</b> and <b>Location</b>.",
+    ),
+    "Android, with ATAK": (
+        "Scan code 1 and join the Wi-Fi. If asked, tap <b>Keep this Wi-Fi</b>.",
+        "Scan code 2 and open the page.",
+        "Tap <b>Get your ATAK file</b>. Type your callsign and the exercise code.",
+        "Open ATAK once. Then in Chrome: the three dots, <b>Downloads</b>, the dots "
+        "beside the file, <b>Share</b>, <b>ATAK</b>.",
+        "Allow <b>Location</b>.",
+    ),
+}
+
+
+def card_steps() -> str:
+    """Return the steps for each kind of phone, side by side."""
+    phones = "".join(
+        f"<section class=card><h2>{phone}</h2><ol>"
+        + "".join(f"<li>{step}</li>" for step in steps)
+        + "</ol></section>"
+        for phone, steps in CARD_STEPS.items()
+    )
+    return f"<div class=phones>{phones}</div>"
+
+
 def invite(
     ssid: str,
     password: str | None,
@@ -118,33 +150,42 @@ def invite(
     domain: str,
     draw: Callable[[str], str | None],
 ) -> str:
-    """Return the page an administrator holds up or prints: Wi-Fi, then sign-up."""
+    """Return the join card, to hold up or print: Wi-Fi, sign-up, then the steps."""
     missing = "<p class=bad>The QR code could not be drawn.</p>"
     if password is None:
         wifi = "<p class=bad>This node cannot read the Wi-Fi password.</p>"
     else:
         wifi = (
             (draw(wifi_text(ssid, password)) or missing)
-            + f"<p>Network <b>{html.escape(ssid)}</b>, password "
+            + f"<p>Network <b>{html.escape(ssid)}</b><br>Password "
             f"<code id=wifi-password>{html.escape(password)}</code></p>"
         )
+    safe = html.escape(domain)
     if code is None:
         join = "<p>Joining with a code is <b>off</b>. Turn it on under People.</p>"
     else:
         # After the #, so the code is in no request and no log (join.html).
-        safe = html.escape(domain)
         join = (
             (draw(f"https://ots.{domain}/join.html#code={code}") or missing)
-            + "<p>The browser warns <b>once</b> that the connection is not private, "
-            "because this network has its own certificate. Check that the address is "
-            f"<b>ots.{safe}</b>, then continue. Stop at any other warning.</p>"
-            f"<p>If it does not open, go to <b>http://go.{safe}</b> and type the code "
+            + f"<p>Or go to <b>http://go.{safe}</b><br>Exercise code "
             f"<code>{shown(code)}</code></p>"
         )
     return (
-        "<p class=hint>Point the phone's camera at each code in turn. Whoever sees "
-        "this page can join the exercise.</p>"
-        f"<h2>1. Join the Wi-Fi</h2>{wifi}<h2>2. Sign up</h2>{join}"
+        "<p class=safety>This is an exercise system. It does <b>not</b> replace your "
+        "radio or 911.</p>"
+        "<p><b>Before you come:</b> install iTAK or ATAK while you have internet. "
+        "<b>Before you scan:</b> turn off any VPN.</p>"
+        "<div class=noprint><button class=primary type=button onclick=print()>"
+        "Print this card</button>"
+        "<p class=hint>Whoever sees this card can join the exercise.</p></div>"
+        "<div class=scan>"
+        f"<section class=card><h2>1. Join the Wi-Fi</h2>{wifi}</section>"
+        f"<section class=card><h2>2. Sign up</h2>{join}</section></div>"
+        f"{card_steps()}"
+        "<p class=note>The browser warns <b>once</b> that the connection is not "
+        "private, because this network has its own certificate. Check that the "
+        f"address is <b>ots.{safe}</b>, then continue. Stop at any other warning and "
+        "ask the administrator.</p>"
     )
 
 
@@ -169,7 +210,7 @@ def panel(csrf: str, code: str | None) -> str:
         "<p class=sub>People join with this exercise code:</p>"
         '<p style="font-size:2rem;margin:.3rem 0"><b>'
         f"<code id=exercise-code>{shown(code)}</code></b></p>"
-        "<p><a class=button href=invite>Show QR codes for the Wi-Fi and sign-up</a></p>"
+        "<p><a class=button href=invite>Show or print the join card</a></p>"
         "<p class=hint>Anyone on the Wi-Fi with this code can join. Turn it off once "
         "everyone is in. Check the accounts below for names you do not know.</p>"
         + button("off", "Turn it off")

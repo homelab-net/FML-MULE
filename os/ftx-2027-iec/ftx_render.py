@@ -44,6 +44,9 @@ from xml.sax.saxutils import escape as xml_escape
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ftx_look
+
 HERE = Path(__file__).resolve().parent
 TEMPLATES = HERE / "templates"
 REPO = HERE.parents[1]
@@ -778,7 +781,9 @@ def read_secrets(path: Path) -> dict[str, str]:
 
 
 #: Values that are HTML already, built and escaped in values_for.
-HTML_VALUES = frozenset({"map_rows", "map_steps_iphone", "map_steps_android"})
+HTML_VALUES = frozenset(
+    {"map_rows", "map_steps_iphone", "map_steps_android", "style", "brand", "trail"}
+)
 
 
 def _fill(name: str, values: dict[str, Any]) -> str:
@@ -1139,6 +1144,9 @@ def values_for(
         "map_steps_iphone": map_steps(maps, "iphone"),
         "map_steps_android": map_steps(maps, "android"),
         "deployment_name": deployment.get("name", "exercise"),
+        "style": ftx_look.STYLE,
+        "brand": ftx_look.BRAND,
+        "trail": ftx_look.trail("done", "now", ""),
         "gw_args": gw_args,
         # systemd.exec(5), LoadCredential=: "The data is only accessible to the
         # user associated with the unit, via the User=/DynamicUser= settings
@@ -1193,10 +1201,10 @@ def map_steps(maps: list[dict[str, Any]], phone: str) -> str:
         "tap the three dots, <b>Share</b>, then <b>ATAK</b>.",
     }[phone]
     return (
-        f"<h2>Add the map{'s' if several else ''}</h2>\n"
+        f"<details><summary>Add the map{'s' if several else ''}</summary>\n"
         "<p>This shows the exercise area without internet. You can do it later.</p>\n"
         f"<ol>\n<li>{buttons}</li>\n<li>{how}{again}</li>\n"
-        "<li>Select the one to look at in the list of maps.</li>\n</ol>"
+        "<li>Select the one to look at in the list of maps.</li>\n</ol></details>"
     )
 
 

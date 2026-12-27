@@ -1,0 +1,59 @@
+"""Tests for the shared look (os/ftx-2027-iec/ftx_look.py, ftx_pictures.py)."""
+
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+FTX = Path(__file__).resolve().parents[2] / "os" / "ftx-2027-iec"
+sys.path.insert(0, str(FTX))
+import ftx_join  # noqa: E402
+import ftx_look  # noqa: E402
+import ftx_pictures  # noqa: E402
+
+TEMPLATES = FTX / "templates"
+
+
+def test_a_page_escapes_its_title_and_fetches_nothing() -> None:
+    page = ftx_look.document("<b>Winter</b>", "<h1>Hi</h1>")
+    assert "<title>&lt;b&gt;Winter&lt;/b&gt;</title>" in page
+    assert not re.search(r"(src|href)=|url\(|@import", page)
+
+
+def test_the_signal_line_says_each_stop_aloud() -> None:
+    """Colour alone tells a colour-blind person or a screen reader nothing."""
+    line = ftx_look.trail("done", "stop", "")
+    assert '<li class="done">This Wi-Fi<b>: done</b>' in line
+    assert "TAK app<b>: not working</b>" in line
+    assert "On the map<b>: not yet</b>" in line
+    with pytest.raises(ValueError, match="shorter"):
+        ftx_look.trail("done", "now")
+
+
+@pytest.mark.parametrize(
+    "name", ["join.html", "away.html", "portal-index.html", "browser-check.html"]
+)
+def test_every_page_from_a_template_has_the_shared_look(name: str) -> None:
+    text = (TEMPLATES / name).read_text("utf-8")
+    assert "<style>${style}</style>" in text and "${brand}" in text
+    assert text.count("<style>") == 1 and " style=" not in text
+
+
+def test_the_style_has_nothing_the_template_filler_would_read() -> None:
+    assert "$" not in ftx_look.STYLE + ftx_look.BRAND
+
+
+def test_a_screen_reader_skips_the_drawings() -> None:
+    for drawing in (ftx_pictures.MENU, ftx_pictures.FILE, ftx_pictures.SHARE):
+        assert "aria-hidden=true" in drawing and "href" not in drawing
+
+
+def test_the_card_has_the_steps_for_both_phones_and_the_safety_line() -> None:
+    card = ftx_join.invite("FTX", "pass word 12", "ABCDEFGH", "ftx.lan", lambda _: "")
+    assert "does <b>not</b> replace your radio or 911" in card
+    assert "Get your iTAK file" in card and "Get your ATAK file" in card
+    # The buttons the card names are the ones the join page has.
+    join = (TEMPLATES / "join.html").read_text("utf-8")
+    for button in ("Get your iTAK file", "Get your ATAK file", "Keep this Wi-Fi"):
+        assert f">{button}</a>" in join

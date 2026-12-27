@@ -4,50 +4,44 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${deployment_name} - local services</title>
-<style>
-body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 1rem auto; padding: 0 1rem; line-height: 1.45; }
-h1 { font-size: 1.4rem; } h2 { font-size: 1.1rem; margin-top: 1.6rem; }
-.box { border: 1px solid #999; border-radius: 6px; padding: .6rem .8rem; }
-.ok { color: #1a7f37; } .bad { color: #b42318; } .unknown { color: #7a5b00; }
-li { margin: .4rem 0; } small { color: #555; }
-</style>
+<style>${style}</style>
 </head>
 <body>
-<h1>${deployment_name}: local services</h1>
-<p>You are connected to node <b>${node_name}</b>. Nothing here uses the
-internet. This system is an exercise prototype. It does <b>not</b> replace your
+<header class="top">${brand}</header>
+<main>
+<h1>${deployment_name}</h1>
+<p>You are connected to node <b>${node_name}</b>. Nothing here uses the internet.</p>
+<p class="safety">This is an exercise prototype. It does <b>not</b> replace your
 radio, 911, or any emergency communications plan.</p>
 
-<h2>Service status</h2>
-<p>These node checks do not confirm account access or message delivery.</p>
-<div class="box" id="status" role="status">Status not loaded yet. It refreshes automatically.</div>
-
-<h2>1. Choose how to participate</h2>
-<p>Use a compatible native TAK app whenever available. The browser is a
-limited fallback, not the primary participant application.</p>
-<p><b>New here?</b> Open <a href="http://go.${domain}/join.html">the join page</a>.
-Your browser warns <b>once</b> that the connection is not private, because this
-network has its own certificate. Check that the address is <b>ots.${domain}</b>,
+<section class="card">
+<h2>New here?</h2>
+<div class="next"><a class="button" href="http://go.${domain}/join.html">Join with your phone</a></div>
+<p class="hint">Your browser warns <b>once</b> that the connection is not private, because
+this network has its own certificate. Check that the address is <b>ots.${domain}</b>,
 then continue. Stop at any other warning and ask the administrator.</p>
-<p>Never enter a password on this HTTP page. Each TAK device needs a unique
-callsign; a new device does not require a new participant account.</p>
-<ul>
-<li><a href="#atak">ATAK (Android) — primary</a></li>
-<li><a href="#itak">iTAK (iPhone) — primary</a></li>
-<li><a href="#wintak">WinTAK and other native TAK clients — primary</a></li>
-<li><a href="#browser">Browser fallback (no compatible native client)</a></li>
-<li><a href="#radio">Personal Meshtastic radio</a></li>
-</ul>
+</section>
 
-<h3 id="atak">ATAK (Android)</h3>
+<section class="card">
+<h2>Service status</h2>
+<div class="box" id="status" role="status">Status not loaded yet. It refreshes automatically.</div>
+<p class="hint">These node checks do not confirm account access or message delivery.</p>
+</section>
+
+<section class="card">
+<h2>Ways to take part</h2>
+<p>Use a compatible native TAK app whenever available. The browser is a
+limited fallback, not the primary participant application. Never enter a password on
+this HTTP page. Each TAK device needs a unique callsign; a new device does not require a
+new participant account.</p>
+<details id="atak"><summary>ATAK (Android)</summary>
 <p>Already installed? Use your exercise account.
 Settings, Network Preferences, TAK Servers, Add. Address
 <b>ots.${domain}</b>, port 8089, SSL, tick "Use authentication" and
 "Enroll for client certificate", then your user name and password.
 If Android warns that this Wi-Fi has no internet, choose to stay connected
-or turn mobile data off.</p>
-
-<h3 id="itak">iTAK (iPhone)</h3>
+or turn mobile data off.</p></details>
+<details id="itak"><summary>iTAK (iPhone)</summary>
 <p>Already installed? Use your exercise account.
 Settings, Network, Servers, the plus sign, Advanced.
 Host <b>ots.${domain}</b>, port 8089, protocol SSL, then your user name and
@@ -57,15 +51,13 @@ on a separate trusted screen. Check that it shows host <b>ots.${domain}</b>,
 port 8089 and SSL. The code supplies server details only. Use your own account. Stop if
 iTAK itself shows a certificate warning. Use manual setup for ATAK.</p>
 <p>Native apps must already be installed; this network does not provide an
-app store or an installer.</p>
-
-<h3 id="wintak">WinTAK and other native TAK clients</h3>
+app store or an installer.</p></details>
+<details id="wintak"><summary>WinTAK and other native TAK clients</summary>
 <p>Use an existing exercise account and the administrator's native client
 configuration for the local OTS service at <b>ots.${domain}</b>.
 Native desktop client interoperability is not yet qualified in this
-exercise. Do not substitute the browser simply because it is available.</p>
-
-<h3 id="browser">Browser fallback (experimental)</h3>
+exercise. Do not substitute the browser simply because it is available.</p></details>
+<details id="browser"><summary>Browser fallback (experimental)</summary>
 <p><a href="https://ots.${domain}/browser-check.html">Check HTTPS and location
 availability</a> first. If needed, ask the administrator for the verified
 exercise CA. The diagnostic does not share coordinates. Use your ordinary
@@ -81,9 +73,8 @@ UI still requests internet basemaps; do not use it in the field. Confirm
 that local map layers load with WAN and cellular data disconnected.
 Browser check-in and live group/direct chat are disabled-by-default lab features.
 Chat requires explicit native group membership; missed messages are not replayed.
-Use native TAK for normal operations.</p>
-
-<h3 id="radio">Personal Meshtastic radio</h3>
+Use native TAK for normal operations.</p></details>
+<details id="radio"><summary>Personal Meshtastic radio</summary>
 <p>To use your TAK app beyond this Wi-Fi, follow
 <a href="/away.html">Going out of Wi-Fi range</a> before you leave.</p>
 <p>Use the installed Meshtastic app to pair with your radio. Ask the
@@ -95,9 +86,11 @@ channel, position precision at its most precise; in the device settings, the rol
 <b>Client</b>.
 A radio alone does not need an OTS account; if also using native TAK on
 Wi-Fi, use the same exercise account as above. Radio-only access does not
-provide IP services or live map downloads.</p>
+provide IP services or live map downloads.</p></details>
+</section>
 
-<h2>2. Add the maps</h2>
+<section class="card">
+<h2>Maps</h2>
 <ul>
 ${map_rows}
 </ul>
@@ -110,15 +103,19 @@ and open <code>http://${admin_address}/</code>.
 Instructions are in the participant section of the deployment guide.</small></p>
 <p><a href="/points/current/">Places</a>: hospitals, water, fuel and more, as
 layers you can show or hide, if the administrator added them.</p>
+</section>
 
-<h2>3. Check native TAK connectivity</h2>
+<section class="card">
+<h2>Check that you are connected</h2>
 <ol>
 <li>Your own position appears on the map.</li>
 <li>Send a message to <b>All Chat Rooms</b> and ask someone to answer.</li>
 <li>Look at how old other people's positions are. A greyed or faded icon means
 the position is stale: the person may have moved.</li>
 </ol>
+</section>
 
+<section class="card">
 <h2>Privacy</h2>
 <p>Your position is shared with everyone in this exercise while your TAK app
 is connected. Turn off position reporting, or disconnect, when you leave the
@@ -126,6 +123,8 @@ exercise. The exercise server keeps your account, positions, messages and files
 for 30 days after the exercise ends, then they are deleted. The backup node's copy
 is deleted when the exercise ends. Your own phone and radio keep their copies
 until you delete them.</p>
+</section>
+</main>
 
 <script>
 // Match OnUnitActiveSec and AccuracySec in units/ftx-status.timer.
@@ -135,6 +134,7 @@ const accuracyMs = 5000;
 const observationWindowMs = producerMs + accuracyMs;
 // Above this, the phone and the node disagree about the time.
 const clockWarningMs = 5000;
+const words = { ok: "working", bad: "problem", unknown: "not known" };
 const panel = document.getElementById("status");
 let expiry;
 let refresh;
@@ -180,7 +180,7 @@ async function load() {
           typeof check.label !== "string" || !check.label.trim()) throw new Error();
       const row = document.createElement("div");
       row.className = check.state;
-      row.textContent = check.label + ": " + check.state +
+      row.textContent = check.label + ": " + words[check.state] +
         (check.note ? ", " + check.note : "");
       return row;
     });
@@ -208,6 +208,18 @@ async function load() {
   }
 }
 load();
+</script>
+<script>
+// A link to one way in (#wintak) opens it.
+function opened() {
+  const wanted = document.getElementById(location.hash.slice(1));
+  if (wanted && wanted.tagName === "DETAILS") {
+    wanted.open = true;
+    wanted.scrollIntoView();
+  }
+}
+addEventListener("hashchange", opened);
+opened();
 </script>
 </body>
 </html>

@@ -34,6 +34,7 @@ from datetime import time as day_time
 from pathlib import Path
 from typing import Any
 
+import ftx_look
 import ftx_points
 import ftx_start_points
 from ftx_durable import publish_bytes, sync_directory
@@ -389,18 +390,6 @@ def markers(kind: ftx_points.Layer, kml: bytes, day: str) -> bytes:
 
 # --- what people read ------------------------------------------------------------
 
-STYLE = (
-    ":root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;"
-    "max-width:40rem;margin:auto;padding:1rem;overflow-wrap:anywhere}"
-    "li{margin:.5rem 0}ol,ul{padding-left:1.4rem}h3{font-size:1rem;margin:1rem 0 0}"
-    "details{border-top:1px solid #8886}"
-    "summary{padding:.8rem 0;font-weight:600}"
-    ".get{display:flex;gap:.7rem;align-items:center;min-height:48px;padding:.4rem 0;"
-    "border-top:1px solid #8884;color:inherit}.get span{flex:1}"
-    # The dot is the colour the kind has on the map.
-    ".get i{width:18px;height:18px;border-radius:50%;border:1px solid #8888}"
-)
-
 
 def line(entry: dict[str, Any]) -> str:
     """Say in words what a kind's download came to."""
@@ -465,15 +454,14 @@ def page(listed: dict[str, Any]) -> str:
         else "<p>There are no places to download.</p>"
     )
     area = html.escape(ftx_points.area_label(tuple(listed["area"])))
-    return (
-        "<!DOCTYPE html><html lang=en><head><meta charset=utf-8>"
-        "<meta name=viewport content='width=device-width, initial-scale=1'>"
-        f"<title>Places</title><style>{STYLE}</style></head>"
-        f"<body><h1>Places</h1><p>Area centred on {area}.</p>"
-        "<p><b>Real places from public lists. Any of them may be closed, moved or "
-        f"wrong.</b></p>{how}"
+    return ftx_look.document(
+        "Places",
+        f"<h1>Places</h1><p>Area centred on {area}.</p>"
+        "<p class='note act'><b>Real places from public lists. Any of them may be "
+        f"closed, moved or wrong.</b></p><section class=card>{how}"
         f"<details><summary>What is here, and from when</summary><ul>{about}</ul>"
-        "</details><p><a href=/index.html>Back</a></p></body></html>"
+        "</details></section>",
+        link="<a href=/index.html>Back</a>",
     )
 
 

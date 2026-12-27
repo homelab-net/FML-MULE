@@ -133,7 +133,7 @@ MAX_FORM_BYTES = 65536
 #: for form-action, frame-ancestors or base-uri, so those are named. img-src
 #: "Specifies valid sources of images and favicons": the area picker's tiles
 #: come from this page's own basemap/ path. 'unsafe-inline' allows inline
-#: <script> and <style>, which the area picker and STYLE are; nothing is
+#: <script> and <style>, which the area picker and ftx_look.STYLE are; nothing is
 #: loaded from anywhere else. form-action "Restricts the URLs which can be used
 #: as the target of a form submissions"; frame-ancestors "Specifies valid
 #: parents that may embed a page" (X-Frame-Options DENY stays for older
@@ -1701,6 +1701,7 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
 sys.path.insert(0, str(HERE))
 import ftx_handover  # noqa: E402
 import ftx_join  # noqa: E402
+import ftx_look  # noqa: E402
 import ftx_people  # noqa: E402
 import ftx_person  # noqa: E402
 import ftx_places  # noqa: E402
@@ -2829,78 +2830,6 @@ AP_PASSWORD_FIELDS = (
     "autocomplete=new-password required></label>"
 )
 
-#: The setup pages' look: cards, large controls and the phone's own light or
-#: dark scheme. Everything is inline (PAGE_CSP allows inline style only) and
-#: nothing is fetched, so the pages look the same with no internet.
-STYLE = (
-    ":root{color-scheme:light dark;--bg:#f4f2ee;--card:#fff;--ink:#1b1a18;"
-    "--sub:#5f5b55;--line:#d6d2cb;--acc:#c8371e;--ok:#2f7a3a;--warn:#9a6500;"
-    "--bad:#b3261e;--btn:#1b1a18;--onbtn:#fff;--chip:#f1eee9}"
-    "@media (prefers-color-scheme:dark){:root{--bg:#171513;--card:#22201d;"
-    "--ink:#f1efea;--sub:#b5b0a8;--line:#3a3732;--ok:#6cc47a;--warn:#e0a526;"
-    "--bad:#ff8a7a;--btn:#f1efea;--onbtn:#1b1a18;--chip:#2c2a26}}"
-    "*{box-sizing:border-box}"
-    "body{margin:0;background:var(--bg);color:var(--ink);overflow-wrap:anywhere;"
-    'font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}'
-    "main{max-width:40em;margin:0 auto;padding:16px 12px 40px}"
-    "h1{font-size:1.5em;line-height:1.2;margin:.2em 0 .4em}"
-    "h2{font-size:1.15em;margin:0 0 .3em}h3{font-size:1em;margin:1em 0 .3em}"
-    "p{margin:.4em 0}a{color:inherit}"
-    ".card{background:var(--card);border:1px solid var(--line);border-radius:16px;"
-    "padding:16px;margin:0 0 12px}.card.warn{border:2px solid var(--warn)}"
-    ".card.warn>h2{color:var(--warn)}"
-    ".sub,.hint{color:var(--sub);font-size:.9em}"
-    ".steps{display:flex;gap:6px;margin:0 0 10px}.steps span{flex:1;height:4px;"
-    "border-radius:2px;background:var(--line)}.steps .on{background:var(--acc)}"
-    ".k{color:var(--sub);font-size:.8em;margin:0}"
-    "label{display:block;margin:.8em 0 0;color:var(--sub);font-size:.9em}"
-    "input,textarea,select{display:block;width:100%;max-width:100%;min-height:44px;"
-    "margin:.25em 0 0;padding:.5em .7em;font:inherit;color:var(--ink);"
-    "background:var(--card);border:1px solid var(--line);border-radius:10px}"
-    "input[type=hidden]{display:none}"
-    # WCAG 2.2 2.5.8: targets "at least 24 by 24 CSS pixels" (setup_layout.py).
-    # In px, not em: inside a label's smaller text 1.5em came to 22 px (CI).
-    "input[type=checkbox]{display:inline-block;width:24px;height:24px;"
-    "min-height:0;margin:0 .4em 0 0;vertical-align:middle}"
-    "button{font:inherit;min-height:44px;padding:.5em 1em;border-radius:10px;"
-    "border:1px solid var(--line);background:var(--card);color:var(--ink)}"
-    "button.primary{display:block;width:100%;min-height:48px;margin:1em 0 0;"
-    "background:var(--btn);color:var(--onbtn);border:0;font-weight:600}"
-    "table{width:100%;border-collapse:collapse;margin:.5em 0}"
-    "td,th{border-top:1px solid var(--line);padding:.5em .4em;text-align:left}"
-    ".chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;"
-    "margin:0 0 12px}.chip{background:var(--card);border:1px solid var(--line);"
-    "border-radius:10px;padding:10px;font-size:.9em}"
-    ".dot{display:inline-block;width:9px;height:9px;border-radius:50%;"
-    "margin:0 6px 0 0;background:var(--sub)}.dot.ok{background:var(--ok)}"
-    ".dot.bad{background:var(--bad)}"
-    ".choice{display:block;width:100%;text-align:left;margin:8px 0;padding:14px;"
-    "border:1px solid var(--line);border-radius:14px;background:var(--card);"
-    "color:var(--ink);text-decoration:none;white-space:normal;height:auto}"
-    ".choice b{display:block}"
-    ".choice span{display:block;color:var(--sub);font-size:.9em;font-weight:400}"
-    ".code{font-size:2.4em;font-weight:700;letter-spacing:.1em}"
-    ".joincode{font-size:1.2em;font-weight:700;letter-spacing:.05em}"
-    ".bad{color:var(--bad)}.ok{color:var(--ok)}"
-    ".note{border-radius:10px;padding:10px 12px;background:var(--chip);"
-    "margin:0 0 12px}"
-    "details{margin:.6em 0}summary{padding:.65em 0;font-weight:600}"
-    "fieldset{min-width:0;margin:.6em 0;border:1px solid var(--line);"
-    "border-radius:12px}fieldset button{padding:.65em}"
-    ".channel{background:#fff;width:min(280px,100% - 16px);padding:8px}"
-    ".disconnect button{width:100%;padding:.8em}"
-    "a.button{display:inline-block;padding:.6em 1em;border-radius:10px;"
-    "border:1px solid currentColor;text-decoration:none;font-weight:600}"
-    ".disconnect [value=confirm]{background:#902020;color:#fff;border:0}"
-    "#map{position:relative;width:min(100%,384px);aspect-ratio:1;overflow:hidden;"
-    "outline:1px solid #999;cursor:crosshair;background:#ddd}"
-    "#map img{position:absolute;width:calc(100% / 3);height:calc(100% / 3)}"
-    ".pan button{display:inline-block;width:auto;margin:4px 4px 0 0;min-width:44px}"
-    ".row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;"
-    "align-items:center;padding:6px 0;border-top:1px solid var(--line)}"
-    ".row form{margin:0}.row button{display:inline-block;width:auto}"
-)
-
 #: The area picker's deepest zoom: streets read, and it stays within what the
 #: topographic source serves.
 PICKER_MAX_ZOOM = 15
@@ -2939,7 +2868,13 @@ SETUP_STEPS = 3
 
 
 def page(
-    title: str, body: str, refresh: bool = False, *, step: int = 0, sub: str = ""
+    title: str,
+    body: str,
+    refresh: bool = False,
+    *,
+    step: int = 0,
+    sub: str = "",
+    link: str = "",
 ) -> bytes:
     """Build a whole HTML page; step, when given, is its place in the first setup."""
     meta = '<meta http-equiv="refresh" content="5">' if refresh else ""
@@ -2953,12 +2888,8 @@ def page(
             f"<div class=steps>{bars}</div><p class=k>Step {step} of {SETUP_STEPS}</p>"
         )
     under = f"<p class=sub>{html.escape(sub)}</p>" if sub else ""
-    return (
-        "<!doctype html><html><head><meta charset=utf-8>"
-        '<meta name=viewport content="width=device-width">'
-        f"{meta}<title>{html.escape(title)}</title><style>{STYLE}</style></head>"
-        f"<body><main>{head}<h1>{html.escape(title)}</h1>{under}{body}</main>"
-        "</body></html>"
+    return ftx_look.document(
+        title, f"{head}<h1>{html.escape(title)}</h1>{under}{body}", head=meta, link=link
     ).encode()
 
 
@@ -3836,8 +3767,8 @@ class Wizard:
             return data if isinstance(data, dict) else {}
 
         if self.conf is None:
-            return "FTX node setup", ""
-        exercise = str(read("deployment.yml").get("name") or "") or "FTX node setup"
+            return "MULE setup", ""
+        exercise = str(read("deployment.yml").get("name") or "") or "MULE setup"
         node = read("node.yml")
         role = "TAK host" if node.get("role") == "authority" else "Node"
         return exercise, f"{role}, {node['name']}" if node.get("name") else role
@@ -4217,7 +4148,7 @@ class Wizard:
         body = ftx_join.invite(
             self.wifi_name(), password, self.sign_up.code(), domain, qr_svg
         )
-        return page("Join the exercise", card(body) + "<p><a href=./>Back</a></p>")
+        return page("Join the exercise", body, link="<a class=noprint href=./>Back</a>")
 
     def _accounts_html(self, csrf: str) -> str:
         api = self.api()
@@ -4842,7 +4773,7 @@ def make_handler(wiz: Wizard) -> type:
             msg = problem(note)
             self._send(
                 page(
-                    "FTX node setup",
+                    "MULE setup",
                     msg
                     + card(
                         "<form method=post action=login><label>The TAK "
@@ -4881,7 +4812,10 @@ def make_handler(wiz: Wizard) -> type:
             body = ftx_join.form(
                 secrets.token_urlsafe(16), typed.get("callsign", ""), code
             )
-            self._send(page("Join the exercise", problem(note) + card(body)), status)
+            line = ftx_look.trail("done", "now", "")
+            self._send(
+                page("Join the exercise", line + problem(note) + card(body)), status
+            )
 
         def _join(self, form: dict[str, str]) -> None:
             """Make the account and go to the person's own link."""
@@ -4924,7 +4858,7 @@ def make_handler(wiz: Wizard) -> type:
             )
             # This page signs the browser in to the map on the same address.
             self._send(
-                page(f"Connect as {name}", card(steps)),
+                page(f"Connect as {name}", steps),
                 # Its check script is a file of this node's (phone-check.js).
                 csp=PAGE_CSP.replace("script-src", "script-src 'self'")
                 + "; connect-src 'self'",

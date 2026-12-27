@@ -1430,7 +1430,8 @@ def test_setup_outage_does_not_blame_password_or_grant_access(
     assert "Set-Cookie" not in headers and "Location" not in headers
     assert headers["Cache-Control"] == "no-store"
     assert "unavailable" in body and "wait" in body.lower()
-    assert "private detail" not in body and login["password"] not in body
+    said = body.partition("</style>")[2]  # the style has its own "right"
+    assert "private detail" not in body and login["password"] not in said
     assert "type=password" not in body
     monkeypatch.setattr(api, "post", original)
     assert _req(port, "POST", "/setup/login", login)[0] == http.client.SEE_OTHER
@@ -2263,8 +2264,8 @@ def test_the_host_page_puts_what_needs_the_administrator_first(
 
 
 def test_the_setup_pages_follow_the_phones_dark_mode() -> None:
-    assert "@media (prefers-color-scheme:dark)" in su.STYLE
-    assert "color-scheme:light dark" in su.STYLE
+    assert "@media (prefers-color-scheme:dark)" in su.ftx_look.STYLE
+    assert "color-scheme:light dark" in su.ftx_look.STYLE
 
 
 # --- Meshtastic radios (backlog B-16) ------------------------------------------
