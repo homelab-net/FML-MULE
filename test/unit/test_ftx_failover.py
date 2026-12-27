@@ -971,6 +971,78 @@ def test_a_takeover_the_old_host_beat_goes_back_to_standby(
     assert ran[-1][-1] == "--configure"
 
 
+class PowerCutError(BaseException):
+    """The power fails here: nothing after this line runs."""
+
+
+def _stopped_step_down(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple:
+    """Set up a host told to step down, and return what a check needs and does."""
+    conf, state = tmp_path / "conf", tmp_path / "state"
+    conf.mkdir()
+    state.mkdir()
+    (conf / "node.yml").write_text(yaml.safe_dump(HOST))
+    (conf / "deployment.yml").write_text(yaml.safe_dump(DEP))
+    rp.write_epoch(3, state)
+    gate_file = tmp_path / "gate.json"
+    gate_file.write_text(json.dumps({"action": "step_down", "epoch": 4}))
+    monkeypatch.setattr(fo, "CONF", conf)
+    monkeypatch.setattr(fo, "STATE", state)
+    monkeypatch.setattr(fo, "GATE_STATE", gate_file)
+    monkeypatch.setattr(fo, "FAILOVER_STATE", tmp_path / "failover.json")
+    monkeypatch.setattr(fo, "step", partial(fo.step, state=state, gate_file=gate_file))
+    monkeypatch.setattr(fo, "_load", lambda name: rp if name == "ftx_replica" else rd)
+    monkeypatch.setattr(fo, "keep_address", lambda *_args: None)
+    monkeypatch.setattr(rp, "_boot_id", lambda: "first")
+    monkeypatch.setattr(rp, "export", lambda **_kw: None)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(rp, "_run", ran.append)
+    return conf, state, gate_file, ran
+
+
+@pytest.mark.parametrize("cut", ["export", "stage_role", "write_epoch", "_run"])
+def test_a_step_down_that_lost_power_is_finished_at_the_next_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: str
+) -> None:
+    """BB-70: every later check stopped at "role change unresolved"."""
+    conf, state, gate_file, ran = _stopped_step_down(tmp_path, monkeypatch)
+    real = getattr(rp, cut)
+
+    def lost(*args: object, **_kwargs: object) -> None:
+        if cut == "_run" and "--configure" not in args[0]:  # type: ignore[operator]
+            return
+        raise PowerCutError
+
+    monkeypatch.setattr(rp, cut, lost)
+    with pytest.raises(PowerCutError):
+        fo.main(["check"])
+    monkeypatch.setattr(rp, cut, ran.append if cut == "_run" else real)
+    # In the same start another check leaves it alone.
+    with pytest.raises(SystemExit, match="unresolved"):
+        fo.main(["check"])
+    gate_file.unlink()  # /run is empty after a restart
+    ran.clear()
+    monkeypatch.setattr(rp, "_boot_id", lambda: "second")
+    assert fo.main(["check"]) == 0
+    node = yaml.safe_load((conf / "node.yml").read_text())
+    assert (node["role"], node["index"]) == ("access", 2)
+    assert rp.epoch(state) == 4
+    pending = json.loads((conf / "role.pending").read_text())
+    assert (pending["role"], pending["epoch"]) == ("access", 4)
+    assert ran[-1][-1] == "--configure"
+
+
+def test_a_finished_step_down_waits_for_its_own_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The installer has run: check-role closes this change, not a second run."""
+    conf, _state, _gate_file, ran = _stopped_step_down(tmp_path, monkeypatch)
+    marker = {"role": "access", "epoch": 3, "stepping_down": {"boot": "x", "epoch": 3}}
+    (conf / "role.pending").write_text(json.dumps({**marker, "installed_boot": "x"}))
+    with pytest.raises(SystemExit, match="unresolved"):
+        fo.main(["check"])
+    assert not ran
+
+
 def test_every_mesh_radio_must_have_joined() -> None:
     node = {"mesh_links": [{"interface": "wmesh0"}, {"interface": "halow0"}]}
     assert fo.mesh_joined(node, lambda _name: True)

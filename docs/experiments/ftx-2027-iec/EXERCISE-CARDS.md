@@ -141,7 +141,8 @@ Changing versions does not invalidate previously issued credentials.
 1. Power the TAK host first and wait until its status page is green. Then power
    node 2 and any others. After a takeover, the host is the node that took
    over, not the one that started as host. Plug each node's Meshtastic radio in
-   before power.
+   before power. A node's Wi-Fi appears about a minute before its pages open: if
+   one does not open, wait a minute and try again.
 2. The host sets its clock from the first TAK phone that connects. Check that the
    status page shows **Clock confirmed** within a few minutes. If not, use the setup
    page (**Clock**, "Set the clock from this phone"). Once three phones

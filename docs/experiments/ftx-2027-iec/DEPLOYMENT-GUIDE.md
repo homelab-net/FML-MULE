@@ -122,6 +122,8 @@ Quick start, which runs `os/ftx-2027-iec/install.sh --standard` from its copy
 of the branch. It installs the software for either role and puts the node in
 setup mode. The
 last lines it prints name the node's setup Wi-Fi, `FTX-SETUP-` and four letters.
+The Wi-Fi appears about a minute before the page opens. If the page does not
+open at once, wait a minute and try again.
 **That Wi-Fi is open** (Program Owner, 2026-12-18). Join it from a phone or
 laptop, open `https://ots.ftx.lan/setup/`, accept the certificate warning, and
 set the Wi-Fi password (12 to 63 characters). The page offers nothing else until
@@ -1388,6 +1390,9 @@ Host startup and automatic takeover stay on hold while unresolved.
 A completed install can release the hold on a subsequent boot only if
 the role, index, number, rendered settings and live bridge address agree.
 This local check cannot establish that the other host stopped.
+If the power fails while a host steps down, the next start finishes the step
+by itself (BB-70). The rest of this section is for a hold that stays longer
+than five minutes after a start.
 
 If a gateway radio was replaced during restore, verify the new radio on
 the returning node. The role update keeps the latest saved radio name.

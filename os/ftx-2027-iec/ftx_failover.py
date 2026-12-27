@@ -1038,6 +1038,9 @@ def main(argv: list[str] | None = None) -> int:
         and (read_json(GATE_STATE) or {}).get("action") == "step_down"
         and takeover_open(CONF / rp.ROLE_PENDING, own, rp._boot_id())
     )
+    # A step-down that lost power is finished before anything else is asked: this
+    # node serves nobody and is nobody's standby until then (BB-70).
+    unfinished = rp.cut_step_down(CONF) if a.action == "check" else None
     # Before the role-change check: a host that has just taken over can lose its
     # address while that change is still open. Not while it steps down.
     pending = CONF / rp.ROLE_PENDING
@@ -1055,6 +1058,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"ev": "host address lost", **kept}))
     if (
         not beaten
+        and unfinished is None
         and (CONF / rp.ROLE_PENDING).exists()
         and not rp.release_failed_restore(STATE / "replica", CONF)
     ):
@@ -1070,14 +1074,14 @@ def main(argv: list[str] | None = None) -> int:
         split = STATE / f"split-{int(time.time())}"
         number = heartbeat["epoch"]
         if beaten:
-            rp.reopen_role(CONF)
             if number == own:
                 # Nobody heard this node's number. Keep the old host's, or its
                 # heartbeats would be refused as older than our own.
                 copied = rp.snapshot_epoch(STATE / "replica")
                 number = own - 1 if copied is None else copied
-        else:
-            rp.begin_role(CONF)
+            rp.reopen_role(CONF, rp.step_down_hold(number))
+        elif unfinished is None:
+            rp.begin_role(CONF, rp.step_down_hold(number))
         services = [
             "nginx",
             "ftx-setup",
@@ -1090,7 +1094,8 @@ def main(argv: list[str] | None = None) -> int:
         if node.get("lora_device"):
             services.append("ftx-lora-gw")
         rp._run(["systemctl", "stop", *services])
-        rp.export(out=split)
+        if node.get("role") == "authority":  # else the first try kept it already
+            rp.export(out=split)
         render = _load("ftx_render")
         rp.stage_role(
             CONF,
@@ -1099,6 +1104,12 @@ def main(argv: list[str] | None = None) -> int:
             number,
         )
         rp._run(["/opt/fml-ftx/repo/os/ftx-2027-iec/install.sh", "--configure"])
+
+    if unfinished is not None:
+        step_down({"epoch": unfinished})
+        why = "a power cut stopped it before"
+        print(json.dumps({"ev": "step down finished", "why": why}))
+        return 0
 
     def run(
         now: float, probe: Callable[[str], bool] = tak_port_answers

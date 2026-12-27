@@ -46,7 +46,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -791,6 +791,9 @@ ROLE_PENDING = "role.pending"
 PULL_RESULT = "replica-pull.json"
 #: The hold while a standby restores the host's copy, before its role changes.
 RESTORING = {"restoring": True}
+#: In the hold of a host that steps down: the start that began it, and the
+#: takeover number it goes on with.
+STEPPING_DOWN = "stepping_down"
 
 
 def begin_role(conf: Path, hold: dict[str, Any] | None = None) -> None:
@@ -801,12 +804,39 @@ def begin_role(conf: Path, hold: dict[str, Any] | None = None) -> None:
         publish_record(conf / ROLE_PENDING, json.dumps(hold or {}) + "\n")
 
 
-def reopen_role(conf: Path) -> None:
+def reopen_role(conf: Path, hold: dict[str, Any] | None = None) -> None:
     """Turn the hold of a takeover that never served into a new role change."""
     with directory_lock(conf):
         if not (conf / ROLE_PENDING).exists():
             raise SystemExit("no role change to give up")
-        publish_record(conf / ROLE_PENDING, json.dumps({}) + "\n")
+        publish_record(conf / ROLE_PENDING, json.dumps(hold or {}) + "\n")
+
+
+def step_down_hold(number: int) -> dict[str, Any]:
+    """Return the hold of a host that goes back to being the standby.
+
+    It names the start that began it, so that a later one can tell that the
+    power failed in between and finish the work (BB-70).
+    """
+    return {STEPPING_DOWN: {"boot": _boot_id(), "epoch": number}}
+
+
+def cut_step_down(conf: Path) -> int | None:
+    """Return the takeover number of a step-down an earlier start left unfinished.
+
+    None when there is none, when this start began it, or when the installer had
+    finished: then check_role closes it.
+    """
+    try:
+        marker = json.loads((conf / ROLE_PENDING).read_text())
+        began = marker[STEPPING_DOWN]
+        boot, number = began["boot"], began["epoch"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    now = _boot_id()
+    if "installed_boot" in marker or not boot or not now or boot == now:
+        return None
+    return number if type(number) is int else None
 
 
 def _release_restore(conf: Path) -> bool:
@@ -850,6 +880,10 @@ def stage_role(conf: Path, state: Path, node: dict[str, Any], number: int) -> No
         publish_record(path, yaml.safe_dump(node, sort_keys=False), public=True)
     write_epoch(number, state)
     target = {"role": node["role"], "epoch": number, "address": node["address"]}
+    with suppress(OSError, ValueError, KeyError, TypeError):
+        # Until the installer has finished, a power cut must still be seen (BB-70).
+        held = json.loads((conf / ROLE_PENDING).read_text())
+        target[STEPPING_DOWN] = held[STEPPING_DOWN]
     publish_record(conf / ROLE_PENDING, json.dumps(target) + "\n")
 
 
