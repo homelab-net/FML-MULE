@@ -48,6 +48,10 @@ SAMPLE_S = 10
 HOST_TIMEOUT_S = 1.5
 #: Linux, include/net/tcp_states.h: TCP_ESTABLISHED = 1, TCP_LISTEN = 10.
 ESTABLISHED, LISTEN = "01", "0A"
+#: ftx_presence.py: one file for each address a TAK app sent a position from.
+POSITIONS = Path("/run/fml-ftx-phones")
+#: Beside a phone's file there once it has sent a position (ftx_presence.FIX).
+FIX = ".fix"
 
 APPLE_HOST = "captive.apple.com"
 #: What the iPhone expects when there is internet.
@@ -102,14 +106,17 @@ class Go:
         clock: Callable[[], float] = time.monotonic,
         memory: Path | None = None,
         ask_host: Callable[[str, str], bool] = host_let_through,
+        positions: Path = POSITIONS,
     ) -> None:
         """Set up; sample() is called on a timer by serve()."""
         self.node_path, self.setup_mode = node, setup_mode
         self.read_table, self.reach, self.clock = read_table, reach, clock
         self.seen: dict[str, float] = {}
+        self.peers: set[str] = set()
         self.passed: dict[str, float] = {}
         self.listening = False
         self.memory, self.ask_host = memory, ask_host
+        self.positions = positions
         self._lock = threading.Lock()
         self._recall()
 
@@ -174,7 +181,7 @@ class Go:
             before = set(self.seen)
             kept = {a: t for a, t in self.seen.items() if now - t < KNOWN_S}
             self.seen = {**kept, **dict.fromkeys(peers, now)}
-            self.listening = listening
+            self.listening, self.peers = listening, set(peers)
             if set(self.seen) != before:
                 self._remember()
 
@@ -197,6 +204,29 @@ class Go:
             return False
         self.let_through(address)
         return True
+
+    def phone(self, address: str) -> dict[str, Any]:
+        """Say how far the phone at this address has come, for its own page.
+
+        "recent" is a connection lost a moment ago: a phone may pause its TAK app
+        while the browser is in front. The position is one that connection sent,
+        not how old it is.
+        """
+        self.sample()
+        with self._lock:
+            at, connected = self.seen.get(address), address in self.peers
+        if at is None:
+            tak = "never"
+        elif connected:
+            tak = "on"
+        else:
+            tak = "recent" if self.clock() - at < RECENT_S else "before"
+        sent = valid(address) and (self.positions / f"{address}{FIX}").exists()
+        return {
+            "server": self.listening,
+            "tak": tak,
+            "position": tak in ("on", "recent") and sent,
+        }
 
     def target(self, address: str, page: str = "") -> str:
         """Return the page the device at this address needs next.
@@ -293,7 +323,11 @@ def handler(go: Go) -> type[BaseHTTPRequestHandler]:
 
     class Handler(BaseHTTPRequestHandler):
         def _reply(
-            self, status: int, body: bytes = b"", location: str | None = None
+            self,
+            status: int,
+            body: bytes = b"",
+            location: str | None = None,
+            kind: str = "text/html; charset=utf-8",
         ) -> None:
             self.send_response(status)
             # A remembered answer would send the next person to an old step.
@@ -301,7 +335,7 @@ def handler(go: Go) -> type[BaseHTTPRequestHandler]:
             if location:
                 self.send_header("Location", location)
             if status != 204:
-                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Type", kind)
                 self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             if self.command != "HEAD":
@@ -340,6 +374,10 @@ def handler(go: Go) -> type[BaseHTTPRequestHandler]:
                     self._reply(200, page.encode())
                 else:
                     self._welcome(domain, CLOSE if iphone else STAY)
+            elif path == "/phone":
+                # Only about the phone that asks, by the address nginx saw.
+                told = json.dumps(go.phone(address)).encode()
+                self._reply(200, told, kind="application/json")
             elif path == "/stay":
                 go.let_through(address)
                 self._welcome(domain, KEPT)

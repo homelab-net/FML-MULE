@@ -236,3 +236,35 @@ def test_the_address_of_each_tak_client_is_recorded(tmp_path: Path) -> None:
     assert {f.name: f.read_text() for f in tmp_path.iterdir()} == {
         "10.77.1.20": "PHONE-2"
     }
+
+
+def _event(uid: str, lat: str, lon: str) -> Any:  # noqa: ANN401
+    """Return an event as OpenTAKServer's parser holds it: tags with attrs."""
+    point = types.SimpleNamespace(attrs={"lat": lat, "lon": lon})
+    return types.SimpleNamespace(
+        attrs={"uid": uid}, find=lambda name: point if name == "point" else None
+    )
+
+
+def test_a_phone_that_does_not_know_where_it_is_has_sent_no_position(
+    tmp_path: Path,
+) -> None:
+    """It says who it is with 0, 0, and was told "Your position has arrived"."""
+    phone, fix = _handler([]), tmp_path / f"10.77.1.20{pr.FIX}"
+    pr.note_address(phone, tmp_path)
+    for uid, lat, lon in (
+        ("PHONE-1", "0", "0.0"),
+        ("PHONE-1", "nan", "1"),
+        ("PHONE-1", "91", "1"),
+        ("PHONE-1", "north", "1"),
+        ("A-PIN", "1.5", "2.5"),  # a marker it shared, not itself
+    ):
+        assert pr.note_fix(phone, _event(uid, lat, lon), tmp_path) is False
+    assert not fix.exists()
+    assert pr.note_fix(phone, _event("PHONE-1", "1.5", "2.5"), tmp_path) is True
+    assert fix.exists()
+    # A new connection has sent nothing yet.
+    pr.note_address(phone, tmp_path)
+    assert not fix.exists()
+    # Never at the cost of the phone's link.
+    assert pr.note_fix(phone, _event("PHONE-1", "1", "2"), tmp_path / "gone") is False

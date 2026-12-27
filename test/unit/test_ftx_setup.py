@@ -4246,3 +4246,61 @@ def test_the_host_page_offers_the_public_or_the_exercises_own_frequency(
     wiz.setup_host({**typed, "password": other, "password2": other})
     sent = asked[-1]["configure"]["deployment"]
     assert sent["meshtastic"]["frequency"] == "private"
+
+
+def test_a_persons_page_may_run_its_check_script(tmp_path: Path) -> None:
+    """Without this the browser blocks phone-check.js, and nothing says so."""
+    wizard = _wizard(tmp_path, tmp_path, lambda _r: None)
+    token = wizard.links.add("ann", {"iphone": b"x"})
+    srv = su.http.server.ThreadingHTTPServer(("127.0.0.1", 0), su.make_handler(wizard))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        status, headers, body = _req(port, "GET", f"{su.FILE_PREFIX}{token}")
+    finally:
+        srv.shutdown()
+    assert status == 200 and "/phone-check.js" in body
+    policy = dict(
+        part.strip().split(" ", 1)
+        for part in headers["Content-Security-Policy"].split(";")
+    )
+    assert "'self'" in policy["script-src"].split()
+    assert policy["connect-src"] == "'self'"
+
+
+def test_the_people_list_shows_who_needs_help_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wizard = _wizard(tmp_path, tmp_path, lambda _r: None)
+    monkeypatch.setattr(
+        su,
+        "list_users",
+        lambda *_a: [("ann", True), ("ben", True), ("cat", True), ("dan", False)],
+    )
+    people = su.ftx_people
+    state = {"ann": people.CONNECTED, "ben": people.AWAY, "cat": people.NOT_JOINED}
+    monkeypatch.setattr(people, "read", lambda names, _get: (state, 1))
+    page = wizard._accounts_html("token")
+    order = [page.index(f"<span>{n}") for n in ("cat", "ben", "ann", "dan")]
+    assert order == sorted(order)
+    assert "4 accounts, 1 connected, 1 not connected now, 1 not joined yet" in page
+    assert "1 connected with no position" in page
+
+    def unread(*_a: object) -> None:
+        raise ValueError("no list")
+
+    # Blocking must stay possible when the states cannot be read.
+    monkeypatch.setattr(people, "read", unread)
+    page = wizard._accounts_html("token")
+    assert page.count("<button>Block</button>") == 3 and "not joined" not in page
+
+
+def test_a_radio_on_newer_firmware_is_pointed_out(tmp_path: Path) -> None:
+    wizard = _wizard(tmp_path, tmp_path, lambda _r: None)
+    heard = {"node": "!0000beef", "callsign": "Eve", "uid": "", "last_heard": 1}
+    wizard.heard = lambda: [heard]
+    assert "newer" not in wizard._heard_html("token")
+    wizard.heard = lambda: [{**heard, "newer": True}]
+    page = wizard._heard_html("token")
+    assert "1 radio(s) heard use a newer TAK format" in page
+    assert su.ftx_radio.FIRMWARE in page

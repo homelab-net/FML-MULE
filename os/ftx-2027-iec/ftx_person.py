@@ -272,15 +272,23 @@ class Links:
         return held[1][app]
 
 
-IPHONE = """<h2>iPhone</h2><ol>
+IPHONE = """<h2>iPhone</h2><ol data-steps>
 <li><a class=button href="{token}/iphone.zip">Download the iPhone file</a></li>
 <li>Open iTAK. Go to Settings, Network, Servers, the plus sign, then <b>Upload
-Server Package</b>, and pick the file from Downloads.</li></ol>"""
-ANDROID = """<h2>Android</h2><ol>
+Server Package</b>, and pick the file from Downloads.</li>
+<li>Allow <b>Local Network</b> and <b>Location</b> if asked. Then come back here: the
+list below shows when you are in.</li></ol>"""
+ANDROID = """<h2>Android</h2><ol data-steps>
 <li><a class=button href="{token}/android.zip">Download the Android file</a></li>
 <li>Open ATAK once, accept its terms and let it reach its map.</li>
 <li>Back in Chrome, tap the three dots, then <b>Downloads</b>. Beside the file, tap the
-three dots, <b>Share</b>, then <b>ATAK</b>.</li></ol>"""
+three dots, <b>Share</b>, then <b>ATAK</b>.</li>
+<li>Allow <b>Location</b> if asked. Then come back here: the list below shows when you
+are in.</li></ol>"""
+#: Filled in by templates/phone-check.js, with what ftx_go.py knows.
+CHECK = """<h2>Are you connected?</h2><p>✓ Your account is made.</p>
+<div id=phone-check><p>You are when your own position shows on the map in your TAK
+app.</p></div><script src="/phone-check.js"></script>"""
 WARNING = """<p class=hint>The file is your identity on TAK. Do not send it to anyone,
 and delete it once your app is connected.</p>"""
 #: Starts the download once; coming back to the page does not repeat it.
@@ -347,6 +355,7 @@ def steps(token: str, name: str, agent: str = "", password: str = "") -> str:
         )
     else:
         body = "".join(p.format(token=safe) for p in parts.values())
+    body += CHECK
     if password:
         body += BROWSER.format(name=html.escape(name), password=html.escape(password))
     return body + WARNING

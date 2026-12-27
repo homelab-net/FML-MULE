@@ -629,8 +629,11 @@ access node's file; the installer configures both gateways.
   gateway gives (it does in ATAK's own source; not seen on a phone). Owner
   tests O-16 to O-19 settle these before anyone relies on it.
 
+**Someone going out of Wi-Fi range** follows `https://ots.<domain>/away.html`, linked
+from the join page, before leaving. It ends with a test beside the node.
+
 **An iPhone with its own radio, through the Meshtastic app's TAK server**
-(*read from the app's source, version 2.7.30; untested on a phone*). In
+(*read from the app's source, versions 2.7.30 and 2.7.31; untested on a phone*). In
 Settings, TAK Server:
 
 - **Read-Only Mode off.** On, the phone's position and chat never reach the
@@ -646,7 +649,8 @@ Settings, TAK Server:
   use; **mTLS on port 8089** is only the link between the app and iTAK on the
   same phone, not the MULE's server.
 - **Firmware 2.7.26.** From 2.8.0 the app sends TAK traffic on the newer port
-  78 format, which the gateway does not read (B-19).
+  78 format, which the gateway does not read (B-19). **Radios** on the setup page
+  warns when it hears one.
 - **Maps:** the Meshtastic app can import a whole map file, `.mbtiles`, copied from
   the MULE by cable (Map settings, Import MBTiles) and shows radio positions on it; TAK users
   relayed from the server show in iTAK, not in the Meshtastic app.
@@ -735,6 +739,8 @@ participant is out of Wi-Fi range.
    person's own identity. The TAK app needs no password. The same page signs that
    browser in to the browser map, and shows the password for another browser until
    its link ends (an hour, or ten minutes after the file is downloaded).
+   Under **Are you connected?** it shows whether the app has connected and its position
+   has arrived. On the setup page, the accounts list puts whoever has not joined first.
 
    When everyone is in, select **Turn it off**. Accounts already made keep
    working. **Change the code** if it gets out. Check the accounts list for names

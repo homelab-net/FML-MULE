@@ -377,6 +377,13 @@ ARRIVED_MARKER = """        # FTX: show a phone who is there when it arrives (ft
 
             arrived(self, db)
 """  # noqa: E501
+#: After ARRIVED_MARKER, for every event until one says where the phone is.
+FIX_MARKER = """        # FTX: note the phone's first real position (ftx_presence.py).
+        if self.is_ssl and self.uid and event and not self.__dict__.get("ftx_fixed"):
+            from opentakserver.ftx_presence import note_fix
+
+            self.ftx_fixed = note_fix(self, event)
+"""
 #: EudHandler.on_message, when a phone cannot be written to.
 WRITE_FAILED = """            self.logger.error(f"{self.callsign}: {e}, closing socket")
             self.close_connection()
@@ -423,6 +430,8 @@ def patch_eud_handler(source: str) -> str:
         source = source.replace(old, new, 1)
     if ARRIVED_MARKER not in source:
         source = source.replace(ARRIVED_ANCHOR, ARRIVED_ANCHOR + ARRIVED_MARKER, 1)
+    if FIX_MARKER not in source:
+        source = source.replace(ARRIVED_MARKER, ARRIVED_MARKER + FIX_MARKER, 1)
     return source
 
 
