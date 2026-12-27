@@ -731,8 +731,8 @@ participant is out of Wi-Fi range.
    joins the Wi-Fi, the second opens the join page with the exercise code filled in.
    Whoever sees it can join, so take it down after.
 3. Each participant joins the Wi-Fi, with the first QR code or the Wi-Fi password.
-   A small window may open by itself. It only says what to do next; then close it.
-   They scan the second QR code, which opens the sign-up form with the code filled
+   A small window may open by itself. It only says what to do next: on Android,
+   select **Keep this Wi-Fi**; then close it. They scan the second QR code, which opens the sign-up form with the code filled
    in, or open `http://go.<domain>` in Safari or Chrome. Their browser warns that the
    connection is not private, because the exercise has its own certificate
    authority. This is the one warning a participant accepts, and only after
