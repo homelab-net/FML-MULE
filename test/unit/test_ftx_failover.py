@@ -1093,6 +1093,54 @@ def test_a_step_down_that_lost_power_is_finished_at_the_next_start(
     assert ran[-1][-1] == "--configure"
 
 
+@pytest.mark.parametrize("cut", ["write_epoch", "configure"])
+def test_a_takeover_cut_after_its_restore_goes_back_to_standby(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: str
+) -> None:
+    """The old host may serve again by now: this node must not come up over it."""
+    conf, state, gate_file, ran = _stopped_step_down(tmp_path, monkeypatch)
+    gate_file.unlink()
+    own = {"role": "access", "index": 2, "address": "10.77.0.2", "name": "mule-2"}
+    (conf / "node.yml").write_text(yaml.safe_dump(own))
+    rp.write_epoch(4, state)
+    replica = state / "replica"
+    replica.mkdir(exist_ok=True)
+    (replica / rp.MANIFEST).write_text(json.dumps({"epoch": 5, "created": 0}))
+
+    def lost(*_args: object, **_kwargs: object) -> None:
+        raise PowerCutError
+
+    def take_over() -> None:
+        rp.promote(
+            replica,
+            conf,
+            state,
+            configure=lost if cut == "configure" else lambda: None,
+            restore_fn=lambda: {"epoch": 5},
+        )
+
+    with monkeypatch.context() as patched:
+        if cut == "write_epoch":
+            patched.setattr(rp, "write_epoch", lost)
+        with pytest.raises(PowerCutError):
+            take_over()
+    assert yaml.safe_load((conf / "node.yml").read_text())["role"] == "authority"
+    with pytest.raises(SystemExit, match=r"unresolved|not the configured standby"):
+        fo.main(["check"])  # in the same start the installer may still be at work
+    monkeypatch.setattr(rp, "_boot_id", lambda: "second")
+    monkeypatch.setattr(fo, "run_gate", lambda *_a, **_kw: pytest.fail("asked"))
+    assert fo.main(["gate"]) == 1
+    ran.clear()
+    assert fo.main(["check"]) == 0
+    node = yaml.safe_load((conf / "node.yml").read_text())
+    assert (node["role"], node["address"]) == ("access", "10.77.0.2")
+    # The number from before, or the old host's heartbeats would count as too old.
+    assert rp.epoch(state) == 5
+    pending = json.loads((conf / "role.pending").read_text())
+    assert (pending["role"], pending["epoch"]) == ("access", 5)
+    assert ran[-1][-1] == "--configure"
+
+
 def test_a_step_down_that_fails_again_is_tried_once_in_each_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

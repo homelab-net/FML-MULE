@@ -163,10 +163,10 @@ def main() -> int:
     # Every change of role ends in a restart, so the number is never out of date.
     own: int | None = rp.epoch(STATE)
     said = ""
-    if rp.cut_step_down(CONF) is not None:
-        # This node was going back to being the standby when the power failed
-        # (BB-70). Its number can still be the higher one, and saying it would make
-        # the host that beat it step down too: nobody would serve.
+    if rp.cut_role_change(CONF) is not None:
+        # The power failed while this node changed roles, and it goes back to being
+        # the standby (BB-70). Its number can still be the higher one, and saying it
+        # would make the host that serves step down too: nobody would serve.
         own = None
     while True:
         try:

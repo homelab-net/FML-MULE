@@ -1486,7 +1486,7 @@ def test_a_takeover_whose_restore_fails_can_run_again(tmp_path: Path) -> None:
         rp.promote(replica, conf, state, lambda: None, fails)
     assert not marker.exists()
     # A power cut in the restore leaves the hold; the next check releases it.
-    rp.begin_role(conf, rp.RESTORING)
+    rp.begin_role(conf, rp.takeover_hold(0))
     assert rp.release_failed_restore(replica, conf)
     assert not marker.exists()
     # A step down, or a takeover whose role is already written, is not undone.

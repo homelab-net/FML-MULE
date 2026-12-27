@@ -1045,9 +1045,9 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if a.action == "gate":
-        if rp.cut_step_down(CONF) is not None:
-            # It is no longer the host: the next check finishes that (BB-70).
-            why = "a power cut stopped this node while it stepped down"
+        if rp.cut_role_change(CONF) is not None:
+            # It goes back to being the standby: the next check does that (BB-70).
+            why = "a power cut stopped this node while it changed roles"
             print(json.dumps({"ev": "host gate", "action": "failed", "why": why}))
             return 1
         # Before the role-change check below: the boot that finishes a
@@ -1066,9 +1066,10 @@ def main(argv: list[str] | None = None) -> int:
         and (read_json(GATE_STATE) or {}).get("action") == "step_down"
         and takeover_open(CONF / rp.ROLE_PENDING, own, rp._boot_id())
     )
-    # A step-down that lost power is finished before anything else is asked: this
-    # node serves nobody and is nobody's standby until then (BB-70).
-    unfinished = rp.cut_step_down(CONF) if a.action == "check" else None
+    # After a power cut in a role change, it goes back to being the standby before
+    # anything else is asked: until then it serves nobody and is nobody's standby
+    # (BB-70).
+    unfinished = rp.cut_role_change(CONF) if a.action == "check" else None
     # Before the role-change check: a host that has just taken over can lose its
     # address while that change is still open. Not while it steps down.
     pending = CONF / rp.ROLE_PENDING
@@ -1139,8 +1140,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if unfinished is not None:
         step_down({"epoch": unfinished})
-        why = "a power cut stopped it before"
-        print(json.dumps({"ev": "step down finished", "why": why}))
+        why = "a power cut stopped its role change"
+        print(json.dumps({"ev": "standby again", "why": why}))
         return 0
 
     def run(
