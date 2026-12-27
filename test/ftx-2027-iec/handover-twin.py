@@ -70,7 +70,8 @@ class Lab:
             sides["host"].state / "setup" / "staging",
             tmp / "maps",
             admin_password=lambda: "",
-            api=lambda: None,  # type: ignore[arg-type,return-value]
+            # No TAK server here: nothing answers on the discard port.
+            api=lambda: su.OtsApi("http://127.0.0.1:9"),
             conf=self.conf,
             replica_dir=self.host,
         )
