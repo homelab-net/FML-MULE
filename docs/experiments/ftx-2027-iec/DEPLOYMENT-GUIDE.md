@@ -353,9 +353,10 @@ runner, the kit was made with `--debs`, a TAK host installed and passed the
 smoke test, then a fresh container with no network installed the kit's Debian
 packages, cloned the bundle, installed with `FML_FTX_KIT` and got the same
 Python packages and the same smoke result (CI job "FTX host on Debian 13
-arm64"). That used `install.sh --lab`, not `--standard`. Not tested: a Pi, its
-kernel, systemd starting the services, the rebuild above on a card, and a kit
-with HaLow.
+arm64"). That used `install.sh --lab`, not `--standard`. On 2026-12-26 the steps
+above rebuilt an x86 virtual machine with no internet, with `--standard`, and it
+started in setup mode with nothing failed. Not tested: a Pi, its kernel, the
+rebuild above on a card, and a kit with HaLow.
 
 ## 5. Connect the HaLow link (*bench-tested on two Pi 4s; no range test yet*)
 
