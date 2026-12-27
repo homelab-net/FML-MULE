@@ -885,14 +885,35 @@ What each open row still needs (2026-12-27):
 
 ## BB-111: Phones connect slowly and chat is late once the host has a long history
 
-- **Seen:** 2026-12-27, pi-mule-1, 10 `SIMULATED` phones: 80 of 89 chat deliveries took
-  over 15 s, and the slowest phone waited 39 s for its first position.
-- **Cause:** OpenTAKServer 1.8.4 has no index on its message history (`cot`) but the row
-  number, and several searches for each phone that connects read all of it. Two are ours
-  (`ftx_presence.py`). The host held 118,853 messages, and low voltage held its clock at
-  600 MHz.
-- **Fix:** the installer makes two indexes, on the sender and on the kind of message. One
-  search went from 798 to 65 ms, another from 201 to 4 ms.
-- **After, same Pi, same clock:** 10 phones, 0 of 137 late. 20 phones, 55 of 309 late, all
-  of them sent while phones were still connecting (B-49). 40 phones: too many.
-- **Left:** a run on good power at full clock.
+- **Seen:** 2026-12-27, pi-mule-1, `SIMULATED` phones, its clock held at 600 MHz by low
+  voltage. With 10 phones, 80 of 89 chat deliveries took over 15 s.
+- **Causes:** (1) OpenTAKServer 1.8.4 has no index on its message history (`cot`) but the
+  row number, and each phone that connects has all of it read several times; the host held
+  118,853 messages. The longest search is ours (`ftx_presence.py`, `_missed_points`).
+  (2) Each phone's process loaded modules and prepared queries from nothing: 4.0 s of
+  processor time. (3) The nodes' port checks each cost the same start, 1.6 s.
+- **Fix:** three indexes made by the installer. The longest search went from 783 to 4 ms; it
+  needed the third, which holds 221 rows. The service gets ready once, before the first
+  phone (`ftx_warm.py`): 1.6 s a phone. A caller that hangs up without a word ends
+  before any of it: 0.3 s.
+- **After, same Pi, same clock:** 20 phones, 0 of 361 late, the slowest ready in 7 s
+  (55 of 309 late and 31 s with two indexes only). 40 phones: 5 of 437 late in one run,
+  39 of 354 and 233 of 687 in others, so 40 is over what this Pi carries at 600 MHz.
+- **Left:** installed on no node yet; a run at full clock on good power.
+
+## BB-112: Messages pile up for phones that are gone
+
+- **Seen:** 2026-12-27, pi-mule-1: 151,824 messages in the queues of 67 test phones that
+  had left. The broker copied every later message into each, and keeps one for a day.
+- **Causes:** (1) `ftx_channel.hang_up` used `SSLSocket.shutdown`, which drops the TLS
+  layer. The reader then got encrypted bytes, crashed on them (`UnicodeDecodeError`, 23 in
+  five days on the live service), and never took the phone's routes away. (2) A session had
+  5 s to do so, too short while many leave a busy host. (3) Stopping the service with
+  phones connected leaves theirs.
+- **Fix:** (1) the socket under TLS is shut instead; (2) 60 s; (3) the service takes every
+  phone's group routes away at its start, when nobody is connected. Direct messages still
+  wait for a phone that is away.
+- **After:** no crash in 40 phones leaving together, but 9 of them still left routes, in a
+  run the desktop's Wi-Fi also cut. 20 phones left none in an earlier run. (3) has unit
+  tests only: a trial beside the live service would have cut its phones off.
+- **Left:** (3) on a virtual node; why some of 40 still leave routes; B-50.

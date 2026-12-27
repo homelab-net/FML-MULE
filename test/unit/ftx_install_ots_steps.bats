@@ -69,6 +69,7 @@ calls() { tr '\n' ',' <"$CALLS"; }
     >"$BATS_TEST_TMPDIR/bin/runuser"
   ots_steps
   grep -q "CREATE INDEX IF NOT EXISTS ftx_cot_uid ON cot (uid, id)" "$BATS_TEST_TMPDIR/sql"
+  grep -q "CREATE INDEX IF NOT EXISTS ftx_cot_point ON cot (uid, id)" "$BATS_TEST_TMPDIR/sql"
   grep -q "CREATE INDEX IF NOT EXISTS ftx_cot_type ON cot (type, id)" "$BATS_TEST_TMPDIR/sql"
 }
 

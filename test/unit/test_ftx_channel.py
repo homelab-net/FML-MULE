@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import socket
+import ssl
+import subprocess
 import threading
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -218,3 +222,43 @@ def test_a_failed_write_wakes_the_reader_and_raises_nothing() -> None:
     near.close()
     fc.hang_up(near)  # already dead
     far.close()
+
+
+def _tls_pair(folder: Path) -> tuple[ssl.SSLSocket, ssl.SSLSocket]:
+    cert, key = folder / "cert.pem", folder / "key.pem"
+    subprocess.run(  # noqa: S603 - fixed arguments
+        [  # noqa: S607 - the test machine's own openssl
+            "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+            "ec_paramgen_curve:prime256v1", "-nodes", "-subj", "/CN=test",
+            "-days", "1", "-keyout", str(key), "-out", str(cert),
+        ],
+        check=True,
+        capture_output=True,
+    )  # fmt: skip
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(cert, key)
+    client = ssl.create_default_context(cafile=str(cert))
+    client.check_hostname = False
+    near, far = socket.socketpair()
+    link = server.wrap_socket(near, server_side=True, do_handshake_on_connect=False)
+    greeting = threading.Thread(target=link.do_handshake)
+    greeting.start()
+    phone = client.wrap_socket(far)
+    greeting.join(5)
+    return link, phone
+
+
+def test_a_hang_up_never_shows_the_reader_encrypted_bytes(tmp_path: Path) -> None:
+    """BB-112: they crashed the reader, and the phone's routes stayed for a day."""
+    link, phone = _tls_pair(tmp_path)
+    phone.sendall(b"<event/>")
+    fc.hang_up(link)
+    read = []
+    # EudHandler.handle reads until nothing comes or recv fails ("except
+    # Exception ... break"); both end the session as they should.
+    with contextlib.suppress(OSError):
+        while part := link.recv(100):
+            read.append(part)
+    assert b"".join(read) in (b"<event/>", b"")
+    link.close()
+    phone.close()

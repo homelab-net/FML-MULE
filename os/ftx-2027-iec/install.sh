@@ -108,10 +108,15 @@ ots_schema_current() {
 # and reads all of it several times for each phone that connects. With 118,853
 # messages on a Pi 4 held at 600 MHz by low voltage (2026-12-27), 10 phones waited
 # over 15 s for most chat; with these, for none (BB-111). A replica carries them.
+# The third holds only what ftx_presence.py's _missed_points looks for, 221 rows of
+# the 118,853, and serves it only while the two say the same.
 ots_indexes() {
   runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 -d ots \
     -c "CREATE INDEX IF NOT EXISTS ftx_cot_uid ON cot (uid, id)" \
-    -c "CREATE INDEX IF NOT EXISTS ftx_cot_type ON cot (type, id)"
+    -c "CREATE INDEX IF NOT EXISTS ftx_cot_type ON cot (type, id)" \
+    -c "CREATE INDEX IF NOT EXISTS ftx_cot_point ON cot (uid, id)
+      WHERE (type LIKE 'a-%' OR type LIKE 'b-m-p-%')
+      AND NOT (type LIKE 'a-f-%' AND how LIKE 'm-%') AND xml NOT LIKE '%<takv %'"
 }
 
 # OpenTAKServer's own set-up steps. Each flask start costs 17.6 s on a Pi 4
@@ -639,6 +644,7 @@ if [ "$SOFT_ROLE" = authority ]; then
   # Keeps the EUD handler's broker calls on the broker loop's thread, where
   # pika requires them; phones went silent after reconnecting without it.
   install -m 0644 "$HERE/ftx_channel.py" "$site/ftx_channel.py"
+  install -m 0644 "$HERE/ftx_warm.py" "$site/ftx_warm.py"
   # Shows a joining phone who is there, and notices one that goes out of range.
   install -m 0644 "$HERE/ftx_presence.py" "$site/ftx_presence.py"
   # The administrator's starting points, for every phone.
