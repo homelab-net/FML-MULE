@@ -3830,6 +3830,26 @@ def test_the_passwords_must_differ_after_the_page_restarted_too(tmp_path: Path) 
     )
 
 
+def test_the_root_step_leaves_the_password_check_only_during_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "conf"
+    su.setup_mode(conf)
+    monkeypatch.setattr(su, "apply_password", lambda *_a: None)
+    args = ["apply", "--conf", str(conf), "--state", str(tmp_path)]
+    ask = su.request_apply(tmp_path / "staging")
+    ask({"ap_password": AP_PASSWORD})
+    assert su.main(args) == 0
+    assert su.is_wifi_password(conf, AP_PASSWORD)
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    sec = {**sec, "WIFI_PSK": AP_PASSWORD}
+    su.configure(conf, {"deployment": dep, "node": node, "secrets": sec})
+    assert not (conf / su.WIFI_CHECK).exists()
+    ask({"ap_password": AP_PASSWORD})  # changed later, on a configured host
+    assert su.main(args) == 0
+    assert not (conf / su.WIFI_CHECK).exists()
+
+
 @pytest.mark.parametrize("broken", ["", "x", "00:zz", ":"])
 def test_a_damaged_password_check_does_not_stop_setup(
     tmp_path: Path, broken: str

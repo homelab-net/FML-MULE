@@ -274,13 +274,16 @@ def pg_timezone() -> str:
     not say: a copy without it is still worth having.
     """
     sql = "SHOW timezone"
-    r = subprocess.run(  # noqa: S603 - fixed program and arguments
-        ["/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-XAtc", sql, "ots"],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
+    try:
+        r = subprocess.run(  # noqa: S603 - fixed program and arguments
+            ["/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-XAtc", sql, "ots"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
