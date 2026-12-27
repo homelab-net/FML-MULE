@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import http.server
+import io
 import json
 import logging
 import os
@@ -43,6 +44,7 @@ import ftx_failover as fo  # noqa: E402
 import ftx_handover as ho  # noqa: E402
 import ftx_replica as rp  # noqa: E402
 import ftx_setup as su  # noqa: E402
+import ftx_uploads  # noqa: E402
 
 DEP = {"lan": {"prefix": "10.77.0.0/16", "authority_address": "10.77.0.1"}}
 TOKEN = "lab-token"  # noqa: S105 - this run's own
@@ -77,6 +79,8 @@ class Lab:
         )
         self.wiz.holds = tmp / "standby.json"
         self.wiz.handover_state = tmp / "handover.json"
+        self.changing = tmp / "changing"
+        self.wiz.changes = ho.Changes(self.changing, self.wiz.handover_state)
         web = http.server.ThreadingHTTPServer(
             ("127.0.0.1", 0), su.make_handler(self.wiz)
         )
@@ -102,15 +106,20 @@ class Lab:
         req = urllib.request.Request(self.url + name)  # noqa: S310 - this lab
         req.add_header(rp.TOKEN_HEADER, TOKEN)
         if name == rp.MANIFEST:
-            held = ho.held_copy(self.held / rp.MANIFEST, self.held / rp.SNAPSHOT)
+            held = ho.held(self.held / rp.MANIFEST, self.held / rp.SNAPSHOT)
             req.add_header(ho.HOLDS_HEADER, held)
         with urllib.request.urlopen(req, timeout=10) as r:  # noqa: S310 - as above
             return r.read()
+
+    def _open(self, name: str) -> io.BytesIO:
+        return io.BytesIO(self._fetch(name))
 
     def pull_timer(self) -> None:
         """Ask for the host's copy every PULL_S until this node takes over."""
         while not self.stop.is_set() and not self.promoted:
             if rp.pull(self.url, TOKEN, self.held, self._fetch).startswith("pulled"):
+                listing = self._fetch(ftx_uploads.LIST)
+                ftx_uploads.pull(listing, self.held, self._open, lambda: None)
                 self._fetch(rp.MANIFEST)
             self.stop.wait(PULL_S)
 
@@ -148,9 +157,9 @@ class Lab:
     def hand_over(self, handover: Path) -> str:
         """Run the host's side; return why it did not work, or nothing."""
 
-        def newest() -> str | None:
+        def newest() -> tuple[str, str]:
             record = json.loads((self.host / rp.MANIFEST).read_text())
-            return record["sha256"]
+            return record["sha256"], ho.list_digest(self.host)
 
         def say(on: bool) -> None:
             handover.write_text("") if on else handover.unlink(missing_ok=True)
@@ -162,6 +171,7 @@ class Lab:
 
         host = ho.Host(
             radio=lambda: True,
+            changing=self.changing.exists,
             copy=self.copy,
             newest=newest,
             standby=lambda: ho.standby(self.wiz.holds),
@@ -210,7 +220,7 @@ def main() -> int:
     pulls.start()
     check(
         "the standby hears the host and says which copy it holds",
-        twin.wait(lambda: heard_state() == "up" and ho.standby(lab.wiz.holds)[1] < 9),
+        twin.wait(lambda: heard_state() == "up" and ho.standby(lab.wiz.holds).age < 9),
     )
 
     # Run 2 first: the same standby must still be a standby afterwards.
@@ -227,19 +237,31 @@ def main() -> int:
     check("and the standby then waits", lab.check()["action"] == "wait")
     check("nobody took over", not lab.promoted)
 
-    # Run 1: an account made just before the button is pressed.
+    # Run 1: someone is being added when the button is pressed.
     lab.checking = True
     checks = threading.Thread(target=lab.check_timer, daemon=True)
     checks.start()
-    lab.accounts.append("bravo")
     lab.said.clear()
+
+    def join_late() -> None:
+        # As the page adds a person: the account is there some seconds later.
+        with lab.wiz.changes.one() as allowed:
+            time.sleep(8)
+            if allowed:
+                lab.accounts.append("bravo")
+
+    threading.Thread(target=join_late, daemon=True).start()
+    twin.wait(lab.changing.exists)
     began = time.monotonic()
     why = lab.hand_over(handover)
     check("the standby takes over", lab.promoted and not why)
     if lab.promoted:
         at, accounts = lab.promoted[0]
         times["from the button to the takeover (s)"] = round(at - began, 1)
-        check("with the account made a moment before", accounts == ["alpha", "bravo"])
+        check(
+            "with the account that was being made when it began",
+            accounts == ["alpha", "bravo"],
+        )
         told = next((t for t, phase, _ in lab.said if phase == "sent"), None)
         check("only after the host had told it to", told is not None and told < at)
     check("its takeover number is one higher", rp.epoch(sides["standby"].state) == 1)

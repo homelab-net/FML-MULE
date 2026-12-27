@@ -1056,18 +1056,22 @@ def main(argv: list[str] | None = None) -> int:
         and (CONF / rp.ROLE_PENDING).exists()
         and not rp.release_failed_restore(STATE / "replica", CONF)
     ):
-        raise SystemExit("role change unresolved; reconcile before takeover")
+        why = "role change unresolved; reconcile before takeover"
+        if a.action == "handover":
+            _load("ftx_handover").report("failed", why)
+        raise SystemExit(why)
     if a.action == "handover":
+        ho, su = _load("ftx_handover"), _load("ftx_setup")
         if node.get("role") != "authority":
             raise SystemExit("this node is not the TAK host")
-        ho = _load("ftx_handover")
         try:
             ho.hand_over(
                 ho.this_host(
                     node,
                     STATE / "replica" / rp.MANIFEST,
-                    STATE / "setup" / _load("ftx_setup").COPY_DUE,
+                    STATE / "setup" / su.COPY_DUE,
                     pending,
+                    asked=lambda: su.request_waiting(STATE / "setup" / "staging"),
                 )
             )
         except ho.HandoverError as e:

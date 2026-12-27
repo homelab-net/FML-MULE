@@ -36,6 +36,9 @@ class World:
         self.steps: list[str] = []
         self.why = ""
         self.after_copy = lambda: None
+        self.missing = 0
+        #: A change on the setup page is being made until then.
+        self.busy_until = -math.inf
 
     def sleep(self, seconds: float) -> None:
         """Let time pass; the standby asks every 30 s."""
@@ -48,6 +51,7 @@ class World:
 
     def copy(self) -> None:
         """Write a fresh copy."""
+        self.steps.append("copy")
         self.newest = B
         self.after_copy()
 
@@ -76,8 +80,11 @@ class World:
         return ho.Host(
             radio=lambda: self.radio,
             copy=self.copy,
-            newest=lambda: self.newest,
-            standby=lambda: (self.holds, self.now - self.asked),
+            changing=lambda: self.now < self.busy_until,
+            newest=lambda: (self.newest, "L") if self.newest else None,
+            standby=lambda: ho.Standby(
+                self.holds, "L", self.missing, self.now - self.asked
+            ),
             say=self.say,
             stepping_down=self.relieved,
             report=self.report,
@@ -93,12 +100,35 @@ def test_the_standby_is_told_only_once_it_holds_the_fresh_copy() -> None:
     w.say = lambda on: (seen.append((w.holds, w.newest)), say(on))[1]  # type: ignore[method-assign]
     ho.hand_over(w.host())
     assert seen == [(B, B)]  # not A, which it held when the button was pressed
-    assert w.steps == ["copying", "matching", "sent", "say"]
+    assert w.steps == ["copying", "copy", "matching", "sent", "say"]
     assert w.saying  # until this node has stepped down it does not say "up" again
 
 
-def test_someone_who_joined_meanwhile_goes_along() -> None:
-    """Their account asked for another copy just before joining closed."""
+def test_the_copy_waits_for_changes_that_had_begun() -> None:
+    """Accounts made after the copy were shown to people and then lost (review)."""
+    w = World()
+    w.busy_until = w.now + 40
+    copied: list[float] = []
+    w.after_copy = lambda: copied.append(w.now)
+    ho.hand_over(w.host())
+    assert copied == [w.busy_until]
+    w = World()
+    w.busy_until = math.inf
+    with pytest.raises(ho.HandoverError, match="change on the setup page"):
+        ho.hand_over(w.host())
+    assert w.steps == ["copying", "failed"]
+
+
+def test_a_file_the_standby_lacks_holds_the_handover_back() -> None:
+    """The new host would not have it, and the page said that all was there."""
+    w = World()
+    w.missing = 2
+    with pytest.raises(ho.HandoverError, match=r"2 files .* have not reached"):
+        ho.hand_over(w.host())
+    assert "say" not in w.steps
+
+
+def test_a_copy_that_is_still_due_goes_along() -> None:
     w = World()
     late = "c" * 64
 
@@ -175,65 +205,113 @@ def test_a_handover_that_is_stopped_lets_the_host_speak_again() -> None:
 
 def test_the_standby_names_only_a_whole_copy(tmp_path: Path) -> None:
     manifest, archive = tmp_path / "m.json", tmp_path / "s.tar"
-    assert ho.held_copy(manifest, archive) == ho.NOTHING
+    assert ho.held(manifest, archive) == ho.NOTHING
     manifest.write_text(json.dumps({"sha256": A, "size": 3}))
-    assert ho.held_copy(manifest, archive) == ho.NOTHING
+    assert ho.held(manifest, archive) == ho.NOTHING
     archive.write_bytes(b"ab")
-    assert ho.held_copy(manifest, archive) == ho.NOTHING
+    assert ho.held(manifest, archive) == ho.NOTHING
     archive.write_bytes(b"abc")
-    assert ho.held_copy(manifest, archive) == A
+    assert ho.held(manifest, archive) == f"{A} none 0"
     manifest.write_text(json.dumps({"sha256": "A" * 64 + "\r\nX: y", "size": 3}))
-    assert ho.held_copy(manifest, archive) == ho.NOTHING
+    assert ho.held(manifest, archive) == ho.NOTHING
+
+
+def test_the_standby_counts_the_files_it_lacks(tmp_path: Path) -> None:
+    manifest, archive = tmp_path / "m.json", tmp_path / "s.tar"
+    manifest.write_text(json.dumps({"sha256": A, "size": 3}))
+    archive.write_bytes(b"abc")
+    entries = [{"path": f"{d}.zip", "sha256": d * 64, "size": 2} for d in "ab"]
+    listing = tmp_path / ho.ftx_uploads.LIST
+    listing.write_text(json.dumps(entries))
+    folder = tmp_path / ho.ftx_uploads.FOLDER
+    folder.mkdir()
+    digest = ho.list_digest(tmp_path)
+    assert ho.held(manifest, archive) == f"{A} {digest} 2"
+    (folder / ("a" * 64)).write_bytes(b"xx")
+    (folder / ("b" * 64)).write_bytes(b"x")  # cut short
+    assert ho.held(manifest, archive) == f"{A} {digest} 1"
+    (folder / ("b" * 64)).write_bytes(b"xx")
+    assert ho.held(manifest, archive) == f"{A} {digest} 0"
 
 
 def test_what_the_standby_says_is_checked_and_ages(tmp_path: Path) -> None:
     path = tmp_path / "standby.json"
-    assert ho.standby(path, 10.0) == (ho.NOTHING, math.inf)
-    ho.note_standby(A, 10.0, path)
-    assert ho.standby(path, 25.0) == (A, 15.0)
-    for bad in (None, "", "../x", "A" * 64, A + "0"):
+    unknown = ho.Standby(ho.NOTHING, ho.NOTHING, 0, math.inf)
+    assert ho.standby(path, 10.0) == unknown
+    ho.note_standby(f"{A} {B} 3", 10.0, path)
+    assert ho.standby(path, 25.0) == ho.Standby(A, B, 3, 15.0)
+    for bad in (None, "", A, "../x none 0", f"{'A' * 64} none 0", f"{A} none -1"):
         ho.note_standby(bad, 20.0, path)
-    assert ho.standby(path, 25.0) == (A, 15.0)
+    assert ho.standby(path, 25.0) == ho.Standby(A, B, 3, 15.0)
     ho.note_standby(ho.NOTHING, 20.0, path)
-    assert ho.standby(path, 25.0) == (ho.NOTHING, 5.0)
-    assert ho.standby(path, 5.0) == (ho.NOTHING, math.inf)  # another start's clock
-    for broken in ("[]", "{", '{"sha256": 1, "monotonic": 1}', '{"monotonic": "x"}'):
+    assert ho.standby(path, 25.0) == ho.Standby(ho.NOTHING, ho.NOTHING, 0, 5.0)
+    assert ho.standby(path, 5.0) == unknown  # another start's clock
+    for broken in ("[]", "{", '{"copy": 1, "monotonic": 1}', '{"monotonic": "x"}'):
         path.write_text(broken)
-        assert ho.standby(path, 25.0) == (ho.NOTHING, math.inf)
-    ho.note_standby(A, 1.0, tmp_path / "no" / "folder.json")  # never raises
+        assert ho.standby(path, 25.0) == unknown
+    ho.note_standby(f"{A} none 0", 1.0, tmp_path / "no" / "folder.json")  # never raises
 
 
-def test_joining_is_closed_only_while_a_copy_is_being_handed_over(
+def test_the_page_is_closed_only_while_the_host_is_handed_over(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "state.json"
     monkeypatch.setattr(ho.time, "monotonic", lambda: 100.0)
-    assert not ho.joining_closed(path)
-    for phase, closed in (
-        ("copying", False),
-        ("matching", True),
-        ("sent", True),
-        ("failed", False),
-    ):
+    assert not ho.under_way(path)
+    for phase in (*ho.RUNNING, "failed"):
         path.write_text(json.dumps({"phase": phase, "why": "", "monotonic": 90.0}))
-        assert ho.joining_closed(path) is closed
+        assert ho.under_way(path) is (phase != "failed")
     path.write_text(json.dumps({"phase": "sent", "why": "", "monotonic": 90.0}))
     monkeypatch.setattr(ho.time, "monotonic", lambda: 10_000.0)
     assert ho.state(path) == ("failed", "it stopped part-way")
-    assert not ho.joining_closed(path)
+    assert not ho.under_way(path)
+
+
+def test_a_change_leaves_its_mark_before_it_looks(tmp_path: Path) -> None:
+    mark, state = tmp_path / "changing", tmp_path / "state.json"
+    changes = ho.Changes(mark, state)
+    with changes.one() as first:
+        assert first and mark.exists()
+        with changes.one() as second:
+            assert second
+        assert mark.exists()  # the first is still at work
+    assert not mark.exists()
+    now = ho.time.monotonic()
+    state.write_text(json.dumps({"phase": "copying", "why": "", "monotonic": now}))
+    with changes.one() as allowed:
+        assert not allowed
+    with pytest.raises(KeyError), changes.one():
+        raise KeyError
+    assert not mark.exists()
+    with ho.Changes(tmp_path / "no" / "changing", tmp_path / "none").one() as allowed:
+        assert allowed  # no folder to mark it in
 
 
 def test_the_real_node_waits_for_a_copy_that_is_due_or_being_made(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    waiting: list[int] = []
+    monkeypatch.setattr(ho, "CHANGING_FILE", tmp_path / "changing")
     active = {ho.GATEWAY_UNIT: "active"}
     monkeypatch.setattr(ho, "_active", lambda unit: active.get(unit, "inactive"))
     manifest, due = tmp_path / "snapshot.json", tmp_path / "copy-due"
     pending = tmp_path / "role.pending"
-    h = ho.this_host({"lora_device": "/dev/x"}, manifest, due, pending)
+    h = ho.this_host(
+        {"lora_device": "/dev/x"}, manifest, due, pending, lambda: bool(waiting)
+    )
+    assert not h.changing()
+    (tmp_path / "changing").touch()
+    assert h.changing()  # the page is at work on it
+    (tmp_path / "changing").unlink()
+    waiting.append(1)
+    assert h.changing()  # it waits for the root step
+    waiting.clear()
+    active[ho.APPLY_UNIT] = "activating"
+    assert h.changing()  # the root step is at work on it
+    active[ho.APPLY_UNIT] = "inactive"
     assert h.radio() and h.newest() is None and not h.stepping_down()
     manifest.write_text(json.dumps({"sha256": A}))
-    assert h.newest() == A
+    assert h.newest() == (A, ho.NOTHING)
     due.write_text("")
     assert h.newest() is None
     due.unlink()
@@ -241,9 +319,9 @@ def test_the_real_node_waits_for_a_copy_that_is_due_or_being_made(
         active[unit] = "activating"
         assert h.newest() is None
         active[unit] = "inactive"
-    assert h.newest() == A
+    assert h.newest() == (A, ho.NOTHING)
     pending.write_text("{}")
     assert h.stepping_down()
     active[ho.GATEWAY_UNIT] = "activating"
     assert not h.radio()
-    assert not ho.this_host({}, manifest, due, pending).radio()
+    assert not ho.this_host({}, manifest, due, pending, lambda: False).radio()

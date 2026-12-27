@@ -1423,14 +1423,17 @@ with synthetic accounts and use the independent communications plan.
 - **IP is down but the host is heard on LoRa:** no takeover. The LoRa
   fallback carries positions and chat until IP service returns.
 - **A planned shutdown of the host** (*simulated only*): sign in to **Setup**, open
-  **Nodes**, and choose **Review handover**, then **Hand over now**. The host writes a
-  fresh copy, lets nobody join, waits until node 2 says it holds that copy, and has it
-  take over at once. TAK stops for about 2 minutes. Open the page again: it now comes from
+  **Nodes**, and choose **Review handover**, then **Hand over now**. The setup
+  page then takes no more changes, and nobody can join. The host writes a fresh copy,
+  waits until node 2 says it holds that copy and every file people sent, and has it take
+  over at once. TAK stops for about 2 minutes. Open the page again: it now comes from
   the new host. Switch the old one off when the page says that the standby holds the
   newest copy. The same without the page: `sudo python3
   /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_failover.py handover`.
   - It needs a working Meshtastic radio on both nodes, and node 2 in reach. Otherwise the
     page says what is missing.
+  - A file over 50 MB does not cross HaLow. With one missing on node 2 the handover stops
+    and says so: connect the nodes by the Wi-Fi mesh or a cable first.
   - If node 2 does nothing for 2 minutes, or no new host answers within 6, the host goes
     on as before and the page says why. The log is `journalctl -u ftx-handover`.
   - Messages and points sent between the copy and the new host's start are not on the new

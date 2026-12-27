@@ -192,6 +192,18 @@ def pull(
     return "; ".join(f"{n} uploads {why}" for n, why in counts if n)
 
 
+def left(out: Path) -> int:
+    """Return how many listed files this standby lacks, by name and size."""
+    missing = 0
+    for entry in _entries(out / LIST):
+        try:
+            size = (out / FOLDER / entry["sha256"]).stat().st_size
+        except OSError:
+            size = -1
+        missing += size != entry["size"]
+    return missing
+
+
 def _fetch(
     entry: dict[str, Any], target: Path, stream: Callable[[str], BinaryIO], route: Route
 ) -> bool:

@@ -414,7 +414,7 @@ def _asker(base_url: str, token: str, out: Path = REPLICA) -> Callable[[str], Bi
         req = urllib.request.Request(base_url + name)  # noqa: S310 (https, fixed base)
         req.add_unredirected_header(TOKEN_HEADER, token)
         if name == MANIFEST:
-            held = ftx_handover.held_copy(out / MANIFEST, out / SNAPSHOT)
+            held = ftx_handover.held(out / MANIFEST, out / SNAPSHOT)
             req.add_unredirected_header(ftx_handover.HOLDS_HEADER, held)
         return opener.open(req, timeout=FETCH_TIMEOUT_S)
 
@@ -1054,12 +1054,12 @@ def main(argv: list[str] | None = None) -> int:
         got = pull(url, token, conf=CONF, route=host_bearer)
         print(json.dumps({"ev": "replica pull", "result": got}))
         refused = got.startswith("refused")
+        note = "" if refused else pull_uploads(url, token, host_bearer)
         if got.startswith("pulled"):
-            # Say at once that it is here: a handover waits for this, and the next
+            # Say at once that all is here: a handover waits for this, and the next
             # question is up to 30 s away.
             with suppress(OSError), _asker(url, token)(MANIFEST) as r:
                 r.read()
-        note = "" if refused else pull_uploads(url, token, host_bearer)
         if note:
             print(json.dumps({"ev": "replica uploads", "result": note}))
         # The status page shows this: a standby that keeps an old copy would

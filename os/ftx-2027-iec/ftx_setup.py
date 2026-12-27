@@ -1127,7 +1127,7 @@ ROOT_STEPS = {
     "disconnect": "The phones were not disconnected",
     "places": "The places were not installed",
 }
-#: What a person who joins, or an administrator who adds one, is told meanwhile.
+#: What anyone who joins or changes something here is told meanwhile.
 HANDING_OVER = (
     "The TAK host is moving to another node. Try again in 5 minutes, on the same Wi-Fi."
 )
@@ -1942,6 +1942,8 @@ JOIN_SECRETS = "join-secrets.env"
 REPLICA_HEADER = "X-FTX-Replica"
 #: ftx_replica.MANIFEST, the first thing a standby asks for.
 MANIFEST_NAME = "snapshot.json"
+#: What ftx_replica.export writes to until the copy is whole.
+COPY_BEING_MADE = "snapshot.tar.new"
 
 
 def join_network(prefix: str = DEFAULT_PREFIX) -> ipaddress.IPv4Network:
@@ -3084,6 +3086,7 @@ class Wizard:
         self.replica_dir = replica_dir
         self.holds = ftx_handover.HOLDS_FILE
         self.handover_state = ftx_handover.STATE_FILE
+        self.changes = ftx_handover.Changes()
         self.registry = NodeRegistry(staging.parent / "nodes.json")
         self.joining: dict[str, Any] | None = None
         #: A join's steps, from its page and from the thread that finishes it
@@ -3575,19 +3578,33 @@ class Wizard:
 
     def _receipt_html(self) -> str:
         """Say whether the standby holds the newest copy, by its own word."""
-        held, age = ftx_handover.standby(self.holds)
-        if age > ftx_handover.STANDBY_S:
+        has = ftx_handover.standby(self.holds)
+        if has.age > ftx_handover.STANDBY_S:
             return (
                 "<p><b>Standby receipt unconfirmed.</b> No standby has asked for a "
                 "copy in the last 2 minutes.</p>"
             )
-        if held != self._newest_copy():
+        if self._copy_coming() or has.copy != self._newest_copy():
             return "<p>The standby is fetching the newest copy.</p>"
+        if has.missing:
+            return (
+                f"<p>The standby holds the newest copy, but not {has.missing} files "
+                "that people sent. Files over 50 MB need the Wi-Fi mesh or a cable "
+                "between the nodes.</p>"
+            )
         return (
             '<p><span class="dot ok"></span>The standby holds the newest copy '
-            f"(it said so {int(age)} s ago). The standby can be switched off, for "
+            f"(it said so {int(has.age)} s ago). The standby can be switched off, for "
             "example to swap its battery. Until it is back, nothing takes over from "
             "this node.</p>"
+        )
+
+    def _copy_coming(self) -> bool:
+        """Whether a copy newer than the last one is due or being made."""
+        return (
+            (self.staging.parent / COPY_DUE).exists()
+            or request_waiting(self.staging)
+            or (self.replica_dir / COPY_BEING_MADE).exists()
         )
 
     def _newest_copy(self) -> str | None:
@@ -3600,17 +3617,16 @@ class Wizard:
 
     def handover_refused(self) -> str:
         """Return why the host cannot be handed over now, or an empty string."""
-        if ftx_handover.state(self.handover_state)[0] in ftx_handover.RUNNING:
+        if ftx_handover.under_way(self.handover_state):
             return "A handover is under way"
         if request_waiting(self.staging):
             return "A setup action is pending"
         radio = bool(self.conf and gateway_radio(self.conf))
-        return ftx_handover.cannot(radio, ftx_handover.standby(self.holds)[1])
+        return ftx_handover.cannot(radio, ftx_handover.standby(self.holds).age)
 
     def _handover_html(self, csrf: str) -> str:
         """Offer to hand the host over, or say what stands in the way."""
-        phase, _ = ftx_handover.state(self.handover_state)
-        if phase in ftx_handover.RUNNING:
+        if ftx_handover.under_way(self.handover_state):
             return (
                 "<h3>Handing over</h3><p>The standby is taking over. This page stops "
                 "for about 3 minutes. Then open it again: it comes from the new host, "
@@ -4293,8 +4309,6 @@ class Wizard:
 
     def _sign_up_person(self, name: str) -> str:
         """Create one account and link its files, or leave no account behind."""
-        if ftx_handover.joining_closed(self.handover_state):
-            raise SetupError(HANDING_OVER)
         busy = "The TAK server did not answer. Wait a minute and try again."
         api = self.api()
         try:
@@ -4669,8 +4683,6 @@ class Wizard:
     def users(self, form: dict[str, str]) -> bytes:
         """Create users and show their passwords once."""
         names = parse_usernames(form.get("names", ""))
-        if ftx_handover.joining_closed(self.handover_state):
-            raise SetupError(HANDING_OVER)
         try:
             rows = add_users(names, self.admin_password(), self.api())
         except (OSError, http.client.HTTPException) as e:
@@ -4725,7 +4737,8 @@ def handover_page(csrf: str, review: str) -> bytes:
         "<li><b>TAK stops for about 2 minutes</b>, in about 2 minutes from now.</li>"
         "<li>Messages and points sent in the next 5 minutes may not reach everyone. "
         "Tell people first.</li>"
-        "<li>Nobody new can join meanwhile.</li>"
+        "<li>Nobody new can join meanwhile, and nothing can be changed on this "
+        "page.</li>"
         "<li><b>Leave this node on</b> until this page, opened again, says that the "
         "standby holds the newest copy.</li></ul>"
         "<p>If the standby does not take over, this node goes on as the host and says "
@@ -4995,7 +5008,18 @@ def make_handler(wiz: Wizard) -> type:
             return self._send(wiz.home(csrf))
 
         def do_POST(self) -> None:
+            # Read first: a slow phone must not hold up a handover.
             form = self._form()
+            if self.path == SETUP_PREFIX + "login":
+                return self._post(form)  # to see how a handover stands
+            with wiz.changes.one() as allowed:
+                if allowed:
+                    return self._post(form)
+            if self.path == SETUP_PREFIX + "node/request":
+                return self._json(503, {"error": HANDING_OVER})
+            return self._send(page("Not now", f"<p>{HANDING_OVER}</p>"), 503)
+
+        def _post(self, form: dict[str, str]) -> None:
             action = self.path.rstrip("/").rsplit("/", 1)[-1]
             if (
                 action == "retry-setup"
@@ -5367,6 +5391,8 @@ def main(argv: list[str]) -> int:
             return r.returncode
         if "handover" in body:
             req.unlink()
+            # What the last one ended with says nothing about this one.
+            ftx_handover.STATE_FILE.unlink(missing_ok=True)
             # Its own unit: it takes minutes, and other requests must not wait.
             r = subprocess.run(
                 ["/usr/bin/systemctl", "start", "--no-block", "ftx-handover.service"],
