@@ -308,6 +308,15 @@ server and the maps.</span></li></ol>
     .replace("{share}", ftx_pictures.SHARE)
 )
 #: Filled in by templates/phone-check.js, with what ftx_go.py knows.
+#: WinTAK 5.8 takes the ATAK file whole, but keeps the callsign it had.
+COMPUTER = """<h2>Computer with WinTAK</h2>
+<a class=button href="{token}/android.zip">Download the WinTAK file</a>
+<ol><li>In WinTAK, open the menu at the top left. Choose <b>Import Manager</b>, then
+<b>Import Files</b>, and pick <b>tak-android.zip</b> from Downloads.</li>
+<li><b>TAK Network Status</b>, at the bottom right, turns green.</li>
+<li>In the same menu, choose <b>Settings</b>, <b>My Preferences</b>,
+<b>My Callsign</b>, and type <b>{name}</b>.</li>
+<li>If the map says <b>NO GPS</b>, click it and set where you are.</li></ol>"""
 CHECK = """<section class=card><h2>Are you connected?</h2>
 <p class=hint>Your account is made.</p>
 <div id=phone-check><p>You are when your own position shows on the map in your TAK
@@ -361,7 +370,7 @@ say('This browser is signed in as '+n+'.');q('map-open').hidden=false;
 def steps(
     token: str, name: str, agent: str = "", password: str = "", domain: str = "ftx.lan"
 ) -> str:
-    """Return the steps for this phone, with the other kind's folded away."""
+    """Return the steps for this device, with the other kinds' folded away."""
     safe = html.escape(token)
     host = f"ots.{domain}"
     links = {
@@ -377,13 +386,19 @@ def steps(
     def iphone(got: str) -> str:
         return IPHONE.format(got=got.format(token=safe))
 
-    other = "<details><summary>Another kind of phone</summary>{}</details>"
+    computer = COMPUTER.format(token=safe, name=html.escape(name))
+
+    def other(*kinds: str) -> str:
+        return f"<details><summary>Another device</summary>{''.join(kinds)}</details>"
+
     if "iPhone" in agent:
-        body = iphone(FETCHED) + START.format(token=safe) + other.format(android)
+        body = iphone(FETCHED) + START.format(token=safe) + other(android, computer)
     elif "Android" in agent:
-        body = android + other.format(iphone(FETCH))
+        body = android + other(iphone(FETCH), computer)
+    elif "Windows" in agent:
+        body = computer + other(iphone(FETCH), android)
     else:
-        body = iphone(FETCH) + android
+        body = iphone(FETCH) + android + other(computer)
     body = f"{ftx_look.trail('done', 'now', '')}<section class=card>{body}</section>"
     body += CHECK
     if password:

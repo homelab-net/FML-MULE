@@ -731,21 +731,24 @@ participant is out of Wi-Fi range.
    joins the Wi-Fi, the second opens the join page with the exercise code filled in.
    Whoever sees it can join, so take it down after.
 3. Each participant joins the Wi-Fi, with the first QR code or the Wi-Fi password.
-   A small window may open by itself. It only says what to do next: on Android,
-   select **Keep this Wi-Fi**; then close it. They scan the second QR code, or open
-   `http://go.<domain>` in Safari or Chrome. Their browser warns that the
+   A small window may open by itself. It only says what to do next; then close it.
+   They scan the second QR code, which opens the sign-up form with the code filled
+   in, or open `http://go.<domain>` in Safari or Chrome. Their browser warns that the
    connection is not private, because the exercise has its own certificate
    authority. This is the one warning a participant accepts, and only after
-   checking that the address is `ots.<domain>`. They then select **Get your iTAK
-   file** or **Get your ATAK file**.
+   checking that the address is `ots.<domain>`. From `go.<domain>` they then select
+   **Get your iTAK file** or **Connect ATAK**.
 4. They type their callsign and the exercise code, and tick that they know the
    exercise records positions and messages (CONOPS section 57). Their account is
-   made and the file for their phone downloads. They then open it:
+   made and the page shows the steps for their device:
    - **iTAK:** Settings, Network, Servers, the plus sign, Upload Server Package,
      and pick the file from Downloads.
-   - **ATAK:** open ATAK once and accept its terms. Then in Chrome: three dots,
-     Downloads. Beside the file: three dots, Share, ATAK. The page has a drawing of
-     each tap.
+   - **ATAK:** two buttons. **Get ATAK ready** opens ATAK and gives it this
+     exercise's public certificate (`mule.zip`). **Connect ATAK** gives it the
+     person's own file. Select **Yes** in ATAK each time. If ATAK does not open, the
+     page has the longer way through Downloads and Share, with drawings.
+   - **WinTAK:** download the file, then in WinTAK: menu, Import Manager, Import
+     Files. WinTAK keeps its old callsign, so the page also says where to set it.
    The file holds the server's address, its certificate authority and the
    person's own identity. The TAK app needs no password. The same page signs that
    browser in to the browser map, and shows the password for another browser until

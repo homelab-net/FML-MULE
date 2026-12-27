@@ -539,6 +539,7 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
         "ROLE": "authority",
         "CONF": str(conf),
         "OTS_HOME": str(tmp_path),
+        "STATE": str(tmp_path / "state"),
         "HERE": str(ROOT / "os/ftx-2027-iec"),
         "tmp": str(tmp_path),
         "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
@@ -550,6 +551,7 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
         for name in ("keep_line", "swap_in")
     )
     fragment = 'say() { echo "$*"; }\n' + helpers + fragment
+    (tmp_path / "state/www").mkdir(parents=True)
     private = conf / "secrets.env"
     private.chmod(0o600)
     for _ in range(2):
@@ -562,6 +564,8 @@ def test_the_standby_trusts_only_the_hosts_ca(tmp_path: Path) -> None:
     assert private.stat().st_mode & 0o077 == 0
     assert rp.read_env(private)["WIFI_PSK"] == "x"
     assert rp.read_env(conf / "join-secrets.env")["HOST_CA_PEM_B64"] == b64
+    # A standby that takes over runs this too, so a new ATAK can still join it.
+    assert (tmp_path / "state/www/mule.zip").read_bytes().startswith(b"PK")
     # BB-33: the host makes the certificate the standby's copy needs, whose
     # name a client that trusts only the exercise CA accepts.
     leaf = tmp_path / "ca/ftx-browser/server.pem"

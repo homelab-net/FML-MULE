@@ -70,6 +70,7 @@ jobs:
             test/unit/test_ftx_places.py \
             test/unit/test_ftx_start_page.py \
             test/unit/test_ftx_look.py \
+            test/unit/test_ftx_trust.py \
             test/unit/test_ftx_replica.py \
             test/unit/test_ftx_browser_position.py
 

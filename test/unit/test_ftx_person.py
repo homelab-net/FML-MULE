@@ -199,6 +199,22 @@ def test_a_file_laid_out_otherwise_is_refused(package: bytes) -> None:
         person.for_atak(package, "ann", {"aor-topo": b"<customMapSource/>"})
 
 
+def test_a_windows_computer_is_shown_wintak_first() -> None:
+    """It keeps its own callsign on import, so the page says where to set it."""
+    page = person.steps("t0k", "ann", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+    first, folded = page.split("<details>", 1)
+    assert "WinTAK" in first and 'href="t0k/android.zip"' in first
+    assert "My Callsign" in first and "<b>ann</b>" in first
+    assert "ATAK ready" not in first and "iPhone" not in first
+    assert "Get ATAK ready" in folded and "iphone.zip" in folded
+
+
+@pytest.mark.parametrize("agent", ["iPhone", "Android", "Macintosh", ""])
+def test_every_other_device_can_still_find_the_computer_steps(agent: str) -> None:
+    page = person.steps("t0k", "ann", agent)
+    assert "Import Manager" in page.split("<details>", 1)[1]
+
+
 def test_the_android_file_names_the_person() -> None:
     """BB-98: ATAK kept the name it picked itself, and the map showed a stranger."""
     names = {"class": "class java.lang.String"}
