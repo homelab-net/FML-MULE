@@ -126,6 +126,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atak_forwarder
 import tak_alerts
+import team_marker
 from unishox2_decode import Unishox2Error
 from unishox2_decode import decode as unishox2_decode
 
@@ -288,6 +289,8 @@ RADIO_RESERVE = 2
 #: only once it was full. So with the reserve reached, try one packet this often.
 RADIO_RETRY_S = 5.0
 RADIO_POLL_S = 0.25
+#: How often the team marker's setting and the list of who is where are read again.
+TEAMS_READ_S = 5.0
 #: MeshPacket.Priority.ALERT (mesh.proto): the radio sends these before what already
 #: waits in its queue. sendData() gives everything else RELIABLE, 70.
 ALERT_PRIORITY = 110
@@ -907,6 +910,8 @@ class Translator:
     alerts: tak_alerts.Alerts[LoraOut] = field(
         default_factory=lambda: tak_alerts.Alerts(cot_packets)
     )
+    # One marker for the people on one node's Wi-Fi (B-48). Off unless chosen.
+    teams: team_marker.Teams = field(default_factory=team_marker.Teams)
     # uid, or a radio's node uid -> when this person was last heard on LoRa.
     heard_on_lora: dict[str, float] = field(default_factory=dict)
     # When each position went on the air, for PLI_BUDGET.
@@ -940,6 +945,7 @@ class Translator:
             sender_uid == self.own_uid
             or sender_uid.startswith(MESH_PREFIX)
             or sender_uid.startswith(NODE_PREFIX)
+            or sender_uid.startswith(team_marker.UID_PREFIX)
             or sender_uid in self.mesh_eud
         )
 
@@ -1009,7 +1015,10 @@ class Translator:
         """Return how long one person's position waits for its next turn."""
         if not self.pli_spacing_s:
             return self.pli_interval_s
-        phones = sum(now - t <= PHONE_COUNTS_S for t, _ in self.heard_here.values())
+        phones = self.teams.markers(
+            [u for u, (t, _) in self.heard_here.items() if now - t <= PHONE_COUNTS_S],
+            now,
+        )
         radios = sum(
             now - t <= RADIO_COUNTS_S and not self.is_here(uid, now)
             for uid, t in self.heard_on_lora.items()
@@ -1320,9 +1329,6 @@ class Translator:
             remember(self.endpoints, uid, direct)
         if self.lora_format == "text":
             return []  # the stock app cannot show a TAK position
-        last = self.last_pli.get(uid)
-        if last is not None and now - last < self.pli_every(now):
-            return []
         pt = ev.find("point")
         try:
             point = (
@@ -1334,6 +1340,14 @@ class Translator:
             return [Refused("PLI without a usable point")]
         if not on_globe(*point[:2]):
             return [Refused("PLI position is not on the globe")]
+        if point[:2] != (0.0, 0.0):  # what a phone with no fix sends
+            self.teams.read(uid, point, ev.get("time", ""), now)
+        box = self.teams.team_of(uid, now)
+        if box is not None and (team := self.teams.marker(box, now)) is not None:
+            uid, callsign, point = team
+        last = self.last_pli.get(uid)
+        if last is not None and now - last < self.pli_every(now):
+            return []
         if not self._pli_turn(uid, now):
             return [Refused("position airtime budget used up")]
         remember(self.last_pli, uid, now)
@@ -2093,6 +2107,7 @@ class Gateway:
             asyncio.PriorityQueue()
         )
         self.forwarder_count = itertools.count()
+        self.teams_read = -math.inf
         self.for_radio: list[tuple[float, bytes, dict[str, Any]]] = []
         self.radio_sent = -math.inf
         # Notices to senders on this side (Translator._too_long).
@@ -2729,6 +2744,7 @@ class Gateway:
         flag = getattr(self.a, "pins_iphone_only", None)
         ios = bool(flag) and os.path.exists(flag)
         self.tr.pin_apps = ("ios",) if ios else atak_forwarder.BOTH_APPS
+        self.load_teams(time.monotonic())
         path = getattr(self.a, "refused_radios", None)
         if not path:
             return
@@ -2751,6 +2767,32 @@ class Gateway:
         self.tr.refused_nodes = frozenset(nodes)
         self.refused_version = version
         log("refused radios", count=len(nodes))
+
+    def load_teams(self, now: float) -> None:
+        """Read again whether teams share a marker, and who is on which node (B-48)."""
+        path = getattr(self.a, "team_marker", None)
+        if not path or now - self.teams_read < TEAMS_READ_S:
+            return
+        self.teams_read = now
+        try:
+            text = Path(path).read_text("utf-8")
+        except OSError:
+            text = ""  # never chosen
+        teams = self.tr.teams
+        teams.choice = team_marker.read_choice(text)
+        if not teams.choice.on:
+            return
+        if self.multicast:  # cut off from the host: everyone heard is on this node
+            here = [u for u in self.tr.heard_here if self.tr.is_here(u, now)]
+            name = str(getattr(self.a, "callsign", ""))
+            teams.note_near([(self.a.uid, name, here)], now)
+            return
+        try:
+            got = json.loads(Path(self.a.phones_near).read_text("utf-8"))
+            teams.note_near(team_marker.near_nodes(got), float(got["mono"]))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            # Unread, it grows old, and then everyone has their own marker.
+            log("teams not read", err=repr(e)[:120])
 
     def note_newer(self, node: str, user: dict[str, Any]) -> None:
         """Remember a radio whose TAK messages are in the format not read (B-19)."""
@@ -3159,6 +3201,10 @@ def main() -> None:
         "--phones-near",
         help="as the TAK host, which phones each node hears, so the map shows "
         "each node at its strongest phone (os/ftx-2027-iec/ftx_where.py)",
+    )
+    p.add_argument(
+        "--team-marker",
+        help="the setting for one marker for each node's team over LoRa (B-48)",
     )
     p.add_argument("--node-places", help="where to keep the nodes' last places")
     p.add_argument(

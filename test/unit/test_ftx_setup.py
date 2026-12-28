@@ -4380,6 +4380,47 @@ def test_a_radio_whose_name_has_no_account_is_flagged_not_refused(
     assert ", <b>Not signed up" not in wiz.home("tok").decode()
 
 
+def test_the_administrator_chooses_who_shows_on_lora(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    assert "Who shows on LoRa: everyone" in su.ftx_team.card(conf, "t")
+    form = {"team": "1", "team_name": "Rescue", "team_leave": "30"}
+    assert "one marker" in wiz.team_marker(form)
+    setting = {"on": True, "name": "Rescue", "leave_m": 30}
+    assert asked == [{"team_marker": setting}]
+    su.ftx_team.write(conf, setting)
+    page = su.ftx_team.card(conf, "t")
+    assert "one marker a team" in page and 'value="Rescue"' in page
+    for bad in ({"team_name": "<b>"}, {"team_leave": "7"}, {"team_leave": "x"}):
+        assert "Not saved" in wiz.team_marker({**form, **bad})
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize(
+    "bad", [None, [], {}, {"on": True, "name": "<b>", "leave_m": 20}]
+)
+def test_the_root_step_checks_the_team_setting_again(
+    tmp_path: Path, bad: object
+) -> None:
+    with pytest.raises(ValueError, match="team marker"):
+        su.ftx_team.write(tmp_path, bad)
+    assert not (tmp_path / su.ftx_team.FILE).exists()
+
+
+def test_the_first_setup_carries_the_team_choice(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    _provision(conf)
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    form = {"exercise": "Ex", "ssid": "W", "password": "a-long-admin-pw", "team": "1"}
+    wiz.setup_host({**form, "password2": form["password"]})
+    su.configure(conf, asked[-1]["configure"])
+    got = su.ftx_team.current(conf)
+    assert (got.on, got.name, got.leave_m) == (True, "Fire Team", 20)
+
+
 def test_the_administrator_chooses_whose_pins_go_on_lora(tmp_path: Path) -> None:
     conf = tmp_path / "conf"
     conf.mkdir()

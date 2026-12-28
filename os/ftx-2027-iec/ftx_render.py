@@ -1053,6 +1053,7 @@ def values_for(
             f"--allow-primary --pli-interval {LORA_PLI_INTERVAL_S}"
             f" --pli-spacing {LORA_PLI_SPACING_S}"
             " --pins-iphone-only /etc/fml-ftx/pins-iphone-only"
+            " --team-marker /etc/fml-ftx/team-marker.json"
             + (" --relay-node-positions" if lora.get("relay_node_positions") else "")
         )
         if n.role == "authority" or n.index == STANDBY_INDEX:

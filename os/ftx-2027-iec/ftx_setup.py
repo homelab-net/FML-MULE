@@ -1735,6 +1735,7 @@ import ftx_places  # noqa: E402
 import ftx_points  # noqa: E402
 import ftx_radio  # noqa: E402
 import ftx_start_page  # noqa: E402
+import ftx_team  # noqa: E402
 from ftx_ap import (  # noqa: E402
     AP_OPEN,
     MAX_PASSWORD,
@@ -2334,6 +2335,8 @@ def configure(conf: Path, req: dict[str, Any]) -> None:
             raise SetupError("set the Wi-Fi password first")
         secrets_env = {"WIFI_PSK": psk, **secrets_env}
     write_conf(conf, req["deployment"], req["node"], secrets_env)
+    if "team_marker" in req:
+        ftx_team.write(conf, req["team_marker"])
     (conf / WIFI_CHECK).unlink(missing_ok=True)
     (conf / AP_OPEN).unlink(missing_ok=True)
     (conf / SETUP_MARKER).unlink(missing_ok=True)
@@ -3284,6 +3287,7 @@ class Wizard:
             for k, v in LORA_FREQUENCIES.items()
         )
         extra = any(typed.get(k) for k in ("halow_channel", "halow_op_class"))
+        extra = extra or typed.get("team") == "1"
         opened = " open" if extra or days != DEFAULT_CERT_LIFETIME else ""
 
         def put(name: str) -> str:
@@ -3311,7 +3315,8 @@ class Wizard:
                 "is not shared with it. Every radio must use the one "
                 "you pick, and it cannot be changed after setup.</p>"
                 f"<details{opened}><summary>More options</summary>"
-                "<label>HaLow channel (only with a HaLow HAT; leave empty "
+                + ftx_team.setup_field(typed)
+                + "<label>HaLow channel (only with a HaLow HAT; leave empty "
                 f"otherwise)<input {put('halow_channel')} inputmode=numeric></label>"
                 f"<label>HaLow operating class<input {put('halow_op_class')} "
                 "inputmode=numeric></label>"
@@ -3395,10 +3400,18 @@ class Wizard:
         node, note = with_mesh_links(
             deployment, node, detect_mesh_links(self.sys_net), self.render()
         )
+        team = ftx_team.chosen({"team": form.get("team", "0")})
         # The root step adds the Wi-Fi password this node already has.
         env = {k: v for k, v in env.items() if k != "WIFI_PSK"}
         self.request(
-            {"configure": {"deployment": deployment, "node": node, "secrets": env}}
+            {
+                "configure": {
+                    "deployment": deployment,
+                    "node": node,
+                    "secrets": env,
+                    "team_marker": team,
+                }
+            }
         )
         halow = f"<p class=bad>{html.escape(note)}</p>" if note else ""
         if node.get("mesh_links"):
@@ -4026,6 +4039,7 @@ class Wizard:
             )
         out.append(self._heard_html(csrf))
         out.append(self._pins_for_html(csrf))
+        out.append(ftx_team.card(self.conf, csrf) if self.conf else "")
         out.append('<h3 id="usb-radios">Plugged in by USB</h3>')
         result = self.staging / RADIO_RESULT
         if result.exists():
@@ -4141,6 +4155,16 @@ class Wizard:
             f"<button>Send to {'both' if only else 'iPhones only'}</button>"
             "</form></details>"
         )
+
+    def team_marker(self, form: dict[str, str]) -> str:
+        """Ask the root step to show everyone on LoRa, or one marker a team."""
+        try:
+            setting = ftx_team.chosen(form)
+        except ValueError as e:
+            return f"Not saved. {e}."
+        self.request({"team_marker": setting})
+        who = "each node's team as one marker" if setting["on"] else "everyone"
+        return f"LoRa shows {who}. It takes effect within a few seconds."
 
     def pins_for(self, form: dict[str, str]) -> str:
         """Ask the root step to send pins to iPhones only, or to both."""
@@ -5192,6 +5216,9 @@ def make_handler(wiz: Wizard) -> type:
                     return self._host(wiz.home(csrf, note))
                 if action == "pins-for":
                     return self._host(wiz.home(csrf, html.escape(wiz.pins_for(form))))
+                if action == "team-marker":
+                    note = html.escape(wiz.team_marker(form))
+                    return self._host(wiz.home(csrf, note))
                 if action == "start-points":
                     try:
                         note = html.escape(wiz.start_page.act(form))
@@ -5357,6 +5384,14 @@ def main(argv: list[str]) -> int:
         if "pins_iphone_only" in body:
             req.unlink()
             write_pins_for(a.conf, body["pins_iphone_only"] is True)
+            return 0
+        if "team_marker" in body:
+            req.unlink()
+            try:
+                ftx_team.write(a.conf, body["team_marker"])
+            except ValueError as e:
+                print(f"team marker refused: {e}", file=sys.stderr)
+                return 1
             return 0
         if "refuse_radios" in body:
             req.unlink()
