@@ -177,3 +177,31 @@ def test_an_alert_passes_waiting_pins_and_uses_the_radios_reserve() -> None:
     asyncio.run(run())
     ((_, how), *_) = on_air
     assert how["priority"] == gw.ALERT_PRIORITY
+
+
+def test_the_cancel_takes_the_place_of_what_still_waits() -> None:
+    g = gw.Gateway(NS(uid=GW_UID, room=[ROOM], lora_format="tak", pli_interval=60.0))
+
+    def waiting(xml: bytes) -> set[bytes]:
+        (out,) = sent(g.tr, xml, 0)
+        g.lora_send(out)
+        return {item[2] for item in g.forwarder_out._queue}
+
+    g.lora_send(gw.LoraOut("cot", "^all", "Pin", uid="p", cot=pin_xml()))
+    others = waiting(alert(uid="other-9-1-1"))
+    raised = waiting(alert()) - others
+    after = waiting(alert(CANCEL, 1))
+    assert raised
+    assert others <= after  # the pin and the other person's emergency still wait
+    assert not raised & after
+    assert after - others  # the cancel
+
+
+def test_only_an_emergency_takes_the_last_free_place_at_once() -> None:
+    g = gw.Gateway(NS(uid=GW_UID, room=[ROOM], lora_format="tak", pli_interval=60.0))
+    g.radio_sent, g.iface = 0.0, NS(queueStatus=NS(free=1))
+    assert g.radio_room(gw.RADIO_RETRY_S, urgent=True)
+    assert not g.radio_room(gw.RADIO_RETRY_S)
+    assert g.radio_room(gw.LAST_PLACE_S)  # an old report must not stop it for good
+    g.iface.queueStatus.free = 0
+    assert not g.radio_room(gw.LAST_PLACE_S, urgent=True)
