@@ -23,6 +23,7 @@ import types
 import urllib.parse
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1506,8 +1507,8 @@ def test_setup_needs_the_admin_password_and_a_form_token(
         _req(port, "POST", "/setup/users", {"names": "kilo", "csrf": csrf}, cookie)[0]
         == 200
     )
-    status, _h, body = _req(port, "GET", "/setup/", cookie=cookie)
-    assert "Area of operations" in body
+    assert "Area of operations" in home
+    body = _req(port, "GET", "/setup/people", cookie=cookie)[2]
     assert "<span>kilo</span><form method=post action=block>" in body
     assert "Block</button>" in body
     refused = _req(port, "POST", "/setup/users", {"names": "x"}, cookie)
@@ -1692,7 +1693,9 @@ def test_disconnect_needs_a_single_use_review(tmp_path: Path) -> None:
         _, headers, _ = _req(port, "POST", "/setup/login", {"password": "right"})
         cookie = headers["Set-Cookie"].split(";")[0]
         home = _req(port, "GET", "/setup/", cookie=cookie)[2]
-        assert "action=review-disconnect" in home and "action=disconnect>" not in home
+        people = _req(port, "GET", "/setup/people", cookie=cookie)[2]
+        assert "action=review-disconnect" in people
+        assert "action=disconnect>" not in people + home
         return cookie, home.split("name=csrf value=")[1].split(">")[0]
 
     cookie, csrf = login()
@@ -4521,6 +4524,56 @@ def test_a_persons_page_may_run_its_check_script(tmp_path: Path) -> None:
     )
     assert "'self'" in policy["script-src"].split()
     assert policy["connect-src"] == "'self'"
+
+
+def test_the_host_page_does_not_wait_for_the_tak_server(tmp_path: Path) -> None:
+    """It took 7 to 10 s to open on a busy host (Pi 4, 2026-12-27)."""
+    answering, asked = threading.Event(), []
+
+    class Slow(FakeUserApi):
+        def open(self, url: str, timeout: float = 10) -> io.BytesIO:
+            asked.append(url)
+            answering.wait(10)
+            return super().open(url, timeout)
+
+    wizard = _wizard(tmp_path, tmp_path, lambda _r: None)
+    wizard.api = lambda: Slow(users=("example",))
+    port = _serve(wizard)
+    _, headers, _ = _req(port, "POST", "/setup/login", {"password": "right"})
+    cookie = headers["Set-Cookie"].split(";")[0]
+    started = time.monotonic()
+    status, headers, body = _req(port, "GET", "/setup/", cookie=cookie)
+    assert status == 200 and time.monotonic() - started < 1
+    assert asked == []
+    assert "<a href=people>" in body  # a browser without scripts gets there too
+    assert "connect-src 'self'" in headers["Content-Security-Policy"]
+    answering.set()
+    status, _, part = _req(port, "GET", "/setup/people?part", cookie=cookie)
+    assert status == 200 and part.startswith("<details id=accounts>")
+    assert "<span>example" in part
+    status, _, whole = _req(port, "GET", "/setup/people", cookie=cookie)
+    assert status == 200 and part in whole and "<h1>People</h1>" in whole
+
+
+def test_the_people_list_needs_the_administrator(tmp_path: Path) -> None:
+    wizard = _wizard(tmp_path, tmp_path, lambda _r: None)
+    port = _serve(wizard)
+    status, _, body = _req(port, "GET", "/setup/people?part")
+    assert (status, body) == (403, "")
+    _, _, body = _req(port, "GET", "/setup/people")
+    assert "Sign in" in body and "accounts" not in body
+
+
+def test_a_page_that_reloads_itself_does_not_load_the_people(tmp_path: Path) -> None:
+    """During a map pull it reloads every 5 s, before a busy host can answer."""
+    wizard = _wizard(tmp_path, tmp_path, lambda _r: None)
+    assert "fetch('people?part')" in wizard.home("token").decode()
+    wizard.places_fetch = SimpleNamespace(
+        asked=None, state={"running": True, "now": "fire stations", "error": ""}
+    )
+    page = wizard.home("token").decode()
+    assert 'http-equiv="refresh"' in page
+    assert "<a href=people>" in page and "people?part" not in page
 
 
 def test_the_people_list_shows_who_needs_help_first(

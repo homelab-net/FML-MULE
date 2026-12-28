@@ -178,6 +178,7 @@ def pages(root: Path) -> dict[str, bytes]:
         "setup mode": w.setup_home(),
         "host details": w.host_form_page("the two passwords do not match"),
         "host": w.home("example"),
+        "people": w.people_page("example"),
         "starting points": setup.page(
             "Starting points", start_points(w, root / "pages")
         ),
@@ -289,7 +290,6 @@ def pages_pass(driver: Any, browser: Any, forms: dict[str, bytes]) -> None:  # n
         for summary in (
             "Add a map area",
             "Add people",
-            "accounts",
             "heard on LoRa",
             "More:",
         ):
@@ -306,6 +306,9 @@ def pages_pass(driver: Any, browser: Any, forms: dict[str, bytes]) -> None:  # n
         if not page.get_by_text("Callsign used by two devices").is_visible():
             raise RuntimeError(f"callsign warning hidden on {screen}")
         check_map_taps(page, screen)
+        page.set_content(forms["people"].decode())
+        page.locator("summary", has_text="accounts").click()
+        check_layout(page, f"accounts open on {screen}")
         context.close()
         print(f"PASS  setup pages, tap sizes and map taps on {screen}")
 
@@ -337,6 +340,10 @@ def served_pass(driver: Any, browser: Any, root: Path) -> None:  # noqa: ANN401
         check_layout(page, "sign-in page")
         page.locator("input[name=password]").fill(PASSWORD)
         page.get_by_role("button", name="Sign in").click()
+        # The host page loads the accounts after itself.
+        page.locator("#people summary", has_text="accounts").click()
+        if not page.get_by_role("button", name="Phone file").first.is_visible():
+            raise RuntimeError("the served host page did not load the accounts")
         page.locator("summary", has_text="Add a map area").click()
         page.wait_for_selector("#map img")
         check_layout(page, "served host page")

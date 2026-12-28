@@ -141,8 +141,19 @@ MAX_FORM_BYTES = 65536
 #: <base> element". Without this header a browser applies no policy at all.
 PAGE_CSP = (
     "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; "
-    "script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; "
-    "base-uri 'none'"
+    "script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; "
+    "frame-ancestors 'none'; base-uri 'none'"
+)
+#: The host page's people, loaded after the page: the TAK server takes 7 to 10 s to
+#: list them on a busy host (Pi 4, 2026-12-27). Without scripts the link works.
+PEOPLE_LINK = "<div id=people><p><a href=people>Show everyone's accounts</a></p></div>"
+PEOPLE_JS = (
+    "<script>(function(){var b=document.getElementById('people'),old=b.innerHTML;"
+    "b.innerHTML='<p class=hint role=status>Loading the accounts.</p>';"
+    "fetch('people?part').then(function(r){if(!r.ok)throw r;return r.text()})"
+    ".then(function(t){b.innerHTML=t})"
+    ".catch(function(){b.innerHTML='<p class=bad>The accounts did not load.</p>'"
+    "+old})})()</script>"
 )
 #: Limit pending node requests per source address.
 JOIN_LIMIT = 5
@@ -3905,7 +3916,11 @@ class Wizard:
                 "spellcheck=false></textarea></label>"
                 "<button class=primary>Create the users</button>"
                 "<p class=hint>Each password shows once. Give it to its owner "
-                "privately.</p></form></details>" + added + self._accounts_html(csrf)
+                "privately.</p></form></details>"
+                + added
+                + PEOPLE_LINK
+                # A page that reloads every 5 s would never get to show them.
+                + ("" if self._running() else PEOPLE_JS)
             )
         )
         maps_line = (
@@ -3968,10 +3983,18 @@ class Wizard:
             )
         )
         title, sub = self._heading()
-        running = any(
+        return page(title, "".join(parts), refresh=self._running(), sub=sub)
+
+    def _running(self) -> bool:
+        """Whether a download runs, so the host page reloads itself."""
+        return any(
             job and job.state["running"] for job in (self.pull, self.places_fetch)
         )
-        return page(title, "".join(parts), refresh=running, sub=sub)
+
+    def people_page(self, csrf: str) -> bytes:
+        """Show the accounts on a page of their own."""
+        body = self._accounts_html(csrf) or "<p>No accounts yet.</p>"
+        return page("People", card(body), link="<a href=./>Back</a>")
 
     def _radios_html(self, csrf: str) -> str:
         url_file = self.conf / CHANNEL_URL_FILE if self.conf else None
@@ -4205,7 +4228,7 @@ class Wizard:
         control = (
             (
                 f"<p class=bad>{html.escape(pending)} "
-                '<a href="./#accounts">Refresh accounts</a></p>'
+                "<a href=people>Refresh accounts</a></p>"
             )
             if pending
             else (
@@ -4269,7 +4292,7 @@ class Wizard:
                 + (qr_svg(url) or "<p class=bad>The QR code could not be drawn.</p>")
                 + f"<p><code>{html.escape(url)}</code></p>"
             )
-            + "<p><a href=./#accounts>Back</a></p>",
+            + "<p><a href=people>Back</a></p>",
         )
 
     def join(self, form: dict[str, str]) -> str:
@@ -4986,8 +5009,14 @@ def make_handler(wiz: Wizard) -> type:
             if self.path.startswith(FILE_PREFIX):
                 return self._person_file(self.path[len(FILE_PREFIX) :])
             csrf = wiz.gate.csrf(self._sid())
+            if self.path == SETUP_PREFIX + "people?part":
+                if csrf is None:
+                    return self._send(b"", 403, ctype="text/plain")
+                return self._send(wiz._accounts_html(csrf).encode())
             if csrf is None:
                 return self._login_page()
+            if self.path == SETUP_PREFIX + "people":
+                return self._send(wiz.people_page(csrf))
             tile = re.fullmatch(
                 re.escape(SETUP_PREFIX) + r"basemap/(\d+)/(\d+)/(\d+)", self.path
             )
