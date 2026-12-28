@@ -4555,6 +4555,19 @@ def test_the_host_page_does_not_wait_for_the_tak_server(tmp_path: Path) -> None:
     assert status == 200 and part in whole and "<h1>People</h1>" in whole
 
 
+def test_the_page_after_an_error_may_load_the_people(tmp_path: Path) -> None:
+    wizard = _wizard(tmp_path, tmp_path, lambda _r: None)
+    port = _serve(wizard)
+    _, headers, _ = _req(port, "POST", "/setup/login", {"password": "right"})
+    cookie = headers["Set-Cookie"].split(";")[0]
+    home = _req(port, "GET", "/setup/", cookie=cookie)[2]
+    csrf = home.split("name=csrf value=")[1].split(">")[0]
+    form = {"names": "not a valid name!", "csrf": csrf}
+    _, headers, body = _req(port, "POST", "/setup/users", form, cookie)
+    assert "<b class=bad>" in body and "people?part" in body
+    assert "connect-src 'self'" in headers["Content-Security-Policy"]
+
+
 def test_the_people_list_needs_the_administrator(tmp_path: Path) -> None:
     wizard = _wizard(tmp_path, tmp_path, lambda _r: None)
     port = _serve(wizard)

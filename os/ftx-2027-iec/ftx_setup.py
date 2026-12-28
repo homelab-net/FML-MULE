@@ -141,8 +141,8 @@ MAX_FORM_BYTES = 65536
 #: <base> element". Without this header a browser applies no policy at all.
 PAGE_CSP = (
     "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; "
-    "script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; "
-    "frame-ancestors 'none'; base-uri 'none'"
+    "script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; "
+    "base-uri 'none'"
 )
 #: The host page's people, loaded after the page: the TAK server takes 7 to 10 s to
 #: list them on a busy host (Pi 4, 2026-12-27). Without scripts the link works.
@@ -155,6 +155,9 @@ PEOPLE_JS = (
     ".catch(function(){b.innerHTML='<p class=bad>The accounts did not load.</p>'"
     "+old})})()</script>"
 )
+#: Added to PAGE_CSP for a page that asks this server for more. Not for the sign-in
+#: and join pages, which anyone on the Wi-Fi can open.
+CALLS_HOME = "; connect-src 'self'"
 #: Limit pending node requests per source address.
 JOIN_LIMIT = 5
 JOIN_WINDOW_S = 10 * 60
@@ -4802,6 +4805,10 @@ def make_handler(wiz: Wizard) -> type:
             self.end_headers()
             self.wfile.write(body)
 
+        def _host(self, body: bytes) -> None:
+            """Send the host page, which loads the accounts after itself."""
+            self._send(body, csp=PAGE_CSP + CALLS_HOME)
+
         def _redirect(self, cookie: str = "", *, fragment: str = "") -> None:
             self.send_response(303)
             self.send_header("Location", SETUP_PREFIX + fragment)
@@ -4912,8 +4919,7 @@ def make_handler(wiz: Wizard) -> type:
             self._send(
                 page(f"Connect as {name}", steps),
                 # Its check script is a file of this node's (phone-check.js).
-                csp=PAGE_CSP.replace("script-src", "script-src 'self'")
-                + "; connect-src 'self'",
+                csp=PAGE_CSP.replace("script-src", "script-src 'self'") + CALLS_HOME,
             )
 
         def _form(self) -> dict[str, str]:
@@ -5034,7 +5040,7 @@ def make_handler(wiz: Wizard) -> type:
                 return self._start_points(csrf, dict(query))
             if self.path == SETUP_PREFIX + "invite":
                 return self._send(wiz.invite_page())
-            return self._send(wiz.home(csrf))
+            return self._host(wiz.home(csrf))
 
         def do_POST(self) -> None:
             # Read first: a slow phone must not hold up a handover.
@@ -5135,7 +5141,7 @@ def make_handler(wiz: Wizard) -> type:
                     notes.append(wiz.start_places(form))
                     # One reason, such as no internet, is said once.
                     note = " ".join(dict.fromkeys(notes))
-                    return self._send(wiz.home(csrf, html.escape(note)))
+                    return self._host(wiz.home(csrf, html.escape(note)))
                 if action == "stop" and wiz.pull:
                     wiz.pull.stop()
                     return self._redirect()
@@ -5151,7 +5157,7 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "phone-file":
                     return self._send(wiz.phone_file(form))
                 if action == "block":
-                    return self._send(wiz.home(csrf, html.escape(wiz.block(form))))
+                    return self._host(wiz.home(csrf, html.escape(wiz.block(form))))
                 if action == "review-disconnect":
                     if pending := wiz.disconnect_pending():
                         raise SetupError(pending)
@@ -5160,7 +5166,7 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "ap-password":
                     return self._send(wiz.set_ap_password(form))
                 if action == "clock":
-                    return self._send(wiz.home(csrf, html.escape(wiz.set_clock(form))))
+                    return self._host(wiz.home(csrf, html.escape(wiz.set_clock(form))))
                 if action == "review-handover":
                     if why := wiz.handover_refused():
                         raise SetupError(f"Not possible now. {why}.")
@@ -5178,14 +5184,14 @@ def make_handler(wiz: Wizard) -> type:
                     if form.get("decision") != "confirm":
                         return self._redirect()
                     act = wiz.disconnect if action == "disconnect" else wiz.hand_over
-                    return self._send(wiz.home(csrf, html.escape(act())))
+                    return self._host(wiz.home(csrf, html.escape(act())))
                 if action == "approve":
-                    return self._send(wiz.home(csrf, html.escape(wiz.approve(form))))
+                    return self._host(wiz.home(csrf, html.escape(wiz.approve(form))))
                 if action == "remove-node":
                     note = html.escape(wiz.remove_node(form))
-                    return self._send(wiz.home(csrf, note))
+                    return self._host(wiz.home(csrf, note))
                 if action == "pins-for":
-                    return self._send(wiz.home(csrf, html.escape(wiz.pins_for(form))))
+                    return self._host(wiz.home(csrf, html.escape(wiz.pins_for(form))))
                 if action == "start-points":
                     try:
                         note = html.escape(wiz.start_page.act(form))
@@ -5194,13 +5200,13 @@ def make_handler(wiz: Wizard) -> type:
                     note = f"<p class=note>{note}</p>"
                     return self._start_points(csrf, form, note)
                 if action == "refuse":
-                    return self._send(wiz.home(csrf, html.escape(wiz.refuse(form))))
+                    return self._host(wiz.home(csrf, html.escape(wiz.refuse(form))))
                 if action == "radio":
                     wiz.radio(form)
                     # Reloading a result must never repeat channel replacement.
                     return self._redirect(fragment="#usb-radios")
             except (SetupError, ValueError) as e:
-                return self._send(
+                return self._host(
                     wiz.home(csrf, f"<b class=bad>{html.escape(str(e))}</b>")
                 )
             return self._redirect()
