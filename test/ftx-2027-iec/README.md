@@ -40,6 +40,10 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   is lost, or if a service stops when no fault is running. Memory, database
   and log sizes are sampled each minute and projected to a 12-hour day. Its
   own CI scenario; `test_ftx_soak.py` tests what it decides.
+- `range_log.py` is for the outdoor range walk (O-26), not CI. One of our radios stays put and
+  records how strongly it hears another of ours being carried around it. It then estimates where
+  the one that stayed is, and how far off that was. It records only the radios named, never
+  content, and sends nothing. The file holds real places: keep it out of the repository.
 - `lab_smoke.py` drives the node the way a phone does, with synthetic clients:
   administrator password replacement, enrollment over 8446, mutual-TLS CoT on
   8089, chat between two clients, tile and offline-map delivery. Stage at
