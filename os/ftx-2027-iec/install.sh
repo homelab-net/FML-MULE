@@ -357,6 +357,12 @@ if [ "$STANDARD" -eq 1 ]; then
   # host on its own, with the uplink port left out of the bridge so that two
   # nodes in setup mode never meet each other's DHCP.
   install -d -m 0755 "$CONF"
+  # ftx_hardware.py asks iw which adapter can make the setup Wi-Fi. A kit has
+  # installed it already; with no network it goes by the parts it knows.
+  if [ -z "$KIT" ] && ! command -v iw >/dev/null 2>&1; then
+    { apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q iw; } ||
+      printf 'iw could not be installed: going by the parts already known\n' >&2
+  fi
   python3 "$HERE/ftx_setup.py" setup-mode --conf "$CONF"
 fi
 if [ "$STANDARD" -eq 1 ] || [ "$OFFLINE" -eq 1 ]; then
@@ -1002,6 +1008,8 @@ for old in /etc/systemd/network/15-ftx-mesh-*.network; do
   rm -rf "/etc/systemd/system/wpa_supplicant@$m.service.d"
   rm -f "/etc/systemd/system/sys-subsystem-net-devices-$m.device.wants/wpa_supplicant@$m.service"
 done
+# With no adapter for it, the access point would only wait for one and fail.
+[ ! -s "$CONF/no-setup-wifi.txt" ] || units=$(printf '%s' "$units" | sed 's/ ftx-hostapd / /')
 # Word splitting is intended: units_on takes a unit list.
 # shellcheck disable=SC2086
 units_on $units
@@ -1014,6 +1022,16 @@ if [ -n "$HALOW" ]; then
 fi
 if [ "$STANDARD" -eq 1 ]; then
   say "installed in setup mode"
+fi
+if [ "$STANDARD" -eq 1 ] && [ -s "$CONF/no-setup-wifi.txt" ]; then
+  # B-28: without this the installer named a Wi-Fi that nothing makes.
+  printf '%s\n' "$(cat "$CONF/no-setup-wifi.txt")"
+  printf 'So this node has no setup Wi-Fi. After a reboot, use one of these:\n'
+  printf '  Plug in an adapter that can make one, and run this install again.\n'
+  printf '  On this node, open https://10.78.0.1/setup/\n'
+  printf '  From a computer on the same network: ssh -L 9443:10.78.0.1:443 USER@THIS-NODE\n'
+  printf '  and open https://localhost:9443/setup/ there.\n'
+elif [ "$STANDARD" -eq 1 ]; then
   printf 'After a reboot, join the Wi-Fi below and open https://ots.ftx.lan/setup/\n'
   [ ! -e "$CONF/ap-open" ] ||
     printf 'It is OPEN until you set its password there: do that first, at once.\n'

@@ -1291,6 +1291,39 @@ def test_mesh_radios_get_names_that_do_not_depend_on_probe_order(
     assert r.pin_mesh_links({"name": "x"}) == {"name": "x"}
 
 
+def test_another_adapter_gets_the_mesh_name_by_its_address(tmp_path: Path) -> None:
+    """B-28 and B-38: by driver, the name could land on the phones' adapter."""
+    link = {
+        "interface": "wmesh0",
+        "bearer": "wifi",
+        "driver": "ath9k_htc",
+        "address": "00:11:22:33:44:55",
+    }
+    out = tmp_path / "out"
+    secrets = {**MESH_TEST, "MESH_SAE": "example-only-mesh-key"}
+    r.render(dep(), {**node("mule-b"), "mesh_links": [link]}, secrets, out)
+    text = (out / "etc/systemd/network/10-ftx-wmesh0.link").read_text()
+    assert "\nPermanentMACAddress=00:11:22:33:44:55\n" in text
+    assert "\nDriver=" not in text
+    manifest = json.loads(next(out.rglob("node.json")).read_text())
+    assert manifest["mesh_drivers"] == {"wmesh0": "ath9k_htc"}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"driver": "x\nName=eth0", "address": "00:11:22:33:44:55"},
+        {"driver": "ath9k_htc", "address": "any\nName=eth0"},
+        {"driver": "ath9k_htc"},
+        {"bearer": "halow", "driver": "ath9k_htc", "address": "00:11:22:33:44:55"},
+    ],
+)
+def test_an_adapter_that_is_not_plain_is_refused(bad: dict[str, str]) -> None:
+    link = {"interface": "wmesh0", "bearer": "wifi", **bad}
+    with pytest.raises(r.DeploymentError):
+        r.check(dep(), {**node("mule-b"), "mesh_links": [link]})
+
+
 def test_networkmanager_leaves_every_mesh_radio_alone(tmp_path: Path) -> None:
     """BB-7: it took the mesh radio 10 s after it joined, on 2026-12-18."""
     n = {**node("mule-b"), "mesh_links": [{"interface": "wlan2", "bearer": "wifi"}]}
