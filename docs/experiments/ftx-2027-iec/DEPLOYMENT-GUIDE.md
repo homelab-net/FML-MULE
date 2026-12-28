@@ -669,6 +669,13 @@ Settings, TAK Server:
   the MULE by cable (Map settings, Import MBTiles) and shows radio positions on it; TAK users
   relayed from the server show in iTAK, not in the Meshtastic app.
 
+**Emergencies over LoRa** (*simulated only*). When someone raises an emergency in TAK,
+the gateway sends it at once, ahead of the chats, pins and positions that wait, and
+again after 15 seconds and after a minute. The other nodes show it once. Ending it
+goes the same way. The gateway sends its name, place and kind, and leaves out anything
+attached to it. People with only a Meshtastic radio do not see it. This does not make TAK an
+emergency service: keep the exercise's normal emergency means.
+
 **Map pins over LoRa, both ways** (*simulated only*: two simulated radios
 and the gateway's code; no phone app yet, owner test O-20). A pin, marker,
 route point or drawing that someone off the Wi-Fi drops in iTAK (through the
