@@ -288,6 +288,10 @@ RADIO_RESERVE = 2
 #: The radio reports its free places after each packet it is given, and by itself
 #: only once it was full. So with the reserve reached, try one packet this often.
 RADIO_RETRY_S = 5.0
+#: The last free place is an emergency's: anything else takes it only after this long,
+#: when the radio has surely sent some and only its report is old. With the place taken,
+#: ending an emergency took 12 to 14 s on two simulated radios (2026-12-28).
+LAST_PLACE_S = 10.0
 RADIO_POLL_S = 0.25
 #: How often the team marker's setting and the list of who is where are read again.
 TEAMS_READ_S = 5.0
@@ -2108,6 +2112,8 @@ class Gateway:
         )
         self.forwarder_count = itertools.count()
         self.teams_read = -math.inf
+        #: uid -> the packets of its newest state, sent or not
+        self.alert_packets: dict[str, set[bytes]] = {}
         self.for_radio: list[tuple[float, bytes, dict[str, Any]]] = []
         self.radio_sent = -math.inf
         # Notices to senders on this side (Translator._too_long).
@@ -2253,7 +2259,8 @@ class Gateway:
             return True  # not reported yet; sendData() does not wait either
         if status.free > (0 if urgent else RADIO_RESERVE):
             return True
-        return status.free > 0 and now - self.radio_sent >= RADIO_RETRY_S
+        wait = RADIO_RETRY_S if status.free > 1 else LAST_PLACE_S
+        return status.free > 0 and now - self.radio_sent >= wait
 
     def to_radio(self, now: float, payload: bytes, **kw: Any) -> None:  # noqa: ANN401
         """Send a packet, or hold it while the radio has no room."""
@@ -2295,6 +2302,9 @@ class Gateway:
             packets = atak_forwarder.outbound(
                 out.cot, lambda: random.getrandbits(24), out.apps
             )
+            if out.urgent:
+                self.drop_older_alert(out.uid)
+                self.alert_packets[out.uid] = set(packets)
             for packet in packets:
                 place = (0 if out.urgent else 1, next(self.forwarder_count))
                 self.forwarder_out.put_nowait((*place, packet))
@@ -2320,6 +2330,16 @@ class Gateway:
         )
         self.stats["to_lora"] += 1
         log("tak->lora", kind=out.kind, sender=out.callsign, to=out.to, dest=out.dest)
+
+    def drop_older_alert(self, uid: str) -> None:
+        """Take what still waits of this emergency's older state off the queue."""
+        old = self.alert_packets.pop(uid, set())
+        waiting = []
+        while not self.forwarder_out.empty():
+            waiting.append(self.forwarder_out.get_nowait())
+        for item in waiting:
+            if item[0] != 0 or item[2] not in old:
+                self.forwarder_out.put_nowait(item)
 
     async def tak_send(self, data: bytes, hold: bool = True) -> None:
         """Send to the server, or hold it while disconnected."""
