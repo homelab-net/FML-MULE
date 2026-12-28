@@ -190,6 +190,8 @@ jobs:
             --deployment /tmp/ftx-deployment.yml --node /tmp/ftx-node.yml \
             --maps /tmp/ftx-maps --browser-ui /tmp/ftx-ui/ftx-browser-ui.zip \
             --browser-ui-sha256 "$(cut -d ' ' -f1 /tmp/ftx-ui/ftx-browser-ui.zip.sha256)"
+      - name: Check the real broker drops the oldest message over the limit
+        run: sudo python3 test/ftx-2027-iec/queue_limit.py
       - name: Stage Chromium and verified exercise browser trust
         run: |
           sudo apt-get install -y -qq libnss3-tools

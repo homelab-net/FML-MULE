@@ -916,4 +916,5 @@ What each open row still needs (2026-12-27):
 - **After:** no crash in 40 phones leaving together, but 9 of them still left routes, in a
   run the desktop's Wi-Fi also cut. 20 phones left none in an earlier run. (3) has unit
   tests only: a trial beside the live service would have cut its phones off.
-- **Left:** (3) on a virtual node; why some of 40 still leave routes; B-50.
+- **Left:** (3) on a virtual node; why some of 40 still leave routes. B-50 limits what
+  such a queue can hold to 2,000 messages.

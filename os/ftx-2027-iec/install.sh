@@ -185,6 +185,14 @@ ListenStream=127.0.0.1:4369'
   systemctl start epmd.socket rabbitmq-server
 }
 
+# The broker keeps this until a mission reset, which sets it again itself. A takeover
+# (--configure) does not wait for it. Without it the node works, with longer queues.
+ots_queue_limit() {
+  [ "$OFFLINE" -eq 0 ] || return 0
+  "$HERE/queue-limit.sh" >/dev/null ||
+    echo "warning: no limit on the messages that wait for each phone" >&2
+}
+
 # keep_line FILE KEY [VALUE]: leave one KEY=VALUE line in FILE, at its end; without
 # VALUE leave none. The password files are not made again from anything, and one that
 # was written in place came back full of zeros after a power cut (2026-12-27).
@@ -631,6 +639,7 @@ if [ "$SOFT_ROLE" = authority ]; then
   else
     ots_bus
   fi
+  ots_queue_limit
 
   # The installer's own steps, from site-packages/opentakserver as upstream's
   # debian_installer.sh runs them, as the ots user with the generated secrets.
