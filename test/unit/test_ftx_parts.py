@@ -126,6 +126,53 @@ def test_an_adapter_without_an_address_still_gives_a_node_file_that_renders(
     assert all(x.get("address", "set") for x in links) and len(links) == 2
 
 
+NODE_JSON = {
+    "ap_interface": "wlan0",
+    "uplink_interface": "eth0",
+    "mesh_links": ["halow0", "wmesh0"],
+    "mesh_drivers": {"halow0": "morse", "wmesh0": "mt76x2u"},
+    "lora": True,
+}
+HERE_NOW = {
+    "wlan0": "brcmfmac",
+    "eth0": "bcmgenet",
+    "halow0": "morse",
+    "wmesh0": "mt76x2u",
+}
+
+
+def test_a_node_with_all_its_parts_says_nothing() -> None:
+    assert ftx_parts.missing(NODE_JSON, HERE_NOW, lora=True) == []
+    # Not read is not missing, and a node set up without a cable misses none.
+    assert ftx_parts.missing(NODE_JSON, None, lora=True) == []
+    no_cable = {**NODE_JSON, "uplink_interface": "setupnone0"}
+    assert ftx_parts.missing(no_cable, HERE_NOW, lora=True) == []
+
+
+@pytest.mark.parametrize(
+    ("gone", "part", "effect"),
+    [
+        ("wlan0", "Wi-Fi adapter for phones", "Phones cannot join"),
+        ("halow0", "HaLow radio", "cannot be reached"),
+        ("wmesh0", "Wi-Fi link adapter", "cannot be reached"),
+        ("eth0", "network port", "radio links still work"),
+    ],
+)
+def test_a_missing_part_is_named_with_its_effect_and_what_to_do(
+    gone: str, part: str, effect: str
+) -> None:
+    left = {k: v for k, v in HERE_NOW.items() if k != gone}
+    (said,) = ftx_parts.missing(NODE_JSON, left, lora=True)
+    assert part in said and gone in said and effect in said
+    assert "lug" in said  # and what to do
+
+
+def test_a_swapped_adapter_and_a_missing_lora_radio_are_said() -> None:
+    swapped = {**HERE_NOW, "wmesh0": "ath9k_htc"}
+    said = ftx_parts.missing(NODE_JSON, swapped, lora=False)
+    assert "different kind" in said[0] and "LoRa radio is missing" in said[1]
+
+
 def test_names_from_the_system_are_escaped(bench: Bench, tmp_path: Path) -> None:
     bench.add("wlan0", "brcmfmac", AP_ONLY, "sdio")
     assert "<script>" not in parts(bench, tmp_path).form("<script>")

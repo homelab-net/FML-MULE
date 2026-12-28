@@ -3836,6 +3836,23 @@ def test_the_parts_page_changes_the_node_that_is_set_up(tmp_path: Path) -> None:
     assert "mesh_links" not in node
 
 
+def test_the_host_page_says_when_a_part_is_gone(tmp_path: Path) -> None:
+    conf = tmp_path / "host"
+    su.write_conf(conf, *su.host_config("Ex", "W", "a-long-admin-pw"))
+    wiz = _wizard(tmp_path, conf, [].append)
+    wiz.sys_net = _sysfs(tmp_path / "sys", {"wlan0": "brcmfmac", "eth0": "bcmgenet"})
+    made = {
+        "ap_interface": "wlan0",
+        "uplink_interface": "eth0",
+        "mesh_links": ["halow0"],
+        "mesh_drivers": {"halow0": "morse"},
+    }
+    (conf / "node.json").write_text(json.dumps(made))
+    assert "HaLow radio (halow0) is missing" in wiz.home("x").decode()
+    (conf / "node.json").write_text(json.dumps({**made, "mesh_links": []}))
+    assert "A part is missing" not in wiz.home("x").decode()
+
+
 def test_setup_mode_uses_the_adapter_that_can_make_a_wifi(tmp_path: Path) -> None:
     import yaml
 

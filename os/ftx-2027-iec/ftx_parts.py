@@ -178,6 +178,49 @@ class Parts:
         )
 
 
+def missing(
+    node: dict[str, Any], modules: dict[str, str | None] | None, lora: bool
+) -> list[str]:
+    """Say which parts this node was set up with and no longer has, and what to do.
+
+    ``node`` is node.json, ``modules`` each interface's driver now. Nothing is said
+    when they could not be read: the status page shows that as unknown.
+    """
+    said = []
+    if modules is not None:
+        drivers = node.get("mesh_drivers") or {}
+        phones, cable = node.get("ap_interface"), node.get("uplink_interface")
+        if phones and phones not in modules:
+            said.append(
+                f"The Wi-Fi adapter for phones ({phones}) is missing. Phones cannot "
+                "join here. Plug it in, then restart this node."
+            )
+        for name in node.get("mesh_links") or []:
+            halow = drivers.get(name) == ftx_hardware.HALOW
+            what = "HaLow radio" if halow else "Wi-Fi link adapter"
+            if name not in modules:
+                said.append(
+                    f"The {what} ({name}) is missing. Other nodes cannot be reached "
+                    "by it. Plug it in, then restart this node."
+                )
+            elif modules[name] and drivers.get(name) not in (None, modules[name]):
+                said.append(
+                    f"The {what} ({name}) is a different kind now, so the link may "
+                    "not work. Put the first one back, or set this node up again."
+                )
+        if cable and cable != SETUP_UPLINK and cable not in modules:
+            said.append(
+                f"The network port ({cable}) is missing. The radio links still work. "
+                "If you use the cable, plug the port in, then restart this node."
+            )
+    if node.get("lora") and not lora:
+        said.append(
+            "The LoRa radio is missing. Messages cannot cross by LoRa, and people "
+            "with only a Meshtastic radio are cut off. Plug it in."
+        )
+    return said
+
+
 def _links_said(halow: bool, wifi: dict[str, str] | None, cable: str | None) -> str:
     ways = [
         *(["HaLow"] if halow else []),

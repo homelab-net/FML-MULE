@@ -1754,6 +1754,7 @@ from ftx_durable import publish_record, sync_directory  # noqa: E402
 
 sys.path.insert(0, str(HERE.parents[1]))
 from mule.sysfs import NETWORK_ROOT as SYS_NET  # noqa: E402
+from mule.sysfs import network_modules  # noqa: E402
 
 
 def detect_mesh_links(sys_net: Path = SYS_NET) -> list[dict[str, str]] | None:
@@ -3899,7 +3900,7 @@ class Wizard:
                 f"<h3>Not handed over</h3><p class=bad>{html.escape(why)}.</p>"
                 "<p>This node is still the TAK host.</p>"
             )
-        needs += [self._nodes_html(csrf), self._callsign_html()]
+        needs += [self._parts_html(), self._nodes_html(csrf), self._callsign_html()]
         if not clock_set:
             needs.append(
                 "<h3>Clock not set</h3><p>Host clock: not checked yet. Set it from "
@@ -4038,6 +4039,20 @@ class Wizard:
         """Show the accounts on a page of their own."""
         body = self._accounts_html(csrf) or "<p>No accounts yet.</p>"
         return page("People", card(body), link="<a href=./>Back</a>")
+
+    def _parts_html(self) -> str:
+        """Say which part this node was set up with is gone, or nothing."""
+        try:
+            node = json.loads(((self.conf or Path()) / "node.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            return ""
+        gone = ftx_parts.missing(
+            node, network_modules(self.sys_net), bool(self.radios())
+        )
+        if not gone:
+            return ""
+        lines = "".join(f"<p class=bad>{html.escape(line)}</p>" for line in gone)
+        return f"<h3>A part is missing</h3>{lines}"
 
     def _radios_html(self, csrf: str) -> str:
         url_file = self.conf / CHANNEL_URL_FILE if self.conf else None
