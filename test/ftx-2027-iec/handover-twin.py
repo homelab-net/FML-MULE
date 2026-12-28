@@ -127,8 +127,10 @@ class Lab:
         with tarfile.open(self.held / rp.SNAPSHOT) as tar:
             dump = tar.extractfile("ots.dump")
             assert dump is not None
-            self.promoted.append((time.monotonic(), dump.read().decode().split()))
+            accounts = dump.read().decode().split()
+        # Saved first, as ftx_replica.promote does: hand_over returns on the next line.
         rp.write_epoch(number + 1, self.sides["standby"].state)
+        self.promoted.append((time.monotonic(), accounts))
         return number + 1
 
     def check(self) -> dict[str, Any]:
