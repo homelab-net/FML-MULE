@@ -913,8 +913,13 @@ What each open row still needs (2026-12-27):
 - **Fix:** (1) the socket under TLS is shut instead; (2) 60 s; (3) the service takes every
   phone's group routes away at its start, when nobody is connected. Direct messages still
   wait for a phone that is away.
-- **After:** no crash in 40 phones leaving together, but 9 of them still left routes, in a
-  run the desktop's Wi-Fi also cut. 20 phones left none in an earlier run. (3) has unit
-  tests only: a trial beside the live service would have cut its phones off.
-- **Left:** (3) on a virtual node; why some of 40 still leave routes. B-50 limits what
-  such a queue can hold to 2,000 messages.
+- **A fourth cause, found later that day in the logs:** the Wi-Fi stopped under 23 phones. For
+  9 of them the broker's thread was stuck sending to the phone that had left, and that thread
+  is the one that takes the routes away. Each process waited its 60 s and ended without doing
+  it; the broker logged 9 connections cut at that second. The link is now shut first, which
+  frees the thread.
+- **After:** no crash in 40 phones leaving together, and 20 phones left no routes. The fourth
+  fix, and clearing at the start, have unit tests only.
+- **Left:** 40 phones that lose the Wi-Fi together, with the fourth fix; clearing at the start,
+  on a virtual node. B-50 limits such a
+  queue to 2,000 messages.

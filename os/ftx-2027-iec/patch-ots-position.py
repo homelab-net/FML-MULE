@@ -340,6 +340,13 @@ END_SESSION = """            # FTX: a newer session of this phone keeps its rout
                 ),
             )
 """  # noqa: E501
+#: Put before END_SESSION. The broker's thread may be stuck sending to the phone
+#: that left, and it is the one that takes the phone's routes away (BB-112).
+LET_GO = """            # FTX: free the broker's thread from a phone that left.
+            from opentakserver.ftx_channel import hang_up as ftx_hang_up
+
+            ftx_hang_up(self.request)
+"""
 #: EudHandler.handle_cot, where it passes an event on. A phone is known from its
 #: first position; OpenTAKServer drops what it sends before that (BB-57).
 PUBLISH = """                db.session.close()
@@ -428,6 +435,8 @@ def patch_eud_handler(source: str) -> str:
         if source.count(old) != 1:
             raise ValueError("pinned OTS EUD handler source differs")
         source = source.replace(old, new, 1)
+    if LET_GO not in source:
+        source = source.replace(END_SESSION, LET_GO + END_SESSION, 1)
     if ARRIVED_MARKER not in source:
         source = source.replace(ARRIVED_ANCHOR, ARRIVED_ANCHOR + ARRIVED_MARKER, 1)
     if FIX_MARKER not in source:

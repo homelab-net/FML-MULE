@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
+import queue
 import socket
 import ssl
 import subprocess
 import threading
+import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -261,4 +263,37 @@ def test_a_hang_up_never_shows_the_reader_encrypted_bytes(tmp_path: Path) -> Non
             read.append(part)
     assert b"".join(read) in (b"<event/>", b"")
     link.close()
+    phone.close()
+
+
+def test_a_loop_stuck_sending_to_a_phone_that_left_still_ends_its_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-112: 9 of 23 phones kept their routes when the Wi-Fi stopped under them."""
+    monkeypatch.setattr(fc, "FINISH_S", 3)
+    link, phone = _tls_pair(tmp_path)
+    work: queue.Queue = queue.Queue()
+    broker, told, stuck = _Broker({"UID": 1}), [], threading.Event()
+
+    def send_on() -> None:  # as EudHandler.on_message: nobody reads the other end
+        stuck.set()
+        with contextlib.suppress(OSError):
+            while True:
+                link.send(b"x" * 65536)
+
+    def run() -> None:
+        while not broker.closed:
+            work.get()()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    work.put(send_on)
+    assert stuck.wait(2)
+    time.sleep(0.2)
+    loop = SimpleNamespace(add_callback_threadsafe=work.put)
+    channel = fc.LoopChannel(broker, loop, thread)
+    fc.hang_up(link)  # what patch-ots-position.py puts first
+    fc.end_session(channel, "UID", BINDINGS, lambda: told.append(1))
+    assert [e for _, e, _ in broker.unbound] == ["groups", "missions"]
+    assert told == [1]
     phone.close()
