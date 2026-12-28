@@ -213,7 +213,8 @@ Not tested: the open Wi-Fi and setting its password on a node, a phone,
 (backlog B-16).
 
 **By cable or by radio.** A client in setup mode asks the host over its
-Ethernet port (`eth0` on a Pi, else the one step 2 names), speaking batman-adv on it because the host's port is a
+Ethernet port (`eth0` on a Pi, else the one step 2 names),
+speaking batman-adv on it because the host's port is a
 mesh link, or over its mesh radio. For the cable, join each client over a short
 Ethernet cable between the two Pis. The cable is not a loop for batman-adv, but
 do not count on it as a backup path until the bench has shown it carries
