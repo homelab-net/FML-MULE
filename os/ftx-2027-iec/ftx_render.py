@@ -153,8 +153,11 @@ WIFI_PSK_MIN, WIFI_PSK_MAX = 8, 63
 #: VERIFICATION-AND-BACKLOG.md section 4), and every relay hop sends it again.
 #: Firmware 2.7.26 stops some sends above 40 % channel use (airtime.h
 #: max_channel_util_percent). Ten phones every 60 s through two relays would
-#: need about 50 %; every 120 s, about 25 %. The gateway's own default is 60 s.
-LORA_PLI_INTERVAL_S = 120
+#: need about 50 %; every 120 s, about 25 %. So one position each 12 s, shared by
+#: everyone: 10 phones get 120 s each, 5 or fewer get 60 s, and more people wait
+#: longer (fml-lora-gw.py --pli-spacing; Program Owner, 2026-12-27).
+LORA_PLI_INTERVAL_S = 60
+LORA_PLI_SPACING_S = 12
 
 #: OpenTAKServer's mutual-TLS CoT port, the one phones and the gateway use
 #: (templates/nginx-ots.conf and the eud_handler_ssl unit).
@@ -1048,6 +1051,7 @@ def values_for(
             # so a replacement radio needs no new unit (B-22).
             f"--dev {RADIO_LINK} --channel {lora['channel_name']} "
             f"--allow-primary --pli-interval {LORA_PLI_INTERVAL_S}"
+            f" --pli-spacing {LORA_PLI_SPACING_S}"
             " --pins-iphone-only /etc/fml-ftx/pins-iphone-only"
             + (" --relay-node-positions" if lora.get("relay_node_positions") else "")
         )

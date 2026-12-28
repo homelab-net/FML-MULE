@@ -916,3 +916,44 @@ pi-mule-1 held 108,036 positions from six days, so the search has a limit.
 
 `SIMULATED`, as BB-109: 16 people who had disconnected were drawn at once, "10 min ago"
 and "7 h ago" beside their names.
+
+## BB-111: Phones connect slowly and chat is late once the host has a long history
+
+- **Seen:** 2026-12-27, pi-mule-1, `SIMULATED` phones, its clock held at 600 MHz by low
+  voltage. With 10 phones, 80 of 89 chat deliveries took over 15 s.
+- **Causes:** (1) OpenTAKServer 1.8.4 has no index on its message history (`cot`) but the
+  row number, and each phone that connects has all of it read several times; the host held
+  118,853 messages. The longest search is ours (`ftx_presence.py`, `_missed_points`).
+  (2) Each phone's process loaded modules and prepared queries from nothing: 4.0 s of
+  processor time. (3) The nodes' port checks each cost the same start, 1.6 s.
+- **Fix:** three indexes made by the installer. The longest search went from 783 to 4 ms; it
+  needed the third, which holds 221 rows. The service gets ready once, before the first
+  phone (`ftx_warm.py`): 1.6 s a phone. A caller that hangs up without a word ends
+  before any of it: 0.3 s.
+- **After, same Pi, same clock:** 20 phones, 0 of 361 late, the slowest ready in 7 s
+  (55 of 309 late and 31 s with two indexes only). 40 phones: 5 of 437 late in one run,
+  39 of 354 and 233 of 687 in others, so 40 is over what this Pi carries at 600 MHz.
+- **Left:** installed on no node yet; a run at full clock on good power.
+
+## BB-112: Messages pile up for phones that are gone
+
+- **Seen:** 2026-12-27, pi-mule-1: 151,824 messages in the queues of 67 test phones that
+  had left. The broker copied every later message into each, and keeps one for a day.
+- **Causes:** (1) `ftx_channel.hang_up` used `SSLSocket.shutdown`, which drops the TLS
+  layer. The reader then got encrypted bytes, crashed on them (`UnicodeDecodeError`, 23 in
+  five days on the live service), and never took the phone's routes away. (2) A session had
+  5 s to do so, too short while many leave a busy host. (3) Stopping the service with
+  phones connected leaves theirs.
+- **Fix:** (1) the socket under TLS is shut instead; (2) 60 s; (3) the service takes every
+  phone's group routes away at its start, when nobody is connected. Direct messages still
+  wait for a phone that is away.
+- **A fourth cause, found later that day in the logs:** the Wi-Fi stopped under 23 phones. For
+  9 of them the broker's thread was stuck sending to the phone that had left, and that thread
+  is the one that takes the routes away. Each process waited its 60 s and ended without doing
+  it; the broker logged 9 connections cut at that second. The link is now shut first, which
+  frees the thread.
+- **After:** no crash in 40 phones leaving together, and 20 phones left no routes. The fourth
+  fix, and clearing at the start, have unit tests only.
+- **Left:** 40 phones that lose the Wi-Fi together, with the fourth fix; clearing at the start,
+  on a virtual node. B-50 limits such a
+  queue to 2,000 messages.

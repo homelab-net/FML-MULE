@@ -205,6 +205,8 @@ def teardown(
         run(["rabbitmqctl", "stop_app"])
         run(["rabbitmqctl", "reset"])
         run(["rabbitmqctl", "start_app"])
+        # The reset forgot this too, and --configure does not set it.
+        run([str(INSTALL.with_name("queue-limit.sh"))])
     for path in p.delete:
         _remove(path)
     for path in p.truncate:

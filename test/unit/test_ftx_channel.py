@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import queue
+import socket
+import ssl
+import subprocess
 import threading
+import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -218,3 +224,76 @@ def test_a_failed_write_wakes_the_reader_and_raises_nothing() -> None:
     near.close()
     fc.hang_up(near)  # already dead
     far.close()
+
+
+def _tls_pair(folder: Path) -> tuple[ssl.SSLSocket, ssl.SSLSocket]:
+    cert, key = folder / "cert.pem", folder / "key.pem"
+    subprocess.run(  # noqa: S603 - fixed arguments
+        [  # noqa: S607 - the test machine's own openssl
+            "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+            "ec_paramgen_curve:prime256v1", "-nodes", "-subj", "/CN=test",
+            "-days", "1", "-keyout", str(key), "-out", str(cert),
+        ],
+        check=True,
+        capture_output=True,
+    )  # fmt: skip
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(cert, key)
+    client = ssl.create_default_context(cafile=str(cert))
+    client.check_hostname = False
+    near, far = socket.socketpair()
+    link = server.wrap_socket(near, server_side=True, do_handshake_on_connect=False)
+    greeting = threading.Thread(target=link.do_handshake)
+    greeting.start()
+    phone = client.wrap_socket(far)
+    greeting.join(5)
+    return link, phone
+
+
+def test_a_hang_up_never_shows_the_reader_encrypted_bytes(tmp_path: Path) -> None:
+    """BB-112: they crashed the reader, and the phone's routes stayed for a day."""
+    link, phone = _tls_pair(tmp_path)
+    phone.sendall(b"<event/>")
+    fc.hang_up(link)
+    read = []
+    # EudHandler.handle reads until nothing comes or recv fails ("except
+    # Exception ... break"); both end the session as they should.
+    with contextlib.suppress(OSError):
+        while part := link.recv(100):
+            read.append(part)
+    assert b"".join(read) in (b"<event/>", b"")
+    link.close()
+    phone.close()
+
+
+def test_a_loop_stuck_sending_to_a_phone_that_left_still_ends_its_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BB-112: 9 of 23 phones kept their routes when the Wi-Fi stopped under them."""
+    monkeypatch.setattr(fc, "FINISH_S", 3)
+    link, phone = _tls_pair(tmp_path)
+    work: queue.Queue = queue.Queue()
+    broker, told, stuck = _Broker({"UID": 1}), [], threading.Event()
+
+    def send_on() -> None:  # as EudHandler.on_message: nobody reads the other end
+        stuck.set()
+        with contextlib.suppress(OSError):
+            while True:
+                link.send(b"x" * 65536)
+
+    def run() -> None:
+        while not broker.closed:
+            work.get()()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    work.put(send_on)
+    assert stuck.wait(2)
+    time.sleep(0.2)
+    loop = SimpleNamespace(add_callback_threadsafe=work.put)
+    channel = fc.LoopChannel(broker, loop, thread)
+    fc.hang_up(link)  # what patch-ots-position.py puts first
+    fc.end_session(channel, "UID", BINDINGS, lambda: told.append(1))
+    assert [e for _, e, _ in broker.unbound] == ["groups", "missions"]
+    assert told == [1]
+    phone.close()

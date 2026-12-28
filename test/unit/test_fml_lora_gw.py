@@ -2060,6 +2060,80 @@ def test_every_phone_over_the_airtime_budget_gets_a_turn(
         assert len(inside) <= gw.PLI_BUDGET
 
 
+def _shared(phones: int, radios: int = 0, now: float = 0.0) -> gw.Translator:
+    """Return a gateway with the FTX's spacing that has heard these people."""
+    t = gw.Translator("own", frozenset({"All Chat Rooms"}), "tak", 60.0)
+    t.pli_spacing_s = 12.0
+    for i in range(phones):
+        t.from_tak(pli_xml(f"cs{i}", f"uid-{i}"), now)
+    for i in range(radios):
+        t.from_lora(gw.LoraIn("text", f"!0000000{i}", f"radio{i}", text="hi"), now)
+    return t
+
+
+@pytest.mark.parametrize(
+    ("phones", "radios", "every"),
+    [(1, 0, 60), (5, 0, 60), (10, 0, 120), (16, 0, 192), (16, 4, 288), (90, 0, 600)],
+)
+def test_more_people_and_lora_only_people_slow_the_positions(
+    phones: int, radios: int, every: float
+) -> None:
+    """Program Owner, 2026-12-27: often for a few, less often for many."""
+    assert _shared(phones, radios).pli_every(0.0) == every
+
+
+def test_one_position_waits_for_the_shared_interval() -> None:
+    t = _shared(16, 4)
+    assert t.from_tak(pli_xml("cs0", "uid-0"), 287) == []
+    assert isinstance(only(t.from_tak(pli_xml("cs0", "uid-0"), 288)), gw.LoraOut)
+
+
+def test_a_person_on_wifi_with_a_radio_is_not_lora_only() -> None:
+    t = _shared(10)
+    t.from_lora(gw.LoraIn("pli", "!0000000a", "cs1", uid="uid-1", point=(1, 1, 0)), 1)
+    assert t.pli_every(1.0) == 120
+
+
+def test_one_radio_counts_once_whatever_it_sends() -> None:
+    t = _shared(10)
+    me = {"node": "!0000000a", "callsign": "solo"}
+    t.from_lora(gw.LoraIn("text", text="hi", **me), 1)
+    t.from_lora(gw.LoraIn("pli", uid="uid-solo", point=(1, 1, 0), **me), 2)
+    t.from_lora(gw.LoraIn("text", text="again", **me), 3)
+    t.from_lora(gw.LoraIn("pli", source="gps", point=(1, 1, 0), **me), 4)
+    assert t.pli_every(5.0) == 144
+
+
+def test_people_who_left_give_their_airtime_back() -> None:
+    t = _shared(16, 4)
+    assert t.pli_every(gw.PHONE_COUNTS_S + 1) == 96  # the radios still count
+    assert t.pli_every(gw.RADIO_COUNTS_S + 1) == 60
+
+
+def test_without_a_spacing_the_interval_is_fixed() -> None:
+    t = _shared(40, 4)
+    t.pli_spacing_s = 0.0
+    assert t.pli_every(0.0) == t.pli_interval_s
+
+
+def test_the_shared_budget_holds_the_same_airtime_at_every_size() -> None:
+    for phones in (5, 25, 40):
+        t = _shared(0)
+        sent = [
+            now
+            for now in range(1800)
+            for i in range(phones)
+            if now % 10 == i % 10
+            for act in t.from_tak(pli_xml(f"cs{i}", f"uid-{i}"), now)
+            if isinstance(act, gw.LoraOut)
+        ]
+        window = gw.PLI_BUDGET * t.pli_spacing_s
+        for start in sent:
+            inside = [at for at in sent if start <= at < start + window]
+            assert len(inside) <= gw.PLI_BUDGET
+        assert len(sent) >= 1800 / t.pli_spacing_s / 2  # the air is not left idle
+
+
 def test_phones_that_left_the_queue_hold_no_airtime_for_long() -> None:
     t = tr()
     for i in range(4 * gw.PLI_BUDGET):  # sent once each, then gone
