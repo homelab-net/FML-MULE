@@ -25,7 +25,8 @@ before any sale.
 
 | Target | Equipment | What it can give | Can our own people be ruled out? |
 | --- | --- | --- | --- |
-| Meshtastic, same channel settings | None new: the LoRa radios we have | An area, from signal strength at many places | Yes, by radio ID |
+| Meshtastic, our own channel | None new: the LoRa radios we have | An area, from signal strength at many places | Yes, by radio ID |
+| Meshtastic, strangers on our channel setting | Probably none new, by the radio's log (see below). Otherwise a second LoRa radio | An area, from signal strength at many places | Yes, by radio ID |
 | Other sub-GHz, 902 to 928 MHz | Receiver and directional antenna | A bearing by hand | Partly: our own radios are in this band too |
 | Wi-Fi and Bluetooth | A small receiver with a directional antenna on an ESD | A bearing and an area, at short range | Yes for phones on our Wi-Fi, by address. Bluetooth: not yet known |
 | VHF and UHF handhelds | The NESDR SMArt v5 we own and a directional antenna, or a five-channel direction finder such as KrakenSDR | A bearing by hand, or live bearings | Not by ID: analog voice carries none we can count on. Only by time and place |
@@ -49,6 +50,42 @@ before any sale.
   MHz.
 - **Two mules are not enough by signal strength.** They say which is nearer. An area takes three
   or more places, or one receiver that moves. Two bearings that cross give an area.
+
+## When LoRa is the only path
+
+**Listening still works.** VHF, UHF, Wi-Fi and Bluetooth have their own receivers, so they do not
+depend on which path the mesh uses. LoRa only has to carry the result: time, place, band, bearing
+and strength. The mule boils many measurements down to one report first.
+
+- **The LoRa radio cannot do the listening for them.** It is tuned to one 915 MHz channel.
+- **It shares airtime with positions.** The proposed limit is one position every 12 s for everyone
+  together, so one bearing a minute would take one of five places.
+- **The mule's own radio may hear strangers without relaying them.** A node's radio is set to
+  `LOCAL_ONLY`, and the firmware then drops a broadcast it cannot decrypt before the gateway sees
+  it (`RoutingModule.cpp`: "if (!maybePKI) return false;"). But firmware 2.7.26 first writes a
+  "Lora RX" log line for every packet (`RadioLibInterface.cpp`), with the sender's number,
+  strength, noise ratio and hop counts, and "encrypted" in place of the message. The setting
+  `debug_log_api_enabled` sends the log to the gateway. Relaying stays as it is. The log also
+  carries text the radio can read, so the gateway must keep only those lines. Tried on pi-mule-2's
+  RAK4631 on 2026-12-28 for 150 s: the log named both packets that pi-mule-1's radio sent, marked
+  "encrypted", with hop counts, noise ratio and -46 dBm, the same two the radio handed over the
+  usual way. The setting was put back. No stranger's radio was heard, so that case is still from
+  the source only.
+- **If that fails:** a small change to the firmware, which is GPL-3.0 and would be ours to
+  maintain, or a second radio set to `CLIENT_MUTE` and `ALL`. Setting the mule's own radio to
+  `CLIENT_MUTE` would hear strangers too, but it would stop relaying our own people.
+- **It hears one channel setting at a time,** and nothing while the mule itself sends.
+- **Someone reached only by LoRa** would get the marker, not the shaded area.
+
+## Who can report
+
+- **Another mule:** by itself, once this is built. It needs the same software and nothing set by
+  hand.
+- **A person in TAK, today:** by hand. A marker or a drawing with a note, such as "UHF voice,
+  bearing 240", reaches everyone who is connected. Over LoRa, only the marker is built to cross.
+- **A person's own Meshtastic radio:** not by itself. As far as we know, neither TAK nor the
+  Meshtastic app sends the strength of what the radio hears to the TAK server. It would take an
+  ATAK plugin or an app of our own, and iTAK is not known to take plugins.
 
 ## From measurements to the TAK map
 
@@ -77,10 +114,10 @@ known false match can be dismissed for everyone.
    Work out the area afterward and measure how far off it is. No new equipment, nothing on the
    map.
 2. **Change request and legal review.**
-3. **Meshtastic area on the map**, for radios we own.
-4. **Wi-Fi and Bluetooth ESD** with a directional antenna, and drone Remote ID.
-5. **VHF and UHF:** first a person with the NESDR SMArt v5 and a directional antenna, typing a
+3. **Meshtastic area on the map**, for radios we own, then strangers.
+4. **VHF and UHF:** first a person with the NESDR SMArt v5 and a directional antenna, typing a
    bearing into a page. Then a direction finder that sends bearings by itself.
+5. **Wi-Fi and Bluetooth ESD** with a directional antenna, and drone Remote ID.
 
 **Software that exists.** A converter already sends [KrakenSDR bearings to
 TAK](https://www.rtl-sdr.com/a-krakensdr-to-tak-interface-converter/), one line at a time. Most
@@ -94,12 +131,9 @@ which matters for a product that is sold.
 - How a mule's own transmitters affect a receiver beside it. An ESD probably has to stand apart.
 - How each sensor learns which way it points. A bearing is only as good as its compass.
 - Whether iTAK draws the shaded area. The marker is there in case it does not.
-- Whether the gateway's radio passes on packets from channels it has no key for.
+- Whether the radio's log keeps up when the channel is busy, and what it costs the gateway.
 
-## Questions for the Program Owner
+## Decided by the Program Owner, 2026-12-28
 
-1. Should an area appear on everyone's map at once, or on the administrator's first? Proposed: at
-   once, marked unknown and as an estimate.
-2. Which comes first after Meshtastic: Wi-Fi and Bluetooth, or VHF and UHF? Proposed: VHF and UHF
-   by hand if search and rescue teams are the first customers, because the receiver is already
-   owned.
+1. An area appears on everyone's map at once, marked unknown and as an estimate.
+2. After Meshtastic come VHF and UHF, then Wi-Fi and Bluetooth.
