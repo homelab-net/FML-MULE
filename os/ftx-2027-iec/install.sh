@@ -360,7 +360,9 @@ if [ "$STANDARD" -eq 1 ]; then
   # ftx_hardware.py asks iw which adapter can make the setup Wi-Fi. A kit has
   # installed it already; with no network it goes by the parts it knows.
   if [ -z "$KIT" ] && ! command -v iw >/dev/null 2>&1; then
-    { apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q iw; } ||
+    apt-get update -q || true
+    # One package list a line: ftx_freeze.py reads the names from here for the kit.
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q iw ||
       printf 'iw could not be installed: going by the parts already known\n' >&2
   fi
   python3 "$HERE/ftx_setup.py" setup-mode --conf "$CONF"
