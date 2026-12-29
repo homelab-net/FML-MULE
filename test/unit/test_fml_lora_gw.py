@@ -18,6 +18,7 @@ import itertools
 import json
 import math
 import random
+import re
 import socket
 import sys
 import time
@@ -844,6 +845,8 @@ def test_a_radio_fix_carries_the_time_the_radio_took_it() -> None:
     ev = ET.fromstring(out.xml)  # noqa: S314 (built by the module under test)
     assert ev.get("time") == gw.cot_time(at=took)
     assert ev.get("stale") == gw.cot_time(gw.NODE_STALE_S, at=took)
+    heard = time.strftime("%H:%M", time.localtime(took))
+    assert ev.findtext("detail/remarks").endswith(f"Position last heard {heard}")
     late = gw.LoraIn(
         "pli",
         NODE,
@@ -2916,7 +2919,7 @@ def test_the_mules_send_their_own_pins_over_lora() -> None:
     ]
     ev = gw.parse_cot(pins[0].cot)
     assert ev.find("detail/contact").get("callsign") == "mule-1"
-    assert ev.findtext("detail/remarks") == "Near a phone"
+    assert re.fullmatch(r"Near a phone \d\d:\d\d", ev.findtext("detail/remarks"))
     old = gw.build_node_place("129b03", {**place, "live": False, "here": False}, set())
     small = gw.small_mule_pin(gw.parse_cot(old))
     said = time.strftime("%H:%M", time.localtime(place["at"]))
@@ -2935,6 +2938,29 @@ def test_the_mules_send_their_own_pins_over_lora() -> None:
     assert t.mule_pins(markers, later) == []
     t.pin_times = []
     assert len(t.mule_pins(markers, later)) == len(markers)
+
+
+def test_a_mule_that_moves_or_someone_new_out_there_brings_the_pins_sooner() -> None:
+    """B-70: hourly when still (Program Owner, 2026-12-29), else in 10 minutes."""
+    t = tr()
+
+    def pins(lat: float, now: float) -> int:
+        place = {"name": "mule-1", "here": True, "live": True, "at": 1_800_000_000}
+        place |= {"point": [lat, -104.5, 1900.0], "phone": "Pegleg", "dbm": -60}
+        return len(t.mule_pins([gw.build_node_place("980280", place, set())], now))
+
+    soon = gw.MULE_PIN_SOON_S
+    assert pins(38.5, 0.0) == 1
+    assert pins(38.5005, soon) == 0  # 56 m
+    assert pins(38.501, soon - 1) == 0  # 111 m, too soon
+    assert pins(38.501, soon) == 1
+    radio = gw.LoraIn("text", "!0000000a", "solo", text="hi")
+    t.from_lora(radio, soon + 10)
+    assert pins(38.501, 2 * soon - 1) == 0
+    assert pins(38.501, 2 * soon) == 1
+    t.from_lora(radio, 2 * soon + 10)  # heard again: nothing new
+    assert pins(38.501, 3 * soon) == 0
+    assert pins(38.501, 2 * soon + gw.MULE_PIN_S) == 1
 
 
 def _epoch(stamp: str) -> float:

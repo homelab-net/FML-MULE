@@ -149,10 +149,18 @@ BROADCAST_NUM = 0xFFFFFFFF
 #: One interval for every mule and radio that lies still (Program Owner,
 #: 2026-12-29): each mule's pin goes over LoRa this often (B-68), and a radio is
 #: set to it (ftx_radio.POSITION_EVERY_S, B-70).
-MULE_PIN_S = 600.0
-#: How long either stays fresh on the TAK map: two and a half turns, so that one
-#: lost on the air changes nothing.
+MULE_PIN_S = 3600.0
+#: A mule that has moved this far is sent sooner, at most this often: half as often
+#: as a radio (ftx_radio.MOVED_M, MOVED_EVERY_S), as a mule's pin takes about 4 s on
+#: the air and a radio's position 0.7 s. So is every mule when someone on radio only
+#: is heard anew: they should not wait an hour for them.
+MULE_MOVED_M, MULE_PIN_SOON_S = 100.0, 600.0
+#: How long a radio's marker, and a mule's on LoRa, stays fresh on the TAK map: two
+#: and a half turns, so that one lost on the air changes nothing. Each says when it
+#: was last heard, as the marker of a radio that has gone looks the same until then.
 NODE_STALE_S = 2.5 * MULE_PIN_S
+#: A mule's marker on Wi-Fi is sent every PLACES_S, so it needs no such time.
+PLACE_STALE_S = 900.0
 #: A radio's fix stamped more than this far ahead of the gateway's clock is not
 #: believed; the relay time is used instead. Clock steps of a few seconds
 #: between a GPS radio and a chrony-fed node are expected.
@@ -270,9 +278,8 @@ LORA_ONLY_WEIGHT = 2
 #: The longest interval. Past this a position says little about where someone is.
 PLI_SLOWEST_S = 600.0
 #: A phone counts this long after it was last heard, and a LoRa-only person this
-#: long: three turns of a still radio set up by a mule (ftx_radio.POSITION_EVERY_S),
-#: so one may lose two. One not set up by a mule may send only once an hour
-#: (firmware 2.7.26, Default.h, default_broadcast_interval_secs).
+#: long. A radio that lies still sends once an hour (ftx_radio.POSITION_EVERY_S), so
+#: it may drop out of the count between turns: it then uses next to no air.
 PHONE_COUNTS_S = 300.0
 RADIO_COUNTS_S = 1800.0
 #: Positions put on LoRa per pli_interval_s, every sender together: half the
@@ -556,7 +563,10 @@ def build_node_position(
     src = "USER" if fixed else "GPS"
     ET.SubElement(det, "precisionlocation", {"geopointsrc": src, "altsrc": src})
     what = "fixed position typed into the radio" if fixed else "radio GPS position"
-    ET.SubElement(det, "remarks").text = f"Meshtastic radio, {what}, via LoRa"
+    heard = time.strftime("%H:%M", time.localtime(at))
+    ET.SubElement(
+        det, "remarks"
+    ).text = f"Meshtastic radio, {what}, via LoRa. Position last heard {heard}"
     return cot_bytes(ev)
 
 
@@ -921,7 +931,10 @@ class Translator:
     pin_seen: dict[str, PinSeen] = field(default_factory=dict)
     pin_waiting: dict[str, tuple[float, LoraOut]] = field(default_factory=dict)
     # A mule's marker uid -> when it last went out on LoRa.
-    mule_pin_sent: dict[str, float] = field(default_factory=dict)
+    #: When each mule's pin last went over LoRa, and the place it gave.
+    mule_pin_sent: dict[str, tuple[float, float, float]] = field(default_factory=dict)
+    #: When someone on radio only was last heard anew.
+    mule_pins_wanted: float = -math.inf
     pin_apps: tuple[str, ...] = atak_forwarder.BOTH_APPS
     pin_times: list[tuple[float, int]] = field(default_factory=list)
     # uid, or a radio's node uid -> when this person was last heard on LoRa.
@@ -1025,7 +1038,11 @@ class Translator:
             self.heard_on_lora.pop(radio, None)
         elif seen is not None and not seen[3] and seen[1]:
             radio = seen[1]  # this radio has sent as one person: count them
-        remember(self.heard_on_lora, m.uid or radio, now)
+        who = m.uid or radio
+        last = self.heard_on_lora.get(who, -math.inf)
+        if now - last > RADIO_COUNTS_S and not self.is_here(who, now):
+            self.mule_pins_wanted = now
+        remember(self.heard_on_lora, who, now)
 
     def radio_only(self, now: float) -> int:
         """Return how many people were heard on LoRa lately and have no Wi-Fi."""
@@ -1257,6 +1274,16 @@ class Translator:
         self.pin_times.append((now, packets))
         return True
 
+    def _mule_pin_due(self, uid: str, lat: float, lon: float, now: float) -> bool:
+        """Whether a mule's pin goes over LoRa now: hourly, or sooner for cause."""
+        if uid not in self.mule_pin_sent:
+            return True
+        sent, old_lat, old_lon = self.mule_pin_sent[uid]
+        soon = self.mule_pins_wanted > sent or (
+            metres_between(lat, lon, old_lat, old_lon) >= MULE_MOVED_M
+        )
+        return now - sent >= (MULE_PIN_SOON_S if soon else MULE_PIN_S)
+
     def mule_pins(self, markers: list[bytes], now: float) -> list[LoraOut]:
         """Return the mules' markers due on LoRa.
 
@@ -1271,7 +1298,11 @@ class Translator:
         for xml in markers:
             ev = parse_cot(xml)
             uid = ev.get("uid", "")
-            if now - self.mule_pin_sent.get(uid, -math.inf) < MULE_PIN_S:
+            place = ev.find("point")
+            if place is None:
+                continue
+            lat, lon = float(place.get("lat", "0")), float(place.get("lon", "0"))
+            if not self._mule_pin_due(uid, lat, lon, now):
                 continue
             body = small_mule_pin(ev)
             size = len(zlib.compress(body))
@@ -1280,7 +1311,7 @@ class Translator:
                 packets, now, reserve=CATCH_UP_RESERVE
             ):
                 break
-            self.mule_pin_sent[uid] = now
+            self.mule_pin_sent[uid] = (now, lat, lon)
             out.append(
                 LoraOut("cot", "^all", uid, uid=uid, cot=body, apps=self.pin_apps)
             )
@@ -1800,6 +1831,14 @@ BESIDE_M = 5
 METRES_PER_DEGREE = 111_320.0
 
 
+def metres_between(lat: float, lon: float, lat2: float, lon2: float) -> float:
+    """Return the distance on the ground, good to well under 1 % at this scale."""
+    east = (lon - lon2 + 180) % 360 - 180
+    return METRES_PER_DEGREE * math.hypot(
+        lat - lat2, east * math.cos(math.radians(lat))
+    )
+
+
 def beside(point: list[float]) -> tuple[float, float, float]:
     """Return the point BESIDE_M to the east, where a node is drawn."""
     lat, lon, hae = point
@@ -1882,7 +1921,7 @@ def build_node_place(box: str, place: dict[str, Any], names: set[str]) -> bytes:
         NODE_COT_TYPE,
         f"{PLACE_PREFIX}{box}",
         beside(place["point"]),
-        NODE_STALE_S,
+        PLACE_STALE_S,
         "m-g",
     )
     ET.SubElement(det, "contact", {"callsign": name})
@@ -1965,7 +2004,8 @@ def small_mule_pin(ev: ET.Element) -> bytes:
             det.remove(child)
         for note in det.findall("remarks"):
             known = re.match(r"Last known \d\d:\d\d", note.text or "")
-            note.text = known[0] if known else "Near a phone"
+            now = time.strftime("%H:%M")
+            note.text = known[0] if known else f"Near a phone {now}"
     return ET.tostring(ev)
 
 
