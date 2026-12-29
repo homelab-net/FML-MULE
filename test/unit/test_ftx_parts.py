@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1] / "os/ftx-2027-iec"))
 import ftx_hardware as hw
 import ftx_parts
 from test_ftx_hardware import AP_ONLY, CLIENT_ONLY, FULL, Bench, our_pi
