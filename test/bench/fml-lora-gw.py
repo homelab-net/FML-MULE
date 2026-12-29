@@ -1058,6 +1058,8 @@ class Translator:
             # The nodes' own markers come back on a LoRa user's session here,
             # changed every 30 s: they would use up the airtime and the pins.
             return []
+        if uid.startswith(NODE_PREFIX):
+            return []  # a radio's own position: it came from LoRa
         if det.find(AUTO_TAG) is not None:
             return []  # so would every edit of a team point (BB-82)
         if typ == "b-t-f":

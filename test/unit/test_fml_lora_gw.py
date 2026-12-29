@@ -1247,6 +1247,13 @@ def test_a_server_pin_goes_to_lora_once_stripped_and_not_back() -> None:
     assert isinstance(echo, gw.Refused)
 
 
+def test_a_radios_own_position_is_not_sent_back_to_the_radios() -> None:
+    """One came back as six packets to the radio that sent it (bench, 2026-12-28)."""
+    uid = gw.NODE_PREFIX + "22509C08"
+    marker = gw.build_node_position("Radio", uid, (1.0, 2.0, 3.0), "node")
+    assert tr().from_tak(marker, 0) == []
+
+
 def test_an_edit_nobody_pressed_send_for_stays_off_lora() -> None:
     """BB-82: a noted place takes up to ten of the thirty packets in ten minutes."""
     t = tr()
