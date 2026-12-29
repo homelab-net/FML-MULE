@@ -291,6 +291,14 @@ PLI_WAIT_INTERVALS = 3
 #: heartbeat for over 150 s, near the 180 s at which it takes over, and the
 #: phones' clock readings were 85 s late (two Pi 4s, 2026-12-19).
 RADIO_RESERVE = 2
+#: Places kept from pins for everything else. The radio holds 16, and pins took all
+#: but the reserve: at about 1.6 s each a chat then waited 19.5 s (twin, 2026-12-29).
+PIN_LEAVES = 8
+#: What the radio sends first of what it holds (MeshPacket.Priority, mesh.proto:
+#: BACKGROUND 10, DEFAULT 64, HIGH 100). The firmware sorts by it
+#: (MeshPacketQueue::enqueue). meshtastic-python calls every packet RELIABLE, 70,
+#: which left them in the order they came. An acknowledgement keeps that 70.
+PRIORITY_CHAT, PRIORITY_POSITION, PRIORITY_PIN = 100, 64, 10
 #: The radio reports its free places after each packet it is given, and by itself
 #: only once it was full. So with the reserve reached, try one packet this often.
 RADIO_RETRY_S = 5.0
@@ -1603,6 +1611,11 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
     return None
 
 
+def urgency(held: tuple[float, bytes, dict[str, Any]]) -> int:
+    """Return how soon a held packet goes: chat before positions."""
+    return int(held[2].get("priority", PRIORITY_CHAT))
+
+
 def radio_lost(interface: Any = None) -> None:  # noqa: ANN401
     """Exit when the library reports the radio gone; systemd starts us again.
 
@@ -2305,7 +2318,7 @@ class Gateway:
         """Send queued port 257 packets, spaced for airtime."""
         while True:
             packet = await self.forwarder_out.get()
-            while not self.radio_room(time.monotonic()):
+            while not self.radio_room(time.monotonic(), PIN_LEAVES):
                 await asyncio.sleep(RADIO_POLL_S)
             self.radio_sent = time.monotonic()
             self.iface.sendData(
@@ -2314,29 +2327,33 @@ class Gateway:
                 portNum=atak_forwarder.PORT,
                 channelIndex=self.ch,
                 wantAck=False,
+                priority=PRIORITY_PIN,
             )
             await asyncio.sleep(FORWARDER_GAP_S)
 
-    def radio_room(self, now: float) -> bool:
-        """Whether a packet can go now without using the reserve or blocking."""
+    def radio_room(self, now: float, leave: int = RADIO_RESERVE) -> bool:
+        """Whether a packet can go now, leaving some places free and not blocking."""
         status = getattr(self.iface, "queueStatus", None)
         if status is None:
             return True  # not reported yet; sendData() does not wait either
-        if status.free > RADIO_RESERVE:
+        if status.free > leave:
             return True
-        return status.free > 0 and now - self.radio_sent >= RADIO_RETRY_S
+        # Pins never take the reserve; at it, only the rest may ask the radio again.
+        spare = 0 if leave == RADIO_RESERVE else RADIO_RESERVE
+        return status.free > spare and now - self.radio_sent >= RADIO_RETRY_S
 
     def to_radio(self, now: float, payload: bytes, **kw: Any) -> None:  # noqa: ANN401
         """Send a packet, or hold it while the radio has no room."""
         if len(self.for_radio) >= QUEUE_MAX:
-            self.for_radio.pop(0)
+            least = min(self.for_radio, key=urgency)
+            self.for_radio.remove(least)
             self.stats["overflow"] += 1
             log("lora dropped (queue full)", depth=QUEUE_MAX)
         self.for_radio.append((now, payload, kw))
         self.send_held(now)
 
     def send_held(self, now: float) -> None:
-        """Send what the radio has room for, oldest first; drop what is too old."""
+        """Send what the radio has room for, chat first; drop what is too old."""
         kept = [h for h in self.for_radio if now - h[0] < QUEUE_AGE_S]
         gone = len(self.for_radio) - len(kept)
         if gone:
@@ -2344,7 +2361,9 @@ class Gateway:
             log("lora dropped (held too long)", count=gone, limit_s=QUEUE_AGE_S)
         self.for_radio = kept
         while self.for_radio and self.radio_room(now):
-            _, payload, kw = self.for_radio.pop(0)
+            first = max(self.for_radio, key=urgency)  # the oldest of the most urgent
+            self.for_radio.remove(first)
+            _, payload, kw = first
             self.radio_sent = now
             self.iface.sendData(payload, **kw)
 
@@ -2384,6 +2403,7 @@ class Gateway:
             portNum=port,
             channelIndex=self.ch,
             wantAck=out.dest != "^all",
+            priority=PRIORITY_POSITION if out.kind == "pli" else PRIORITY_CHAT,
         )
         self.stats["to_lora"] += 1
         log("tak->lora", kind=out.kind, sender=out.callsign, to=out.to, dest=out.dest)

@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import contextlib
 import importlib.util
 import itertools
 import json
@@ -1873,6 +1874,69 @@ def test_chat_the_radio_cannot_carry_in_time_is_dropped_and_counted() -> None:
     assert len(g.for_radio) == gw.QUEUE_MAX and g.stats["overflow"] == 3
     g.send_held(100.0 + gw.QUEUE_AGE_S)
     assert g.for_radio == [] and g.stats["expired"] == gw.QUEUE_MAX and sent == []
+
+
+def test_chat_goes_before_positions_and_pins_in_the_radio_and_before_it() -> None:
+    """A chat waited 19.5 s behind the pins the radio already held (2026-12-29)."""
+    level = pytest.importorskip("meshtastic.protobuf.mesh_pb2").MeshPacket.Priority
+
+    assert (gw.PRIORITY_CHAT, gw.PRIORITY_POSITION, gw.PRIORITY_PIN) == (
+        level.HIGH,
+        level.DEFAULT,
+        level.BACKGROUND,
+    )
+    g, _ = _busy_gateway(free=0)
+    asked: list[int] = []
+    g.iface.sendData = lambda _p, priority=None, **_: asked.append(priority)
+    g.ch = 0
+    fix = (38.0, -98.0, 400.0)
+    for i in range(3):
+        g.lora_send(gw.LoraOut("pli", "^all", f"P{i}", point=fix, uid=f"u{i}"))
+    g.lora_send(gw.LoraOut("chat", "^all", "A", to=ROOM, text="hello", uid="a"))
+    assert asked == []
+    g.iface.queueStatus.free = 16
+    g.send_held(g.for_radio[0][0])
+    assert asked == [gw.PRIORITY_CHAT, *[gw.PRIORITY_POSITION] * 3]
+
+
+def test_a_full_queue_drops_a_position_before_a_chat() -> None:
+    g, _ = _busy_gateway(free=0)
+    g.to_radio(100.0, b"chat", priority=gw.PRIORITY_CHAT)
+    for i in range(gw.QUEUE_MAX):
+        g.to_radio(100.0, b"pos %d" % i, priority=gw.PRIORITY_POSITION)
+    held = [h[1] for h in g.for_radio]
+    assert held[0] == b"chat" and held[1] == b"pos 1" and len(held) == gw.QUEUE_MAX
+
+
+def test_pins_leave_places_in_the_radio_for_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    g, sent = _busy_gateway(free=16)
+    how: list[int] = []
+    plain = g.iface.sendData
+
+    def send(payload: bytes, **kw: object) -> None:
+        how.append(kw["priority"])
+        plain(payload)
+
+    g.iface.sendData, g.ch = send, 0
+    monkeypatch.setattr(gw, "FORWARDER_GAP_S", 0.0)
+    monkeypatch.setattr(gw, "RADIO_POLL_S", 0.0)
+
+    async def pins() -> None:
+        g.forwarder_out = asyncio.Queue()
+        for i in range(20):
+            g.forwarder_out.put_nowait(b"pin %d" % i)
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(g.forwarder_send(), 0.2)
+
+    asyncio.run(pins())
+    assert len(sent) == 16 - gw.PIN_LEAVES and set(how) == {gw.PRIORITY_PIN}
+    # The report can be old: a pin asks again later, but never from the reserve.
+    later = g.radio_sent + gw.RADIO_RETRY_S
+    assert g.radio_room(later, gw.PIN_LEAVES)
+    g.iface.queueStatus.free = gw.RADIO_RESERVE
+    assert not g.radio_room(later, gw.PIN_LEAVES) and g.radio_room(later)
 
 
 def test_the_gateway_lets_go_of_a_phone_that_connects_itself() -> None:
