@@ -1679,7 +1679,9 @@ sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_record.py
 
 It reads the TAK database without changing it and writes a new folder
 `/root/ftx-record-<date>-<time>/` that only root can read, holding
-`positions.csv` and `chat.csv` (open in a spreadsheet), `tracks.kml` (one
+`report.html` (one page for people without TAK: a map, who was where and when,
+pins and chat; opens on a phone with no signal, and prints), `positions.csv`,
+`chat.csv` and `pins.csv` (open in a spreadsheet), `tracks.kml` (one
 track per callsign, opens in Google Earth or ATAK), `positions.geojson` (opens
 in QGIS or any web map) and a `README.txt`. It does not copy accounts,
 certificates or the CA. It has been run against a lab database of
@@ -1689,6 +1691,11 @@ The record holds everyone's positions and chat: it is sensitive, it never goes
 in this repository, and it is copied off the host only to storage the
 exercise's record-keeping rules allow. The recording notice tells participants
 it is kept.
+
+**A label:** under **More options** when you name the exercise, a tick puts EXERCISE
+across the top of every page, the report and the record. TAK apps have no marking
+of their own and do not show it. On a node already set up, add `marking: EXERCISE` to
+`/etc/fml-ftx/deployment.yml` on each node; the join page takes it at the next install.
 
 **Clear the nodes:** every node except the host when the exercise ends, the
 host on day 30. The host's teardown also deletes the record folders in
