@@ -474,6 +474,13 @@ def test_a_tile_past_the_stored_zoom_goes_to_the_close_up_service(
         assert "proxy_pass http://127.0.0.1:8093;" in tiles.split("@closer {")[1]
         assert "proxy_pass http://127.0.0.1:8093;" in near
         assert "error_page 502 504 = @stored_only;" in near
+        # B-63: made tiles are kept on the card, within limits, not in memory.
+        portal = (out / "etc/nginx/sites-available/ftx-portal").read_text()
+        zone = re.search(r"^proxy_cache_path (/var/lib/nginx/\S+)[^;]+;", portal, re.M)
+        assert zone and "keys_zone=ftx_tiles:4m" in zone[0]
+        assert "max_size=512m min_free=2g" in zone[0]
+        assert "proxy_cache ftx_tiles;" in near and "proxy_cache_key $tile;" in near
+        assert "proxy_cache_background_update on;" in near
         unit = (out / "etc/systemd/system/ftx-closeup.service").read_text()
         assert f"--most {r.CLOSER_ZOOMS} --deepest {r.CLOSEST_ZOOM}\n" in unit
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
@@ -1053,7 +1060,7 @@ def test_map_service_has_stable_tile_contract(tmp_path: Path, name: str) -> None
     assert "alias /var/lib/fml-ftx/maps/manifest.json;" in snippet
     assert "proxy_pass http://127.0.0.1:3000/$1;" in snippet
     assert '})$" {' in snippet
-    assert snippet.count(chr(36)) == 6
+    assert snippet.count(chr(36)) == 7
     assert "location /tiles/ { return 404; }" in snippet
     config = json.loads(
         (tmp_path / "var/lib/fml-ftx/www/ftx-map-config.json").read_text()

@@ -150,3 +150,99 @@ def test_a_tile_martin_does_not_have_is_not_an_error(
     monkeypatch.setattr(c.urllib.request, "urlopen", answer(500))
     with pytest.raises(urllib.error.HTTPError):
         c.from_martin("map", 4, 1, 1)
+
+
+class Counting:
+    """A map stored to zoom 3, or deeper in one place, that counts what is asked."""
+
+    def __init__(self, *more: tuple[str, int, int, int]) -> None:
+        """Store the tile AT, and these."""
+        self.has = {AT, *more}
+        self.asked: list[tuple[str, int, int, int]] = []
+        self.tile = quarters("JPEG")
+
+    def __call__(self, *at: str | int) -> tuple[bytes, str] | None:
+        """Answer as Martin does."""
+        self.asked.append(at)  # type: ignore[arg-type]
+        return (self.tile, "image/jpeg") if at in self.has else None
+
+
+def serve(stored: Counting, clock: list[float], ends: int | None) -> Iterator[str]:
+    """Serve it, with a clock the test moves."""
+    made = c.handler(5, 21, stored, lambda _n: ends, lambda: clock[0])
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), made)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_port}/tiles/map/"
+    httpd.shutdown()
+
+
+def fetch(url: str, tag: str = "") -> tuple[int, bytes, str]:
+    """Ask for one tile, as a phone that may have it already."""
+    ask = urllib.request.Request(url, headers={"If-None-Match": tag})  # noqa: S310
+    try:
+        with urllib.request.urlopen(ask) as r:  # noqa: S310
+            assert "max-age" in r.headers["Cache-Control"]
+            return r.status, r.read(), r.headers["ETag"]
+    except urllib.error.HTTPError as e:
+        return e.code, b"", ""
+
+
+def test_a_screen_of_close_tiles_opens_the_stored_picture_once() -> None:
+    stored, clock = Counting(), [0.0]
+    for url in serve(stored, clock, 3):
+        for x in range(160, 192):  # zoom 8, all inside the one stored tile
+            assert fetch(f"{url}8/{x}/64")[0] == 200
+        assert stored.asked == [AT]
+
+
+def test_a_replaced_map_shows_within_a_minute() -> None:
+    stored, clock = Counting(), [0.0]
+    for url in serve(stored, clock, 3):
+        _, old, tag = fetch(f"{url}4/10/4")
+        assert fetch(f"{url}4/10/4", tag)[0] == 304
+        stored.tile = quarters("PNG")
+        clock[0] = c.KEEP_S + 1
+        status, new, _ = fetch(f"{url}4/10/4", tag)
+        assert status == 200 and new != old
+
+
+def test_the_same_tile_is_not_made_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    made: list[int] = []
+    real = c.enlarge
+    monkeypatch.setattr(c, "enlarge", lambda *a: made.append(1) or real(*a))
+    for url in serve(Counting(), [0.0], 3):
+        tag = fetch(f"{url}4/10/4")[2]
+        assert fetch(f"{url}4/10/4", tag)[0] == 304 and len(made) == 1
+        # Another part of the same picture is another tile.
+        assert fetch(f"{url}4/11/4", tag)[0] == 200
+
+
+@pytest.mark.parametrize("ends", [4, None])
+def test_the_requested_zoom_is_used_wherever_it_is_stored(ends: int | None) -> None:
+    """A map is deeper in one place: there its own tile, elsewhere enlarged."""
+    stored = Counting(("map", 4, 10, 4))
+    for url in serve(stored, [0.0], ends):
+        assert fetch(f"{url}4/10/4")[1] == stored.tile
+        status, made, _ = fetch(f"{url}4/11/4")
+        assert status == 200 and middle(made)[1] > 200  # the green quarter
+
+
+def test_what_is_kept_in_memory_has_a_limit() -> None:
+    asked: list[int] = []
+    keep = c.keep(lambda n: asked.append(n) or n, 3, 60, lambda: 0.0)
+    for n in (1, 2, 3, 1, 4, 1, 2):  # 4 pushes 2 out, the least recent
+        assert keep(n) == n
+    assert asked == [1, 2, 3, 4, 2]
+
+
+def test_the_deepest_zoom_comes_from_martin(monkeypatch: pytest.MonkeyPatch) -> None:
+    for body, want in (
+        (b'{"maxzoom": 16}', 16),
+        (b"{}", None),
+        (b"[]", None),
+        (b"not json", None),
+    ):
+        monkeypatch.setattr(
+            c.urllib.request, "urlopen", lambda *_a, b=body, **_k: io.BytesIO(b)
+        )
+        assert c.martin_deepest("map") == want
