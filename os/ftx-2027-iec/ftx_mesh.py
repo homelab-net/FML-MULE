@@ -31,6 +31,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+import ftx_first
+
 # FML-ADR-053 and FML-ADR-056. Preserve the existing BATMAN_IV device,
 # its address and its bridge membership when a hard interface stops.
 MESH = "bat0"
@@ -370,6 +372,8 @@ if __name__ == "__main__":
     PENALTIES = radio_penalties(json.loads(MANIFEST.read_text()))
     for radio in prefer_faster(PENALTIES, inventory()):
         print(f"{radio}: hop penalty not set, a faster link may not be preferred")
+    for name in ftx_first.mark(inventory()):
+        print(f"{name}: chat is not sent ahead of downloads here", file=sys.stderr)
     try:
         publish_route(json.loads(MANIFEST.read_text()))
     except OSError as e:  # the sync then reads an old or no route, and waits
