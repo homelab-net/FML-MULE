@@ -169,6 +169,14 @@ units_off() {
   systemctl disable --no-reload "$@" 2>/dev/null || true
 }
 
+# A node that was the standby, was cleared and joined again as another node keeps
+# the standby's units. Its copy of the host then failed every 30 s (BB-115).
+drop_standby() { # rendered units, installed units
+  [ "$ROLE" = authority ] || [ -e "$1/ftx-replica-pull.timer" ] && return 0
+  units_off ftx-replica-pull.timer ftx-failover.timer
+  rm -f "$2/ftx-replica-pull.timer" "$2/ftx-replica-pull.service"
+}
+
 # RabbitMQ and Erlang's port mapper, on loopback only.
 # Debian starts the port mapper (4369) from epmd.socket, which does not read
 # ERL_EPMD_ADDRESS. systemd.socket(5), ListenStream=: "If the empty string is
@@ -879,6 +887,7 @@ if [ -e "$CONF/role.pending" ]; then
   done
 fi
 publish_rendered "$render" /
+drop_standby "$render/etc/systemd/system" /etc/systemd/system
 rm -rf "$render"
 # maps/manifest.json: what access nodes copy from the host.
 python3 "$HERE/ftx_setup.py" manifest --tools "$REPO/tools"
