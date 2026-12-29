@@ -1153,6 +1153,7 @@ ROOT_STEPS = {
     "wifi-password": "The Wi-Fi password was not changed",
     "disconnect": "The phones were not disconnected",
     "places": "The places were not installed",
+    "reset": "Starting again after a lost mule",
 }
 #: What anyone who joins or changes something here is told meanwhile.
 HANDING_OVER = (
@@ -1873,6 +1874,12 @@ LORA_FREQUENCIES = {
 DEFAULT_LORA_FREQUENCY = "public"
 
 
+def new_wifi_password(rand: Callable[[int], bytes] = os.urandom) -> str:
+    """Return a Wi-Fi password nobody chose, without letters that look alike."""
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
+    return "".join(alphabet[b % len(alphabet)] for b in rand(WIFI_PSK_LENGTH))
+
+
 def host_config(
     exercise: str,
     ssid: str,
@@ -1915,8 +1922,7 @@ def host_config(
         raise SetupError("pick how long participants' certificates last")
     if lora not in LORA_FREQUENCIES:
         raise SetupError("pick a LoRa radio frequency from the list")
-    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
-    psk = "".join(alphabet[b % len(alphabet)] for b in rand(WIFI_PSK_LENGTH))
+    psk = new_wifi_password(rand)
     channel = re.sub(r"[^A-Za-z0-9]", "", exercise.upper())[:11] or "FTX"
     deployment = {
         "name": exercise,
@@ -3122,6 +3128,8 @@ class Wizard:
         self.holds = ftx_handover.HOLDS_FILE
         self.handover_state = ftx_handover.STATE_FILE
         self.changes = ftx_handover.Changes()
+        #: The review a new Wi-Fi password was shown with, and that password.
+        self.reset_shown = ("", "")
         self.registry = NodeRegistry(staging.parent / "nodes.json")
         self.joining: dict[str, Any] | None = None
         #: A join's steps, from its page and from the thread that finishes it
@@ -3706,6 +3714,39 @@ class Wizard:
             "again. If this node is still the host, it says why."
         )
 
+    def review_reset(self, csrf: str, review: str, note: str = "") -> bytes:
+        """Show the new Wi-Fi password before anything changes: later is too late."""
+        _, wifi = self.reset_shown
+        self.reset_shown = (review, wifi or new_wifi_password())
+        return reset_page(csrf, review, self.wifi_name(), self.reset_shown[1], note)
+
+    def start_over(self, form: dict[str, str]) -> bytes:
+        """Ask the root step to start again with new secrets (ftx_reset.py)."""
+        password, (review, wifi) = form.get("password", ""), self.reset_shown
+        if not wifi or review != form.get("review"):
+            raise SetupError("Nothing changed. Open the review again")
+        if form.get("noted") != "yes":
+            raise SetupError("Nothing changed. Write the Wi-Fi password down first")
+        if password != form.get("password2", ""):
+            raise SetupError("Nothing changed. The two passwords do not match")
+        if hmac.compare_digest(password.encode(), self.admin_password().encode()):
+            raise SetupError("Nothing changed. The lost mule has that password")
+        # Its rules for a password, here where they can still be corrected.
+        host_config("check", "check", password)
+        self.request({"reset": {"password": password, "wifi": wifi}})
+        self.reset_shown = ("", "")
+        return page(
+            "Starting again",
+            card(
+                "<p>This mule saves the record first, then restarts with everything "
+                "new. Allow 10 minutes.</p><p>Then join <b>"
+                f"{html.escape(self.wifi_name())}</b> with the new Wi-Fi password and "
+                'open <a href="./">this page</a> again.</p><p>If the old Wi-Fi '
+                "password still works after 10 minutes, nothing changed: this page "
+                "then says why.</p>"
+            ),
+        )
+
     def _backup_state(self) -> tuple[bool, str]:
         """Whether the host's export record is usable, and the sentence for it."""
         replica = _load("ftx_replica", HERE / "ftx_replica.py")
@@ -4036,6 +4077,16 @@ class Wizard:
                     )
                 )
                 + "</details>"
+            )
+        )
+        parts.append(
+            card(
+                "<details><summary>A mule is lost</summary><p class=hint>Whoever has "
+                "it can read the passwords and what was said. This gives the mule you "
+                "still have new ones, and everyone joins again.</p>"
+                "<form method=post action=review-reset>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                "<button>Review starting again</button></form></details>"
             )
         )
         title, sub = self._heading()
@@ -4844,6 +4895,38 @@ def handover_page(csrf: str, review: str) -> bytes:
     )
 
 
+def reset_page(csrf: str, review: str, name: str, wifi: str, note: str) -> bytes:
+    """Say what starting again does, and show the Wi-Fi password it will use."""
+    return page(
+        "Start again after a lost mule?",
+        (f"<p class=bad>{html.escape(note)}.</p>" if note else "")
+        + '<div class="card warn"><p><b>This cannot be undone.</b></p><ul>'
+        "<li><b>New:</b> the Wi-Fi password, the key between mules, the radio "
+        "channel, the join code, the administrator password and every TAK "
+        "account.</li>"
+        "<li><b>Deleted here:</b> positions, chat, pins and accounts. A copy is "
+        "saved on this mule first.</li>"
+        "<li><b>Kept:</b> maps, places, the exercise's name and settings.</li>"
+        "<li>TAK stops for up to 10 minutes. Then everyone joins again: phones get a "
+        "new file and radios scan the new code.</li></ul>"
+        "<p>What is on the lost mule can still be read by whoever has it.</p>"
+        "<form method=post action=reset>"
+        f"<input type=hidden name=csrf value={csrf}>"
+        f"<input type=hidden name=review value={review}>"
+        f"<h3>1. Write this down now</h3><p>New password for the Wi-Fi "
+        f"<b>{html.escape(name)}</b>:</p><p><code>{wifi}</code></p>"
+        "<label><input type=checkbox name=noted value=yes> I wrote it down</label>"
+        "<h3>2. Choose a new administrator password</h3>"
+        f"<label>New password ({MIN_ADMIN_PASSWORD} or more characters)"
+        "<input name=password type=password autocomplete=new-password></label>"
+        "<label>The same again<input name=password2 type=password "
+        "autocomplete=new-password></label>"
+        "<p><button name=decision value=cancel>Cancel</button></p>"
+        "<p><button name=decision value=confirm>Start again now</button></p>"
+        "</form></div>",
+    )
+
+
 def make_handler(wiz: Wizard) -> type:
     """Build the request handler class bound to one Wizard."""
 
@@ -5265,7 +5348,10 @@ def make_handler(wiz: Wizard) -> type:
                         raise SetupError(f"Not possible now. {why}.")
                     review = wiz.gate.review_disconnect(self._sid() or "", "handover")
                     return self._send(handover_page(csrf, review))
-                if action in ("disconnect", "handover"):
+                if action == "review-reset":
+                    review = wiz.gate.review_disconnect(self._sid() or "", "reset")
+                    return self._send(wiz.review_reset(csrf, review))
+                if action in ("disconnect", "handover", "reset"):
                     review = form.get("review", "")
                     if not wiz.gate.consume_disconnect(
                         self._sid() or "", review
@@ -5276,6 +5362,14 @@ def make_handler(wiz: Wizard) -> type:
                         )
                     if form.get("decision") != "confirm":
                         return self._redirect()
+                    if action == "reset":
+                        try:
+                            return self._send(wiz.start_over(form))
+                        except SetupError as e:
+                            # The same Wi-Fi password: it may be on paper already.
+                            sid = self._sid() or ""
+                            again = wiz.gate.review_disconnect(sid, "reset")
+                            return self._send(wiz.review_reset(csrf, again, str(e)))
                     act = wiz.disconnect if action == "disconnect" else wiz.hand_over
                     return self._host(wiz.home(csrf, html.escape(act())))
                 if action == "approve":
@@ -5546,6 +5640,13 @@ def main(argv: list[str]) -> int:
                 check=False,
             )
             return r.returncode
+        if "reset" in body:
+            req.unlink()
+            import ftx_reset
+
+            why = ftx_reset.begin_from_page(a.conf, body["reset"])
+            report_step(staging, "reset", why)
+            return 1 if why else 0
         if "disconnect" in body:
             req.unlink()
             if body["disconnect"] is not True or (a.conf / RELOAD_PENDING).exists():

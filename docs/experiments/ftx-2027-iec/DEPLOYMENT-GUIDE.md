@@ -1533,6 +1533,33 @@ both on, power one off. If you do not know which node was host last, power
 one node at a time with the other off, run `cat /var/lib/fml-ftx/epoch` on
 each, and start the node with the higher number first.
 
+### When a mule is lost to someone else (*simulated only*; backlog B-57)
+
+Whoever has a lost host or standby can read its card: the Wi-Fi password, the keys
+between nodes, the administrator password and the key that signs every TAK
+account. To make those useless on the node you still have:
+
+1. **Wait until that node is the host.** Its status page says so, about 3 minutes
+   after the other one went silent.
+2. On the administrator page open **A mule is lost**, then **Review starting
+   again**. It shows the new Wi-Fi password: **write it down first**, because the
+   Wi-Fi goes off right after. Choose a new administrator password and press
+   **Start again now**.
+3. Join the Wi-Fi with the new password. Add the people again, and let the radios
+   scan the new channel code with **Replace**.
+
+From a terminal it is `sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_reset.py
+run --yes`.
+
+- **It cannot be undone.** Positions, chat, pins and accounts go. A copy is saved in
+  `/root/ftx-record-<date>-<time>-lost` first, and if that fails nothing changes.
+- **Maps, places, the exercise's name and its settings stay.**
+- **A power cut does no harm.** Before the new settings are stored nothing has
+  changed. After that the node finishes the work at its next start, before any
+  Wi-Fi or TAK service runs.
+- **Any other node** needs the new join code too. The lost one's no longer works.
+- **It does not hide what was on the lost card,** or stop someone from reading it.
+
 ### Power cuts and the SD card (O-11)
 
 The proposed field routine is plug in the USB-C power bank to boot,

@@ -949,7 +949,7 @@ if [ "$OFFLINE" -eq 0 ]; then
   systemctl daemon-reexec
   systemctl daemon-reload
 fi
-units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go dnsmasq ftx-leases nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-wan.timer ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
+units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go dnsmasq ftx-leases nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-wan.timer fml-reset ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-start-points.path ftx-start-points ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-join-copy.path ftx-failover.timer ftx-host-gate ftx-peer"
 else
@@ -1046,6 +1046,13 @@ if [ "$OFFLINE" -eq 1 ]; then
     # A cut before this point requires review before replaying the installer.
     sync
     rm -f "$CONF/configure.installing"
+    sync
+  fi
+  # The reset after a lost mule is done once this is on the disk; until then
+  # fml-reset.service does it all again at the next start.
+  if [ -f /etc/fml-ftx-reset/wanted.json ]; then
+    sync
+    rm -f /etc/fml-ftx-reset/wanted.json
     sync
   fi
   # Persist the completed install before allowing reconciliation on a new boot.
