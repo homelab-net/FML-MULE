@@ -162,6 +162,17 @@ def test_the_unit_holds_back_what_the_cleanup_stops_but_not_itself() -> None:
     assert install.index(f"rm -f {reset.JOURNAL}") < install.index("systemctl reboot")
 
 
+def test_the_mesh_waits_without_a_loop_in_the_start_order() -> None:
+    """BB-116: Before= a mesh link kept the database from starting at a boot."""
+    unit = (TRACK / "templates/units/fml-reset.service").read_text()
+    order = [x for x in unit.splitlines() if x.startswith(("Before=", "After="))]
+    assert any("postgresql.service" in x for x in order)
+    assert not any("wpa_supplicant" in x or "$" in x for x in order)
+    (mesh,) = (TRACK / "templates").rglob("wpa-restart.conf")
+    held = mesh.read_text().split("[Unit]")[1].split("[Service]")[0]
+    assert f"\nConditionPathExists=!{reset.JOURNAL}\n" in held
+
+
 def test_run_changes_nothing_without_yes(capsys: pytest.CaptureFixture[str]) -> None:
     assert reset.main(["run"]) == 2
     assert "nothing done" in capsys.readouterr().err

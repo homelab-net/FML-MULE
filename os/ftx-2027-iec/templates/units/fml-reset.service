@@ -12,7 +12,10 @@ Wants=postgresql.service
 After=local-fs.target postgresql.service
 Before=ftx-hostapd.service dnsmasq.service nginx.service ftx-host-gate.service ftx-peer.service ftx-lora-gw.service ftx-go.service ftx-setup.service
 Before=opentakserver.service cot_parser.service eud_handler_ssl.service ftx-ots-bootstrap.service ftx-failover.service ftx-mesh.service
-${reset_before_mesh}
+# Never Before= a mesh link: Debian's wpa_supplicant@.service is itself before
+# network.target, and postgresql@.service is after it. That was a loop, and systemd
+# broke it by not starting the database (BB-116). wpa-restart.conf holds them back.
+
 [Service]
 Type=oneshot
 # Set, not left to the default, which is the same: a limit would end this with an
