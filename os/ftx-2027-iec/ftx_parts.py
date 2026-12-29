@@ -127,7 +127,7 @@ class Parts:
         wifi = next((x for x in self.links_now() if x["bearer"] == "wifi"), None)
         rows = [
             ("Wi-Fi for phones", plan.phones or ""),
-            ("Link to other nodes", _links_said(halow, wifi, plan.cable)),
+            ("Link to other MULEs", _links_said(halow, wifi, plan.cable)),
             ("LoRa radio", "Plugged in" if lora else ""),
         ]
         items = "".join(
@@ -137,7 +137,7 @@ class Parts:
         notes = "".join(f"<p class=bad>{html.escape(n)}</p>" for n in plan.notes)
         change = "" if found is None else '<p><a href="parts">Change</a></p>'
         return (
-            '<div class="card"><h2>This node has</h2>'
+            '<div class="card"><h2>This MULE has</h2>'
             f"<ul>{items}</ul>{notes}{change}</div>"
         )
 
@@ -164,7 +164,7 @@ class Parts:
                 optional=False,
             )
             + _pick(
-                "Link to other nodes by Wi-Fi",
+                "Link to other MULEs by Wi-Fi",
                 "mesh",
                 [r.name for r in wifi if r.can_mesh(self.channel)],
                 mesh["interface"] if mesh else None,
