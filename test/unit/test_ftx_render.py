@@ -783,6 +783,12 @@ def test_every_node_joins_the_mesh_by_batman_adv_not_by_bridging_its_port(
         for f in ("10-ftx-br0.netdev", "13-ftx-bat0.netdev", "13-ftx-anchor.netdev")
     }
     assert len({m[0] for m in macs.values()}) == 3, macs
+    # The folder of its resolv-file must exist before it starts.
+    conf = (out / "etc/dnsmasq.d/ftx.conf").read_text()
+    folder = re.search(r"^resolv-file=(.+)/", conf, re.M)
+    assert (
+        folder and f"ExecStartPre=/usr/bin/mkdir -p {folder[1]}\n" in unit.read_text()
+    )
 
 
 def test_a_full_packet_on_halow_fits_what_its_card_carries() -> None:
