@@ -1,0 +1,14 @@
+{
+ "label": "SIMULATED",
+ "checks": {
+  "every adapter is found by any name": true,
+  "each one's abilities are read right": true,
+  "phones get the one that cannot link nodes": true,
+  "a link is tied to one of the two alike": true,
+  "two alike have different addresses": true,
+  "phones on the client-only one is refused": true,
+  "a link on the phones-only one is refused": true,
+  "a part that is not there is refused": true,
+  "with one gone, phones move to another": true
+ }
+}

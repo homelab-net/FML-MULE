@@ -40,5 +40,7 @@ it can.
 
 Replacing an adapter that is tied to its address means setting the node up again.
 
-**Not tested on hardware:** every row of this second table. Unit tests cover them with made-up
-adapters. The table changes when a real adapter has carried a link.
+**Not tested on hardware:** every row of this second table. The first, second and last rows were run
+once on a virtual PC with simulated adapters (`SIMULATED`, 2026-12-29); a part pulled out after setup
+was named on the host's page, with what it stops and what to do. The other two have unit tests only.
+The table changes when a real adapter has carried a link.
