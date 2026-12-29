@@ -152,6 +152,10 @@ BROADCAST_NUM = 0xFFFFFFFF
 #: (firmware 2.7.26 NodeDB.cpp installRoleDefaults), so a live tracker never
 #: goes stale and a silent one is shown stale within 15 minutes.
 NODE_STALE_S = 900.0
+#: B-68: someone on radio only is sent each mule's marker this often. It stays
+#: current for two and a half turns, so that one lost on the air changes nothing.
+MULE_PIN_S = 600.0
+MULE_PIN_STALE_S = 2.5 * MULE_PIN_S
 #: A radio's fix stamped more than this far ahead of the gateway's clock is not
 #: believed; the relay time is used instead. Clock steps of a few seconds
 #: between a GPS radio and a chrony-fed node are expected.
@@ -919,6 +923,8 @@ class Translator:
     # packets, for PIN_PACKET_BUDGET; and whose form they are sent in.
     pin_seen: dict[str, PinSeen] = field(default_factory=dict)
     pin_waiting: dict[str, tuple[float, LoraOut]] = field(default_factory=dict)
+    # A mule's marker uid -> when it last went out on LoRa.
+    mule_pin_sent: dict[str, float] = field(default_factory=dict)
     pin_apps: tuple[str, ...] = atak_forwarder.BOTH_APPS
     pin_times: list[tuple[float, int]] = field(default_factory=list)
     # uid, or a radio's node uid -> when this person was last heard on LoRa.
@@ -1024,15 +1030,19 @@ class Translator:
             radio = seen[1]  # this radio has sent as one person: count them
         remember(self.heard_on_lora, m.uid or radio, now)
 
+    def radio_only(self, now: float) -> int:
+        """Return how many people were heard on LoRa lately and have no Wi-Fi."""
+        return sum(
+            now - t <= RADIO_COUNTS_S and not self.is_here(uid, now)
+            for uid, t in self.heard_on_lora.items()
+        )
+
     def pli_every(self, now: float) -> float:
         """Return how long one person's position waits for its next turn."""
         if not self.pli_spacing_s:
             return self.pli_interval_s
         phones = sum(now - t <= PHONE_COUNTS_S for t, _ in self.heard_here.values())
-        radios = sum(
-            now - t <= RADIO_COUNTS_S and not self.is_here(uid, now)
-            for uid, t in self.heard_on_lora.items()
-        )
+        radios = self.radio_only(now)
         shared = self.pli_spacing_s * (phones + LORA_ONLY_WEIGHT * radios)
         return min(PLI_SLOWEST_S, max(self.pli_interval_s, shared))
 
@@ -1249,6 +1259,33 @@ class Translator:
             return False
         self.pin_times.append((now, packets))
         return True
+
+    def mule_pins(self, markers: list[bytes], now: float) -> list[LoraOut]:
+        """Return the mules' markers due on LoRa: only for people on radio only.
+
+        They wait behind every other pin and leave its reserve alone. from_tak()
+        drops the markers a server sends back, so they go out from here alone.
+        """
+        if self.lora_format == "text" or not self.radio_only(now):
+            return []
+        out: list[LoraOut] = []
+        for xml in markers:
+            ev = parse_cot(xml)
+            uid = ev.get("uid", "")
+            if now - self.mule_pin_sent.get(uid, -math.inf) < MULE_PIN_S:
+                continue
+            body = small_mule_pin(ev)
+            size = len(zlib.compress(body))
+            packets = atak_forwarder.packet_count(size, self.pin_apps)
+            if self.pin_waiting or not self._pin_room(
+                packets, now, reserve=CATCH_UP_RESERVE
+            ):
+                break
+            self.mule_pin_sent[uid] = now
+            out.append(
+                LoraOut("cot", "^all", uid, uid=uid, cot=body, apps=self.pin_apps)
+            )
+        return out
 
     def waiting_pins(self, now: float) -> list[LoraOut]:
         """Return the waiting pins there is airtime for now, first come first."""
@@ -1914,6 +1951,23 @@ def strip_pin(ev: ET.Element) -> None:
         for name in PIN_STRIP:
             for child in det.findall(name):
                 det.remove(child)
+
+
+def small_mule_pin(ev: ET.Element) -> bytes:
+    """Return a mule's marker cut down for LoRa: 2 packets where it took 6."""
+    strip_pin(ev)
+    ev.set("stale", cot_time(MULE_PIN_STALE_S))
+    point, det = ev.find("point"), ev.find("detail")
+    if point is not None:
+        for axis in ("lat", "lon"):
+            point.set(axis, f"{float(point.get(axis, '0')):.5f}")  # about 1 m
+    if det is not None:
+        for child in det.findall("precisionlocation"):
+            det.remove(child)
+        for note in det.findall("remarks"):
+            known = re.match(r"Last known \d\d:\d\d", note.text or "")
+            note.text = known[0] if known else "Near a phone"
+    return ET.tostring(ev)
 
 
 def content_key(ev: ET.Element) -> str:
@@ -3071,15 +3125,19 @@ class Gateway:
         ]
 
     async def show_nodes(self) -> None:
-        """Keep the nodes on the TAK map. Never over LoRa: this sends to TAK only."""
+        """Keep the nodes on the TAK map, and on that of people on radio only."""
         try:
             self.places = json.loads(Path(self.a.node_places).read_text())
         except (OSError, ValueError, TypeError):
             self.places = {}
         while True:
             await asyncio.sleep(PLACES_S)
-            for xml in self.update_places(time.monotonic(), time.time()):
+            markers = self.update_places(time.monotonic(), time.time())
+            for xml in markers:
                 await self.tak_send(xml, hold=False)
+            if self.relaying():
+                for pin in self.tr.mule_pins(markers, time.monotonic()):
+                    self.lora_send(pin)
 
     def heard_heartbeat(self, hb: dict[str, Any]) -> None:
         """Record the newest host heartbeat for ftx_failover.py to read."""
