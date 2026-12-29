@@ -31,6 +31,7 @@ from playwright.sync_api import Page, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "os/ftx-2027-iec"))
+import ftx_again  # noqa: E402
 import ftx_callsign  # noqa: E402
 import ftx_places  # noqa: E402
 import ftx_points  # noqa: E402
@@ -47,6 +48,8 @@ EXTRA_WIDTHS = (320, 768)
 #: size of the target for pointer inputs is at least 24 by 24 CSS pixels".
 #: Its "Inline" exception covers a link in a sentence, so links are not
 #: measured; every button, field, list and summary is.
+#: What a person can reach with a keyboard.
+CONTROLS = "a[href], button, input:not([type=hidden]), select, textarea, summary"
 MIN_TARGET_PX = 24
 TARGETS = "button, select, summary, a.get, input:not([type=hidden]), textarea"
 
@@ -190,6 +193,30 @@ def join_card(w: setup.Wizard, conf: Path) -> bytes:
     return w.invite_page()
 
 
+def again(w: setup.Wizard) -> dict[str, bytes]:
+    """Return the radios page in each of its states, and another MULE's page."""
+    record = w.staging
+    record.mkdir(parents=True, exist_ok=True)
+    long = "/dev/serial/by-id/usb-" + "Example_Radio_Device_" * 3
+    radios = [f"{long}{n:016x}-if00" for n in range(3)]
+    w.radios = lambda: radios
+    out = {"radios found": w.radios_page("example", "Tick a radio first")}
+    ftx_again.finish(record, radios[0], "", "radio !0000abcd\n")
+    ftx_again.finish(
+        record, radios[1], ftx_again.other_firmware("firmware 2.8.1\n", "2.7.26")
+    )
+    out["radios, one ready and one not"] = w.radios_page("example")
+    ftx_again.begin(record, radios)
+    out["radios being set up"] = w.radios_page("example")
+    (record / ftx_again.RECORD).unlink()
+    w.radios = list
+    out["radios, none"] = w.radios_page("example")
+    out["another MULE, by cable"] = w.mules_page("example")
+    w.join_code = lambda: "EXAMPLE-" * 5 + "CODE"
+    out["another MULE"] = w.mules_page("example")
+    return out
+
+
 def pages(root: Path) -> dict[str, bytes]:
     """Every setup page, rendered from the real code with synthetic inputs."""
     w = wizard(root / "pages", setup.Gate(lambda _: False))
@@ -209,6 +236,7 @@ def pages(root: Path) -> dict[str, bytes]:
         "new users": w.users({"names": "alpha_team_lead\nbravo\ncharlie_long_name"}),
         "disconnect review": setup.disconnect_page("example", "example-review"),
         "map plan": w.make_plan({"position": "38.03390, -98.02140"}, "example"),
+        **again(w),
         # The node's page, not the wizard's: every kind, with a large count.
         "places": ftx_places.page(
             {
@@ -257,6 +285,51 @@ def check_layout(page: Page, where: str) -> None:
         raise RuntimeError(f"{where}: too small to tap: {small}")
 
 
+def check_access(page: Page, where: str) -> None:
+    """Check text at twice the size, names for screen readers, and keyboard focus.
+
+    WCAG 2.2 AA: 1.4.4 (resize text), 4.1.2 (name, role, value), 2.4.7 (focus visible).
+    """
+    # Folded parts count too: open them all, and fold them again at the end.
+    page.evaluate("""() => document.querySelectorAll('details:not([open])')
+      .forEach(d => { d.open = true; d.dataset.folded = ''; })""")
+    nameless = page.evaluate(
+        """sel => [...document.querySelectorAll(sel)]
+          .filter(el => el.offsetParent !== null && el.type !== 'hidden')
+          .filter(el => !(el.getAttribute('aria-label') || el.innerText?.trim()
+            || [...(el.labels || [])].some(l => l.innerText.trim())
+            || el.querySelector('img[alt]:not([alt=""]), svg[aria-label]')))
+          .map(el => el.outerHTML.slice(0, 80))""",
+        CONTROLS,
+    )
+    if nameless:
+        raise RuntimeError(f"{where}: no name for a screen reader: {nameless}")
+    page.keyboard.press("Tab")  # the browser now shows focus as for a keyboard
+    unseen = page.evaluate(
+        """sel => [...document.querySelectorAll(sel)]
+          .filter(el => el.offsetParent !== null && !el.disabled)
+          .filter(el => { el.focus(); const s = getComputedStyle(el);
+            return s.outlineStyle === 'none' || parseFloat(s.outlineWidth) < 2; })
+          .map(el => el.outerHTML.slice(0, 80))""",
+        CONTROLS,
+    )
+    if unseen:
+        raise RuntimeError(f"{where}: keyboard focus does not show: {unseen}")
+    page.evaluate("document.documentElement.style.fontSize = '200%'")
+    wide = page.evaluate("document.documentElement.scrollWidth - innerWidth")
+    page.evaluate("document.documentElement.style.fontSize = ''")
+    page.evaluate("""() => document.querySelectorAll('details[data-folded]')
+      .forEach(d => { d.open = false; delete d.dataset.folded; })""")
+    if wide > 0:
+        raise RuntimeError(f"{where}: text at 200% scrolls sideways by {wide} px")
+
+
+def check_whole(page: Page, where: str) -> None:
+    """Check the layout and the access of one page."""
+    check_layout(page, where)
+    check_access(page, where)
+
+
 def check_map_taps(page: Page, where: str) -> None:
     """Project each selected position back onto the tile that received the tap."""
     for index in (4, 0, 8):
@@ -288,7 +361,7 @@ def pages_pass(driver: Any, browser: Any, forms: dict[str, bytes]) -> None:  # n
         page = context.new_page()
         for name, body in forms.items():
             page.set_content(body.decode())
-            check_layout(page, f"{name} on {screen}")
+            check_whole(page, f"{name} on {screen}")
             for scheme in ("light", "dark"):
                 page.emulate_media(color_scheme=scheme)
                 where = f"{name} on {screen}, {scheme}"
@@ -318,14 +391,6 @@ def pages_pass(driver: Any, browser: Any, forms: dict[str, bytes]) -> None:  # n
         ):
             page.locator("summary", has_text=summary).click()
             check_layout(page, f"{summary} open on {screen}")
-        page.get_by_text("Change radio settings").click()
-        check_layout(page, f"radio settings open on {screen}")
-        button = page.get_by_role("button", name="Set up this radio")
-        if button.evaluate("el => el.form.checkValidity()"):
-            raise RuntimeError("radio setup accepted without confirmation")
-        page.locator("input[name=replace]").check()
-        if not button.evaluate("el => el.form.checkValidity()"):
-            raise RuntimeError("radio confirmation did not enable setup")
         if not page.get_by_text("Callsign used by two devices").is_visible():
             raise RuntimeError(f"callsign warning hidden on {screen}")
         check_map_taps(page, screen)
@@ -334,6 +399,38 @@ def pages_pass(driver: Any, browser: Any, forms: dict[str, bytes]) -> None:  # n
         check_layout(page, f"accounts open on {screen}")
         context.close()
         print(f"PASS  setup pages, tap sizes and map taps on {screen}")
+
+
+def radios_live(page: Page, w: setup.Wizard, base: str, root: Path) -> None:
+    """Plug radios in and out: the page follows, and a tick stays with its radio."""
+    usb = root / "usb"
+    usb.mkdir()
+    w.radios = lambda: setup.radio_devices(usb)
+    w.staging.mkdir(parents=True, exist_ok=True)
+    wifi = json.dumps({"wifi": {"ssid": "EXAMPLE"}})
+    (root / "served/deployment.yml").write_text(wifi)
+    page.goto(base + "radios")
+    page.get_by_text("Plug in a radio", exact=True).wait_for()
+    last = usb / "usb-Make_Radio_9-if00"
+    last.touch()
+    page.get_by_text("Radio found", exact=True).wait_for()
+    page.get_by_role("checkbox").check()
+    # This one is listed above the one already ticked.
+    (usb / "usb-Make_Radio_1-if00").touch()
+    page.get_by_text("2 radios found").wait_for()
+    ticked = page.locator("input:checked")
+    if ticked.count() != 1 or ticked.get_attribute("value") != str(last):
+        raise RuntimeError("the tick moved to another radio")
+    if page.get_by_role("status").text_content() != "Radio found.":
+        raise RuntimeError("a screen reader is not told that a radio was found")
+    ftx_again.finish(w.staging, str(last), "", "radio !0000abcd\n")
+    page.get_by_text("Ready. Unplug it.", exact=True).first.wait_for()
+    check_layout(page, "served radios page")
+    page.get_by_role("link", name="Back to setup").first.click()
+    page.get_by_role("link", name="Set up another MULE").click()
+    page.get_by_text("A MULE is asking to join", exact=True).wait_for()
+    check_layout(page, "served another MULE page")
+    print("PASS  radios come and go on the page; ticks and the way back hold")
 
 
 def served_pass(driver: Any, browser: Any, root: Path) -> None:  # noqa: ANN401
@@ -371,6 +468,7 @@ def served_pass(driver: Any, browser: Any, root: Path) -> None:  # noqa: ANN401
         page.wait_for_selector("#map img")
         check_layout(page, "served host page")
         check_map_taps(page, "served host page")
+        radios_live(page, w, base, root)
         if blocked:
             raise RuntimeError(f"the policy blocked part of the page: {blocked}")
         context.close()
@@ -391,7 +489,7 @@ def main() -> None:
             pages_pass(driver, browser, forms)
             card_pass(browser, forms["join card"])
             participant_layout.participant_pass(
-                browser, screens(driver), root, check_layout
+                browser, screens(driver), root, check_whole
             )
             served_pass(driver, browser, root)
         finally:

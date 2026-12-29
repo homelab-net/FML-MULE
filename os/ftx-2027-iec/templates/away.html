@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Going out of Wi-Fi range</title>
+<title>Your Meshtastic radio</title>
 <style>${style}</style>
 </head>
 <body>
 ${marking}<header class="top">${brand}<a href="https://ots.${domain}/join.html">Join</a></header>
 <main>
-<h1>Going out of Wi-Fi range</h1>
+<h1>Your Meshtastic radio</h1>
 <p>With your own Meshtastic radio, your TAK app can still share your position and
 messages when you are too far for this Wi-Fi. Set it up <b>before you leave</b>.</p>
 <p class="note act"><b>Tried on one iPhone, close by.</b> Not yet at a distance, and not
@@ -22,6 +22,9 @@ rely on it, and keep your voice radio.</p>
 <li><b>Join on Wi-Fi first.</b> Connect your TAK app and
 <a href="https://ots.${domain}/join.html">keep a copy of the map</a>. Maps do not
 travel by radio.</li>
+<li><b>Have the administrator set up your radio.</b> They plug it into the MULE for
+about two minutes. Then pair it with your phone in the Meshtastic app and go to step 5.
+If they cannot, do steps 3 and 4 yourself.</li>
 <li><b>Check the radio's firmware.</b> It must be <b>2.7.26</b>, and the role
 <b>Client</b>. Do not update it to 2.8: this MULE cannot read TAK messages from
 2.8 radios.</li>
@@ -35,13 +38,15 @@ the exercise channel.</li>
 open it in your TAK app, the way you opened your exercise file. You now have two
 servers. Out there, the exercise one shows as disconnected. That is normal.</li>
 <li><b>Test it here.</b> Turn this phone's Wi-Fi off. Send a message to <b>All Chat
-Rooms</b> and wait for an answer. Ask someone if they see you on the map: give it
+Rooms</b> and <b>wait for an answer</b>. Ask someone if they see you on the map: give it
 three minutes. Then turn Wi-Fi back on.</li>
 </ol>
 </section>
 
 <section class="card">
 <h2>What works out there</h2>
+<p class="note act"><b>No answer means it may not have arrived.</b> "Delivered to mesh"
+only says that some radio nearby heard it.</p>
 <ul>
 <li>Your position and the team's, about every two minutes.</li>
 <li>All Chat Rooms and direct messages. Keep them short.</li>

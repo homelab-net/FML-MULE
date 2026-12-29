@@ -241,6 +241,10 @@ def apply(node: Any, want: Wanted) -> None:  # noqa: ANN401 - meshtastic is unty
     node.commitSettingsTransaction()
 
 
+#: configure --pinned-only: the exit code when the radio runs another firmware.
+OTHER_FIRMWARE = 3
+
+
 def firmware(iface: Any) -> str | None:  # noqa: ANN401 - an open meshtastic interface
     """Return the radio's firmware release, as 2.7.26, or None if it did not say.
 
@@ -383,12 +387,15 @@ def configure(
     dev: str | None = None,
     tcp: str | None = None,
     iface: Any = None,  # noqa: ANN401 - an open meshtastic interface
+    pinned_only: bool = False,
 ) -> None:
     """Set one radio up and read it back after its reboot.
 
     iface: the radio already open on dev, if the caller has it. Opening a
     serial port twice in a row lost the second connection's configuration in
     the lab, so detect() hands over the one it found the radio with.
+
+    pinned_only: change nothing on a radio with other firmware, and say which it has.
     """
     iface = iface or try_connect(dev, tcp, CONNECT_TIMEOUT_S + 5)
     if iface is None:
@@ -397,6 +404,13 @@ def configure(
         warning = firmware_warning(iface)
         if warning:
             print(warning, file=sys.stderr)
+        # Named for the setup page (ftx_again.RADIO_LINE).
+        number = getattr(getattr(iface, "myInfo", None), "my_node_num", None)
+        if isinstance(number, int):
+            print(f"radio !{number:08x}")
+        if pinned_only and warning:
+            print(f"firmware {firmware(iface) or 'unknown'}")
+            raise SystemExit(OTHER_FIRMWARE)
         if not mismatches(iface.localNode, want):
             print("already set up for this exercise")
             return
@@ -556,6 +570,7 @@ def main(argv: list[str]) -> int:
     )
     p.add_argument("--conf", type=Path, default=Path("/etc/fml-ftx"))
     p.add_argument("--dev")
+    p.add_argument("--pinned-only", action="store_true", help="configure: see there")
     p.add_argument("--yes", action="store_true", help="power-cycle: do it")
     p.add_argument("--tcp", help="a simulated radio's HOST[:PORT], for the lab")
     p.add_argument("--link", type=Path, default=RADIO_LINK)
@@ -587,7 +602,7 @@ def main(argv: list[str]) -> int:
     elif a.command == "configure":
         if not (a.dev or a.tcp):
             p.error("configure needs --dev or --tcp")
-        configure(wanted(a.conf), a.dev, a.tcp)
+        configure(wanted(a.conf), a.dev, a.tcp, pinned_only=a.pinned_only)
     elif a.command == "ensure":
         dev = ensure(a.conf, a.link, serial_devices())
         print(dev or "no Meshtastic radio plugged in")

@@ -152,8 +152,8 @@ def test_a_copy_that_is_still_due_goes_along() -> None:
     ("change", "why"),
     [
         ({"radio": False}, "Meshtastic radio"),
-        ({"asked": 1000.0 - ho.STANDBY_S - 1}, "not asked for this host's copy"),
-        ({"asked": -math.inf}, "not asked for this host's copy"),
+        ({"asked": 1000.0 - ho.STANDBY_S - 1}, "not asked for this MULE's copy"),
+        ({"asked": -math.inf}, "not asked for this MULE's copy"),
     ],
 )
 def test_nothing_starts_when_it_cannot_work(change: dict, why: str) -> None:
@@ -186,7 +186,7 @@ def test_a_host_the_standby_did_not_hear_goes_on_as_before() -> None:
 def test_a_standby_that_vanished_while_taking_over_is_given_up() -> None:
     w = World()
     w.takes_s = math.inf
-    with pytest.raises(ho.HandoverError, match="No new host answered"):
+    with pytest.raises(ho.HandoverError, match="No new main MULE answered"):
         ho.hand_over(w.host())
     assert not w.saying
 

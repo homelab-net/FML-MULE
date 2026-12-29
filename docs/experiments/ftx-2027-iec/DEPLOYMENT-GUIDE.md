@@ -121,7 +121,8 @@ Every node gets the same install, with no file to write: the one line in the
 Quick start, which runs `os/ftx-2027-iec/install.sh --standard` from its copy
 of the branch. It installs the software for either role and puts the node in
 setup mode. The
-last lines it prints name the node's setup Wi-Fi, `FTX-SETUP-` and four letters.
+last lines it prints name the node's setup Wi-Fi, `FERAL MULE - Set Up` and four
+letters or digits.
 The Wi-Fi appears about a minute before the page opens. If the page does not
 open at once, wait a minute and try again.
 **That Wi-Fi is open** (Program Owner, 2026-12-18). Join it from a phone or
@@ -134,15 +135,16 @@ password or is already locked when you arrive, someone else set it; install
 that node again from a fresh image.
 In setup mode the page answers only on that setup Wi-Fi, never on the HaLow
 side. The first setup is three steps, each on its own page: the Wi-Fi password
-(step 1), **Choose this node's job** (step 2), then the host's details or the
-join code (step 3). Step 2 offers two choices:
+(step 1), **What will this MULE do?** (step 2), then the host's details or the
+join code (step 3). The pages say **main MULE** for the TAK host and
+**backup MULE** for the standby. Step 2 offers these choices:
 
-1. **Run the exercise**, on the first node. Its page, **Name the exercise**,
+1. **Start a new exercise**, on the first node. Its page, **Name the exercise**,
    asks for the exercise name, the Wi-Fi name participants will see, the
    administrator password twice, and the LoRa radio frequency: the public
    Meshtastic mesh's, so other people's radios can relay your packets (they
    cannot read them), or the exercise's own. The HaLow channel and the certificate life
-   are under **More options**. Then press **Make this the TAK host**.
+   are under **More options**. Then press **Start the exercise**.
    The Wi-Fi keeps the password you set. A Meshtastic channel key is made for
    you, and radios are set to it (section 7).
    The node configures itself with no internet
@@ -158,7 +160,7 @@ join code (step 3). Step 2 offers two choices:
    Before approval, complete **Local CA trust** in section 8. Verify
    the host serves a certificate for `ots.<domain>` on port 443.
    Without it, the standby cannot refresh its copy.
-   Choose **Join a TAK host** on each client once it can reach the host
+   Choose **Join by cable** on each client once it can reach the host
    (section 5): the page shows a six-digit code. On the host's setup page
    (`https://ots.<domain>/setup/`, signed in), the waiting nodes are listed by
    address with no code under **Needs you**; type the code from the new node's
@@ -221,9 +223,9 @@ do not count on it as a backup path until the bench has shown it carries
 traffic when HaLow drops (see section 5).
 
 For the radio (*simulated only*), the host's page shows a **Join code** under
-**Nodes**: the mesh ID, the mesh passphrase and, where the exercise has HaLow,
+**MULEs**: the mesh ID, the mesh passphrase and, where the exercise has HaLow,
 its channel and operating class. On a new node whose mesh radio is found
-(a HaLow HAT, or a second Wi-Fi adapter that can link nodes), step 2 offers **Join a TAK host by radio**;
+(a HaLow HAT, or a second Wi-Fi adapter that can link nodes), step 2 offers **Join by radio**;
 type the code there. The node joins the host's 802.11s mesh with it, takes a
 join address on `bat0`, and asks for approval as over the cable. The code lets
 a node onto the exercise network as the Wi-Fi password lets a phone on, so
@@ -559,16 +561,16 @@ simulated 2.7.26 radio exposed as a USB serial port; no real radio yet):
 
 - **Each node's own radio:** plugged in by USB before the setup button is
   pressed, it is found, set up and used as that node's gateway radio.
-- **Participants' radios:** connect one to the host with a data cable.
-  Open **Radios** on the administrator setup page. Leave the
-  reserved gateway connected. Identify the participant's device by plugging
-  it in and reloading. A USB name alone cannot identify the model.
-  Choose **Check USB response** and reload for the last request result.
-  This checks a local Meshtastic session without changing radio settings.
-  If unconfirmed, check the data cable, firmware and other connected apps.
-  To enroll the radio, open **Change radio settings**, confirm replacement
-  of its primary channel and select **Set up this radio**. Reload to check
-  the result before unplugging. Verify delivery with a second radio.
+- **Radios people carry, and relays:** on the administrator setup page, open
+  **Set up radios by USB** (`https://ots.ftx.lan/setup/radios`). Plug one radio in
+  with a data cable, or several through a USB hub. The page finds them by itself
+  and never offers the MULE's own radio. Tick the team's radios and press
+  **Set up**: this replaces each one's main channel, region and radio settings.
+  When the page says **Ready. Unplug it**, unplug it and plug in the next. The
+  list shows the last four characters of each radio's name. If one was not set
+  up, the page says why. A radio whose firmware is not 2.7.26 is left unchanged the
+  first time: put 2.7.26 on it, or tick it again to use it as it is. Verify delivery
+  with a second radio.
 - **Phones with their own radio:** the same section shows the channel as a QR
   code. Scan it inside the Meshtastic app and accept the channel. A phone's
   camera app would open the link on the Meshtastic website instead; the key
@@ -1375,12 +1377,12 @@ for a dead host (*simulated only*). A relay radio in between still repeats the
 heartbeat unless it is a ROUTER left at its default rebroadcast mode
 (section 7).
 
-On the host, sign in to **Setup** and find **Standby backup** under **Nodes**. Refresh
-the page to read the local export time in UTC. If unavailable, check
-the host clock, storage and export service. This time comes from the
+On the host, sign in to **Setup** and find **Backup MULE** under **MULEs**. Refresh
+the page to read the time of the last copy in UTC. If it says there is no copy yet,
+check the host clock, storage and export service. This time comes from the
 host manifest. It does not verify archive contents. Below it the page says
 whether node 2 holds the newest copy: node 2 names the copy it has each time it
-asks for one, every 30 s. It says **Standby receipt unconfirmed** when node 2 has
+asks for one, every 30 s. It says **No backup MULE is copying this one** when node 2 has
 not asked for 2 minutes.
 The export and pull timers run separately. Their intervals do not bound
 data loss.
@@ -1493,7 +1495,7 @@ with synthetic accounts and use the independent communications plan.
 - **IP is down but the host is heard on LoRa:** no takeover. The LoRa
   fallback carries positions and chat until IP service returns.
 - **A planned shutdown of the host** (*simulated only*): sign in to **Setup**, open
-  **Nodes**, and choose **Review handover**, then **Hand over now**. The setup
+  **MULEs**, and choose **Review handover**, then **Hand over now**. The setup
   page then takes no more changes, and nobody can join. The host writes a fresh copy,
   waits until node 2 says it holds that copy and every file people sent, and has it take
   over at once. TAK stops for about 2 minutes. Open the page again: it now comes from

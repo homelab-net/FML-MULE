@@ -143,6 +143,9 @@ STYLE = (
     "table{width:100%;border-collapse:collapse;margin:.5rem 0}"
     "td,th{border-top:1px solid var(--line);padding:.5rem .4rem;text-align:left;"
     "}td:last-child,th:last-child,td code{white-space:nowrap}"
+    # Large text on a small phone: a password may break rather than run off the page.
+    "main{container-type:inline-size}@container (max-width:14em)"
+    "{td:last-child,th:last-child,td code{white-space:normal}}"
     ".chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;"
     "margin:0 0 14px}.chip{background:var(--card);border:1px solid var(--line);"
     "border-radius:12px;padding:12px;font-size:.95rem}"
@@ -158,6 +161,9 @@ STYLE = (
     ".joincode{font-size:1.2em;font-weight:700;letter-spacing:.05em}"
     ".address{font-size:1.9rem;letter-spacing:-.01em;margin:.2rem 0}"
     ".long{font-size:1.3rem}"
+    # Said aloud, not shown (ftx_again.live).
+    ".hush{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;"
+    "clip-path:inset(50%)}"
     ".bad{color:var(--bad)}.ok{color:var(--ok)}.unknown{color:var(--warn)}"
     ".note{border-radius:12px;padding:12px 14px;background:var(--chip);"
     "margin:0 0 14px}.note.act{border-left:5px solid var(--blaze)}"

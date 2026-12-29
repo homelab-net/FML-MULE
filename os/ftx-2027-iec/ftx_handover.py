@@ -240,12 +240,12 @@ def cannot(radio: bool, asked_ago: float) -> str:
     """Return why the host cannot be handed over now, or an empty string."""
     if not radio:
         return (
-            "This node has no working Meshtastic radio. The standby hears of a "
+            "This MULE has no working Meshtastic radio. The backup MULE hears of a "
             "handover by LoRa"
         )
     if asked_ago > STANDBY_S:
         return (
-            "The standby has not asked for this host's copy in the last 2 minutes. "
+            "The backup MULE has not asked for this MULE's copy in the last 2 minutes. "
             "It may be off, out of range or not updated"
         )
     return ""
@@ -300,11 +300,11 @@ def _wait_for_match(h: Host) -> None:
                 if same and has.missing:
                     raise HandoverError(
                         f"{has.missing} files that people sent have not reached the "
-                        "standby. Files over 50 MB need the Wi-Fi mesh or a cable "
-                        "between the nodes"
+                        "backup MULE. Files over 50 MB need the Wi-Fi mesh or a cable "
+                        "between the MULEs"
                     )
                 raise HandoverError(
-                    "The standby did not fetch the newest copy within 3 minutes. "
+                    "The backup MULE did not fetch the newest copy within 3 minutes. "
                     "Its status page says why"
                 )
             h.sleep(SETTLE_S)
@@ -317,12 +317,12 @@ def _wait_to_be_relieved(h: Host) -> None:
         now = h.clock()
         if now - h.standby().age > sent + DEAF_S:
             raise HandoverError(
-                "The standby did not take over. It may not have heard this node by "
+                "The backup MULE did not take over. It may not have heard this MULE by "
                 "LoRa: check the radio on both"
             )
         if now > sent + TAKEN_S:
             raise HandoverError(
-                "No new host answered within 6 minutes. Look at the other node"
+                "No new main MULE answered within 6 minutes. Look at the other MULE"
             )
         h.sleep(LOOK_S)
 
@@ -369,7 +369,7 @@ def _copy() -> None:
             ["/usr/bin/systemctl", "restart", EXPORT_UNIT], check=True
         )
     except subprocess.CalledProcessError as e:
-        raise HandoverError("This node could not write a fresh copy") from e
+        raise HandoverError("This MULE could not write a fresh copy") from e
 
 
 def _say(on: bool) -> None:

@@ -986,20 +986,18 @@ def test_portal_lists_all_participant_paths(tmp_path: Path) -> None:
     for client in ("atak", "itak", "browser"):
         assert f'id="{client}"' in portal
     assert "/join/" not in portal
-    assert "certificate warning" in portal
-    assert 'id="radio"' in portal
-    assert "private channel key is not published here" in portal
-    assert 'href="https://ots.ftx.lan/login"' in portal
-    assert 'href="https://ots.ftx.lan/map"' in portal
+    assert 'id="radio"' in portal and 'href="/away.html"' in portal
     assert 'href="https://ots.ftx.lan/map?participant=1"' in portal
-    assert "local-map UI build" in portal
-    assert "does not provide an" in portal
+    # B-60: a participant reads this, so no administrator's terms.
+    for term in ("CA", "SSL", "8089", "OTS", "WAN", "authority", "standby"):
+        assert not re.search(rf"\b{term}\b", portal), term
+    assert "there is no app store here" in portal
     assert "/join/?client=radio" not in portal
     assert 'id="wintak"' in portal
     assert portal.index('id="atak"') < portal.index('id="browser"')
     assert portal.index('id="itak"') < portal.index('id="browser"')
     assert portal.index('id="wintak"') < portal.index('id="browser"')
-    assert "Browser fallback (experimental)" in portal
+    assert "No TAK app: the browser map" in portal
 
 
 def test_authority_ingress_requires_bootstrap(tmp_path: Path) -> None:
@@ -1433,7 +1431,8 @@ def test_the_participant_page_matches_the_approved_record_wording(
     page = " ".join((out / "var/lib/fml-ftx/www/index.html").read_text().split())
     assert "for 30 days after the exercise ends" in page
     assert "printed card" not in page
-    assert "position precision" in page
+    away = (EX.parent / "templates/away.html").read_text("utf-8")
+    assert "position precision" in " ".join(away.split())
 
 
 def test_a_node_finds_its_own_service_names() -> None:
