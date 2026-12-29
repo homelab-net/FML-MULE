@@ -1110,11 +1110,6 @@ def values_for(
             )
     return {
         "node_name": n.name,
-        # fml-reset.service comes before every mesh link too.
-        "reset_before_mesh": "\n".join(
-            f"Before=wpa_supplicant@{link['interface']}.service"
-            for link in n.mesh_links
-        ),
         "role": n.role,
         "closer_zooms": CLOSER_ZOOMS,
         "closest_zoom": CLOSEST_ZOOM,
