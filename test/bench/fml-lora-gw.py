@@ -1064,7 +1064,7 @@ class Translator:
             return self._chat(ev, det)
         if typ.startswith("a-f-") and is_person(det):
             return self._pli(ev, det, uid, now)
-        if is_pin_type(typ) and not is_person(det):
+        if is_pin(typ, det):
             return self._pin(ev, uid, now)
         return []
 
@@ -1079,13 +1079,16 @@ class Translator:
         det = ev.find("detail")
         if ev.tag != "event" or not UID_PATTERN.fullmatch(uid):
             return [Refused("port 257 CoT without a usable uid")]
-        if not is_pin_type(typ) or (det is not None and is_person(det)):
+        if not is_pin(typ, det):
             return [Refused(f"port 257 CoT type {typ!r} is not relayed")]
         if ev.find("point") is None:
             return [Refused("port 257 CoT without a point")]
         if self._pin_repeat(ev, uid, now, from_lora=True):
             return [Refused("repeat of a pin already relayed")]
         self.pin_waiting.pop(uid, None)  # an older version waiting to go out
+        contact = ev.find("detail/contact")
+        if contact is not None:
+            contact.attrib.pop("endpoint", None)  # or TAK lists the pin as a person
         return [TakOut(ET.tostring(ev), "", m.callsign)]
 
     def _pin_repeat(
@@ -1725,6 +1728,18 @@ def own_position(xml: bytes) -> tuple[str, str] | None:
 def is_pin_type(typ: str) -> bool:
     """Whether a CoT type is one the gateway relays as a pin (B-20)."""
     return typ.startswith(PIN_TYPE_PREFIXES)
+
+
+def is_pin(typ: str, det: ET.Element | None) -> bool:
+    """Whether an event is a pin, not a person.
+
+    Only an "a-" type can be either, told apart by is_person(). A map point is
+    never a person, even with a contact address: an iPhone's pin that came through
+    the Meshtastic app was refused as one (bench, 2026-12-28).
+    """
+    if not is_pin_type(typ):
+        return False
+    return not typ.startswith("a-") or det is None or not is_person(det)
 
 
 def chat_digest(ev: ET.Element, chat_id: str, text: str) -> str:
