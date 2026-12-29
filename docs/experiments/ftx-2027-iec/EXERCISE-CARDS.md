@@ -288,3 +288,64 @@ of the [acceptance matrix](BEARER-ACCEPTANCE.md).
   `sudo systemctl start eud_handler_ssl`.
 - **Record:** who could still pass a position, and how; how long until every
   phone was back.
+
+## 5. Lost mule card
+
+For the exercise lead and the administrator. *Not yet practiced.* The clean
+start below is lab-tested on one node, not on a Pi.
+
+**Decide before the exercise.** If a mule is lost: we stop using TAK / we carry
+on and accept the risk. Who decides: ______ Backup: ______
+
+### What a lost mule gives away
+
+Its memory card is not encrypted. Someone who has it, and knows how, can read:
+
+- everyone's positions, chat, pins and callsigns, up to when it was lost
+- the Wi-Fi password and the mules' shared key
+- on a host or a standby, also the administrator password and the key that
+  signs every TAK account
+
+With only two mules, one is the host and the other the standby, so **either one
+gives away everything**. They could also follow the exercise while they are in
+range.
+
+### The first 10 minutes
+
+1. **Check that it is lost.** Look at the other mule's status page. A flat
+   battery or a hill looks the same. Send someone to where it was last seen.
+2. **Not found in 10 minutes: treat it as lost.** Write down the time, the place
+   and who had it: ______
+3. **Tell everyone on the normal radio,** not on TAK: "A mule is lost. Do not
+   send anything sensitive on TAK."
+4. **Make the decision above.** If you stop, everyone closes TAK and turns off
+   their Meshtastic radio.
+
+**Remove a node** on the administrator page does not protect you. It frees the
+number; the lost mule's passwords still work.
+
+### To start clean on the mule you still have
+
+Everyone has to join again, so allow time. How long is *not known yet*.
+
+1. If the lost mule was the host, wait until the other one's status page says it
+   is the host. That takes about 3 minutes, and both need their LoRa radio.
+2. **Save the record and copy it off the mule first.** The next step deletes it.
+   Use `ftx_record.py`, `DEPLOYMENT-GUIDE.md` section 13.
+3. Clear the mule with `ftx_teardown.py`, same section. It keeps the maps.
+4. Set it up again from its setup page. That makes a new Wi-Fi password, radio
+   key, administrator password and TAK accounts.
+5. Everyone deletes the old server from their TAK app, joins the new Wi-Fi and
+   gets a new file. Radios scan the new channel code and choose **Replace**.
+
+### If you find it
+
+- **Do not turn it on near the others.** It would try to rejoin, or act as host.
+- Treat what was on it as seen by someone else, even if it looks untouched.
+- Clear it before you use it again.
+
+### Afterward
+
+- Never use that exercise's passwords again, on anything.
+- If the mule's own login is used anywhere else, change it there.
+- Tell the Program Owner what was exposed and for how long.
