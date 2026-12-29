@@ -205,6 +205,7 @@ def main() -> int:
         row["uid"] for row in contacts if row["callsign"] == recipient + " (web)"
     ]
     expected = {}
+    everyone: dict[str, str] = {}  # the chat of people in no group
     for kind in ("group", "direct"):
         text = secrets.token_hex(12)
         data = {"text": text}
@@ -249,8 +250,10 @@ def main() -> int:
                 if next(live, None) is not None:
                     raise RuntimeError("stream continued after OUT removal")
                 print("PASS  established browser stream revoked on OUT removal")
-            # Now in no group to hear, so with everyone else who is in none (B-67).
-            if history(peer):
+            # Now in no group to hear, so with everyone else who is in none (B-67):
+            # offline_smoke's phones are, and one of them wrote to All Chat Rooms.
+            everyone = history(peer)
+            if everyone.keys() & expected.keys():
                 raise RuntimeError("group history survived group removal")
             if history(receiver) != expected:
                 raise RuntimeError("unrelated recipient lost history")
@@ -263,7 +266,7 @@ def main() -> int:
             probe = secrets.token_hex(12)
             request(sender, CHAT + "group-chat", "POST", {"text": probe}, 202)
             deadline = time.monotonic() + 30
-            while history(peer) != {probe: "group"}:
+            while history(peer) != {**everyone, probe: "group"}:
                 if time.monotonic() > deadline:
                     raise RuntimeError("people in no group did not share chat")
                 time.sleep(1)
