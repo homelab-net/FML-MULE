@@ -420,7 +420,6 @@ jobs:
           docker restart lora1 lora2
           sh /tmp/wait-api.sh 4403 150
           sh /tmp/wait-api.sh 4404 150
-          sleep 60
           # Two people leaving, not ten: each takes about two minutes.
           DEPARTURES=2 OUT=/tmp/ftx-remote-twin.json \
             python3 test/ftx-2027-iec/remote-twin.py
