@@ -134,6 +134,8 @@ def main() -> int:
         sides[name] = g
     seen = asyncio.run(run(gw, sides["here"], sides["there"], heard))
     for radio in radios.values():
+        # close() waits for ever on an old report of a full queue (seen 2026-12-29).
+        radio.queueStatus = None
         radio.close()
 
     results: dict[str, bool] = {}
