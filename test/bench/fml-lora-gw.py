@@ -2393,9 +2393,7 @@ class Gateway:
         """Send queued port 257 packets, spaced for airtime."""
         while True:
             item = await self.forwarder_out.get()
-            while not self.radio_room(
-                time.monotonic(), PIN_LEAVES if item[0] else 0
-            ):
+            while not self.radio_room(time.monotonic(), PIN_LEAVES if item[0] else 0):
                 await asyncio.sleep(RADIO_POLL_S)
                 # An emergency may have come in behind the pin that waits here.
                 self.forwarder_out.put_nowait(item)
