@@ -4418,7 +4418,7 @@ def test_the_first_setup_carries_the_team_choice(tmp_path: Path) -> None:
     wiz.setup_host({**form, "password2": form["password"]})
     su.configure(conf, asked[-1]["configure"])
     got = su.ftx_team.current(conf)
-    assert (got.on, got.name, got.leave_m) == (True, "Fire Team", 20)
+    assert (got.on, got.name, got.leave_m) == (True, "Fire Team", 30)
 
 
 def test_the_administrator_chooses_whose_pins_go_on_lora(tmp_path: Path) -> None:

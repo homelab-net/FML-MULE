@@ -22,12 +22,17 @@ Point = tuple[float, float, float]
 METRES_PER_DEGREE = 111_320.0
 #: Metres from the middle of the team at which someone gets their own marker, and at
 #: which they are back in it. The gap keeps a person at the edge from flickering.
-#: 20 m is the Program Owner's (2026-12-28). In simulation it is too tight for phones
-#: that are 10 m off; 30 m is not (team_marker_noise.py).
+#: 30 m is the Program Owner's (2026-12-28). In simulation 20 m is too tight for phones
+#: that are 10 m off (team_marker_noise.py).
 DISTANCES = {20: 12.0, 30: 20.0, 50: 35.0}
-DEFAULT_LEAVE_M = 20
+DEFAULT_LEAVE_M = 30
 #: Readings in a row past the limit before someone leaves: one bad fix is not a walk.
 IN_A_ROW = 2
+#: Someone who has gone in or out of the team stays there this long (Program Owner,
+#: 2026-12-28)...
+COOL_DOWN_S = 300.0
+#: ...unless they are this many times the limit away: that is a walk, and it must show.
+CLEARLY_GONE = 2
 #: A position older than this places nobody. A still phone reports every 3 minutes.
 FIX_S = 600.0
 #: Who is on which node is measured every 30 s (ftx_where.py). Older says nothing, and
@@ -71,6 +76,7 @@ class Person:
     stamp: str = ""  # the event's own time, to tell a new reading from a repeat
     far: int = 0
     apart: bool = False
+    changed: float = -math.inf  # when they last went in or out
 
 
 def metres(a: Point, b: Point) -> float:
@@ -137,12 +143,16 @@ class Teams:
         if middle is None:
             return
         away = metres(point, middle)
+        settled = now - old.changed >= COOL_DOWN_S
         if old.apart:
-            if away <= DISTANCES[self.choice.leave_m]:
-                self.people[uid] = replace(new, apart=False, far=0)
+            if settled and away <= DISTANCES[self.choice.leave_m]:
+                self.people[uid] = replace(new, apart=False, far=0, changed=now)
             return
-        far = new.far + 1 if away > self.choice.leave_m else 0
-        self.people[uid] = replace(new, far=far, apart=far >= IN_A_ROW)
+        limit = self.choice.leave_m * (1 if settled else CLEARLY_GONE)
+        far = new.far + 1 if away > limit else 0
+        self.people[uid] = replace(new, far=far)
+        if far >= IN_A_ROW:
+            self.people[uid] = replace(new, far=far, apart=True, changed=now)
 
     def team_of(self, uid: str, now: float) -> str | None:
         """Return the node whose team marker stands for this person, or None."""

@@ -34,19 +34,22 @@ within a few seconds, with no restart.
 | Nobody has a position | Nothing |
 | The list of who is on which node is over 100 s old | Everyone's own marker |
 
-**How far is far:** the Program Owner chose 20 m to leave and 12 m to come back, two readings in a
-row. In simulation that is too tight for a phone whose position is 10 m off. Six people stand still
-for 30 minutes, and a run passes when nobody goes in or out more than once
-(`test/ftx-2027-iec/team_marker_noise.py`, 160 runs for each cell, `SIMULATED`):
+**How far is far:** 30 m to leave, two readings in a row, and 20 m to come back (Program Owner,
+2026-12-28; first 20 m, changed after the simulation). The administrator can pick 20, 30 or 50 m.
+
+**Cool-down:** someone who has gone in or out stays there for 5 minutes (Program Owner, 2026-12-28;
+the 5 minutes is a proposal). One exception: twice the distance, two readings in a row, always
+gives a person their own marker, so nobody walks off unseen.
+
+In the simulation, six people stand still for 30 minutes, and a run passes when nobody goes in or
+out more than once (`test/ftx-2027-iec/team_marker_noise.py`, 160 runs for each cell, `SIMULATED`).
+In brackets, the most changes one person had, with the cool-down and without it:
 
 | Leave, back | 5 m off | 10 m off | 20 m off |
 | --- | --- | --- | --- |
-| 20 m, 12 m | 100 % | 31 % | 0 % |
-| 30 m, 20 m | 100 % | 98 % | 4 % |
-| 50 m, 35 m | 100 % | 100 % | 89 % |
-
-So the administrator picks one of the three. 20 m stays the default until the Program Owner
-changes it. 30 m is recommended.
+| 20 m, 12 m | 100 % (0, 0) | 33 % (4, 6) | 0 % (7, 22) |
+| 30 m, 20 m | 100 % (0, 0) | 98 % (2, 2) | 5 % (6, 13) |
+| 50 m, 35 m | 100 % (0, 0) | 100 % (0, 0) | 90 % (2, 2) |
 
 ## Where it is
 
@@ -55,7 +58,6 @@ changes it. 30 m is recommended.
   standby's copy of the host carries it.
 - Who is on which node comes from `ftx_where.py`, which already measured it for the map.
 
-## Questions for the Program Owner
+## Question for the Program Owner
 
-1. Is 30 m acceptable as the default?
-2. Is it wanted at the FTX, or after it?
+Is it wanted at the FTX, or after it?

@@ -18,6 +18,7 @@ import team_marker
 
 #: The gateway's --team-marker file, in the node's configuration folder.
 FILE = "team-marker.json"
+COOL_DOWN_MIN = round(team_marker.COOL_DOWN_S / 60)
 EVERYONE = "Everyone, one marker each"
 TEAM = "One marker for each node's team"
 #: What each distance is like, for the page. Simulated: team_marker_noise.py.
@@ -98,6 +99,8 @@ def card(conf: Path, csrf: str) -> str:
         "<p class=hint>Each node adds its number, as in Fire Team 1 (6).</p>"
         "<label>Someone this far from the team gets their own marker"
         f"<select name=team_leave>{distances}</select></label>"
+        f"<p class=hint>After going in or out, a person stays so for {COOL_DOWN_MIN} "
+        "minutes, unless they are twice that far away.</p>"
         "<p class=hint>People on Wi-Fi or HaLow always see everyone. People with only "
         "LoRa see the team, so they cannot message one person in it. Chat to everyone "
         "and emergencies still carry each person's own name.</p>"

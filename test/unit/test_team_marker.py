@@ -56,11 +56,41 @@ def test_two_far_readings_leave_and_one_bad_fix_does_not() -> None:
 
 def test_coming_back_needs_the_shorter_distance() -> None:
     t = team()
-    for n, north in enumerate((60, 60, 18)):
-        t.read(SIX[0], at(north), f"t{n + 1}", n)
-    assert t.team_of(SIX[0], 3) is None  # 16 m from the middle: not yet
-    t.read(SIX[0], at(8), "t9", 4)
-    assert t.team_of(SIX[0], 4) == "aaa"
+    later = 2 + tm.COOL_DOWN_S
+    for now, north in ((1, 60), (2, 60), (later, 18)):
+        t.read(SIX[0], at(north), f"t{now}", now)
+    t.note_near([("aaa", "mule-1", SIX)], later)
+    assert t.team_of(SIX[0], later) is None  # 16 m from the middle: not yet
+    t.read(SIX[0], at(8), "t9", later + 1)
+    assert t.team_of(SIX[0], later + 1) == "aaa"
+
+
+def test_after_going_out_nobody_is_back_in_before_the_cool_down_ends() -> None:
+    t = team()
+    for now, north in ((1, 60), (2, 60), (10, 0), (1 + tm.COOL_DOWN_S, 0)):
+        t.read(SIX[0], at(north), f"t{now}", now)
+        t.note_near([("aaa", "mule-1", SIX)], now)
+    assert t.team_of(SIX[0], 1 + tm.COOL_DOWN_S) is None
+    t.read(SIX[0], at(0), "end", 2 + tm.COOL_DOWN_S)
+    assert t.team_of(SIX[0], 2 + tm.COOL_DOWN_S) == "aaa"
+
+
+@pytest.mark.parametrize(("north", "shown"), [(35, False), (60, True)])
+def test_after_coming_back_only_a_clear_walk_ends_the_cool_down(
+    north: float, shown: bool
+) -> None:
+    t = team()
+    back = 2 + tm.COOL_DOWN_S
+    for now, place in ((1, 60), (2, 60), (back, 0)):
+        t.read(SIX[0], at(place), f"t{now}", now)
+    for now in (back + 10, back + 20):
+        t.read(SIX[0], at(north), f"t{now}", now)
+        t.note_near([("aaa", "mule-1", SIX)], now)
+    assert (t.team_of(SIX[0], back + 20) is None) is shown
+    for now in (back + tm.COOL_DOWN_S, back + tm.COOL_DOWN_S + 1):
+        t.read(SIX[0], at(north), f"t{now}", now)
+        t.note_near([("aaa", "mule-1", SIX)], now)
+    assert t.team_of(SIX[0], back + tm.COOL_DOWN_S + 1) is None  # then as usual
 
 
 def test_another_node_is_another_team() -> None:
