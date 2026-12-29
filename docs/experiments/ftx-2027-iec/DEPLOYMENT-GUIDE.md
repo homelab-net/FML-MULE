@@ -872,35 +872,6 @@ needed for radio-only participation. The portal and map downloads remain
 local to the connected node. Verify all four paths with WAN and cellular
 data disabled; browser sign-in requires verified HTTPS.
 
-#### Live video (B-51)
-
-One person at a time shows everyone what their phone's camera sees. It is off
-until the administrator turns it on: setup page, **Live video**, **Turn on**.
-
-**To share:** on the map in the browser, **Live video**, **Share my camera**,
-check the picture, **Start**. The page says **You are live** and how many are
-watching. Sharing ends on **Stop**, after 30 seconds without a picture (a locked
-phone or another app), or after 15 minutes without a tap on **Keep sharing**. The
-administrator can stop it from the setup page.
-
-**To watch,** at most 8 people at once:
-
-| With | How | Tested |
-| --- | --- | --- |
-| The browser map | **Live video**, **Watch** | Chromium, `SIMULATED` |
-| iTAK, ATAK, WinTAK | **Live camera** in the app's video list, always the same entry | A test video by the same method: a real iPhone, a real PC, and ATAK on an emulator. This entry itself is not tested in them yet |
-| TAK Aware, TAKX | The same address, `http://ots.<domain>/live/index.m3u8` | Not tested |
-
-WinTAK opens every video in its list to draw small pictures, so an open list
-counts as one person watching.
-
-There is no sound and the node records nothing, but someone who watches can
-record their own screen. Anyone on the exercise Wi-Fi can watch.
-
-Video runs on the TAK host over the ALFA link. When only HaLow or LoRa connects
-the nodes, it stays off and the page says why. After a takeover the new host
-offers it, and the person sharing taps **Start** again.
-
 **Offline browser basemaps (Epic 3.2).**
 `install.sh` installs the browser map by default: OpenTAKServer's pages at a
 pinned commit, changed by `patch-ots-map.mjs` to use the node's maps, built
@@ -1173,6 +1144,35 @@ checks only that a certificate on 8443 is signed by its CA, so the wizard
 keeps a list of blocked accounts that the node's web server refuses
 (*lab-tested*). A block made in OpenTAKServer's own page reaches 8443 the next
 time the wizard's page is opened, so block from the wizard.
+
+### Live video (B-51)
+
+One person at a time shows everyone what their phone's camera sees. It is off
+until the administrator turns it on: setup page, **Live video**, **Turn on**.
+
+**To share:** on the map in the browser, **Live video**, **Share my camera**,
+check the picture, **Start**. The page says **You are live** and how many are
+watching. Sharing ends on **Stop**, after 30 seconds without a picture (a locked
+phone or another app), or after 15 minutes without a tap on **Keep sharing**. The
+administrator can stop it from the setup page.
+
+**To watch,** at most 8 people at once:
+
+| With | How | Tested |
+| --- | --- | --- |
+| The browser map | **Live video**, **Watch** | Chromium, `SIMULATED` |
+| iTAK, ATAK, WinTAK | **Live camera** in the app's video list, always the same entry | A test video by the same method: a real iPhone, a real PC, and ATAK on an emulator. This entry itself is not tested in them yet |
+| TAK Aware, TAKX | The same address, `http://ots.<domain>/live/index.m3u8` | Not tested |
+
+WinTAK opens every video in its list to draw small pictures, so an open list
+counts as one person watching.
+
+There is no sound and the node records nothing, but someone who watches can
+record their own screen. Anyone on the exercise Wi-Fi can watch.
+
+Video runs on the TAK host over the ALFA link. When only HaLow or LoRa connects
+the nodes, it stays off and the page says why. After a takeover the new host
+offers it, and the person sharing taps **Start** again.
 
 ## 9. Offline maps on phones (*untested on phones*)
 
