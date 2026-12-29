@@ -594,7 +594,9 @@ What the nodes set, and what to set by hand on the file path:
   (owner test O-3).
 - **Standalone GPS units:** CLIENT or TRACKER role, GPS on, position broadcast
   every few minutes. They appear on TAK as `MESHTASTIC-<id>` markers labelled
-  as radio fixes, stale after 15 minutes.
+  as radio fixes, stale after 25 minutes. A radio that lies still reports every
+  10 minutes (**Set up radios** sets this; the firmware's own is an hour), and one
+  that moves 100 m reports every 5 minutes at most.
 - **Gateway radios** (USB on each node): CLIENT role, same channel, no GPS
   needed.
 
@@ -1703,8 +1705,8 @@ of the last known / connected phone"). Nobody has to do anything.
   hears only faintly (`FAINT_DBM` in the gateway) does not move it. That limit
   is a guess until it is tried outdoors.
 - After a takeover, the lost host stays on the map as "(lost)", where it was last.
-- They go to TAK over Wi-Fi. While someone is on radio only, a short form of each
-  also goes over LoRa every 10 minutes (B-68; not yet tried on a radio).
+- They go to TAK over Wi-Fi. A short form of each also goes over LoRa every 10
+  minutes, for people on radio only (B-68; not yet tried on a radio).
 
 ## 12. Troubleshooting
 
