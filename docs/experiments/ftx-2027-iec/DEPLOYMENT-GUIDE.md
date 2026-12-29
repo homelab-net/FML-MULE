@@ -412,7 +412,7 @@ The HaLow kernel and driver ran on two Pi 4s on 2026-12-25 (O-15). Every step is
 
 The setup page also uses any adapter that Linux says can link to another node
 (B-24, B-28); [HARDWARE.md](HARDWARE.md) says which are tested. Step 2 lists what
-this node has under **This node has**. **Change** gives a job to another part.
+this MULE has under **This MULE has**. **Change** gives a job to another part.
 Check the installed adapter against the bench inventory.
 Setup validates each candidate against the region profile independently.
 The ALFA link uses channel 36 (5180 MHz), the Program Owner's choice of

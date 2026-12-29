@@ -3821,7 +3821,7 @@ def test_the_parts_page_changes_the_node_that_is_set_up(tmp_path: Path) -> None:
         tmp_path / "sys", {"wlan0": "brcmfmac", "wlan1": "mt76x2u", "enp3s0": "r8169"}
     )
     home = _req(port, "GET", "/setup/")[2]
-    assert "This node has" in home and 'href="parts"' in home
+    assert "This MULE has" in home and 'href="parts"' in home
     assert "enp3s0" in _req(port, "GET", "/setup/parts")[2]
     pick = {"phones": "wlan9", "mesh": "", "cable": "enp3s0"}
     status, _h, body = _req(port, "POST", "/setup/parts", pick)
