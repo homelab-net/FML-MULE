@@ -23,6 +23,7 @@ import sys
 import time
 import types
 import xml.etree.ElementTree as ET
+import zlib
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -2950,6 +2951,46 @@ def test_a_repeated_position_keeps_the_time_it_was_heard() -> None:
     # One never heard has no time to give, and a new position is still new.
     unknown = gw.parse_cot(g.proxy_sa(gw.Proxy("ANDROID-far-2", NODE, "FAR2")))
     assert abs(_epoch(unknown.get("time")) - time.time()) < 5
+
+
+def test_someone_on_radio_only_is_sent_the_mule_pins() -> None:
+    """B-68: the mules were on the Wi-Fi map only, and went stale off it."""
+    t = tr()
+    place = {"name": "mule-1", "here": True, "live": True, "at": 1_800_000_000}
+    place |= {"point": [38.5, -104.5, 1900.0], "phone": "Pegleg", "dbm": -60}
+    markers = [gw.build_node_place(box, place, set()) for box in ("980280", "129b03")]
+    assert t.mule_pins(markers, 1000.0) == []  # nobody is out on radio only
+    t.heard_on_lora["ANDROID-far-1"] = 1000.0
+    pins = t.mule_pins(markers, 1000.0)
+    assert [(p.kind, p.dest, p.uid) for p in pins] == [
+        ("cot", "^all", "fml-mule-980280"),
+        ("cot", "^all", "fml-mule-129b03"),
+    ]
+    ev = gw.parse_cot(pins[0].cot)
+    assert ev.find("detail/contact").get("callsign") == "mule-1"
+    assert ev.findtext("detail/remarks") == "Near a phone"
+    old = gw.build_node_place("129b03", {**place, "live": False, "here": False}, set())
+    small = gw.small_mule_pin(gw.parse_cot(old))
+    said = time.strftime("%H:%M", time.localtime(place["at"]))
+    assert gw.parse_cot(small).findtext("detail/remarks") == f"Last known {said}"
+    for body in (small, pins[0].cot):  # one packet for each kind of app
+        assert gw.atak_forwarder.packet_count(len(zlib.compress(body))) == 2
+    left = _epoch(ev.get("stale")) - time.time()
+    assert gw.MULE_PIN_S * 2 < left <= gw.MULE_PIN_STALE_S
+    assert t.mule_pins(markers, 1000.0 + gw.MULE_PIN_S - 1) == []
+    # Behind a pin that waits, and never from what is kept for the others.
+    later = 1000.0 + gw.MULE_PIN_S
+    t.heard_on_lora["ANDROID-far-1"] = later
+    t.pin_waiting["x"] = (later, pins[0])
+    assert t.mule_pins(markers, later) == []
+    t.pin_waiting.clear()
+    t.pin_times = [(later, gw.PIN_PACKET_BUDGET - gw.CATCH_UP_RESERVE)]
+    assert t.mule_pins(markers, later) == []
+    t.pin_times = []
+    assert len(t.mule_pins(markers, later)) == len(markers)
+    # Their phone is back on the Wi-Fi, or nothing was heard for long.
+    gone = later + gw.RADIO_COUNTS_S + 1
+    assert t.mule_pins(markers, gone) == []
 
 
 def _epoch(stamp: str) -> float:
