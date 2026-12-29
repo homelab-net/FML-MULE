@@ -638,6 +638,25 @@ traffic; it needs no MULE and no phone. From the 2.7.26 firmware source:
   gateway's log shows it (`position_every_s`). Phones on Wi-Fi and HaLow see each
   other at full rate.
   MediumFast is about three times faster on air with less range.
+- **A busy channel is cut back** (B-71, `lora_load.py`). The gateway reads how busy its
+  radio finds the channel and averages five minutes. From 15 % (or more than 8 MULEs
+  and radio-only people) it is *busy*, from 25 % *full*, and it eases 5 points lower.
+  The log's `channel_use` and `cut_back` (0, 1, 2) show it. In order of rank:
+
+  | What | Busy | Full |
+  | --- | --- | --- |
+  | Emergencies, then chat | Not cut | Not cut |
+  | People's positions | Half as often | A quarter as often, 10 minutes at most |
+  | A MULE that moves | Short form, 10 minutes at most | Every 20 minutes at most |
+  | Pins, a still MULE's marker too | Not cut | Wait |
+
+  The short form is one packet of about 1 s, not 4 s. Phones draw it as a person, so
+  its name begins with **TEAM**, and they drop it after 10 minutes. The marker comes
+  back once the MULE has stopped. It cannot slow what other people's radios send.
+- **iTAK for everyone out there:** Meshtastic app, TAK Server, **Read-Only Mode** on
+  and **Mesh to CoT Converter** on. iTAK then receives and sends nothing; the radio's
+  own GPS gives the position, and people write in the Meshtastic app. iTAK's emergency
+  button does not work this way. Read from the app's source, not yet tried.
 
 ### LoRa fallback between the nodes (*simulated only*)
 

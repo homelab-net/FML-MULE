@@ -1902,6 +1902,9 @@ def test_the_check_and_the_radio_page_are_on_the_join_site(tmp_path: Path) -> No
     radio = (ROOT / "os" / "ftx-2027-iec" / "ftx_radio.py").read_text()
     firmware = re.search(r'^FIRMWARE = "([\d.]+)"', radio, re.M)
     assert firmware and firmware[1] in away
-    assert "Read-Only Mode off" in away and "Never tap Fix Channel" in away
+    assert (
+        "Read-Only Mode and Mesh to CoT Converter on" in away
+        and "Never tap Fix Channel" in away
+    )
     assert "Tried on one iPhone, close by." in away
     assert "https://ots.ftx.lan/away.html" in (www / "join.html").read_text()

@@ -125,6 +125,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atak_forwarder
+import lora_load
 import remote_users
 import tak_alerts
 import team_marker
@@ -311,6 +312,10 @@ PIN_LEAVES = 8
 #: (MeshPacketQueue::enqueue). meshtastic-python calls every packet RELIABLE, 70,
 #: which left them in the order they came. An acknowledgement keeps that 70.
 PRIORITY_CHAT, PRIORITY_POSITION, PRIORITY_PIN = 100, 64, 10
+#: A mule sent in its short form: behind people, ahead of pins (lora_load.py).
+PRIORITY_MULE = 32
+#: Put before a mule's name in that form, which phones draw as a person.
+TEAM_LABEL = "TEAM "
 #: The radio reports its free places after each packet it is given, and by itself
 #: only once it was full. So with the reserve reached, try one packet this often.
 RADIO_RETRY_S = 5.0
@@ -954,6 +959,9 @@ class Translator:
     mule_pin_sent: dict[str, tuple[float, float, float]] = field(default_factory=dict)
     #: When someone on radio only was last heard anew.
     mule_pins_wanted: float = -math.inf
+    #: Mules last sent in their short form, and when (_short_mule).
+    mule_short: dict[str, float] = field(default_factory=dict)
+    load: lora_load.Load = field(default_factory=lora_load.Load)
     pin_apps: tuple[str, ...] = atak_forwarder.BOTH_APPS
     pin_times: list[tuple[float, int]] = field(default_factory=list)
     # Emergencies, which take none of the pins' airtime and wait for none of it.
@@ -1058,6 +1066,8 @@ class Translator:
 
     def _count_radio(self, m: LoraIn, now: float) -> None:
         """Note one person heard on LoRa, once however many forms they send in."""
+        if m.uid.startswith(PLACE_PREFIX):
+            return  # a mule, not a person
         radio = node_uid(m.node)
         seen = self.node_seen.get(m.node)
         if m.uid:
@@ -1077,8 +1087,16 @@ class Translator:
             for uid, t in self.heard_on_lora.items()
         )
 
+    def busy(self, now: float) -> int:
+        """Return how far to cut back: lora_load.CALM, BUSY or FULL."""
+        return self.load.level(now, self.radio_only(now) + len(self.mule_pin_sent))
+
     def pli_every(self, now: float) -> float:
-        """Return how long one person's position waits for its next turn."""
+        """Return how long one person's position waits for its next turn.
+
+        It grows with the people, and doubles when the channel is BUSY and again
+        when it is FULL, whoever fills it.
+        """
         if not self.pli_spacing_s:
             return self.pli_interval_s
         phones = self.teams.markers(
@@ -1087,7 +1105,8 @@ class Translator:
         )
         radios = self.radio_only(now)
         shared = self.pli_spacing_s * (phones + LORA_ONLY_WEIGHT * radios)
-        return min(PLI_SLOWEST_S, max(self.pli_interval_s, shared))
+        used = self.load.level(now)  # the people are in shared already
+        return min(PLI_SLOWEST_S, max(self.pli_interval_s, shared) * 2**used)
 
     def _sent_recently(self, uid: str, now: float) -> bool:
         self.sent_uid = {
@@ -1113,6 +1132,9 @@ class Translator:
             return [Refused("radio refused by the administrator")]
         self._note_leaving(m, now)
         self._count_radio(m, now)
+        if m.uid.startswith(PLACE_PREFIX) and not self.own_endpoint:
+            # Only the TAK host places the mules on its own server's map.
+            return [Refused("a mule's place from LoRa")]
         if m.kind == "cot":
             return self._lora_pin(m, now)
         if m.kind == "pli" and m.source != "tak":
@@ -1329,7 +1351,9 @@ class Translator:
         return False
 
     def _pin_room(self, packets: int, now: float, reserve: int = 0) -> bool:
-        """Take airtime for a pin, if PIN_PACKET_BUDGET has it."""
+        """Take airtime for a pin, if PIN_PACKET_BUDGET has it and air is left."""
+        if self.busy(now) == lora_load.FULL:
+            return False
         self.pin_times = [(t, n) for t, n in self.pin_times if now - t < PIN_WINDOW_S]
         used = sum(n for _t, n in self.pin_times)
         if used + packets > PIN_PACKET_BUDGET - reserve:
@@ -1342,10 +1366,37 @@ class Translator:
         if uid not in self.mule_pin_sent:
             return True
         sent, old_lat, old_lon = self.mule_pin_sent[uid]
-        soon = self.mule_pins_wanted > sent or (
-            metres_between(lat, lon, old_lat, old_lon) >= MULE_MOVED_M
-        )
+        moved = metres_between(lat, lon, old_lat, old_lon) >= MULE_MOVED_M
+        if uid in self.mule_short:  # it has stopped, or the channel is calm again
+            return now - self.mule_short[uid] >= MULE_PIN_SOON_S
+        soon = moved or self.mule_pins_wanted > sent
         return now - sent >= (MULE_PIN_SOON_S if soon else MULE_PIN_S)
+
+    def _short_mule(
+        self, ev: ET.Element, point: tuple[float, float, float], now: float
+    ) -> LoraOut | None:
+        """Return a mule that moves in its short form, while the channel is busy.
+
+        About 1 s on the air where its marker takes 4: one packet that both kinds
+        of app read. They draw it as a person and drop it after 10 minutes
+        (CoTMessage.swift, MeshtasticReceiver.java), so its name says TEAM, and
+        mule_pins() sends the marker once the mule has stopped.
+        """
+        uid = ev.get("uid", "")
+        level = self.busy(now)
+        if level == lora_load.CALM or uid not in self.mule_pin_sent:
+            return None
+        _, lat, lon = self.mule_pin_sent[uid]
+        if metres_between(point[0], point[1], lat, lon) < MULE_MOVED_M:
+            return None
+        sent = max(self.mule_pin_sent[uid][0], self.mule_short.get(uid, -math.inf))
+        if now - sent < MULE_PIN_SOON_S * level:
+            return None
+        self.mule_short[uid] = now
+        self.mule_pin_sent[uid] = (self.mule_pin_sent[uid][0], point[0], point[1])
+        contact = ev.find("detail/contact")
+        name = contact.get("callsign", "") if contact is not None else ""
+        return LoraOut("pli", "^all", f"{TEAM_LABEL}{name}", point=point, uid=uid)
 
     def mule_pins(self, markers: list[bytes], now: float) -> list[LoraOut]:
         """Return the mules' markers due on LoRa.
@@ -1365,6 +1416,11 @@ class Translator:
             if place is None:
                 continue
             lat, lon = float(place.get("lat", "0")), float(place.get("lon", "0"))
+            hae = float(place.get("hae", "0"))
+            short = self._short_mule(ev, (lat, lon, hae), now)
+            if short is not None:
+                out.append(short)
+                continue
             if not self._mule_pin_due(uid, lat, lon, now):
                 continue
             body = small_mule_pin(ev)
@@ -1373,7 +1429,8 @@ class Translator:
             if self.pin_waiting or not self._pin_room(
                 packets, now, reserve=CATCH_UP_RESERVE
             ):
-                break
+                continue  # another mule may still go in its short form
+            self.mule_short.pop(uid, None)
             self.mule_pin_sent[uid] = (now, lat, lon)
             out.append(
                 LoraOut("cot", "^all", uid, uid=uid, cot=body, apps=self.pin_apps)
@@ -1610,6 +1667,9 @@ def encode(out: LoraOut, own_uid: str) -> tuple[bytes, int]:
         t.pli.latitude_i = int(lat * 1e7)
         t.pli.longitude_i = int(lon * 1e7)
         t.pli.altitude = int(hae) if abs(hae) < 9e6 else 0
+        if out.uid.startswith(PLACE_PREFIX):
+            t.group.role = atak_pb2.MemberRole.HQ
+            t.group.team = atak_pb2.Team.White
     return t.SerializeToString(), portnums_pb2.PortNum.ATAK_PLUGIN
 
 
@@ -1751,6 +1811,26 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
         alt = (alt & 0xFFFFFFFF) - (1 << 32) if alt & 0x80000000 else alt & 0xFFFFFFFF
         return LoraIn("pli", "", callsign, point=(lat, lon, float(alt)), uid=uid)
     return None
+
+
+def priority_of(out: LoraOut) -> int:
+    """Return the rank of a chat or position on the air."""
+    if out.kind != "pli":
+        return PRIORITY_CHAT
+    is_mule = out.uid.startswith(PLACE_PREFIX)
+    return PRIORITY_MULE if is_mule else PRIORITY_POSITION
+
+
+def channel_use(packet: dict[str, Any], me: str) -> float | None:
+    """Return the channel use this node's own radio reports, in percent.
+
+    It is left out of the message when it is zero. Another radio's says how busy
+    the air is where that radio is, not here.
+    """
+    sent = (packet.get("decoded") or {}).get("telemetry") or {}
+    if packet.get("fromId") != me or "deviceMetrics" not in sent:
+        return None
+    return float(sent["deviceMetrics"].get("channelUtilization", 0.0))
 
 
 def urgency(held: tuple[float, bytes, dict[str, Any]]) -> int:
@@ -2423,6 +2503,11 @@ class Gateway:
 
         def on_rx(packet: dict[str, Any], interface: Any) -> None:  # noqa: ANN401
             packet = with_sender(packet)
+            use = channel_use(packet, self.me)
+            if use is not None:
+                now = time.monotonic()
+                loop.call_soon_threadsafe(self.tr.load.report, use, now)
+                return
             user = (interface.nodes or {}).get(packet.get("fromId"), {}).get("user")
             m = decode(
                 {**packet, "_user": user},
@@ -2594,7 +2679,7 @@ class Gateway:
             portNum=port,
             channelIndex=self.ch,
             wantAck=out.dest != "^all",
-            priority=PRIORITY_POSITION if out.kind == "pli" else PRIORITY_CHAT,
+            priority=priority_of(out),
         )
         self.stats["to_lora"] += 1
         log("tak->lora", kind=out.kind, sender=out.callsign, to=out.to, dest=out.dest)
@@ -3157,7 +3242,16 @@ class Gateway:
         while True:
             await asyncio.sleep(60)
             every = round(self.tr.pli_every(time.monotonic()))
-            log("stats", **self.stats, position_every_s=every)
+            now = time.monotonic()
+            use, level = self.tr.load.percent(now), self.tr.busy(now)
+            known = None if use is None else round(use, 1)
+            log(
+                "stats",
+                **self.stats,
+                position_every_s=every,
+                channel_use=known,
+                cut_back=level,
+            )
             try:
                 self.write_heard()
             except OSError as e:
