@@ -138,6 +138,14 @@ def test_an_alert_from_lora_is_not_sent_back() -> None:
     assert sent(t, alert(), 1) == [] and t.alerts.ready(100) == []
 
 
+def test_an_iphones_contact_address_does_not_lose_its_alert() -> None:
+    # The Meshtastic app put this address on an iPhone's pins (bench, 2026-12-28).
+    address = b'callsign="BRAVO-Alert" endpoint="0.0.0.0:4242:tcp"'
+    xml = alert().replace(b'callsign="BRAVO-Alert"', address)
+    (got,) = heard(translator(), xml, 0)
+    assert "endpoint" not in gw.parse_cot(got.xml).find("detail/contact").attrib
+
+
 def test_an_alert_with_much_attached_still_fits() -> None:
     more = "<remarks>" + " ".join(str(n * 7919) for n in range(900)) + "</remarks>"
     (out,) = sent(translator(), alert(more=more), 0)

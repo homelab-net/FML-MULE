@@ -223,6 +223,93 @@ def test_encode_decode_round_trip() -> None:
     assert gw.decode(stray_dm, 3, "!172ab0c8") is None
 
 
+def test_a_sender_the_radio_does_not_know_yet_keeps_its_own_id() -> None:
+    """A swapped-in radio has an empty node list, so the library gives no fromId.
+
+    Bench, 2026-12-28: a remote radio's position reached TAK as "MESHTASTIC-".
+    """
+    position = {"latitudeI": 388_000_000, "longitudeI": -1_048_000_000}
+    unknown = {
+        "from": 0x22509C08,
+        "fromId": None,
+        "channel": 0,
+        "decoded": {"portnum": "POSITION_APP", "position": position},
+    }
+    m = gw.decode(gw.with_sender(unknown), 0, "!926b5c1d", node_positions=True)
+    assert m is not None
+    assert m.node == "!22509c08"
+    assert gw.node_uid(m.node) == "MESHTASTIC-22509C08"
+    assert unknown["fromId"] is None  # the library's packet is left as it was
+
+
+def test_a_known_sender_and_a_packet_without_a_number_are_left_alone() -> None:
+    known = {"from": 1, "fromId": NODE}
+    assert gw.with_sender(known) == known
+    for odd in ({}, {"from": None}, {"from": True}, {"from": -1}, {"from": 1 << 32}):
+        assert gw.with_sender(odd) == odd
+
+
+def test_a_heartbeat_from_a_host_radio_not_known_yet_counts() -> None:
+    """Otherwise a standby is deaf to the host after either radio is swapped."""
+    key = gw.heartbeat_key(b"k" * 32)
+    raw = gw.heartbeat_payload(21, "up", key, "!926b5c1d", 5)
+    packet = {
+        "from": 0x926B5C1D,
+        "fromId": None,
+        "channel": 1,
+        "decoded": {"portnum": "PRIVATE_APP", "payload": raw},
+    }
+    assert gw.read_heartbeat(packet, 1, key, {}) is None
+    heard = gw.read_heartbeat(gw.with_sender(packet), 1, key, {})
+    assert heard is not None
+    assert heard["from"] == "!926b5c1d"
+
+
+def test_an_iphones_chat_over_its_own_radio_keeps_its_sender_and_text() -> None:
+    """The shape a real iPhone sent (iTAK, bench 2026-12-28), its ids replaced.
+
+    It is the chat event's own uid, not the sender's, then the messageId: 133
+    bytes, where a uid may have 120, so every such chat was refused.
+    """
+    pytest.importorskip("meshtastic")
+    from meshtastic.protobuf import atak_pb2
+
+    uid = "D525E94E-0000-0000-0000-FE0092D8EAB8"
+    room, mid = "All Chat Rooms", "0B1C2D3E-1111-2222-3333-444455556666"
+    t = atak_pb2.TAKPacket()
+    t.contact.callsign = "IPHONE"
+    t.contact.device_callsign = f"GeoChat.{uid}.{room}.{mid}|{mid}"
+    t.chat.message, t.chat.to = "remote 3", room
+    assert len(t.contact.device_callsign) == 133
+    m = gw.read_takpacket(t.SerializeToString())
+    assert m is not None
+    assert (m.kind, m.uid, m.message_id) == ("chat", uid, mid)
+    assert (m.text, m.to) == ("remote 3", room)
+
+
+@pytest.mark.parametrize(
+    ("carried", "uid"),
+    [
+        ("ANDROID-0123", "ANDROID-0123"),
+        ("GeoChat.ANDROID-0123.Red.7", "ANDROID-0123"),
+        ("GeoChat.", ""),
+        ("GeoChat", "GeoChat"),
+        ("GeoChat..Red.7", ""),
+        ("GeoChat.bad uid.Red.7", ""),
+    ],
+)
+def test_the_sender_is_read_out_of_a_chat_events_uid(carried: str, uid: str) -> None:
+    assert gw.carried_uid(carried) == uid
+
+
+def test_a_uid_field_longer_than_a_packet_is_refused() -> None:
+    raw = b"u" * (gw.UID_AND_MESSAGE_ID_MAX + 1)
+    contact = b"\x12" + bytes([len(raw) & 0x7F | 0x80, len(raw) >> 7]) + raw
+    packet = b"\x12" + bytes([len(contact) & 0x7F | 0x80, len(contact) >> 7]) + contact
+    with pytest.raises(gw.WireError, match="longer than"):
+        gw.read_takpacket(packet)
+
+
 def test_measured_framing_bound_holds_at_the_budget_edge() -> None:
     """The 12-byte TAK framing constant is an upper bound for any fitting body."""
     pytest.importorskip("meshtastic")
@@ -298,9 +385,11 @@ def test_radio_listener_survives_garbage_collection(
     ):
         newer = {"decoded": {"portnum": port}, "channel": channel, "fromId": frm}
         pub.sendMessage("meshtastic.receive", packet=newer, interface=FakeIface("x"))
+    # A sender the radio has not heard introduce itself still has its id.
+    stranger = {**packet, "from": 0x22509C08, "fromId": None}
+    pub.sendMessage("meshtastic.receive", packet=stranger, interface=FakeIface("x"))
     pub.unsubscribe(g.on_rx, "meshtastic.receive")
-    assert len(got) == 1
-    assert got[0].text == "hi"
+    assert [(m.node, m.text) for m in got] == [(NODE, "hi"), ("!22509c08", "hi")]
     assert set(g.newer) == {"!0000beef", "!0000cafe"}
 
 
@@ -1126,6 +1215,22 @@ def test_a_pin_from_lora_reaches_the_server_and_people_do_not() -> None:
         )
 
 
+def test_a_pin_with_a_contact_address_is_a_pin_and_loses_the_address() -> None:
+    """An iPhone's edited pin was refused as a person (bench, 2026-12-28)."""
+    address = b'<contact endpoint="0.0.0.0:4242:tcp" callsign='
+    sent = pin_xml(typ="b-m-p-s-m").replace(b"<contact callsign=", address)
+    assert address in sent
+    t = tr()
+    out = only(t.from_lora(gw.LoraIn("cot", NODE, "LORA1", cot=sent)))
+    assert isinstance(out, gw.TakOut) and b'callsign="Rally"' in out.xml
+    assert b"endpoint" not in out.xml  # TAK would list the pin as someone to call
+    # The other way too, and a friendly marker's type is still a person's.
+    assert isinstance(only(tr().from_tak(sent, 0)), gw.LoraOut)
+    friend = sent.replace(b"b-m-p-s-m", b"a-f-G-U-C")
+    refused = only(tr().from_lora(gw.LoraIn("cot", NODE, "LORA1", cot=friend)))
+    assert isinstance(refused, gw.Refused)
+
+
 def test_a_server_pin_goes_to_lora_once_stripped_and_not_back() -> None:
     t = tr()
     out = only(t.from_tak(pin_xml(), 0))
@@ -1140,6 +1245,13 @@ def test_a_server_pin_goes_to_lora_once_stripped_and_not_back() -> None:
     # And a pin this gateway sent, heard again on LoRa, is an echo.
     echo = only(t.from_lora(gw.LoraIn("cot", NODE, "L", cot=pin_xml()), 40))
     assert isinstance(echo, gw.Refused)
+
+
+def test_a_radios_own_position_is_not_sent_back_to_the_radios() -> None:
+    """One came back as six packets to the radio that sent it (bench, 2026-12-28)."""
+    uid = gw.NODE_PREFIX + "22509C08"
+    marker = gw.build_node_position("Radio", uid, (1.0, 2.0, 3.0), "node")
+    assert tr().from_tak(marker, 0) == []
 
 
 def test_an_edit_nobody_pressed_send_for_stays_off_lora() -> None:
