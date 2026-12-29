@@ -308,6 +308,8 @@ RADIO_POLL_S = 0.25
 PROXY_PER_NODE = 8
 PROXY_TOTAL = 32
 PROXY_IDLE_S = 900.0
+#: Seconds a position just heard over LoRa stays current on the TAK map.
+PLI_STALE_S = 180.0
 #: After a phone's own position arrives from the server, it is connected itself:
 #: for this long the gateway opens no session on its behalf (BB-50).
 DIRECT_S = 60.0
@@ -611,13 +613,18 @@ def build_pli(
     point: tuple[float, float, float],
     remarks: str = "",
     endpoint: str = SERVER_ENDPOINT,
+    at: float | None = None,
 ) -> bytes:
     """Build a position (SA) event.
+
+    `at` is when a repeated position was heard (epoch seconds). It keeps that
+    time, and goes stale when its session closes; without it, it is new now.
 
     `endpoint` is where a phone sends this contact's direct messages: via the
     server by default; in multicast mode the gateway's own direct port.
     """
-    ev, det = _event("a-f-G-U-C", uid, point, 180, "m-g")
+    stale = PLI_STALE_S if at is None else PROXY_IDLE_S
+    ev, det = _event("a-f-G-U-C", uid, point, stale, "m-g", at)
     # endpoint and takv are what make a TAK server register the sender as a
     # connected, routable contact (direct messages are routed to it by callsign);
     # without them OpenTAKServer and TAK Server 5.8 both relay its SA but list
@@ -2105,6 +2112,7 @@ class Proxy:
     point: tuple[float, float, float] | None = None
     writer: asyncio.StreamWriter | None = None
     last_used: float = 0.0
+    heard: float | None = None  # monotonic: when point came over LoRa
     released: bool = False  # the phone has connected itself
     ready: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
@@ -2516,8 +2524,18 @@ class Gateway:
     # ---- per-remote-EUD sessions -------------------------------------------
 
     def proxy_sa(self, p: Proxy) -> bytes:
-        """Return the SA a proxy session announces for its EUD."""
-        return build_pli(p.callsign, p.uid, p.point or (0.0, 0.0, 0.0), "via LoRa")
+        """Return the SA a proxy session announces for its EUD.
+
+        It repeats the last position heard, so it carries that position's time.
+        Sent as new each minute, it showed a radio silent for 13 minutes as
+        current (BB-114, 2026-12-29).
+        """
+        if p.point is None or p.heard is None:
+            return build_pli(p.callsign, p.uid, (0.0, 0.0, 0.0), "via LoRa")
+        at = time.time() - (time.monotonic() - p.heard)
+        seen = time.strftime("%H:%M", time.localtime(at))
+        note = f"via LoRa. Position last heard {seen}"
+        return build_pli(p.callsign, p.uid, p.point, note, at=at)
 
     def release_direct(self, xml: bytes) -> None:
         """Let go of a phone that has connected to the server itself.
@@ -2573,7 +2591,7 @@ class Gateway:
             self.stats["proxies"] += 1
             log("proxy open", uid=p.uid, callsign=p.callsign)
         if out.point is not None:
-            p.point = out.point
+            p.point, p.heard = out.point, time.monotonic()
         p.last_used = time.monotonic()
         try:
             await asyncio.wait_for(p.ready.wait(), 10)
@@ -2606,7 +2624,7 @@ class Gateway:
                 while not p.released and time.monotonic() - p.last_used < PROXY_IDLE_S:
                     if time.monotonic() - last_sa >= PROXY_SA_REFRESH_S:
                         # On a timer, not on a quiet read: a busy server never
-                        # goes quiet, and the SA goes stale after 180 s.
+                        # goes quiet, and the server must keep the contact.
                         p.writer.write(self.proxy_sa(p))
                         await p.writer.drain()
                         last_sa = time.monotonic()

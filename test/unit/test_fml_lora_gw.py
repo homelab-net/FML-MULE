@@ -23,6 +23,7 @@ import sys
 import time
 import types
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -2866,3 +2867,39 @@ def test_a_radio_with_the_newer_tak_format_is_listed(tmp_path: Path) -> None:
     g.newer = {}
     g.write_heard()
     assert "newer" not in (tmp_path / "heard.json").read_text()
+
+
+def test_a_repeated_position_keeps_the_time_it_was_heard() -> None:
+    """BB-114: a radio silent for 13 minutes was shown as current."""
+    g = _bare_gateway()
+    p = gw.Proxy("ANDROID-far-1", NODE, "FAR1")
+    g.proxies[p.uid] = p
+    p.ready.set()
+
+    class Writer:
+        def write(self, _data: bytes) -> None:
+            pass
+
+        async def drain(self) -> None:
+            pass
+
+    p.writer = Writer()
+    here = (38.5, -104.5, 1900.0)
+    asyncio.run(g.proxy_send(gw.TakOut(b"<event/>", p.uid, p.callsign, here)))
+    p.heard -= 780
+    # A chat keeps the session open. It says nothing about where they are.
+    asyncio.run(g.proxy_send(gw.TakOut(b"<event/>", p.uid, p.callsign)))
+    ev = gw.parse_cot(g.proxy_sa(p))
+    heard = time.time() - 780
+    assert ev.get("time") == ev.get("start")
+    assert abs(_epoch(ev.get("time")) - heard) < 5
+    assert abs(_epoch(ev.get("stale")) - heard - gw.PROXY_IDLE_S) < 5
+    said = time.strftime("%H:%M", time.localtime(heard))
+    assert ev.findtext("detail/remarks") == f"via LoRa. Position last heard {said}"
+    # One never heard has no time to give, and a new position is still new.
+    unknown = gw.parse_cot(g.proxy_sa(gw.Proxy("ANDROID-far-2", NODE, "FAR2")))
+    assert abs(_epoch(unknown.get("time")) - time.time()) < 5
+
+
+def _epoch(stamp: str) -> float:
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
