@@ -146,16 +146,13 @@ MESH_PREFIX = "FMLR-"
 NODE_PREFIX = "MESHTASTIC-"
 #: Meshtastic's "everyone" address (meshtastic-python BROADCAST_NUM), never a sender.
 BROADCAST_NUM = 0xFFFFFFFF
-#: How long a radio's own position stays fresh on the TAK map. 15 minutes is
-#: the phone apps' own Mesh-to-CoT stale time (Meshtastic-Android 2.8.5
-#: TAKDefaults.kt); a TAK_TRACKER reports every 180 s on a private channel
-#: (firmware 2.7.26 NodeDB.cpp installRoleDefaults), so a live tracker never
-#: goes stale and a silent one is shown stale within 15 minutes.
-NODE_STALE_S = 900.0
-#: B-68: someone on radio only is sent each mule's marker this often. It stays
-#: current for two and a half turns, so that one lost on the air changes nothing.
+#: One interval for every mule and radio that lies still (Program Owner,
+#: 2026-12-29): each mule's pin goes over LoRa this often (B-68), and a radio is
+#: set to it (ftx_radio.POSITION_EVERY_S, B-70).
 MULE_PIN_S = 600.0
-MULE_PIN_STALE_S = 2.5 * MULE_PIN_S
+#: How long either stays fresh on the TAK map: two and a half turns, so that one
+#: lost on the air changes nothing.
+NODE_STALE_S = 2.5 * MULE_PIN_S
 #: A radio's fix stamped more than this far ahead of the gateway's clock is not
 #: believed; the relay time is used instead. Clock steps of a few seconds
 #: between a GPS radio and a chrony-fed node are expected.
@@ -1261,12 +1258,14 @@ class Translator:
         return True
 
     def mule_pins(self, markers: list[bytes], now: float) -> list[LoraOut]:
-        """Return the mules' markers due on LoRa: only for people on radio only.
+        """Return the mules' markers due on LoRa.
 
-        They wait behind every other pin and leave its reserve alone. from_tak()
-        drops the markers a server sends back, so they go out from here alone.
+        Always, not only once someone on radio only was heard: a person can hear
+        the mule before it hears them (Program Owner, 2026-12-29). They wait behind
+        every other pin and leave its reserve alone. from_tak() drops the markers a
+        server sends back, so they go out from here alone.
         """
-        if self.lora_format == "text" or not self.radio_only(now):
+        if self.lora_format == "text":
             return []
         out: list[LoraOut] = []
         for xml in markers:
@@ -1956,7 +1955,7 @@ def strip_pin(ev: ET.Element) -> None:
 def small_mule_pin(ev: ET.Element) -> bytes:
     """Return a mule's marker cut down for LoRa: 2 packets where it took 6."""
     strip_pin(ev)
-    ev.set("stale", cot_time(MULE_PIN_STALE_S))
+    ev.set("stale", cot_time(NODE_STALE_S))
     point, det = ev.find("point"), ev.find("detail")
     if point is not None:
         for axis in ("lat", "lon"):
