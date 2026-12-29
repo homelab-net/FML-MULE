@@ -16,6 +16,7 @@ life-safety communications.
 | [DEPLOYMENT-GUIDE.md](DEPLOYMENT-GUIDE.md) | Administrator installation, radio settings, participant enrollment, offline maps and the supported Android and iOS workflows. |
 | [EXERCISE-CARDS.md](EXERCISE-CARDS.md) | Participant and administrator cards for exercise day, the notice of what the network records, and three failure drills. |
 | [DECISIONS-AND-GAPS.md](DECISIONS-AND-GAPS.md) | The decisions still open for the Program Owner, decisions made that carry risk, the gaps that remain, and how far TAK host backup and restore is covered. |
+| [FULL-DESIGN-GAPS.md](FULL-DESIGN-GAPS.md) | What the full design has and this track does not, read against the CONOPS on 2026-12-28, in a proposed order of work. |
 | [BENCH-CHECKLIST.md](BENCH-CHECKLIST.md) | One page for the first real-hardware session: what to bring, the order of the tests, and what to send back after each. |
 | [VOICE-BENCH.md](VOICE-BENCH.md) | Stretch goal: the first bench test of push-to-talk voice in ATAK, on one phone and a PC. |
 | [TEAM-POINTS-BENCH.md](TEAM-POINTS-BENCH.md) | Stretch goal: what an iPhone does with points the whole team shares, and whether each person can hide them. |
