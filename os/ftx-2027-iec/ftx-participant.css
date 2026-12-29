@@ -1,9 +1,19 @@
-/* Scoped to the explicit participant map; no global administrator redesign. */
-.ftx-tool {
-    background: white;
-    color: #202124;
-    max-width: min(78vw, 300px);
+/* The participant map only; the administrator's pages are left alone.
+   Colours are the ones in ftx_look.py, checked by test_ftx_look.py. */
+.ftx-participant-map {
+    --bg: #edf1ee; --card: #fff; --ink: #14211b; --sub: #4d5d55;
+    --line: #cbd6cf; --acc: #1d694d; --chip: #e2eae5; --blaze: #e8590c;
+    color-scheme: light dark;
 }
+@media (prefers-color-scheme: dark) {
+    .ftx-participant-map {
+        --bg: #101a15; --card: #192620; --ink: #e9f0eb; --sub: #aabab1;
+        --line: #33453c; --acc: #7cd0a9; --chip: #23332b; --blaze: #ff7a2e;
+    }
+}
+
+/* Panels as the administrator's map shows them. */
+.ftx-tool { background: white; color: #202124; max-width: min(78vw, 300px); }
 .ftx-tool summary {
     cursor: pointer;
     padding: 10px 14px;
@@ -13,19 +23,13 @@
     list-style: none;
 }
 .ftx-tool summary::-webkit-details-marker { display: none; }
-.ftx-tool-panel {
-    padding: 12px;
-    font: 13px/1.4 system-ui, sans-serif;
-    overflow-wrap: anywhere;
-}
-.ftx-tool-panel button, .ftx-map-tools button, .ftx-map-tools a {
+.ftx-tool-panel { padding: 12px; font: 14px/1.45 system-ui, sans-serif; overflow-wrap: anywhere; }
+.ftx-tool-panel button {
     min-height: 44px;
-    padding: 8px;
-    color: #075da7;
-    background: white;
+    padding: 8px 12px;
     border: 1px solid #ccd2d8;
-    border-radius: 6px;
-    font: 600 13px system-ui, sans-serif;
+    border-radius: 12px;
+    font: 600 14px system-ui, sans-serif;
     box-sizing: border-box;
 }
 .ftx-tool-panel textarea {
@@ -34,12 +38,12 @@
     box-sizing: border-box;
     margin: 8px 0;
 }
+.ftx-tool-panel textarea, .ftx-tool-panel select { max-width: 100%; }
+
+/* The map fills the screen. */
 .ftx-participant-map .mantine-AppShell-header,
 .ftx-participant-map .mantine-AppShell-navbar { display: none; }
-.ftx-participant-map .mantine-AppShell-main {
-    padding: 0 !important;
-    min-height: 0;
-}
+.ftx-participant-map .mantine-AppShell-main { padding: 0 !important; min-height: 0; }
 .ftx-participant-map .ftx-map-paper {
     /* Mantine Paper supplies inline padding through p="md". */
     padding: 0 !important;
@@ -50,82 +54,92 @@
 .ftx-participant-map .ftx-map-paper .leaflet-container {
     height: 100vh !important;
     height: 100dvh !important;
+    background: var(--bg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
-.ftx-participant-map .leaflet-bottom.leaflet-left {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    max-width: calc(100% - 36px);
-    margin: 0 0 max(10px, env(safe-area-inset-bottom));
-    padding: 0 6px;
+.ftx-participant-map .leaflet-top { top: env(safe-area-inset-top, 0px); }
+.ftx-participant-map .leaflet-top.leaflet-right { right: env(safe-area-inset-right, 0px); }
+.ftx-participant-map .leaflet-top.leaflet-left { left: env(safe-area-inset-left, 0px); }
+
+/* Every control on the map is one family: same card, line and corner. */
+.ftx-participant-map .leaflet-bar,
+.ftx-participant-map .leaflet-control-layers {
+    background: var(--card);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 1px 4px #0003;
+    overflow: hidden;
 }
-.ftx-participant-map .leaflet-bottom.leaflet-left .leaflet-control {
-    float: none;
-    clear: none;
-    margin: 4px;
+.ftx-participant-map .leaflet-bar a {
+    width: 44px;
+    height: 44px;
+    line-height: 44px;
+    background: var(--card);
+    color: var(--acc);
+    border-color: var(--line);
 }
-.ftx-participant-map .leaflet-bottom.leaflet-left {
-    width: calc(100% - 36px);
-    box-sizing: border-box;
-}
-/* Keep both triggers in the final row below the open panel. */
-.ftx-participant-map .leaflet-bottom.leaflet-left .leaflet-control:not(.ftx-tool) {
-    flex-basis: 100%;
-}
-.ftx-participant-map .ftx-tool {
-    order: 1;
-    position: relative;
-    border-radius: 24px;
-    background: #f8fafc;
-    color: #075da7;
-}
-.ftx-participant-map .ftx-tool[open] .ftx-tool-panel {
-    position: fixed;
-    bottom: calc(75px + env(safe-area-inset-bottom, 0px));
-    left: max(12px, env(safe-area-inset-left));
-    width: min(320px, calc(100vw - 24px));
-    max-height: 45dvh;
-    overflow: auto;
-    box-sizing: border-box;
-    color: #202124;
-    background: #fff;
-    border: 1px solid #d4dae0;
-    box-shadow: 0 3px 16px #0004;
-    border-radius: 12px;
-}
-.ftx-participant-map .ftx-tool[open] summary { background: #dbeafe; border-radius: 24px; }
-.ftx-participant-map .ftx-connection {
-    background: #18232d;
-    color: #fff;
-    padding: 7px 10px;
-    border-radius: 6px;
-    font: 600 12px system-ui, sans-serif;
-}
-.ftx-participant-map .ftx-connection[data-connected="true"] { border-left: 4px solid #52bb8b; }
-.ftx-participant-map .ftx-connection[data-connected="false"] { border-left: 4px solid #e6ab55; }
-.ftx-participant-map .ftx-map-tools {
-    display: grid;
-    gap: 4px;
-    background: #fff;
-    padding: 5px;
-    border-radius: 8px;
-    text-align: center;
-    font: 12px system-ui, sans-serif;
-    color: #202124;
-}
-.ftx-participant-map .ftx-map-tools a { display: grid; place-items: center; text-decoration: none; }
-.ftx-participant-map .leaflet-control-attribution { max-width: 85vw; }
+.ftx-participant-map .leaflet-bar a.leaflet-disabled { color: var(--sub); opacity: .5; }
+.ftx-participant-map .leaflet-control-layers-toggle { width: 44px; height: 44px; }
 @media (prefers-color-scheme: dark) {
-    .ftx-participant-map .ftx-tool,
-    .ftx-participant-map .ftx-tool[open] .ftx-tool-panel,
-    .ftx-participant-map .ftx-map-tools {
-        color: #e2e8f0;
-        background: #202b36;
-    }
-    .ftx-participant-map .ftx-tool[open] summary { background: #32465c; }
+    .ftx-participant-map .leaflet-control-layers-toggle { filter: invert(.85); }
+}
+.ftx-participant-map .leaflet-control-layers-expanded { padding: 6px 14px; }
+.ftx-participant-map .leaflet-control-layers label {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: 16px;
+}
+.ftx-participant-map .leaflet-control-layers label > span { display: flex; align-items: center; gap: 8px; }
+.ftx-participant-map .leaflet-control-scale-line {
+    background: var(--card);
+    color: var(--ink);
+    border-color: var(--sub);
+    text-shadow: none;
+}
+.ftx-participant-map .leaflet-control-attribution {
+    max-width: 70vw;
+    background: var(--card);
+    color: var(--sub);
+    border-radius: 8px 0 0 0;
 }
 
-/* Compact, labelled tools; retain native keyboard and touch semantics. */
+/* Connection line: the bar's colour repeats what the words say. */
+.ftx-participant-map .ftx-connection {
+    max-width: min(260px, 56vw);
+    padding: 11px 14px;
+    font: 600 15px/1.35 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+    border-left-width: 5px;
+}
+.ftx-participant-map .ftx-connection[data-connected="true"] { border-left-color: var(--acc); }
+.ftx-participant-map .ftx-connection[data-connected="false"] { border-left-color: var(--blaze); }
+
+.ftx-participant-map .ftx-map-tools {
+    display: grid;
+    max-width: min(190px, 46vw);
+    font: 14px/1.35 system-ui, sans-serif;
+}
+.ftx-participant-map .ftx-map-tools [hidden] { display: none; }
+.ftx-participant-map .ftx-map-tools div { padding: 0 12px 10px; }
+.ftx-participant-map .ftx-map-tools div:empty { display: none; }
+.ftx-participant-map .ftx-map-tools button {
+    padding: 8px 12px;
+    background: none;
+    border: 0;
+    font: 600 15px system-ui, sans-serif;
+}
+.ftx-participant-map .ftx-map-tools button,
+.ftx-participant-map .ftx-tool summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 44px;
+    min-height: 44px;
+    color: var(--acc);
+}
+.ftx-participant-map .ftx-map-tools button:disabled { color: var(--sub); }
 .ftx-participant-map .ftx-tool-icon {
     width: 22px;
     height: 22px;
@@ -136,47 +150,51 @@
     stroke-linecap: round;
     stroke-linejoin: round;
 }
-.ftx-participant-map .ftx-tool summary,
-.ftx-participant-map .ftx-map-tools button,
-.ftx-participant-map .ftx-map-tools a {
+.ftx-participant-map .leaflet-bar :focus-visible,
+.ftx-participant-map .leaflet-control-layers :focus-visible {
+    outline: 3px solid var(--blaze);
+    outline-offset: -3px;
+}
+
+/* Tools along the bottom, hidden until the server allows them. */
+.ftx-participant-map .leaflet-bottom.leaflet-left {
     display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    min-width: 44px;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    width: calc(100% - 36px);
+    box-sizing: border-box;
+    margin-bottom: max(24px, env(safe-area-inset-bottom));
+    padding: 0 6px;
 }
-.ftx-participant-map .ftx-tool summary:focus-visible,
-.ftx-participant-map .ftx-map-tools :focus-visible,
-.ftx-participant-map .ftx-tool-panel :focus-visible {
-    outline: 3px solid #1677d2;
-    outline-offset: 2px;
+.ftx-participant-map .leaflet-bottom.leaflet-left .leaflet-control { float: none; clear: none; margin: 4px; }
+.ftx-participant-map .leaflet-bottom.leaflet-left .leaflet-bar:not(.ftx-tool) { padding: 10px 14px; }
+.ftx-participant-map .leaflet-bottom.leaflet-left .leaflet-control:not(.ftx-tool) { flex-basis: 100%; }
+.ftx-participant-map .ftx-tool {
+    display: none;
+    order: 1;
+    position: relative;
+    border-radius: 24px;
+    overflow: visible;
 }
-.ftx-participant-map .ftx-tool-panel textarea,
-.ftx-participant-map .ftx-tool-panel select {
-    max-width: 100%;
+.ftx-participant-map.ftx-can-check-in .ftx-location,
+.ftx-participant-map.ftx-can-chat .ftx-chat { display: block; }
+.ftx-participant-map .ftx-tool[open] summary { background: var(--chip); border-radius: 24px; }
+.ftx-participant-map .ftx-tool[open] .ftx-tool-panel {
+    position: fixed;
+    bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+    left: max(12px, env(safe-area-inset-left));
+    width: min(320px, calc(100vw - 24px));
+    max-height: 45dvh;
+    overflow: auto;
+    box-sizing: border-box;
+    color: var(--ink);
+    background: var(--card);
+    border: 1px solid var(--line);
+    box-shadow: 0 3px 16px #0004;
+    border-radius: 18px;
 }
-.ftx-participant-map .ftx-map-tools {
-    max-width: min(155px, 40vw);
-    overflow-wrap: anywhere;
-}
-.ftx-participant-map .ftx-connection {
-    max-width: min(230px, 45vw);
-    overflow-wrap: anywhere;
-}
-.ftx-participant-map .leaflet-top.leaflet-right {
-    right: env(safe-area-inset-right, 0px);
-    top: env(safe-area-inset-top, 0px);
-}
-.ftx-participant-map .leaflet-top.leaflet-left {
-    left: env(safe-area-inset-left, 0px);
-    top: env(safe-area-inset-top, 0px);
-}
+.ftx-participant-map .ftx-tool-panel button { color: var(--acc); background: var(--card); border-color: var(--line); }
 @media (max-height: 480px) {
-    .ftx-participant-map .ftx-map-tools {
-        max-height: 56dvh;
-        overflow-y: auto;
-    }
-    .ftx-participant-map .ftx-tool[open] .ftx-tool-panel {
-        max-height: 40dvh;
-    }
+    .ftx-participant-map .ftx-map-tools { max-height: 56dvh; overflow-y: auto; }
+    .ftx-participant-map .ftx-tool[open] .ftx-tool-panel { max-height: 40dvh; }
 }

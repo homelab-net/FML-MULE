@@ -172,7 +172,7 @@ def release_files(install_sh: str, arch: str) -> list[tuple[str, str, str]]:
     """Return install.sh's pinned release downloads: name, address, SHA-256."""
     v = dict(re.findall(r"^([A-Z0-9_]+)=(\S+)$", install_sh, re.M))
     martin = f"martin-{arch}-unknown-linux-gnu.tar.gz"
-    ui = f"OpenTAKServer-UI-v{v['OTS_UI_VERSION']}.zip"
+    ui = f"{v['FTX_UI']}.zip"
     return [
         (
             martin,
@@ -182,9 +182,8 @@ def release_files(install_sh: str, arch: str) -> list[tuple[str, str, str]]:
         ),
         (
             ui,
-            "https://github.com/brian7704/OpenTAKServer-UI/releases/download/"
-            f"v{v['OTS_UI_VERSION']}/{ui}",
-            v["OTS_UI_SHA256"],
+            f"{v['FTX_UI_URL']}/{v['FTX_UI']}/{ui}",
+            v["FTX_UI_SHA256"],
         ),
     ]
 

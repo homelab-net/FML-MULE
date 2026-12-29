@@ -18,6 +18,10 @@ PLATFORM = "FML Browser"
 MIN_INTERVAL = 30
 CHAT_INTERVAL = 2
 CHAT_RATE_CAPACITY = 1024
+#: How many of the newest position rows are searched for each person's latest.
+#: The table has no index by device and only grows (108,000 rows after six days on
+#: a bench node, 2026-12-27), so a search without a limit would slow with age.
+RECENT_POSITIONS = 20000
 
 
 def position_values(payload: object) -> tuple[float, float, float]:
@@ -520,6 +524,21 @@ def history_grant_allows(
     return False
 
 
+def last_position(row: Mapping[str, object]) -> dict[str, object]:
+    """Return one stored position in the form the map's live events use."""
+    stamp = row["timestamp"]
+    return {
+        "device_uid": row["device_uid"],
+        "latitude": row["latitude"],
+        "longitude": row["longitude"],
+        "ce": row["ce"],
+        "course": row["course"],
+        "speed": row["speed"],
+        # Stored without a zone, in UTC.
+        "timestamp": stamp.replace(tzinfo=UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+    }
+
+
 def register_position_route(blueprint: object) -> None:
     """Register before upstream registers its API blueprint."""
     import pika
@@ -531,6 +550,7 @@ def register_position_route(blueprint: object) -> None:
     from opentakserver.models.GeoChat import GeoChat
     from opentakserver.models.Group import Group
     from opentakserver.models.GroupUser import GroupUser
+    from opentakserver.models.Point import Point
     from opentakserver.models.user import User
     from sqlalchemy import select
     from sqlalchemy.exc import IntegrityError
@@ -634,6 +654,44 @@ def register_position_route(blueprint: object) -> None:
         if not unique_aliases(target.uid, target.callsign):
             return None
         return target.uid, target.callsign
+
+    @blueprint.route("/api/ftx/browser/last-positions", methods=["GET"])
+    @auth_required()
+    def browser_last_positions() -> tuple[Response, int]:
+        """Return each device's latest position, which map_state leaves out.
+
+        OpenTAKServer 1.8.4 sends ``last_point: None`` for every device (EUD.py,
+        to_json), so a map just opened showed nobody until each phone reported
+        again. Anyone signed in already sees these positions live.
+        """
+        newest = (
+            select(
+                Point.id,
+                Point.device_uid,
+                Point.latitude,
+                Point.longitude,
+                Point.ce,
+                Point.course,
+                Point.speed,
+                Point.timestamp,
+            )
+            .order_by(Point.id.desc())
+            .limit(RECENT_POSITIONS)
+            .subquery()
+        )
+        rows = db.session.execute(
+            select(newest)
+            .where(
+                newest.c.device_uid.is_not(None),
+                # A phone with no fix reports 0, 0.
+                (newest.c.latitude != 0) | (newest.c.longitude != 0),
+            )
+            .distinct(newest.c.device_uid)
+            .order_by(newest.c.device_uid, newest.c.id.desc())
+        ).mappings()
+        response = jsonify({"positions": [last_position(row) for row in rows]})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 200
 
     @blueprint.route("/api/ftx/browser/access", methods=["GET"])
     @auth_required()

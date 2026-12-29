@@ -102,28 +102,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: brian7704/OpenTAKServer-UI
-          ref: e2a9976b0494acadc777a2f94923c84348ff48a1
-          path: upstream-ui
-          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Apply and test map and iTAK layout changes
         run: |
           node --test test/ftx-2027-iec/patch-ots-map.test.mjs
-          node os/ftx-2027-iec/patch-ots-map.mjs upstream-ui
-      - name: Build pinned upstream frontend
-        working-directory: upstream-ui
+      - name: Build the browser map from its pinned source
         run: |
-          node .yarn/releases/yarn-4.12.0.cjs install --immutable
-          node .yarn/releases/yarn-4.12.0.cjs build
-      - name: Package local provisioning artifact
-        run: |
-          printf '%s\n' e2a9976b0494acadc777a2f94923c84348ff48a1 >upstream-ui/dist/.fml-local-maps
-          (cd upstream-ui/dist && zip -qr ../../ftx-browser-ui.zip .)
+          sh tools/build-ftx-ui.sh upstream-ui ftx-browser-ui.zip
           sha256sum ftx-browser-ui.zip >ftx-browser-ui.zip.sha256
       - uses: actions/upload-artifact@v4
         with:

@@ -53,6 +53,8 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-106 | Serious | The after-action record and the server's web page show times hours off and call them UTC |
 | [ ] | BB-107 | Serious | The guide's command for the offline rebuild kit fails on every node |
 | [ ] | BB-108 | Blocker | A power cut during an install or a takeover can leave a node that never starts again |
+| [ ] | BB-109 | Serious | The browser map has no map behind the people when there is no internet |
+| [ ] | BB-110 | Serious | The browser map shows nobody until each phone next reports |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -71,6 +73,7 @@ What each open row still needs (2026-12-27):
 | A good power supply on both nodes, then three takeovers onto mule 2 | BB-94 |
 | A wiped node, so a spare SD card | BB-72 |
 | A node with internet | BB-107 |
+| Both nodes, and the browser map opened on a real iPhone | BB-109, BB-110 |
 | The next rehearsal's record | BB-106 |
 | Someone who has never used ATAK | BB-99 |
 | Four hours or more and many phones; the lab test stands until then | BB-81 |
@@ -882,6 +885,37 @@ What each open row still needs (2026-12-27):
 - **Left:** files that packages install, and a card that is itself damaged by the cut. Do
   not unplug a node that is updating or changing roles.
 - **Retest:** with the cuts of BB-67 and BB-70, on a Pi.
+
+## BB-109: The browser map has no map behind the people when there is no internet
+
+Found on 2026-12-27. Both Pis had OpenTAKServer's own web pages, which take their
+background from openstreetmap.org. On a virtual node with no internet the browser map
+was an empty gray page. The version that uses the node's maps existed, but `install.sh`
+installed it only when somebody supplied the archive by hand, and nobody had. It also
+had two faults of its own: on a phone it opened zoomed out past the map's first level,
+where it was gray again, and one of its buttons was drawn over the others.
+
+Fixed: `install.sh` installs the map with this node's maps by default, from a build
+pinned by its SHA-256. The map opens at, and stays within, the levels installed.
+A takeover or a change of settings with no internet keeps the pages already there.
+
+`SIMULATED`: a virtual node with no internet and maps of Colorado Springs, Chromium as
+an iPhone 13 (light, dark, upright and sideways) and as a 1440 by 900 laptop. Not seen
+on a real phone.
+
+## BB-110: The browser map shows nobody until each phone next reports
+
+Found on 2026-12-27 while fixing BB-109. OpenTAKServer 1.8.4 answers the map's request
+with every device but no position for any of them (`EUD.py`, `to_json`: `"last_point":
+None`, "since it can cause a huge overhead"). A map just opened was empty, and a person
+who had dropped off never appeared.
+
+Fixed: the node answers `/api/ftx/browser/last-positions` with each device's latest
+position among the newest 20,000 stored, and the map says how old each one is.
+pi-mule-1 held 108,036 positions from six days, so the search has a limit.
+
+`SIMULATED`, as BB-109: 16 people who had disconnected were drawn at once, "10 min ago"
+and "7 h ago" beside their names.
 
 ## BB-111: Phones connect slowly and chat is late once the host has a long history
 

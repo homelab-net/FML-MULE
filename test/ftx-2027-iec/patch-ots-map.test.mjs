@@ -1,9 +1,10 @@
 import { stripTypeScriptTypes } from "node:module";
 import vm from "node:vm";
+import { readFileSync } from "node:fs";
 // Exercise the source overlay without downloading the upstream build toolchain.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { patchItak, patchMap, patchRecovery, positionStamp, positionAge, acceptPosition,
+import { patchItak, patchMap, patchRecovery, positionStamp, positionAge, positionLabel, acceptPosition,
   chatRetryDelay, overlayPlan } from "../../os/ftx-2027-iec/patch-ots-map.mjs";
 
 const source = [
@@ -31,7 +32,7 @@ test("overlay replaces external layer controls, not the existing map", () => {
   assert.match(result, /\/tiles\//);
   assert.match(result, /<FullscreenControl \/>/);
   assert.doesNotMatch(result, /openstreetmap\.org|WMSTileLayer|Google Terrain Overlay/);
-  assert.match(result, /No local map sources available/);
+  assert.match(result, /No map is loaded on this node/);
 });
 
 test("source drift and residual external tiles are rejected", () => {
@@ -73,20 +74,19 @@ test("experimental group chat submits text only and does not claim receipt", () 
 });
 
 
-test("participant mode is explicit and preserves a standard map exit", () => {
+test("participant mode is explicit and leaves the standard map alone", () => {
   const result = patchMap(source);
   assert.match(result, /<ParticipantTools \/>/);
   assert.match(result, /get\('participant'\) === '1'/);
   assert.match(result, /ftx-participant\.css/);
   assert.match(result, /className="ftx-map-paper"/);
-  assert.match(result, /exit.href = '\/map'/);
-  assert.match(result, /socket.connected \? 'TAK socket connected'/);
-  assert.match(result, /classList.remove\('ftx-participant-map'\)/);
+  assert.doesNotMatch(result, /Standard view|TAK socket|No TAK publication/);
+  assert.match(result, /classList.remove\('ftx-participant-map', 'ftx-can-check-in', 'ftx-can-chat'\)/);
   assert.match(result, /wrapper.open = !participantMode\(\)/);
   const local = result.slice(result.indexOf("function ParticipantTools()"),
     result.indexOf("function BrowserCheckIn()"));
   assert.match(local, /getCurrentPosition\(/);
-  assert.match(local, /Fix not published to TAK/);
+  assert.match(local, /Only you can see this/);
   assert.doesNotMatch(local, /axios\.post|socket\.emit|watchPosition\(/);
 });
 
@@ -98,7 +98,7 @@ test("participant kiosk uses explicit document fullscreen with graceful fallback
   assert.match(result, /document\.fullscreenEnabled/);
   assert.match(result, /addEventListener\('fullscreenchange'/);
   assert.match(result, /removeEventListener\('fullscreenchange'/);
-  assert.match(result, /Browser fullscreen unavailable/);
+  assert.match(result, /fullscreen.hidden = fullscreen.disabled/);
   assert.match(result, /!participantMode\(\) && <FullscreenControl \/>/);
   assert.match(result, /aria-pressed/);
 });
@@ -137,6 +137,17 @@ test("position freshness uses event timestamp, not fetch or connection time", ()
   assert.equal(acceptPosition(now, null), false);
   assert.equal(acceptPosition(null, now), true);
   assert.equal(acceptPosition(now, now + 1), true);
+});
+
+test("an old position says how old it is", () => {
+  const now = Date.parse("2026-01-03T00:00:00Z");
+  const at = (minutes) => now - minutes * 60000;
+  assert.equal(positionLabel("ann", "Recent position", at(1), now), "ann");
+  assert.equal(positionLabel("ann", "Last known", at(0), now), "ann, last seen just now");
+  assert.equal(positionLabel("ann", "Stale", at(10), now), "ann, 10 min ago");
+  assert.equal(positionLabel("ann", "Stale", at(185), now), "ann, 3 h ago");
+  assert.equal(positionLabel("ann", "Stale", at(60 * 50), now), "ann, 2 days ago");
+  assert.equal(positionLabel("ann", "Unknown age", null, now), "ann, time unknown");
 });
 
 test("chat recovery has bounded backoff and no automatic publication", () => {
@@ -202,6 +213,7 @@ test("recovery refreshes and reconciles participant state; rejects source drift"
   assert.match(result, /window.clearInterval\(refreshTimer\)/);
   assert.match(result, /pending\?\.abort\(\)/);
   assert.match(result, /touched.get\(eud.uid\)/);
+  assert.match(result, /last_point: eud.last_point \?\? positions.get\(eud.uid\)/);
   assert.match(result, /Map: access denied/);
   assert.match(result, /participantMarkers.clear\(\)/);
   assert.match(result, /Map: snapshot unavailable; last known only/);
@@ -218,7 +230,7 @@ test("participant tool icons retain labels and native keyboard dismissal", () =>
   assert.match(result, /event.key !== 'Escape'/);
   assert.match(result, /wrapper.open = false;\s*summary.focus\(\)/);
   assert.match(result, /else summary.textContent = label/);
-  assert.match(result, /toolLabel\(fullscreen, active \? 'Exit fullscreen' : 'Fullscreen'/);
+  assert.match(result, /toolLabel\(fullscreen, active \? 'Exit full screen' : 'Full screen'/);
 });
 
 test("overlay refresh preserves concurrent updates and removes absent objects", () => {
@@ -355,4 +367,49 @@ test("fit only the iTAK settings code and stop on upstream drift", () => {
   assert.ok(result.includes('value={itakQrString} quietZone={10}'));
   assert.throws(() => patchItak(token));
   assert.throws(() => patchItak(settings + settings));
+});
+
+// Pull one plain function out of the overlay and run it.
+function overlayFunctions(...names) {
+  const result = patchMap(source);
+  const parts = names.map((name) => {
+    const start = result.indexOf("function " + name + "(");
+    assert.ok(start >= 0, name);
+    return result.slice(start, result.indexOf("\n}\n", start) + 3);
+  });
+  const code = stripTypeScriptTypes(parts.join("\n"));
+  return vm.runInNewContext(code + "\n({" + names.join(",") + "})");
+}
+
+test("the map never opens or zooms where nothing is installed", () => {
+  const { installedZooms } = overlayFunctions("installedZooms");
+  assert.deepEqual([...installedZooms({ min_zoom: 10, max_zoom: 16 })], [10, 16]);
+  assert.equal(installedZooms({}), null);
+  assert.equal(installedZooms({ min_zoom: 16, max_zoom: 10 }), null);
+  const result = patchMap(source);
+  assert.match(result, /map.getZoom\(\) < first/);
+  assert.match(result, /map.setMinZoom\(levels\[0\]\)/);
+});
+
+test("a map shows its title, and its id only when two share a title", () => {
+  const { layerName } = overlayFunctions("layerName");
+  const maps = [{ id: "a", title: "Topo" }, { id: "b", title: "Topo" }, { id: "c", title: "Photo" }];
+  assert.deepEqual(maps.map((m) => layerName(m, maps)), ["Topo (a)", "Topo (b)", "Photo"]);
+});
+
+test("the status line is plain and never hides a lost connection", () => {
+  const { plainStatus } = overlayFunctions("plainStatus");
+  assert.equal(plainStatus(true, "Map: snapshot current"), "Connected");
+  assert.match(plainStatus(false, "Map: snapshot current"), /^Not connected/);
+  assert.match(plainStatus(true, "Map: snapshot stale"), /may be old/);
+  assert.match(plainStatus(true, "Map: snapshot unavailable; last known only"), /may be old/);
+  assert.match(plainStatus(false, "Map: access denied"), /Sign in again/);
+});
+
+test("chat and check-in stay hidden until the server allows them", () => {
+  const result = patchMap(source);
+  assert.match(result, /toggle\('ftx-can-chat', chat\)/);
+  const css = readFileSync(new URL("../../os/ftx-2027-iec/ftx-participant.css", import.meta.url), "utf8");
+  assert.match(css, /\.ftx-participant-map \.ftx-tool \{\s*display: none;/);
+  assert.match(css, /\.ftx-can-chat \.ftx-chat/);
 });

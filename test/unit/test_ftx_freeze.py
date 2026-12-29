@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import re
+import subprocess
 import sys
 import tarfile
 from datetime import UTC, datetime
@@ -54,9 +56,65 @@ def test_the_kit_holds_what_install_sh_reads_from_it() -> None:
             assert re.fullmatch(r"[0-9a-f]{64}", digest) and digest in INSTALL
         assert f"martin-{arch}-unknown-linux-gnu.tar.gz" in names
     assert '"$KIT/martin-$ARCH-unknown-linux-gnu.tar.gz"' in INSTALL
-    assert '"$KIT/OpenTAKServer-UI-v$OTS_UI_VERSION.zip"' in INSTALL
+    assert '"$KIT/$FTX_UI.zip"' in INSTALL
     assert '--find-links "$KIT/wheels"' in INSTALL
     assert '--find-links "$KIT/wheels-lora"' in INSTALL
+
+
+def test_the_published_browser_map_was_built_from_this_source() -> None:
+    """Changing the map without a new build would leave nodes on the old one."""
+    pins = dict(re.findall(r"^(FTX_UI\w*)=(\S+)$", INSTALL, re.M))
+    source = b"".join(
+        (FTX / name).read_bytes()
+        for name in ("patch-ots-map.mjs", "ftx-participant.css")
+    )
+    assert hashlib.sha256(source).hexdigest() == pins["FTX_UI_INPUTS"], (
+        "publish a new browser map: see tools/build-ftx-ui.sh"
+    )
+    assert f'"{pins["FTX_UI_SOURCE"]}"' in (FTX / "patch-ots-map.mjs").read_text()
+
+
+def ui_step(tmp_path: Path, installed: str, *, offline: int, kit: str = "") -> str:
+    """Run install.sh's browser map step with every command it calls replaced."""
+    start = INSTALL.index('  say "browser map $FTX_UI"')
+    step = INSTALL[start : INSTALL.index('  if [ -n "$LORA" ]; then', start)]
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    if installed:
+        (ui / "index.html").write_text("")
+        (ui / ".fml-ui-version").write_text(installed + "\n")
+    step = step.replace("/var/www/html/opentakserver", str(ui))
+    script = (
+        'set -eu\nsay() { echo "$*"; }\ndie() { echo "DIE $*"; exit 1; }\n'
+        'install_ui() { echo "INSTALL $1"; }\ncurl() { echo CURL; }\n'
+        f"FTX_UI=map-9 FTX_UI_SHA256=x FTX_UI_URL=u BROWSER_UI= BROWSER_UI_SHA256= "
+        f"KIT={kit} OFFLINE={offline} tmp=/t\n{step}"
+    )
+    run = subprocess.run(  # noqa: S603 - our own script
+        ["/bin/sh", "-c", script], capture_output=True, text=True, check=False
+    )
+    return run.stdout
+
+
+def test_a_node_gets_the_offline_map_without_being_asked(tmp_path: Path) -> None:
+    out = ui_step(tmp_path, "1.8.2", offline=0)
+    assert "CURL" in out and "INSTALL /t/ui.zip" in out
+
+
+def test_the_kit_supplies_the_map_with_no_internet(tmp_path: Path) -> None:
+    out = ui_step(tmp_path, "", offline=0, kit="/k")
+    assert "INSTALL /k/map-9.zip" in out and "CURL" not in out
+
+
+def test_a_takeover_never_stops_for_the_browser_map(tmp_path: Path) -> None:
+    out = ui_step(tmp_path, "1.8.2", offline=1)
+    assert "keeping the browser map" in out
+    assert not {"CURL", "INSTALL", "DIE"} & set(out.split())
+
+
+def test_the_map_already_there_is_left_alone(tmp_path: Path) -> None:
+    out = ui_step(tmp_path, "map-9", offline=0)
+    assert not {"CURL", "INSTALL", "DIE"} & set(out.split())
 
 
 def test_packages_for_other_operating_systems_are_not_downloaded(
