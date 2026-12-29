@@ -2824,8 +2824,8 @@ class NodeRegistry:
             ]
             if len(match) != 1:
                 raise SetupError(
-                    "no node waiting shows that code; check it on the node's "
-                    "screen, or ask again from the node"
+                    "no MULE waiting shows that number; check it on the new MULE's "
+                    "screen, or ask again from that MULE"
                 )
             token = match[0]
             nodes = self.data["nodes"].copy()
@@ -4702,7 +4702,7 @@ class Wizard:
             if not plan:
                 return "Pick the area first."
             if not self.online():
-                return "This node has no internet. Connect it, then start again."
+                return "This MULE has no internet. Connect it, then start again."
             self.pull = Pull(
                 self.mb,
                 self.staging,
@@ -4729,7 +4729,7 @@ class Wizard:
             if not kinds and not ftx_places.read_set(self.places):
                 return "No places ticked."
             if kinds and not self.online():
-                return "This node has no internet. Connect it, then start again."
+                return "This MULE has no internet. Connect it, then start again."
             self.places_fetch = ftx_places.Fetch(
                 kinds,
                 region_bbox(self.plan["bbox"]),
