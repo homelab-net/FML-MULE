@@ -91,6 +91,17 @@ RELAY_NODE, RELAY_PERSON = "LOCAL_ONLY", "ALL"
 HOP_LIMIT = 3
 #: Full precision. The default 13 puts markers about 3 km off (section 7).
 POSITION_PRECISION = 32
+#: One interval for every radio and every mule (Program Owner, 2026-12-29): a radio
+#: that lies still says where it is this often, as a mule's own pin does
+#: (fml-lora-gw.py, MULE_PIN_S). Firmware 2.7.26, Default.h, has an hour:
+#: "default_broadcast_interval_secs IF_ROUTER(ONE_DAY / 2, 60 * 60)", and a radio
+#: left alone was off the map most of the time (B-70). With more than 40 radios
+#: heard, the firmware stretches it (congestionScalingCoefficient).
+POSITION_EVERY_S = 600
+#: One that moves this far reports sooner, at most this often. Both are the
+#: firmware's own defaults (PositionModule.cpp, Default.h), set so that a radio
+#: used before is put right.
+MOVED_M, MOVED_EVERY_S = 100, 300
 #: The firmware every radio runs (DEPLOYMENT-GUIDE.md section 7). The role,
 #: TAK packet and position behaviour this file and the gateway rely on were
 #: read from its source; from 2.8.0 the apps send TAK traffic in a format the
@@ -224,6 +235,13 @@ def apply(node: Any, want: Wanted) -> None:  # noqa: ANN401 - meshtastic is unty
     )
     node.writeConfig("device")
     time.sleep(ADMIN_GAP_S)
+    where = node.localConfig.position
+    where.position_broadcast_secs = POSITION_EVERY_S
+    where.position_broadcast_smart_enabled = True
+    where.broadcast_smart_minimum_distance = MOVED_M
+    where.broadcast_smart_minimum_interval_secs = MOVED_EVERY_S
+    node.writeConfig("position")
+    time.sleep(ADMIN_GAP_S)
     ch = node.channels[0]
     ch.role = channel_pb2.Channel.Role.PRIMARY
     ch.settings.name = want.channel_name
@@ -277,6 +295,7 @@ def mismatches(node: Any, want: Wanted) -> list[str]:  # noqa: ANN401 - as apply
 
     lora_t = config_pb2.Config.LoRaConfig
     lora, dev = node.localConfig.lora, node.localConfig.device
+    where = node.localConfig.position
     ch = node.channels[0].settings if node.channels else None
     checks = [
         ("region", lora_t.RegionCode.Name(lora.region), want.region),
@@ -295,6 +314,14 @@ def mismatches(node: Any, want: Wanted) -> list[str]:  # noqa: ANN401 - as apply
             "relaying",
             config_pb2.Config.DeviceConfig.RebroadcastMode.Name(dev.rebroadcast_mode),
             relay_mode(want),
+        ),
+        ("position interval", where.position_broadcast_secs, POSITION_EVERY_S),
+        ("position on moving", where.position_broadcast_smart_enabled, True),
+        ("distance moved", where.broadcast_smart_minimum_distance, MOVED_M),
+        (
+            "interval on moving",
+            where.broadcast_smart_minimum_interval_secs,
+            MOVED_EVERY_S,
         ),
         ("channel name", ch.name if ch else None, want.channel_name),
         ("channel key", ch.psk if ch else None, want.psk),

@@ -95,6 +95,7 @@ def test_a_new_radio_differs_and_is_set_in_one_transaction() -> None:
         "begin",
         "config:lora",
         "config:device",
+        "config:position",
         "channel:0",
         "commit",
     ]
@@ -110,6 +111,13 @@ def test_a_new_radio_differs_and_is_set_in_one_transaction() -> None:
     assert ch.role == channel_pb2.Channel.Role.PRIMARY
     assert (ch.settings.name, ch.settings.psk) == ("WINTER", KEY)
     assert ch.settings.module_settings.position_precision == 32
+    # B-70: one interval for all; the firmware's own is an hour when still.
+    where = node.localConfig.position
+    assert where.position_broadcast_secs == 600
+    assert where.position_broadcast_smart_enabled
+    assert where.broadcast_smart_minimum_distance == 100
+    assert where.broadcast_smart_minimum_interval_secs == 300
+    assert not where.fixed_position
 
 
 def test_each_wrong_setting_is_named_and_the_key_is_not_shown() -> None:
@@ -117,10 +125,12 @@ def test_each_wrong_setting_is_named_and_the_key_is_not_shown() -> None:
     fr.apply(node, want())
     node.channels[0].settings.psk = b"\x01"
     node.localConfig.device.role = config_pb2.Config.DeviceConfig.Role.TAK
+    node.localConfig.position.position_broadcast_secs = 3600
     node.channels[0].settings.module_settings.position_precision = 13
     got = fr.mismatches(node, want())
     assert got == [
         "role: 'TAK'",
+        "position interval: 3600",
         "channel key: (key differs)",
         "position precision: 13",
     ]
