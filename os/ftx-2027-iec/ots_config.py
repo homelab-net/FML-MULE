@@ -55,6 +55,11 @@ SETTINGS = {
     # saved the new password (lab, 2026-12-14). The wizard's host page and the
     # OTS admin page both change passwords offline.
     "SECURITY_SEND_PASSWORD_CHANGE_EMAIL": (False, "no mail server on the node"),
+    # The browser map's own chat and one-time location (ftx_browser_position.py),
+    # asked for by the Program Owner on 2026-12-29. Absent means off.
+    "FTX_BROWSER_GROUP_CHAT_ENABLED": (True, "chat on the browser map"),
+    "FTX_BROWSER_HISTORY_ENABLED": (True, "a map just opened shows recent chat"),
+    "FTX_BROWSER_POSITION_ENABLED": (True, "a person can share where they are"),
     # Default 127.0.0.1, kept: only nginx reaches the API.
     "OTS_LISTENER_ADDRESS": ("127.0.0.1", "nginx is the only front end"),
 }

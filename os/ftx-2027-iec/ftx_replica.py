@@ -79,6 +79,7 @@ CONF_FILES = (
     "deployment.yml",
     "blocked-users.map",
     "pins-iphone-only",
+    "video.json",
     "meshtastic-url.txt",
 )
 #: The setup wizard's node list and exercise code, and where each node was last

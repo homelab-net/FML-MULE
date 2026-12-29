@@ -71,3 +71,27 @@ services:
     recovery: TBD
     region_dependency: false
     adr: FML-ADR-078
+
+  - name: mediamtx
+    enabled: false
+    aliases: []
+    # Contract only. The 2027 field exercise runs it outside the catalog's
+    # containers, as a recorded departure (INITIAL-CAPABILITY.md section 3).
+    unit: TBD
+    purpose: "Passes one phone's live camera to the people watching. Records nothing."
+    # The exercise uses the 1.23.0 release binary. No image is selected.
+    image: TBD
+    upstream:
+      project: MediaMTX
+      url: "https://github.com/bluenviron/mediamtx"
+      license: "MIT"
+    rootless: TBD
+    # Not measured on the target hardware. TBR-COMP-01.
+    resource_envelope: TBD
+    exposed_to: [eud_ap, mesh]
+    # A live picture is never kept, so there is nothing to survive node loss.
+    durable_state: false
+    # Automatic recovery policy remains TBR-HA-01.
+    recovery: TBD
+    region_dependency: false
+    adr: FML-ADR-078

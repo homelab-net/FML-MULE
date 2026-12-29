@@ -43,12 +43,18 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ftx_ap_left
+import ftx_mesh
+import ftx_render
 import ftx_status
 
 #: This node's phones, strongest first, for the TAK host.
 NEAREST = Path("/var/lib/fml-ftx/www/nearest.json")
 #: On the TAK host: every node's phones by TAK identity, for the gateway.
 PHONES = Path("/run/fml-ftx/phones.json")
+#: On the TAK host: which addresses reach it by which radio, for ftx_video.py.
+LINKS = Path("/run/fml-ftx/links.json")
+#: Links that carry video. HaLow is not one: with 20 people it has no room (B-51).
+FAST = ("wifi", "cable")
 #: ftx_presence.py: one file for each address, holding the TAK uid there.
 CONNECTED = Path("/run/fml-ftx-phones")
 NODE_CONF = Path("/etc/fml-ftx/node.yml")
@@ -72,6 +78,8 @@ FILE_LIMIT = 64 * 1024
 #: A phone silent for longer has left, whatever the access point still lists. The
 #: Pi's own driver never says so long (BB-74): there, ftx_ap_left.py removes it.
 SILENT_S = 120.0
+#: ftx-mesh.timer reads the route once a minute.
+ROUTE_AGE_S = 150
 MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 
 Run = Callable[..., Any]
@@ -164,6 +172,7 @@ def read_node(value: Any) -> dict[str, Any] | None:  # noqa: ANN401
     try:
         name, box = str(value["node"]), str(value["id"])
         phones = [(str(m).lower(), int(d), float(s)) for m, d, s in value["phones"]]
+        link = value.get("link")
     except (KeyError, TypeError, ValueError):
         return None
     if not re.fullmatch(r"[\w-]{1,32}", name) or not re.fullmatch(r"[\w-]{1,32}", box):
@@ -172,6 +181,7 @@ def read_node(value: Any) -> dict[str, Any] | None:  # noqa: ANN401
         "node": name,
         "id": box,
         "phones": [p for p in phones if MAC.fullmatch(p[0])],
+        "link": link if isinstance(link, str) else None,
     }
 
 
@@ -256,6 +266,52 @@ def by_user(
     ]
 
 
+def link_to_host(node: dict[str, Any], route: Path = ftx_mesh.ROUTE_FILE) -> str | None:
+    """Return the radio this node reaches the TAK host by, or None if not known.
+
+    ftx_mesh.py writes the interface every minute; an older reading says nothing.
+    """
+    try:
+        reading = json.loads(route.read_text("utf-8"))
+        age = time.clock_gettime(time.CLOCK_BOOTTIME) - float(reading["boottime"])
+        name = reading["interface"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not name or not 0 <= age <= ROUTE_AGE_S:
+        return None
+    if name == node.get("uplink_interface"):
+        return "cable"
+    return {v: k for k, v in ftx_render.MESH_NAMES.items()}.get(name)
+
+
+def by_link(
+    own: dict[str, Any],
+    others: list[dict[str, Any]],
+    macs: dict[str, list[str]],
+    expected: int,
+) -> dict[str, Any]:
+    """Sort the phones' addresses by whether video may go to them.
+
+    A phone heard by two nodes counts where it was heard last. A node that did not
+    answer is not known to be fast.
+    """
+    heard_at: dict[str, tuple[float, bool]] = {}
+    for node, is_fast in [(own, True), *((n, n.get("link") in FAST) for n in others)]:
+        for mac, _dbm, silent in node["phones"]:
+            if mac not in heard_at or silent < heard_at[mac][0]:
+                heard_at[mac] = (silent, is_fast)
+    sides: dict[bool, list[str]] = {True: [], False: []}
+    for mac, (_silent, is_fast) in heard_at.items():
+        sides[is_fast].extend(macs.get(mac, []))
+    answered = len(others) >= expected
+    return {
+        "mono": time.monotonic(),
+        "fast": sides[True],
+        "slow": sides[False],
+        "all_fast": answered and all(n.get("link") in FAST for n in others),
+    }
+
+
 def write(path: Path, value: object) -> None:
     """Replace a file with this value as JSON."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -275,14 +331,19 @@ def main(argv: list[str]) -> int:
         "node": node["node"],
         "id": identity() or node["node"],
         "phones": heard(node["ap_interface"]),
+        "link": link_to_host(node),
     }
     write(NEAREST, own)
     if node["role"] != "authority":
         return 0
-    others = [fetch(address) for _name, address in ftx_status.peers(node)]
+    peers = ftx_status.peers(node)
+    others = [fetch(address) for _name, address in peers]
     # After a takeover the list can name this box's old place too.
     seen = {own["id"]: own} | {n["id"]: n for n in others if n and n["id"] != own["id"]}
-    found = by_user(list(seen.values()), neighbours(), tak_users())
+    macs = neighbours()
+    found = by_user(list(seen.values()), macs, tak_users())
+    rest = [n for i, n in seen.items() if i != own["id"]]
+    write(LINKS, by_link(own, rest, macs, len(peers)))
     write(PHONES, {"mono": time.monotonic(), "nodes": found})
     print(
         json.dumps(

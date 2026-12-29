@@ -1735,6 +1735,7 @@ import ftx_places  # noqa: E402
 import ftx_points  # noqa: E402
 import ftx_radio  # noqa: E402
 import ftx_start_page  # noqa: E402
+import ftx_video  # noqa: E402
 from ftx_ap import (  # noqa: E402
     AP_OPEN,
     MAX_PASSWORD,
@@ -4026,6 +4027,7 @@ class Wizard:
             )
         out.append(self._heard_html(csrf))
         out.append(self._pins_for_html(csrf))
+        out.append(ftx_video.card(self.conf, csrf) if self.conf else "")
         out.append('<h3 id="usb-radios">Plugged in by USB</h3>')
         result = self.staging / RADIO_RESULT
         if result.exists():
@@ -4147,6 +4149,16 @@ class Wizard:
         only = form.get("iphone") == "1"
         self.request({"pins_iphone_only": only})
         return f"Pins over LoRa go to {'iPhones only' if only else 'both'}."
+
+    def video(self, form: dict[str, str]) -> str:
+        """Turn live video on or off by the root step, or stop who is sharing."""
+        what = form.get("video", "")
+        if what == "stop":
+            return ftx_video.stop_now()
+        if what not in ("on", "off"):
+            return "Live video was not changed. Use the buttons on this page."
+        self.request({"video": what == "on"})
+        return f"Live video is {what}. It takes effect within a few seconds."
 
     def refuse(self, form: dict[str, str]) -> str:
         """Ask the root step to refuse or allow one radio at the gateway."""
@@ -5192,6 +5204,8 @@ def make_handler(wiz: Wizard) -> type:
                     return self._host(wiz.home(csrf, note))
                 if action == "pins-for":
                     return self._host(wiz.home(csrf, html.escape(wiz.pins_for(form))))
+                if action == "video":
+                    return self._host(wiz.home(csrf, html.escape(wiz.video(form))))
                 if action == "start-points":
                     try:
                         note = html.escape(wiz.start_page.act(form))
@@ -5357,6 +5371,14 @@ def main(argv: list[str]) -> int:
         if "pins_iphone_only" in body:
             req.unlink()
             write_pins_for(a.conf, body["pins_iphone_only"] is True)
+            return 0
+        if "video" in body:
+            req.unlink()
+            try:
+                ftx_video.write(a.conf, body["video"])
+            except ValueError as e:
+                print(f"live video refused: {e}", file=sys.stderr)
+                return 1
             return 0
         if "refuse_radios" in body:
             req.unlink()

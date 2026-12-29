@@ -894,6 +894,8 @@ def plan(
         "var/lib/fml-ftx/www/away.html": "away.html",
         "var/lib/fml-ftx/www/phone-check.js": "phone-check.js",
         "etc/systemd/system/ftx-go.service": "units/ftx-go.service",
+        # One live camera, once the administrator turns it on (B-51).
+        "etc/systemd/system/ftx-video.service": "units/ftx-video.service",
         # A phone has one address, whichever node it walks to (BB-83).
         "etc/systemd/system/ftx-leases.service": "units/ftx-leases.service",
         "var/lib/fml-ftx/www/browser-check.html": "browser-check.html",

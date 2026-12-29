@@ -16,6 +16,7 @@ the steps one at a time and asks it how far the phone has come; `away.html` is f
 someone going out of Wi-Fi range; `join.html` is the
 join page it leads to.
 `units/ftx-closeup.service` enlarges the deepest map tiles for close-up views (BB-87).
+`units/ftx-video.service` runs live video while the administrator has it on (B-51).
 `units/ftx-leases.service` keeps one address record for each phone (BB-83).
 `units/ftx-peer.service` compares takeover numbers with another host (BB-68).
 `units/ftx-ap-health.service` and its timer check every node's access point every

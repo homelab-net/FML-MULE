@@ -42,17 +42,22 @@ OTS_VERSION=1.8.4
 # The TAK server's web pages, with this node's own maps in place of internet ones:
 # OpenTAKServer-UI at FTX_UI_SOURCE, changed by patch-ots-map.mjs and built by
 # tools/build-ftx-ui.sh. The published build is stock pages plus those changes.
-FTX_UI=ftx-browser-map-1
+FTX_UI=ftx-browser-map-2
 FTX_UI_URL=https://github.com/homelab-net/FML-MULE/releases/download
-FTX_UI_SHA256=611cb8784f4b74ac1ea9601482ae6c947fad68741d546f6646f8d4833b2f6bd6
-# SHA-256 of patch-ots-map.mjs then ftx-participant.css, as built.
+FTX_UI_SHA256=d034c514b1b2aeea322aababb0b55534057c6a932d06262885cbcbca4c302733
+# SHA-256 of patch-ots-map.mjs, ftx-participant.css,
+# ftx-map-tools.ts, then ftx-live-video.ts, as built.
 # shellcheck disable=SC2034 # read by test_ftx_freeze.py
-FTX_UI_INPUTS=4cd6d2d3109ccb0f75333db20bddca301278d393e9d48cc2f2fe20119b557094
+FTX_UI_INPUTS=11306a3b0f6d5e05f2c3078863695c929e9e664f5376d11b6d27682709cafaa4
 FTX_UI_SOURCE=e2a9976b0494acadc777a2f94923c84348ff48a1
 MARTIN_VERSION=2.1.0
 MARTIN_SHA256_X86_64=180a590355aae41814fdac53e352a99127c5828fd6ca587089b9a3cfcf3e1744
 MARTIN_SHA256_AARCH64=bdef9aeada6fe20965e3dc2007265e18bca81761c2147dc391c6fd46f7fd1007
 PYTAK_VERSION=7.6.1
+# The live video program (B-51, MIT licence), from the release's checksums.sha256.
+MEDIAMTX_VERSION=1.23.0
+MEDIAMTX_SHA256_X86_64=cd82c51ba450f2a495a54e3a2780c63cfe06fc2686ef453171b71759f1c30bbc
+MEDIAMTX_SHA256_AARCH64=012019f4a4b63f3b6a0fded157ec849b0731e16a650e074ce0111f6769dbb8ef
 # An offline rebuild kit (ftx_freeze.py kit; Program Owner, 2026-12-18): when
 # set, every download above comes from the kit instead of the internet, still
 # checked against the same versions and hashes.
@@ -275,7 +280,8 @@ ots_patch() {
   fi
   rm -f "$sums"
   "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-position.py" "$site"
-  find "$site" "$HERE/patch-ots-position.py" -type f -name '*.py' -exec sha256sum {} + >"$sums.new"
+  "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-video.py" "$site"
+  find "$site" "$HERE/patch-ots-position.py" "$HERE/patch-ots-video.py" -type f -name '*.py' -exec sha256sum {} + >"$sums.new"
   mv "$sums.new" "$sums"
 }
 
@@ -379,8 +385,16 @@ case "$ID:$VERSION_ID:$ARCH" in
   *) die "unsupported platform $ID $VERSION_ID $ARCH" ;;
 esac
 case "$ARCH" in
-  aarch64) MARTIN_SHA256=$MARTIN_SHA256_AARCH64 ;;
-  x86_64) MARTIN_SHA256=$MARTIN_SHA256_X86_64 ;;
+  aarch64)
+    MARTIN_SHA256=$MARTIN_SHA256_AARCH64
+    MEDIAMTX_FILE=mediamtx_v${MEDIAMTX_VERSION}_linux_arm64.tar.gz
+    MEDIAMTX_SHA256=$MEDIAMTX_SHA256_AARCH64
+    ;;
+  x86_64)
+    MARTIN_SHA256=$MARTIN_SHA256_X86_64
+    MEDIAMTX_FILE=mediamtx_v${MEDIAMTX_VERSION}_linux_amd64.tar.gz
+    MEDIAMTX_SHA256=$MEDIAMTX_SHA256_X86_64
+    ;;
 esac
 
 if [ "$OFFLINE" -eq 0 ]; then
@@ -591,6 +605,17 @@ if ! "$PREFIX/bin/martin" --version 2>/dev/null | grep -q "$MARTIN_VERSION"; the
   echo "$MARTIN_SHA256  $tmp/martin.tgz" | sha256sum -c -
   tar -xzf "$tmp/martin.tgz" -C "$tmp" martin
   install -m 0755 "$tmp/martin" "$PREFIX/bin/martin"
+fi
+if [ "$("$PREFIX/bin/mediamtx" --version 2>/dev/null)" != "v$MEDIAMTX_VERSION" ]; then
+  if [ -n "$KIT" ]; then
+    cp "$KIT/$MEDIAMTX_FILE" "$tmp/mediamtx.tgz"
+  else
+    curl -fsSL -o "$tmp/mediamtx.tgz" \
+      "https://github.com/bluenviron/mediamtx/releases/download/v$MEDIAMTX_VERSION/$MEDIAMTX_FILE"
+  fi
+  echo "$MEDIAMTX_SHA256  $tmp/mediamtx.tgz" | sha256sum -c -
+  tar -xzf "$tmp/mediamtx.tgz" -C "$tmp" mediamtx
+  install -m 0755 "$tmp/mediamtx" "$PREFIX/bin/mediamtx"
 fi
 if [ -n "$MAPS" ]; then
   for f in "$MAPS"/*.mbtiles; do
@@ -941,7 +966,7 @@ if [ "$OFFLINE" -eq 0 ]; then
   systemctl daemon-reexec
   systemctl daemon-reload
 fi
-units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go dnsmasq ftx-leases nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
+units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go ftx-video dnsmasq ftx-leases nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-start-points.path ftx-start-points ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-join-copy.path ftx-failover.timer ftx-host-gate ftx-peer"
 else

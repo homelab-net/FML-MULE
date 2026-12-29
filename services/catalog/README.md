@@ -67,7 +67,9 @@ entry with an estimated envelope has not been evaluated.
 ## Expected entries
 
 Martin is enabled for the v0.0.1 slice. OpenTAKServer is a selected catalog
-contract but is not enabled for deployment. Other entries below name what the
+contract but is not enabled for deployment. MediaMTX is a contract for live
+video, not enabled; the 2027 field exercise runs it as a recorded departure
+(`docs/experiments/ftx-2027-iec/INITIAL-CAPABILITY.md`). Other entries below name what the
 plane may eventually hold, not a commitment:
 
 - Browser-based field services beyond the selected map service.

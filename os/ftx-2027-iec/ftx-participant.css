@@ -99,7 +99,9 @@
     text-shadow: none;
 }
 .ftx-participant-map .leaflet-control-attribution {
-    max-width: 70vw;
+    max-width: 100vw;
+    font-size: 11px;
+    line-height: 20px;
     background: var(--card);
     color: var(--sub);
     border-radius: 8px 0 0 0;
@@ -160,10 +162,10 @@
 .ftx-participant-map .leaflet-bottom.leaflet-left {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-end;
-    width: calc(100% - 36px);
+    align-items: stretch;
+    width: 100%;
     box-sizing: border-box;
-    margin-bottom: max(24px, env(safe-area-inset-bottom));
+    margin-bottom: max(26px, env(safe-area-inset-bottom));
     padding: 0 6px;
 }
 .ftx-participant-map .leaflet-bottom.leaflet-left .leaflet-control { float: none; clear: none; margin: 4px; }
@@ -171,17 +173,32 @@
 .ftx-participant-map .leaflet-bottom.leaflet-left .leaflet-control:not(.ftx-tool) { flex-basis: 100%; }
 .ftx-participant-map .ftx-tool {
     display: none;
-    order: 1;
+    flex: 1 1 0;
+    max-width: 150px;
+    order: 2;
     position: relative;
-    border-radius: 24px;
+    border-radius: 16px;
     overflow: visible;
+}
+.ftx-participant-map .ftx-tool.ftx-chat { order: 1; }
+.ftx-participant-map .ftx-tool.ftx-live { order: 3; }
+.ftx-participant-map .ftx-tool summary {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    height: 100%;
+    min-height: 60px;
+    box-sizing: border-box;
+    padding: 4px;
+    font: 600 14px/1.2 system-ui, sans-serif;
+    text-align: center;
 }
 .ftx-participant-map.ftx-can-check-in .ftx-location,
 .ftx-participant-map.ftx-can-chat .ftx-chat { display: block; }
-.ftx-participant-map .ftx-tool[open] summary { background: var(--chip); border-radius: 24px; }
+.ftx-participant-map .ftx-tool[open] summary { background: var(--chip); border-radius: 16px; }
 .ftx-participant-map .ftx-tool[open] .ftx-tool-panel {
     position: fixed;
-    bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(100px + env(safe-area-inset-bottom, 0px));
     left: max(12px, env(safe-area-inset-left));
     width: min(320px, calc(100vw - 24px));
     max-height: 45dvh;
@@ -194,7 +211,105 @@
     border-radius: 18px;
 }
 .ftx-participant-map .ftx-tool-panel button { color: var(--acc); background: var(--card); border-color: var(--line); }
+.ftx-participant-map .ftx-tool-panel button.ftx-main {
+    width: 100%;
+    min-height: 48px;
+    font-size: 16px;
+    background: var(--acc);
+    border-color: var(--acc);
+    color: var(--card);
+}
+.ftx-participant-map .ftx-tool-panel button.ftx-main:disabled { opacity: .6; }
+
+/* Chat: the conversation first, then one box and Send. */
+.ftx-participant-map .ftx-chat label { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.ftx-participant-map .ftx-chat select,
+.ftx-participant-map .ftx-chat textarea {
+    flex: 1;
+    width: 100%;
+    min-height: 44px;
+    box-sizing: border-box;
+    padding: 8px 10px;
+    font: 16px system-ui, sans-serif;
+    color: var(--ink);
+    background: var(--card);
+    border: 1px solid var(--sub);
+    border-radius: 10px;
+}
+.ftx-participant-map .ftx-chat textarea { margin-bottom: 8px; resize: none; }
+.ftx-participant-map .ftx-chat textarea::placeholder { color: var(--sub); opacity: 1; }
+/* A phone on its side: everything still fits without scrolling to Send. */
+@media (max-height: 450px) {
+    .ftx-participant-map .ftx-chat .ftx-chat-list { min-height: 48px; max-height: 20dvh; margin: 6px 0; }
+    .ftx-participant-map .ftx-chat textarea { height: 44px; }
+}
+.ftx-participant-map .ftx-chat-list {
+    min-height: 72px;
+    max-height: 26dvh;
+    margin: 10px 0;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+}
+.ftx-participant-map .ftx-chat-list p { margin: 0 40px 8px 0; padding: 6px 10px; background: var(--chip); border-radius: 12px; }
+.ftx-participant-map .ftx-chat-list p.ftx-mine { margin: 0 0 8px 40px; border: 1px solid var(--line); background: none; }
+.ftx-participant-map .ftx-chat-list p.ftx-empty { margin: 0; padding: 6px 0; background: none; color: var(--sub); }
+.ftx-participant-map .ftx-chat-list small { color: var(--sub); font-size: 13px; }
+.ftx-participant-map .ftx-chat-list span { display: block; white-space: pre-line; }
+.ftx-participant-map .ftx-unread {
+    position: absolute;
+    top: 4px;
+    left: calc(50% + 8px);
+    min-width: 20px;
+    padding: 1px 5px;
+    box-sizing: border-box;
+    font: 700 13px/18px system-ui, sans-serif;
+    color: #fff;
+    background: #b3261e;
+    border-radius: 10px;
+}
+.ftx-participant-map .ftx-tool.ftx-chat[open] .ftx-tool-panel { max-height: 70dvh; }
+.ftx-participant-map .leaflet-control-layers-list button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0;
+    color: var(--acc);
+    background: none;
+    border: 0;
+    border-top: 1px solid var(--line);
+    font: 600 16px system-ui, sans-serif;
+}
+.ftx-participant-map .leaflet-control-layers-list button[hidden] { display: none; }
 @media (max-height: 480px) {
     .ftx-participant-map .ftx-map-tools { max-height: 56dvh; overflow-y: auto; }
     .ftx-participant-map .ftx-tool[open] .ftx-tool-panel { max-height: 40dvh; }
 }
+
+/* Live video: the button shows once the administrator turned it on. */
+.ftx-participant-map.ftx-can-video .ftx-live { display: block; }
+.ftx-participant-map .ftx-live[data-live="true"] summary::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    left: calc(50% + 12px);
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--blaze);
+}
+.ftx-participant-map .ftx-tool-panel p { margin: 0 0 10px; font-size: 16px; }
+.ftx-participant-map .ftx-live p.ftx-live-note { color: var(--sub); font-size: 15px; }
+.ftx-participant-map .ftx-tool [hidden] { display: none; }
+.ftx-participant-map .ftx-live video {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    margin-bottom: 10px;
+    background: #000;
+    border-radius: 10px;
+}
+.ftx-participant-map .ftx-live-buttons { display: grid; gap: 8px; }
+.ftx-participant-map .ftx-live-buttons button { min-height: 48px; font-size: 16px; }
+.ftx-participant-map .ftx-tool.ftx-live[open] .ftx-tool-panel { max-height: 70dvh; }
