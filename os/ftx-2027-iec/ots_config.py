@@ -25,6 +25,14 @@ from pathlib import Path
 
 import yaml
 
+#: OpenTAKServer 1.8.4 defaultconfig.py: ALLOWED_EXTENSIONS,
+#: "zip,xml,txt,pdf,png,jpg,jpeg,gif,kml,kmz,p12,tif,sqlite".
+OTS_FILE_TYPES = "zip,xml,txt,pdf,png,jpg,jpeg,gif,kml,kmz,p12,tif,sqlite".split(",")
+#: What teams also send, and it refused: an iPhone's photos and videos, tracks,
+#: map data, tables, documents and small maps (B-61). nginx-ots.conf keeps the limit
+#: of 50 MB for each.
+FTX_FILE_TYPES = "heic,mp4,mov,gpx,geojson,csv,docx,mbtiles".split(",")
+
 #: option -> (value, why)
 SETTINGS = {
     # OTS 1.8.4 app.py: 'if app.config.get("OTS_ENABLE_EMAIL"):' sets
@@ -55,6 +63,10 @@ SETTINGS = {
     # saved the new password (lab, 2026-12-14). The wizard's host page and the
     # OTS admin page both change passwords offline.
     "SECURITY_SEND_PASSWORD_CHANGE_EMAIL": (False, "no mail server on the node"),
+    "ALLOWED_EXTENSIONS": (
+        [*OTS_FILE_TYPES, *FTX_FILE_TYPES],
+        "photos, videos, routes and documents from a phone",
+    ),
     # Default 127.0.0.1, kept: only nginx reaches the API.
     "OTS_LISTENER_ADDRESS": ("127.0.0.1", "nginx is the only front end"),
 }

@@ -32,9 +32,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import http.client
+import io
 import json
 import os
+import re
 import secrets
 import socket
 import sqlite3
@@ -47,6 +50,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -697,6 +701,106 @@ def check_team_edits(
         stream.close()
 
 
+#: A photo's name on an iPhone, and one file of each other kind (B-61).
+SAME_NAME = "image.jpg"
+OTHER_KINDS = ("heic", "mp4", "mov", "gpx", "geojson", "csv", "docx", "mbtiles")
+
+
+def check_files(
+    api: ots_bootstrap.Api,
+    host: str,
+    creds: dict[str, tuple[Path, Path]],
+    results: Results,
+) -> None:
+    """Send range lines and files as TAK apps do; others get each one whole (B-61)."""
+    run = secrets.token_hex(3)
+    context = server_context()
+    context.load_cert_chain(*creds["alpha"])
+
+    def ask(
+        method: str, path: str, body: bytes = b"", kind: str = ""
+    ) -> tuple[int, bytes]:
+        web = http.client.HTTPSConnection(host, 8443, timeout=30, context=context)
+        try:
+            web.request(method, path, body or None, {"Content-Type": kind or "a/b"})
+            answer = web.getresponse()
+            return answer.status, answer.read()
+        finally:
+            web.close()
+
+    def fetch(digest: str) -> bytes:
+        return ask("GET", f"/Marti/sync/content?hash={digest}")[1]
+
+    def form(name: str, data: bytes) -> tuple[bytes, str]:
+        edge = secrets.token_hex(8)
+        head = (
+            f'--{edge}\r\nContent-Disposition: form-data; name="assetfile"; '
+            f'filename="{name}"\r\nContent-Type: application/zip\r\n\r\n'
+        )
+        body = head.encode() + data + f"\r\n--{edge}--\r\n".encode()
+        return body, f"multipart/form-data; boundary={edge}"
+
+    photos = [f"photo {n} of {run}".encode() * 99 for n in (1, 2)]
+    for photo in photos:
+        ask("POST", f"/Marti/sync/upload?name={SAME_NAME}&creatorUid=A-{run}", photo)
+    whole = [fetch(hashlib.sha256(p).hexdigest()) == p for p in photos]
+    results.add("two files with one name both arrive", whole == [True] * 2, str(whole))
+
+    packages = []
+    for photo in photos:
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w") as z:
+            z.writestr(SAME_NAME, photo)
+        packages.append(packed.getvalue())
+        digest = hashlib.sha256(packages[-1]).hexdigest()
+        body, kind = form(f"package-{run}.zip", packages[-1])
+        ask("POST", f"/Marti/sync/missionupload?hash={digest}", body, kind)
+    whole = [fetch(hashlib.sha256(p).hexdigest()) == p for p in packages]
+    results.add(
+        "two data packages with one name both arrive", whole == [True] * 2, str(whole)
+    )
+    refused = [
+        kind
+        for kind in OTHER_KINDS
+        if ask("POST", f"/Marti/sync/upload?name={run}.{kind}", run.encode())[0] != 200
+    ]
+    results.add(
+        "photos, videos, routes and documents are taken", not refused, str(refused)
+    )
+    code = ask("POST", f"/Marti/sync/upload?name={run}.exe", b"MZ")[0]
+    results.add("a program is refused", code == 400, f"HTTP {code}")
+
+    sender, phone = (cot_connect(host, *creds[n]) for n in ("alpha", "bravo"))
+    sender.sendall(sa(f"RB-A-{run}", f"RBA-{run}", 38.05, -98.15))
+    phone.sendall(sa(f"RB-B-{run}", f"RBB-{run}", 38.06, -98.14))
+    time.sleep(3)
+    reader = EventReader(phone)
+    details = {
+        f"LINE-whole-{run}": '<range value="120.5"/><bearing value="45.0"/>'
+        '<bearingUnits value="0"/>',
+        f"LINE-units-{run}": '<range value="120.5"/><bearing value="45.0"/>',
+        f"LINE-odd-{run}": '<range value="120.5"/><bearing value="45.0"/>'
+        '<rangeUnits value="9"/><northRef value="9"/>',
+        f"LINE-bare-{run}": "",
+    }
+    for uid, detail in details.items():
+        line = point(uid, "line").decode().replace("</detail>", detail + "</detail>")
+        sender.sendall(re.sub(r'type="[^"]+"', 'type="u-rb-a"', line, count=1).encode())
+    seen = {e.get("uid") for e in reader.read(8)}
+    lost = [uid for uid in details if uid not in seen]
+    results.add("a range and bearing line reaches others", not lost, str(lost))
+    status, state = api_read(api, "/api/map_state")
+    lines = state.get("rb_lines", []) if isinstance(state, dict) else []
+    shown = {e.get("uid") for e in lines if e.get("end_latitude")}
+    results.add(
+        "the browser map gets a line with its end",
+        {f"LINE-{k}-{run}" for k in ("whole", "units", "odd")} <= shown,
+        f"HTTP {status}, {len(shown)} lines",
+    )
+    sender.close()
+    phone.close()
+
+
 def check_start_points(
     host: str, creds: dict[str, tuple[Path, Path]], results: Results
 ) -> None:
@@ -925,6 +1029,7 @@ def main(argv: list[str]) -> int:
         check_missed_points(a.host, creds, res)
         check_team_edits(a.host, creds, res)
         check_start_points(a.host, creds, res)
+        check_files(api, a.host, creds, res)
 
     for m in required_maps(MAPS, res):
         tile_check(a.maps_host, m.stem, res)

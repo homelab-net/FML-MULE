@@ -266,8 +266,8 @@ no_cloud_init() {
 }
 
 # Patching loads OpenTAKServer to check its database versions, 5 to 9 s of a
-# takeover (BB-94). It is skipped only while the patcher and every file it was
-# last run on are as it left them: any other version, or a changed file, runs it.
+# takeover (BB-94). It is skipped only while the patchers and every file they were
+# last run on are as they left them: any other version, or a changed file, runs it.
 ots_patch() {
   sums=$PREFIX/ots-patched.sha256
   if [ -s "$sums" ] && sha256sum --check --status --strict "$sums" 2>/dev/null; then
@@ -275,7 +275,8 @@ ots_patch() {
   fi
   rm -f "$sums"
   "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-position.py" "$site"
-  find "$site" "$HERE/patch-ots-position.py" -type f -name '*.py' -exec sha256sum {} + >"$sums.new"
+  "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-files.py" "$site"
+  find "$site" "$HERE/patch-ots-position.py" "$HERE/patch-ots-files.py" -type f -name '*.py' -exec sha256sum {} + >"$sums.new"
   mv "$sums.new" "$sums"
 }
 
