@@ -111,6 +111,9 @@ The end to end check of an FTX node on an ordinary Linux machine, after
 - `large-file-path.py`, on a Linux VM with batman-adv, as root (not CI): a file over
   50 MB waits while HaLow is the only path between two nodes, stops when the path
   turns to HaLow, and arrives once the Wi-Fi link is back (`FML-ADR-092`).
+- `hardware-hwsim.py`, on a Linux VM with `mac80211_hwsim` (not CI): makes adapters
+  with odd names and different abilities, and checks what the setup page's finder
+  says about each. `SIMULATED`.
 - `mesh-hwsim.sh`, on a Linux VM or machine with `mac80211_hwsim` (not CI):
   two nodes from the renderer's own files, linked by batman-adv over an 802.11s
   mesh and an Ethernet cable, each with its access point, and a phone on node

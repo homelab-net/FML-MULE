@@ -3795,7 +3795,10 @@ def test_a_new_node_with_a_mesh_radio_can_join_by_code(tmp_path: Path) -> None:
     wiz = _wizard(tmp_path, conf, asked.append, host=lambda *_a, **_k: (202, None))
     port = _serve(wiz)
     assert "radio-join" not in _req(port, "GET", "/setup/")[2]
-    wiz.sys_net = _sysfs(tmp_path / "sys", {"wlan1": "mt76x2u"})
+    # Its only adapter makes the Wi-Fi this page is on, so it cannot join by it too.
+    wiz.sys_net = _sysfs(tmp_path / "one", {"wlan1": "mt76x2u"})
+    assert "radio-join" not in _req(port, "GET", "/setup/")[2]
+    wiz.sys_net = _sysfs(tmp_path / "sys", {"wlan0": "brcmfmac", "wlan1": "mt76x2u"})
     assert "Join a TAK host by radio" in _req(port, "GET", "/setup/")[2]
     assert "name=code" in _req(port, "GET", "/setup/radio-join")[2]
     status, _h, body = _req(port, "POST", "/setup/radio-join", {"code": "nonsense"})
@@ -3806,6 +3809,68 @@ def test_a_new_node_with_a_mesh_radio_can_join_by_code(tmp_path: Path) -> None:
     good = {"code": "0A1B2C-EXAM-PLEL-ABME-SHKY"}
     _req(port, "POST", "/setup/radio-join", good)
     assert asked == [{"radio_join": {**good, "interface": "wlan1", "bearer": "wifi"}}]
+
+
+def test_the_parts_page_changes_the_node_that_is_set_up(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    _provision(conf)
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    port = _serve(wiz)
+    wiz.sys_net = _sysfs(
+        tmp_path / "sys", {"wlan0": "brcmfmac", "wlan1": "mt76x2u", "enp3s0": "r8169"}
+    )
+    home = _req(port, "GET", "/setup/")[2]
+    assert "This node has" in home and 'href="parts"' in home
+    assert "enp3s0" in _req(port, "GET", "/setup/parts")[2]
+    pick = {"phones": "wlan9", "mesh": "", "cable": "enp3s0"}
+    status, _h, body = _req(port, "POST", "/setup/parts", pick)
+    assert status == 400 and "wlan9 is not plugged in" in body
+    pick["phones"] = "wlan1"
+    assert _req(port, "POST", "/setup/parts", pick)[0] == 200
+    form = {"exercise": "Ex", "ssid": "W", "password": "a-long-admin-pw"}
+    form["password2"] = form["password"]
+    assert _req(port, "POST", "/setup/host", form)[0] == 200
+    node = asked[-1]["configure"]["node"]
+    assert (node["ap_interface"], node["uplink_interface"]) == ("wlan1", "enp3s0")
+    assert "mesh_links" not in node
+
+
+def test_the_host_page_says_when_a_part_is_gone(tmp_path: Path) -> None:
+    conf = tmp_path / "host"
+    su.write_conf(conf, *su.host_config("Ex", "W", "a-long-admin-pw"))
+    wiz = _wizard(tmp_path, conf, [].append)
+    wiz.sys_net = _sysfs(tmp_path / "sys", {"wlan0": "brcmfmac", "eth0": "bcmgenet"})
+    made = {
+        "ap_interface": "wlan0",
+        "uplink_interface": "eth0",
+        "mesh_links": ["halow0"],
+        "mesh_drivers": {"halow0": "morse"},
+    }
+    (conf / "node.json").write_text(json.dumps(made))
+    assert "HaLow radio (halow0) is missing" in wiz.home("x").decode()
+    (conf / "node.json").write_text(json.dumps({**made, "mesh_links": []}))
+    assert "A part is missing" not in wiz.home("x").decode()
+
+
+def test_setup_mode_uses_the_adapter_that_can_make_a_wifi(tmp_path: Path) -> None:
+    import yaml
+
+    net = _sysfs(tmp_path / "sys", {"wlp2s0": "brcmfmac", "enp3s0": "r8169"})
+    su.setup_mode(tmp_path / "a", sys_net=net)
+    made = yaml.safe_load((tmp_path / "a/node.yml").read_text())
+    assert made["ap_interface"] == "wlp2s0"
+    assert not (tmp_path / "a" / su.NO_SETUP_WIFI).exists()
+    # With none, it says why, for the installer to print.
+    su.setup_mode(tmp_path / "b", sys_net=_sysfs(tmp_path / "s2", {"eth0": "r8169"}))
+    assert "phones" in (tmp_path / "b" / su.NO_SETUP_WIFI).read_text()
+
+
+def test_a_link_to_the_host_is_known_whatever_adapter_makes_it(tmp_path: Path) -> None:
+    node, route = tmp_path / "node.json", tmp_path / "route.json"
+    node.write_text(json.dumps({"mesh_drivers": {"wmesh0": "ath9k_htc"}}))
+    _route(route, "wmesh0", 100.0)
+    assert su.host_bearer(route, node, tmp_path, lambda: 101.0) == "wifi"
 
 
 def test_the_root_step_checks_a_radio_join_again(

@@ -213,7 +213,8 @@ Not tested: the open Wi-Fi and setting its password on a node, a phone,
 (backlog B-16).
 
 **By cable or by radio.** A client in setup mode asks the host over its
-Ethernet port (`eth0`), speaking batman-adv on it because the host's port is a
+Ethernet port (`eth0` on a Pi, else the one step 2 names),
+speaking batman-adv on it because the host's port is a
 mesh link, or over its mesh radio. For the cable, join each client over a short
 Ethernet cable between the two Pis. The cable is not a loop for batman-adv, but
 do not count on it as a backup path until the bench has shown it carries
@@ -222,7 +223,7 @@ traffic when HaLow drops (see section 5).
 For the radio (*simulated only*), the host's page shows a **Join code** under
 **Nodes**: the mesh ID, the mesh passphrase and, where the exercise has HaLow,
 its channel and operating class. On a new node whose mesh radio is found
-(a HaLow HAT or the ALFA adapter), step 2 offers **Join a TAK host by radio**;
+(a HaLow HAT, or a second Wi-Fi adapter that can link nodes), step 2 offers **Join a TAK host by radio**;
 type the code there. The node joins the host's 802.11s mesh with it, takes a
 join address on `bat0`, and asks for approval as over the cable. The code lets
 a node onto the exercise network as the Wi-Fi password lets a phone on, so
@@ -409,8 +410,10 @@ The HaLow kernel and driver ran on two Pi 4s on 2026-12-25 (O-15). Every step is
    open `http://status.<domain>/` from a phone on each node's Wi-Fi.
    `batctl meshif bat0 neighbors` lists the other node on `halow0`.
 
-The setup page also recognizes an `mt76x2u` interface as a Wi-Fi mesh
-candidate (B-24). Check the installed adapter against the bench inventory.
+The setup page also uses any adapter that Linux says can link to another node
+(B-24, B-28); [HARDWARE.md](HARDWARE.md) says which are tested. Step 2 lists what
+this node has under **This node has**. **Change** gives a job to another part.
+Check the installed adapter against the bench inventory.
 Setup validates each candidate against the region profile independently.
 The ALFA link uses channel 36 (5180 MHz), the Program Owner's choice of
 2026-12-25 in `os/ftx-2027-iec/owner-decisions.yml`; the access points use 2.4 GHz,

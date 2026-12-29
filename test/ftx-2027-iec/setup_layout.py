@@ -80,6 +80,27 @@ class FakeOts:
         return io.BytesIO(json.dumps(rows).encode())
 
 
+def radios_and_ports(net: Path) -> Path:
+    """Lay out a node as Linux lists it: long names, and one part that needs a note."""
+    drivers = {
+        "wlxaabbccddeef0": "brcmfmac",
+        "wlxaabbccddeef1": "mt76x2u",
+        "wlxaabbccddeef2": "mt76x2u",
+        "halow0": "morse",
+        "enxaabbccddeef3": "r8152",
+    }
+    for name, driver in drivers.items():
+        module = net.parent / "module" / driver
+        module.mkdir(parents=True, exist_ok=True)
+        (net / name / "device/driver").mkdir(parents=True)
+        (net / name / "device/driver/module").symlink_to(module)
+        if name.startswith("wlx"):
+            (net / name / "phy80211").mkdir()
+            address = ":".join(name[n : n + 2] for n in range(3, 15, 2))
+            (net / name / "phy80211/macaddress").write_text(address + "\n")
+    return net
+
+
 def wizard(root: Path, gate: setup.Gate) -> setup.Wizard:
     """Build a host's wizard with long names, many accounts and every warning shown."""
     (root / "node.yml").write_text("role: authority\n")
@@ -109,6 +130,7 @@ def wizard(root: Path, gate: setup.Gate) -> setup.Wizard:
         ],
         replica_dir=root / "replica",
         callsign_report=report,
+        sys_net=radios_and_ports(root / "net"),
     )
     for n in range(3):
         w.registry.request(f"10.99.0.{n + 10}")
@@ -176,6 +198,7 @@ def pages(root: Path) -> dict[str, bytes]:
     return {
         "first Wi-Fi password": w.ap_password_page("the two passwords differ"),
         "setup mode": w.setup_home(),
+        "this node's parts": w.parts_page("wlan9 is not plugged in. Look again."),
         "host details": w.host_form_page("the two passwords do not match"),
         "host": w.home("example"),
         "people": w.people_page("example"),

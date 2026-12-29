@@ -72,6 +72,9 @@ MESH_NAMES = {"halow": "halow0", "wifi": "wmesh0"}
 #: What systemd.link(5) Driver= matches: the bound driver's own name.
 #: MorseMicro/morse_driver 7a636e45, spi.c: .name = "morse_spi".
 MESH_LINK_DRIVERS = {"halow": "morse_spi", "wifi": "mt76x2u"}
+#: A kernel module's name, and a MAC address as sysfs writes it.
+DRIVER_PATTERN = re.compile(r"[a-z0-9_-]{1,40}", re.IGNORECASE)
+ADDRESS_PATTERN = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
 #: The largest packet given to each mesh radio. A full 1500-byte packet is 1524
 #: with batman-adv's header, and its kernel message asks for 1560. The HaLow HAT
 #: carries at most 1518 and drops the rest without a word (two Pi 4s, 2026-12-25),
@@ -355,10 +358,24 @@ def _mesh_links(node: dict[str, Any]) -> list[dict[str, str]]:
             )
         if iface in (str(node.get("ap_interface", "wlan0")), "br0", "bat0"):
             raise DeploymentError(f"{iface} cannot be both a mesh link and {iface}")
-        out.append({"interface": iface, "bearer": bearer})
+        out.append({"interface": iface, "bearer": bearer, **_own_adapter(link, bearer)})
     if len({x["interface"] for x in out}) != len(out):
         raise DeploymentError("a mesh link interface is listed twice")
     return out
+
+
+def _own_adapter(link: dict[str, Any], bearer: str) -> dict[str, str]:
+    """Validate the adapter a Wi-Fi link is tied to (ftx_hardware.link_for), if any."""
+    driver, address = link.get("driver"), link.get("address")
+    if driver is None and address is None:
+        return {}
+    if bearer != "wifi":
+        raise DeploymentError("only a Wi-Fi mesh link names its own adapter")
+    if not (isinstance(driver, str) and DRIVER_PATTERN.fullmatch(driver)):
+        raise DeploymentError(f"mesh link driver {driver!r} is not a usable name")
+    if not (isinstance(address, str) and ADDRESS_PATTERN.fullmatch(address)):
+        raise DeploymentError(f"mesh link address {address!r} is not a MAC address")
+    return {"driver": driver, "address": address}
 
 
 def with_identity(
@@ -1278,10 +1295,19 @@ def render(
         if rel == "etc/hostapd/ftx.conf":
             p.chmod(0o600)  # carries the passphrase
         written.append(p)
+    own = {x["bearer"]: x["address"] for x in n.mesh_links if "address" in x}
     for bearer, name in MESH_NAMES.items():
+        # systemd.link(5), PermanentMACAddress=: "While MACAddress= matches the
+        # device's current MAC address, this matches the device's permanent MAC
+        # address". It holds with two adapters on one driver.
+        match = (
+            f"PermanentMACAddress={own[bearer]}"
+            if bearer in own
+            else f"Driver={MESH_LINK_DRIVERS[bearer]}"
+        )
         p = out / f"etc/systemd/network/10-ftx-{name}.link"
         p.parent.mkdir(parents=True, exist_ok=True)
-        lv = {"node_name": n.name, "name": name, "driver": MESH_LINK_DRIVERS[bearer]}
+        lv = {"node_name": n.name, "name": name, "match": match}
         p.write_text(_fill("mesh-radio.link", lv), "utf-8")
         written.append(p)
     links = resolve_mesh(deployment, region, n)
@@ -1367,7 +1393,8 @@ def render(
                 # ftx_ap_health.py asks this access point's hostapd.
                 "ap_interface": n.ap_interface,
                 "mesh_drivers": {
-                    x["interface"]: MESH_DRIVERS[x["bearer"]] for x in links
+                    x["interface"]: x.get("driver", MESH_DRIVERS[x["bearer"]])
+                    for x in links
                 },
             },
             indent=2,

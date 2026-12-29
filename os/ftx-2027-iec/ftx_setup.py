@@ -1522,6 +1522,9 @@ def host_bearer(
         return None
     if interface == node.get("uplink_interface"):
         return "cable"
+    driver = (node.get("mesh_drivers") or {}).get(interface)
+    if driver:  # what this node was set up with, whoever made it
+        return "halow" if driver == ftx_hardware.HALOW else "wifi"
     for link in detect_mesh_links(sys_net or SYS_NET) or []:
         if link["interface"] == interface:
             return link["bearer"]
@@ -1727,8 +1730,10 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
 
 sys.path.insert(0, str(HERE))
 import ftx_handover  # noqa: E402
+import ftx_hardware  # noqa: E402
 import ftx_join  # noqa: E402
 import ftx_look  # noqa: E402
+import ftx_parts  # noqa: E402
 import ftx_people  # noqa: E402
 import ftx_person  # noqa: E402
 import ftx_places  # noqa: E402
@@ -1753,16 +1758,17 @@ from mule.sysfs import network_modules  # noqa: E402
 
 
 def detect_mesh_links(sys_net: Path = SYS_NET) -> list[dict[str, str]] | None:
-    """Find candidates by Linux driver, without selecting a channel."""
-    modules = network_modules(sys_net)
-    if modules is None:
+    """List the radios that can link to another node, without selecting a channel.
+
+    HaLow by its driver, Wi-Fi by what Linux says the adapter can do (B-28).
+    """
+    found = ftx_hardware.scan(sys_net)
+    if found is None:
         return None
-    render = _load("ftx_render", HERE / "ftx_render.py")
     return [
-        {"interface": name, "bearer": bearer}
-        for name, module in modules.items()
-        for bearer, driver in render.MESH_DRIVERS.items()
-        if module == driver
+        {"interface": r.name, "bearer": "halow" if r.halow else "wifi"}
+        for r in found.radios
+        if r.halow or r.can_mesh()
     ]
 
 
@@ -1804,6 +1810,13 @@ def with_mesh_links(
         else:
             selected.append(link)
     return ({**node, "mesh_links": selected} if selected else node), " ".join(notes)
+
+
+def mesh_channel() -> int | None:
+    """Return the region's channel for links by Wi-Fi: an adapter must have it."""
+    render = _load("ftx_render", HERE / "ftx_render.py")
+    region = render.load_region(DEFAULT_REGION)
+    return (region.get("wifi") or {}).get("mesh_channel")
 
 
 def sync_places(
@@ -1957,6 +1970,8 @@ CONFIG_FAILED = "configure.failed"
 CONFIG_INSTALLING = "configure.installing"
 #: Setup mode's own network, apart from DEFAULT_PREFIX.
 SETUP_LAN = "10.78.0.0/16"
+#: Why this node has no setup Wi-Fi, when no adapter can make one (B-28).
+NO_SETUP_WIFI = "no-setup-wifi.txt"
 SETUP_ADDRESS = "10.78.0.1"
 #: The port cabled to the HaLow unit, as node_for() names it.
 UPLINK_PORT = "eth0"
@@ -2247,7 +2262,11 @@ def on_setup_wifi(address: str) -> bool:
     return a.is_loopback or a in ipaddress.IPv4Network(SETUP_LAN)
 
 
-def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[str, str]:
+def setup_mode(
+    conf: Path,
+    rand: Callable[[int], bytes] = os.urandom,
+    sys_net: Path = SYS_NET,
+) -> dict[str, str]:
     """Put an unconfigured node into setup mode; return its setup Wi-Fi.
 
     The node is a host on its own: its uplink port is left out of the bridge
@@ -2281,9 +2300,19 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
     # the host at 10.77.0.1 over its uplink port without its own address in the way.
     deployment["lan"] = {"prefix": SETUP_LAN, "authority_address": SETUP_ADDRESS}
     node["address"] = SETUP_ADDRESS
-    node["uplink_interface"] = "setupnone0"
     env = {k: v for k, v in env.items() if k != "WIFI_PSK"}
     conf.mkdir(parents=True, exist_ok=True)
+    node["uplink_interface"] = "setupnone0"
+    found = ftx_hardware.scan(sys_net)
+    plan = ftx_hardware.suggest(found) if found else None
+    if plan and plan.phones:
+        node["ap_interface"] = plan.phones
+    no_wifi = conf / NO_SETUP_WIFI
+    if plan and not plan.phones:
+        # install.sh says it, with the ways to open the page without the Wi-Fi.
+        publish_record(no_wifi, plan.notes[0] + "\n", public=True)
+    else:
+        no_wifi.unlink(missing_ok=True)
     publish_record(conf / SETUP_MARKER, "")
     publish_record(conf / AP_OPEN, "")
     write_conf(conf, deployment, node, {**env, "SETUP_OPEN_AP": "1"})
@@ -2336,6 +2365,7 @@ def configure(conf: Path, req: dict[str, Any]) -> None:
     write_conf(conf, req["deployment"], req["node"], secrets_env)
     (conf / WIFI_CHECK).unlink(missing_ok=True)
     (conf / AP_OPEN).unlink(missing_ok=True)
+    (conf / NO_SETUP_WIFI).unlink(missing_ok=True)
     (conf / SETUP_MARKER).unlink(missing_ok=True)
     sync_directory(conf)
 
@@ -3081,6 +3111,9 @@ class Wizard:
         self.callsign_report = callsign_report
         self.conf, self.host, self.radios, self.heard = conf, host, radios, heard
         self.sys_net = sys_net
+        self.parts = ftx_parts.Parts(
+            staging, lambda: self.sys_net, radios, mesh_channel()
+        )
         self.replica_dir = replica_dir
         self.holds = ftx_handover.HOLDS_FILE
         self.handover_state = ftx_handover.STATE_FILE
@@ -3245,6 +3278,7 @@ class Wizard:
         return page(
             "Choose this node's job",
             problem(note)
+            + self.parts.summary()
             + "<a class=choice href=host><b>Run the exercise</b><span>The TAK "
             "host. Pick this on the first node.</span></a>"
             "<form method=post action=client><button class=choice>"
@@ -3259,6 +3293,12 @@ class Wizard:
             ),
             step=2,
         )
+
+    def parts_page(self, note: str = "") -> bytes:
+        """Show this node's radios and ports, and let each job be given to another."""
+        if self.ap_open():
+            return self.ap_password_page(note)
+        return page("This node's parts", self.parts.form(note), step=2)
 
     def host_form_page(
         self, note: str = "", form: dict[str, str] | None = None
@@ -3331,7 +3371,7 @@ class Wizard:
         halow: True only a HaLow radio, False only a Wi-Fi mesh radio. A bearer
         with two candidates is left out, as with_mesh_links leaves it out.
         """
-        links = detect_mesh_links(self.sys_net) or []
+        links = self.parts.links_now()
         for bearer in ("halow", "wifi"):
             if halow is not None and halow != (bearer == "halow"):
                 continue
@@ -3393,7 +3433,7 @@ class Wizard:
             lora=form.get("lora", DEFAULT_LORA_FREQUENCY),
         )
         node, note = with_mesh_links(
-            deployment, node, detect_mesh_links(self.sys_net), self.render()
+            deployment, self.parts.apply(node), self.parts.links(), self.render()
         )
         # The root step adds the Wi-Fi password this node already has.
         env = {k: v for k, v in env.items() if k != "WIFI_PSK"}
@@ -3426,7 +3466,8 @@ class Wizard:
 
     def setup_client_start(self) -> bytes:
         """Reach the host over the uplink and ask to join."""
-        self.request({"uplink": True})
+        _, plan = self.parts.look()
+        self.request({"uplink": True, **({"port": plan.cable} if plan.cable else {})})
         self.joining = {"token": None, "code": None, "tries": 0}
         self.join_shown = None
         self.watch_join()
@@ -3497,8 +3538,8 @@ class Wizard:
         if status == 200 and body:
             body["node"], note = with_mesh_links(
                 body["deployment"],
-                body["node"],
-                detect_mesh_links(self.sys_net),
+                self.parts.apply(body["node"]),
+                self.parts.links(),
                 self.render(),
             )
             self.request({"configure": body})
@@ -3859,7 +3900,7 @@ class Wizard:
                 f"<h3>Not handed over</h3><p class=bad>{html.escape(why)}.</p>"
                 "<p>This node is still the TAK host.</p>"
             )
-        needs += [self._nodes_html(csrf), self._callsign_html()]
+        needs += [self._parts_html(), self._nodes_html(csrf), self._callsign_html()]
         if not clock_set:
             needs.append(
                 "<h3>Clock not set</h3><p>Host clock: not checked yet. Set it from "
@@ -3998,6 +4039,20 @@ class Wizard:
         """Show the accounts on a page of their own."""
         body = self._accounts_html(csrf) or "<p>No accounts yet.</p>"
         return page("People", card(body), link="<a href=./>Back</a>")
+
+    def _parts_html(self) -> str:
+        """Say which part this node was set up with is gone, or nothing."""
+        try:
+            node = json.loads(((self.conf or Path()) / "node.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            return ""
+        gone = ftx_parts.missing(
+            node, network_modules(self.sys_net), bool(self.radios())
+        )
+        if not gone:
+            return ""
+        lines = "".join(f"<p class=bad>{html.escape(line)}</p>" for line in gone)
+        return f"<h3>A part is missing</h3>{lines}"
 
     def _radios_html(self, csrf: str) -> str:
         url_file = self.conf / CHANNEL_URL_FILE if self.conf else None
@@ -4981,6 +5036,8 @@ def make_handler(wiz: Wizard) -> type:
                     return self._send(wiz.host_form_page())
                 if last == "radio-join":
                     return self._send(wiz.radio_join_page())
+                if last == "parts":
+                    return self._send(wiz.parts_page())
                 return self._send(wiz.setup_home())
             if self.path == SETUP_PREFIX + "node/status":
                 values = self.headers.get_all("Authorization", [])
@@ -5085,6 +5142,12 @@ def make_handler(wiz: Wizard) -> type:
                             return self._send(wiz.host_form_page(str(e), form), 400)
                     if action == "client":
                         return self._send(wiz.setup_client_start())
+                    if action == "parts":
+                        try:
+                            wiz.parts.save(form)
+                        except ftx_hardware.ChoiceError as e:
+                            return self._send(wiz.parts_page(str(e)), 400)
+                        return self._send(wiz.setup_home())
                     if action == "radio-join":
                         try:
                             return self._send(wiz.setup_radio_join(form))
@@ -5326,7 +5389,17 @@ def main(argv: list[str]) -> int:
         body = json.loads(req.read_text())
         if body.get("uplink"):
             req.unlink()
-            return join_uplink(staging)
+            port = body.get("port", UPLINK_PORT)
+            found = ftx_hardware.scan()
+            if port != UPLINK_PORT and not (found and port in found.ports):
+                print("cable join refused: no such port", file=sys.stderr)
+                return 1
+            steps = uplink_for_join(mesh_exists=(SYS_NET / JOIN_MESH).exists())
+            return join_uplink(
+                staging,
+                port=port,
+                steps=[[port if x == UPLINK_PORT else x for x in cmd] for cmd in steps],
+            )
         if body.get("radio_join"):
             req.unlink()
             return join_by_radio(a.conf, body["radio_join"], staging)
