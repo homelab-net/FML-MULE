@@ -92,12 +92,13 @@ HOP_LIMIT = 3
 #: Full precision. The default 13 puts markers about 3 km off (section 7).
 POSITION_PRECISION = 32
 #: One interval for every radio and every mule (Program Owner, 2026-12-29): a radio
-#: that lies still says where it is this often, as a mule's own pin does
-#: (fml-lora-gw.py, MULE_PIN_S). Firmware 2.7.26, Default.h, has an hour:
-#: "default_broadcast_interval_secs IF_ROUTER(ONE_DAY / 2, 60 * 60)", and a radio
-#: left alone was off the map most of the time (B-70). With more than 40 radios
-#: heard, the firmware stretches it (congestionScalingCoefficient).
-POSITION_EVERY_S = 600
+#: that lies still says where it is this often, as a mule's own pin does, and the
+#: gateway keeps its marker for longer than that (fml-lora-gw.py, MULE_PIN_S,
+#: NODE_STALE_S; B-70). It is the default of firmware 2.7.26, Default.h:
+#: "default_broadcast_interval_secs IF_ROUTER(ONE_DAY / 2, 60 * 60)", but 2.7.15 has
+#: 15 minutes. With more than 40 radios heard, the firmware stretches it
+#: (congestionScalingCoefficient).
+POSITION_EVERY_S = 3600
 #: One that moves this far reports sooner, at most this often. Both are the
 #: firmware's own defaults (PositionModule.cpp, Default.h), set so that a radio
 #: used before is put right.
