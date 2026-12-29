@@ -81,12 +81,14 @@ def test_refused(tmp_path: Path, host: Path, why: str) -> None:
     assert not (tmp_path / "j").exists()
 
 
-@pytest.mark.parametrize("cut", range(8))
+@pytest.mark.parametrize("cut", range(6))
 def test_power_lost_at_any_step_ends_on_the_new_settings(
     tmp_path: Path, host: Path, cut: int
 ) -> None:
     _, wifi = start(tmp_path, host)
     journal, seen = tmp_path / "j/wanted.json", []
+    queues = tmp_path / "mnesia"
+    (queues / "rabbit@localhost").mkdir(parents=True)
 
     class PowerCut(BaseException):
         """Not an Exception: nothing may catch it and carry on."""
@@ -96,6 +98,10 @@ def test_power_lost_at_any_step_ends_on_the_new_settings(
             seen.append("cut")
             raise PowerCut
         seen.append(cmd[0])
+        if cmd == ["systemctl", "start", reset.BROKER]:
+            # It never starts on what a power cut left half made.
+            assert list(queues.iterdir()) == []
+            (queues / "half-made").write_text("")
         if cmd[0].endswith("install.sh"):
             now = ftx_setup.read_env_file(host / "secrets.env")
             assert now["WIFI_PSK"] == wifi and now["OTS_ADMIN_PASSWORD"] == NEW
@@ -107,7 +113,7 @@ def test_power_lost_at_any_step_ends_on_the_new_settings(
         return td.Plan(tuple(sorted(host.iterdir())), (), True)
 
     def once() -> None:
-        reset.finish(host, journal, run, plan)
+        reset.finish(host, journal, run, plan, queues)
 
     try:
         reset.finish_until_done(journal, once, lambda _s: None)
@@ -115,6 +121,7 @@ def test_power_lost_at_any_step_ends_on_the_new_settings(
         assert journal.exists()  # so the next start goes on
         reset.finish_until_done(journal, once, lambda _s: None)
     assert not journal.exists() and seen[-1].endswith("install.sh")
+    assert ("cut" in seen) == (cut < 5)
 
 
 def test_a_failed_step_is_tried_again_and_never_ends_the_wait(tmp_path: Path) -> None:
@@ -148,6 +155,7 @@ def test_the_unit_holds_back_what_the_cleanup_stops_but_not_itself() -> None:
     before = " ".join(x for x in text.splitlines() if x.startswith("Before="))
     for unit in ("ftx-hostapd", "opentakserver", "eud_handler_ssl", "ftx-lora-gw"):
         assert f"{unit}.service" in before
+    assert "rabbitmq-server" not in text.split("[Unit]")[1]  # it may never start
     assert "TimeoutStartSec=infinity" in text and str(reset.JOURNAL) in text
     assert not reset.UNIT.startswith("ftx-")
     install = (TRACK / "install.sh").read_text()

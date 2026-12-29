@@ -52,6 +52,9 @@ JOURNAL = Path("/etc/fml-ftx-reset/wanted.json")
 #: Not named ftx-*: the cleanup stops every unit with such a name.
 UNIT = "fml-reset.service"
 RECORDS = Path("/root")
+#: RabbitMQ's data and nothing else (Debian's package; its cookie is one level up).
+QUEUES = Path("/var/lib/rabbitmq/mnesia")
+BROKER = "rabbitmq-server.service"
 #: Between two tries of a step that failed, such as a database not up yet.
 RETRY_S = 30.0
 Run = Callable[[list[str]], None]
@@ -167,15 +170,19 @@ def finish(
     journal: Path = JOURNAL,
     run: Run = ftx_teardown.run_cmd,
     plan: Callable[[], Any] = leftovers,
+    queues: Path = QUEUES,
 ) -> None:
     """Clear the old exercise and install the stored settings. Safe to repeat."""
     wanted = json.loads(journal.read_text("utf-8"))
-    run(["systemctl", "stop", *ftx_teardown.UNITS, "wpa_supplicant@*"])
+    run(["systemctl", "stop", *ftx_teardown.UNITS, "wpa_supplicant@*", BROKER])
     found = plan()
     run(["runuser", "-u", "postgres", "--", "dropdb", "--if-exists", "ots"])
-    run(["rabbitmqctl", "stop_app"])
-    run(["rabbitmqctl", "reset"])
-    run(["rabbitmqctl", "start_app"])
+    # Not "rabbitmqctl reset", which needs a broker that runs. A power cut just
+    # after one left empty files, and the broker never started again on them
+    # (virtual node, 2026-12-29).
+    for path in queues.iterdir() if queues.is_dir() else ():
+        ftx_teardown._remove(path)
+    run(["systemctl", "start", BROKER])
     run([str(HERE / "queue-limit.sh")])
     for path in found.delete:
         ftx_teardown._remove(path)

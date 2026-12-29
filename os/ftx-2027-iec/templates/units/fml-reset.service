@@ -7,8 +7,9 @@ Description=Finish the reset after a lost mule (FTX experimental)
 # systemd.unit(5): with a failed condition the unit is skipped, and units ordered
 # after it start as usual. So on every ordinary start this does nothing.
 ConditionPathExists=/etc/fml-ftx-reset/wanted.json
-Wants=postgresql.service rabbitmq-server.service
-After=local-fs.target postgresql.service rabbitmq-server.service
+# RabbitMQ is not waited for: it may not start until this has cleared its files.
+Wants=postgresql.service
+After=local-fs.target postgresql.service
 Before=ftx-hostapd.service dnsmasq.service nginx.service ftx-host-gate.service ftx-peer.service ftx-lora-gw.service ftx-go.service ftx-setup.service
 Before=opentakserver.service cot_parser.service eud_handler_ssl.service ftx-ots-bootstrap.service ftx-failover.service ftx-mesh.service
 ${reset_before_mesh}
