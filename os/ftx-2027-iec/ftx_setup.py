@@ -1402,6 +1402,28 @@ def known_sums(manifest: Path) -> dict[tuple[str, int, int], str]:
         return {}
 
 
+def keep_maps_here(conf: Path, maps_dir: Path) -> list[str]:
+    """Drop maps this node has no file of from its deployment; return their ids.
+
+    A node that joins, or takes over, gets the host's list. The map server does not
+    start while a listed file is missing, and the join stopped half way (BB-112).
+    ``sync`` copies the maps later and lists them again.
+    """
+    import yaml
+
+    path = conf / "deployment.yml"
+    dep = yaml.safe_load(path.read_text())
+    listed = list(dep.get("maps") or [])
+    here = [m for m in listed if (maps_dir / f"{m['id']}{STORE_SUFFIX}").is_file()]
+    if len(here) == len(listed):
+        return []
+    tmp = path.with_suffix(".yml.new")
+    tmp.write_text(yaml.safe_dump({**dep, "maps": here}, sort_keys=False))
+    shutil.copymode(path, tmp)
+    os.replace(tmp, path)
+    return [m["id"] for m in listed if m not in here]
+
+
 def publish_manifest(maps_dir: Path, entries: list[dict[str, Any]]) -> None:
     """maps/manifest.json, which access nodes copy from (served at /maps/)."""
     files = []
@@ -5566,7 +5588,8 @@ def main(argv: list[str]) -> int:
     """Command-line entry point."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument(
-        "command", choices=["serve", "apply", "sync", "manifest", "setup-mode"]
+        "command",
+        choices=["serve", "apply", "sync", "maps-here", "manifest", "setup-mode"],
     )
     p.add_argument("--conf", type=Path, default=Path("/etc/fml-ftx"))
     p.add_argument("--state", type=Path, default=Path("/var/lib/fml-ftx/setup"))
@@ -5582,6 +5605,10 @@ def main(argv: list[str]) -> int:
     if a.command == "setup-mode":
         wifi = setup_mode(a.conf)
         print(f"setup Wi-Fi {wifi['ssid']}")
+        return 0
+    if a.command == "maps-here":
+        for name in keep_maps_here(a.conf, a.maps):
+            print(f"map {name} is not on this node yet; it is copied from the host")
         return 0
     if a.command == "manifest":
         import yaml

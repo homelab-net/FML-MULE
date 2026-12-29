@@ -883,6 +883,8 @@ install -m 0755 "$HERE/ftx_heat.py" "$PREFIX/ftx_heat.py"
 bus_down_early
 say "render configuration"
 render=$(mktemp -d)
+# A joining node gets the host's list of maps before it has the files (BB-112).
+python3 "$HERE/ftx_setup.py" maps-here --tools "$REPO/tools"
 python3 "$HERE/ftx_render.py" render --deployment "$CONF/deployment.yml" --node "$CONF/node.yml" \
   --secrets "$CONF/secrets.env" --out "$render" --maps-dir "$STATE/maps" >/dev/null
 # Select the optional browser leaf only after validating its chain, hostname
