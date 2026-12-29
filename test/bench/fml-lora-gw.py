@@ -124,6 +124,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atak_forwarder
+import remote_users
 from unishox2_decode import Unishox2Error
 from unishox2_decode import decode as unishox2_decode
 
@@ -207,6 +208,11 @@ PIN_MAX_ZLIB = 3 * atak_forwarder.PLUGIN_BLOCK - 1
 # above 40 % channel use.
 PIN_PACKET_BUDGET = 30
 PIN_WINDOW_S = 600.0
+#: Packets of that budget kept for new pins while missed ones go out again (B-54).
+CATCH_UP_RESERVE = 10
+#: The contact address the Meshtastic Apple app writes on every event it passes
+#: on, a marker's too (TAKMeshtasticBridge.swift; bench, 2026-12-28).
+APP_ENDPOINT = "0.0.0.0:4242:tcp"
 # An unchanged pin is not sent again within this, nor sent back to LoRa when
 # the server relays one this gateway brought in from LoRa.
 PIN_REPEAT_S = 1800.0
@@ -785,6 +791,7 @@ class LoraIn:
     source: str = "tak"
     cot: bytes = b""  # kind "cot": a CoT event from port 257 (atak_forwarder)
     fix_at: float | None = None  # when a radio took its own fix (fix_time())
+    direct: bool = False  # plain text sent to this node's radio, not the channel
 
 
 @dataclass(frozen=True)
@@ -905,6 +912,11 @@ class Translator:
     pli_times: list[float] = field(default_factory=list)
     # Phones refused a place, first refused first: uid -> when it last sent.
     pli_waiting: dict[str, float] = field(default_factory=dict)
+    # People off the Wi-Fi: replies to a mule's radio (B-53), missed pins (B-54),
+    # and the uids of radios with no TAK app, which can only show plain text.
+    replies: remote_users.Replies = field(default_factory=remote_users.Replies)
+    catch_up: remote_users.CatchUp = field(default_factory=remote_users.CatchUp)
+    text_only: dict[str, float] = field(default_factory=dict)
 
     def mesh_uid(self, node: str, callsign: str) -> str:
         """Return the uid this gateway mints for one EUD behind a remote MULE.
@@ -985,7 +997,7 @@ class Translator:
         if seen is None or seen[3] or now - seen[2] > ATTRIBUTION_WINDOW_S:
             return m
         callsign, uid, _, _ = seen
-        return LoraIn("text", m.node, callsign or m.callsign, text=m.text, uid=uid)
+        return replace(m, callsign=callsign or m.callsign, uid=uid)
 
     def _count_radio(self, m: LoraIn, now: float) -> None:
         """Note one person heard on LoRa, once however many forms they send in."""
@@ -1031,6 +1043,7 @@ class Translator:
         now = time.monotonic() if now is None else now
         if m.node in self.refused_nodes:
             return [Refused("radio refused by the administrator")]
+        self._note_leaving(m, now)
         self._count_radio(m, now)
         if m.kind == "cot":
             return self._lora_pin(m, now)
@@ -1057,6 +1070,12 @@ class Translator:
             return [Refused("echo of a uid this gateway put on LoRa")]
         uid = self.remote_uid(m, now)
         remember(self.mesh_eud, uid, (m.node, m.callsign))
+        if m.kind == "text" and not m.uid:
+            remember(self.text_only, uid, now)
+        else:
+            self.text_only.pop(uid, None)
+        if m.direct:
+            return self._direct_text(m, uid, now)
         if m.kind == "pli":
             if m.point is None:
                 return [Refused("LoRa PLI without a position")]
@@ -1084,6 +1103,37 @@ class Translator:
         )
         return [TakOut(xml, uid, m.callsign, to_uid=decision.target)]
 
+    def _note_leaving(self, m: LoraIn, now: float) -> None:
+        """Queue the pins missed by someone who has just gone off the Wi-Fi."""
+        if not m.uid or m.kind == "cot" or self.is_here(m.uid, now):
+            return
+        last = self.heard_on_lora.get(m.uid)
+        if last is not None and now - last < remote_users.AWAY_S:
+            return
+        wifi = self.heard_here.get(m.uid)
+        self.catch_up.left(wifi[0] if wifi else None, now)
+
+    def _direct_text(self, m: LoraIn, uid: str, now: float) -> list[Action]:
+        """Pass a radio's direct message to the TAK user who wrote to it (B-53).
+
+        It used to be posted in the room, for everyone to read.
+        """
+        reply = self.replies.route(m.node, m.text, now)
+        if not reply.uid:
+            return [self.notice(m.node, reply.notice, now)]
+        decision = decide_delivery(reply.uid, self.roster, default_recipient=None)
+        if decision.delivery != "DELIVER" or decision.target is None:
+            return [self.notice(m.node, remote_users.GONE, now)]
+        name = self.current_callsign.get(decision.target, decision.target)
+        xml = build_geochat(m.callsign, uid, name, decision.target, reply.text)
+        return [TakOut(xml, uid, m.callsign, to_uid=decision.target)]
+
+    def notice(self, node: str, text: str, now: float) -> LoraOut | Refused:
+        """Tell a radio's owner their direct message went nowhere."""
+        if not self.replies.may_notify(node, now):
+            return Refused("direct message not delivered; its sender was just told")
+        return LoraOut("text", node, "", text=text)
+
     # TAK -> LoRa -------------------------------------------------------------
 
     def from_tak(self, xml: bytes, now: float) -> list[Action]:
@@ -1102,6 +1152,10 @@ class Translator:
             return []  # a radio's own position: it came from LoRa
         if det.find(AUTO_TAG) is not None:
             return []  # so would every edit of a team point (BB-82)
+        if typ == "t-x-d-d":
+            for link in det.findall("link"):
+                self.catch_up.forget(link.get("uid", ""))
+            return []
         if typ == "b-t-f":
             return self._chat(ev, det)
         if typ.startswith("a-f-") and is_person(det):
@@ -1121,7 +1175,7 @@ class Translator:
         det = ev.find("detail")
         if ev.tag != "event" or not UID_PATTERN.fullmatch(uid):
             return [Refused("port 257 CoT without a usable uid")]
-        if not is_pin(typ, det):
+        if not is_pin(typ, det) and not self._app_marker(typ, uid, det):
             return [Refused(f"port 257 CoT type {typ!r} is not relayed")]
         if ev.find("point") is None:
             return [Refused("port 257 CoT without a point")]
@@ -1131,7 +1185,25 @@ class Translator:
         contact = ev.find("detail/contact")
         if contact is not None:
             contact.attrib.pop("endpoint", None)  # or TAK lists the pin as a person
-        return [TakOut(ET.tostring(ev), "", m.callsign)]
+        body = ET.tostring(ev)
+        strip_pin(ev)
+        if len(zlib.compress(kept := ET.tostring(ev))) <= PIN_MAX_ZLIB:
+            pin = LoraOut("cot", "^all", uid, uid=uid, cot=kept, apps=self.pin_apps)
+            self.catch_up.note(uid, pin, now)
+        return [TakOut(body, "", m.callsign)]
+
+    def _app_marker(self, typ: str, uid: str, det: ET.Element | None) -> bool:
+        """Whether an event a phone app passed on is a marker, not a person.
+
+        The app's own address is on both, so it says nothing. A person has a takv,
+        or a uid this gateway knows as someone's.
+        """
+        contact = det.find("contact") if det is not None else None
+        if contact is None or contact.get("endpoint") != APP_ENDPOINT:
+            return False
+        people = (self.roster, self.mesh_eud, self.heard_here, self.heard_on_lora)
+        known = any(uid in table for table in people)
+        return is_pin_type(typ) and det.find("takv") is None and not known
 
     def _pin_repeat(
         self, ev: ET.Element, uid: str, now: float, *, from_lora: bool
@@ -1154,10 +1226,11 @@ class Translator:
         remember(self.pin_seen, uid, PinSeen(content, now, from_lora, versions))
         return False
 
-    def _pin_room(self, packets: int, now: float) -> bool:
+    def _pin_room(self, packets: int, now: float, reserve: int = 0) -> bool:
         """Take airtime for a pin, if PIN_PACKET_BUDGET has it."""
         self.pin_times = [(t, n) for t, n in self.pin_times if now - t < PIN_WINDOW_S]
-        if sum(n for _t, n in self.pin_times) + packets > PIN_PACKET_BUDGET:
+        used = sum(n for _t, n in self.pin_times)
+        if used + packets > PIN_PACKET_BUDGET - reserve:
             return False
         self.pin_times.append((now, packets))
         return True
@@ -1174,6 +1247,18 @@ class Translator:
             if not self._pin_room(atak_forwarder.packet_count(size, pin.apps), now):
                 break
             del self.pin_waiting[uid]
+            out.append(pin)
+        return out or self._missed_pins(now)
+
+    def _missed_pins(self, now: float) -> list[LoraOut]:
+        """Return pins to send again, while new ones would still have room."""
+        out: list[LoraOut] = []
+        while not self.pin_waiting and (pin := self.catch_up.peek()) is not None:
+            size = len(zlib.compress(pin.cot))
+            packets = atak_forwarder.packet_count(size, pin.apps)
+            if not self._pin_room(packets, now, reserve=CATCH_UP_RESERVE):
+                break
+            self.catch_up.took(now)
             out.append(pin)
         return out
 
@@ -1192,6 +1277,7 @@ class Translator:
         contact = det.find("contact") if det is not None else None
         callsign = contact.get("callsign", uid) if contact is not None else uid
         out = LoraOut("cot", "^all", callsign, uid=uid, cot=body, apps=self.pin_apps)
+        self.catch_up.note(uid, out, now)
         if not self.pin_waiting and self._pin_room(packets, now):
             return [out]
         since = self.pin_waiting[uid][0] if uid in self.pin_waiting else now
@@ -1233,6 +1319,9 @@ class Translator:
         remote = self.mesh_eud.get(chat_id)
         if remote is not None:  # a direct message to one EUD behind a remote MULE
             node, callsign = remote
+            self.replies.sent(node, sender_uid, sender, now)
+            if chat_id in self.text_only:
+                return self._lora_text(node, sender, text, sender_uid)
             return self._lora_chat(node, sender, callsign, text, sender_uid)
         return [Refused(f"chat for {room!r} is not for the mesh")]
 
@@ -1240,10 +1329,7 @@ class Translator:
         self, dest: str, sender: str, to: str, text: str, uid: str = ""
     ) -> list[Action]:
         if self.lora_format == "text":
-            budget = LoraPayloadBudget(USABLE_BYTES, TEXT_FRAMING_BYTES)
-            if not fits_payload(text, sender, "", budget):
-                return self._too_long(sender, uid)
-            return [LoraOut("text", dest, sender, text=text)]
+            return self._lora_text(dest, sender, text, uid)
         framing = TAK_FRAMING_BYTES + (UID_FRAMING_BYTES if uid else 0)
         budget = LoraPayloadBudget(USABLE_BYTES, framing)
         if not fits_payload(text, sender + uid, to, budget):
@@ -1256,6 +1342,15 @@ class Translator:
         if uid:
             remember(self.sent_uid, uid, time.monotonic())
         return [LoraOut("chat", dest, sender, to=to, text=text, uid=uid)]
+
+    def _lora_text(
+        self, dest: str, sender: str, text: str, uid: str | None
+    ) -> list[Action]:
+        """Send plain text, the only form a radio with no TAK app can show."""
+        budget = LoraPayloadBudget(USABLE_BYTES, TEXT_FRAMING_BYTES)
+        if not fits_payload(text, sender, "", budget):
+            return self._too_long(sender, uid or "")
+        return [LoraOut("text", dest, sender, text=text)]
 
     def _too_long(self, sender: str, uid: str) -> list[Action]:
         """Refuse a chat that does not fit in one packet, and tell its sender."""
@@ -1350,7 +1445,8 @@ def encode(out: LoraOut, own_uid: str) -> tuple[bytes, int]:
     from meshtastic.protobuf import atak_pb2, portnums_pb2
 
     if out.kind == "text":
-        payload = f"{out.callsign}: {out.text}".encode()
+        name = f"{out.callsign}: " if out.callsign else ""  # a notice has none
+        payload = f"{name}{out.text}".encode()
         return payload, portnums_pb2.PortNum.TEXT_MESSAGE_APP
     t = atak_pb2.TAKPacket()
     t.contact.callsign = out.callsign
@@ -1889,9 +1985,10 @@ def decode(
     if not (on_channel or direct_to_me):
         return None
     node = packet.get("fromId") or ""
-    if d.get("portnum") == "TEXT_MESSAGE_APP" and on_channel:
+    if d.get("portnum") == "TEXT_MESSAGE_APP":
         name = ((packet.get("_user") or {}).get("longName")) or node
-        return LoraIn("text", node, name, text=d.get("text", ""))
+        direct = packet.get("toId") == me
+        return LoraIn("text", node, name, text=d.get("text", ""), direct=direct)
     if d.get("portnum") == "POSITION_APP" and on_channel and node_positions:
         if node == me:
             return None
@@ -2370,6 +2467,10 @@ class Gateway:
                 continue  # not reassembled, not acknowledged
             if not self.relaying():
                 self.stats["standby_dropped"] += 1
+                if isinstance(m, LoraIn) and m.direct:
+                    now = time.monotonic()
+                    told = self.tr.notice(m.node, remote_users.STANDBY, now)
+                    self.apply([told], "lora")
                 continue
             if isinstance(m, ForwarderIn):
                 got = self.forwarder_in(m)

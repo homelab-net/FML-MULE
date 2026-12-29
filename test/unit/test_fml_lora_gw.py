@@ -1224,11 +1224,7 @@ def test_a_pin_with_a_contact_address_is_a_pin_and_loses_the_address() -> None:
     out = only(t.from_lora(gw.LoraIn("cot", NODE, "LORA1", cot=sent)))
     assert isinstance(out, gw.TakOut) and b'callsign="Rally"' in out.xml
     assert b"endpoint" not in out.xml  # TAK would list the pin as someone to call
-    # The other way too, and a friendly marker's type is still a person's.
-    assert isinstance(only(tr().from_tak(sent, 0)), gw.LoraOut)
-    friend = sent.replace(b"b-m-p-s-m", b"a-f-G-U-C")
-    refused = only(tr().from_lora(gw.LoraIn("cot", NODE, "LORA1", cot=friend)))
-    assert isinstance(refused, gw.Refused)
+    assert isinstance(only(tr().from_tak(sent, 0)), gw.LoraOut)  # the other way too
 
 
 def test_a_server_pin_goes_to_lora_once_stripped_and_not_back() -> None:

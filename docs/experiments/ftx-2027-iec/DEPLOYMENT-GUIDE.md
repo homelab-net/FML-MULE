@@ -699,6 +699,18 @@ through the host's gateway, and one shared on the server reaches their phones.
   only through the server, so the host has to be in radio range.
 - **A lost packet** can lose the pin: the gateway does not resend, to save
   airtime.
+- **Someone who has just left the Wi-Fi** is sent the pins they missed: those
+  changed since they were last on it, the newest ten of the last two hours. New
+  pins go first, and a third of the airtime for pins is kept for them, so ten can
+  take 20 minutes. Everyone off the Wi-Fi hears them. A gateway that restarts
+  forgets the earlier pins (*unit tests only*).
+
+**Someone with only the Meshtastic app** is a TAK contact for 15 minutes after each
+message they send on the channel. A TAK user's direct message reaches them as plain
+text. Their direct reply to the mule's radio goes to the TAK user who wrote to them in
+the last hour. If several did, it has to begin with a name and a colon, and the gateway
+says so. A reply to nobody, or to the standby's radio, is answered with "Not
+delivered", at most once a minute (*unit tests only*).
 
 **A blocked account still on LoRa.** Blocking (section 8) stops a person's
 TAK server connection only. With the channel key, their radio still reaches
