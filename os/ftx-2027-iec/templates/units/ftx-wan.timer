@@ -1,0 +1,11 @@
+# FTX 2027 experimental node ${node_name}: look at the USB internet every 10 s.
+[Unit]
+Description=Look at the USB internet every 10 seconds
+
+[Timer]
+OnBootSec=20s
+OnUnitInactiveSec=10s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

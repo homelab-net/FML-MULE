@@ -1,0 +1,11 @@
+# FTX 2027 experimental node ${node_name}: internet by USB, for this node, and for
+# its phones while the administrator's switch is on (ftx_wan.py).
+[Unit]
+Description=Fit the firewall to the USB internet and the sharing switch
+After=systemd-networkd.service
+
+[Service]
+Type=oneshot
+# One run takes about a second; each command in it has its own limit.
+TimeoutStartSec=1min
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_wan.py
