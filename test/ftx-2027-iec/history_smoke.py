@@ -18,6 +18,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import offline_smoke
@@ -63,14 +64,24 @@ def request(
     return body
 
 
+#: Longer than this whole check takes.
+RECENT_S = 900
+
+
 def history(client: ots_bootstrap.Api) -> dict[str, str]:
     """Check the response projection before comparing the synthetic messages."""
     body = request(client, CHAT + "chat/history")
     rows = body["messages"]
     if not body["bounded"] or len(rows) > 64:
         raise RuntimeError("history window is not bounded")
-    if any(set(row) != {"id", "sender", "kind", "text"} for row in rows):
+    if any(set(row) != {"id", "sender", "kind", "text", "time"} for row in rows):
         raise RuntimeError("unexpected history field")
+    # The browser map shows when each message was sent; these were just sent.
+    now = datetime.now(UTC)
+    for row in rows:
+        sent = datetime.fromisoformat(row["time"])
+        if sent.tzinfo is None or abs((now - sent).total_seconds()) > RECENT_S:
+            raise RuntimeError("a history message has the wrong time")
     if len({row["id"] for row in rows}) != len(rows):
         raise RuntimeError("duplicate history row")
     # Each synthetic send carries a unique token. Mapping by text alone
