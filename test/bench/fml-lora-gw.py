@@ -143,6 +143,8 @@ MESH_PREFIX = "FMLR-"
 #: MeshNodeCoTConversion.kt, aligned with Meshtastic-Apple TAKMeshtasticBridge),
 #: so one radio is one marker whichever bridge drew it.
 NODE_PREFIX = "MESHTASTIC-"
+#: Meshtastic's "everyone" address (meshtastic-python BROADCAST_NUM), never a sender.
+BROADCAST_NUM = 0xFFFFFFFF
 #: How long a radio's own position stays fresh on the TAK map. 15 minutes is
 #: the phone apps' own Mesh-to-CoT stale time (Meshtastic-Android 2.8.5
 #: TAKDefaults.kt); a TAK_TRACKER reports every 180 s on a private channel
@@ -179,6 +181,8 @@ UID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}")
 #: the whole value fails UID_PATTERN, the sender's chats get a minted uid while
 #: their positions keep the real one, and each relay gets a new messageId.
 SMUGGLE_SEPARATOR = "|"
+#: How a chat event's own uid begins; carried_uid() reads the sender out of it.
+CHAT_EVENT_PREFIX = "GeoChat."
 #: What a carried messageId may look like: ATAK/iTAK use UUIDs.
 MESSAGE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
 # A Meshtastic node id as the python library names it: "!" and the 32-bit node
@@ -251,6 +255,19 @@ QUEUE_AGE_S = 120.0
 #: without limit (bug hunt: 20,000 in one instant). Far above the people an
 #: exercise has, so a real one is evicted only by a flood.
 UID_TABLE_MAX = 1024
+#: With pli_spacing_s set, positions slow down as people join, so the air they use
+#: stays the same (Program Owner, 2026-12-27): each person's interval is the
+#: spacing times the people, a LoRa-only person counted this many times. The radio
+#: is all that person has, and theirs are on the air too. Two is a judgement.
+LORA_ONLY_WEIGHT = 2
+#: The longest interval. Past this a position says little about where someone is.
+PLI_SLOWEST_S = 600.0
+#: A phone counts this long after it was last heard, and a LoRa-only person this
+#: long. Meshtastic's own position broadcast is every 15 minutes by default
+#: ("position_broadcast_secs ... default of 0 is 15 minutes", config.proto), so a
+#: radio may be silent that long and still be there; twice that allows one loss.
+PHONE_COUNTS_S = 300.0
+RADIO_COUNTS_S = 1800.0
 #: Positions put on LoRa per pli_interval_s, every sender together: half the
 #: held-packet queue, so positions alone never fill it and push chat out. Each
 #: made-up uid used to get its own position on the air (bug hunt).
@@ -385,6 +402,10 @@ CALLSIGN_MAX = 120
 UID_MAX = 120
 MESSAGE_MAX = 200
 TO_MAX = 120
+#: The uid field with a messageId after it (SMUGGLE_SEPARATOR). An iPhone's chat
+#: went over UID_MAX here and was refused whole (bench, 2026-12-28), so it may be
+#: as long as the packet; the uid and the id are each checked after the split.
+UID_AND_MESSAGE_ID_MAX = USABLE_BYTES
 #: OpenTAKServer sends a room chat as bare Meshtastic text from the sender's
 #: own per-EUD node number, just after that node's TAKPacket PLI; 4.5 s apart
 #: through the bench relay (2026-10-23). Text is attributed to that PLI's
@@ -840,6 +861,8 @@ class Translator:
     rooms: frozenset[str]
     lora_format: str = "tak"
     pli_interval_s: float = 60.0
+    # Seconds of air each person's position gets; 0 keeps pli_interval_s for all.
+    pli_spacing_s: float = 0.0
     # Multicast mode: the endpoint remote contacts carry, so a phone sends their
     # direct messages to this gateway ("" means via the server).
     own_endpoint: str = ""
@@ -876,6 +899,8 @@ class Translator:
     pin_waiting: dict[str, tuple[float, LoraOut]] = field(default_factory=dict)
     pin_apps: tuple[str, ...] = atak_forwarder.BOTH_APPS
     pin_times: list[tuple[float, int]] = field(default_factory=list)
+    # uid, or a radio's node uid -> when this person was last heard on LoRa.
+    heard_on_lora: dict[str, float] = field(default_factory=dict)
     # When each position went on the air, for PLI_BUDGET.
     pli_times: list[float] = field(default_factory=list)
     # Phones refused a place, first refused first: uid -> when it last sent.
@@ -962,6 +987,28 @@ class Translator:
         callsign, uid, _, _ = seen
         return LoraIn("text", m.node, callsign or m.callsign, text=m.text, uid=uid)
 
+    def _count_radio(self, m: LoraIn, now: float) -> None:
+        """Note one person heard on LoRa, once however many forms they send in."""
+        radio = node_uid(m.node)
+        seen = self.node_seen.get(m.node)
+        if m.uid:
+            self.heard_on_lora.pop(radio, None)
+        elif seen is not None and not seen[3] and seen[1]:
+            radio = seen[1]  # this radio has sent as one person: count them
+        remember(self.heard_on_lora, m.uid or radio, now)
+
+    def pli_every(self, now: float) -> float:
+        """Return how long one person's position waits for its next turn."""
+        if not self.pli_spacing_s:
+            return self.pli_interval_s
+        phones = sum(now - t <= PHONE_COUNTS_S for t, _ in self.heard_here.values())
+        radios = sum(
+            now - t <= RADIO_COUNTS_S and not self.is_here(uid, now)
+            for uid, t in self.heard_on_lora.items()
+        )
+        shared = self.pli_spacing_s * (phones + LORA_ONLY_WEIGHT * radios)
+        return min(PLI_SLOWEST_S, max(self.pli_interval_s, shared))
+
     def _sent_recently(self, uid: str, now: float) -> bool:
         self.sent_uid = {
             k: t for k, t in self.sent_uid.items() if now - t < SEEN_MESSAGE_TTL_S
@@ -984,6 +1031,7 @@ class Translator:
         now = time.monotonic() if now is None else now
         if m.node in self.refused_nodes:
             return [Refused("radio refused by the administrator")]
+        self._count_radio(m, now)
         if m.kind == "cot":
             return self._lora_pin(m, now)
         if m.kind == "pli" and m.source != "tak":
@@ -1050,13 +1098,15 @@ class Translator:
             # The nodes' own markers come back on a LoRa user's session here,
             # changed every 30 s: they would use up the airtime and the pins.
             return []
+        if uid.startswith(NODE_PREFIX):
+            return []  # a radio's own position: it came from LoRa
         if det.find(AUTO_TAG) is not None:
             return []  # so would every edit of a team point (BB-82)
         if typ == "b-t-f":
             return self._chat(ev, det)
         if typ.startswith("a-f-") and is_person(det):
             return self._pli(ev, det, uid, now)
-        if is_pin_type(typ) and not is_person(det):
+        if is_pin(typ, det):
             return self._pin(ev, uid, now)
         return []
 
@@ -1071,13 +1121,16 @@ class Translator:
         det = ev.find("detail")
         if ev.tag != "event" or not UID_PATTERN.fullmatch(uid):
             return [Refused("port 257 CoT without a usable uid")]
-        if not is_pin_type(typ) or (det is not None and is_person(det)):
+        if not is_pin(typ, det):
             return [Refused(f"port 257 CoT type {typ!r} is not relayed")]
         if ev.find("point") is None:
             return [Refused("port 257 CoT without a point")]
         if self._pin_repeat(ev, uid, now, from_lora=True):
             return [Refused("repeat of a pin already relayed")]
         self.pin_waiting.pop(uid, None)  # an older version waiting to go out
+        contact = ev.find("detail/contact")
+        if contact is not None:
+            contact.attrib.pop("endpoint", None)  # or TAK lists the pin as a person
         return [TakOut(ET.tostring(ev), "", m.callsign)]
 
     def _pin_repeat(
@@ -1231,7 +1284,7 @@ class Translator:
         if self.lora_format == "text":
             return []  # the stock app cannot show a TAK position
         last = self.last_pli.get(uid)
-        if last is not None and now - last < self.pli_interval_s:
+        if last is not None and now - last < self.pli_every(now):
             return []
         pt = ev.find("point")
         try:
@@ -1252,8 +1305,9 @@ class Translator:
 
     def _pli_turn(self, uid: str, now: float) -> bool:
         """Take a place in PLI_BUDGET for uid, or note that it waits for one."""
-        self.pli_times = [t for t in self.pli_times if now - t < self.pli_interval_s]
-        stale = PLI_WAIT_INTERVALS * self.pli_interval_s
+        window = PLI_BUDGET * self.pli_spacing_s or self.pli_interval_s
+        self.pli_times = [t for t in self.pli_times if now - t < window]
+        stale = PLI_WAIT_INTERVALS * window
         self.pli_waiting = {
             u: sent for u, sent in self.pli_waiting.items() if now - sent < stale
         }
@@ -1393,6 +1447,18 @@ def _string(raw: int | bytes, compressed: bool, limit: int) -> str:
         raise WireError("string is not UTF-8") from e
 
 
+def carried_uid(carried: str) -> str:
+    """Return the sender's uid from the uid field, or "" to have one minted.
+
+    An iPhone's chat carries the chat event's uid there, which holds the sender's:
+    "GeoChat.<sender uid>.<room>.<messageId>" (iTAK through the Meshtastic app,
+    bench, 2026-12-28; ATAK names its chat events the same way).
+    """
+    if carried.startswith(CHAT_EVENT_PREFIX):
+        carried = carried.removeprefix(CHAT_EVENT_PREFIX).partition(".")[0]
+    return carried if UID_PATTERN.fullmatch(carried) else ""
+
+
 def read_takpacket(payload: bytes) -> LoraIn | None:
     """Parse an ATAK_PLUGIN payload into a LoraIn with no node, or None.
 
@@ -1407,10 +1473,9 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
     callsign = _string(contact.get(1, b""), compressed, CALLSIGN_MAX)
     if any(not ch.isprintable() for ch in callsign):
         raise WireError("callsign is not printable")
-    uid = _string(contact.get(2, b""), compressed, UID_MAX)
+    uid = _string(contact.get(2, b""), compressed, UID_AND_MESSAGE_ID_MAX)
     uid, _, message_id = uid.partition(SMUGGLE_SEPARATOR)
-    if uid and not UID_PATTERN.fullmatch(uid):
-        uid = ""  # not a well-formed uid: the far side mints one instead
+    uid = carried_uid(uid)
     if not MESSAGE_ID_PATTERN.fullmatch(message_id):
         message_id = ""  # absent or not an id: a new one is minted
     # payload_variant is a oneof (pli 5, chat 6, detail 7): the last one wins.
@@ -1708,6 +1773,18 @@ def is_pin_type(typ: str) -> bool:
     return typ.startswith(PIN_TYPE_PREFIXES)
 
 
+def is_pin(typ: str, det: ET.Element | None) -> bool:
+    """Whether an event is a pin, not a person.
+
+    Only an "a-" type can be either, told apart by is_person(). A map point is
+    never a person, even with a contact address: an iPhone's pin that came through
+    the Meshtastic app was refused as one (bench, 2026-12-28).
+    """
+    if not is_pin_type(typ):
+        return False
+    return not typ.startswith("a-") or det is None or not is_person(det)
+
+
 def chat_digest(ev: ET.Element, chat_id: str, text: str) -> str:
     """Stand in for a chat's missing messageId: what its sender put in it."""
     parts = (ev.get("uid", ""), ev.get("time", ""), chat_id, text)
@@ -1761,6 +1838,20 @@ def node_uid(node: str) -> str:
         return f"{NODE_PREFIX}{int(node.lstrip('!'), 16):08X}"
     except ValueError:
         return f"{NODE_PREFIX}{re.sub(r'[^A-Za-z0-9]', '', node)[:16]}"
+
+
+def with_sender(packet: dict[str, Any]) -> dict[str, Any]:
+    """Return the packet with its sender's id, also for a radio not known yet.
+
+    meshtastic-python looks ``fromId`` up in the radio's node list and leaves it
+    None for a sender missing from it (``_nodeNumToId``, mesh_interface.py), as
+    everyone is to a radio just swapped in. The number in ``from`` is in every
+    packet, and the id is that number in hex.
+    """
+    num = packet.get("from")
+    if packet.get("fromId") or type(num) is not int or not 0 < num < BROADCAST_NUM:
+        return packet
+    return {**packet, "fromId": f"!{num:08x}"}
 
 
 def read_position(position: dict[str, Any]) -> tuple[float, float, float] | None:
@@ -1966,6 +2057,7 @@ class Gateway:
         """Hold arguments and state; nothing connects until run()."""
         self.a = a
         self.tr = Translator(a.uid, frozenset(a.room), a.lora_format, a.pli_interval)
+        self.tr.pli_spacing_s = getattr(a, "pli_spacing", 0.0)
         self.multicast = getattr(a, "tak", "server") == "multicast"
         if self.multicast:
             # Phones send remote contacts' direct messages here (DIRECT_PORT).
@@ -2044,6 +2136,7 @@ class Gateway:
                 log("warning", channel_position_precision=precision, wants=32)
 
         def on_rx(packet: dict[str, Any], interface: Any) -> None:  # noqa: ANN401
+            packet = with_sender(packet)
             user = (interface.nodes or {}).get(packet.get("fromId"), {}).get("user")
             m = decode(
                 {**packet, "_user": user},
@@ -2704,7 +2797,8 @@ class Gateway:
         """Log counters and refresh the heard list every 60 s."""
         while True:
             await asyncio.sleep(60)
-            log("stats", **self.stats)
+            every = round(self.tr.pli_every(time.monotonic()))
+            log("stats", **self.stats, position_every_s=every)
             try:
                 self.write_heard()
             except OSError as e:
@@ -3024,6 +3118,13 @@ def main() -> None:
         help="show plain Meshtastic radios' own GPS positions on the TAK map",
     )
     p.add_argument("--pli-interval", type=float, default=60.0)
+    p.add_argument(
+        "--pli-spacing",
+        type=float,
+        default=0.0,
+        help="seconds of LoRa each person's position gets, so positions slow down as "
+        "people join; --pli-interval is then the fastest (0: always that)",
+    )
     p.add_argument(
         "--refused-radios",
         help="file of radio node ids (!xxxxxxxx) whose traffic is dropped",

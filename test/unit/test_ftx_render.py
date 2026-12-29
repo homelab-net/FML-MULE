@@ -331,7 +331,12 @@ def test_gateway_relays_positions_no_faster_than_the_airtime_budget(
     unit = (tmp_path / "etc/systemd/system/ftx-lora-gw.service").read_text()
     assert f"--pli-interval {r.LORA_PLI_INTERVAL_S}" in unit
     gw = _load("fml_lora_gw_args", ROOT / "test" / "bench" / "fml-lora-gw.py")
-    assert r.LORA_PLI_INTERVAL_S > gw.Translator.pli_interval_s  # slower than default
+    assert f"--pli-spacing {r.LORA_PLI_SPACING_S}" in unit
+    # Ten phones still get the 120 s the airtime was worked out for.
+    t = gw.Translator("own", frozenset({"All Chat Rooms"}), "tak")
+    t.pli_interval_s, t.pli_spacing_s = r.LORA_PLI_INTERVAL_S, r.LORA_PLI_SPACING_S
+    t.heard_here = {f"uid-{i}": (0.0, "") for i in range(10)}
+    assert t.pli_every(0.0) == 120
 
 
 @pytest.mark.parametrize("name", ["mule-a", "mule-b"])

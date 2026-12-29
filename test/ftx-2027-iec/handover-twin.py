@@ -127,8 +127,10 @@ class Lab:
         with tarfile.open(self.held / rp.SNAPSHOT) as tar:
             dump = tar.extractfile("ots.dump")
             assert dump is not None
-            self.promoted.append((time.monotonic(), dump.read().decode().split()))
+            accounts = dump.read().decode().split()
+        # Saved first, as ftx_replica.promote does: hand_over returns on the next line.
         rp.write_epoch(number + 1, self.sides["standby"].state)
+        self.promoted.append((time.monotonic(), accounts))
         return number + 1
 
     def check(self) -> dict[str, Any]:
@@ -246,12 +248,17 @@ def main() -> int:
     def join_late() -> None:
         # As the page adds a person: the account is there some seconds later.
         with lab.wiz.changes.one() as allowed:
+            begun.append(allowed)
             time.sleep(8)
             if allowed:
                 lab.accounts.append("bravo")
 
+    # The page's answer, not only its mark: a handover that starts between the two
+    # refuses the change, and says so, instead of waiting for it (ftx_handover.Changes).
+    begun: list[bool] = []
     threading.Thread(target=join_late, daemon=True).start()
-    twin.wait(lab.changing.exists)
+    twin.wait(lambda: begun)
+    check("a person can be added until the button is pressed", begun == [True])
     began = time.monotonic()
     why = lab.hand_over(handover)
     check("the standby takes over", lab.promoted and not why)

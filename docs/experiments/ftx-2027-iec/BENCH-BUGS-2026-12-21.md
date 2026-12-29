@@ -24,7 +24,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-70 | Minor | A node that loses power while going back to standby stays stuck |
 | [x] | BB-71 | Minor | The Wi-Fi appears about a minute before the page opens |
 | [ ] | BB-72 | Serious | A node can never join by radio |
-| [ ] | BB-73 | Minor | Someone who joins late never sees markers placed earlier |
+| [x] | BB-73 | Minor | Someone who joins late never sees markers placed earlier |
 | [x] | BB-74 | Serious | A phone that walked away from a node cannot join it again |
 | [x] | BB-75 | Serious | Walking to another node drops TAK, for up to a minute |
 | [ ] | BB-76 | Serious | The node's marker ignores a real iPhone |
@@ -41,7 +41,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-87 | Serious | The map goes blank when a person zooms in close |
 | [x] | BB-89 | Blocker | A map download from the setup page can never finish |
 | [x] | BB-88 | Serious | The join page shows its map buttons as code |
-| [ ] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
+| [x] | BB-95 | Serious | After a restart without internet, the nodes' clocks stay minutes behind |
 | [x] | BB-96 | Serious | The standby's questions load the host's TAK server |
 | [x] | B-37 | Serious | A host whose start-up check fails leaves nobody serving |
 | [ ] | BB-100 | Blocker | A person's own radio is on another frequency than the nodes |
@@ -63,13 +63,12 @@ them. A **minor** one is an annoyance.
 A row is ticked once the fix has been retested on both nodes. One that only the host
 runs, or that a phone shows, needs one node.
 
-What each open row still needs (2026-12-26):
+What each open row still needs (2026-12-27):
 
 | Needs | Bugs |
 | --- | --- |
 | A real iPhone | BB-76, BB-77, BB-78, BB-79, BB-80, BB-82, BB-93, BB-105 |
 | A person's own Meshtastic radio | BB-84, BB-100 |
-| Two nodes and simulated phones | BB-73, BB-95 |
 | Power cut by hand during a role change | BB-67, BB-70, BB-108 |
 | A good power supply on both nodes, then three takeovers onto mule 2 | BB-94 |
 | A wiped node, so a spare SD card | BB-72 |
@@ -272,7 +271,9 @@ What each open row still needs (2026-12-26):
   (`ftx_presence.show_points`, added 2026-12-22 for phones that were away). For a new phone
   that is every point shared with everyone, 300 at most.
 - **Checked:** `lab_smoke.py`: a phone that joins later gets an edited note. `SIMULATED`.
-- **Retest:** on two nodes, place a marker, wait a minute, join with another phone.
+- **Retested:** 2026-12-27, two Pi 4B on `77df314`. A marker was placed through
+  pi-mule-2. After 60 s a phone that had never connected joined through pi-mule-1 and was
+  sent the marker 6.0 s later. `SIMULATED` phones.
 
 ## BB-74: A phone that walked away from a node cannot join it again
 
@@ -547,8 +548,12 @@ What each open row still needs (2026-12-26):
 - **Not changed:** each restart without internet still starts about a minute behind,
   until a phone connects. A Pi 4 has no clock battery. The other node also follows a
   host that is further behind than itself until then: 30 s back in this run.
-- **Retest:** restart both nodes without internet, with one phone. Both are within 2 s
-  of the phone within 6 minutes.
+- **Retested:** 2026-12-27, two Pi 4B on `0c61ce3`, restarted without internet and left
+  with no phone: both ran about 375 s slow. One ATAK 5.5.1.8 then connected. The host was
+  corrected 87 s after ATAK opened, and logged "set from one phone". The other node
+  followed at 146 s, and was 1.0 s off. `SIMULATED` phone, on an Android 15 emulator.
+- **Still true:** until a phone connects, the clocks stay as far behind as the restart
+  left them. The setup page's Clock check sets the host from the administrator's phone.
 
 ## BB-90: Large maps make every takeover minutes longer
 
@@ -911,3 +916,44 @@ pi-mule-1 held 108,036 positions from six days, so the search has a limit.
 
 `SIMULATED`, as BB-109: 16 people who had disconnected were drawn at once, "10 min ago"
 and "7 h ago" beside their names.
+
+## BB-111: Phones connect slowly and chat is late once the host has a long history
+
+- **Seen:** 2026-12-27, pi-mule-1, `SIMULATED` phones, its clock held at 600 MHz by low
+  voltage. With 10 phones, 80 of 89 chat deliveries took over 15 s.
+- **Causes:** (1) OpenTAKServer 1.8.4 has no index on its message history (`cot`) but the
+  row number, and each phone that connects has all of it read several times; the host held
+  118,853 messages. The longest search is ours (`ftx_presence.py`, `_missed_points`).
+  (2) Each phone's process loaded modules and prepared queries from nothing: 4.0 s of
+  processor time. (3) The nodes' port checks each cost the same start, 1.6 s.
+- **Fix:** three indexes made by the installer. The longest search went from 783 to 4 ms; it
+  needed the third, which holds 221 rows. The service gets ready once, before the first
+  phone (`ftx_warm.py`): 1.6 s a phone. A caller that hangs up without a word ends
+  before any of it: 0.3 s.
+- **After, same Pi, same clock:** 20 phones, 0 of 361 late, the slowest ready in 7 s
+  (55 of 309 late and 31 s with two indexes only). 40 phones: 5 of 437 late in one run,
+  39 of 354 and 233 of 687 in others, so 40 is over what this Pi carries at 600 MHz.
+- **Left:** installed on no node yet; a run at full clock on good power.
+
+## BB-112: Messages pile up for phones that are gone
+
+- **Seen:** 2026-12-27, pi-mule-1: 151,824 messages in the queues of 67 test phones that
+  had left. The broker copied every later message into each, and keeps one for a day.
+- **Causes:** (1) `ftx_channel.hang_up` used `SSLSocket.shutdown`, which drops the TLS
+  layer. The reader then got encrypted bytes, crashed on them (`UnicodeDecodeError`, 23 in
+  five days on the live service), and never took the phone's routes away. (2) A session had
+  5 s to do so, too short while many leave a busy host. (3) Stopping the service with
+  phones connected leaves theirs.
+- **Fix:** (1) the socket under TLS is shut instead; (2) 60 s; (3) the service takes every
+  phone's group routes away at its start, when nobody is connected. Direct messages still
+  wait for a phone that is away.
+- **A fourth cause, found later that day in the logs:** the Wi-Fi stopped under 23 phones. For
+  9 of them the broker's thread was stuck sending to the phone that had left, and that thread
+  is the one that takes the routes away. Each process waited its 60 s and ended without doing
+  it; the broker logged 9 connections cut at that second. The link is now shut first, which
+  frees the thread.
+- **After:** no crash in 40 phones leaving together, and 20 phones left no routes. The fourth
+  fix, and clearing at the start, have unit tests only.
+- **Left:** 40 phones that lose the Wi-Fi together, with the fourth fix; clearing at the start,
+  on a virtual node. B-50 limits such a
+  queue to 2,000 messages.

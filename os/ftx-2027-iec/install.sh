@@ -112,6 +112,21 @@ ots_schema_current() {
   [ -n "$newest" ] && [ "$held" = "$newest" ]
 }
 
+# OpenTAKServer 1.8.4 makes no index on its message history but the row number,
+# and reads all of it several times for each phone that connects. With 118,853
+# messages on a Pi 4 held at 600 MHz by low voltage (2026-12-27), 10 phones waited
+# over 15 s for most chat; with these, for none (BB-111). A replica carries them.
+# The third holds only what ftx_presence.py's _missed_points looks for, 221 rows of
+# the 118,853, and serves it only while the two say the same.
+ots_indexes() {
+  runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 -d ots \
+    -c "CREATE INDEX IF NOT EXISTS ftx_cot_uid ON cot (uid, id)" \
+    -c "CREATE INDEX IF NOT EXISTS ftx_cot_type ON cot (type, id)" \
+    -c "CREATE INDEX IF NOT EXISTS ftx_cot_point ON cot (uid, id)
+      WHERE (type LIKE 'a-%' OR type LIKE 'b-m-p-%')
+      AND NOT (type LIKE 'a-f-%' AND how LIKE 'm-%') AND xml NOT LIKE '%<takv %'"
+}
+
 # OpenTAKServer's own set-up steps. Each flask start costs 17.6 s on a Pi 4
 # (2026-12-21), which people wait through on a takeover, so a step whose work
 # is there already is not started. OpenTAKServer 1.8.4 does nothing in those
@@ -122,6 +137,8 @@ ots_steps() {
   [ -e "$OTS_HOME/config.yml" ] || ots_flask ots generate-config
   python3 "$HERE/ots_config.py" "$OTS_HOME/config.yml"
   ots_schema_current || ots_flask db upgrade
+  # Without them the node is slow, not broken.
+  ots_indexes || echo "warning: the message history has no index; phones connect slowly" >&2
   [ -e "$OTS_HOME/ca/ca.pem" ] || ots_flask ots create-ca
 }
 
@@ -174,6 +191,14 @@ ListenStream=127.0.0.1:4369'
   [ "$OFFLINE" -eq 0 ] || return 0
   systemctl stop rabbitmq-server epmd.service epmd.socket
   systemctl start epmd.socket rabbitmq-server
+}
+
+# The broker keeps this until a mission reset, which sets it again itself. A takeover
+# (--configure) does not wait for it. Without it the node works, with longer queues.
+ots_queue_limit() {
+  [ "$OFFLINE" -eq 0 ] || return 0
+  "$HERE/queue-limit.sh" >/dev/null ||
+    echo "warning: no limit on the messages that wait for each phone" >&2
 }
 
 # keep_line FILE KEY [VALUE]: leave one KEY=VALUE line in FILE, at its end; without
@@ -640,6 +665,7 @@ if [ "$SOFT_ROLE" = authority ]; then
   else
     ots_bus
   fi
+  ots_queue_limit
 
   # The installer's own steps, from site-packages/opentakserver as upstream's
   # debian_installer.sh runs them, as the ots user with the generated secrets.
@@ -653,6 +679,7 @@ if [ "$SOFT_ROLE" = authority ]; then
   # Keeps the EUD handler's broker calls on the broker loop's thread, where
   # pika requires them; phones went silent after reconnecting without it.
   install -m 0644 "$HERE/ftx_channel.py" "$site/ftx_channel.py"
+  install -m 0644 "$HERE/ftx_warm.py" "$site/ftx_warm.py"
   # Shows a joining phone who is there, and notices one that goes out of range.
   install -m 0644 "$HERE/ftx_presence.py" "$site/ftx_presence.py"
   # The administrator's starting points, for every phone.
