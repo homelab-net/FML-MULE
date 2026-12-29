@@ -16,6 +16,7 @@ firmware refuses a plain direct message without one. OUT names the record.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import importlib.util
 import json
@@ -40,6 +41,9 @@ CHAT_EVERY_S = 6.0
 #: Two packets a pin, FORWARDER_GAP_S apart, and time to spare.
 PINS_WAIT_S = 120.0
 WAIT_S = 40.0
+#: After a start a radio tells the others its key in its own time: 60 s was not always
+#: enough on GitHub's machine (2026-12-29). So each is made to tell it, this often.
+KEY_EVERY_S, KEY_WAIT_S = 15.0, 180.0
 #: The radio's firmware takes one text in 2 s (dm-twin.py).
 TEXT_INTERVAL_S = 2.2
 #: Longer than the pin budget's window, a stay here and a radio's TAK attribution.
@@ -62,6 +66,38 @@ def load_pins_twin() -> Any:  # noqa: ANN401 - a module loaded from a path
 def knows_key(radio: Any, node: str) -> bool:  # noqa: ANN401 - no types there
     """Whether a radio holds the key a private message to this node needs."""
     return bool(radio.nodes.get(node, {}).get("user", {}).get("publicKey"))
+
+
+def tell_key(radio: Any, node: str) -> None:  # noqa: ANN401 - no types there
+    """Have a radio send its own record, with its key, to this node."""
+    from meshtastic.protobuf import mesh_pb2, portnums_pb2
+
+    me = radio.getMyUser()
+    record = mesh_pb2.User(
+        id=me["id"],
+        long_name=me["longName"],
+        short_name=me["shortName"],
+        public_key=base64.b64decode(me.get("publicKey", "")),
+    )
+    radio.sendData(record, destinationId=node, portNum=portnums_pb2.NODEINFO_APP)
+
+
+def exchange_keys(here: Any, there: Any) -> bool:  # noqa: ANN401 - gateways by path
+    """Whether each radio came to hold the other's key within KEY_WAIT_S."""
+    end = time.time() + KEY_WAIT_S
+    while time.time() < end:
+        lacking = [
+            (teller.iface, asker.me)
+            for asker, teller in ((here, there), (there, here))
+            if not knows_key(asker.iface, teller.me)
+        ]
+        if not lacking:
+            return True
+        for radio, node in lacking:
+            if radio.getMyUser().get("publicKey"):
+                tell_key(radio, node)
+        time.sleep(KEY_EVERY_S)
+    return False
 
 
 def pin(uid: str) -> bytes:
@@ -248,7 +284,7 @@ def main() -> int:
         g.me = radios[name].getMyNodeInfo()["user"]["id"]
         sides[name] = g
     here, there = sides["here"], sides["there"]
-    if not (knows_key(here.iface, there.me) and knows_key(there.iface, here.me)):
+    if not exchange_keys(here, there):
         print("FAIL the radios do not hold each other's key: set lora.region first")
         return 1
     seen = asyncio.run(run(Lab(gw, sides["here"], sides["there"], heard)))
