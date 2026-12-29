@@ -12,6 +12,8 @@ Usage, as root, on the TAK host:
   ftx_reset.py run --yes     ask for a new administrator password, save the
                              exercise record, then change it all and restart
 
+The administrator page offers the same under "A mule is lost" (begin_from_page).
+
 It keeps the maps, the software, the exercise's name and its settings. Everyone
 joins again: phones get a new file, radios scan a new code, other mules a new
 join code. What is on the lost card stays readable.
@@ -28,6 +30,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -58,8 +61,11 @@ class ResetError(Exception):
     """Something to tell the administrator; nothing was changed."""
 
 
-def new_settings(conf: Path, admin_password: str) -> dict[str, Any]:
-    """Return this exercise's settings with every secret made again."""
+def new_settings(conf: Path, admin_password: str, wifi: str = "") -> dict[str, Any]:
+    """Return this exercise's settings with every secret made again.
+
+    ``wifi`` is the new Wi-Fi password when the setup page has already shown it.
+    """
     import yaml
 
     deployment, node = (
@@ -79,6 +85,10 @@ def new_settings(conf: Path, admin_password: str) -> dict[str, Any]:
         )
     except ftx_setup.SetupError as e:
         raise ResetError(str(e)) from e
+    if wifi:
+        if not re.fullmatch(rf"[A-Za-z0-9]{{{ftx_setup.WIFI_PSK_LENGTH}}}", wifi):
+            raise ResetError("the new Wi-Fi password is not one this page made")
+        secrets = {**secrets, "WIFI_PSK": wifi}
     # Joining nodes are told apart by it, so a lost one's code means nothing now.
     return {
         "deployment": {**deployment, "mesh_id": fresh["mesh_id"]},
@@ -93,6 +103,7 @@ def begin(
     journal: Path = JOURNAL,
     records: Path = RECORDS,
     save: Callable[[Path], object] = ftx_record.export,
+    wifi: str = "",
 ) -> tuple[Path, str]:
     """Save the record, then store the new settings; return record and Wi-Fi password.
 
@@ -100,7 +111,7 @@ def begin(
     """
     if journal.exists():
         raise ResetError("a reset is already under way")
-    wanted = new_settings(conf, admin_password)
+    wanted = new_settings(conf, admin_password, wifi)
     record = records / time.strftime("ftx-record-%Y%m%d-%H%M%S-lost", time.gmtime())
     try:
         save(record)
@@ -112,6 +123,36 @@ def begin(
     publish_record(journal, json.dumps(wanted))
     sync_directory(journal.parent)
     return record, wanted["secrets"]["WIFI_PSK"]
+
+
+def start_unit() -> None:
+    """Start the service that does the work; it outlives whoever asked."""
+    subprocess.run(  # noqa: S603 (fixed arguments)
+        ["/usr/bin/systemctl", "start", "--no-block", UNIT], check=True
+    )
+
+
+def begin_from_page(
+    conf: Path,
+    asked: dict[str, Any],
+    begin: Callable[..., tuple[Path, str]] = begin,
+    start: Callable[[], None] = start_unit,
+) -> str | None:
+    """Do what the setup page asked for; return why nothing changed, or None."""
+    try:
+        record, _ = begin(str(asked["password"]), conf, wifi=str(asked["wifi"]))
+    except ResetError as e:
+        return f"nothing changed, {e}"
+    except (OSError, KeyError, TypeError) as e:
+        why = f"the new settings could not be stored ({type(e).__name__})"
+        return f"nothing changed, {why}"
+    print(f"reset: record saved in {record}; starting again")
+    try:
+        start()
+    except (OSError, subprocess.CalledProcessError):
+        # Past the point of no return: the next start does the work.
+        return "it is under way, and goes on when this mule is switched off and on"
+    return None
 
 
 def leftovers(plan: Callable[..., ftx_teardown.Plan] = ftx_teardown.plan) -> Any:  # noqa: ANN401
@@ -204,9 +245,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Record saved in {record}. Copy it off this mule later.")
     print(f"NEW WI-FI PASSWORD, write it down now: {wifi}")
     input("Press Enter once you have it. This connection then drops. ")
-    subprocess.run(  # noqa: S603 (fixed arguments)
-        ["/usr/bin/systemctl", "start", "--no-block", UNIT], check=True
-    )
+    start_unit()
     return 0
 
 

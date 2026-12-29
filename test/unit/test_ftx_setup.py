@@ -3203,6 +3203,74 @@ def test_a_handover_needs_its_own_review(tmp_path: Path) -> None:
     assert asked == [{"handover": True}]
 
 
+def test_starting_again_needs_a_review_and_the_password_on_paper(
+    tmp_path: Path,
+) -> None:
+    asked: list[dict] = []
+    wiz, _holds = _host_with_a_standby(tmp_path, asked)
+    port = _serve(wiz)
+    login = {"password": "right"}
+    cookie = _req(port, "POST", "/setup/login", login)[1]["Set-Cookie"].split(";")[0]
+    home = _req(port, "GET", "/setup/", cookie=cookie)[2]
+    csrf = home.split("name=csrf value=")[1].split(">")[0]
+    assert "action=review-reset" in home and "action=reset>" not in home
+
+    def post(action: str, **form: str) -> str:
+        form["csrf"] = csrf
+        return _req(port, "POST", f"/setup/{action}", form, cookie)[2]
+
+    def parts(body: str) -> tuple[str, str]:
+        code = body.split("<p><code>")[1].split("<")[0]
+        return body.split("name=review value=")[1].split(">")[0], code
+
+    new = "another-admin-pw"
+    good = {"noted": "yes", "password": new, "password2": new, "decision": "confirm"}
+    token, wifi = parts(post("review-reset"))
+    assert len(wifi) == su.WIFI_PSK_LENGTH
+    post("reset", **good)  # no review
+    disconnect = post("review-disconnect").split("name=review value=")[1].split(">")[0]
+    post("reset", **good, review=disconnect)
+    for wrong, why in (
+        ({"noted": ""}, "Write the Wi-Fi password down"),
+        ({"password2": "x"}, "do not match"),
+        ({"password": "short", "password2": "short"}, "at least"),
+        (dict.fromkeys(("password", "password2"), wiz.admin_password()), "lost mule"),
+    ):
+        token = parts(post("review-reset"))[0]
+        body = post("reset", **{**good, **wrong}, review=token)
+        assert why in body
+        assert parts(body)[1] == wifi  # what is on paper stays right
+    token = parts(post("review-reset"))[0]
+    post("reset", **{**good, "decision": "cancel"}, review=token)
+    assert asked == []
+    token = parts(post("review-reset"))[0]
+    assert "Starting again" in post("reset", **good, review=token)
+    post("reset", **good, review=token)
+    assert asked == [{"reset": {"password": new, "wifi": wifi}}]
+
+
+def test_the_root_step_says_why_it_did_not_start_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ftx_reset
+
+    answers = iter(["nothing changed, no space", None])
+    got: list[object] = []
+
+    def begin(conf: Path, asked: dict) -> str | None:
+        got.append((conf, asked))
+        return next(answers)
+
+    monkeypatch.setattr(ftx_reset, "begin_from_page", begin)
+    staging, args = tmp_path / "staging", ["apply", "--conf", str(tmp_path / "c")]
+    for status, failed in ((1, 1), (0, 0)):
+        su.request_apply(staging)({"reset": {"password": "p", "wifi": "w"}})
+        assert su.main([*args, "--state", str(tmp_path)]) == status
+        assert len(su.failed_steps(staging)) == failed
+        assert not su.request_waiting(staging)
+    assert got == [(tmp_path / "c", {"password": "p", "wifi": "w"})] * 2
+
+
 def test_a_host_without_a_radio_offers_no_handover(tmp_path: Path) -> None:
     import ftx_handover as ho
 
@@ -3229,6 +3297,7 @@ def test_nothing_changes_while_the_host_is_handed_over(tmp_path: Path) -> None:
         *("users", "block", "approve", "remove-node", "refuse", "pins-for", "radio"),
         *("ap-password", "start-points", "clock", "signup", "phone-file", "plan"),
         *("start", "disconnect", "review-handover", "handover", "node/request"),
+        *("review-reset", "reset"),
     ):
         status, _h, body = _req(port, "POST", f"/setup/{path}", {"csrf": csrf}, cookie)
         assert (status, "another node" in body) == (503, True), path

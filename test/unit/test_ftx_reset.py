@@ -157,3 +157,42 @@ def test_the_unit_holds_back_what_the_cleanup_stops_but_not_itself() -> None:
 def test_run_changes_nothing_without_yes(capsys: pytest.CaptureFixture[str]) -> None:
     assert reset.main(["run"]) == 2
     assert "nothing done" in capsys.readouterr().err
+
+
+WIFI = "A" * ftx_setup.WIFI_PSK_LENGTH
+
+
+def test_the_page_already_showed_the_wifi_password(host: Path) -> None:
+    assert reset.new_settings(host, NEW, WIFI)["secrets"]["WIFI_PSK"] == WIFI
+    for bad in ("short", WIFI[1:] + "\n", WIFI + "A"):
+        with pytest.raises(reset.ResetError, match="not one this page made"):
+            reset.new_settings(host, NEW, bad)
+
+
+def test_the_page_hears_why_nothing_changed(tmp_path: Path) -> None:
+    asked = {"password": NEW, "wifi": WIFI}
+    seen: list[object] = []
+
+    def good(password: str, conf: Path, wifi: str) -> tuple[Path, str]:
+        seen.append((password, conf, wifi))
+        return tmp_path, wifi
+
+    def refuse(*_a: object, **_k: object) -> tuple[Path, str]:
+        raise reset.ResetError("the record could not be saved")
+
+    def full(*_a: object, **_k: object) -> tuple[Path, str]:
+        raise OSError("no space")
+
+    def begin(b: object, start: object = lambda: seen.append("start")) -> str | None:
+        return reset.begin_from_page(tmp_path, asked, b, start)  # type: ignore[arg-type]
+
+    assert begin(good) is None
+    assert seen == [(NEW, tmp_path, WIFI), "start"]
+    assert begin(refuse) == "nothing changed, the record could not be saved"
+    assert "could not be stored" in (begin(full) or "")
+    assert len(seen) == 2  # neither started anything
+
+    def broken() -> None:
+        raise OSError
+
+    assert "under way" in (begin(good, broken) or "")
