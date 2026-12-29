@@ -23,6 +23,19 @@ NEW = """                videos = [
                 ]
                 videoconnections = Element("videoConnections")
 """
+# The newer list, as JSON. ATAK 5.5.1.8 and iTAK 2.12.3 ask for the one above; which
+# one WinTAK asks for is not known, so the camera is in both.
+OLD_JSON = """    videos = db.session.execute(db.select(VideoStream)).scalars()
+
+    video_connections = {"videoConnections": []}
+"""
+NEW_JSON = """    videos = [
+        *db.session.execute(db.select(VideoStream)).scalars(),
+        *ftx_live_camera(),
+    ]
+
+    video_connections = {"videoConnections": []}
+"""
 MARKER = """
 
 # FTX: the live camera (ftx_video.py), while the administrator has it on.
@@ -37,12 +50,28 @@ def ftx_live_camera(setting="/etc/fml-ftx/video.json"):
         return []
     feed = (
         "<feed><protocol>http</protocol><alias>Live camera</alias>"
-        "<uid>fml-live-camera</uid><address/><port>80</port><roverPort>-1</roverPort>"
+        "<uid>fml-live-camera</uid><address>mule</address><port>80</port>"
+        "<roverPort>-1</roverPort>"
         "<ignoreEmbeddedKLV>false</ignoreEmbeddedKLV><preferredMacAddress/>"
         "<preferredInterfaceAddress/><path>/live/index.m3u8</path>"
         "<buffer>-1</buffer><timeout>12000</timeout><rtspReliable>0</rtspReliable></feed>"
     )
-    return [SimpleNamespace(xml=feed)]
+
+    def to_marti_json(_user):
+        name = {"alias": "Live camera", "uuid": "b1f5e0c6-51aa-4b5e-9d0e-6c1b7e3f0b51"}
+        shown = {"active": True, "thumbnail": "", "classification": ""}
+        url = f"http://{urlparse(request.url_root).hostname}/live/index.m3u8"
+        # The fields and their text form are VideoStream.to_marti_json's.
+        feed = {
+            **name, **shown, "url": url, "source": url, "order": 0, "macAddress": "",
+            "roverPort": "-1", "ignoreEmbeddedKLV": "False", "networkTimeout": "12000",
+            "bufferTime": "-1", "rtspReliable": "0", "latitude": "", "longitude": "",
+            "fov": "", "heading": "", "range": "", "width": 0, "height": 0,
+            "bitrate": 0,
+        }
+        return {**name, **shown, "feeds": [feed]}
+
+    return [SimpleNamespace(xml=feed, to_marti_json=to_marti_json)]
 """
 
 
@@ -50,9 +79,15 @@ def patch(source: str) -> str:
     """Add the entry once; refuse a file that is not the pinned one."""
     if MARKER in source:
         return source
-    if source.count(OLD) != 1 or "\nimport json\n" not in "\n" + source:
+    needs = "\nimport json\n", "\nfrom urllib.parse import urlparse\n", " request\n"
+    if (
+        source.count(OLD) != 1
+        or source.count(OLD_JSON) != 1
+        or any(line not in "\n" + source for line in needs)
+    ):
         raise ValueError("pinned OTS video source differs")
-    return source.replace(OLD, NEW).rstrip() + "\n" + MARKER
+    source = source.replace(OLD, NEW).replace(OLD_JSON, NEW_JSON)
+    return source.rstrip() + "\n" + MARKER
 
 
 def main() -> None:

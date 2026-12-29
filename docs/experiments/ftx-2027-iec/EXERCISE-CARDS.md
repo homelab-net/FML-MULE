@@ -60,8 +60,10 @@ Only if the administrator turned it on. One person shares at a time.
 
 - **Share:** map in your browser, **Live video**, **Share my camera**, **Start**.
   Keep the page open and the phone unlocked. **Stop** when you are done.
-- **Watch:** **Live video** in the browser map, or **Live camera** in your TAK
-  app's video list.
+- **Watch in the browser map:** **Live video**, **Watch**.
+- **Watch in ATAK:** menu, **Video**, the download button, the server, tick
+  **Live camera**, **OK**, then tap it.
+- **Watch in iTAK:** **Video Streams**, plus sign, **Download from Server**.
 - Everyone on this Wi-Fi can watch. Do not film anyone who has not agreed.
 
 ### Maps

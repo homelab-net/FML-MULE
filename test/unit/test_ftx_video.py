@@ -13,6 +13,8 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
+from urllib.parse import urlparse
+from xml.etree import ElementTree
 
 import pytest
 
@@ -465,10 +467,14 @@ def test_a_node_says_which_radio_it_uses(
 
 
 def test_tak_apps_list_the_camera_only_while_it_is_on(tmp_path: Path) -> None:
-    source = "import json\n\ndef video():\n" + listing.OLD
+    source = (
+        "import json\nfrom urllib.parse import urlparse\nfrom flask import request\n"
+        "\ndef video():\n" + listing.OLD + "\ndef get_videos():\n" + listing.OLD_JSON
+    )
     out = listing.patch(source)
-    assert listing.patch(out) == out and "*ftx_live_camera()" in out
-    space: dict[str, Any] = {"json": json}
+    assert listing.patch(out) == out and out.count("*ftx_live_camera()") == 2
+    asked = SimpleNamespace(url_root="https://ots.example.lan:8443/")
+    space: dict[str, Any] = {"json": json, "urlparse": urlparse, "request": asked}
     exec(listing.MARKER, space)  # noqa: S102
     setting = tmp_path / "video.json"
     assert space["ftx_live_camera"](str(setting)) == []
@@ -478,5 +484,12 @@ def test_tak_apps_list_the_camera_only_while_it_is_on(tmp_path: Path) -> None:
     (entry,) = space["ftx_live_camera"](str(setting))
     assert f"<alias>{v.TITLE}</alias>" in entry.xml
     assert f"<path>/{v.STREAM}/index.m3u8</path>" in entry.xml
+    # OpenTAKServer puts its own name there: feed.find("address").string.replace_with.
+    # An empty element has no string, and every TAK app's list then fails.
+    assert ElementTree.fromstring(entry.xml).findtext("address")  # noqa: S314
+    shown = json.loads(json.dumps(entry.to_marti_json(None)))
+    assert shown["alias"] == shown["feeds"][0]["alias"] == v.TITLE
+    url = f"http://ots.example.lan/{v.STREAM}/index.m3u8"
+    assert shown["feeds"][0]["url"] == url
     with pytest.raises(ValueError, match="differs"):
         listing.patch("import json\n")

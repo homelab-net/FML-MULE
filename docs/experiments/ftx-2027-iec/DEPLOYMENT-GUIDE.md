@@ -1161,7 +1161,9 @@ administrator can stop it from the setup page.
 | With | How | Tested |
 | --- | --- | --- |
 | The browser map | **Live video**, **Watch** | Chromium, `SIMULATED` |
-| iTAK, ATAK, WinTAK | **Live camera** in the app's video list, always the same entry | A test video by the same method: a real iPhone, a real PC, and ATAK on an emulator. This entry itself is not tested in them yet |
+| ATAK | Menu, **Video**, the download button, the server, tick **Live camera**, **OK**. Then tap it. Once is enough: the entry stays | ATAK 5.5.1.8 on an emulator, `SIMULATED` |
+| iTAK | **Video Streams**, plus sign, **Download from Server**, **Live camera** | A test video by the same method on a real iPhone, not this entry |
+| WinTAK | **Live camera** from the server's video list | A test video by the same method on a real PC, not this entry |
 | TAK Aware, TAKX | The same address, `http://ots.<domain>/live/index.m3u8` | Not tested |
 
 WinTAK opens every video in its list to draw small pictures, so an open list
