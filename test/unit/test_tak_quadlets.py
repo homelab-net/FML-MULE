@@ -49,13 +49,16 @@ def test_one_capability_owns_the_internal_units() -> None:
         (REPO / "services" / "catalog" / "catalog.yml").read_text()
     )
     names = [entry["name"] for entry in catalog["services"]]
-    assert names == ["opentakserver", "martin"]
+    assert names == ["opentakserver", "martin", "mediamtx"]
     owned = catalog["services"][0]
     assert owned["enabled"] is False
     assert owned["unit"] == "opentakserver.target"
     assert owned["image"] == "TBD"
     assert owned["bundle"] == list(BUNDLE)
     assert "bundle" not in catalog["services"][1]
+    # A contract only: the exercise's copy is a recorded departure (FML-ADR-078).
+    assert catalog["services"][2]["enabled"] is False
+    assert "bundle" not in catalog["services"][2]
 
 
 def test_three_processes_share_the_data_folder() -> None:

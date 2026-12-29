@@ -91,17 +91,21 @@ cert() {
   mkdir -p "$PREFIX/ots-venv/bin" "$HERE" "$site"
   echo a >"$site/a.py"
   echo p >"$HERE/patch-ots-position.py"
-  printf '#!/bin/sh\necho patched >>"%s"\nexit "${PATCH_RC:-0}"\n' "$CALLS" >"$PREFIX/ots-venv/bin/python"
+  echo v >"$HERE/patch-ots-video.py"
+  both="patch-ots-position.py,patch-ots-video.py,"
+  printf '#!/bin/sh\nbasename "$1" >>"%s"\nexit "${PATCH_RC:-0}"\n' "$CALLS" >"$PREFIX/ots-venv/bin/python"
   chmod +x "$PREFIX/ots-venv/bin/python"
   ots_patch
   ots_patch
-  [ "$(calls)" = "patched," ]
+  [ "$(calls)" = "$both" ]
   echo b >"$site/a.py"
   ots_patch
   echo q >"$HERE/patch-ots-position.py"
   ots_patch
+  echo q >"$HERE/patch-ots-video.py"
   ots_patch
-  [ "$(calls)" = "patched,patched,patched," ]
+  ots_patch
+  [ "$(calls)" = "$both$both$both$both" ]
   rm "$site/a.py"
   export PATCH_RC=1
   run bash -c "$(declare -f ots_patch); set -e; PREFIX='$PREFIX' HERE='$HERE' site='$site'; ots_patch"

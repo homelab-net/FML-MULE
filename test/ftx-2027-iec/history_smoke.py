@@ -182,7 +182,7 @@ def main() -> int:
     recipient, receiver = join("receiver")
     member, peer = join("peer")
     if request(receiver, CHAT + "access") != {
-        "actions": ["send", "receive", "history"]
+        "actions": ["check-in", "send", "receive", "history"]
     }:
         raise RuntimeError("unexpected access projection")
     contacts = request(sender, CHAT + "chat/contacts")["contacts"]
