@@ -767,6 +767,8 @@ participant is out of Wi-Fi range.
    working. **Change the code** if it gets out. Check the accounts list for names
    you do not know, and block them.
 
+   The accounts load a few seconds after the page, once the TAK server answers.
+
    **A lost file, a new phone or a person without the code:** use **Phone file**
    beside the person's name, adding them first if needed. Show that page only to
    them: whoever opens its link becomes that person on TAK. The link ends in an
