@@ -1180,6 +1180,10 @@ time the wizard's page is opened, so block from the wizard.
   An area saved on a phone may now include those zooms and take longer to save
   (*untested*). A phone that added a map before this change keeps its old file:
   delete that map in the app and add it again.
+- **Map speed.** The node always sends the zoom a phone asks for where the map has it,
+  and enlarges the closest it has everywhere else. It keeps the enlarged tiles it has
+  made on its card, 512 MB at most, and a phone may keep a tile for an hour. After you
+  replace a map, a phone can show the old close-up pictures for that long (B-63).
 - **iTAK, offline copy:** with the live map selected and the phone on the MULE's
   Wi-Fi, use iTAK's download-area tool. iTAK does not document MBTiles import.
   Its menu has "Import Saved Maps"; what that accepts is not known. Record the
