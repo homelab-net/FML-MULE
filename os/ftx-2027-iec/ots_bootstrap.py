@@ -39,6 +39,13 @@ DEFAULT_USER = "administrator"
 DEFAULT_PASSWORD = "password"  # noqa: S105 (upstream's published default)
 
 
+#: Tries at replacing the password, RETRY_S apart. nginx does not start without
+#: this step, and OpenTAKServer restarts once on its first start after a reset
+#: (BB-113), when it can answer 401 to a change that it made.
+CHANGE_TRIES = 6
+RETRY_S = 5
+
+
 class Api:
     """A cookie-holding JSON client for the OpenTAKServer web API."""
 
@@ -93,6 +100,37 @@ def read_secret(path: Path, key: str) -> str:
     raise SystemExit(f"{key} is not in {path}")
 
 
+def replace_password(base: str, new: str, previous: str | None) -> bool:
+    """Make new the administrator password; judge by whether it then works."""
+    for left in reversed(range(CHANGE_TRIES)):
+        try:
+            if Api(base).login(DEFAULT_USER, new):
+                return True
+            for old in (DEFAULT_PASSWORD, previous):
+                api = Api(base)
+                if not old or not api.login(DEFAULT_USER, old):
+                    continue
+                status, body = api.post(
+                    "/api/password/change",
+                    {
+                        "password": old,
+                        "new_password": new,
+                        "new_password_confirm": new,
+                    },
+                )
+                print(f"administrator password change: HTTP {status}")
+                if status != 200:
+                    print(f"password change refused: {body}", file=sys.stderr)
+                break
+            if Api(base).login(DEFAULT_USER, new):
+                return True
+        except OSError as e:
+            print(f"OpenTAKServer did not answer: {e}", file=sys.stderr)
+        if left:
+            time.sleep(RETRY_S)
+    return False
+
+
 def main(argv: list[str]) -> int:
     """Command-line entry point."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -110,27 +148,13 @@ def main(argv: list[str]) -> int:
     if new == DEFAULT_PASSWORD:
         print("refusing the published default administrator password", file=sys.stderr)
         return 1
-    api = Api(a.api)
-    wait_up(api, a.wait)
-    current = DEFAULT_PASSWORD
-    if a.previous and a.previous.exists() and not api.login(DEFAULT_USER, current):
+    wait_up(Api(a.api), a.wait)
+    previous = None
+    if a.previous and a.previous.exists():
         # Setup mode ran OpenTAKServer with a random password; the wizard's
         # host page chose the real one (os/ftx-2027-iec/ftx_setup.py).
-        current = read_secret(a.previous, "OTS_ADMIN_PASSWORD")
-    if current != new and api.login(DEFAULT_USER, current):
-        status, body = api.post(
-            "/api/password/change",
-            {
-                "password": current,
-                "new_password": new,
-                "new_password_confirm": new,
-            },
-        )
-        if status != 200:
-            print(f"password change refused: HTTP {status} {body}", file=sys.stderr)
-            return 1
-        print("administrator password replaced")
-    if not Api(a.api).login(DEFAULT_USER, new):
+        previous = read_secret(a.previous, "OTS_ADMIN_PASSWORD")
+    if not replace_password(a.api, new, previous):
         print("the configured administrator password does not work", file=sys.stderr)
         return 1
     if Api(a.api).login(DEFAULT_USER, DEFAULT_PASSWORD):
