@@ -52,6 +52,7 @@ on:
       - "os/ftx-2027-iec/**"
       - "test/ftx-2027-iec/**"
       - "test/bench/fml-lora-gw.py"
+      - "test/bench/tak_alerts.py"
       - "test/unit/test_fml_lora_gw.py"
       - "test/unit/test_ftx_radio.py"
       - "tools/requirements-lora.txt"
@@ -409,6 +410,7 @@ jobs:
           OUT=/tmp/ftx-dm-twin.json python3 test/ftx-2027-iec/dm-twin.py
           OUT=/tmp/ftx-failover-twin.json python3 test/ftx-2027-iec/failover-twin.py
           OUT=/tmp/ftx-handover-twin.json python3 test/ftx-2027-iec/handover-twin.py
+          OUT=/tmp/ftx-alert-twin.json python3 test/ftx-2027-iec/alert-twin.py
           # A radio makes its key when its region is set, and tells the others after a
           # start. Without one the firmware refuses a plain direct message.
           for p in 4403 4404; do
@@ -430,6 +432,7 @@ jobs:
             /tmp/ftx-dm-twin.json
             /tmp/ftx-failover-twin.json
             /tmp/ftx-handover-twin.json
+            /tmp/ftx-alert-twin.json
             /tmp/ftx-remote-twin.json
           if-no-files-found: warn
 

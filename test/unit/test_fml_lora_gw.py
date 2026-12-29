@@ -1924,9 +1924,9 @@ def test_pins_leave_places_in_the_radio_for_the_rest(
     monkeypatch.setattr(gw, "RADIO_POLL_S", 0.0)
 
     async def pins() -> None:
-        g.forwarder_out = asyncio.Queue()
+        g.forwarder_out = asyncio.PriorityQueue()
         for i in range(20):
-            g.forwarder_out.put_nowait(b"pin %d" % i)
+            g.forwarder_out.put_nowait((1, i, b"pin %d" % i))
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(g.forwarder_send(), 0.2)
 

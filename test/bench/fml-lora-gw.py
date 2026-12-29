@@ -104,6 +104,7 @@ import glob
 import hashlib
 import hmac
 import ipaddress
+import itertools
 import json
 import math
 import os
@@ -125,6 +126,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atak_forwarder
 import remote_users
+import tak_alerts
 from unishox2_decode import Unishox2Error
 from unishox2_decode import decode as unishox2_decode
 
@@ -194,7 +196,8 @@ HEARD_WINDOW_S = 3600.0
 # Map pins and other markers (FTX backlog B-20), on port 257 (atak_forwarder).
 # CoT types relayed, by prefix: markers ("a-" without a TAK client's takv or
 # contact endpoint, which is a person's position), map points, routes and
-# drawings. Chat, pings and deletes are not.
+# drawings. Chat, pings and deletes are not. Emergencies are, but not as pins:
+# tak_alerts.py.
 PIN_TYPE_PREFIXES = ("a-", "b-m-p-", "b-m-r", "u-d-")
 # Server details a pin does not need on the air.
 PIN_STRIP = ("_flow-tags_", "__serverdestination", "__meshtastic")
@@ -302,7 +305,14 @@ PRIORITY_CHAT, PRIORITY_POSITION, PRIORITY_PIN = 100, 64, 10
 #: The radio reports its free places after each packet it is given, and by itself
 #: only once it was full. So with the reserve reached, try one packet this often.
 RADIO_RETRY_S = 5.0
+#: The last free place is an emergency's: anything else takes it only after this long,
+#: when the radio has surely sent some and only its report is old. With the place taken,
+#: ending an emergency took 12 to 14 s on two simulated radios (2026-12-28).
+LAST_PLACE_S = 10.0
 RADIO_POLL_S = 0.25
+#: MeshPacket.Priority.ALERT (mesh.proto): the radio sends these before what already
+#: waits in its queue. sendData() gives everything else RELIABLE, 70.
+ALERT_PRIORITY = 110
 #: One server session per EUD behind a remote MULE (see Gateway.proxy). Up to
 #: eight EUDs sit behind a MULE; the totals bound what one gateway will hold open.
 PROXY_PER_NODE = 8
@@ -839,6 +849,7 @@ class LoraOut:
     uid: str = ""  # the IP-side sender's uid, carried in Contact.device_callsign
     cot: bytes = b""  # kind "cot": the CoT event for port 257
     apps: tuple[str, ...] = atak_forwarder.BOTH_APPS  # kind "cot": whose form
+    urgent: bool = False  # kind "cot": an emergency, ahead of everything waiting
 
 
 @dataclass(frozen=True)
@@ -849,6 +860,11 @@ class Refused:
 
 
 Action = TakOut | LoraOut | Refused
+
+
+def cot_packets(out: LoraOut) -> int:
+    """Return how many port 257 packets carry this event."""
+    return atak_forwarder.packet_count(len(zlib.compress(out.cot)), out.apps)
 
 
 @dataclass(frozen=True)
@@ -914,6 +930,10 @@ class Translator:
     pin_waiting: dict[str, tuple[float, LoraOut]] = field(default_factory=dict)
     pin_apps: tuple[str, ...] = atak_forwarder.BOTH_APPS
     pin_times: list[tuple[float, int]] = field(default_factory=list)
+    # Emergencies, which take none of the pins' airtime and wait for none of it.
+    alerts: tak_alerts.Alerts[LoraOut] = field(
+        default_factory=lambda: tak_alerts.Alerts(cot_packets)
+    )
     # uid, or a radio's node uid -> when this person was last heard on LoRa.
     heard_on_lora: dict[str, float] = field(default_factory=dict)
     # When each position went on the air, for PLI_BUDGET.
@@ -1168,9 +1188,40 @@ class Translator:
             return self._chat(ev, det)
         if typ.startswith("a-f-") and is_person(det):
             return self._pli(ev, det, uid, now)
+        if tak_alerts.is_alert(typ):
+            return self._alert(ev, uid, now)
         if is_pin(typ, det):
             return self._pin(ev, uid, now)
         return []
+
+    # Emergencies, both ways (tak_alerts.py) -----------------------------------
+
+    def _alert(self, ev: ET.Element, uid: str, now: float) -> list[Action]:
+        if self.lora_format == "text" or not UID_PATTERN.fullmatch(uid):
+            return [Refused("an emergency that this LoRa format cannot carry")]
+        small = tak_alerts.slim(ev)
+        when = tak_alerts.event_time(ev)
+        if when is None:  # the far side tells old from new by it
+            small.set("time", cot_time())
+            when = tak_alerts.event_time(small) or 0.0
+        contact = small.find("detail/contact")
+        callsign = contact.get("callsign", uid) if contact is not None else uid
+        body = ET.tostring(small)
+        if len(zlib.compress(body)) > PIN_MAX_ZLIB:
+            return [Refused(f"emergency {uid} is too large for LoRa")]
+        out = LoraOut(
+            "cot", "^all", callsign, uid=uid, cot=body, apps=self.pin_apps, urgent=True
+        )
+        self.alerts.from_tak(uid, tak_alerts.is_cancel(ev), when, out, now)
+        return list(self.alerts.ready(now))
+
+    def _lora_alert(self, ev: ET.Element, uid: str, m: LoraIn, now: float) -> Action:
+        when = tak_alerts.event_time(ev)
+        if when is None:
+            return Refused("an emergency from LoRa without a time")
+        if not self.alerts.from_lora(uid, tak_alerts.is_cancel(ev), when, now):
+            return Refused("repeat of an emergency already relayed")
+        return TakOut(ET.tostring(ev), "", m.callsign)
 
     # Pins, both ways (FTX backlog B-20) --------------------------------------
 
@@ -1183,16 +1234,19 @@ class Translator:
         det = ev.find("detail")
         if ev.tag != "event" or not UID_PATTERN.fullmatch(uid):
             return [Refused("port 257 CoT without a usable uid")]
-        if not is_pin(typ, det) and not self._app_marker(typ, uid, det):
+        urgent = tak_alerts.is_alert(typ)  # never a person, even with an address
+        if not (urgent or is_pin(typ, det) or self._app_marker(typ, uid, det)):
             return [Refused(f"port 257 CoT type {typ!r} is not relayed")]
         if ev.find("point") is None:
             return [Refused("port 257 CoT without a point")]
+        contact = ev.find("detail/contact")
+        if contact is not None:
+            contact.attrib.pop("endpoint", None)  # or TAK lists it as a person
+        if urgent:
+            return [self._lora_alert(ev, uid, m, now)]
         if self._pin_repeat(ev, uid, now, from_lora=True):
             return [Refused("repeat of a pin already relayed")]
         self.pin_waiting.pop(uid, None)  # an older version waiting to go out
-        contact = ev.find("detail/contact")
-        if contact is not None:
-            contact.attrib.pop("endpoint", None)  # or TAK lists the pin as a person
         body = ET.tostring(ev)
         strip_pin(ev)
         if len(zlib.compress(kept := ET.tostring(ev))) <= PIN_MAX_ZLIB:
@@ -2198,7 +2252,13 @@ class Gateway:
         self.refused_version: tuple[int, int, int] | None = None
         # Pins on port 257 (B-20): reassembly, and packets waiting to go out.
         self.forwarder = atak_forwarder.Receiver()
-        self.forwarder_out: asyncio.Queue[bytes] = asyncio.Queue()
+        # (0 for an emergency, else 1; order of arrival; the packet)
+        self.forwarder_out: asyncio.PriorityQueue[tuple[int, int, bytes]] = (
+            asyncio.PriorityQueue()
+        )
+        self.forwarder_count = itertools.count()
+        #: uid -> the packets of its newest state, sent or not
+        self.alert_packets: dict[str, set[bytes]] = {}
         self.for_radio: list[tuple[float, bytes, dict[str, Any]]] = []
         self.radio_sent = -math.inf
         # Notices to senders on this side (Translator._too_long).
@@ -2317,9 +2377,15 @@ class Gateway:
     async def forwarder_send(self) -> None:
         """Send queued port 257 packets, spaced for airtime."""
         while True:
-            packet = await self.forwarder_out.get()
-            while not self.radio_room(time.monotonic(), PIN_LEAVES):
+            item = await self.forwarder_out.get()
+            while not self.radio_room(
+                time.monotonic(), PIN_LEAVES if item[0] else 0
+            ):
                 await asyncio.sleep(RADIO_POLL_S)
+                # An emergency may have come in behind the pin that waits here.
+                self.forwarder_out.put_nowait(item)
+                item = self.forwarder_out.get_nowait()
+            rank, _, packet = item
             self.radio_sent = time.monotonic()
             self.iface.sendData(
                 packet,
@@ -2327,20 +2393,24 @@ class Gateway:
                 portNum=atak_forwarder.PORT,
                 channelIndex=self.ch,
                 wantAck=False,
-                priority=PRIORITY_PIN,
+                priority=PRIORITY_PIN if rank else ALERT_PRIORITY,
             )
             await asyncio.sleep(FORWARDER_GAP_S)
 
     def radio_room(self, now: float, leave: int = RADIO_RESERVE) -> bool:
-        """Whether a packet can go now, leaving some places free and not blocking."""
+        """Whether a packet can go now, leaving some places free and not blocking.
+
+        An emergency leaves none, chat and positions the reserve, and pins more.
+        """
         status = getattr(self.iface, "queueStatus", None)
         if status is None:
             return True  # not reported yet; sendData() does not wait either
         if status.free > leave:
             return True
         # Pins never take the reserve; at it, only the rest may ask the radio again.
-        spare = 0 if leave == RADIO_RESERVE else RADIO_RESERVE
-        return status.free > spare and now - self.radio_sent >= RADIO_RETRY_S
+        spare = RADIO_RESERVE if leave > RADIO_RESERVE else 0
+        wait = RADIO_RETRY_S if status.free > 1 else LAST_PLACE_S
+        return status.free > spare and now - self.radio_sent >= wait
 
     def to_radio(self, now: float, payload: bytes, **kw: Any) -> None:  # noqa: ANN401
         """Send a packet, or hold it while the radio has no room."""
@@ -2374,6 +2444,8 @@ class Gateway:
             now = time.monotonic()
             self.send_held(now)
             if self.relaying():
+                for alert in self.tr.alerts.ready(now):
+                    self.lora_send(alert)
                 for pin in self.tr.waiting_pins(now):
                     self.lora_send(pin)
 
@@ -2383,10 +2455,15 @@ class Gateway:
             packets = atak_forwarder.outbound(
                 out.cot, lambda: random.getrandbits(24), out.apps
             )
+            if out.urgent:
+                self.drop_older_alert(out.uid)
+                self.alert_packets[out.uid] = set(packets)
             for packet in packets:
-                self.forwarder_out.put_nowait(packet)
+                place = (0 if out.urgent else 1, next(self.forwarder_count))
+                self.forwarder_out.put_nowait((*place, packet))
             self.stats["to_lora"] += 1
-            log("tak->lora", kind="cot", uid=out.uid, packets=len(packets))
+            kind = "emergency" if out.urgent else "cot"
+            log("tak->lora", kind=kind, uid=out.uid, packets=len(packets))
             return
         payload, port = encode(out, self.a.uid)
         if len(payload) > USABLE_BYTES:
@@ -2407,6 +2484,16 @@ class Gateway:
         )
         self.stats["to_lora"] += 1
         log("tak->lora", kind=out.kind, sender=out.callsign, to=out.to, dest=out.dest)
+
+    def drop_older_alert(self, uid: str) -> None:
+        """Take what still waits of this emergency's older state off the queue."""
+        old = self.alert_packets.pop(uid, set())
+        waiting = []
+        while not self.forwarder_out.empty():
+            waiting.append(self.forwarder_out.get_nowait())
+        for item in waiting:
+            if item[0] != 0 or item[2] not in old:
+                self.forwarder_out.put_nowait(item)
 
     async def tak_send(self, data: bytes, hold: bool = True) -> None:
         """Send to the server, or hold it while disconnected."""
