@@ -152,11 +152,10 @@ Changing versions does not invalidate previously issued credentials.
    using [nominal cases N1–N9](BEARER-ACCEPTANCE.md).
 4. `http://status.ftx.lan/` on each node: every line green, clock plausible.
 5. Two test phones on different nodes see each other and exchange a chat.
-6. Connect one participant radio at a time to the host. Leave the gateway
-   connected. In section 3 of `https://ots.ftx.lan/setup/`, select **Check
-   USB response** and reload. For an approved replacement, open **Change
-   radio settings**, confirm and press **Set up this radio**. Check the
-   result before unplugging. Confirm delivery separately.
+6. Leave the gateway radio connected. On `https://ots.ftx.lan/setup/`, open **Set
+   up radios by USB**. Plug in the team's radios, one at a time or through a USB
+   hub, tick them and press **Set up**. Unplug each when the page says **Ready**.
+   Confirm delivery separately.
 
 ### After power loss or a battery swap
 
@@ -192,7 +191,7 @@ Check a fresh position and chat. Record any repair or missing change.
   device and an unaffected user can exchange fresh messages. Record
   whether the old credentials were actually tested.
 - **Planned host shutdown or battery swap:** tell people TAK stops for about 2
-  minutes. On the setup page, under **Nodes**, choose **Review handover**, then
+  minutes. On the setup page, under **MULEs**, choose **Review handover**, then
   **Hand over now**. After about 5 minutes open the page again. Switch the old host
   off when the page says the standby holds the newest copy.
 - Keep the provisioning cable disconnected for radio acceptance.

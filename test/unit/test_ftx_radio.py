@@ -323,6 +323,21 @@ def test_a_radio_on_other_firmware_is_set_up_with_a_warning(
     assert not version or version[:5] in said
 
 
+@pytest.mark.parametrize("version", ["2.8.4.e2075ee", None])
+def test_pinned_only_changes_nothing_on_other_firmware(
+    version: str | None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """B-60: the setup page asks before it sets up such a radio."""
+    iface = FakeIface(version)
+    applied: list[object] = []
+    monkeypatch.setattr(fr, "apply", lambda node, _w: applied.append(node))
+    with pytest.raises(SystemExit) as stop:
+        fr.configure(want(), dev="/dev/x", iface=iface, pinned_only=True)
+    assert stop.value.code == fr.OTHER_FIRMWARE and applied == [] and iface.closed
+    said = "firmware 2.8.4" if version else "firmware unknown"
+    assert said in capsys.readouterr().out.splitlines()
+
+
 def test_a_radio_on_the_exercise_firmware_is_set_up(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

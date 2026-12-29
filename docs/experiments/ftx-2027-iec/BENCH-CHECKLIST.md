@@ -28,7 +28,7 @@ ask. Use fake names, callsigns and synthetic traffic only.
 
 1. [ ] **O-1, install:** the one-line install on each Pi
    ([guide quick start](DEPLOYMENT-GUIDE.md#quick-start)). On each, with a
-   phone: join the open `FTX-SETUP-` Wi-Fi; the page offers only the Wi-Fi
+   phone: join the open `FERAL MULE - Set Up` Wi-Fi; the page offers only the Wi-Fi
    password; set it; the Wi-Fi comes back locked; join again. Then one host,
    one client; reboot with no internet; status page all green.
 2. [ ] **Record the build:** `cat /opt/fml-ftx/repo/COMMIT` on each node.

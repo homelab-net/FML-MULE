@@ -107,7 +107,7 @@ def check_export_view(client: http.client.HTTPSConnection, manifest: dict) -> No
         response.status != 200
         or response.getheader("Cache-Control") != "no-store"
         or stamp not in private
-        or b"Standby receipt unconfirmed" not in private
+        or b"No backup MULE is copying this one" not in private
         or manifest["sha256"].encode() in private
     ):
         raise RuntimeError("unexpected administrator export view")
