@@ -923,7 +923,7 @@ fi
 say "network and services"
 [ "$OFFLINE" -eq 1 ] ||
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony \
-    wpasupplicant batctl iproute2
+    wpasupplicant batctl iproute2 nftables usbmuxd
 no_cloud_init
 # Keep NetworkManager (Raspberry Pi OS default) off the interfaces networkd owns.
 if [ -d /etc/NetworkManager/conf.d ]; then
@@ -949,7 +949,7 @@ if [ "$OFFLINE" -eq 0 ]; then
   systemctl daemon-reexec
   systemctl daemon-reload
 fi
-units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go dnsmasq ftx-leases nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
+units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go dnsmasq ftx-leases nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-wan.timer ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-start-points.path ftx-start-points ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-join-copy.path ftx-failover.timer ftx-host-gate ftx-peer"
 else

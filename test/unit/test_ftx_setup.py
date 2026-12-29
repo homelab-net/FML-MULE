@@ -3227,6 +3227,7 @@ def test_nothing_changes_while_the_host_is_handed_over(tmp_path: Path) -> None:
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     for path in (
         *("users", "block", "approve", "remove-node", "refuse", "pins-for", "radio"),
+        "internet",
         *("ap-password", "start-points", "clock", "signup", "phone-file", "plan"),
         *("start", "disconnect", "review-handover", "handover", "node/request"),
     ):

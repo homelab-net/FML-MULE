@@ -58,7 +58,8 @@ def test_chat_lost_outside_a_fault_fails_the_run_and_inside_does_not() -> None:
     assert verdict["ok"]
     log.chats_got.pop()
     verdict = soak.analyse(log, PHONES, 300)
-    assert verdict["chat"]["examples"] == {"after": ["c"]}
+    lost = {"from": "a", "at_s": 200, "not_got_by": ["c"]}
+    assert verdict["chat"]["examples"] == {"after": lost}
     assert not verdict["ok"]
 
 

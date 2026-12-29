@@ -529,6 +529,28 @@ timestamp before continuing. Record the result on each phone.
 
 The status page shows a clock warning while the time is before December 2026.
 
+### Internet through a MULE (*simulated only*)
+
+Plug a phone with USB tethering, or a USB Ethernet adapter, into the MULE's USB port.
+Not its own network port: that one is for another MULE. The setup page says what is
+connected, under **Internet**, within about 15 seconds. The MULE then has internet for
+itself, for map pulls.
+
+**Share with phones** is off until the administrator turns it on. Then every MULE that
+has internet shares it with the phones on its own Wi-Fi:
+
+- About 2 Mbit/s for everyone on that MULE together, both ways.
+- Public addresses only. The lender's own network cannot be reached, and nothing from
+  it gets in except SSH with the node's own login.
+- A phone that walks to another MULE loses it until its address is renewed.
+- It uses the data plan of whoever lent it.
+
+This differs from `FML-ADR-068`, which has every phone forwarded to the uplink: for this
+exercise it is a switch, off by default, with a limit (Program Owner's plan,
+2026-12-28). Not included: a phone's hotspot, Starlink over Wi-Fi, sharing between
+MULEs. An iPhone needs the package `usbmuxd`, which a new install adds and a node
+installed earlier does not have.
+
 ## 7. Meshtastic radios
 
 These settings follow from upstream facts in `INITIAL-CAPABILITY.md` section 4.

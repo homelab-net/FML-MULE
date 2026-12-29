@@ -2,7 +2,7 @@
 # pull over whatever USB network is plugged in: a phone's USB tethering (Android
 # rndis or ncm, iPhone ipheth) or a USB Ethernet adapter. The Program Owner
 # chose on 2026-12-14 to use whatever WAN is available. The node uses it for
-# itself only: nothing here forwards the access network to it.
+# itself. Phones get it only while the administrator shares it (ftx_wan.py).
 # Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
 #
 # systemd.network(5), [Match] Driver=: "A whitespace-separated list of

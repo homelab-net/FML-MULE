@@ -1740,6 +1740,7 @@ import ftx_places  # noqa: E402
 import ftx_points  # noqa: E402
 import ftx_radio  # noqa: E402
 import ftx_start_page  # noqa: E402
+import ftx_wan  # noqa: E402
 from ftx_ap import (  # noqa: E402
     AP_OPEN,
     MAX_PASSWORD,
@@ -4004,6 +4005,8 @@ class Wizard:
             )
         )
         parts.append(card(self._radios_html(csrf)))
+        if internet := ftx_wan.card_html(self.conf, csrf):
+            parts.append(card(internet))
         parts.append(
             card(
                 "<details><summary>More: Wi-Fi password"
@@ -4202,6 +4205,16 @@ class Wizard:
         only = form.get("iphone") == "1"
         self.request({"pins_iphone_only": only})
         return f"Pins over LoRa go to {'iPhones only' if only else 'both'}."
+
+    def share_internet(self, form: dict[str, str]) -> str:
+        """Ask the root step to share this exercise's USB internet, or to stop."""
+        on = form.get("share") == "1"
+        self.request({"share_internet": on})
+        return (
+            "Phones get internet within 20 seconds where a MULE has it."
+            if on
+            else "Phones stop getting internet within 20 seconds."
+        )
 
     def refuse(self, form: dict[str, str]) -> str:
         """Ask the root step to refuse or allow one radio at the gateway."""
@@ -5057,6 +5070,14 @@ def make_handler(wiz: Wizard) -> type:
                 if pw is None:
                     return self._json(403, None)
                 return self._json(200, {"password": pw})
+            if self.path == SETUP_PREFIX + "node/internet":
+                grant = re.fullmatch(
+                    r"Bearer ([0-9a-f]{64})", self.headers.get("Authorization") or ""
+                )
+                on = ftx_wan.serve(wiz.conf, grant[1]) if grant and wiz.conf else None
+                if on is None:
+                    return self._json(403, None)
+                return self._json(200, {"share": on})
             if self.path.startswith(SETUP_PREFIX + "node/"):
                 return self._json(410, None)
             if self.path.startswith(SETUP_PREFIX + "replica/"):
@@ -5253,6 +5274,9 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "remove-node":
                     note = html.escape(wiz.remove_node(form))
                     return self._host(wiz.home(csrf, note))
+                if action == "internet":
+                    note = html.escape(wiz.share_internet(form))
+                    return self._host(wiz.home(csrf, note))
                 if action == "pins-for":
                     return self._host(wiz.home(csrf, html.escape(wiz.pins_for(form))))
                 if action == "start-points":
@@ -5430,6 +5454,10 @@ def main(argv: list[str]) -> int:
         if "pins_iphone_only" in body:
             req.unlink()
             write_pins_for(a.conf, body["pins_iphone_only"] is True)
+            return 0
+        if "share_internet" in body:
+            req.unlink()
+            ftx_wan.set_share(a.conf, body["share_internet"] is True)
             return 0
         if "refuse_radios" in body:
             req.unlink()
