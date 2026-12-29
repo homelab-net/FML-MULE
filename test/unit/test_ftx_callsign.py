@@ -265,6 +265,16 @@ def test_a_phones_newest_session_reads_and_an_old_one_leaves_its_routes() -> Non
     assert patch.patch_eud_handler(out) == out
 
 
+def test_a_session_hangs_up_before_it_waits_for_the_broker() -> None:
+    """BB-112: the broker's thread can be stuck sending to the phone that left."""
+    out = patch.patch_eud_handler(HANDLER)
+    ending = out[out.index("def close_connection") :]
+    assert ending.index("ftx_hang_up(self.request)") < ending.index("end_session(")
+    # A node that has the earlier build's part of this gets the rest.
+    earlier = out.replace(patch.LET_GO, "", 1)
+    assert earlier != out and patch.patch_eud_handler(earlier) == out
+
+
 def _early_handler(sent: list, warned: list) -> object:
     """Return a patched handler whose phone is known once it sends a position."""
     import contextlib

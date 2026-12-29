@@ -18,6 +18,8 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_status.py` | Writes the status page participants and the administrator read, including each HaLow link to the other nodes and when it went down. |
 | `ftx_callsign.py` | Installed into OpenTAKServer on the TAK host: records a callsign that a second device tries to use, which OpenTAKServer drops without a word, so the status and setup pages can name it. |
 | `ftx_channel.py` | Installed into OpenTAKServer on the TAK host: sends each phone connection's message-broker calls from the broker loop's own thread, as pika requires. Without it a phone could go silent after reconnecting. |
+| `queue-limit.sh` | Keeps at most 2,000 messages waiting for each phone, and drops the oldest first (B-50); run by `install.sh` and by `ftx_teardown.py` |
+| `ftx_warm.py` | Installed into OpenTAKServer on the TAK host: loads modules and prepares database queries once, before the first phone, so each phone's process starts ready (B-49) |
 | `ftx_team_points.py` | Installed into OpenTAKServer on the TAK host: when someone edits a place in the mission "Team points", passes the new version to everyone without a Send, and leaves every other note private (BB-82). Nothing changes while there is no such mission. |
 | `ftx_start_points.py` | The administrator's starting points, at most 50: keeps the list, gives new and changed ones to connected phones (`ftx-start-points.service`) and the rest to each phone as it arrives. Somebody's later edit or removal wins, the standby has the list, and none of it goes over LoRa. |
 | `ftx_start_page.py` | The setup page's Starting points step: search and tick places, drop points on the map, then share. For `ftx_setup.py`. |
@@ -85,6 +87,7 @@ change any production decision. Every place it departs from one is listed in
 `test_ftx_radio.py`, `test_ftx_mbtiles.py`, `test_ftx_replica.py`,
 `test_ftx_failover.py`, `test_ftx_teardown.py`, `test_ftx_record.py`,
 `test_ftx_clock.py`, `test_ftx_heat.py`, `test_ftx_freeze.py`, `test_ftx_callsign.py`, `test_ftx_channel.py`,
+`test_ftx_warm.py`,
 `test_ftx_team_points.py`, `test_ftx_start_points.py`, `test_ftx_start_page.py`,
 `test_ftx_collect.py`, `test_ftx_halow_hat.py`, `test_ftx_ap.py`,
 `test_ftx_usb_power.py`, `test_ftx_points.py`, `test_ftx_tiles.py`, `test_ftx_places.py` and

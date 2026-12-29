@@ -21,7 +21,7 @@ STUB
   chmod +x "$BATS_TEST_TMPDIR/bin/systemctl"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   ots_flask() { echo "flask $*" >>"$CALLS"; }
-  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^keep_line() {$/,/^}$/p; /^swap_in() {$/,/^}$/p; /^publish_rendered() {$/,/^}$/p; /^bus_down_early() {$/,/^}$/p; /^no_cloud_init() {$/,/^}$/p; /^ots_patch() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
+  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_queue_limit() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^keep_line() {$/,/^}$/p; /^swap_in() {$/,/^}$/p; /^publish_rendered() {$/,/^}$/p; /^bus_down_early() {$/,/^}$/p; /^no_cloud_init() {$/,/^}$/p; /^ots_patch() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
     "$repo/os/ftx-2027-iec/install.sh")"
 }
 
@@ -225,4 +225,29 @@ cert() {
 @test "the installer writes its password files no other way once they exist" {
   run grep -nE '(sed -i.*|>>.*)(secrets|ots-admin)\.env' "$repo/os/ftx-2027-iec/install.sh"
   [ "$status" -eq 1 ]
+}
+
+@test "an install limits what waits for each phone, a takeover does not wait for it (B-50)" {
+  HERE="$repo/os/ftx-2027-iec"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" >>"$CALLS"\n' >"$BATS_TEST_TMPDIR/bin/rabbitmqctl"
+  chmod +x "$BATS_TEST_TMPDIR/bin/rabbitmqctl"
+  ots_queue_limit
+  [ -z "$(calls)" ]
+  OFFLINE=0
+  ots_queue_limit
+  [ "$(sed -n 1,4p "$CALLS" | xargs)" = "set_policy --apply-to queues ftx-waiting" ]
+  [ "$(sed -n 6p "$CALLS")" = '{"max-length":2000,"overflow":"drop-head"}' ]
+  # Every phone's line, and none of the server's own.
+  pattern=$(sed -n 5p "$CALLS")
+  printf '%s\n' ANDROID-1 Pegleg cot_parser2 | grep -cP "$pattern" | grep -qx 3
+  run -1 grep -P "$pattern" <<<$'cot_parser\nfed_daemon\nmeshtastic'
+}
+
+@test "an install goes on without the limit, and says so (B-50)" {
+  HERE="$repo/os/ftx-2027-iec" OFFLINE=0
+  printf '#!/bin/sh\nexit 1\n' >"$BATS_TEST_TMPDIR/bin/rabbitmqctl"
+  chmod +x "$BATS_TEST_TMPDIR/bin/rabbitmqctl"
+  run ots_queue_limit
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"warning: no limit"* ]]
 }

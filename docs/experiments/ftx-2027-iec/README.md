@@ -19,6 +19,9 @@ life-safety communications.
 | [BENCH-CHECKLIST.md](BENCH-CHECKLIST.md) | One page for the first real-hardware session: what to bring, the order of the tests, and what to send back after each. |
 | [VOICE-BENCH.md](VOICE-BENCH.md) | Stretch goal: the first bench test of push-to-talk voice in ATAK, on one phone and a PC. |
 | [TEAM-POINTS-BENCH.md](TEAM-POINTS-BENCH.md) | Stretch goal: what an iPhone does with points the whole team shares, and whether each person can hide them. |
+| [CAPACITY-2026-12-27.md](CAPACITY-2026-12-27.md) | How many simulated people and viewers one node and each link carried, and proposed rules for pictures and video. |
+| [TEAM-MARKER-DESIGN.md](TEAM-MARKER-DESIGN.md) | Design for review, not built: one LoRa marker for a whole team. |
+| [FIND-A-RADIO-DESIGN.md](FIND-A-RADIO-DESIGN.md) | Design for review, not built: estimate where an unknown radio is and show the area in TAK. |
 | [BENCH-BUGS-2026-12-18.md](BENCH-BUGS-2026-12-18.md) | Bugs found on the first Raspberry Pi host, with cause, fix and the proof wanted for each. |
 | [BENCH-BUGS-2026-12-21.md](BENCH-BUGS-2026-12-21.md) | Bugs found while both nodes were wiped, set up again and used as people would, with severity, evidence, fix and retest. |
 | [BUG-HUNT-2026-12-18.md](BUG-HUNT-2026-12-18.md) | Bugs found by setting up three virtual nodes from the installer, what passed, and what is not tested. |

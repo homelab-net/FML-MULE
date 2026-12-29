@@ -16,6 +16,7 @@ spec = importlib.util.spec_from_file_location(
 assert spec is not None and spec.loader is not None
 td = importlib.util.module_from_spec(spec)
 sys.modules["ftx_teardown"] = td
+FTX = ROOT / "os" / "ftx-2027-iec"
 spec.loader.exec_module(td)
 
 
@@ -137,6 +138,8 @@ def test_teardown_clears_in_order_and_returns_to_setup_mode(tmp_path: Path) -> N
     assert names[0] == "systemctl" and seen[0][1] == "stop"
     assert names.index("dropdb") < names.index("journalctl")
     assert ["rabbitmqctl", "reset"] in seen
+    limit = [str(FTX / "queue-limit.sh")]
+    assert seen.index(limit) == seen.index(["rabbitmqctl", "start_app"]) + 1
     assert seen[-1][1:] == ["--standard", "--configure"]
     assert seen[-1][0].endswith("install.sh")
     assert state_when["ca_at_dropdb"]
