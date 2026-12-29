@@ -39,6 +39,28 @@ def alert(
     ).encode()
 
 
+#: What ATAK 5.5.1 sent for a 911 Alert and its end, once each and with a stale time
+#: of 10 s, on an Android emulator (SIMULATED, 2026-12-29). The number in the uid is
+#: the emulator's: ATAK builds the uid from the phone's own number. Place and device
+#: changed.
+ATAK_HEAD = (
+    '<?xml version="1.0" encoding="utf-8"?>\n<event access="Undefined" how="m-g" '
+    'stale="2026-12-29T09:5{0}.571Z" start="2026-12-29T09:5{1}.571Z" '
+    'time="2026-12-29T09:5{1}.571Z" type="{2}" uid="15551234567-9-1-1" version="2.0">'
+    '<point ce="5.0" hae="-29.376" lat="38.03" le="9999999.0" lon="-98.02"/><detail>'
+)
+ATAK_RAISE = (
+    ATAK_HEAD.format("1:32", "1:22", RAISE)
+    + '<link relation="p-p" type="a-f-G-U-C" uid="ANDROID-0123456789abcdef"/>'
+    '<contact callsign="rescue1-Alert"/><emergency type="911 Alert">rescue1'
+    "</emergency></detail></event>"
+).encode()
+ATAK_CANCEL = (
+    ATAK_HEAD.format("2:27", "2:17", CANCEL)
+    + '<emergency cancel="true">rescue1</emergency></detail></event>'
+).encode()
+
+
 def translator() -> object:
     """Return a gateway's decisions."""
     return gw.Translator(own_uid=GW_UID, rooms=frozenset({ROOM}))
@@ -65,6 +87,19 @@ def test_an_alert_crosses_with_its_name_and_place() -> None:
     assert ev.find("point").get("lat") == "38.03"
     assert ev.find("detail/contact").get("callsign") == "BRAVO-Alert"
     assert ev.find("detail/emergency").text == "BRAVO"
+
+
+def test_what_atak_really_sends_crosses_and_ends() -> None:
+    here, there = translator(), translator()
+    (out,) = sent(here, ATAK_RAISE, 0)
+    (got,) = heard(there, out.cot, 60)  # only the last sending arrived
+    ev = gw.parse_cot(got.xml)
+    assert ev.get("uid") == "15551234567-9-1-1" and ev.get("type") == RAISE
+    assert ev.find("detail/link").get("uid") == "ANDROID-0123456789abcdef"
+    assert ev.find("detail/emergency").text == "rescue1"
+    (stop,) = sent(here, ATAK_CANCEL, 55)
+    (end,) = heard(there, stop.cot, 61)
+    assert ta.is_cancel(gw.parse_cot(end.xml))
 
 
 def test_each_state_is_sent_three_times_and_shown_once() -> None:

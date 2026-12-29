@@ -23,7 +23,8 @@ CANCEL_TYPE = "b-a-o-can"
 #: sendings, spread so that one burst of interference does not take them all.
 AGAIN_S = (15.0, 60.0)
 #: A phone that goes on repeating its alert, perhaps from a new place, is sent on
-#: this often. Two packets each, so one emergency is under 3 % of the channel.
+#: this often. ATAK's own alert takes six packets for both apps, its end two; ATAK
+#: 5.5.1 sends each once, so this is for apps that repeat (emulator, 2026-12-29).
 KEEP_S = 120.0
 #: An alert last heard of this long ago no longer decides what is older. It bounds
 #: how long a phone whose clock was put back could be taken for a late repeat.
