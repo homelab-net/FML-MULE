@@ -595,6 +595,10 @@ def test_ots_config_turns_off_what_needs_the_internet(tmp_path: Path) -> None:
     assert conf["SECURITY_SEND_PASSWORD_CHANGE_EMAIL"] is False
     assert conf["KEEP"] == 1
     assert yaml.safe_load(p.read_text())["OTS_ENABLE_EMAIL"] is False
+    # B-61: what an iPhone sends, and all that was accepted before.
+    types = yaml.safe_load(p.read_text())["ALLOWED_EXTENSIONS"]
+    assert {"heic", "mov", "gpx", "docx"} <= set(types)
+    assert {"zip", "jpg", "kml", "p12"} <= set(types) and "exe" not in types
 
 
 def test_no_unauthenticated_cot_handler_is_rendered(tmp_path: Path) -> None:
