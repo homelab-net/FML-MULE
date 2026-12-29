@@ -74,7 +74,8 @@ def history(client: ots_bootstrap.Api) -> dict[str, str]:
     rows = body["messages"]
     if not body["bounded"] or len(rows) > 64:
         raise RuntimeError("history window is not bounded")
-    if any(set(row) != {"id", "sender", "kind", "text", "time"} for row in rows):
+    fields = {"id", "sender", "kind", "text", "time", "mine"}
+    if any(set(row) != fields for row in rows):
         raise RuntimeError("unexpected history field")
     # The browser map shows when each message was sent; these were just sent.
     now = datetime.now(UTC)
@@ -82,6 +83,9 @@ def history(client: ots_bootstrap.Api) -> dict[str, str]:
         sent = datetime.fromisoformat(row["time"])
         if sent.tzinfo is None or abs((now - sent).total_seconds()) > RECENT_S:
             raise RuntimeError("a history message has the wrong time")
+    # The map marks a person's own messages.
+    if any(type(row["mine"]) is not bool for row in rows):
+        raise RuntimeError("a history message does not say whose it is")
     if len({row["id"] for row in rows}) != len(rows):
         raise RuntimeError("duplicate history row")
     # Each synthetic send carries a unique token. Mapping by text alone
