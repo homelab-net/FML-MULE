@@ -1595,7 +1595,8 @@ of the last known / connected phone"). Nobody has to do anything.
   hears only faintly (`FAINT_DBM` in the gateway) does not move it. That limit
   is a guess until it is tried outdoors.
 - After a takeover, the lost host stays on the map as "(lost)", where it was last.
-- These markers go to TAK over Wi-Fi only, never over LoRa.
+- They go to TAK over Wi-Fi. While someone is on radio only, a short form of each
+  also goes over LoRa every 10 minutes (B-68; not yet tried on a radio).
 
 ## 12. Troubleshooting
 
