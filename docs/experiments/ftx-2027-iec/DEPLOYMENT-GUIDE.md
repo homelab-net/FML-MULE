@@ -699,18 +699,32 @@ through the host's gateway, and one shared on the server reaches their phones.
   only through the server, so the host has to be in radio range.
 - **A lost packet** can lose the pin: the gateway does not resend, to save
   airtime.
+- **Plan for at most three people using iTAK off the Wi-Fi.** The iPhone app sends every
+  position iTAK gives it, and the gateway cannot slow that down. One real iPhone sent
+  498 in 218 minutes (bench, 2026-12-28): one in 26 s on average, one in 11 s at the
+  middle. A position is about 0.9 s on LongFast. By that count, not measured:
+
+  | People | Average | All moving |
+  | --- | --- | --- |
+  | 1 | 3 % of the channel | 8 % |
+  | 3 | 10 % | 24 % |
+  | 5 | 17 % | 40 %, where radios hold sends back |
+
+  Relaying by other radios adds to it. Give anyone beyond three the Meshtastic app
+  alone. Whether iTAK has a slower setting is a question for the iPhone session.
+- **Chat goes first.** The radio sends chat before positions, and positions before pins.
 - **Someone who has just left the Wi-Fi** is sent the pins they missed: those
   changed since they were last on it, the newest ten of the last two hours. New
   pins go first, and a third of the airtime for pins is kept for them, so ten can
   take 20 minutes. Everyone off the Wi-Fi hears them. A gateway that restarts
-  forgets the earlier pins (*unit tests only*).
+  forgets the earlier pins (`SIMULATED`, `remote-twin.py`; no real phone yet).
 
 **Someone with only the Meshtastic app** is a TAK contact for 15 minutes after each
 message they send on the channel. A TAK user's direct message reaches them as plain
 text. Their direct reply to the mule's radio goes to the TAK user who wrote to them in
 the last hour. If several did, it has to begin with a name and a colon, and the gateway
 says so. A reply to nobody, or to the standby's radio, is answered with "Not
-delivered", at most once a minute (*unit tests only*).
+delivered", at most once a minute (`SIMULATED`, `remote-twin.py`; no real phone yet).
 
 **A blocked account still on LoRa.** Blocking (section 8) stops a person's
 TAK server connection only. With the channel key, their radio still reaches

@@ -93,6 +93,11 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   arrive at the standby radio. Its gateway relays the first, counts a
   refusal without relaying the second, then relays after **Allow**.
   This tests neither the download transport nor physical radios.
+- `remote-twin.py` lets people leave the Wi-Fi one after another, each having missed
+  ten pins, while someone on TAK chats: every pin has to arrive and no chat may wait
+  over 15 s. Then 20 direct messages go each way with a TAK app phone and with a bare
+  radio, and none may reach anyone else (backlog B-53, B-54). `DEPARTURES` sets how
+  many leave.
 - `failover-twin.py` sends the TAK host's heartbeat between two simulated
   radios on the nodes' channel, with its keyed hash, and lets the takeover
   check decide: a heartbeat made with another key and one with an old

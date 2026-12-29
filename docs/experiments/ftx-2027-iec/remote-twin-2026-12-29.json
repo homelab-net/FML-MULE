@@ -1,0 +1,95 @@
+{
+ "tier": "SIMULATED",
+ "radios": "two meshtasticd (pinned image), simulated, linked by UDP",
+ "when": "2026-12-29T10:56:01Z",
+ "seen": {
+  "departures": [
+   {
+    "pins": 10,
+    "seconds": 38.3,
+    "chats sent": 7,
+    "chats arrived": 7,
+    "slowest chat": 0.3
+   },
+   {
+    "pins": 10,
+    "seconds": 58.4,
+    "chats sent": 10,
+    "chats arrived": 10,
+    "slowest chat": 0.3
+   },
+   {
+    "pins": 10,
+    "seconds": 64.6,
+    "chats sent": 11,
+    "chats arrived": 11,
+    "slowest chat": 0.3
+   },
+   {
+    "pins": 10,
+    "seconds": 58.0,
+    "chats sent": 10,
+    "chats arrived": 10,
+    "slowest chat": 0.3
+   },
+   {
+    "pins": 10,
+    "seconds": 60.2,
+    "chats sent": 10,
+    "chats arrived": 10,
+    "slowest chat": 0.4
+   },
+   {
+    "pins": 10,
+    "seconds": 60.5,
+    "chats sent": 10,
+    "chats arrived": 10,
+    "slowest chat": 0.4
+   },
+   {
+    "pins": 10,
+    "seconds": 60.0,
+    "chats sent": 10,
+    "chats arrived": 10,
+    "slowest chat": 0.4
+   },
+   {
+    "pins": 10,
+    "seconds": 58.1,
+    "chats sent": 10,
+    "chats arrived": 10,
+    "slowest chat": 0.3
+   },
+   {
+    "pins": 10,
+    "seconds": 59.4,
+    "chats sent": 10,
+    "chats arrived": 10,
+    "slowest chat": 0.3
+   },
+   {
+    "pins": 10,
+    "seconds": 60.1,
+    "chats sent": 10,
+    "chats arrived": 10,
+    "slowest chat": 0.4
+   }
+  ],
+  "direct, TAK app": {
+   "to the radio": 20,
+   "back to its writer": 20,
+   "strayed": 0
+  },
+  "direct, bare radio": {
+   "to the radio": 20,
+   "back to its writer": 20,
+   "strayed": 0
+  }
+ },
+ "results": {
+  "10 people each get all 10 missed pins": true,
+  "no chat waits over 15 s meanwhile": true,
+  "direct, TAK app: 20 each way, none to anyone else": true,
+  "direct, bare radio: 20 each way, none to anyone else": true
+ }
+}
