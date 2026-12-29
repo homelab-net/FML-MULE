@@ -223,6 +223,48 @@ def test_encode_decode_round_trip() -> None:
     assert gw.decode(stray_dm, 3, "!172ab0c8") is None
 
 
+def test_a_sender_the_radio_does_not_know_yet_keeps_its_own_id() -> None:
+    """A swapped-in radio has an empty node list, so the library gives no fromId.
+
+    Bench, 2026-12-28: a remote radio's position reached TAK as "MESHTASTIC-".
+    """
+    position = {"latitudeI": 388_000_000, "longitudeI": -1_048_000_000}
+    unknown = {
+        "from": 0x22509C08,
+        "fromId": None,
+        "channel": 0,
+        "decoded": {"portnum": "POSITION_APP", "position": position},
+    }
+    m = gw.decode(gw.with_sender(unknown), 0, "!926b5c1d", node_positions=True)
+    assert m is not None
+    assert m.node == "!22509c08"
+    assert gw.node_uid(m.node) == "MESHTASTIC-22509C08"
+    assert unknown["fromId"] is None  # the library's packet is left as it was
+
+
+def test_a_known_sender_and_a_packet_without_a_number_are_left_alone() -> None:
+    known = {"from": 1, "fromId": NODE}
+    assert gw.with_sender(known) == known
+    for odd in ({}, {"from": None}, {"from": True}, {"from": -1}, {"from": 1 << 32}):
+        assert gw.with_sender(odd) == odd
+
+
+def test_a_heartbeat_from_a_host_radio_not_known_yet_counts() -> None:
+    """Otherwise a standby is deaf to the host after either radio is swapped."""
+    key = gw.heartbeat_key(b"k" * 32)
+    raw = gw.heartbeat_payload(21, "up", key, "!926b5c1d", 5)
+    packet = {
+        "from": 0x926B5C1D,
+        "fromId": None,
+        "channel": 1,
+        "decoded": {"portnum": "PRIVATE_APP", "payload": raw},
+    }
+    assert gw.read_heartbeat(packet, 1, key, {}) is None
+    heard = gw.read_heartbeat(gw.with_sender(packet), 1, key, {})
+    assert heard is not None
+    assert heard["from"] == "!926b5c1d"
+
+
 def test_measured_framing_bound_holds_at_the_budget_edge() -> None:
     """The 12-byte TAK framing constant is an upper bound for any fitting body."""
     pytest.importorskip("meshtastic")
@@ -298,9 +340,11 @@ def test_radio_listener_survives_garbage_collection(
     ):
         newer = {"decoded": {"portnum": port}, "channel": channel, "fromId": frm}
         pub.sendMessage("meshtastic.receive", packet=newer, interface=FakeIface("x"))
+    # A sender the radio has not heard introduce itself still has its id.
+    stranger = {**packet, "from": 0x22509C08, "fromId": None}
+    pub.sendMessage("meshtastic.receive", packet=stranger, interface=FakeIface("x"))
     pub.unsubscribe(g.on_rx, "meshtastic.receive")
-    assert len(got) == 1
-    assert got[0].text == "hi"
+    assert [(m.node, m.text) for m in got] == [(NODE, "hi"), ("!22509c08", "hi")]
     assert set(g.newer) == {"!0000beef", "!0000cafe"}
 
 

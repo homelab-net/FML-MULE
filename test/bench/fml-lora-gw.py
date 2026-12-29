@@ -143,6 +143,8 @@ MESH_PREFIX = "FMLR-"
 #: MeshNodeCoTConversion.kt, aligned with Meshtastic-Apple TAKMeshtasticBridge),
 #: so one radio is one marker whichever bridge drew it.
 NODE_PREFIX = "MESHTASTIC-"
+#: Meshtastic's "everyone" address (meshtastic-python BROADCAST_NUM), never a sender.
+BROADCAST_NUM = 0xFFFFFFFF
 #: How long a radio's own position stays fresh on the TAK map. 15 minutes is
 #: the phone apps' own Mesh-to-CoT stale time (Meshtastic-Android 2.8.5
 #: TAKDefaults.kt); a TAK_TRACKER reports every 180 s on a private channel
@@ -1763,6 +1765,20 @@ def node_uid(node: str) -> str:
         return f"{NODE_PREFIX}{re.sub(r'[^A-Za-z0-9]', '', node)[:16]}"
 
 
+def with_sender(packet: dict[str, Any]) -> dict[str, Any]:
+    """Return the packet with its sender's id, also for a radio not known yet.
+
+    meshtastic-python looks ``fromId`` up in the radio's node list and leaves it
+    None for a sender missing from it (``_nodeNumToId``, mesh_interface.py), as
+    everyone is to a radio just swapped in. The number in ``from`` is in every
+    packet, and the id is that number in hex.
+    """
+    num = packet.get("from")
+    if packet.get("fromId") or type(num) is not int or not 0 < num < BROADCAST_NUM:
+        return packet
+    return {**packet, "fromId": f"!{num:08x}"}
+
+
 def read_position(position: dict[str, Any]) -> tuple[float, float, float] | None:
     """Return (lat, lon, alt) from a decoded Position, or None without a fix.
 
@@ -2044,6 +2060,7 @@ class Gateway:
                 log("warning", channel_position_precision=precision, wants=32)
 
         def on_rx(packet: dict[str, Any], interface: Any) -> None:  # noqa: ANN401
+            packet = with_sender(packet)
             user = (interface.nodes or {}).get(packet.get("fromId"), {}).get("user")
             m = decode(
                 {**packet, "_user": user},
