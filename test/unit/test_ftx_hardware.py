@@ -114,6 +114,14 @@ def test_a_built_in_driver_is_found_and_a_made_up_interface_is_not(
     assert bench.scan().ports == ("eth0",)
 
 
+def test_a_plain_file_among_the_interfaces_hides_nothing(bench: Bench) -> None:
+    """Linux keeps one there, bonding_masters, once its bonding module is loaded."""
+    bench.add("eth0", "bcmgenet", bus="platform").add("wlan0", "brcmfmac", AP_ONLY)
+    (bench.net / "bonding_masters").write_text("bond0\n")
+    found = bench.scan()
+    assert found.ports == ("eth0",) and [r.name for r in found.radios] == ["wlan0"]
+
+
 def our_pi(bench: Bench) -> Bench:
     """Return the FTX node: Pi 4, HaLow HAT and AWUS036ACM."""
     return (

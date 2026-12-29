@@ -61,6 +61,8 @@ def network_modules(root: Path = NETWORK_ROOT) -> dict[str, str | None] | None:
             try:
                 link = interface / "device" / "driver" / "module"
                 modules[interface.name] = link.readlink().name
+            except NotADirectoryError:
+                continue  # a file, not an interface: the kernel's bonding_masters
             except FileNotFoundError:
                 modules[interface.name] = None
     except OSError:
