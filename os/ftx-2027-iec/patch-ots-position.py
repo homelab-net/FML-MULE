@@ -340,6 +340,13 @@ END_SESSION = """            # FTX: a newer session of this phone keeps its rout
                 ),
             )
 """  # noqa: E501
+#: Put before END_SESSION. The broker's thread may be stuck sending to the phone
+#: that left, and it is the one that takes the phone's routes away (BB-112).
+LET_GO = """            # FTX: free the broker's thread from a phone that left.
+            from opentakserver.ftx_channel import hang_up as ftx_hang_up
+
+            ftx_hang_up(self.request)
+"""
 #: EudHandler.handle_cot, where it passes an event on. A phone is known from its
 #: first position; OpenTAKServer drops what it sends before that (BB-57).
 PUBLISH = """                db.session.close()
@@ -428,6 +435,8 @@ def patch_eud_handler(source: str) -> str:
         if source.count(old) != 1:
             raise ValueError("pinned OTS EUD handler source differs")
         source = source.replace(old, new, 1)
+    if LET_GO not in source:
+        source = source.replace(END_SESSION, LET_GO + END_SESSION, 1)
     if ARRIVED_MARKER not in source:
         source = source.replace(ARRIVED_ANCHOR, ARRIVED_ANCHOR + ARRIVED_MARKER, 1)
     if FIX_MARKER not in source:
@@ -525,6 +534,48 @@ def patch_missions(source: str) -> str:
     return source
 
 
+#: OpenTAKServer 1.8.4's EudHandler.setup, where it builds the application again.
+WARM_ANCHOR = """    def setup(self):
+        self.create_app()
+"""
+WARM = """    def setup(self):
+        # FTX: use the application made before the first phone (ftx_warm.py).
+        from opentakserver.ftx_warm import ready_app, stop_if_gone
+        stop_if_gone(self.request)
+        self.app = ready_app(self.server, db)
+        if self.app is None:
+            self.create_app()
+"""
+#: And its eud_handler.main, listening but not yet taking phones.
+SERVE_ANCHOR = """    try:
+        socket_server.serve_forever()
+"""
+SERVE = """    # FTX: do once what every phone's process would do first (ftx_warm.py).
+    from opentakserver import ftx_warm
+    ftx_warm.up(socket_server, app, db)
+    try:
+        socket_server.serve_forever()
+"""
+
+
+def _once(source: str, old: str, new: str) -> str:
+    if new in source:
+        return source
+    if source.count(old) != 1:
+        raise ValueError("pinned OTS EUD handler source differs")
+    return source.replace(old, new, 1)
+
+
+def patch_warm(source: str) -> str:
+    """Give each phone's process the application its parent already has."""
+    return _once(source, WARM_ANCHOR, WARM)
+
+
+def patch_main(source: str) -> str:
+    """Get ready before the first phone."""
+    return _once(source, SERVE_ANCHOR, SERVE)
+
+
 def main() -> None:
     """Patch the installed, version-checked API module."""
     if len(sys.argv) != 2 or version("opentakserver") != "1.8.4":
@@ -536,9 +587,13 @@ def main() -> None:
     install_geochat_migration(site)
     parser.write_text(parser_source, "utf-8")
     handler = site / "eud_handler/EudHandler.py"
-    handler_source = patch_eud_handler(handler.read_text("utf-8"))
+    handler_source = patch_warm(patch_eud_handler(handler.read_text("utf-8")))
     compile(handler_source, str(handler), "exec")
+    service = site / "eud_handler/eud_handler.py"
+    service_source = patch_main(service.read_text("utf-8"))
+    compile(service_source, str(service), "exec")
     handler.write_text(handler_source, "utf-8")
+    service.write_text(service_source, "utf-8")
     missions = site / "blueprints/marti_api/mission_marti_api.py"
     missions_source = patch_missions(missions.read_text("utf-8"))
     compile(missions_source, str(missions), "exec")

@@ -602,7 +602,12 @@ traffic; it needs no MULE and no phone. From the 2.7.26 firmware source:
   radios; the maximum is 7. Every hop transmits the packet again.
 - **Airtime:** a TAK position takes about 1 s on air at the default LongFast
   preset, and the firmware holds back some sends above 40 % channel use. The
-  gateway therefore relays each TAK identity's position at most every 120 s.
+  gateway therefore shares the air out: one position every 12 s for everyone
+  together. Five phones or fewer each send every 60 s, 10 every 2 minutes, 16
+  every 3 minutes 12 s. A person heard only on LoRa counts twice, so 16 phones and
+  4 LoRa-only people make it 4 minutes 48 s; 10 minutes is the longest. The
+  gateway's log shows it (`position_every_s`). Phones on Wi-Fi and HaLow see each
+  other at full rate.
   MediumFast is about three times faster on air with less range.
 
 ### LoRa fallback between the nodes (*simulated only*)
@@ -616,8 +621,8 @@ access node's file; the installer configures both gateways.
   nodes use OpenTAKServer as usual.
 - **Both IP paths down** after about 30 s node B's gateway starts relaying between
   LoRa and ATAK's mesh multicast on node B's Wi-Fi. ATAK phones on node B see
-  node A's people and All Chat, at most one position per person every 120 s
-  and 25 positions in all in that time, from either side.
+  node A's people and All Chat, positions at the shared rate above,
+  at most 25 in any 5 minutes from either side.
   Direct chats cross both ways: node B's gateway gives node A's people its
   own address on port 4242 as their direct address, so a node B phone's
   direct chat goes to the gateway and over LoRa, and a direct chat for one
@@ -761,6 +766,8 @@ participant is out of Wi-Fi range.
    When everyone is in, select **Turn it off**. Accounts already made keep
    working. **Change the code** if it gets out. Check the accounts list for names
    you do not know, and block them.
+
+   The accounts load a few seconds after the page, once the TAK server answers.
 
    **A lost file, a new phone or a person without the code:** use **Phone file**
    beside the person's name, adding them first if needed. Show that page only to

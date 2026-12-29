@@ -255,6 +255,19 @@ QUEUE_AGE_S = 120.0
 #: without limit (bug hunt: 20,000 in one instant). Far above the people an
 #: exercise has, so a real one is evicted only by a flood.
 UID_TABLE_MAX = 1024
+#: With pli_spacing_s set, positions slow down as people join, so the air they use
+#: stays the same (Program Owner, 2026-12-27): each person's interval is the
+#: spacing times the people, a LoRa-only person counted this many times. The radio
+#: is all that person has, and theirs are on the air too. Two is a judgement.
+LORA_ONLY_WEIGHT = 2
+#: The longest interval. Past this a position says little about where someone is.
+PLI_SLOWEST_S = 600.0
+#: A phone counts this long after it was last heard, and a LoRa-only person this
+#: long. Meshtastic's own position broadcast is every 15 minutes by default
+#: ("position_broadcast_secs ... default of 0 is 15 minutes", config.proto), so a
+#: radio may be silent that long and still be there; twice that allows one loss.
+PHONE_COUNTS_S = 300.0
+RADIO_COUNTS_S = 1800.0
 #: Positions put on LoRa per pli_interval_s, every sender together: half the
 #: held-packet queue, so positions alone never fill it and push chat out. Each
 #: made-up uid used to get its own position on the air (bug hunt).
@@ -848,6 +861,8 @@ class Translator:
     rooms: frozenset[str]
     lora_format: str = "tak"
     pli_interval_s: float = 60.0
+    # Seconds of air each person's position gets; 0 keeps pli_interval_s for all.
+    pli_spacing_s: float = 0.0
     # Multicast mode: the endpoint remote contacts carry, so a phone sends their
     # direct messages to this gateway ("" means via the server).
     own_endpoint: str = ""
@@ -884,6 +899,8 @@ class Translator:
     pin_waiting: dict[str, tuple[float, LoraOut]] = field(default_factory=dict)
     pin_apps: tuple[str, ...] = atak_forwarder.BOTH_APPS
     pin_times: list[tuple[float, int]] = field(default_factory=list)
+    # uid, or a radio's node uid -> when this person was last heard on LoRa.
+    heard_on_lora: dict[str, float] = field(default_factory=dict)
     # When each position went on the air, for PLI_BUDGET.
     pli_times: list[float] = field(default_factory=list)
     # Phones refused a place, first refused first: uid -> when it last sent.
@@ -970,6 +987,28 @@ class Translator:
         callsign, uid, _, _ = seen
         return LoraIn("text", m.node, callsign or m.callsign, text=m.text, uid=uid)
 
+    def _count_radio(self, m: LoraIn, now: float) -> None:
+        """Note one person heard on LoRa, once however many forms they send in."""
+        radio = node_uid(m.node)
+        seen = self.node_seen.get(m.node)
+        if m.uid:
+            self.heard_on_lora.pop(radio, None)
+        elif seen is not None and not seen[3] and seen[1]:
+            radio = seen[1]  # this radio has sent as one person: count them
+        remember(self.heard_on_lora, m.uid or radio, now)
+
+    def pli_every(self, now: float) -> float:
+        """Return how long one person's position waits for its next turn."""
+        if not self.pli_spacing_s:
+            return self.pli_interval_s
+        phones = sum(now - t <= PHONE_COUNTS_S for t, _ in self.heard_here.values())
+        radios = sum(
+            now - t <= RADIO_COUNTS_S and not self.is_here(uid, now)
+            for uid, t in self.heard_on_lora.items()
+        )
+        shared = self.pli_spacing_s * (phones + LORA_ONLY_WEIGHT * radios)
+        return min(PLI_SLOWEST_S, max(self.pli_interval_s, shared))
+
     def _sent_recently(self, uid: str, now: float) -> bool:
         self.sent_uid = {
             k: t for k, t in self.sent_uid.items() if now - t < SEEN_MESSAGE_TTL_S
@@ -992,6 +1031,7 @@ class Translator:
         now = time.monotonic() if now is None else now
         if m.node in self.refused_nodes:
             return [Refused("radio refused by the administrator")]
+        self._count_radio(m, now)
         if m.kind == "cot":
             return self._lora_pin(m, now)
         if m.kind == "pli" and m.source != "tak":
@@ -1244,7 +1284,7 @@ class Translator:
         if self.lora_format == "text":
             return []  # the stock app cannot show a TAK position
         last = self.last_pli.get(uid)
-        if last is not None and now - last < self.pli_interval_s:
+        if last is not None and now - last < self.pli_every(now):
             return []
         pt = ev.find("point")
         try:
@@ -1265,8 +1305,9 @@ class Translator:
 
     def _pli_turn(self, uid: str, now: float) -> bool:
         """Take a place in PLI_BUDGET for uid, or note that it waits for one."""
-        self.pli_times = [t for t in self.pli_times if now - t < self.pli_interval_s]
-        stale = PLI_WAIT_INTERVALS * self.pli_interval_s
+        window = PLI_BUDGET * self.pli_spacing_s or self.pli_interval_s
+        self.pli_times = [t for t in self.pli_times if now - t < window]
+        stale = PLI_WAIT_INTERVALS * window
         self.pli_waiting = {
             u: sent for u, sent in self.pli_waiting.items() if now - sent < stale
         }
@@ -2016,6 +2057,7 @@ class Gateway:
         """Hold arguments and state; nothing connects until run()."""
         self.a = a
         self.tr = Translator(a.uid, frozenset(a.room), a.lora_format, a.pli_interval)
+        self.tr.pli_spacing_s = getattr(a, "pli_spacing", 0.0)
         self.multicast = getattr(a, "tak", "server") == "multicast"
         if self.multicast:
             # Phones send remote contacts' direct messages here (DIRECT_PORT).
@@ -2755,7 +2797,8 @@ class Gateway:
         """Log counters and refresh the heard list every 60 s."""
         while True:
             await asyncio.sleep(60)
-            log("stats", **self.stats)
+            every = round(self.tr.pli_every(time.monotonic()))
+            log("stats", **self.stats, position_every_s=every)
             try:
                 self.write_heard()
             except OSError as e:
@@ -3075,6 +3118,13 @@ def main() -> None:
         help="show plain Meshtastic radios' own GPS positions on the TAK map",
     )
     p.add_argument("--pli-interval", type=float, default=60.0)
+    p.add_argument(
+        "--pli-spacing",
+        type=float,
+        default=0.0,
+        help="seconds of LoRa each person's position gets, so positions slow down as "
+        "people join; --pli-interval is then the fastest (0: always that)",
+    )
     p.add_argument(
         "--refused-radios",
         help="file of radio node ids (!xxxxxxxx) whose traffic is dropped",

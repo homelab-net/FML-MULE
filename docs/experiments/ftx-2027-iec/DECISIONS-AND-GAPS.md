@@ -2,9 +2,13 @@
 
 State on 2026-12-18 at `ftx-2027-iec` after #316. A summary of what the
 other documents hold, for the Program Owner; each row names its source.
-Nothing in the FTX build has run on a Pi, a real radio or a phone. The
-one December run on real Pis was #315's database restore test.
-Updated with the Program Owner's decisions of 2026-12-18.
+Updated on 2026-12-27: the build has run on both Pi 4 nodes since 2026-12-21,
+with HaLow, ALFA and LoRa between them since 2026-12-25 and one real iPhone since
+2026-12-26. Rows not marked otherwise are as they stood on 2026-12-18.
+
+**Program Owner, 2026-12-27:** about 20 people, on iPhone and Android, a few of them
+with Meshtastic only. Batteries are ordered later. Password sign-in to the nodes stays
+for now. The browser map is tested later.
 
 ## 1. Decided by the Program Owner on 2026-12-18
 
@@ -53,9 +57,10 @@ further:
 
 | Decision | Options | What it changes for January | When |
 | --- | --- | --- | --- |
-| HaLow channel and operating class | From Morse's channel table, typed on the host's setup page after O-15 | HaLow does not start at boot until they are set | After O-15 |
+| ~~HaLow channel and operating class~~ | Settled on the bench: channel 46, operating class 2 (924 to 926 MHz), on both nodes since 2026-12-25 | HaLow starts at boot. LoRa stays on 906.875 MHz, clear of it (B-47) | Done |
+| Live video or pictures | None, or one shared feed while the ALFA link is up ([CAPACITY-2026-12-27](CAPACITY-2026-12-27.md)); none is recommended | A feed needs a media server and work in each app | Before 2027-01-03, when new features stop |
 | A reduced exercise if a path fails acceptance | Approve the ALFA plus LoRa fallback above, a one-node exercise, or hold the date ([BEARER-ACCEPTANCE](BEARER-ACCEPTANCE.md)) | All three paths are required; any failure needs your recorded approval | By the freeze, 2027-01-19 |
-| Power | Wall power, or the USB-C power bank routine, which is unverified (O-11) | Runtime and recovery after a swap are unknown; low-battery handover (B-26) needs a battery that reports charge | By the rehearsal, 2027-01-16 |
+| Power | Batteries, ordered later (Program Owner, 2026-12-27). The USB-C power bank routine is unverified (O-11), and both nodes ran short of power on the bench | Runtime and recovery after a swap are unknown; low-battery handover (B-26) needs a battery that reports charge | By the rehearsal, 2027-01-16 |
 | Revision 4 findings | V-01 to V-18 and the 18 revision 4 findings are kept open until the original list is available | Unknown items may still be open | When you can share the list |
 
 ## 3. Decisions made that carry risk
@@ -81,7 +86,7 @@ further:
 | HaLow driver and boot path ran on two bench nodes from 2026-12-25; no real phone, range or enclosure test yet (O-15, B-13) | HaLow may not form, or not come back after a restart | O-15; the fallback decision above |
 | A client joins by radio only in simulation (B-13 step 4) | The join code has not met a real HaLow HAT or ALFA adapter | Join by cable; O-15 and bearer acceptance test the radio join |
 | The join cable as a second path: fixed in simulation on 2026-12-18 (#316) | Unproven on hardware | Bearer acceptance D9 |
-| The ALFA Wi-Fi path (B-24) | Run between the two nodes on channel 36 | N3 and D2 |
+| The ALFA Wi-Fi path (B-24) | Runs between the two nodes on channel 36 since 2026-12-25, a few feet apart. Range is unknown | N3 and D2; the range walk, by 2027-01-09 |
 | Radio firmware 2.7.26 role behaviour (O-3) | If wrong, the radio settings in the guide are wrong | O-3 on the bench |
 | A real Android phone | Wi-Fi and GPS on a real phone, mobile data drawing it off the Wi-Fi, and battery saving are untested. O-4 runs on emulators by the Program Owner's choice (2026-12-26) | A check at a rehearsal if someone brings one |
 | A real iPhone with iTAK (O-5) | Joining, offline maps and chat are only partly tried | O-5; mobile data off |

@@ -30,6 +30,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import socket
+import ssl
 import threading
 import time
 from collections.abc import Callable
@@ -51,8 +52,9 @@ CALLS = frozenset(
 
 
 #: Seconds a closing session may take. The broker is on this host and answers in
-#: milliseconds; one that does not must not hold the process.
-FINISH_S = 5
+#: milliseconds, but not while 40 phones leave a slow Pi together: with 5 s, 17 of
+#: them kept their routes (BB-112). A process that waits costs only its memory.
+FINISH_S = 60
 
 
 class LoopChannel:
@@ -102,9 +104,17 @@ def hang_up(link: Any) -> None:  # noqa: ANN401
     Called on the broker loop's thread. OpenTAKServer closed the session from there,
     and closing a link that is already dead raised an error that ended the broker's
     connection first: 12 of 20 phones that left together stayed "connected" (BB-102).
+
+    The socket under the TLS layer is shut, not the layer. Python's
+    ``SSLSocket.shutdown`` also drops the layer ("self._sslobj = None"), and the
+    next read then returned what had arrived still encrypted. That crashed the
+    reader before it could end the session, and the phone's routes stayed (BB-112).
     """
     with contextlib.suppress(OSError):
-        link.shutdown(socket.SHUT_RDWR)
+        if isinstance(link, ssl.SSLSocket):
+            socket.socket.shutdown(link, socket.SHUT_RDWR)
+        else:
+            link.shutdown(socket.SHUT_RDWR)
 
 
 def end_session(
