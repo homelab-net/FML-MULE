@@ -15,6 +15,16 @@ from uuid import uuid4
 from xml.etree.ElementTree import Element, ParseError, SubElement, fromstring, tostring
 
 PLATFORM = "FML Browser"
+#: OpenTAKServer 1.8.4 puts people who are in no group in this one (cot_parser.py:
+#: "Default to the __ANON__ group if the user doesn't belong to any IN groups"), so
+#: they all hear each other. The browser map does the same (B-67).
+NO_GROUP = "__ANON__"
+NO_GROUP_ROUTE = NO_GROUP + ".OUT"
+#: In a history grant: any account that is in no group.
+ANY_ACCOUNT = "*"
+#: The LoRa gateway's sessions (fml-lora-gw.py, GW_PLATFORM). It speaks for people
+#: who have only a radio, so its messages carry another person's UID.
+GATEWAY = "FML-LORA-GW"
 MIN_INTERVAL = 30
 CHAT_INTERVAL = 2
 CHAT_RATE_CAPACITY = 1024
@@ -102,6 +112,11 @@ def event_xml(
     )
     detail = SubElement(event, "detail")
     SubElement(detail, "contact", callsign=callsign)
+    # Without <takv>, OpenTAKServer 1.8.4 (cot_parser.py, parse_marker) also stores
+    # a person as a map marker, and every map draws them twice.
+    SubElement(
+        detail, "takv", device="Browser", platform=PLATFORM, os="Browser", version="1"
+    )
     SubElement(detail, "precisionlocation", geolocationsrc="Browser")
     return tostring(event, encoding="unicode")
 
@@ -192,9 +207,25 @@ def group_keys(names: list[str]) -> set[str]:
     }
 
 
+def routes(names: list[str]) -> set[str]:
+    """Return where someone in these groups hears chat; in none, with everyone."""
+    return group_keys(names) if names else {NO_GROUP_ROUTE}
+
+
+def active_names(rows: list[tuple[str, bool]], *, receiving: bool) -> list[str]:
+    """Return the enabled groups among (name, enabled) memberships.
+
+    Someone whose every group is switched off sends to everyone but hears nobody, as
+    in OpenTAKServer 1.8.4: cot_parser.py looks for enabled groups, EudHandler.py for
+    any. NO_GROUP by name is never a route (group_keys), so it stands for "nobody".
+    """
+    names = [name for name, enabled in rows if enabled]
+    return [NO_GROUP] if receiving and rows and not names else names
+
+
 def can_send(names: list[str]) -> bool:
     """Use the same explicit send groups for discovery and publication."""
-    return bool(names) and len(group_keys(names)) == len(set(names))
+    return len(group_keys(names)) == len(set(names))
 
 
 def browser_actions(
@@ -210,7 +241,7 @@ def browser_actions(
     if config.get("FTX_BROWSER_GROUP_CHAT_ENABLED") is True:
         if can_send(send):
             actions.append("send")
-        if group_keys(receive):
+        if routes(receive):
             actions.append("receive")
             if config.get("FTX_BROWSER_HISTORY_ENABLED") is True and history_ready:
                 actions.append("history")
@@ -237,10 +268,23 @@ def chat_recipient(payload: object) -> tuple[str, str]:
     return uid, chat_text({"text": payload["text"]})
 
 
+def envelope_uid(body: bytes) -> str:
+    """Return whose connection a message came in on, or nothing."""
+    try:
+        envelope = json.loads(body)
+    except ValueError:
+        return ""
+    uid = envelope.get("uid") if isinstance(envelope, dict) else None
+    return uid if isinstance(uid, str) else ""
+
+
 def received_group_message(
-    body: bytes, recipient: tuple[str, str] | None = None
+    body: bytes, recipient: tuple[str, str] | None = None, *, relayed: bool = False
 ) -> dict[str, str] | None:
-    """Project broadcast or explicitly addressed native chat, never raw CoT."""
+    """Project broadcast or explicitly addressed native chat, never raw CoT.
+
+    relayed: the sender is the LoRa gateway, which speaks for other people.
+    """
     if len(body) > 32768:
         return None
     try:
@@ -274,6 +318,8 @@ def received_group_message(
         )
         if any(len(event.findall(path)) != 1 for path in paths):
             return None
+        if relayed:
+            sender = group.get("uid0") or ""
         if group.get("uid0") != sender or not sender or len(sender) > 255:
             return None
         destinations = event.findall(".//dest")
@@ -312,6 +358,7 @@ def received_group_message(
             "id": uid,
             "sender_uid": sender,
             "text": chat_text({"text": remarks.text}),
+            "time": event.get("time", "")[:32],
         }
     except (ParseError, ValueError, UnicodeError, RecursionError):
         return None
@@ -320,8 +367,11 @@ def received_group_message(
 HISTORY_LIMIT = 128
 
 
-def history_account_key(user: object) -> str | None:
-    """Bind a grant to an active ordinary account, not a reusable username."""
+def history_account_key(user: object, *, gateway: bool = False) -> str | None:
+    """Bind a grant to an active ordinary account, not a reusable username.
+
+    gateway: also the LoRa gateway's account, as a sender.
+    """
     if (
         user is None
         or not user.active
@@ -329,7 +379,7 @@ def history_account_key(user: object) -> str | None:
         or user.has_role("administrator")
         or not user.fs_uniquifier
         or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", user.username or "")
-        or user.username.lower().startswith("gw_")
+        or (user.username.lower().startswith("gw_") and not gateway)
     ):
         return None
     return hashlib.sha256(user.fs_uniquifier.encode()).hexdigest()
@@ -350,29 +400,31 @@ def history_senders_current(
 
 
 def history_groups(user_id: int, direction: str) -> dict[str, str]:
-    """Return only bounded explicit enabled native group memberships."""
+    """Return bounded explicit enabled native group memberships, else NO_GROUP."""
     from opentakserver.extensions import db
     from opentakserver.models.Group import Group
     from opentakserver.models.GroupUser import GroupUser
     from sqlalchemy import select
 
     query = (
-        select(Group)
+        select(Group, GroupUser.enabled)
         .join(GroupUser, GroupUser.group_id == Group.id)
-        .where(
-            GroupUser.user_id == user_id,
-            GroupUser.direction == direction,
-            GroupUser.enabled.is_(True),
-        )
+        .where(GroupUser.user_id == user_id, GroupUser.direction == direction)
         .limit(HISTORY_LIMIT + 1)
     )
-    rows = db.session.execute(query).scalars().all()
+    rows = db.session.execute(query).all()
     if len(rows) > HISTORY_LIMIT:
         return {}
+    names = active_names(
+        [(group.name, bool(enabled)) for group, enabled in rows],
+        receiving=direction == Group.OUT,
+    )
+    if not names:
+        return {NO_GROUP_ROUTE: NO_GROUP}
     return {
         group.name + ".OUT": history_group_key(group)
-        for group in rows
-        if group.name + ".OUT" in group_keys([group.name])
+        for group, enabled in rows
+        if enabled and group.name + ".OUT" in group_keys([group.name])
     }
 
 
@@ -392,7 +444,8 @@ def capture_history_route(
     sender = db.session.execute(
         select(EUD).where(EUD.uid == uid, EUD.user_id == user_id)
     ).scalar_one_or_none()
-    sender_key = history_account_key(sender.user) if sender else None
+    relayed = bool(sender and sender.platform == GATEWAY)
+    sender_key = history_account_key(sender.user, gateway=relayed) if sender else None
     if not sender_key:
         return None
     send_groups = history_groups(user_id, Group.IN)
@@ -400,10 +453,14 @@ def capture_history_route(
         return None
     audience = []
     if exchange == "groups":
-        message = received_group_message(body.encode())
+        message = received_group_message(body.encode(), relayed=relayed)
         group_key = send_groups.get(routing_key)
         if message is None or group_key is None:
             return None
+        if group_key == NO_GROUP:
+            audience.append(
+                {"account": ANY_ACCOUNT, "groups": [NO_GROUP], "target": None}
+            )
         query = (
             select(User, Group)
             .select_from(User)
@@ -448,11 +505,11 @@ def capture_history_route(
         if message is None or key is None or not common:
             return None
         audience.append({"account": key, "groups": common, "target": target.uid})
-    if message["sender_uid"] != uid or not audience:
+    if (message["sender_uid"] != uid and not relayed) or not audience:
         return None
     return {
         "id": message["id"],
-        "sender_uid": uid,
+        "sender_uid": message["sender_uid"],
         "sender": sender_key,
         "kind": "group" if exchange == "groups" else "direct",
         "audience": audience,
@@ -506,7 +563,9 @@ def history_grant_allows(
     if len(audience) > HISTORY_LIMIT:
         return False
     for entry in audience:
-        if not isinstance(entry, dict) or entry.get("account") != account_key:
+        if not isinstance(entry, dict) or entry.get("account") not in (
+            {account_key, ANY_ACCOUNT} if kind == "group" else {account_key}
+        ):
             continue
         groups = entry.get("groups")
         if (
@@ -560,15 +619,14 @@ def register_position_route(blueprint: object) -> None:
 
     def membership_names(user_id: int, direction: str) -> list[str]:
         query = (
-            select(Group.name)
+            select(Group.name, GroupUser.enabled)
             .join(GroupUser, GroupUser.group_id == Group.id)
-            .where(
-                GroupUser.user_id == user_id,
-                GroupUser.direction == direction,
-                GroupUser.enabled.is_(True),
-            )
+            .where(GroupUser.user_id == user_id, GroupUser.direction == direction)
         )
-        return list(db.session.execute(query).scalars().all())
+        return active_names(
+            [(name, bool(enabled)) for name, enabled in db.session.execute(query)],
+            receiving=direction == Group.OUT,
+        )
 
     def active_participant(user_id: int) -> bool:
         user = db.session.execute(
@@ -611,7 +669,7 @@ def register_position_route(blueprint: object) -> None:
             ) is not True or not active_participant(user_id):
                 return set(), None
             return (
-                group_keys(membership_names(user_id, Group.OUT)),
+                routes(membership_names(user_id, Group.OUT)),
                 browser_identity(user_id),
             )
         finally:
@@ -621,8 +679,8 @@ def register_position_route(blueprint: object) -> None:
         if sender_id == recipient_id or not active_participant(recipient_id):
             return False
         return bool(
-            group_keys(membership_names(sender_id, Group.IN))
-            & group_keys(membership_names(recipient_id, Group.OUT))
+            routes(membership_names(sender_id, Group.IN))
+            & routes(membership_names(recipient_id, Group.OUT))
         )
 
     def unique_aliases(uid: str, callsign: str) -> bool:
@@ -693,6 +751,14 @@ def register_position_route(blueprint: object) -> None:
         response.headers["Cache-Control"] = "no-store"
         return response, 200
 
+    @blueprint.route("/api/ftx/browser/who", methods=["GET"])
+    @auth_required()
+    def browser_who() -> tuple[str, int, dict[str, str]]:
+        """Tell nginx who asks for live video; it never passes this to a browser."""
+        if not active_participant(current_user.id):
+            return "", 403, {}
+        return "", 204, {"X-FTX-Who": current_user.username}
+
     @blueprint.route("/api/ftx/browser/access", methods=["GET"])
     @auth_required()
     def browser_access() -> tuple[Response, int]:
@@ -735,7 +801,7 @@ def register_position_route(blueprint: object) -> None:
         if user is None or not active_participant(user.id):
             db.session.rollback()
             return jsonify({"success": False, "error": "Not permitted"}), 403
-        if not group_keys(membership_names(user.id, Group.OUT)):
+        if not routes(membership_names(user.id, Group.OUT)):
             db.session.rollback()
             return jsonify({"success": False, "error": "Receive group required"}), 403
         matches = (
@@ -749,7 +815,7 @@ def register_position_route(blueprint: object) -> None:
             db.session.add(
                 EUD(
                     uid="fml-web-" + str(uuid4()),
-                    callsign="browser-" + user.username,
+                    callsign=user.username + " (web)",
                     platform=PLATFORM,
                     device="Browser",
                     user_id=user.id,
@@ -801,7 +867,7 @@ def register_position_route(blueprint: object) -> None:
         eud = db.session.execute(select(EUD).where(EUD.uid == uid)).scalar_one_or_none()
         if eud is None or not eud.user_id:
             return None
-        key = history_account_key(eud.user)
+        key = history_account_key(eud.user, gateway=True)
         if not key:
             return None
         return key, frozenset(history_groups(eud.user_id, Group.IN).values())
@@ -850,7 +916,7 @@ def register_position_route(blueprint: object) -> None:
                 continue
             if not sender.user_id:
                 continue
-            sender_key = history_account_key(sender.user)
+            sender_key = history_account_key(sender.user, gateway=True)
             if not sender_key:
                 continue
             send_groups = set(history_groups(sender.user_id, Group.IN).values())
@@ -874,6 +940,8 @@ def register_position_route(blueprint: object) -> None:
                         "id": row.uid,
                         "sender": sender.callsign or sender.uid,
                         "text": text,
+                        "time": row.timestamp.replace(tzinfo=UTC).isoformat(),
+                        "mine": sender.uid == identity[0],
                         "kind": grant["kind"],
                     }
                 )
@@ -918,8 +986,10 @@ def register_position_route(blueprint: object) -> None:
             connection = None
             try:
                 connection, channel = get_blocking_rabbitmq_channel()
+                # One for each open map: a page that is loaded again, or a second
+                # device, must not wait until the first is noticed to be gone.
                 queue = channel.queue_declare(
-                    queue=f"ftx-browser-chat-{user_id}",
+                    queue=f"ftx-browser-chat-{user_id}-{uuid4().hex}",
                     exclusive=True,
                     auto_delete=True,
                     arguments={"x-max-length": 64, "x-message-ttl": 30000},
@@ -934,12 +1004,15 @@ def register_position_route(blueprint: object) -> None:
                 for method, _properties, body in channel.consume(
                     queue, auto_ack=True, inactivity_timeout=1
                 ):
-                    # Re-read enabled membership and account status even on idle.
-                    # Do not hold a database transaction while waiting on AMQP.
-                    if receive_state(user_id) != (keys, identity):
+                    # Re-read enabled membership and account status before every
+                    # message, and on idle with each heartbeat: every open map
+                    # does this. No transaction is held while waiting on AMQP.
+                    now = monotonic()
+                    if (method is not None or now >= next_heartbeat) and (
+                        receive_state(user_id) != (keys, identity)
+                    ):
                         yield "event: revoked\ndata: {}\n\n"
                         return
-                    now = monotonic()
                     if now >= deadline:
                         yield "event: renew\ndata: {}\n\n"
                         return
@@ -954,15 +1027,17 @@ def register_position_route(blueprint: object) -> None:
                             continue
                     elif method.exchange != "groups" or method.routing_key not in keys:
                         continue
-                    message = received_group_message(body, identity if direct else None)
-                    if message is None:
-                        continue
                     try:
                         sender = db.session.execute(
-                            select(EUD).where(EUD.uid == message["sender_uid"])
+                            select(EUD).where(EUD.uid == envelope_uid(body))
                         ).scalar_one_or_none()
+                        relayed = bool(sender and sender.platform == GATEWAY)
+                        message = received_group_message(
+                            body, identity if direct else None, relayed=relayed
+                        )
                         if (
-                            sender is None
+                            message is None
+                            or sender is None
                             or sender.user_id is None
                             or not sender.user
                             or not sender.user.active
@@ -970,14 +1045,21 @@ def register_position_route(blueprint: object) -> None:
                             or (
                                 not direct
                                 and method.routing_key
-                                not in group_keys(
+                                not in routes(
                                     membership_names(sender.user_id, Group.IN)
                                 )
                             )
                         ):
                             continue
                         # Resolve the displayed label from the existing EUD.
+                        if relayed:
+                            sender = db.session.execute(
+                                select(EUD).where(EUD.uid == message["sender_uid"])
+                            ).scalar_one_or_none()
+                            if sender is None:
+                                continue
                         message["sender"] = sender.callsign or sender.uid
+                        message["mine"] = sender.uid == identity[0]
                         del message["sender_uid"]
                         message["kind"] = "direct" if direct else "group"
                     finally:
@@ -1067,7 +1149,7 @@ def register_position_route(blueprint: object) -> None:
             # Messaging must not require disclosing a location.
             eud = EUD(
                 uid="fml-web-" + str(uuid4()),
-                callsign="browser-" + user.username,
+                callsign=user.username + " (web)",
                 platform=PLATFORM,
                 device="Browser",
                 user_id=user.id,
@@ -1078,15 +1160,10 @@ def register_position_route(blueprint: object) -> None:
         except IntegrityError:
             db.session.rollback()
             return jsonify({"success": False, "error": "Identity conflict"}), 409
-        body = json.dumps(
-            {
-                "uid": eud.uid,
-                "user_id": user.id,
-                "cot": group_chat_xml(
-                    eud.uid, eud.callsign, message, datetime.now(UTC), recipient
-                ),
-            }
+        cot = group_chat_xml(
+            eud.uid, eud.callsign, message, datetime.now(UTC), recipient
         )
+        body = json.dumps({"uid": eud.uid, "user_id": user.id, "cot": cot})
         try:
             connection, channel = get_blocking_rabbitmq_channel()
             try:
@@ -1104,7 +1181,9 @@ def register_position_route(blueprint: object) -> None:
                 connection.close()
         except (pika.exceptions.AMQPError, OSError):
             return jsonify({"success": False, "error": "Queue unavailable"}), 503
-        return jsonify({"success": True}), 202
+        # The page shows it at once, and knows it when it comes back by this.
+        sent = fromstring(cot).get("uid")  # noqa: S314 (made here, just now)
+        return jsonify({"success": True, "id": sent}), 202
 
     @blueprint.route("/api/ftx/browser/position", methods=["POST"])
     @auth_required()
@@ -1165,7 +1244,7 @@ def register_position_route(blueprint: object) -> None:
         if eud is None:
             eud = EUD(
                 uid="fml-web-" + str(uuid4()),
-                callsign="browser-" + user.username,
+                callsign=user.username + " (web)",
                 platform=PLATFORM,
                 device="Browser",
                 user_id=user.id,

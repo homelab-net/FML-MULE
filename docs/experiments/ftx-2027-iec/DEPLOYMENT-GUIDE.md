@@ -898,12 +898,20 @@ callsign for each device. Client selection grants no permissions.
 The portal links to the existing OTS login and map routes (Epic 3.1).
 Sign in with an ordinary exercise account and open the participant map.
 It draws the node's own maps and asks the internet for nothing.
-The browser offers experimental single-fix check-in and unified live
-GeoChat, disabled by default. Sending needs enabled native IN membership.
-Receiving needs enabled native OUT membership. Connect live chat, refresh
-contacts and choose a group or eligible device before sending. Messages missed while disconnected
-are not replayed. When live reception is connected, bounded recovery
-attempts are automatic; connect manually if recovery is exhausted.
+Three buttons sit at the bottom of the map:
+
+- **Chat** opens the conversation with everyone. It connects by itself, reads
+  the recent messages, and marks the button with how many are unread. **To**
+  picks one person instead. People who use a TAK app read and write the same
+  conversation. If the administrator makes groups in OpenTAKServer, a group's
+  chat stays in the group.
+- **Share location** sends where the person is now, once, to everyone. It does
+  not follow them. A TAK app does.
+- **Live video** is there only when the administrator turned it on; see
+  [Live video](#live-video-b-51).
+
+A message sent while the phone was away is read again when it returns, as long
+as it is among the last 64.
 The line at the top left says whether the map is connected and whether
 positions may be old. Each person is drawn at their latest stored position
 as soon as the map opens, those who have dropped off included, with how long
@@ -911,18 +919,14 @@ ago it was beside the name ("10 min ago"). A name alone means a position from
 the last 120 seconds, a display choice and not a delivery guarantee.
 The map does not zoom out or in past the levels installed on the node.
 
-Chat and check-in are not shown unless the server allows them for the
-account, and the server checks every request again.
-Keep browser publication and chat off outside the disposable lab.
-Share one location checks current permission before prompting. If that
-check fails, the browser requests no fix. Canceling also requests no fix.
-The server checks the account again before accepting a submitted point.
-Local centering is a separate control.
+A button is not shown unless the server allows it for the account, and the
+server checks every request again. `ots_config.py` turns chat and sharing a
+location on (`FTX_BROWSER_*`). The administrator's own account gets neither.
 
-**Full screen** appears where the browser supports it; an iPhone does not,
-and its map still fills the page.
+The corner menu holds the map layers and **Full screen**, which appears where
+the browser supports it; an iPhone does not, and its map still fills the page.
 No OS kiosk lockdown or guaranteed iPhone fullscreen is provided.
-**My location** shows the person's own position to them only.
+**Find me** shows the person's own position to them only.
 Native apps must be installed before the exercise.
 Personal radios retain administrator-mediated channel onboarding as in the
 radio section above; no public channel key or separate OTS account is
@@ -942,7 +946,7 @@ such a node the archive by hand, on **both** nodes:
 
 ```sh
 sudo os/ftx-2027-iec/install.sh --configure \
-  --browser-ui "$PWD/ftx-browser-map-1.zip" \
+  --browser-ui "$PWD/ftx-browser-map-2.zip" \
   --browser-ui-sha256 "$(sed -n 's/^FTX_UI_SHA256=//p' os/ftx-2027-iec/install.sh)"
 ```
 
@@ -1202,6 +1206,37 @@ checks only that a certificate on 8443 is signed by its CA, so the wizard
 keeps a list of blocked accounts that the node's web server refuses
 (*lab-tested*). A block made in OpenTAKServer's own page reaches 8443 the next
 time the wizard's page is opened, so block from the wizard.
+
+### Live video (B-51)
+
+One person at a time shows everyone what their phone's camera sees. It is off
+until the administrator turns it on: setup page, **Live video**, **Turn on**.
+
+**To share:** on the map in the browser, **Live video**, **Share my camera**,
+check the picture, **Start**. The page says **You are live** and how many are
+watching. Sharing ends on **Stop**, after 30 seconds without a picture (a locked
+phone or another app), or after 15 minutes without a tap on **Keep sharing**. The
+administrator can stop it from the setup page.
+
+**To watch,** at most 8 people at once:
+
+| With | How | Tested |
+| --- | --- | --- |
+| The browser map | **Live video**, **Watch** | Chromium, `SIMULATED` |
+| ATAK | Menu, **Video**, the download button, the server, tick **Live camera**, **OK**. Then tap it. Once is enough: the entry stays | ATAK 5.5.1.8 on an emulator, `SIMULATED` |
+| iTAK | **Video Streams**, plus sign, **Download from Server**, **Live camera** | A test video by the same method on a real iPhone, not this entry |
+| WinTAK | **Live camera** from the server's video list | A test video by the same method on a real PC, not this entry |
+| TAK Aware, TAKX | The same address, `http://ots.<domain>/live/index.m3u8` | Not tested |
+
+WinTAK opens every video in its list to draw small pictures, so an open list
+counts as one person watching.
+
+There is no sound and the node records nothing, but someone who watches can
+record their own screen. Anyone on the exercise Wi-Fi can watch.
+
+Video runs on the TAK host over the ALFA link. When only HaLow or LoRa connects
+the nodes, it stays off and the page says why. After a takeover the new host
+offers it, and the person sharing taps **Start** again.
 
 ## 9. Offline maps on phones (*untested on phones*)
 

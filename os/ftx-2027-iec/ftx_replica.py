@@ -80,6 +80,7 @@ CONF_FILES = (
     "blocked-users.map",
     "pins-iphone-only",
     "team-marker.json",
+    "video.json",
     "meshtastic-url.txt",
 )
 #: The setup wizard's node list and exercise code, and where each node was last

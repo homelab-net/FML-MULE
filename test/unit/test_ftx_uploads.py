@@ -148,7 +148,13 @@ def test_a_failed_upload_never_fails_the_copy_itself(tmp_path: Path) -> None:
 def test_the_tak_server_takes_no_upload_over_50_mb() -> None:
     """A node cannot tell which link another phone will fetch it over."""
     conf = Path(up.__file__).parent / "templates/nginx-ots.conf"
-    limits = [x.split()[1] for x in conf.read_text().splitlines() if "max_body" in x]
+    text = conf.read_text()
+    # A video request holds connection details only, never the picture.
+    head, _, rest = text.partition("location ~ ^/video/")
+    video, _, tail = rest.partition("\n    }\n")
+    assert "client_max_body_size 64k;" in video
+    lines = (head + tail).splitlines()
+    limits = [x.split()[1] for x in lines if "max_body" in x]
     # nginx reads "50M" as 52,428,800 bytes, which HaLow would then never carry.
     assert limits == [f"{up.HALOW_MAX_BYTES};"] * 2
 

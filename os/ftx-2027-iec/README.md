@@ -34,6 +34,9 @@ change any production decision. Every place it departs from one is listed in
 | `requirements-ots.in`, `requirements-ots.txt`, `requirements-ots-build.txt` | The TAK host's Python packages, and the tools to build its four source-only ones, pinned by version and hash; generated, not hand-edited. |
 | `ftx_go.py` | On every node, the common page `http://go.ftx.lan`: sends each device to its next step (setup, status, join, or the browser map), and answers a phone's internet check so a page that says where to go opens by itself (B-34). |
 | `ftx_closeup.py` | On every node, map tiles closer than the stored ones, enlarged from the deepest stored tile, so a map goes soft up close and not blank (BB-87). |
+| `ftx_video.py` | On the TAK host, live video from one phone at a time (B-51): who may share, for how long, who may watch, and the switch on the setup page. Runs MediaMTX only while video is on. |
+| `patch-ots-video.py` | Lists **Live camera** in the TAK apps' video lists while video is on. |
+| `ftx-map-tools.ts`, `ftx-live-video.ts`, `ftx-participant.css` | The browser map's chat, sharing a location, live video, and look. `patch-ots-map.mjs` builds them in. |
 | `ftx_leases.py` | On every node, compares phones' address records with the other nodes and drops this node's older one, so a phone keeps its address when it walks between nodes (BB-83). |
 | `ftx_ap_health.py` | On every node, every 30 s: is the access point's radio up, does hostapd answer, is the access point enabled. Restarts it after about a minute bad (at most three times in 15 minutes) and feeds the status page's "Wi-Fi taking phones" row (BB-42). |
 | `ftx_ap_left.py` | On every node, every 30 s: removes phones that left without a word from the access point's list, or it refuses them when they come back (BB-74). |

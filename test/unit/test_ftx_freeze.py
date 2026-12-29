@@ -66,7 +66,12 @@ def test_the_published_browser_map_was_built_from_this_source() -> None:
     pins = dict(re.findall(r"^(FTX_UI\w*)=(\S+)$", INSTALL, re.M))
     source = b"".join(
         (FTX / name).read_bytes()
-        for name in ("patch-ots-map.mjs", "ftx-participant.css")
+        for name in (
+            "patch-ots-map.mjs",
+            "ftx-participant.css",
+            "ftx-map-tools.ts",
+            "ftx-live-video.ts",
+        )
     )
     assert hashlib.sha256(source).hexdigest() == pins["FTX_UI_INPUTS"], (
         "publish a new browser map: see tools/build-ftx-ui.sh"

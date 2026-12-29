@@ -1747,6 +1747,7 @@ import ftx_points  # noqa: E402
 import ftx_radio  # noqa: E402
 import ftx_start_page  # noqa: E402
 import ftx_team  # noqa: E402
+import ftx_video  # noqa: E402
 import ftx_wan  # noqa: E402
 from ftx_ap import (  # noqa: E402
     AP_OPEN,
@@ -4201,6 +4202,7 @@ class Wizard:
         out.append(self._heard_html(csrf))
         out.append(self._pins_for_html(csrf))
         out.append(ftx_team.card(self.conf, csrf) if self.conf else "")
+        out.append(ftx_video.card(self.conf, csrf) if self.conf else "")
         out.append('<a class=go href="radios">Set up radios by USB</a>')
         return "".join(out)
 
@@ -4339,6 +4341,16 @@ class Wizard:
             if on
             else "Phones stop getting internet within 20 seconds."
         )
+
+    def video(self, form: dict[str, str]) -> str:
+        """Turn live video on or off by the root step, or stop who is sharing."""
+        what = form.get("video", "")
+        if what == "stop":
+            return ftx_video.stop_now()
+        if what not in ("on", "off"):
+            return "Live video was not changed. Use the buttons on this page."
+        self.request({"video": what == "on"})
+        return f"Live video is {what}. It takes effect within a few seconds."
 
     def refuse(self, form: dict[str, str]) -> str:
         """Ask the root step to refuse or allow one radio at the gateway."""
@@ -5446,6 +5458,8 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "team-marker":
                     note = html.escape(wiz.team_marker(form))
                     return self._host(wiz.home(csrf, note))
+                if action == "video":
+                    return self._host(wiz.home(csrf, html.escape(wiz.video(form))))
                 if action == "start-points":
                     try:
                         note = html.escape(wiz.start_page.act(form))
@@ -5641,6 +5655,14 @@ def main(argv: list[str]) -> int:
                 ftx_team.write(a.conf, body["team_marker"])
             except ValueError as e:
                 print(f"team marker refused: {e}", file=sys.stderr)
+                return 1
+            return 0
+        if "video" in body:
+            req.unlink()
+            try:
+                ftx_video.write(a.conf, body["video"])
+            except ValueError as e:
+                print(f"live video refused: {e}", file=sys.stderr)
                 return 1
             return 0
         if "refuse_radios" in body:

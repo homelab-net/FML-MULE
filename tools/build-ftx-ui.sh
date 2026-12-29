@@ -44,7 +44,7 @@ printf '%s\n' "$commit" >dist/.fml-local-maps
 cat >dist/SOURCE.txt <<EOF
 These pages are OpenTAKServer-UI, licensed under GPL-3.0 (LICENSE.txt).
 Source: https://github.com/brian7704/OpenTAKServer-UI at $commit,
-changed by os/ftx-2027-iec/patch-ots-map.mjs and ftx-participant.css in
+changed by patch-ots-map.mjs, ftx-participant.css, ftx-map-tools.ts and ftx-live-video.ts (os/ftx-2027-iec) in
 https://github.com/homelab-net/FML-MULE and built by tools/build-ftx-ui.sh.
 EOF
 # Fixed dates and order, so the same pages always make the same archive.

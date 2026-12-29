@@ -92,19 +92,23 @@ cert() {
   echo a >"$site/a.py"
   echo p >"$HERE/patch-ots-position.py"
   echo f >"$HERE/patch-ots-files.py"
-  printf '#!/bin/sh\ncase $1 in *files.py) echo files ;; *) echo patched ;; esac >>"%s"\nexit "${PATCH_RC:-0}"\n' "$CALLS" >"$PREFIX/ots-venv/bin/python"
+  echo v >"$HERE/patch-ots-video.py"
+  all="patch-ots-position.py,patch-ots-files.py,patch-ots-video.py,"
+  printf '#!/bin/sh\nbasename "$1" >>"%s"\nexit "${PATCH_RC:-0}"\n' "$CALLS" >"$PREFIX/ots-venv/bin/python"
   chmod +x "$PREFIX/ots-venv/bin/python"
   ots_patch
   ots_patch
-  [ "$(calls)" = "patched,files," ]
+  [ "$(calls)" = "$all" ]
   echo b >"$site/a.py"
   ots_patch
   echo q >"$HERE/patch-ots-position.py"
   ots_patch
   echo g >"$HERE/patch-ots-files.py"
   ots_patch
+  echo q >"$HERE/patch-ots-video.py"
   ots_patch
-  [ "$(calls)" = "patched,files,patched,files,patched,files,patched,files," ]
+  ots_patch
+  [ "$(calls)" = "$all$all$all$all$all" ]
   rm "$site/a.py"
   export PATCH_RC=1
   run bash -c "$(declare -f ots_patch); set -e; PREFIX='$PREFIX' HERE='$HERE' site='$site'; ots_patch"

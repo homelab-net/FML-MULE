@@ -54,6 +54,8 @@ def test_position_values_and_server_event() -> None:
     assert 'stale="2026-01-01T00:02:00.000Z"' in event
     assert 'lat="1.0"' in event
     assert 'lon="2.0"' in event
+    # Without it the server stores the person as a map marker too.
+    assert f'platform="{position.PLATFORM}"' in event.split("<takv")[1]
 
 
 @pytest.mark.parametrize(
@@ -132,9 +134,10 @@ def test_access_is_directional_and_never_discloses_group_names() -> None:
     }
     actions = position.browser_actions
     assert actions({}, ["A"], ["A"], True) == []
-    assert actions(config, [], [], True) == []
-    assert actions(config, ["A"], [], True) == ["send"]
-    assert actions(config, [], ["A"], False) == ["receive"]
+    # In no group, as everyone is unless the administrator makes groups.
+    assert actions(config, [], [], True) == ["send", "receive", "history"]
+    assert actions(config, ["A"], ["__ANON__"], True) == ["send"]
+    assert actions(config, ["*"], ["A"], False) == ["receive"]
     assert actions(config, ["A"], ["A"], True) == ["send", "receive", "history"]
     assert actions(config, ["A", "*"], ["__ANON__"], True) == []
     assert actions({"FTX_BROWSER_POSITION_ENABLED": True}, [], [], False) == [
@@ -163,7 +166,7 @@ def test_receive_projects_only_plain_broadcast_message() -> None:
     assert result["id"].startswith("GeoChat.synthetic-sender.")
     assert result["sender_uid"] == "synthetic-sender"
     assert result["text"] == "a < b & c"
-    assert set(result) == {"id", "sender_uid", "text"}
+    assert set(result) == {"id", "sender_uid", "text", "time"}
 
 
 @pytest.mark.parametrize(
@@ -398,3 +401,43 @@ def test_a_stored_position_reads_like_a_live_one() -> None:
     assert fix["timestamp"] == "2026-12-27T18:40:31.769926Z"
     assert (fix["device_uid"], fix["latitude"]) == ("ANDROID-1", 38.86)
     assert set(fix) == set(row)
+
+
+def test_people_in_no_group_share_one_route_and_groups_stay_apart() -> None:
+    assert position.routes([]) == {"__ANON__.OUT"}
+    assert position.routes(["A"]) == {"A.OUT"}
+    assert not position.routes([]) & position.routes(["A"])
+    # An unusable group name never falls back to everyone.
+    assert position.routes(["any.*"]) == set()
+
+
+def test_only_the_gateway_may_speak_for_someone_else() -> None:
+    envelope = json.dumps({"uid": "gateway", "cot": _broadcast()}).encode()
+    assert position.envelope_uid(envelope) == "gateway"
+    assert position.received_group_message(envelope) is None
+    message = position.received_group_message(envelope, relayed=True)
+    assert message is not None
+    assert message["sender_uid"] == "synthetic-sender"
+
+
+@pytest.mark.parametrize("body", [b"", b"[]", b"{", b'{"uid": 3}'])
+def test_envelope_uid_of_nonsense_is_nobody(body: bytes) -> None:
+    assert position.envelope_uid(body) == ""
+
+
+def test_someone_whose_groups_are_all_off_does_not_hear_everyone() -> None:
+    names = position.active_names
+    assert names([], receiving=True) == []
+    assert names([("A", True), ("B", False)], receiving=True) == ["A"]
+    assert position.routes(names([("A", False)], receiving=True)) == set()
+    assert position.routes(names([("A", False)], receiving=False)) == {"__ANON__.OUT"}
+
+
+def test_everyones_chat_is_history_for_everyone_but_never_a_private_one() -> None:
+    everyone = {"account": position.ANY_ACCOUNT, "groups": ["__ANON__"], "target": None}
+    grant = {"kind": "group", "sender": "s", "audience": [everyone]}
+    allows = position.history_grant_allows
+    assert allows(grant, "anyone", "s", {"__ANON__"}, {"__ANON__"}, "browser")
+    assert not allows(grant, "in-a-group", "s", {"g"}, {"__ANON__"}, "browser")
+    private = grant | {"kind": "direct", "audience": [everyone | {"target": "browser"}]}
+    assert not allows(private, "anyone", "s", {"__ANON__"}, {"__ANON__"}, "browser")

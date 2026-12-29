@@ -53,24 +53,22 @@ test("map origin and catalog remain runtime-selectable", () => {
 });
 
 
-test("browser check-in requires explicit consent and uses one fix", () => {
+test("a location is shared once, by a button that says who will see it", () => {
   const result = patchMap(source);
   assert.match(result, /<BrowserCheckIn \/>/);
-  assert.match(result, /window\.confirm\(/);
-  assert.match(result, /getCurrentPosition\(/);
+  assert.match(result, /Everyone will see where you are now\. It is sent once, not followed\./);
   assert.doesNotMatch(result, /watchPosition\(/);
   assert.match(result, /\/api\/ftx\/browser\/position/);
-  assert.match(result, /delivery not confirmed/);
 });
 
 
-test("experimental group chat submits text only and does not claim receipt", () => {
+test("the screens use plain words", () => {
+  const tools = readFileSync(new URL("../../os/ftx-2027-iec/ftx-map-tools.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(tools, /\(lab\)|authoriz|native|'[^']*\b(stream|server|history|contacts)\b[^'/]*\.'/i);
   const result = patchMap(source);
   assert.match(result, /<BrowserGroupChat \/>/);
-  assert.match(result, /\/api\/ftx\/browser\/group-chat/);
-  assert.match(result, /Sending requires an enabled native send group/);
-  assert.match(result, /Accepted; delivery not confirmed/);
-  assert.match(result, /new TextEncoder\(\).encode\(text\).length > 255/);
+  assert.match(result, /toolPanel\('Chat', 'chat'\)/);
+  assert.match(result, /toolPanel\('Share location', 'location'\)/);
 });
 
 
@@ -104,22 +102,109 @@ test("participant kiosk uses explicit document fullscreen with graceful fallback
 });
 
 
-test("unified chat uses native group and direct endpoints with explicit recipient", () => {
-  const result = patchMap(source);
-  assert.match(result, /\/api\/ftx\/browser\/chat\/connect/);
-  assert.match(result, /\/api\/ftx\/browser\/chat\/contacts/);
-  assert.match(result, /\/api\/ftx\/browser\/direct-chat/);
-  assert.match(result, /recipient_uid: uid/);
-  assert.match(result, /Choose a recipient before sending/);
-  assert.match(result, /recipient.value = '__choose__'/);
-  assert.match(result, /new EventSource\('\/api\/ftx\/browser\/group-chat\/stream'\)/);
-  assert.match(result, /source.addEventListener\('revoked'/);
-  assert.match(result, /list.childElementCount > 64/);
-  assert.match(result, /row.textContent = \(item.kind/);
-  assert.match(result, /seen.has\(item.id\)/);
-  assert.match(result, /Missed messages are not replayed/);
-  assert.match(result, /signal.addEventListener\('abort'/);
-  assert.match(result, /toolPanel\('Chat \(lab\)', 'chat'\)/);
+const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
+const mapTools = stripTypeScriptTypes(
+  readFileSync(new URL("../../os/ftx-2027-iec/ftx-map-tools.ts", import.meta.url), "utf8"));
+
+// The chat code itself, with a pretend server, clock and page.
+function chatWorld(over = {}) {
+  const world = {posts: [], sources: [], timers: [], now: 0, ticks: [], page: {}, recent: [], reply: async () => ({data: {}})};
+  class Source {
+    constructor(path) { this.path = path; this.events = {}; world.sources.push(this); }
+    addEventListener(name, act) { this.events[name] = act; }
+    close() { this.closed = true; }
+    say(name, data = {}) { this.events[name]({data: JSON.stringify(data)}); }
+  }
+  const env = {
+    AbortController, TextEncoder, EventSource: Source, chatRetryDelay, participantMode: () => true,
+    performance: {now: () => world.now},
+    axios: {
+      isAxiosError: error => Boolean(error?.response),
+      post: async (path, body) => { world.posts.push([path, body]); return world.reply(path, body); },
+      get: async path => ({data: path.endsWith("history") ? {messages: world.recent} : {contacts: world.contacts ?? []}})
+    },
+    window: {
+      isSecureContext: true, EventSource: Source,
+      setTimeout: (act, wait) => world.timers.push({act, wait}), clearTimeout() {},
+      setInterval: act => { world.ticks.push(act); return 1; }, clearInterval() { world.ticks = []; }
+    },
+    document: {addEventListener: (name, act) => { world.page[name] = act; }, removeEventListener() {}},
+    ...over
+  };
+  vm.createContext(env);
+  vm.runInContext(mapTools, env);
+  return {world, env};
+}
+
+const line = (id, more = {}) => ({id, sender: "Ann", text: "hi", kind: "group", ...more});
+
+test("chat connects by itself, reads what was missed, and reconnects", async () => {
+  const {world, env} = chatWorld();
+  const heard = [], said = [];
+  const controller = new AbortController();
+  const chat = env.chatReception(controller.signal, (list, recent) => heard.push([list.map(m => m.id), recent]),
+    words => said.push(words));
+  world.recent = [line("old")];
+  chat.start();
+  chat.start();
+  await settle();
+  assert.equal(world.sources.length, 1, "starting twice makes one connection");
+  assert.equal(world.sources[0].path, "/api/ftx/browser/group-chat/stream");
+  world.sources[0].say("ready");
+  await settle();
+  world.sources[0].say("chat", line("new"));
+  world.sources[0].say("chat", {id: "bad"});
+  assert.equal(JSON.stringify(heard), JSON.stringify([[["old"], true], [["new"], false]]));
+  assert.equal(said.at(-1), "");
+  // A phone that slept: silence for 15 seconds is a lost connection.
+  world.now = 15000;
+  world.page.visibilitychange();
+  assert.equal(world.sources[0].closed, true);
+  assert.equal(said.at(-1), "Not connected. Trying again.");
+  world.timers.at(-1).act();
+  await settle();
+  assert.equal(world.sources.length, 2);
+  // Only connecting is ever posted by itself, never a message.
+  assert.deepEqual([...new Set(world.posts.map(post => post[0]))], ["/api/ftx/browser/chat/connect"]);
+  controller.abort();
+  assert.equal(world.sources[1].closed, true);
+  assert.equal(world.ticks.length, 0);
+});
+
+test("chat keeps trying while the MULE is away, but not when it is refused", async () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(chatRetryDelay),
+    [1000, 2000, 4000, 8000, 16000, null, null]);
+  const {world, env} = chatWorld();
+  world.reply = async () => { throw {response: {status: 502}}; };
+  const said = [];
+  const chat = env.chatReception(new AbortController().signal, () => {}, words => said.push(words));
+  chat.start();
+  await settle();
+  for (let i = 0; i < 7; i++) { world.timers.at(-1).act(); await settle(); }
+  assert.deepEqual(world.timers.map(timer => timer.wait),
+    [1000, 2000, 4000, 8000, 16000, 16000, 16000, 16000]);
+  world.reply = async () => { throw {response: {status: 403}}; };
+  world.timers.at(-1).act();
+  await settle();
+  assert.equal(world.timers.length, 8);
+  assert.match(said.at(-1), /not open to this account/);
+  world.reply = async () => ({data: {}});
+  chat.start();
+  await settle();
+  assert.equal(world.sources.length, 1, "opening chat again tries again");
+});
+
+test("messages are kept once, in order, and only the last 64", () => {
+  const {env} = chatWorld();
+  const ids = list => list.map(m => m.id).join();
+  assert.equal(ids(env.chatMerge([line("a"), line("b")], [line("b"), line("mine")])), "a,b,mine");
+  const many = Array.from({length: 70}, (_, i) => line(String(i)));
+  assert.equal(env.chatMerge(many, []).length, 64);
+  assert.equal(env.chatMerge(many, []).at(-1).id, "69");
+  assert.equal(env.chatMessage(line("x", {kind: "other"})), null);
+  assert.equal(env.chatMessage(line("x", {text: "a".repeat(256)})), null);
+  assert.equal(env.chatMessage(null), null);
+  assert.equal(env.chatMessage(line("x")).mine, false);
 });
 
 
@@ -150,24 +235,12 @@ test("an old position says how old it is", () => {
   assert.equal(positionLabel("ann", "Unknown age", null, now), "ann, time unknown");
 });
 
-test("chat recovery has bounded backoff and no automatic publication", () => {
-  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(chatRetryDelay),
-    [1000, 2000, 4000, 8000, 16000, null, null]);
-  const result = patchMap(source);
-  const chat = result.slice(result.indexOf("function attachGroupReception"),
-    result.indexOf("function BrowserGroupChat"));
-  assert.match(chat, /source.addEventListener\('heartbeat'/);
-  assert.match(chat, /source.addEventListener\('renew'/);
-  assert.match(chat, /performance.now\(\) - lastActivity >= 15000/);
-  assert.match(chat, /chatRetryDelay\(attempt\+\+\)/);
-  assert.match(chat, /Chat recovery exhausted/);
-  assert.match(chat, /401, 403, 409, 503/);
-  assert.match(chat, /window.clearInterval\(timer\)/);
-  assert.match(chat, /window.clearTimeout\(retryTimer\)/);
-  assert.match(chat, /generation/);
-  assert.doesNotMatch(chat, /\/api\/ftx\/browser\/position|\/api\/ftx\/browser\/direct-chat/);
-  assert.equal((chat.match(/axios\.post\(/g) || []).length, 1);
-  assert.match(chat, /\/api\/ftx\/browser\/chat\/connect/);
+test("chat never puts a message in the page as HTML, and says when one was not sent", () => {
+  assert.doesNotMatch(mapTools, /innerHTML|insertAdjacentHTML|outerHTML/);
+  assert.match(mapTools, /words\.textContent = m\.text/);
+  assert.match(mapTools, /encode\(text\)\.length > 255/);
+  assert.match(mapTools, /Not sent\. Tap Send to try again\./);
+  assert.match(mapTools, /The MULE did not answer\. If your message is not above, tap Send again\./);
 });
 
 const recoveryFixture = [
@@ -249,16 +322,6 @@ test("overlay refresh preserves concurrent updates and removes absent objects", 
   assert.doesNotMatch(result, /overlaysLoaded/);
 });
 
-test("recent history is bounded, read-only and cleared on disconnect", () => {
-  const result = patchMap(source);
-  assert.match(result, /axios.get\('\/api\/ftx\/browser\/chat\/history'/);
-  assert.match(result, /response.data.messages.slice\(0, 64\)/);
-  assert.match(result, /history.replaceChildren\(\)/);
-  assert.match(result, /current !== generation/);
-  assert.match(result, /Recent authorized history; not a complete archive/);
-  assert.match(result, /void loadHistory\(\)/);
-});
-
 test("access refresh removes old permissions and ignores a delayed reply after disconnect", async () => {
   const result = patchMap(source);
   const start = result.indexOf("const browserTasks =");
@@ -288,7 +351,6 @@ test("access refresh removes old permissions and ignores a delayed reply after d
   };
   const control = vm.runInNewContext(stripTypeScriptTypes(access) + "\naccessPanel()", env);
   const [note, list, refresh] = panel.nodes;
-  const settle = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.length, 0);
   events.toggle();
   calls[0].resolve({data: {actions: ["receive"]}});
@@ -311,21 +373,20 @@ test("access refresh removes old permissions and ignores a delayed reply after d
   assert.equal(events.disconnect, undefined);
 });
 
-test("location requires current access before consent, then at most one fix", async () => {
+test("location requires current access before the phone is asked, then at most one fix", async () => {
   const result = patchMap(source);
   const src = result.slice(result.indexOf("const browserTasks ="), result.indexOf("function accessPanel(")) +
-    result.slice(result.indexOf("function BrowserCheckIn()"),
-    result.indexOf("// Browser fallback with optional bounded"));
-  let calls = 0, dialogs = 0, allowed = true, reply = [], button, message, cleanup;
+    result.slice(result.indexOf("function BrowserCheckIn()"), result.indexOf("type ChatMessage ="));
+  let calls = 0, reply = [], button, message, cleanup;
   const wrapper = { open: true };
   const context = {
-    AbortController, socket: { connected: true },
+    AbortController, participantMode: () => true, socket: { connected: true },
     useMap: () => ({}),
     useEffect: effect => { cleanup = effect(); },
     L: { Control: class { addTo() { this.onAdd(); } remove() {} } },
-    toolPanel: () => ({ wrapper, panel: {append(b, s) { button = b; message = s; }} }),
+    toolPanel: () => ({ wrapper, panel: {append(s, b) { button = b; message = s; }} }),
     document: { createElement: () => ({setAttribute() {}}) },
-    window: { isSecureContext: true, confirm() { dialogs++; return allowed; } },
+    window: { isSecureContext: true },
     navigator: { geolocation: { getCurrentPosition(ok, deny) { calls++; deny(); } } },
     axios: { get: async path => {
       assert.equal(path, "/api/ftx/browser/access");
@@ -336,19 +397,13 @@ test("location requires current access before consent, then at most one fix", as
   vm.runInNewContext(stripTypeScriptTypes(src) + "\nBrowserCheckIn()", context);
   for (reply of [[], null, ["send"], "check-in", ["check-in", 1]]) {
     await button.onclick();
-    assert.equal(dialogs, 0);
     assert.equal(calls, 0);
     assert.equal(button.disabled, false);
   }
   reply = ["check-in"];
-  allowed = false;
-  await button.onclick();
-  assert.equal(dialogs, 1);
-  assert.equal(calls, 0);
-  allowed = true;
   await button.onclick();
   assert.equal(calls, 1);
-  assert.match(message.textContent, /permission denied/);
+  assert.match(message.textContent, /did not give its location/);
   const pending = button.onclick();
   cleanup();
   await pending;

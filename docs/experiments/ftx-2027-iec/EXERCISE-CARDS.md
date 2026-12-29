@@ -51,10 +51,20 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
 A teammate whose phone has lost its signal can look the same on the map as one who
 is standing still. Before you rely on where someone is, ask them.
 
-If using the approved browser fallback, open **Access** on the participant
-map to see your permissions. Select **Check again** after reconnecting.
-If access is unknown, ask the administrator. Keep using native TAK where
-available.
+**No TAK app?** Use the map in your browser. **Chat** talks to everyone, and
+**Share location** shows them where you are now, once. It does not follow you.
+
+### Live camera
+
+Only if the administrator turned it on. One person shares at a time.
+
+- **Share:** map in your browser, **Live video**, **Share my camera**, **Start**.
+  Keep the page open and the phone unlocked. **Stop** when you are done.
+- **Watch in the browser map:** **Live video**, **Watch**.
+- **Watch in ATAK:** menu, **Video**, the download button, the server, tick
+  **Live camera**, **OK**, then tap it.
+- **Watch in iTAK:** **Video Streams**, plus sign, **Download from Server**.
+- Everyone on this Wi-Fi can watch. Do not film anyone who has not agreed.
 
 ### Maps
 
@@ -107,7 +117,10 @@ Read this out, or hand it over, before anyone enrolls (CONOPS sections 55 to
 > refreshed every five minutes. The nodes' logs also record your phone's
 > network and hardware addresses and the pages and maps it asked for, and the
 > radio gateway logs the callsigns and radio numbers of messages it relays,
-> not their text. Nothing is sent to the internet. The exercise administrators
+> not their text. If live video is on, everyone on this Wi-Fi can watch the
+> camera someone shares. The network does not keep the video, but a person
+> watching can record their own screen.
+> Nothing is sent to the internet. The exercise administrators
 > can see all of it. The exercise record stays on the TAK host for 30 days
 > after the exercise ends, then it is deleted; the backup node's copy is
 > deleted when the exercise ends. Your own phone and radio keep their own
