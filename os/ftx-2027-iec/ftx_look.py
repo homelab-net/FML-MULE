@@ -12,6 +12,7 @@ teams wear to be seen, so here it only ever means "this needs you".
 from __future__ import annotations
 
 import html
+from pathlib import Path
 
 #: The name on every page's masthead.
 PRODUCT = "FERAL MULE"
@@ -37,6 +38,9 @@ STYLE = (
     "body{margin:0;background:var(--bg);color:var(--ink);overflow-wrap:anywhere;"
     'font:1.0625rem/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}'
     "main{max-width:36rem;margin:0 auto;padding:0 16px 48px}"
+    ".marking{margin:0;padding:.3rem 16px;background:var(--ink);color:var(--bg);"
+    "text-align:center;font-weight:700;print-color-adjust:exact;"
+    "-webkit-print-color-adjust:exact}"
     # Focus is shown on every control, for a keyboard or a switch.
     ":focus-visible{outline:3px solid var(--blaze);outline-offset:2px}"
     ".top{display:flex;align-items:center;justify-content:space-between;gap:12px;"
@@ -211,6 +215,27 @@ STOPS = ("This Wi-Fi", "TAK app", "On the map")
 BRAND = f"<span class=brand>{MARK}{PRODUCT}</span>"
 
 
+#: The settings every node of an exercise shares; ``marking`` there is the label.
+DEPLOYMENT = Path("/etc/fml-ftx/deployment.yml")
+#: The label the setup page offers. TAK itself has no marking to set.
+EXERCISE = "EXERCISE"
+
+
+def marking(path: Path | None = None) -> str:
+    """Return this exercise's label, or nothing. A page never fails for want of it."""
+    import yaml
+
+    try:
+        return str(yaml.safe_load((path or DEPLOYMENT).read_text()).get("marking", ""))
+    except (OSError, ValueError, AttributeError, yaml.YAMLError):
+        return ""
+
+
+def band(label: str) -> str:
+    """Return the strip across the top of a page that carries the label."""
+    return f"<p class=marking>{html.escape(label)}</p>" if label else ""
+
+
 def masthead(link: str = "") -> str:
     """Return the top of a page: the mark, the name, and a link if there is one."""
     return f"<header class=top>{BRAND}{link}</header>"
@@ -234,5 +259,5 @@ def document(title: str, body: str, *, head: str = "", link: str = "") -> str:
         "<!DOCTYPE html><html lang=en><head><meta charset=utf-8>"
         '<meta name=viewport content="width=device-width, initial-scale=1">'
         f"{head}<title>{html.escape(title)}</title><style>{STYLE}</style></head>"
-        f"<body>{masthead(link)}<main>{body}</main></body></html>"
+        f"<body>{band(marking())}{masthead(link)}<main>{body}</main></body></html>"
     )

@@ -1867,6 +1867,7 @@ def host_config(
     halow: tuple[str, str] = ("", ""),
     cert_days: str = DEFAULT_CERT_LIFETIME,
     lora: str = DEFAULT_LORA_FREQUENCY,
+    marking: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
     """Make a new deployment from the host page: deployment, node, secrets.
 
@@ -1926,6 +1927,8 @@ def host_config(
         # Short enough to type in a node's join code (ftx_render.MESH_ID).
         "mesh_id": f"ftx-{rand(3).hex()}",
     }
+    if marking:
+        deployment["marking"] = marking
     channel, op_class = (x.strip() for x in halow)
     if channel or op_class:
         if not (channel.isdigit() and op_class.isdigit()):
@@ -3284,7 +3287,8 @@ class Wizard:
             for k, v in LORA_FREQUENCIES.items()
         )
         extra = any(typed.get(k) for k in ("halow_channel", "halow_op_class"))
-        opened = " open" if extra or days != DEFAULT_CERT_LIFETIME else ""
+        label = " checked" if typed.get("marking") else ""
+        opened = " open" if extra or label or days != DEFAULT_CERT_LIFETIME else ""
 
         def put(name: str) -> str:
             return f'name={name} value="{html.escape(typed.get(name, ""))}"'
@@ -3311,6 +3315,10 @@ class Wizard:
                 "is not shared with it. Every radio must use the one "
                 "you pick, and it cannot be changed after setup.</p>"
                 f"<details{opened}><summary>More options</summary>"
+                "<label class=agree><input type=checkbox "
+                f"name=marking value=yes{label}>"
+                f"<span>Show {ftx_look.EXERCISE} at the top of every page and in the "
+                "exported record. TAK apps do not show it.</span></label>"
                 "<label>HaLow channel (only with a HaLow HAT; leave empty "
                 f"otherwise)<input {put('halow_channel')} inputmode=numeric></label>"
                 f"<label>HaLow operating class<input {put('halow_op_class')} "
@@ -3391,6 +3399,7 @@ class Wizard:
             halow=(form.get("halow_channel", ""), form.get("halow_op_class", "")),
             cert_days=form.get("cert_days", DEFAULT_CERT_LIFETIME),
             lora=form.get("lora", DEFAULT_LORA_FREQUENCY),
+            marking=ftx_look.EXERCISE if form.get("marking") else "",
         )
         node, note = with_mesh_links(
             deployment, node, detect_mesh_links(self.sys_net), self.render()

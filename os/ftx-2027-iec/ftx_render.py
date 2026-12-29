@@ -684,6 +684,9 @@ def check(deployment: dict[str, Any], node: dict[str, Any], root: Path = REPO) -
         raise DeploymentError(f"domain {domain!r} is not a usable local DNS suffix")
     if not isinstance(deployment.get("browser_map_local_https", False), bool):
         raise DeploymentError("browser_map_local_https must be a boolean")
+    label = deployment.get("marking", "")
+    if not (isinstance(label, str) and label.isprintable() and len(label) <= 40):
+        raise DeploymentError("marking must be one line of up to 40 characters")
     region = load_region(str(deployment.get("region", "")), root)
     resolve_ap(deployment, region)
     resolve_mesh(deployment, region, n)
@@ -1150,6 +1153,7 @@ def values_for(
         "deployment_name": deployment.get("name", "exercise"),
         "style": ftx_look.STYLE,
         "brand": ftx_look.BRAND,
+        "marking": ftx_look.band(deployment.get("marking", "")),
         "trail": ftx_look.trail("done", "now", ""),
         "gw_args": gw_args,
         # systemd.exec(5), LoadCredential=: "The data is only accessible to the

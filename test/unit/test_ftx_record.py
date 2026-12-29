@@ -37,22 +37,37 @@ CHAT = (
 )
 
 
+PINS = (
+    "time_utc,callsign,sender,remarks,latitude,longitude,uid\n"
+    "2027-01-23T15:04:00Z,<b>Cache</b>,BRAVO,water & food,38.05,-98.05,pin-1\n"
+)
+
+
 def fake_query(sql: str) -> str:
+    if "FROM markers" in sql:
+        return PINS
     return POSITIONS if "FROM points" in sql else CHAT
 
 
 def test_the_record_opens_on_a_laptop_and_stays_root_only(tmp_path: Path) -> None:
     out = tmp_path / "record"
     counts = rec.export(out, fake_query, lambda: 0.0)
-    assert counts == {"positions": 4, "chat messages": 1, "callsigns with a track": 2}
+    assert counts == {
+        "positions": 4,
+        "chat messages": 1,
+        "pins": 1,
+        "callsigns with a track": 2,
+    }
     assert out.stat().st_mode & 0o077 == 0
     for f in out.iterdir():
         assert f.stat().st_mode & 0o077 == 0, f
     assert sorted(p.name for p in out.iterdir()) == [
         "README.txt",
         "chat.csv",
+        "pins.csv",
         "positions.csv",
         "positions.geojson",
+        "report.html",
         "tracks.kml",
     ]
     assert "Checkpoint 2, all clear" in (out / "chat.csv").read_text()
@@ -91,3 +106,24 @@ def test_times_are_utc_wherever_the_node_is() -> None:
             f"to_char({column}.timestamp AT TIME ZONE current_setting('TimeZone')"
             " AT TIME ZONE 'UTC'," in " ".join(sql.split())
         )
+
+
+def test_the_label_is_in_the_record_only_when_set(tmp_path: Path) -> None:
+    rec.export(tmp_path / "a", fake_query, lambda: 0.0, label="EXERCISE")
+    rec.export(tmp_path / "b", fake_query, lambda: 0.0)
+    assert (tmp_path / "a/README.txt").read_text().startswith("EXERCISE\n")
+    assert b"EXERCISE FTX" in (tmp_path / "a/tracks.kml").read_bytes()
+    for name in ("README.txt", "tracks.kml"):
+        assert b"EXERCISE" not in (tmp_path / "b" / name).read_bytes().split(b"(")[0]
+
+
+def test_a_report_that_fails_does_not_cost_the_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def broken(*_a: object) -> bytes:
+        raise RuntimeError("no map")
+
+    rec.export(tmp_path / "r", fake_query, lambda: 0.0, broken)
+    assert (tmp_path / "r/chat.csv").exists() and (tmp_path / "r/README.txt").exists()
+    assert not (tmp_path / "r/report.html").exists()
+    assert "report.html not written" in capsys.readouterr().err

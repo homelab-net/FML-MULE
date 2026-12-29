@@ -4,6 +4,9 @@
 # "Committing anything real"). Copy it outside the repository, edit the copy,
 # and give the same copy to every node of the deployment.
 name: Example winter FTX
+# Optional: a label across the top of every page, the report and the exported
+# record. TAK apps have no marking of their own and do not show it.
+# marking: EXERCISE
 # Local DNS suffix. Not .local (that is mDNS, RFC 6762).
 domain: ftx.lan
 # The repository region profile that supplies the access point channel and
