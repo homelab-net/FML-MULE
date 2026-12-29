@@ -530,7 +530,8 @@ The status page shows a clock warning while the time is before December 2026.
 
 Plug a phone with USB tethering, or a USB Ethernet adapter, into the MULE's USB port.
 Not its own network port: that one is for another MULE. The setup page says what is
-connected, under **Internet**, within about 15 seconds. The MULE then has internet for itself, for map pulls.
+connected, under **Internet**, within about 15 seconds. The MULE then has internet for
+itself, for map pulls.
 
 **Share with phones** is off until the administrator turns it on. Then every MULE that
 has internet shares it with the phones on its own Wi-Fi:
