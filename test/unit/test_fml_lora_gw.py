@@ -265,6 +265,51 @@ def test_a_heartbeat_from_a_host_radio_not_known_yet_counts() -> None:
     assert heard["from"] == "!926b5c1d"
 
 
+def test_an_iphones_chat_over_its_own_radio_keeps_its_sender_and_text() -> None:
+    """The shape a real iPhone sent (iTAK, bench 2026-12-28), its ids replaced.
+
+    It is the chat event's own uid, not the sender's, then the messageId: 133
+    bytes, where a uid may have 120, so every such chat was refused.
+    """
+    pytest.importorskip("meshtastic")
+    from meshtastic.protobuf import atak_pb2
+
+    uid = "D525E94E-0000-0000-0000-FE0092D8EAB8"
+    room, mid = "All Chat Rooms", "0B1C2D3E-1111-2222-3333-444455556666"
+    t = atak_pb2.TAKPacket()
+    t.contact.callsign = "IPHONE"
+    t.contact.device_callsign = f"GeoChat.{uid}.{room}.{mid}|{mid}"
+    t.chat.message, t.chat.to = "remote 3", room
+    assert len(t.contact.device_callsign) == 133
+    m = gw.read_takpacket(t.SerializeToString())
+    assert m is not None
+    assert (m.kind, m.uid, m.message_id) == ("chat", uid, mid)
+    assert (m.text, m.to) == ("remote 3", room)
+
+
+@pytest.mark.parametrize(
+    ("carried", "uid"),
+    [
+        ("ANDROID-0123", "ANDROID-0123"),
+        ("GeoChat.ANDROID-0123.Red.7", "ANDROID-0123"),
+        ("GeoChat.", ""),
+        ("GeoChat", "GeoChat"),
+        ("GeoChat..Red.7", ""),
+        ("GeoChat.bad uid.Red.7", ""),
+    ],
+)
+def test_the_sender_is_read_out_of_a_chat_events_uid(carried: str, uid: str) -> None:
+    assert gw.carried_uid(carried) == uid
+
+
+def test_a_uid_field_longer_than_a_packet_is_refused() -> None:
+    raw = b"u" * (gw.UID_AND_MESSAGE_ID_MAX + 1)
+    contact = b"\x12" + bytes([len(raw) & 0x7F | 0x80, len(raw) >> 7]) + raw
+    packet = b"\x12" + bytes([len(contact) & 0x7F | 0x80, len(contact) >> 7]) + contact
+    with pytest.raises(gw.WireError, match="longer than"):
+        gw.read_takpacket(packet)
+
+
 def test_measured_framing_bound_holds_at_the_budget_edge() -> None:
     """The 12-byte TAK framing constant is an upper bound for any fitting body."""
     pytest.importorskip("meshtastic")

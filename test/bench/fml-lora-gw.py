@@ -181,6 +181,8 @@ UID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}")
 #: the whole value fails UID_PATTERN, the sender's chats get a minted uid while
 #: their positions keep the real one, and each relay gets a new messageId.
 SMUGGLE_SEPARATOR = "|"
+#: How a chat event's own uid begins; carried_uid() reads the sender out of it.
+CHAT_EVENT_PREFIX = "GeoChat."
 #: What a carried messageId may look like: ATAK/iTAK use UUIDs.
 MESSAGE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
 # A Meshtastic node id as the python library names it: "!" and the 32-bit node
@@ -387,6 +389,10 @@ CALLSIGN_MAX = 120
 UID_MAX = 120
 MESSAGE_MAX = 200
 TO_MAX = 120
+#: The uid field with a messageId after it (SMUGGLE_SEPARATOR). An iPhone's chat
+#: went over UID_MAX here and was refused whole (bench, 2026-12-28), so it may be
+#: as long as the packet; the uid and the id are each checked after the split.
+UID_AND_MESSAGE_ID_MAX = USABLE_BYTES
 #: OpenTAKServer sends a room chat as bare Meshtastic text from the sender's
 #: own per-EUD node number, just after that node's TAKPacket PLI; 4.5 s apart
 #: through the bench relay (2026-10-23). Text is attributed to that PLI's
@@ -1395,6 +1401,18 @@ def _string(raw: int | bytes, compressed: bool, limit: int) -> str:
         raise WireError("string is not UTF-8") from e
 
 
+def carried_uid(carried: str) -> str:
+    """Return the sender's uid from the uid field, or "" to have one minted.
+
+    An iPhone's chat carries the chat event's uid there, which holds the sender's:
+    "GeoChat.<sender uid>.<room>.<messageId>" (iTAK through the Meshtastic app,
+    bench, 2026-12-28; ATAK names its chat events the same way).
+    """
+    if carried.startswith(CHAT_EVENT_PREFIX):
+        carried = carried.removeprefix(CHAT_EVENT_PREFIX).partition(".")[0]
+    return carried if UID_PATTERN.fullmatch(carried) else ""
+
+
 def read_takpacket(payload: bytes) -> LoraIn | None:
     """Parse an ATAK_PLUGIN payload into a LoraIn with no node, or None.
 
@@ -1409,10 +1427,9 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
     callsign = _string(contact.get(1, b""), compressed, CALLSIGN_MAX)
     if any(not ch.isprintable() for ch in callsign):
         raise WireError("callsign is not printable")
-    uid = _string(contact.get(2, b""), compressed, UID_MAX)
+    uid = _string(contact.get(2, b""), compressed, UID_AND_MESSAGE_ID_MAX)
     uid, _, message_id = uid.partition(SMUGGLE_SEPARATOR)
-    if uid and not UID_PATTERN.fullmatch(uid):
-        uid = ""  # not a well-formed uid: the far side mints one instead
+    uid = carried_uid(uid)
     if not MESSAGE_ID_PATTERN.fullmatch(message_id):
         message_id = ""  # absent or not an id: a new one is minted
     # payload_variant is a oneof (pli 5, chat 6, detail 7): the last one wins.
