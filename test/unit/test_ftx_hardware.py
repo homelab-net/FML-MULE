@@ -45,6 +45,11 @@ AP_ONLY = iw_text("managed", "AP")
 CLIENT_ONLY = iw_text("managed")
 
 
+#: Built into the kernel, so there is no module to name: the Pi 4's own network port, as
+#: read on pi-mule-2 on 2026-12-28.
+BUILT_IN = {"bcmgenet"}
+
+
 class Bench:
     """A made-up /sys/class/net and the answers of `iw`."""
 
@@ -58,11 +63,17 @@ class Bench:
     ) -> Bench:
         """Add a port, or a radio when it has an `iw` answer."""
         self.n += 1
-        module = self.net.parent / "module" / driver
-        module.mkdir(parents=True, exist_ok=True)
         device = self.net.parent / "devices" / f"{bus}{self.n}"
-        (device / "driver").mkdir(parents=True)
-        (device / "driver/module").symlink_to(module)
+        device.mkdir(parents=True)
+        run_by = (
+            self.net.parent / "bus" / bus / "drivers" / f"{driver}{self.n}" / driver
+        )
+        run_by.mkdir(parents=True)
+        (device / "driver").symlink_to(run_by)
+        if driver not in BUILT_IN:
+            module = self.net.parent / "module" / driver
+            module.mkdir(parents=True, exist_ok=True)
+            (run_by / "module").symlink_to(module)
         subsystem = self.net.parent / "bus" / bus
         subsystem.mkdir(parents=True, exist_ok=True)
         (device / "subsystem").symlink_to(subsystem)
@@ -90,6 +101,17 @@ class Bench:
 def bench(tmp_path: Path) -> Bench:
     """Return an empty node."""
     return Bench(tmp_path)
+
+
+def test_a_built_in_driver_is_found_and_a_made_up_interface_is_not(
+    bench: Bench,
+) -> None:
+    """The Pi's own port was missed: it has a driver but no module."""
+    bench.add("eth0", "bcmgenet", bus="platform")
+    for name in ("br0", "bat0"):  # as Linux shows them: no device behind them
+        (bench.net / name).mkdir()
+        (bench.net / name / "type").write_text("1\n")
+    assert bench.scan().ports == ("eth0",)
 
 
 def our_pi(bench: Bench) -> Bench:

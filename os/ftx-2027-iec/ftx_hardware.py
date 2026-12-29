@@ -144,6 +144,18 @@ def _read(path: Path) -> str:
         return ""  # unplugged between two reads, or not a file this kernel has
 
 
+def _driver(here: Path) -> str | None:
+    """Name the driver behind an interface that has no module, or None without one.
+
+    A driver built into the kernel has no module: the Pi 4's own network port. An
+    interface with no driver at all is one that software made, such as a bridge.
+    """
+    try:
+        return (here / "device/driver").readlink().name
+    except OSError:
+        return None
+
+
 def scan(
     root: Path = NETWORK_ROOT, ask: Callable[[str], str | None] = ask_iw
 ) -> Found | None:
@@ -154,6 +166,7 @@ def scan(
     radios, ports = [], []
     for name, driver in modules.items():
         here = root / name
+        driver = driver or _driver(here)
         if driver is None or _read(here / "type") not in ("", ETHERNET):
             continue
         phy = _read(here / "phy80211/name")
