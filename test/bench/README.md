@@ -19,6 +19,8 @@ driven by the shell procedure beside it, and `capture-telemetry.py`,
 `tak-blackhole-relay.py`, `tak-partition-analyze.py`,
 `tak-partition-sweep-analyze.py` and `wintak-export.js`, which are run directly.
 `unishox2_decode.py` is not run; it is the module `fml-lora-gw.py` imports to read compressed strings.
+`team_marker.py` is not run: `fml-lora-gw.py` imports it
+to send one marker for a node's team.
 `tak_alerts.py` is not run: `fml-lora-gw.py` imports it
 to send emergencies at once and show each one once.
 `atak_forwarder.py` is not run either: `fml-lora-gw.py` imports it to carry map pins on Meshtastic's

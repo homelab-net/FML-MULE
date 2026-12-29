@@ -78,6 +78,8 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   size may need new positions. Its result is `SIMULATED`.
 - `pins-twin.py` passes map pins between two simulated Meshtastic radios
   through the LoRa gateway's code, both apps' forms both ways (backlog B-20).
+- `team_marker_noise.py` counts how often GPS error alone moves someone in or out of
+  the team marker, at each distance the setup page offers.
 - `alert-twin.py` raises and ends a TAK emergency between two simulated radios while
   positions wait: each must cross within 15 seconds, once, with its name and place.
 - `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway

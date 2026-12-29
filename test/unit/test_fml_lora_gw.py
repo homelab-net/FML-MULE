@@ -2866,3 +2866,54 @@ def test_a_radio_with_the_newer_tak_format_is_listed(tmp_path: Path) -> None:
     g.newer = {}
     g.write_heard()
     assert "newer" not in (tmp_path / "heard.json").read_text()
+
+
+def _phone(uid: str, north: float, second: int) -> bytes:
+    """Return a phone's own position, this many metres north of a fixed place."""
+    at = f"2026-12-29T19:{second // 60:02d}:{second % 60:02d}Z"
+    return (
+        f'<event version="2.0" uid="{uid}" type="a-f-G-U-C" how="m-g" time="{at}" '
+        f'start="{at}" stale="{at}"><point lat="{38.03 + north / 111_320}" '
+        'lon="-98.02" hae="440" ce="9" le="9"/><detail><takv platform="ATAK-CIV"/>'
+        f'<contact callsign="{uid.upper()}" endpoint="*:-1:stcp"/></detail></event>'
+    ).encode()
+
+
+def test_a_team_goes_out_as_one_marker_and_a_walker_as_himself(tmp_path: Path) -> None:
+    setting, near = tmp_path / "team.json", tmp_path / "phones.json"
+    people = [f"p{n}" for n in range(6)]
+    args = types.SimpleNamespace(
+        uid=GW_UID,
+        room=[ROOM],
+        lora_format="tak",
+        pli_interval=60.0,
+        team_marker=str(setting),
+        phones_near=str(near),
+    )
+    g = gw.Gateway(args)
+
+    def minute(n: int, walker: float) -> list[str]:
+        node = {"id": "aaa", "node": "mule-1", "phones": [[p, -50] for p in people]}
+        near.write_text(json.dumps({"mono": 60.0 * n, "nodes": [node]}))
+        g.load_teams(60.0 * n)
+        out = []
+        for i, p in enumerate(people):
+            north = walker if p == "p5" else float(i)
+            for x in g.tr.from_tak(_phone(p, north, 60 * n + i), 60.0 * n + i):
+                if isinstance(x, gw.LoraOut):
+                    out.append(x.callsign)
+        return out
+
+    assert minute(1, 0) == [p.upper() for p in people]  # not chosen: everyone
+    setting.write_text('{"on": true, "name": "Fire Team", "leave_m": 20}')
+    minute(2, 0)
+    assert minute(4, 0) == ["Fire Team 1 (6)"]
+    minute(6, 80)
+    minute(8, 80)  # the second far reading: from here on they stand apart
+    assert sorted(minute(10, 80)) == ["Fire Team 1 (5)", "P5"]
+    setting.unlink()
+    assert len(minute(12, 0)) == len(people)
+
+
+def test_a_team_marker_that_comes_back_is_an_echo() -> None:
+    assert gw.Translator(GW_UID, frozenset()).is_echo(gw.team_marker.UID_PREFIX + "aaa")

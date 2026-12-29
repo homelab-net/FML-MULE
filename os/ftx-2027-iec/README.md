@@ -26,6 +26,7 @@ change any production decision. Every place it departs from one is listed in
 | `patch-ots-position.py` | Patches the pinned OpenTAKServer 1.8.4 at install: map positions, GeoChat audience, the callsign report hook, and a new TAK connection waiting for its RabbitMQ channel so a phone's first position cannot leave it receiving nothing. Each patch refuses a source that differs from 1.8.4. |
 | `ftx_hardware.py` | Finds this node's radios and network ports, says what each can do and suggests its job (B-28). `show` prints it. |
 | `ftx_parts.py` | The setup page's list of those parts, and the page to change their jobs. For `ftx_setup.py`. |
+| `ftx_team.py` | The setup page's choice of who shows on LoRa: everyone, or one marker for each node's team (B-48). For `ftx_setup.py`. |
 | `ftx_heat.py` | On every node, once a minute: records temperature, power warnings, processor speed and load, and keeps a week. `show` prints one line for each day. |
 | `ftx_clock.py` | On the TAK host, sets its clock from the phones' own clocks (three that agree, or one after a start that left it behind; read from their TAK positions by the LoRa gateway) or from the administrator's phone on the setup page, only while it has no network time; otherwise changes nothing. |
 | `ftx_freeze.py` | At the freeze, makes the offline rebuild kit (pinned packages, release files, Debian packages, a repository bundle) and each node's CycloneDX package list. |
