@@ -1872,7 +1872,7 @@ def test_a_client_joins_only_after_approval_and_renders(tmp_path: Path) -> None:
     assert len(code) == su.JOIN_CODE_DIGITS == 6
     assert reg.pending() == [("10.77.255.7", clock.t)]  # the code is not listed
     assert reg.bundle(token, dep, sec) is None
-    with pytest.raises(su.SetupError, match="shows that code"):
+    with pytest.raises(su.SetupError, match="shows that number"):
         reg.approve(f"{(int(code) + 1) % 10**6:06d}")
     assert reg.approve(code) == 2
     b = reg.bundle(token, dep, sec)
@@ -1904,7 +1904,7 @@ def test_join_requests_expire_and_a_deployment_stops_at_nine(tmp_path: Path) -> 
     _old, code = reg.request("10.77.255.2")
     clock.t += su.JOIN_REQUEST_S
     assert reg.pending() == []
-    with pytest.raises(su.SetupError, match="shows that code"):
+    with pytest.raises(su.SetupError, match="shows that number"):
         reg.approve(code)
     for i in range(8):
         reg.approve(reg.request(f"10.77.255.{10 + i}")[1])
