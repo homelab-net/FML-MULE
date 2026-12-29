@@ -21,7 +21,7 @@ STUB
   chmod +x "$BATS_TEST_TMPDIR/bin/systemctl"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   ots_flask() { echo "flask $*" >>"$CALLS"; }
-  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_queue_limit() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^keep_line() {$/,/^}$/p; /^swap_in() {$/,/^}$/p; /^publish_rendered() {$/,/^}$/p; /^bus_down_early() {$/,/^}$/p; /^no_cloud_init() {$/,/^}$/p; /^ots_patch() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
+  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_queue_limit() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^keep_line() {$/,/^}$/p; /^swap_in() {$/,/^}$/p; /^publish_rendered() {$/,/^}$/p; /^bus_down_early() {$/,/^}$/p; /^no_cloud_init() {$/,/^}$/p; /^ots_patch() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p; /^drop_standby() {/,/^}$/p' \
     "$repo/os/ftx-2027-iec/install.sh")"
 }
 
@@ -257,4 +257,20 @@ cert() {
   run ots_queue_limit
   [ "$status" -eq 0 ]
   [[ "$output" == *"warning: no limit"* ]]
+}
+
+@test "a node that is no longer the standby stops copying the host" {
+  render="$BATS_TEST_TMPDIR/render" && mkdir -p "$render"
+  touch "$UNITS/ftx-replica-pull.timer" "$UNITS/ftx-replica-pull.service"
+  ROLE=authority drop_standby "$render" "$UNITS"
+  [ -e "$UNITS/ftx-replica-pull.timer" ]
+  touch "$render/ftx-replica-pull.timer"
+  ROLE=access drop_standby "$render" "$UNITS"
+  [ -e "$UNITS/ftx-replica-pull.timer" ] && [ "$(calls)" = "" ]
+  rm "$render/ftx-replica-pull.timer"
+  ROLE=access drop_standby "$render" "$UNITS"
+  [ ! -e "$UNITS/ftx-replica-pull.timer" ] && [ ! -e "$UNITS/ftx-replica-pull.service" ]
+  [ "$(calls)" = "disable --no-reload ftx-replica-pull.timer ftx-failover.timer," ]
+  grep -qF 'drop_standby "$render/etc/systemd/system" /etc/systemd/system' \
+    "$repo/os/ftx-2027-iec/install.sh"
 }
