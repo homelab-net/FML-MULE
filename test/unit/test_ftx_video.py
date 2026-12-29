@@ -90,6 +90,12 @@ class Media:
         )
 
 
+@pytest.fixture(autouse=True)
+def _installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MediaMTX is on this node, unless a test says otherwise."""
+    monkeypatch.setattr(v, "MEDIAMTX", sys.executable)
+
+
 @pytest.fixture
 def media() -> Media:
     """One MediaMTX."""
@@ -461,6 +467,18 @@ def test_a_node_says_which_radio_it_uses(
     # The host reads it from the other node's file.
     assert w.read_node(node("m2", "halow"))["link"] == "halow"  # type: ignore[index]
     assert w.read_node({**node("m2", None), "link": 5})["link"] is None  # type: ignore[index]
+
+
+def test_a_mule_updated_without_the_video_program_says_so(
+    video: v.Video, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # --configure downloads nothing, so an updated mule has no MediaMTX.
+    monkeypatch.setattr(v, "MEDIAMTX", str(tmp_path / "absent"))
+    page = v.card(tmp_path, "t", lambda: "")
+    assert "not installed" in page and "<button" not in page
+    video.tick()
+    video.tick()
+    assert video.media is None and not video.page("ann", "x")["on"]
 
 
 # --- the TAK apps' list (patch-ots-video.py) -------------------------------------

@@ -1172,6 +1172,12 @@ counts as one person watching.
 There is no sound and the node records nothing, but someone who watches can
 record their own screen. Anyone on the exercise Wi-Fi can watch.
 
+A new install brings the video program. `install.sh --configure` downloads
+nothing, so a node updated that way shows **Live video: not installed**. To add
+it, download the file `ftx_freeze.py` names for this node (`mediamtx_v...`), check
+it against the SHA-256 in `install.sh`, unpack it and copy `mediamtx` to
+`/opt/fml-ftx/bin/` with mode 0755. The page offers video at once.
+
 Video runs on the TAK host over the ALFA link. When only HaLow or LoRa connects
 the nodes, it stays off and the page says why. After a takeover the new host
 offers it, and the person sharing taps **Start** again.

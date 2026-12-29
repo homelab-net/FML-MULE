@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import re
 import secrets
 import subprocess
@@ -274,12 +275,12 @@ class Video:
         self.lock = threading.RLock()
 
     def wanted(self) -> bool:
-        """Say whether video is on and this node is the TAK host."""
+        """Say whether video is on, and installed, on the TAK host."""
         try:
             node = json.loads((self.conf / "node.json").read_text("utf-8"))
         except (OSError, ValueError):
             return False
-        return node.get("role") == "authority" and is_on(self.conf)
+        return node.get("role") == "authority" and is_on(self.conf) and installed()
 
     def tick(self) -> None:
         """Start or stop MediaMTX, and end a turn that is over."""
@@ -505,6 +506,11 @@ def make_handler(video: Video) -> type[BaseHTTPRequestHandler]:
 # --- the setup page's switch ---------------------------------------------------
 
 
+def installed() -> bool:
+    """Say whether MediaMTX is here. An update that downloads nothing leaves it out."""
+    return os.access(MEDIAMTX, os.X_OK)
+
+
 def is_on(conf: Path) -> bool:
     """Say whether the administrator turned video on. Never chosen is off."""
     try:
@@ -541,6 +547,12 @@ def stop_now() -> str:
 
 def card(conf: Path, csrf: str, live: Callable[[], str] = now_live) -> str:
     """Return the administrator page's switch."""
+    if not installed():
+        return (
+            "<details><summary>Live video: not installed</summary><p>This MULE was "
+            "updated without its video program. Everything else works. The deployment "
+            "guide, section 8, <b>Live video</b>, says how to add it.</p></details>"
+        )
     on = is_on(conf)
     who = live() if on else ""
     state = f"on, {who} is sharing" if who else "on" if on else "off"
