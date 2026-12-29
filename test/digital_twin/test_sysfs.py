@@ -43,6 +43,8 @@ def test_network_inventory(tmp_path: Path) -> None:
     module.mkdir()
     (driver / "module").symlink_to(module)
     assert network_modules(root) == {"lo": None, "test0": module.name}
+    (root / "bonding_masters").write_text("\n")  # the bonding driver's own file
+    assert network_modules(root) == {"lo": None, "test0": module.name}
     (root / "test1").write_text("invalid interface entry")
     assert network_modules(root) is None
 

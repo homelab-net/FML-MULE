@@ -49,6 +49,11 @@ THERMAL_ROOT = Path("/sys/class/thermal")
 NETWORK_ROOT = Path("/sys/class/net")
 
 
+#: A file the kernel's bonding driver keeps among the interfaces
+#: (Documentation/networking/bonding.rst: /sys/class/net/bonding_masters).
+BONDING_MASTERS = "bonding_masters"
+
+
 def network_modules(root: Path = NETWORK_ROOT) -> dict[str, str | None] | None:
     """List Linux interfaces and their optional driver modules (FTX B-28).
 
@@ -58,11 +63,11 @@ def network_modules(root: Path = NETWORK_ROOT) -> dict[str, str | None] | None:
     modules: dict[str, str | None] = {}
     try:
         for interface in sorted(root.iterdir()):
+            if interface.name == BONDING_MASTERS:
+                continue
             try:
                 link = interface / "device" / "driver" / "module"
                 modules[interface.name] = link.readlink().name
-            except NotADirectoryError:
-                continue  # a file, not an interface: the kernel's bonding_masters
             except FileNotFoundError:
                 modules[interface.name] = None
     except OSError:
