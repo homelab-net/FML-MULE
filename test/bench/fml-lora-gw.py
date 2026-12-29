@@ -274,9 +274,9 @@ LORA_ONLY_WEIGHT = 2
 #: The longest interval. Past this a position says little about where someone is.
 PLI_SLOWEST_S = 600.0
 #: A phone counts this long after it was last heard, and a LoRa-only person this
-#: long. Meshtastic's own position broadcast is every 15 minutes by default
-#: ("position_broadcast_secs ... default of 0 is 15 minutes", config.proto), so a
-#: radio may be silent that long and still be there; twice that allows one loss.
+#: long: three turns of a still radio set up by a mule (ftx_radio.POSITION_EVERY_S),
+#: so one may lose two. One not set up by a mule may send only once an hour
+#: (firmware 2.7.26, Default.h, default_broadcast_interval_secs).
 PHONE_COUNTS_S = 300.0
 RADIO_COUNTS_S = 1800.0
 #: Positions put on LoRa per pli_interval_s, every sender together: half the
