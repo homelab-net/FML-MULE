@@ -534,6 +534,30 @@ def test_a_store_with_photo_tiles_is_copied_and_never_rebuilt(tmp_path: Path) ->
     assert [("pull" in f, f["file"]) for f in listed] == [(False, store.name)]
 
 
+def test_a_node_lists_only_the_maps_it_has(tmp_path: Path) -> None:
+    """BB-112: a node joining a host that has maps stopped half way."""
+    conf, maps = tmp_path / "conf", tmp_path / "maps"
+    conf.mkdir()
+    maps.mkdir()
+    mb.synthetic(maps / "a-topo.mbtiles", BOX, (su.MIN_ZOOM, su.MIN_ZOOM + 1))
+    entries = [{"id": "a-topo", "title": "T"}, {"id": "a-imagery", "title": "S"}]
+    path = conf / "deployment.yml"
+    path.write_text(yaml.safe_dump({"name": "X", "maps": entries}))
+    path.chmod(0o640)
+    where = ["--conf", str(conf), "--maps", str(maps), "--tools", str(ROOT / "tools")]
+    assert su.main(["maps-here", *where]) == 0
+    assert yaml.safe_load(path.read_text()) == {"name": "X", "maps": entries[:1]}
+    assert path.stat().st_mode & 0o777 == 0o640
+    assert su.main(["manifest", *where]) == 0
+    listed = json.loads((maps / "manifest.json").read_text())["maps"]
+    assert [m["id"] for m in listed] == ["a-topo"]
+    before = path.stat().st_ino
+    assert su.keep_maps_here(conf, maps) == [] and path.stat().st_ino == before
+    # install.sh does it before anything is made from the list.
+    script = (ROOT / "os/ftx-2027-iec/install.sh").read_text()
+    assert script.index("maps-here") < script.index('ftx_render.py" render')
+
+
 def test_a_map_is_read_whole_only_when_it_changed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
