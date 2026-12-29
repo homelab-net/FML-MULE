@@ -1,0 +1,23 @@
+# FTX 2027 experimental node ${node_name}: finish starting again after a lost mule
+# (ftx_reset.py). At a start it holds back every service that would use the old
+# or half-changed settings. It ends only when the work is done, and that restarts
+# the node.
+[Unit]
+Description=Finish the reset after a lost mule (FTX experimental)
+# systemd.unit(5): with a failed condition the unit is skipped, and units ordered
+# after it start as usual. So on every ordinary start this does nothing.
+ConditionPathExists=/etc/fml-ftx-reset/wanted.json
+Wants=postgresql.service rabbitmq-server.service
+After=local-fs.target postgresql.service rabbitmq-server.service
+Before=ftx-hostapd.service dnsmasq.service nginx.service ftx-host-gate.service ftx-peer.service ftx-lora-gw.service ftx-go.service ftx-setup.service
+Before=opentakserver.service cot_parser.service eud_handler_ssl.service ftx-ots-bootstrap.service ftx-failover.service ftx-mesh.service
+${reset_before_mesh}
+[Service]
+Type=oneshot
+# Set, not left to the default, which is the same: a limit would end this with an
+# error and let the waiting services start on half-changed settings.
+TimeoutStartSec=infinity
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_reset.py finish
+
+[Install]
+WantedBy=multi-user.target

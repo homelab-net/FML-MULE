@@ -884,6 +884,8 @@ def plan(
         # A week of temperature and power warnings (2026-12-22).
         "etc/systemd/system/ftx-heat.service": "units/ftx-heat.service",
         "etc/systemd/system/ftx-heat.timer": "units/ftx-heat.timer",
+        # Starting again after a mule is lost (ftx_reset.py).
+        "etc/systemd/system/fml-reset.service": "units/fml-reset.service",
         # A hung board reboots itself (backlog B-22).
         "etc/systemd/system.conf.d/50-ftx-watchdog.conf": "system-watchdog.conf",
         # The log survives a restart (BB-64).
@@ -1108,6 +1110,11 @@ def values_for(
             )
     return {
         "node_name": n.name,
+        # fml-reset.service comes before every mesh link too.
+        "reset_before_mesh": "\n".join(
+            f"Before=wpa_supplicant@{link['interface']}.service"
+            for link in n.mesh_links
+        ),
         "role": n.role,
         "closer_zooms": CLOSER_ZOOMS,
         "closest_zoom": CLOSEST_ZOOM,
