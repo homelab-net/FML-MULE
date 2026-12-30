@@ -27,7 +27,7 @@ from typing import Any
 
 import zxingcpp
 from PIL import Image
-from playwright.sync_api import Page, sync_playwright
+from playwright.sync_api import Page, expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "os/ftx-2027-iec"))
@@ -330,28 +330,117 @@ def check_whole(page: Page, where: str) -> None:
     check_access(page, where)
 
 
+#: Where a point of the map is: found from the picture shown there, not from the
+#: page's own sums.
+UNDER = """([x, y]) => {
+  const all = [...document.querySelectorAll('#map img')], i = all.find(i => {
+  const r = i.getBoundingClientRect(); return i.style.zIndex === '1' &&
+    x >= r.left && x < r.right && y >= r.top && y < r.bottom; });
+  const r = i.getBoundingClientRect(), [z, tx, ty] = i.getAttribute('src')
+    .split('/').slice(-3).map(Number);
+  return [z, tx + (x - r.left) / r.width, ty + (y - r.top) / r.height, r.width]; }"""
+
+
+def pinned(page: Page) -> tuple[float, float]:
+    """Return what the pin put in the position field."""
+    lat, lon = page.locator("[name=position]").input_value().split(",")
+    return float(lat), float(lon)
+
+
+def tile_at(page: Page, x: float, y: float) -> tuple[float, float, float, float]:
+    """Return zoom, tile column, tile row and tile width under a screen point."""
+    page.wait_for_timeout(60)  # the page draws once a frame
+    z, tx, ty, width = page.evaluate(UNDER, [x, y])
+    return z, tx, ty, width
+
+
+def fingers(page: Page, *steps: list[tuple[float, float]]) -> None:
+    """Put fingers down, move them through each step, and lift them."""
+    cdp = page.context.new_cdp_session(page)
+    for n, step in enumerate(steps):
+        points = [{"x": x, "y": y, "id": i} for i, (x, y) in enumerate(step)]
+        kind = "touchMove" if n else "touchStart"
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+
 def check_map_taps(page: Page, where: str) -> None:
-    """Project each selected position back onto the tile that received the tap."""
-    for index in (4, 0, 8):
-        tile = page.locator("#map img").nth(index)
-        src = tile.get_attribute("src") or ""
-        z, x, y = map(int, src.split("/")[-3:])
-        # Touch events land on whole pixels, while the box can start part-way
-        # through one. Use the observed event.
-        tile.evaluate("""el => el.addEventListener('click', e => {
-          const r = el.getBoundingClientRect();
-          el.tapPoint = [e.clientX-r.left,e.clientY-r.top,r.width,r.height];
-        }, {once:true})""")
-        tile.tap()
-        px, py, w, h = tile.evaluate("el => el.tapPoint")
-        position = page.locator("[name=position]").input_value()
-        lat, lon = map(float, position.split(","))
-        tx = (lon + 180) / 360 * 2**z
-        ty = (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * 2**z
-        # Subtract before rounding to avoid opposite rounding near a half-pixel
-        # boundary.
-        if round((tx - x) * w - px) or round((ty - y) * h - py):
-            raise RuntimeError(f"{where}: tap differs from the displayed tile")
+    """Tap, drag, pinch and zoom the map as a hand does."""
+    page.locator("#map").scroll_into_view_if_needed()
+    box = page.locator("#map").bounding_box()
+    if not box:
+        raise RuntimeError(f"{where}: no map")
+    left, top, wide, high = box["x"], box["y"], box["width"], box["height"]
+    x, y = round(left + wide / 2), round(top + high / 2)
+    for dx, dy in ((0, 0), (-60, -50), (55, 40)):
+        z, tx, ty, width = tile_at(page, x + dx, y + dy)
+        page.touchscreen.tap(x + dx, y + dy)
+        lat, lon = pinned(page)
+        px = ((lon + 180) / 360 * 2**z - tx) * width
+        flat = math.asinh(math.tan(math.radians(lat))) / math.pi
+        py = ((1 - flat) / 2 * 2**z - ty) * width
+        if abs(px) > 1.5 or abs(py) > 1.5:
+            raise RuntimeError(f"{where}: the pin is {px:.1f}, {py:.1f} px off")
+    before, pin = tile_at(page, x, y), pinned(page)
+    fingers(page, [(x, y)], [(x + 20, y)], [(x + 60, y + 30)])
+    after = tile_at(page, x + 60, y + 30)
+    if max(abs(after[1] - before[1]), abs(after[2] - before[2])) * before[3] > 9:
+        raise RuntimeError(f"{where}: the map does not follow the finger")
+    fingers(
+        page,
+        [(x - 30, y), (x + 30, y)],
+        [(x - 60, y), (x + 60, y)],
+        [(x - 90, y), (x + 90, y)],
+    )
+    if tile_at(page, x, y)[0] <= before[0]:
+        raise RuntimeError(f"{where}: a pinch does not zoom in")
+    if pinned(page) != pin:
+        raise RuntimeError(f"{where}: moving the map moved the pin")
+    page.get_by_role("button", name="Zoom out").tap()
+    page.locator("#map").press("ArrowLeft")
+    page.locator("#map").press("Enter")
+    if pinned(page) == pin:
+        raise RuntimeError(f"{where}: the keyboard cannot put the pin")
+    check_layout(page, f"{where}, the map used")
+
+
+def check_map_search(page: Page, where: str) -> None:
+    """Search as an administrator does: several places, one, and none."""
+    search = page.get_by_role("searchbox", name="Find a place")
+    search.fill("springfield")
+    search.press("Enter")
+    page.get_by_role("button", name="Springfield, Two").tap()
+    if pinned(page) != (39.0, -98.0):
+        raise RuntimeError(f"{where}: the pin is not at the place picked")
+    page.locator("#pin").wait_for(state="visible")
+    check_whole(page, f"{where}, places found")
+    search.fill("38.5, -98.25")
+    page.get_by_role("button", name="Search").tap()
+    position = page.locator("[name=position]")
+    expect(position).to_have_value("38.50000, -98.25000")
+    search.fill("nowhere")
+    search.press("Enter")
+    page.get_by_text("Nothing found.").wait_for()
+
+
+def found_places(url: str) -> Any:  # noqa: ANN401
+    """Answer as Nominatim does, for made-up places."""
+    if "springfield" not in url:
+        return []
+    return [
+        {
+            "display_name": f"Springfield, {name}, United States",
+            "lat": lat,
+            "lon": "-98.0",
+            "boundingbox": [
+                str(float(lat) - 0.1),
+                str(float(lat) + 0.1),
+                "-98.1",
+                "-97.9",
+            ],
+        }
+        for name, lat in (("One", "38.0"), ("Two", "39.0"))
+    ]
 
 
 def pages_pass(driver: Any, browser: Any, forms: dict[str, bytes]) -> None:  # noqa: ANN401
@@ -436,6 +525,7 @@ def radios_live(page: Page, w: setup.Wizard, base: str, root: Path) -> None:
 def served_pass(driver: Any, browser: Any, root: Path) -> None:  # noqa: ANN401
     """Sign in through the real server; its headers apply, CSP included."""
     w = wizard(root / "served", setup.Gate(lambda pw: pw == PASSWORD))
+    w.finder.online, w.finder.ask = lambda: True, found_places
     server = setup.http.server.ThreadingHTTPServer(
         ("127.0.0.1", 0), setup.make_handler(w)
     )
@@ -465,9 +555,10 @@ def served_pass(driver: Any, browser: Any, root: Path) -> None:  # noqa: ANN401
         if not page.get_by_role("button", name="Phone file").first.is_visible():
             raise RuntimeError("the served host page did not load the accounts")
         page.locator("summary", has_text="Add a map area").click()
-        page.wait_for_selector("#map img")
+        page.wait_for_selector("#map img", state="attached")
         check_layout(page, "served host page")
         check_map_taps(page, "served host page")
+        check_map_search(page, "served host page")
         radios_live(page, w, base, root)
         if blocked:
             raise RuntimeError(f"the policy blocked part of the page: {blocked}")

@@ -88,11 +88,11 @@ class StartPage:
         self,
         places: Path,
         position: Callable[[str], tuple[float, float]],
-        map_html: str,
+        show: Callable[..., str],
         path: Path = start.LIST,
     ) -> None:
         """Remember where the places and the list are, and how to read a position."""
-        self.places, self.position, self.map_html = places, position, map_html
+        self.places, self.position, self.show = places, position, show
         self.path = path
         #: The points chosen, or None while they are the ones shared.
         self.draft: list[dict[str, Any]] | None = None
@@ -293,7 +293,8 @@ class StartPage:
             "<h2>2. Add your own</h2>"
             f"{self._map()}<form method=post action=start-points>{token}"
             "<input type=hidden name=do value=drop>"
-            "<label>Where: tap the map, or type latitude and longitude or MGRS"
+            "<label>Where: search or tap the map, or type latitude and longitude "
+            "or MGRS"
             "<input name=position required autocomplete=off></label>"
             f"<label>Label<input name=label required maxlength={start.NAME_MAX} "
             "autocomplete=off></label>"
@@ -311,14 +312,8 @@ class StartPage:
             west, south, east, north = listed["area"]
             lat, lon = (south + north) / 2, (west + east) / 2
         else:
-            return self.map_html
-        n = 1 << MAP_ZOOM
-        x = int((lon + 180) / 360 * n) % n
-        flat = math.asinh(math.tan(math.radians(max(-85.0, min(85.0, lat)))))
-        y = int((1 - flat / math.pi) / 2 * n)
-        return self.map_html.replace(
-            "var z=4,cx=3,cy=6;", f"var z={MAP_ZOOM},cx={x},cy={y};"
-        )
+            return self.show()
+        return self.show(lat, lon, MAP_ZOOM)
 
     def _list_html(self, token: str) -> str:
         listed, points = self.shared(), self.points()

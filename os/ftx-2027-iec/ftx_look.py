@@ -176,10 +176,6 @@ STYLE = (
     ".channel{background:#fff;width:min(280px,100% - 16px);padding:8px}"
     ".disconnect button{width:100%;padding:.8em}"
     ".disconnect [value=confirm]{background:#902020;color:#fff;border:0}"
-    "#map{position:relative;width:min(100%,384px);aspect-ratio:1;overflow:hidden;"
-    "outline:1px solid #999;cursor:crosshair;background:#ddd}"
-    "#map img{position:absolute;width:calc(100% / 3);height:calc(100% / 3)}"
-    ".pan button{display:inline-block;width:auto;margin:4px 4px 0 0;min-width:44px}"
     # Drawings of where to tap (ftx_pictures.py).
     ".pic{display:block;width:min(100%,280px);margin:.8rem auto .2rem;color:var(--ink);"
     "font:600 13px system-ui,sans-serif}.pic text{fill:var(--sub)}.pic .strong{"
