@@ -14,6 +14,13 @@ this program needs them visible:
 
 ## Unreleased
 
+### Emergencies over LoRa
+
+- An iPhone's cancel of an emergency now crosses LoRa. iTAK gives it the same time as the
+  emergency, and the gateway took it for a repeat (BB-120, unit test and a two-radio trial).
+- The last build sprint before the exercise is planned in
+  `docs/experiments/ftx-2027-iec/FINAL-SPRINT.md`.
+
 ### Joining
 
 - The join pages show one step at a time, and whether the phone's TAK app is connected

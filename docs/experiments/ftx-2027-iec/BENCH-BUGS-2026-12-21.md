@@ -58,6 +58,8 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-117 | Minor | A phone shows the old blurred map beside the new sharp one |
 | [x] | BB-118 | Minor | A direct message sent to someone away came twice |
 | [x] | BB-119 | Serious | Ticked places did not count in the order of the sharper pictures |
+| [x] | BB-120 | Blocker | An iPhone could raise an emergency over LoRa but not end it |
+| [ ] | BB-121 | Blocker | The LoRa gateway stopped for three minutes, twice in one day |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1012,3 +1014,26 @@ and "7 h ago" beside their names.
 - **Fix:** both use the installer's own name for a kind (`ftx_points.file_name`).
 - **Retest:** `SIMULATED`, the same area on the virtual node, through the setup page: 62 squares
   that matter most, 2 of them done before the fix.
+
+## BB-120: An iPhone could raise an emergency over LoRa but not end it
+
+- **What the person would see:** iTAK shows the emergency as ended. Everyone else keeps it on
+  their map for up to six hours, and may go looking for someone who is safe.
+- **Evidence:** the Program Owner's iPhone, iTAK 2.12.3, 2026-12-30. Both nodes heard the
+  cancel and refused it as a repeat.
+- **Cause:** iTAK ends an alert with the type, `uid` and time of the raise, and only
+  `cancel="true"` is new. `tak_alerts.py` took a message that was not newer for a repeat. ATAK
+  gives its cancel a new time, so its test passed.
+- **Fix:** a cancel with the time of its raise counts once.
+- **Retest:** `test_what_itak_really_sends_crosses_and_ends`, which fails without the fix. With
+  the fix running on both nodes for a trial, two cancels sent over LoRa arrived.
+
+## BB-121: The LoRa gateway stopped for three minutes, twice in one day
+
+- **What the person would see:** nothing crosses LoRa for about three minutes, emergencies
+  included, and no page says so.
+- **Evidence:** one node, 2026-12-30, at 11:06 with the installed program and at 13:47:51 with
+  the newer one. Both times systemd's watchdog started it again after 180 s.
+- **Cause:** open. The suspect and what speaks for it are in
+  [the handoff](FINAL-SPRINT-HANDOFF.md#the-freeze-in-detail).
+- **Fix:** open, part 1 of [the final sprint](FINAL-SPRINT.md).

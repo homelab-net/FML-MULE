@@ -61,6 +61,18 @@ ATAK_CANCEL = (
 ).encode()
 
 
+ITAK_HEAD = (
+    b'<event version="2.0" uid="D5-9-1-1" type="b-a-o-opn" how="m-g"'
+    b' time="2026-12-30T19:47:22Z" start="2026-12-30T19:47:22Z"'
+    b' stale="2026-12-31T01:49:22Z"><point lat="39.2" lon="-98.4" hae="0.0"'
+    b' ce="0.0" le="0.0"/><detail><contact callsign="ALPHA.In Contact-Alert"/>'
+)
+ITAK_RAISE = ITAK_HEAD + (
+    b'<emergency type="In Contact">ALPHA</emergency></detail></event>'
+)
+ITAK_CANCEL = ITAK_HEAD + b'<emergency cancel="true">ALPHA</emergency></detail></event>'
+
+
 def translator() -> object:
     """Return a gateway's decisions."""
     return gw.Translator(own_uid=GW_UID, rooms=frozenset({ROOM}))
@@ -100,6 +112,21 @@ def test_what_atak_really_sends_crosses_and_ends() -> None:
     (stop,) = sent(here, ATAK_CANCEL, 55)
     (end,) = heard(there, stop.cot, 61)
     assert ta.is_cancel(gw.parse_cot(end.xml))
+
+
+def test_what_itak_really_sends_crosses_and_ends() -> None:
+    # iTAK 2.12.3, 2026-12-30: the end keeps the type and the TIME of the raise.
+    here, there = translator(), translator()
+    raised = sent(here, ITAK_RAISE, 0) + here.alerts.ready(15)
+    ended = sent(here, ITAK_CANCEL, 20) + here.alerts.ready(35)
+    assert len(raised) == len(ended) == 2
+    shown = [heard(there, out.cot, 21 + n) for n, out in enumerate(raised + ended)]
+    assert [len(x) for x in shown] == [1, 0, 1, 0]
+    assert b'cancel="true"' in shown[2][0].xml
+    # A raise that comes late does not open it again; the next emergency does.
+    assert heard(there, raised[0].cot, 40) == []
+    again = ITAK_RAISE.replace(b"19:47:22", b"19:49:54")
+    assert len(heard(there, again, 50)) == 1
 
 
 def test_each_state_is_sent_three_times_and_shown_once() -> None:

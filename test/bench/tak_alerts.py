@@ -102,8 +102,12 @@ class Alerts(Generic[Out]):
     def from_lora(self, uid: str, cancel: bool, when: float, now: float) -> bool:
         """Note an alert heard on LoRa. Return whether it is news for this side."""
         known = self._newest(uid, now)
-        if known is not None and when <= known.when:
-            return False
+        if known is not None:
+            # iTAK 2.12.3 ends an alert with the time it was raised at, not the time
+            # it ended (Program Owner's iPhone, 2026-12-30).
+            ends = cancel and not known.cancel and when == known.when
+            if when <= known.when and not ends:
+                return False
         self.known[uid] = Alert(cancel, when, now)
         return True
 
