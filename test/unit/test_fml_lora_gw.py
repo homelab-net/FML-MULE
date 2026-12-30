@@ -1939,7 +1939,7 @@ def test_pins_leave_places_in_the_radio_for_the_rest(
     asyncio.run(pins())
     assert len(sent) == 16 - gw.PIN_LEAVES and set(how) == {gw.PRIORITY_PIN}
     # The report can be old: a pin asks again later, but never from the reserve.
-    later = g.radio_sent + gw.RADIO_RETRY_S
+    later = g.radio_sent + gw.RADIO_RETRY_S + 0.01  # a sum of floats can fall short
     assert g.radio_room(later, gw.PIN_LEAVES)
     g.iface.queueStatus.free = gw.RADIO_RESERVE
     assert not g.radio_room(later, gw.PIN_LEAVES) and g.radio_room(later)
