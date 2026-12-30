@@ -9,8 +9,15 @@ Description=Bridge rules for the Wi-Fi for phones (FTX experimental)
 # before a phone can send anything.
 Wants=network-pre.target
 Before=network-pre.target avahi-daemon.service
+# systemd.service(5), Default Dependencies: without DefaultDependencies=no a
+# service is ordered "After= on basic.target", too late for a unit ordered
+# before the network, which systemd-networkd sets up early in boot. "Only
+# services involved with early boot or late system shutdown should disable this
+# option": this is one, so the two it would have had for shutdown are written.
 DefaultDependencies=no
 After=local-fs.target
+Conflicts=shutdown.target
+Before=shutdown.target
 
 [Service]
 Type=oneshot
