@@ -26,7 +26,7 @@ ru = gw.remote_users
 ROOM = gw.ALL_CHAT
 ME, NODE, OTHER = "!172ab0c8", "!22509c08", "!0000beef"
 ALPHA, BRAVO = "uid-alpha", "uid-bravo"
-PHONE = "D525E94E-0000-0000-0000-FE0092D8EAB8"
+PHONE = "0A1B2C3D-0000-0000-0000-0123456789AB"
 POINT = (1.0, 2.0, 3.0)
 
 
@@ -58,7 +58,7 @@ def seen_on_wifi(t: object, uid: str, name: str, now: float = 0.0) -> None:
 
 
 def by_radio(now: float, uid: str = PHONE) -> tuple:
-    return gw.LoraIn("pli", NODE, "PEGLEG", point=POINT, uid=uid), now
+    return gw.LoraIn("pli", NODE, "EXAMPLE", point=POINT, uid=uid), now
 
 
 def write_to(t: object, sender: str, uid: str, to_uid: str, text: str) -> list:
@@ -181,7 +181,7 @@ def test_a_person_is_still_refused_as_a_marker() -> None:
 
 def test_someone_who_goes_remote_gets_the_pins_they_missed() -> None:
     t = gateway()
-    seen_on_wifi(t, PHONE, "PEGLEG", 100)
+    seen_on_wifi(t, PHONE, "EXAMPLE", 100)
     t.from_tak(pin("before"), 50)
     t.from_tak(pin("after-1"), 200)
     t.from_tak(pin("after-2"), 300)

@@ -37,7 +37,7 @@ def _gateway(use: float = 0.0, now: float = 0.0) -> object:
 
 def _marker(lat: float = 38.5, box: str = "980280") -> bytes:
     place = {"name": "mule-1", "here": True, "live": True, "at": time.time()}
-    place |= {"point": [lat, -104.5, 1900.0], "phone": "Pegleg", "dbm": -60}
+    place |= {"point": [lat, -98.5, 1900.0], "phone": "Example", "dbm": -60}
     return gw.build_node_place(box, place, set())
 
 
@@ -92,7 +92,7 @@ def test_a_moving_mule_goes_short_when_busy_and_gets_its_marker_when_it_stops() 
 def test_a_full_channel_holds_pins_and_still_shows_a_moving_mule() -> None:
     t = _gateway(30)
     assert t.mule_pins([_marker()], 0.0) == []
-    t.mule_pin_sent["fml-mule-980280"] = (0.0, 38.5, -104.5)
+    t.mule_pin_sent["fml-mule-980280"] = (0.0, 39.5, -98.5)
     t.load.report(30, 2 * SOON)
     moved = [_marker(38.502)]
     assert t.mule_pins(moved, SOON) == []
@@ -111,9 +111,7 @@ def test_the_short_form_is_labelled_and_reads_back() -> None:
     pytest.importorskip("meshtastic")
     from meshtastic.protobuf import atak_pb2
 
-    mule = gw.LoraOut(
-        "pli", "^all", "TEAM m", point=(38.5, -104.5, 9), uid="fml-mule-1"
-    )
+    mule = gw.LoraOut("pli", "^all", "TEAM m", point=(39.5, -98.5, 9), uid="fml-mule-1")
     body, _port = gw.encode(mule, "own")
     packet = atak_pb2.TAKPacket.FromString(body)
     assert packet.group.role == atak_pb2.MemberRole.HQ

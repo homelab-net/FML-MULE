@@ -278,7 +278,7 @@ def test_an_iphones_chat_over_its_own_radio_keeps_its_sender_and_text() -> None:
     pytest.importorskip("meshtastic")
     from meshtastic.protobuf import atak_pb2
 
-    uid = "D525E94E-0000-0000-0000-FE0092D8EAB8"
+    uid = "0A1B2C3D-0000-0000-0000-0123456789AB"
     room, mid = "All Chat Rooms", "0B1C2D3E-1111-2222-3333-444455556666"
     t = atak_pb2.TAKPacket()
     t.contact.callsign = "IPHONE"
@@ -2974,7 +2974,7 @@ def test_a_repeated_position_keeps_the_time_it_was_heard() -> None:
             pass
 
     p.writer = Writer()
-    here = (38.5, -104.5, 1900.0)
+    here = (39.5, -98.5, 1900.0)
     asyncio.run(g.proxy_send(gw.TakOut(b"<event/>", p.uid, p.callsign, here)))
     p.heard -= 780
     # A chat keeps the session open. It says nothing about where they are.
@@ -2995,7 +2995,7 @@ def test_the_mules_send_their_own_pins_over_lora() -> None:
     """B-68: the mules were on the Wi-Fi map only, and went stale off it."""
     t = tr()
     place = {"name": "mule-1", "here": True, "live": True, "at": 1_800_000_000}
-    place |= {"point": [38.5, -104.5, 1900.0], "phone": "Pegleg", "dbm": -60}
+    place |= {"point": [39.5, -98.5, 1900.0], "phone": "Example", "dbm": -60}
     markers = [gw.build_node_place(box, place, set()) for box in ("980280", "129b03")]
     # Nobody has been heard yet: they may hear the mule before it hears them.
     pins = t.mule_pins(markers, 1000.0)
@@ -3032,7 +3032,7 @@ def test_a_mule_that_moves_or_someone_new_out_there_brings_the_pins_sooner() -> 
 
     def pins(lat: float, now: float) -> int:
         place = {"name": "mule-1", "here": True, "live": True, "at": 1_800_000_000}
-        place |= {"point": [lat, -104.5, 1900.0], "phone": "Pegleg", "dbm": -60}
+        place |= {"point": [lat, -98.5, 1900.0], "phone": "Example", "dbm": -60}
         return len(t.mule_pins([gw.build_node_place("980280", place, set())], now))
 
     soon = gw.MULE_PIN_SOON_S

@@ -246,7 +246,7 @@ cert() {
   [ "$(sed -n 6p "$CALLS")" = '{"max-length":2000,"overflow":"drop-head"}' ]
   # Every phone's line, and none of the server's own.
   pattern=$(sed -n 5p "$CALLS")
-  printf '%s\n' ANDROID-1 Pegleg cot_parser2 | grep -cP "$pattern" | grep -qx 3
+  printf '%s\n' ANDROID-1 Example cot_parser2 | grep -cP "$pattern" | grep -qx 3
   run -1 grep -P "$pattern" <<<$'cot_parser\nfed_daemon\nmeshtastic'
 }
 
