@@ -414,6 +414,13 @@ def test_bad_typing_is_refused_before_anything_starts(
     assert page.job is None and not page.later
 
 
+def test_the_page_says_to_finish_before_people_join(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = desk(Root(tmp_path), monkeypatch)
+    assert "before people join" in page.choice()
+
+
 def test_the_page_says_that_it_is_stopping(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

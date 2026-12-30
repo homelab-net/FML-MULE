@@ -179,7 +179,9 @@ class SharperPage:
             "then get sharper while the MULE has internet, about two squares of 2 km a "
             "minute: first the places typed below, then your starting points, then "
             "the places ticked above, then the rest. A whole area takes about half a "
-            "day, so leave it on overnight. The photos come from Microsoft's public "
+            "day, so leave it on overnight. Let it finish before people join, if "
+            "you can: a phone may keep the blurred pictures of places it has already "
+            "shown. The photos come from Microsoft's public "
             "photo service, which learns where the area is.</p>" + self._fields()
         )
 
