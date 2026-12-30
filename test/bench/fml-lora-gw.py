@@ -2099,7 +2099,8 @@ class RadioThread:
     ``tx_after``). On a busy channel the radio's queue fills with others'
     packets the library is never told of. So the radio's refusals are read
     here, and the gateway gives each refused packet back to its own queue
-    (``take_refused``), up to REFUSED_TRIES times.
+    (``take_refused``): an emergency, its answer, the heartbeat and
+    acknowledgements up to URGENT_TRIES times, anything else REFUSED_TRIES.
     """
 
     def __init__(
