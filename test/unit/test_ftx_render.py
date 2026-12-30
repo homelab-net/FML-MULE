@@ -1071,7 +1071,9 @@ def test_map_service_has_stable_tile_contract(tmp_path: Path, name: str) -> None
     assert "alias /var/lib/fml-ftx/maps/manifest.json;" in snippet
     assert "proxy_pass http://127.0.0.1:3000/$1;" in snippet
     assert '})$" {' in snippet
-    assert snippet.count(chr(36)) == 7
+    # Seven, and two in each map's TileJSON location (B-8).
+    maps = yaml.safe_load((tmp_path / "etc/fml-ftx/martin.yaml").read_text())
+    assert snippet.count(chr(36)) == 7 + 2 * len(maps["mbtiles"]["sources"])
     assert "location /tiles/ { return 404; }" in snippet
     config = json.loads(
         (tmp_path / "var/lib/fml-ftx/www/ftx-map-config.json").read_text()
@@ -1942,3 +1944,88 @@ def test_the_check_and_the_radio_page_are_on_the_join_site(tmp_path: Path) -> No
     assert "Drawings need <b>Broadcast</b>" in said
     assert "Tried on one iPhone, close by." in away
     assert "https://ots.ftx.lan/away.html" in (www / "join.html").read_text()
+
+
+def _setup_module() -> object:
+    return _load("ftx_setup", ROOT / "os" / "ftx-2027-iec" / "ftx_setup.py")
+
+
+@pytest.mark.parametrize("name", ["mule-a", "mule-b"])
+def test_every_node_answers_mule_local_on_its_phones_side_only(
+    tmp_path: Path, name: str
+) -> None:
+    """mule.local (Program Owner, 2026-12-30): one name, kept off the mesh."""
+    out = tmp_path / name
+    r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
+    conf = (out / "etc/fml-ftx/avahi-daemon.conf").read_text().splitlines()
+    assert f"host-name={r.MDNS_NAME}" in conf
+    assert "allow-interfaces=br0" in conf
+    # The pages listen on IPv4 only, so an IPv6 answer would lead nowhere.
+    assert "use-ipv6=no" in conf and "publish-aaaa-on-ipv4=no" in conf
+    assert "enable-reflector=no" in conf
+    unit = (out / "etc/systemd/system/avahi-daemon.service.d/ftx.conf").read_text()
+    assert "ExecStart=\n" in unit
+    assert "-f /etc/fml-ftx/avahi-daemon.conf" in unit
+    # Multicast DNS never crosses bat0, either way: the two nodes never meet.
+    nft = (out / "etc/fml-ftx/bridge-filter.nft").read_text()
+    pre, post = nft.split("chain postrouting")
+    for port in ("dport", "sport"):
+        assert f'iifname "bat0" meta l4proto udp th {port} 5353 drop' in pre
+        assert f'oifname "bat0" meta l4proto udp th {port} 5353 drop' in post
+    filt = (out / "etc/systemd/system/ftx-bridge-filter.service").read_text()
+    assert "ExecStart=/usr/sbin/nft -f /etc/fml-ftx/bridge-filter.nft" in filt
+    assert "Before=network-pre.target avahi-daemon.service" in filt
+    # And a phone that asks the node's name server is answered too.
+    own = r.resolve_node(dep(), node(name)).address
+    dns = (out / "etc/dnsmasq.d/ftx.conf").read_text()
+    assert f"address=/{r.MDNS_NAME}.local/{own}" in dns
+
+
+def test_the_bridge_rule_keeps_phones_out_of_the_node_join_range(
+    tmp_path: Path,
+) -> None:
+    """B-25: the range the host takes node join requests from (ftx_setup)."""
+    out = tmp_path / "b"
+    r.render(dep(), node("mule-b"), r.read_secrets(secrets_file(tmp_path)), out)
+    nft = (out / "etc/fml-ftx/bridge-filter.nft").read_text()
+    join = str(_setup_module().join_network())
+    ap = r.resolve_node(dep(), node("mule-b")).ap_interface
+    pre = nft.split("chain postrouting")[0]
+    assert f'iifname "{ap}" ip saddr {join} drop' in pre
+    assert f'iifname "{ap}" arp saddr ip {join} drop' in pre
+    # Only the access point's port: a joining node comes in on bat0.
+    assert 'iifname "bat0" ip saddr' not in nft
+    # B-39: nor the administration cable's addresses, which no lockout holds.
+    cable = str(_setup_module().ADMIN_CABLE)
+    assert f'iifname "{ap}" ip saddr {cable} drop' in pre
+    assert f'iifname "{ap}" arp saddr ip {cable} drop' in pre
+    assert r.ADMIN_PREFIX.startswith(cable.split(".0.0/")[0] + ".")
+
+
+def test_install_runs_the_bridge_rules_and_mule_local() -> None:
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    packages = install.split("apt-get install -y -q hostapd dnsmasq")[1][:200]
+    assert "avahi-daemon" in packages and "nftables" in packages
+    assert 'units="$units ftx-bridge-filter"' in install
+    assert 'units="$units avahi-daemon"' in install
+
+
+def test_a_maps_tilejson_names_the_address_phones_use(tmp_path: Path) -> None:
+    """B-8: Martin's TileJSON said 127.0.0.1; it says the node's own address now."""
+    out = tmp_path / "a"
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), out)
+    martin = yaml.safe_load((out / "etc/fml-ftx/martin.yaml").read_text())
+    snippet = (out / "etc/nginx/snippets/ftx-map-service.conf").read_text()
+    # The path Martin puts before each map is the path nginx serves tiles under.
+    assert martin["base_path"] == "/tiles"
+    assert '"^/tiles/([a-z0-9][a-z0-9-]{0,40}/' in snippet
+    for mid in martin["mbtiles"]["sources"]:
+        block = snippet.split(f"location = /tiles/{mid} {{")[1].split("}")[0]
+        assert f"proxy_pass http://127.0.0.1:3000/{mid};" in block
+        assert "proxy_set_header Host $host;" in block
+        assert "proxy_set_header X-Forwarded-Proto $scheme;" in block
+    # Only each map by its name: Martin's catalog and health stay internal.
+    assert "location = /tiles/catalog" not in snippet
+    assert not re.search(
+        r"location ~ \"\^/tiles/\(\[a-z0-9\]\[a-z0-9-\]\{0,40\}\)\$", snippet
+    )

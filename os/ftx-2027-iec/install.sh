@@ -961,7 +961,7 @@ fi
 say "network and services"
 [ "$OFFLINE" -eq 1 ] ||
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony \
-    wpasupplicant batctl iproute2 nftables usbmuxd
+    wpasupplicant batctl iproute2 nftables usbmuxd avahi-daemon
 no_cloud_init
 # Keep NetworkManager (Raspberry Pi OS default) off the interfaces networkd owns.
 if [ -d /etc/NetworkManager/conf.d ]; then
@@ -1007,6 +1007,17 @@ if [ "$ROLE" = authority ]; then
   units_off ftx-ap-sync.timer
 fi
 [ -n "$LORA" ] && units="$units ftx-lora-gw"
+# The bridge rules for the phones' Wi-Fi (templates/bridge-filter.nft, B-25), and
+# mule.local for this node's own phones (templates/avahi-daemon.conf). A node set
+# up from the offline kit before avahi-daemon was in it has no mule.local until
+# the next install with the internet; it says so rather than failing.
+units="$units ftx-bridge-filter"
+if [ -e /usr/lib/systemd/system/avahi-daemon.service ] ||
+  [ -e /lib/systemd/system/avahi-daemon.service ]; then
+  units="$units avahi-daemon"
+else
+  say "avahi-daemon is not installed: mule.local does not open the start page on this node"
+fi
 # Each radio mesh link's association, by the distribution's own template unit
 # (os/config/systemd-units.template); ftx_mesh.py adds the link to bat0 once it
 # has joined (B-13).

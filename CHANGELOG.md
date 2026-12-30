@@ -46,6 +46,29 @@ this program needs them visible:
 - The last build sprint before the exercise is planned in
   `docs/experiments/ftx-2027-iec/FINAL-SPRINT.md`.
 
+### Small items of the final sprint
+
+- `http://mule.local` opens the start page. Each node answers it for the phones on its own
+  Wi-Fi only, so two nodes never clash over the name (unit tests and two stand-in nodes in
+  network namespaces with avahi-daemon; no real phone yet). `go.ftx.lan` stays.
+- A phone that gives itself an address in the node join range is dropped on the phones'
+  Wi-Fi (B-25, the same stand-in nodes).
+- The administrator can upload a TAK data package of their own on the setup page. It is
+  checked (a zip with a TAK manifest, nothing that leaves the package, 50 MB at most),
+  copied to the standby, and offered to people who join (unit tests; no TAK app has
+  imported one yet).
+- Places with notes in ATAK and WinTAK: off until the administrator turns it on. Then both
+  get one package of markers for each kind, as iTAK does, and a note stays on the phone
+  until its author sends it (unit tests; not tried in ATAK or WinTAK).
+- One hospital on two lists under two names, such as a "Medical Center" and a "Hospital"
+  on one campus, is one pin with the fuller name (B-72, unit tests).
+- An administrator locked out of the setup page by wrong passwords gets in by cable: a
+  laptop on the host's network port, at `https://169.254.77.N/setup/`, is held only to
+  its own limit (B-39, unit tests; not on a real node yet).
+- A map's TileJSON names the node's own map address, not Martin's (B-8).
+- The tests that draw map pictures run on GitHub: Pillow is in the pinned toolchain, and a
+  test fails if a development dependency is missing from it again (B-79).
+
 ### Joining
 
 - After the join form, one path of four steps: connect, the node's map, layers and a check, for

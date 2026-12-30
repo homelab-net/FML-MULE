@@ -100,6 +100,9 @@ SECRET_KEY_PATTERN = re.compile(r"(psk|passphrase|password|secret|token|key)$", 
 #: Hostnames the deployment publishes on its local DNS. Fixed names, because the
 #: participant guide tells people what to type; the domain is deployment data.
 SERVICE_NAMES = ("ots", "maps", "enroll", "status", "go")
+#: The start page's short name, the same on every node: mule.local (Program
+#: Owner, 2026-12-30). avahi-daemon.conf publishes it on the phones' side only.
+MDNS_NAME = "mule"
 #: What phones ask to learn whether a Wi-Fi has internet: iPhone, then Android.
 #: Each node answers for them itself, so the phone opens the join page
 #: (ftx_go.py, B-34). Plain HTTP only; nothing else of these companies is.
@@ -535,6 +538,15 @@ def resolve_mesh(
 ADMIN_PREFIX = "169.254.77."
 
 
+def join_range(network: ipaddress.IPv4Network) -> str:
+    """Return the /24 a node takes while it joins from the HaLow side (x.y.255.0/24).
+
+    The same range as ftx_setup.join_network, which accepts node join requests
+    only from it; bridge-filter.nft drops it on the phones' Wi-Fi (B-25).
+    """
+    return f"{network.network_address + (255 << 8)}/24"
+
+
 def admin_address(n: Node) -> str:
     """Return this node's address on its Ethernet port, for SSH by cable.
 
@@ -956,6 +968,14 @@ def plan(
         "var/lib/fml-ftx/www/browser-check.html": "browser-check.html",
         "etc/systemd/system/ftx-maps-apply.path": "units/ftx-maps-apply.path",
         "etc/systemd/system/ftx-maps-apply.service": "units/ftx-maps-apply.service",
+        # mule.local for this node's own phones (Program Owner, 2026-12-30).
+        "etc/fml-ftx/avahi-daemon.conf": "avahi-daemon.conf",
+        "etc/systemd/system/avahi-daemon.service.d/ftx.conf": "units/avahi-ftx.conf",
+        # Keeps mule.local off the mesh, and the join range off the Wi-Fi (B-25).
+        "etc/fml-ftx/bridge-filter.nft": "bridge-filter.nft",
+        "etc/systemd/system/ftx-bridge-filter.service": (
+            "units/ftx-bridge-filter.service"
+        ),
     }
     if n.role == "authority":
         files |= {
@@ -1071,9 +1091,12 @@ def values_for(
     # local= answers a phone's other record types for the same name as "none".
     # With address= alone dnsmasq said the name did not exist, and refused them
     # for the phones' own internet checks (dnsmasq 2.90, 2026-12-19).
+    # mule.local as well, for a phone that asks the name server for it rather
+    # than the phones around it by multicast DNS (avahi-daemon.conf).
     answers = {
         **service_names(domain, n),
         **dict.fromkeys(PROBE_HOSTS, str(n.address)),
+        f"{MDNS_NAME}.local": str(n.address),
     }
     names = "\n".join(
         f"address=/{name}/{address}\nlocal=/{name}/"
@@ -1086,6 +1109,16 @@ def values_for(
     # valid YAML for yamllint.
     martin_sources = "\n    ".join(
         f"{m['id']}: /var/lib/fml-ftx/maps/{m['id']}.mbtiles" for m in maps
+    )
+    # Each map's TileJSON through nginx, by name (nginx-map-service.conf, B-8).
+    # Exact names: Martin's catalog and health pages are not among them.
+    tilejson = "\n".join(
+        f"location = /tiles/{m['id']} {{\n"
+        f"    proxy_pass http://127.0.0.1:3000/{m['id']};\n"
+        "    proxy_set_header Host $host;\n"
+        "    proxy_set_header X-Forwarded-Proto $scheme;\n"
+        "}"
+        for m in maps
     )
     map_rows = (
         "\n".join(
@@ -1184,6 +1217,8 @@ def values_for(
         "ap_interface": n.ap_interface,
         "uplink_interface": n.uplink_interface,
         "admin_address": admin_address(n),
+        "mdns_name": MDNS_NAME,
+        "join_network": join_range(n.network),
         "ssid": deployment["wifi"]["ssid"],
         "wifi_security": wifi_security(secrets.get("WIFI_PSK", "")),
         "country": ap["country"],
@@ -1204,6 +1239,7 @@ def values_for(
         "probe_hosts": " ".join(PROBE_HOSTS),
         "dns_servers": dns,
         "martin_sources": martin_sources or "{}",
+        "tilejson_locations": tilejson or "# No maps yet: no TileJSON.",
         "map_rows": map_rows,
         "map_steps_iphone": map_steps(to_look_at(maps), "iphone"),
         "map_steps_android": map_steps(to_look_at(maps), "android"),

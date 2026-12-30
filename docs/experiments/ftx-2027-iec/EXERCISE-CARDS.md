@@ -34,7 +34,8 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
    connected" when it warns there is no internet. iPhone: allow ATAK or iTAK
    "Local Network" access when asked.
 2. Point the camera at the second QR code, or open Safari or Chrome and go to
-   `http://go.ftx.lan`. Your browser says **once** that the connection is not
+   `http://go.ftx.lan` (or `http://mule.local`, which some Android phones cannot
+   open). Your browser says **once** that the connection is not
    private. Check that the address is `ots.ftx.lan`, then continue. **Stop at any
    other certificate warning** and ask the administrator.
    Select **Get your iTAK file** (or ATAK). Type your callsign and the exercise
@@ -188,6 +189,12 @@ Changing versions does not invalidate previously issued credentials.
    up radios by USB**. Plug in the team's radios, one at a time or through a USB
    hub, tick them and press **Set up**. Unplug each when the page says **Ready**.
    Confirm delivery separately.
+7. Optional: your own TAK package. On the setup page, **Your own TAK package**,
+   **Upload a package** (a `.zip` from ATAK or WinTAK, 50 MB at most). People
+   who join are offered it with the layers. Import it on one test phone first.
+8. Optional: places with notes in ATAK and WinTAK, under **Places** on the setup
+   page. Off until you turn it on. Then each kind is its own package, as on iTAK,
+   and a note stays on the phone until its author sends it. Try one phone first.
 
 ### After power loss or a battery swap
 
@@ -228,6 +235,9 @@ Check a fresh position and chat. Record any repair or missing change.
   minutes. On the setup page, under **MULEs**, choose **Review handover**, then
   **Hand over now**. After about 5 minutes open the page again. Switch the old host
   off when the page says the standby holds the newest copy.
+- **Setup page says "Too many attempts":** plug a laptop into the host's network
+  port and open `https://169.254.77.N/setup/` (N is the host's number). The cable
+  is not locked out by guesses from the Wi-Fi.
 - Keep the provisioning cable disconnected for radio acceptance.
 - **Backup node's status page shows "LoRa radio hears other radios" in red:** check
   its LoRa antenna and radio now. Until it hears again it may take over from a host

@@ -29,6 +29,11 @@ and keeps its recordings while those are on too (B-90).
 host answers for it (BB-37); `units/ftx-host-gate.conf` keeps DHCP, the web
 server and the TAK server waiting on it. On access nodes `br0.network` holds
 the node's own address; on the host it holds none.
+`avahi-daemon.conf`, read through `units/avahi-ftx.conf`, answers `mule.local` with this
+node's address for the phones on its own access point; `bridge-filter.nft`, loaded by
+`units/ftx-bridge-filter.service`, keeps multicast DNS off the mesh port so two nodes
+never meet the name, and drops a phone that takes an address in the node join range
+(B-25).
 `wan.network` gives the node internet over a USB tether or adapter, for the
 wizard's map pull only.
 `system-watchdog.conf` turns on the board's hardware watchdog, so a node that

@@ -63,6 +63,7 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_durable.py` | Serializes radio selection and role updates to node.yml. Publishes each rendered networkd definition through a synced replacement. Flushes setup inputs and recovery records, the private node registry, public account map, gateway radio selection in node.yml, radio refusal list and takeover number before reporting a completed replacement. See O-11 for power-loss checks. |
 | `ftx_replica.py` | Keeps a standby copy of the TAK host on node 2 (accounts, the CA, settings, uploads and refused radios), finishes interrupted transfers under the promotion lock, reconciles radio refusals before a standby gateway restart after interruption and checks the standby role and interruption marker before manual or automatic restore. Flushes restored files and reconciles interrupted role changes before service startup (backlog B-26). |
 | `ftx_uploads.py` | Copies the files phones upload from the host to its standby one by one, after the accounts and points, and keeps those over 50 MB off HaLow (`FML-ADR-092`). |
+| `ftx_own_package.py` | The administrator's own TAK data package: checked when it is uploaded on the setup page, 50 MB at most, copied to the standby with the uploads, and offered when people join (`offer()`). |
 | `ftx_failover.py` | Times IP and LoRa silence on this boot’s monotonic clock, requires a matching standby takeover number for automatic promotion, counts LoRa silence only while the standby's own gateway has run without a break, and decides when a returning old host steps down (backlog B-26). At start the host takes its address only once no other host answers for it over the mesh (`gate`, BB-37). |
 | `ftx_again.py` | The setup pages for doing one thing after another from the same phone: **Set up radios** by USB, **Set up another MULE**, and the way back to setup |
 | `ftx_handover.py` | Hands the TAK host over to the standby when the administrator asks: a fresh copy, proof that the standby holds it, then the takeover, or the reason it did not happen |
@@ -102,7 +103,7 @@ change any production decision. Every place it departs from one is listed in
 `test_ftx_team_points.py`, `test_ftx_start_points.py`, `test_ftx_start_page.py`,
 `test_ftx_chats.py`, `test_ftx_collect.py`, `test_ftx_halow_hat.py`, `test_ftx_ap.py`,
 `test_ftx_usb_power.py`, `test_ftx_points.py`, `test_ftx_tiles.py`, `test_ftx_places.py`,
-`test_ftx_sharper.py` and
+`test_ftx_sharper.py`, `test_ftx_own_package.py` and
 the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`;
 `ftx_browser_tls.bats` and `ftx_install_db.bats` with `bats test/unit`. The end
 to end laboratory run is `test/ftx-2027-iec/`.

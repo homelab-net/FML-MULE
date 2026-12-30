@@ -8,6 +8,14 @@ listen_addresses: 127.0.0.1:3000
 # Martin 2.x changelog: the web UI defaults to enabled for loopback clients.
 # The program's Martin profile disables it (docs/prior-art/martin.md).
 web_ui: disable
+# B-8: each map's TileJSON names the address phones use, not Martin's own.
+# Martin builds its "tiles" address from the request's Host and
+# X-Forwarded-Proto headers (nginx-map-service.conf passes both) and this path:
+# omitted, it was http://127.0.0.1:3000/<map>/{z}/{x}/{y}; with it,
+# http://maps.<domain>/tiles/<map>/{z}/{x}/{y}. The routes Martin serves do not
+# change. Seen with the pinned 2.1.0 binary on 2026-12-30; its documentation
+# could not be read from the machine that made this change.
+base_path: /tiles
 worker_processes: 2
 mbtiles:
   sources:

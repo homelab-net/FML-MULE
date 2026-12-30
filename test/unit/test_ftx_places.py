@@ -545,3 +545,96 @@ def test_the_kinds_are_rows_with_the_text_beside_its_box(tmp_path: Path) -> None
     boxes = form.count("<input type=checkbox")
     assert boxes == form.count("<label class=agree><input type=checkbox") > 25
     assert ".ticks+h2{margin-top" in su.page("x", "").decode()
+
+
+# --- places with notes in ATAK and WinTAK (Program Owner, 2026-12-30) ----------
+
+
+def _sections(folder: Path) -> dict[str, str]:
+    """Return the places page's folded parts by their title."""
+    text = (folder / pl.CURRENT / "index.html").read_text()
+    parts = re.findall(r"<details><summary>(.*?)</summary>(.*?)</details>", text)
+    return dict(parts)
+
+
+def test_atak_and_wintak_get_places_with_notes_only_once_turned_on(
+    tmp_path: Path,
+) -> None:
+    pl.install(ask({"hospitals": [place()], "police": [place(2)]}), tmp_path)
+    off = _sections(tmp_path)
+    # Off at first: ATAK takes every kind in one file, as layers, and no more.
+    assert pl.read_set(tmp_path)["notes"] is False  # type: ignore[index]
+    assert 'href="places.zip"' in off["Android, ATAK"]
+    assert "1-hospitals.zip" not in off["Android, ATAK"]
+    assert "Windows, WinTAK" not in off
+    made = pl.read_set(tmp_path)["made"]  # type: ignore[index]
+    pl.set_notes(True, tmp_path, clock=lambda: 0)
+    on = _sections(tmp_path)
+    for app in ("Android, ATAK", "Windows, WinTAK"):
+        # The same packages of markers iTAK has, one for each kind.
+        assert 'href="1-hospitals.zip"' in on[app] and 'href="2-police.zip"' in on[app]
+        assert "Each kind is a package of its own" in on[app]
+    assert on["iPhone, iTAK"] == off["iPhone, iTAK"]
+    listed = pl.read_set(tmp_path)
+    assert listed and listed["notes"] is True and listed["made"] > made
+    # A new download keeps the choice; turning it off brings back the one file.
+    pl.install(ask({"hospitals": [place()]}), tmp_path)
+    assert pl.read_set(tmp_path)["notes"] is True  # type: ignore[index]
+    pl.set_notes(False, tmp_path, clock=lambda: 0)
+    assert 'href="places.zip"' in _sections(tmp_path)["Android, ATAK"]
+
+
+def test_the_other_nodes_follow_the_switch(tmp_path: Path) -> None:
+    host, node = tmp_path / "host", tmp_path / "node"
+    pl.install(ask({"police": [place()]}), host)
+    assert copy(host, node) and pl.read_set(node)["notes"] is False  # type: ignore[index]
+    pl.set_notes(True, host, clock=lambda: 0)
+    assert copy(host, node)
+    assert pl.read_set(node)["notes"] is True  # type: ignore[index]
+    assert 'href="2-police.zip"' in _sections(node)["Windows, WinTAK"]
+    # Anything but true from a host is off.
+    (host / pl.CURRENT / pl.LIST).write_text(
+        json.dumps(pl.read_set(host) | {"notes": "yes", "made": 10**10})
+    )
+    assert copy(host, node) and pl.read_set(node)["notes"] is False  # type: ignore[index]
+
+
+def test_a_note_on_a_place_stays_on_the_phone_until_its_author_sends_it(
+    tmp_path: Path,
+) -> None:
+    """B-45: nothing in a marker sends it, or a note added to it, anywhere."""
+    pl.install(ask({"hospitals": [place()]}), tmp_path)
+    pl.set_notes(True, tmp_path, clock=lambda: 0)
+    with zipfile.ZipFile(tmp_path / pl.CURRENT / "1-hospitals.zip") as z:
+        manifest = ET.fromstring(z.read("MANIFEST/manifest.xml"))  # noqa: S314
+        names = [str(c.get("zipEntry")) for c in manifest.iter("Content")]
+        events = [ET.fromstring(z.read(n)) for n in names]  # noqa: S314
+    params = {p.get("name") for p in manifest.iter("Parameter")}
+    # No onReceive action: an import opens nothing and sends nothing on.
+    assert params <= {"uid", "name"}
+    for event in events:
+        detail = event.find("detail")
+        assert detail is not None
+        # No addressee: a TAK app sends a point only when its user sends it.
+        assert detail.find("marti") is None and detail.find("__group") is None
+        assert event.get("type") == "b-m-p-s-m"  # a spot marker, not a message
+    page = (tmp_path / pl.CURRENT / "index.html").read_text()
+    assert "A note you add to a place is on your phone only, unless you send it" in page
+
+
+def test_the_setup_page_switch_asks_root_and_says_what_it_did(tmp_path: Path) -> None:
+    folder = tmp_path / "places"
+    pl.install(ask({"police": [place()]}), folder)
+    wiz = types.SimpleNamespace(
+        places=folder,
+        places_fetch=None,
+        _places_notes_html=su.Wizard._places_notes_html,
+    )
+    shown = su.Wizard._places_html(wiz, "tok")  # type: ignore[arg-type]
+    assert "action=places-notes" in shown and "<b>off</b>" in shown
+    assert "name=set value=on" in shown and "Turn it on" in shown
+    staging = tmp_path / "staging"
+    su.request_apply(staging)({"places_notes": True})
+    assert apply(tmp_path) == 0 and not su.request_waiting(staging)
+    assert pl.read_set(folder)["notes"] is True  # type: ignore[index]
+    assert "<b>on</b>" in su.Wizard._places_html(wiz, "tok")  # type: ignore[arg-type]

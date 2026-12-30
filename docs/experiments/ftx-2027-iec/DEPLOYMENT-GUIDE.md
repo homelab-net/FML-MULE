@@ -199,6 +199,16 @@ USER@<node address>` also works, for anyone with the Wi-Fi password and the
 login (Program Owner, 2026-12-19: "SSH with the device credentials is
 acceptable over any means"). `SIMULATED`; not yet on a Pi.
 
+**Locked out of the setup page:** 10 wrong passwords from one phone lock that phone
+for 15 minutes, and 50 from all addresses together lock everyone. The cable is
+the way back in (B-39, *simulated only*): plug a laptop into the TAK host's
+Ethernet port as above and open `https://169.254.77.N/setup/` there. A sign-in by
+cable is held only to its own limit of 10, so guesses from the Wi-Fi cannot lock
+it out. The browser warns that the certificate is for `ots.<domain>`: this one
+time, from the cable, continue. The page says this when it locks a phone. A phone
+on the Wi-Fi cannot pass for the cable: the node's answer to such an address
+leaves by the port, and the Wi-Fi's bridge rule drops such an address.
+
 **WPA3:** the links between MULEs, Wi-Fi and HaLow, are WPA3 only. The phones' Wi-Fi
 offers WPA3 and WPA2 together, with one password, where its radio can host WPA3. A
 Raspberry Pi's own radio cannot, so there it is WPA2: use a long password. To see which
@@ -945,6 +955,15 @@ participant is out of Wi-Fi range.
    **Get your iTAK file** or **Connect ATAK**.
    A phone whose TAK app is connected already is offered **Open the map** at
    `go.<domain>`, with **Join, or join as someone else** below it (BB-131).
+
+   `http://mule.local` opens the same start page (*simulated only*). Each node
+   answers it for the phones on its own Wi-Fi, so a phone always reaches the node
+   it is on, and the two nodes never meet the name across the mesh. `go.<domain>`
+   stays, and is the one to print: some Android phones do not look up names that
+   end in `.local`. The secure pages behind it still show their one-time
+   certificate warning. After the install a node no longer answers to its own
+   name ending in `.local` on other networks; reach it by its address or by the
+   administration cable.
 4. They type their callsign and the exercise code, and tick that they know the
    exercise records positions and messages (CONOPS section 57). Their account is
    made and the page shows the steps for their device:
@@ -1135,7 +1154,10 @@ The HTTP map portal and the authority HTTPS ingress share a single
 `/tiles/<source>/z/x/y` contract and `/map-manifest.json` endpoint.
 The shared nginx snippet currently forwards to local Martin. It does not
 expose the Martin catalog or administration. Map imagery is already
-public within the local access network.
+public within the local access network. A map client that reads TileJSON gets it
+at `/tiles/<source>`, and it names the node's own address, such as
+`http://maps.<domain>/tiles/<source>/{z}/{x}/{y}`, not Martin's (B-8, *simulated
+with the pinned Martin and nginx on a laptop*). ATAK and iTAK do not need it.
 
 The browser reads its map origin at runtime from `/ftx-map-config.json`.
 The default is the authority's HTTPS origin, an experimental fallback.
@@ -1382,14 +1404,23 @@ exercise, with internet.
   Check the places page of each node: a node that was off shows an older date.
 - Many places come from volunteers or business listings that nobody has checked,
   and a tap on the place says which. Some are closed, misplaced or shown twice,
-  and some real ones are missing. A drinking-water plant may be placed at the
-  utility's office. No list says which hospitals have an emergency department.
+  and some real ones are missing. A hospital that two lists name differently,
+  close together, is one pin with the fuller name (*simulated only*). A
+  drinking-water plant may be placed at the utility's office. No list says which
+  hospitals have an emergency department.
 - A big city takes longer. All kinds for a square round New York took about five
   minutes and at least 350 MB of data on a fast connection; a rural square took
   under one minute. A phone's data plan pays for that. Ticking fewer kinds uses
   less.
 - "(may not be a station)" after a police or fire entry marks a training site, a
   special unit or an office. Help may not be found there.
+- **Places with notes in ATAK and WinTAK** (*simulated only*) is off until you turn
+  it on, under Places on the host page. Off, ATAK takes every kind in one file, as
+  map layers, which cannot take a note. On, ATAK and WinTAK take the same packages
+  of markers iTAK does, one for each kind, so a person can add a note to a place.
+  The other nodes follow within a few minutes. No ATAK or WinTAK has imported them
+  yet, nor TAK Aware or TAKX; the browser map shows no places. Try one phone
+  first, and turn it off again if the markers do not show.
 - Keep the files within the exercise teams. They mix sources with different
   licences.
 - The sources the page names learn roughly where the area is.
@@ -1428,6 +1459,29 @@ checks only that a certificate on 8443 is signed by its CA, so the wizard
 keeps a list of blocked accounts that the node's web server refuses
 (*lab-tested*). A block made in OpenTAKServer's own page reaches 8443 the next
 time the wizard's page is opened, so block from the wizard.
+
+### Your own TAK package (*simulated only*)
+
+On the setup page, **Your own TAK package**, **Upload a package**, pick a data
+package (`.zip`) made in ATAK or WinTAK, and select **Upload and offer it**. Do this
+at setup or later. The node checks it first: it must be a zip, hold a TAK
+manifest (`MANIFEST/manifest.xml`), have no file that would land outside the
+package, and be 50 MB at most. A file that fails is not kept, and the page says
+why and what to do. One package at a time: a new one replaces the old, and
+**Stop offering it** removes it.
+
+The package is kept on the host and copied to the standby with the phones' own
+files, over any link, so it is still offered after a takeover. People who join
+are offered it with the layers. Nothing in it is opened or run on the node, and
+it is not sent to the TAK server: each person imports it in their own app.
+
+| App | How it is offered | Tested |
+| --- | --- | --- |
+| iTAK | Layers, the plus sign, Add Mission Package | No |
+| ATAK | Share the download to ATAK | No |
+| WinTAK | Import Manager | No |
+| TAK Aware, TAKX | A download only | No |
+| Browser map | Not offered: it cannot import a data package | Not applicable |
 
 ### Live video (B-51)
 
@@ -1566,7 +1620,8 @@ offers it, and the person sharing taps **Start** again.
 - **Places (*on Android, seen only on an emulator*, O-24).** On the node's page open
   **Places**.
   - ATAK: **Download all places** (tap **Keep** if Chrome warns), then share
-    `places.zip` from Chrome's Downloads list to ATAK.
+    `places.zip` from Chrome's Downloads list to ATAK. With places with notes on,
+    each kind instead, as for iTAK; WinTAK then takes each kind by Import Manager.
   - iTAK: download each kind, then Layers, the plus sign, Add Mission Package,
     Local Device, and pick the file. One at a time. Show or hide each under
     Layers, Packages.

@@ -1602,3 +1602,35 @@ def test_a_copy_over_50_mb_waits_while_halow_is_the_way(tmp_path: Path) -> None:
         )
     manifest["size"] = rp.ftx_uploads.HALOW_MAX_BYTES
     assert rp.pull("u", TOKEN, out, fetch, route=lambda: "halow").startswith("pulled")
+
+
+def test_the_administrators_own_package_is_offered_again_after_a_takeover(
+    tmp_path: Path,
+) -> None:
+    """Program Owner, 2026-12-30: it is copied to the standby (ftx_own_package)."""
+    import zipfile
+
+    op = rp.ftx_own_package
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        z.writestr("MANIFEST/manifest.xml", "<MissionPackageManifest version='2'/>")
+    ots, conf, state = host_tree(tmp_path / "host")
+    told = op.save(data.getvalue(), "Overlays.zip", state / rp.OWN_PACKAGE)
+    out = tmp_path / "host-replica"
+    rp.export(out, ots, conf, state, dump=lambda: b"PGDMP-example")
+    listed = {e["path"] for e in json.loads((out / "uploads.json").read_text())}
+    assert op.PREFIX + op.FILE in listed
+    names = [rp.SNAPSHOT, rp.MANIFEST, "uploads.json"]
+    names += [f"uploads/{p.name}" for p in (out / "uploads").iterdir()]
+    files = {n: (out / n).read_bytes() for n in names}
+    replica = tmp_path / "standby-replica"
+    rp.pull("u", TOKEN, replica, files.__getitem__)
+    ask = lambda name: io.BytesIO(files[name])  # noqa: E731
+    assert rp.pull_uploads("u", TOKEN, lambda: "wifi", replica, ask) == ""
+    _, s_ots, s_conf, s_state = _standby(tmp_path / "s")
+    rp.restore(replica, s_ots, s_conf, s_state, run=lambda _c, _k: None)
+    offered = op.offer(s_state / rp.OWN_PACKAGE)
+    assert offered and offered["href"].endswith(f"{told['sha256']}.zip")
+    # The TAK server's own folder holds its uploads, not this package.
+    assert (s_ots / "uploads" / "pin.zip").exists()
+    assert not (s_ots / "uploads" / "ftx-own-package").exists()
