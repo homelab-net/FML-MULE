@@ -25,6 +25,8 @@ ANY_ACCOUNT = "*"
 #: The LoRa gateway's sessions (fml-lora-gw.py, GW_PLATFORM). It speaks for people
 #: who have only a radio, so its messages carry another person's UID.
 GATEWAY = "FML-LORA-GW"
+#: How the gateway's own UID starts (GW_UID in the node's gateway settings).
+GATEWAY_UID = "fml-ftx-gw-"
 MIN_INTERVAL = 30
 CHAT_INTERVAL = 2
 CHAT_RATE_CAPACITY = 1024
@@ -32,6 +34,20 @@ CHAT_RATE_CAPACITY = 1024
 #: The table has no index by device and only grows (108,000 rows after six days on
 #: a bench node, 2026-12-27), so a search without a limit would slow with age.
 RECENT_POSITIONS = 20000
+
+
+def contact_label(
+    callsign: str, platform: str | None, connected: bool, last: str | None
+) -> str:
+    """Return a name as the list shows it: how to reach the person, or since when not.
+
+    Only for reading: the browser sends to the UID.
+    """
+    if platform == PLATFORM:
+        return callsign  # its name says "(web)", and its status is never kept
+    if connected:
+        return f"{callsign} (by LoRa)" if platform == GATEWAY else callsign
+    return f"{callsign} (away, last here {last})" if last else f"{callsign} (away)"
 
 
 def position_values(payload: object) -> tuple[float, float, float]:
@@ -844,19 +860,33 @@ def register_position_route(blueprint: object) -> None:
             return jsonify({"success": False, "error": "Not permitted"}), 403
         candidates = (
             db.session.execute(
-                select(EUD.uid)
-                .where(EUD.user_id.is_not(None), EUD.user_id != user_id)
+                select(EUD.uid, EUD.platform, EUD.last_status)
+                .where(
+                    EUD.user_id.is_not(None),
+                    EUD.user_id != user_id,
+                    # The LoRa gateway itself is nobody to write to.
+                    EUD.uid.not_like(f"{GATEWAY_UID}%"),
+                )
                 .order_by(EUD.callsign, EUD.uid)
                 .limit(256)
             )
-            .scalars()
-            .all()
-        )
+        ).all()
+        try:
+            from opentakserver.ftx_presence import last_times
+
+            times = last_times(db.session, "")
+        except Exception:
+            # The names still matter without the times.
+            db.session.rollback()
+            current_app.logger.exception("could not read who was last here when")
+            times = {}
         contacts = []
-        for uid in candidates:
+        for uid, platform, status in candidates:
             target = resolve_contact(uid, user_id)
             if target is not None:
-                contacts.append({"uid": target[0], "callsign": target[1]})
+                here = status == "Connected"
+                label = contact_label(target[1], platform, here, times.get(uid))
+                contacts.append({"uid": target[0], "callsign": label})
                 if len(contacts) == 128:
                     break
         response = jsonify({"contacts": contacts})

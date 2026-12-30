@@ -61,6 +61,7 @@ def _first_uses(app: Any, session: Any) -> list[Callable[[], Any]]:  # noqa: ANN
         lambda: session.query(Chatroom).filter_by(name=NOBODY).first(),
         lambda: ftx_presence._groups(session, 0, "OUT"),
         lambda: ftx_presence._last_positions(session, NOBODY),
+        lambda: ftx_presence._away(session, NOBODY, ()),
         lambda: ftx_presence._last_seen(session, NOBODY),
         lambda: ftx_presence._missed_points(session, NOBODY, AFTER_ALL),
         lambda: ftx_chats._stored(session, NOBODY, AFTER_ALL, []),

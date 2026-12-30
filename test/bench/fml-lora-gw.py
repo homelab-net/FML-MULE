@@ -2856,10 +2856,18 @@ class Gateway:
                 await self.tak_send(out.xml, hold=False)
 
     def announce(self) -> bytes:
-        """Return this gateway's own SA."""
-        return build_pli(
-            self.a.callsign, self.a.uid, (0.0, 0.0, 0.0), "FML bench gateway"
+        """Return this gateway's own SA, for the server only.
+
+        It makes the server take this for a client. Everyone else saw a person at
+        0, 0, named like the gateway (2026-12-29). OpenTAKServer 1.8.4 sends an event
+        for its own sender's uid to nobody (cot_parser.route_cot).
+        """
+        ev = parse_cot(
+            build_pli(self.a.callsign, self.a.uid, (0.0, 0.0, 0.0), "LoRa gateway")
         )
+        marti = ET.SubElement(ev.find("detail"), "marti")
+        ET.SubElement(marti, "dest", {"uid": self.a.uid})
+        return cot_bytes(ev)
 
     def apply(self, actions: list[Action], source: str) -> list[TakOut]:
         """Carry out LoRa-side actions now; return TAK-side items to send."""

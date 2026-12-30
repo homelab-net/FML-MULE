@@ -176,6 +176,16 @@ def gone(who: Phone) -> Callable[[ET.Element], bool]:
     )
 
 
+def away(who: Phone, lat: float) -> Callable[[ET.Element], bool]:
+    """Match this phone's last place, marked as old."""
+    here = position(who, lat)
+    return lambda got: (
+        here(got)
+        and (got.findtext("detail/remarks") or "").startswith("Away. Last here ")
+        and got.get("stale", "~") < onboarding.stamp()
+    )
+
+
 def said(text: str) -> Callable[[ET.Element], bool]:
     """Match a message."""
     return lambda got: text in (got.findtext("detail/remarks") or "")
@@ -245,6 +255,16 @@ def live(
     for reader in (ann, bo):
         step = f"the person on {where[reader.uid]} is told someone left"
         check(step, reader, gone(cy), now)
+
+    bo.leave()
+    time.sleep(2)
+    now = time.monotonic()
+    bo.join(far)
+    bo.be_at(0.04, 0.05)
+    check("someone who arrives sees who is away, and where", bo, away(cy, 0.05), now)
+    check("and who is here, as here", bo, position(ann, 0.03), now)
+    wrong = [g for _, g in bo.heard if away(ann, 0.03)(g) or away(bo, 0.04)(g)]
+    report.add("nobody who is here is shown as away", not wrong)
 
     waiting, missed = f"away {secrets.token_hex(4)}", f"all {secrets.token_hex(4)}"
     ann.say(waiting, to=cy)

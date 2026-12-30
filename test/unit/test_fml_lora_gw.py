@@ -3051,3 +3051,12 @@ def test_a_mule_that_moves_or_someone_new_out_there_brings_the_pins_sooner() -> 
 
 def _epoch(stamp: str) -> float:
     return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+
+
+def test_the_gateways_own_position_is_for_the_server_only() -> None:
+    g = gw.Gateway.__new__(gw.Gateway)
+    g.a = types.SimpleNamespace(callsign="GW-mule-2", uid="GW-UID")
+    ev = gw.parse_cot(g.announce())
+    assert [d.attrib for d in ev.iter("dest")] == [{"uid": "GW-UID"}]
+    # What makes the server take it for a client is still there.
+    assert ev.find("detail/contact") is not None and ev.find("detail/takv") is not None

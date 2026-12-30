@@ -237,7 +237,9 @@ def _show(monkeypatch: pytest.MonkeyPatch, *, gateway: bool) -> list[dict[str, A
     sent: list[dict[str, Any]] = []
     fake = types.ModuleType("opentakserver")
     fake.ftx_chats = types.SimpleNamespace(
-        missed=lambda _s, _me, _since, hears: [("PHONE-2", "<x/>")] if hears(2) else [],
+        missed=lambda _s, _me, _since, hears, given: (
+            [("PHONE-2", "<x/>")] if hears(2) else []
+        ),
     )
     monkeypatch.setitem(sys.modules, "opentakserver", fake)
     monkeypatch.setattr(pr, "_is_gateway", lambda *_: gateway)
@@ -274,3 +276,19 @@ def test_the_server_calls_it_and_the_installer_brings_it() -> None:
     # The addresses go at a restart; the dot keeps the chats' files.
     assert f"rm -f {ch.FOLDER}/[0-9]*" in unit
     assert ch._file("PHONE-1", ch.FOLDER).name.startswith(".chats.")
+
+
+def test_a_direct_chat_the_broker_already_gave_is_not_sent_twice(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The broker hands it over when the phone connects, before this looks."""
+    mine = '<dest callsign="ALPHA"/>'
+    _missed(monkeypatch, tmp_path, [], since=0)
+    handler = _handler(_link(unacked=1))
+    ch.handed(handler, _chat("dm", mine), tmp_path)
+    rows = [_row("dm", mine), _row("all")]
+    monkeypatch.setattr(ch, "_stored", lambda *_: rows)
+    got = ch.missed(
+        None, ME, 5, lambda _user: True, tmp_path, lambda: handler.ftx_handed
+    )
+    assert [ch.EVENT_UID.search(xml)[1] for _, xml in got] == ["all"]

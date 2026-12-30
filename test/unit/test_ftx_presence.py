@@ -7,8 +7,10 @@ import importlib.util
 import json
 import socket
 import types
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree as ET
 
 import pytest
 
@@ -88,7 +90,9 @@ def test_a_failure_never_breaks_the_phones_link(
 ) -> None:
     closed: list[str] = []
     db = types.SimpleNamespace(
-        session=types.SimpleNamespace(close=lambda: closed.append("session")),
+        session=types.SimpleNamespace(
+            close=lambda: closed.append("session"), rollback=lambda: None
+        ),
         engine=types.SimpleNamespace(dispose=lambda: closed.append("engine")),
     )
 
@@ -169,15 +173,21 @@ def test_an_arrival_shows_people_then_points_then_chats(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     done: list[str] = []
+
+    def away(*_: object) -> None:
+        done.append("away")
+        raise RuntimeError("the rest must still come")
+
+    monkeypatch.setattr(pr, "show_away", away)
     monkeypatch.setattr(pr, "show_others", lambda *_: done.append("people"))
     monkeypatch.setattr(pr, "show_points", lambda *_: done.append("points"))
     monkeypatch.setattr(pr, "show_chats", lambda *_: done.append("chats"))
     db = types.SimpleNamespace(
-        session=types.SimpleNamespace(close=lambda: None),
+        session=types.SimpleNamespace(close=lambda: None, rollback=lambda: None),
         engine=types.SimpleNamespace(dispose=lambda: None),
     )
     pr.arrived(_handler([]), db)
-    assert done == ["people", "points", "chats"]
+    assert done == ["away", "people", "points", "chats"]
 
 
 @pytest.mark.skipif(not hasattr(socket, "TCP_USER_TIMEOUT"), reason="Linux only")
@@ -271,3 +281,55 @@ def test_a_phone_that_does_not_know_where_it_is_has_sent_no_position(
     assert not fix.exists()
     # Never at the cost of the phone's link.
     assert pr.note_fix(phone, _event("PHONE-1", "1", "2"), tmp_path / "gone") is False
+
+
+SEEN = (
+    '<event uid="PHONE-2" type="a-f-G-U-C" how="m-g" time="{0}" start="{0}" '
+    'stale="2027-01-09T18:10:00Z"><point lat="{1}" lon="-98.4" hae="0" ce="9" le="9"/>'
+    '<detail><contact callsign="BRAVO" endpoint="*:-1:stcp"/><remarks>hi</remarks>'
+    "</detail></event>"
+)
+
+
+def test_someone_away_is_old_at_once_and_says_since_when() -> None:
+    at = datetime(2027, 1, 9, 18, 5, tzinfo=UTC)
+    seen = SEEN.format("2027-01-09T18:05:00.000Z", "39.2")
+    event = ET.fromstring(pr.as_away(seen, at) or "")  # noqa: S314
+    assert event.get("start") == "2027-01-09T18:05:00.000Z"
+    assert event.get("stale") == "2027-01-09T18:05:01.000000Z"
+    # What a message to them needs, and one remark: ours.
+    assert event.find("detail/contact").attrib["endpoint"] == "*:-1:stcp"  # type: ignore[union-attr]
+    here = at.astimezone()
+    says = [r.text for r in event.iter("remarks")]
+    assert says == [f"Away. Last here {here:%H:%M}."]
+    later = pr.as_away(seen, at + timedelta(days=2)) or ""
+    assert f"Last here {here:%b} {here.day}, {here:%H:%M}." in later
+
+
+def test_nobody_is_shown_at_zero_zero_or_from_a_broken_event() -> None:
+    nowhere = SEEN.format("2027-01-09T18:05:00Z", "0.0").replace("-98.4", "0.0")
+    assert pr.as_away(nowhere) is None
+    assert pr.as_away("<event") is None and pr.as_away("<event/>") is None
+
+
+@pytest.mark.parametrize("gateway", [False, True])
+def test_away_people_are_shown_to_whom_they_may_be(
+    monkeypatch: pytest.MonkeyPatch, gateway: bool
+) -> None:
+    sent: list[dict[str, Any]] = []
+    asked: list[list[str]] = []
+    seen = SEEN.format("2027-01-09T18:05:00Z", "39.2")
+    groups = {(1, "OUT"): set(), (2, "IN"): set(), (3, "IN"): {"Blue"}}
+
+    def away(_s: object, _reader: str, here: list[str]) -> list[tuple[str, int, str]]:
+        asked.append(here)
+        return [("PHONE-2", 2, seen), ("PHONE-3", 3, seen), ("PHONE-4", 2, "<x")]
+
+    monkeypatch.setattr(pr, "_away", away)
+    monkeypatch.setattr(pr, "_last_positions", lambda _s, _r: [("PHONE-5", 2, "")])
+    monkeypatch.setattr(pr, "_is_gateway", lambda _s, _uid: gateway)
+    monkeypatch.setattr(pr, "_groups", lambda _s, user, way: groups[(user, way)])
+    assert pr.show_away(_handler(sent), None) == len(sent) == (0 if gateway else 1)
+    if not gateway:
+        assert asked == [["PHONE-5"]]
+        assert json.loads(sent[0]["body"])["uid"] == "PHONE-2"
