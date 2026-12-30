@@ -137,3 +137,71 @@ def test_only_this_nodes_own_radio_reports_the_channel() -> None:
     assert gw.channel_use(packet("!me"), "!me") == 0.0
     assert gw.channel_use(packet("!other", channelUtilization=12.5), "!me") is None
     assert gw.channel_use({"fromId": "!me", "decoded": {}}, "!me") is None
+
+
+# Someone who fills the channel (FINAL-SPRINT.md, part 1) -----------------------
+
+ALPHA_RADIO, BRAVO_RADIO = "!0000a001", "!0000b002"
+
+
+def _the_bench_iphone(s: object) -> None:
+    """21 positions in 4 minutes from one iPhone (2026-12-30), and one a minute."""
+    for i in range(21):
+        s.note(ALPHA_RADIO, "ALPHA", True, 1000.0 + i * 12.0)
+    for i in range(5):
+        s.note(BRAVO_RADIO, "BRAVO", True, 1000.0 + i * 60.0)
+
+
+def test_the_one_who_fills_the_channel_is_named_with_their_part() -> None:
+    s = ll.Senders()
+    _the_bench_iphone(s)
+    now = 1000.0 + 240.0
+    (alpha,) = s.filling(now, 45.0)
+    assert (alpha.name, alpha.positions, alpha.minutes) == ("ALPHA", 21, 4)
+    assert alpha.part == pytest.approx(45.0 * 21 / 26)
+    assert alpha.part >= ll.SENDER_PART_AT
+    # A phone at one a minute is not named, however busy others make the channel.
+    assert [x.name for x in s.lately(now, 45.0)] == ["ALPHA", "BRAVO"]
+    # With no figure from the radio, the count alone names them.
+    (alpha,) = s.filling(now, None)
+    assert alpha.name == "ALPHA" and alpha.part is None
+    # Five minutes on, it is forgotten.
+    assert s.filling(now + ll.SENDER_WINDOW_S + 13.0, 45.0) == []
+
+
+def test_a_quiet_channel_names_nobody_and_made_up_radios_are_bounded() -> None:
+    s = ll.Senders()
+    _the_bench_iphone(s)
+    assert s.filling(1240.0, 2.0) == []  # 21 positions, but the channel is free
+    for i in range(ll.SENDERS_MAX + 10):
+        s.note(f"!{i:08x}", "", False, 2000.0)
+    assert len(s.heard) == ll.SENDERS_MAX and len(s.names) <= ll.SENDERS_MAX
+
+
+def test_the_heard_list_names_them_but_not_another_mules_radio(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace as NS
+
+    path = tmp_path / "heard.json"
+    g = gw.Gateway(NS(uid="gw", room=["R"], lora_format="tak", pli_interval=60.0))
+    g.a.heard = str(path)
+    for i in range(21):
+        m = gw.LoraIn("pli", ALPHA_RADIO, "ALPHA", point=(39.2, -98.4, 0.0))
+        g.count_sender(m, 1000.0 + i * 12.0)
+        relay = gw.LoraIn("pli", "!0000c003", f"P{i}", point=(39.2, -98.4, 0.0))
+        g.count_sender(relay, 1000.0 + i * 12.0)
+    g.tr.node_seen["!0000c003"] = ("P1", "p1", 1240.0, True)  # many people: a MULE
+    g.tr.load.report(45.0, 1240.0)
+    g.write_heard(now=1240.0, wall=1_800_000_000.0)
+    import json
+
+    rows = {r["node"]: r for r in json.loads(path.read_text())}
+    assert "fills" not in rows["!0000c003"]
+    assert rows[ALPHA_RADIO]["callsign"] == "ALPHA"
+    assert rows[ALPHA_RADIO]["fills"] == {
+        "packets": 21,
+        "positions": 21,
+        "minutes": 4,
+        "part": 22,
+    }

@@ -2896,7 +2896,8 @@ def test_a_radio_with_the_newer_tak_format_is_listed(tmp_path: Path) -> None:
 
     g = gw.Gateway.__new__(gw.Gateway)
     g.a, g.newer = NS(heard=str(tmp_path / "heard.json")), {}
-    g.tr = NS(node_seen={NODE: ("Ann", "u1", time.monotonic(), False)})
+    g.tr = gw.Translator(GW_UID, frozenset({ROOM}))
+    g.tr.node_seen = {NODE: ("Ann", "u1", time.monotonic(), False)}
     g.note_newer("!0000beef", {"longName": "Eve"})
     g.note_newer(NODE, {})
     g.note_newer("", {})

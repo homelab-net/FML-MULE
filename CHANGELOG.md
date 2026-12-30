@@ -27,6 +27,8 @@ this program needs them visible:
 - Someone who raises an emergency over LoRa gets one answer from the node that relays it,
   "mule-1 received your emergency. This is not a promise of help.", and one for its end
   (B-80, `SIMULATED`; untested in every TAK app).
+- The setup page names someone whose radio fills the LoRa channel, by the callsign their
+  phone sends, with what to ask of them (B-81, `SIMULATED`).
 - An iPhone's cancel of an emergency now crosses LoRa. iTAK gives it the same time as the
   emergency, and the gateway took it for a repeat (BB-120, unit test and a two-radio trial).
 - The last build sprint before the exercise is planned in

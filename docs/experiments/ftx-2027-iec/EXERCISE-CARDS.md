@@ -211,6 +211,9 @@ Check a fresh position and chat. Record any repair or missing change.
   **Hand over now**. After about 5 minutes open the page again. Switch the old host
   off when the page says the standby holds the newest copy.
 - Keep the provisioning cable disconnected for radio acceptance.
+- **The setup page names someone who fills the LoRa channel** (under **Radios**).
+  Ask them to come back to the Wi-Fi, or to close iTAK and use the Meshtastic app
+  alone while away. *Simulated only.*
 
 ### After
 

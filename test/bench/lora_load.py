@@ -65,3 +65,82 @@ class Load:
         else:
             self.reached = min(self.reached, BUSY)
         return max(self.reached, BUSY if crowd > CROWD else CALM)
+
+
+#: How long each sender's packets are counted, as the channel figure is averaged.
+SENDER_WINDOW_S = REPORT_S
+#: A sender is named on the administrator's page from this part of the channel, in
+#: percent. One iPhone took 45 % on the bench (2026-12-30), when BUSY begins at 15 for
+#: everyone together. A judgement.
+SENDER_PART_AT = 10.0
+#: And never below this many packets in the window: more than one a minute, which the
+#: cards give people on a radio as the most, so a phone at that rate is not named
+#: however busy others make the channel. A judgement.
+SENDER_PACKETS_AT = 6
+#: Senders remembered at most, so made-up radios cannot fill the memory.
+SENDERS_MAX = 256
+
+
+@dataclass(frozen=True)
+class Sender:
+    """One sender heard lately, and how much of the channel is theirs."""
+
+    node: str
+    name: str
+    packets: int
+    positions: int
+    minutes: int
+    part: float | None  # percent of the channel, when the radio reports its use
+
+
+@dataclass
+class Senders:
+    """The packets each radio was heard sending on the channel lately.
+
+    The radio reports how busy the channel is, not who makes it so. Each sender's
+    part is that figure shared out by the packets heard from each. It leaves out
+    packets this node's radio did not hear, and each radio that repeats them.
+    """
+
+    heard: dict[str, list[tuple[float, bool]]] = field(default_factory=dict)
+    names: dict[str, str] = field(default_factory=dict)
+
+    def note(self, node: str, name: str, position: bool, now: float) -> None:
+        """Count one packet heard from ``node``; ``position`` if it was one."""
+        kept = [h for h in self.heard.pop(node, []) if now - h[0] <= SENDER_WINDOW_S]
+        self.heard[node] = [*kept, (now, position)]  # the newest sender goes last
+        if name:
+            self.names[node] = name
+        while len(self.heard) > SENDERS_MAX:
+            self.names.pop(next(iter(self.heard)), None)
+            self.heard.pop(next(iter(self.heard)))
+
+    def lately(self, now: float, percent: float | None) -> list[Sender]:
+        """Return each sender heard in the window, the busiest first."""
+        counts = {
+            node: [h for h in heard if now - h[0] <= SENDER_WINDOW_S]
+            for node, heard in self.heard.items()
+        }
+        counts = {node: heard for node, heard in counts.items() if heard}
+        total = sum(len(heard) for heard in counts.values())
+        out = [
+            Sender(
+                node,
+                self.names.get(node, ""),
+                len(heard),
+                sum(1 for _t, position in heard if position),
+                max(1, round((now - heard[0][0]) / 60)),
+                None if percent is None else percent * len(heard) / total,
+            )
+            for node, heard in counts.items()
+        ]
+        return sorted(out, key=lambda s: -s.packets)
+
+    def filling(self, now: float, percent: float | None) -> list[Sender]:
+        """Return the senders who fill the channel, the busiest first."""
+        return [
+            s
+            for s in self.lately(now, percent)
+            if s.packets >= SENDER_PACKETS_AT
+            and (s.part is None or s.part >= SENDER_PART_AT)
+        ]

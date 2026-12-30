@@ -1019,6 +1019,8 @@ class Translator:
     #: Mules last sent in their short form, and when (_short_mule).
     mule_short: dict[str, float] = field(default_factory=dict)
     load: lora_load.Load = field(default_factory=lora_load.Load)
+    #: The packets each radio was heard sending lately, to name who fills the channel.
+    senders: lora_load.Senders = field(default_factory=lora_load.Senders)
     pin_apps: tuple[str, ...] = atak_forwarder.BOTH_APPS
     pin_times: list[tuple[float, int]] = field(default_factory=list)
     # Emergencies, which take none of the pins' airtime and wait for none of it.
@@ -2253,6 +2255,13 @@ def lose_silent_server(writer: asyncio.StreamWriter) -> None:
         sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, option), SERVER_SILENT_MS)
 
 
+def fills_row(s: lora_load.Sender) -> dict[str, Any]:
+    """Return what the setup page shows of someone who fills the channel."""
+    part = None if s.part is None else round(s.part)
+    fills = {"packets": s.packets, "positions": s.positions, "minutes": s.minutes}
+    return {"fills": fills | {"part": part}}
+
+
 def is_person(det: ET.Element) -> bool:
     """Whether a CoT detail is a TAK client's own position (takv or endpoint)."""
     contact = det.find("contact")
@@ -3202,6 +3211,7 @@ class Gateway:
         """Forward accepted LoRa messages to the server."""
         while True:
             m: LoraIn | ForwarderIn = await inbox.get()
+            self.count_sender(m, time.monotonic())
             self.load_refused()
             if m.node in self.tr.refused_nodes:
                 self.stats["refused"] += 1
@@ -3233,6 +3243,29 @@ class Gateway:
                     await self.to_phones(out)
                 elif not (out.via and await self.proxy_send(out)):
                     await self.tak_send(out.xml)
+
+    def count_sender(self, m: LoraIn | ForwarderIn, now: float) -> None:
+        """Count one packet heard on the channel against the radio that sent it.
+
+        A refused radio counts too: refusing it stops the relaying, not its radio.
+        The name is the callsign its TAK app sends; a pin's part has only the radio's.
+        """
+        is_tak = isinstance(m, LoraIn) and m.kind in ("pli", "chat")
+        position = isinstance(m, LoraIn) and m.kind == "pli"
+        self.tr.senders.note(m.node, m.callsign if is_tak else "", position, now)
+
+    def filling(self, now: float) -> dict[str, lora_load.Sender]:
+        """Return the people who fill the channel, by radio.
+
+        A radio that carries several people's traffic is another MULE's: its own
+        gateway already shares the air out among them (pli_every).
+        """
+        use = self.tr.load.percent(now)
+        return {
+            s.node: s
+            for s in self.tr.senders.filling(now, use)
+            if not self.tr.node_seen.get(s.node, ("", "", 0.0, False))[3]
+        }
 
     # ---- per-remote-EUD sessions -------------------------------------------
 
@@ -3648,6 +3681,21 @@ class Gateway:
             if node and now - t < HEARD_WINDOW_S
         }
         rows = [r | {"newer": True} if r["node"] in newer else r for r in rows]
+        fills = self.filling(now)
+        rows = [
+            r | fills_row(fills[r["node"]]) if r["node"] in fills else r for r in rows
+        ]
+        rows += [
+            {
+                "node": node,
+                "callsign": s.name,
+                "uid": "",
+                "last_heard": int(wall),
+                **fills_row(s),
+            }
+            for node, s in sorted(fills.items())
+            if node not in {r["node"] for r in rows}
+        ]
         known = {r["node"] for r in rows}
         rows += [
             {

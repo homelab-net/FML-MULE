@@ -4903,3 +4903,25 @@ def test_a_radio_on_newer_firmware_is_pointed_out(tmp_path: Path) -> None:
     page = wizard._heard_html("token")
     assert "1 radio(s) heard use a newer TAK format" in page
     assert su.ftx_radio.FIRMWARE in page
+
+
+def test_someone_who_fills_the_lora_channel_is_named_with_what_to_change(
+    tmp_path: Path,
+) -> None:
+    """One iPhone sent 21 positions in 4 minutes, 45 % of the channel (2026-12-30)."""
+    wizard = _wizard(tmp_path, tmp_path, lambda _r: None)
+    heard = {"node": "!0000a001", "callsign": "ALPHA", "uid": "", "last_heard": 1}
+    wizard.heard = lambda: [heard]
+    assert "fills" not in wizard._heard_html("token")
+    fills = {"packets": 21, "positions": 21, "minutes": 4, "part": 45}
+    wizard.heard = lambda: [{**heard, "fills": fills}]
+    page = wizard._heard_html("token")
+    assert "<b>ALPHA</b> fills the LoRa channel: 21 positions in 4 minutes" in page
+    assert "about 45 % of it" in page and "come back to the Wi-Fi" in page
+    assert "Meshtastic app alone" in page
+    unknown = {**fills, "part": None}
+    wizard.heard = lambda: [{**heard, "callsign": "<i>", "fills": unknown}]
+    page = wizard._heard_html("token")
+    assert "&lt;i&gt;" in page and " % " not in page
+    wizard.heard = lambda: [{**heard, "fills": {"packets": "x"}}]
+    assert "fills the" not in wizard._heard_html("token")

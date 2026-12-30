@@ -2668,6 +2668,36 @@ def write_pins_for(conf: Path, iphone_only: bool) -> None:
         path.unlink(missing_ok=True)
 
 
+def filling_note(row: dict[str, Any]) -> str:
+    """Name someone whose radio fills the LoRa channel, and say what to change.
+
+    The gateway counts each radio's packets over five minutes and marks a sender
+    (``fills``) from about a tenth of the channel (lora_load.py, Senders). One
+    iPhone sent 21 positions in 4 minutes on the bench, 45 % of the channel
+    (2026-12-30).
+    """
+    fills = row.get("fills")
+    if not isinstance(fills, dict):
+        return ""
+    try:
+        packets, positions = int(fills["packets"]), int(fills.get("positions", 0))
+        minutes = int(fills["minutes"])
+        part = None if fills.get("part") is None else int(fills["part"])
+    except (KeyError, TypeError, ValueError):
+        return ""
+    name = html.escape(str(row.get("callsign") or row.get("node", "A radio")))
+    sent = f"{positions} positions" if positions else f"{packets} messages"
+    share = "" if part is None else f", about {part} % of it"
+    return (
+        f"<p class=bad><b>{name}</b> fills the LoRa channel: {sent} in {minutes} "
+        f"minute{'s' if minutes != 1 else ''}{share}. Everyone else's positions and "
+        f"chat wait behind them. Ask {name} to come back to the Wi-Fi, or to close "
+        "iTAK and use the Meshtastic app alone while away. Whether iTAK can send less "
+        "often is not known yet. <b>Refuse</b> below stops this MULE relaying them, "
+        "not their radio.</p>"
+    )
+
+
 def heard_radios(path: Path = HEARD_FILE) -> list[dict[str, Any]]:
     """Return the TAK users the gateway heard on LoRa, or none if unreadable."""
     try:
@@ -4300,6 +4330,7 @@ class Wizard:
             )
         if not rows:
             return ""
+        hogs = "".join(filling_note(r) for r in heard.values())
         late = sum(1 for r in heard.values() if r.get("newer") is True)
         warning = (
             f"<p class=bad>{late} radio(s) heard use a newer TAK format this MULE "
@@ -4309,8 +4340,8 @@ class Wizard:
             else ""
         )
         return (
-            f"{warning}<details><summary>{len(rows)} heard on LoRa in the last hour"
-            "</summary><p class=hint><b>Refuse</b> stops this MULE relaying a "
+            f"{hogs}{warning}<details><summary>{len(rows)} heard on LoRa in the last "
+            "hour</summary><p class=hint><b>Refuse</b> stops this MULE relaying a "
             "lost radio or a blocked person's. A radio's number can be copied, so "
             "only a new channel key stops someone determined.</p>"
             "<p class=hint><b>Not signed up</b>: no account has this name. It can "

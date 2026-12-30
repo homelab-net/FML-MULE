@@ -835,6 +835,14 @@ through the host's gateway, and one shared on the server reaches their phones.
 
   Relaying by other radios adds to it. Give anyone beyond three the Meshtastic app
   alone. Whether iTAK has a slower setting is a question for the iPhone session.
+- **Someone who fills the channel is named** on the setup page, under **Radios**, by
+  the callsign their phone sends: "ALPHA fills the LoRa channel: 21 positions in 4
+  minutes, about 45 % of it", with what to ask of them. On the bench one iPhone did
+  just that (2026-12-30). The gateway counts each radio's packets over five minutes
+  and shares out the channel use its radio reports; it names a sender from about a
+  tenth of the channel and more than one packet a minute. Another MULE's radio, which
+  carries several people, is never named. **Refuse** stops the relaying, not their
+  radio. *Simulated only*; the figures are estimates, not measurements of each radio.
 - **Chat goes first.** The radio sends chat before positions, and positions before pins.
 - **Someone who has just left the Wi-Fi** is sent the pins they missed: those
   changed since they were last on it, the newest ten of the last two hours. New
