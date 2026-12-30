@@ -16,6 +16,7 @@ import stat
 import sys
 import threading
 import time
+import types
 import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -534,3 +535,13 @@ def test_ticks_become_layers_on_the_page_and_on_a_second_node(
         assert apply(node) == 0
         srv.shutdown()
     assert states(pl.read_set(node / "places")) == want
+
+
+def test_the_kinds_are_rows_with_the_text_beside_its_box(tmp_path: Path) -> None:
+    """A long name wrapped under its box, and the last box touched the next heading."""
+    wizard = types.SimpleNamespace(places=tmp_path)
+    form = su.Wizard._kinds_html(wizard)
+    assert form.startswith("<div class=ticks>") and form.endswith("</div>")
+    boxes = form.count("<input type=checkbox")
+    assert boxes == form.count("<label class=agree><input type=checkbox") > 25
+    assert ".ticks+h2{margin-top" in su.page("x", "").decode()

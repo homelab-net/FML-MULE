@@ -106,6 +106,9 @@ STYLE = (
     "min-height:0;margin:0 .5rem 0 0;vertical-align:middle;accent-color:var(--btn)}"
     ".agree{display:grid;grid-template-columns:24px 1fr;gap:12px;align-items:start;"
     "min-height:44px}.agree input[type=checkbox]{margin:0}"
+    # A long list of them: a row each, with the text beside its box, not under it.
+    ".ticks .agree{margin:0;align-items:center}.ticks+h2{margin-top:1.4rem}"
+    "button.primary+button{margin-top:.7rem}"
     "button{font:inherit;min-height:46px;padding:.5rem 1.1rem;border-radius:12px;"
     "border:1.5px solid var(--line);background:var(--card);color:var(--ink);"
     "cursor:pointer}"

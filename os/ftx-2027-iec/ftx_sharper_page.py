@@ -173,7 +173,7 @@ class SharperPage:
         """Return the form's part on the page that confirms an area."""
         return (
             "<h2>Sharper pictures</h2>"
-            "<label><input type=checkbox name=sharper value=1 checked> "
+            "<label class=agree><input type=checkbox name=sharper value=1 checked> "
             "Get sharper satellite pictures after the maps</label>"
             "<p class=hint>People can use the map as soon as it is here. The pictures "
             "then get sharper while the MULE has internet, about two squares of 2 km a "

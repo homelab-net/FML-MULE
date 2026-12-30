@@ -4832,7 +4832,7 @@ class Wizard:
         out = ""
         for tier in sorted({x.tier for x in ftx_points.LAYERS}):
             ticks = "".join(
-                f"<label><input type=checkbox name=kind-{x.ident} value=1"
+                f"<label class=agree><input type=checkbox name=kind-{x.ident} value=1"
                 f"{' checked' if x.ident in here else ''}> {html.escape(x.title)}"
                 "</label>"
                 for x in ftx_points.LAYERS
@@ -4840,10 +4840,10 @@ class Wizard:
             )
             out += (
                 f"<h3>{html.escape(ftx_points.TIERS[tier])}</h3>"
-                f"<label><input type=checkbox name=tier-{tier} value=1> "
+                f"<label class=agree><input type=checkbox name=tier-{tier} value=1> "
                 f"<b>All of tier {tier}</b></label>{ticks}"
             )
-        return out
+        return f"<div class=ticks>{out}</div>"
 
     def make_plan(self, form: dict[str, str], csrf: str) -> bytes:
         """Show the area and tile counts, with a button to start."""
