@@ -195,6 +195,16 @@ def test_a_screen_of_close_tiles_opens_the_stored_picture_once() -> None:
         assert stored.asked == [AT]
 
 
+def test_a_phone_keeps_an_enlarged_tile_only_a_minute() -> None:
+    def keeps(url: str) -> str:
+        with urllib.request.urlopen(url) as r:  # noqa: S310
+            return str(r.headers["Cache-Control"])
+
+    for url in serve(Counting(), [0.0], 3):
+        assert keeps(f"{url}3/5/2") == "public, max-age=3600"
+        assert keeps(f"{url}8/160/64") == "public, max-age=60"
+
+
 def test_a_replaced_map_shows_within_a_minute() -> None:
     stored, clock = Counting(), [0.0]
     for url in serve(stored, clock, 3):
