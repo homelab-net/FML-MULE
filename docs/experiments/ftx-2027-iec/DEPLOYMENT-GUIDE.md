@@ -42,7 +42,7 @@ setup mode; a fresh image and the steps after that are owner test O-1.
 | Item | Each node | Notes |
 | --- | --- | --- |
 | Raspberry Pi 4 or 5, 4 GB minimum | 1 | The authority needs 8 GB to be comfortable: the lab used about 1.3 GB of memory with everything running. |
-| microSD or SSD, 64 GB | 1 | The setup page pulls a 50 mile square: satellite and topographic to zoom 16, the closest its source has (BB-89; about 1.5 GB measured on one area), with the topographic map also covering a 100 mile square round it to zoom 13 for finding the way outside the area (an estimated 30 to 80 MB more). The page estimates the size from sample tiles before it starts; no real pull has been measured yet (owner test B-17). |
+| microSD or SSD, 32 GB or more | 1 | The setup page pulls a 50 mile square: satellite and topographic to zoom 16, the closest its source has (BB-89; about 1.5 GB measured on one area), with the topographic map also covering a 100 mile square round it to zoom 13 for finding the way outside the area (an estimated 30 to 80 MB more). The page estimates the size from sample tiles before it starts; no real pull has been measured yet (owner test B-17). |
 | Official 5 V 3 A supply (Pi 4) | 1 | Commercial power for this exercise. The HaLow HAT draws from the Pi, so use the official supply, not a phone charger. |
 | Heltec HT-HC01P HAT with its HC01P V2 HaLow card and antenna | 1 | Already owned. A Pi 4: the HAT kernel is built for the Pi 4 only (section 5). Owner test O-15 is the go or no-go. |
 | Meshtastic radio with USB | 1 | For the gateway. Same firmware as every other radio. The access node's radio is only for the LoRa fallback between the nodes (section 7); without it, set no `lora_device` in its node file. |
@@ -1223,12 +1223,20 @@ another:
 2. The starting points every phone gets.
 3. Squares with the places ticked below: hospitals count most, then airfields, shelters,
    fire and police stations, and so on (`WEIGHTS` in `ftx_sharper.py`).
-4. The rest of the area, from the middle out, up to the size chosen (8 GB unless changed).
+4. The rest of the area, from the middle out, as far as the space goes.
+5. If there is still space, the squares of 1 to 3 again, one zoom closer (at most
+   300), and only where the photo is finer than 0.45 m a pixel: at the end of 2026 that is
+   so in Colorado and Kansas, and not in California, Texas or Wyoming.
+
+**All maps together take 20 GB at most, unless you choose another size** (Program Owner,
+2026-12-29: a 32 GB card holds the software, the maps and some space for files). A 50 by 50
+mile area with all five steps is about 16 GB. At least 3 GB always stays free on the card.
+Older maps on the node count too, so on a node with a full map from before, reset it or
+choose more.
 
 A square took 22 to 26 s on a virtual node with a fast connection (2026-12-29), so the
 squares that matter are done first, in minutes to hours, and a whole 50 by 50 mile area,
-about 1,800 squares, in about half a day. Each needs 3 to 5 MB, so 8 GB holds 1,500 or
-more. A Pi or a slow connection takes longer.
+about 1,800 squares, in about half a day. Each needs 3 to 5 MB. A Pi or a slow connection takes longer.
 
 The first 30 squares go into use together, then larger groups. Nobody has to do anything
 on a phone: the map stays the same one, and a square that is not sharp yet shows the

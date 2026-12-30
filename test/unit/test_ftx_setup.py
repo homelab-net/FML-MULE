@@ -845,7 +845,8 @@ def test_the_browser_map_lists_no_add_on_and_other_nodes_copy_them(
     tmp_path: Path,
 ) -> None:
     entries = []
-    for name in ("aor-270123-1200-imagery", "aor-270123-1200-close1"):
+    names = [f"aor-270123-1200-{kind}" for kind in ("imagery", "close1", "fine1")]
+    for name in names:
         with sqlite3.connect(tmp_path / f"{name}.mbtiles") as db:
             db.execute("CREATE TABLE metadata (name TEXT, value TEXT)")
         entries.append({"id": name, "title": name})

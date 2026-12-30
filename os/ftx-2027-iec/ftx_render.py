@@ -114,7 +114,7 @@ PROBE_HOSTS = (
 MAP_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 #: A map that only sharpens another (ftx_sharper.py). It is served and copied to
 #: the other nodes like any map, and left out of every list a person sees.
-ADDON_PATTERN = re.compile(r"^aor-\d{6}-\d{4}-close[1-9]$")
+ADDON_PATTERN = re.compile(r"^aor-\d{6}-\d{4}-(close[1-9]|fine[1-3])$")
 
 #: Where the LoRa gateway opens its radio. ftx_radio.py ensure (RADIO_LINK
 #: there) points it at the plugged-in radio before each start (backlog B-22).

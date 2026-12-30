@@ -90,19 +90,27 @@ class SharperPage:
             if self.running():
                 return "Sharper pictures are already downloading."
             done, addons, used = ftx_sharper.already(self.maps_dir, map_id)
+            room = ftx_sharper.room_for(self.maps_dir, map_id, limit_gb, self.free())
+            if room * 1e9 < used + ftx_sharper.SQUARE_BYTES:
+                return (
+                    f"No room for sharper pictures. All maps may take {limit_gb:g} GB "
+                    f"together, and {ftx_sharper.KEEP_FREE_BYTES / 1024**3:.0f} GB "
+                    "stays free on the card. Choose more space, or use a larger card."
+                )
             plan = ftx_sharper.make_plan(
                 map_id,
                 box,
                 ftx_sharper.chosen_places(self.places / ftx_places.CURRENT),
                 self._starting(),
                 spots,
-                limit_gb,
+                room,
                 done,
                 addons,
                 used,
+                ftx_sharper.already_fine(self.maps_dir, map_id),
             )
             if not plan["addons"]:
-                return "Every square of this map within the limit is sharp already."
+                return "Every square of this map that fits is sharp already."
             self._run(plan)
         return "Sharper pictures are downloading. People can use the map meanwhile."
 
@@ -178,7 +186,9 @@ class SharperPage:
             "<p class=hint>People can use the map as soon as it is here. The pictures "
             "then get sharper while the MULE has internet, about two squares of 2 km a "
             "minute: first the places typed below, then your starting points, then "
-            "the places ticked above, then the rest. A whole area takes about half a "
+            "the places ticked above, then the rest. If there is space left, the "
+            "places that matter get closer still, where such photos exist. "
+            "A whole area takes about half a "
             "day, so leave it on overnight. Let it finish before people join, if "
             "you can: a phone may keep the blurred pictures of places it has already "
             "shown. The photos come from Microsoft's public "
@@ -191,7 +201,7 @@ class SharperPage:
             "<label>Places that matter most, one on each line, like 39.20000, "
             "-98.40000 (optional)<textarea name=matter rows=3 maxlength=1000>"
             "</textarea></label>"
-            "<label>Most space for sharper pictures, in GB<input name=sharper_gb "
+            "<label>Most space for all maps together, in GB<input name=sharper_gb "
             f"type=number min=1 max=100 value={ftx_sharper.DEFAULT_LIMIT_GB:g}></label>"
         )
 
@@ -210,10 +220,14 @@ class SharperPage:
                 if matter
                 else ""
             )
-            out = (
-                f"{first}<p>{done:,} of {s['total']:,} squares in all. People can use "
-                "the map now. It gets sharper by itself.</p>"
+            closest = done - s["total"]
+            now = (
+                f"{first}<p>{done:,} of {s['total']:,} squares in all."
+                if closest < 0 or not s["closest"]
+                else "<p>Every square is sharp. The ones that matter most now get "
+                f"closer still: {closest:,} of {s['closest']:,}."
             )
+            out = f"{now} People can use the map now. It gets sharper by itself.</p>"
             if s["note"]:
                 out += f"<p>{html.escape(s['note'])}</p>"
             out += (
