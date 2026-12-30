@@ -109,6 +109,29 @@ def test_a_later_choice_adds_to_what_is_there() -> None:
     assert not done & {tuple(c) for a in more["addons"] for c in a["squares"]}
 
 
+def test_the_squares_that_matter_get_closer_when_all_are_sharp_and_there_is_room() -> (
+    None
+):
+    kinds = {"hospitals": [HOSPITAL]}
+    whole = sh.make_plan(MAP, BOX, kinds, typed=[TYPED], limit_gb=100)
+    assert whole["squares"] == whole["area_squares"]
+    fine = [a for a in whole["addons"] if a.get("zoom") == sh.CLOSEST]
+    assert whole["addons"][-len(fine) :] == fine  # after every zoom 18
+    assert fine[0]["id"] == "aor-270123-1200-fine1"
+    assert fine[0]["squares"][0] == list(at(TYPED))
+    assert whole["closest"] == whole["matter"] == sum(len(a["squares"]) for a in fine)
+    # Only what is left under the limit, and nothing twice.
+    zoom18 = whole["area_squares"] * sh.SQUARE_BYTES
+    tight = (zoom18 + 2.5 * sh.FINE_BYTES) / 1e9
+    assert sh.make_plan(MAP, BOX, kinds, typed=[TYPED], limit_gb=tight)["closest"] == 2
+    assert sh.make_plan(MAP, BOX, kinds, limit_gb=zoom18 / 1e9)["closest"] == 0
+    done = frozenset(tuple(c) for a in whole["addons"][:-1] for c in a["squares"])
+    had = frozenset({at(TYPED)})
+    more = sh.make_plan(MAP, BOX, kinds, (), [TYPED], 100, done, 9, 0, (had, 1))
+    assert {a["id"][-5:] for a in more["addons"]} == {"fine2"}
+    assert list(at(TYPED)) not in more["addons"][0]["squares"]
+
+
 # --- the pictures -----------------------------------------------------------------
 
 
@@ -122,7 +145,9 @@ def photo(colour: tuple[int, int, int], left: int = 1024) -> bytes:
     return out.getvalue()
 
 
-def service(pictures: dict[str, bytes]) -> Callable[..., bytes]:
+def service(
+    pictures: dict[str, bytes], gsd: dict[str, float] | None = None
+) -> Callable[..., bytes]:
     def get(url: str, body: bytes | None = None) -> bytes:
         if body is not None:
             years = {"old": 2019, "new": 2023}
@@ -132,7 +157,10 @@ def service(pictures: dict[str, bytes]) -> Callable[..., bytes]:
                         {
                             "id": name,
                             "bbox": list(BOX),
-                            "properties": {"naip:year": str(years[name])},
+                            "properties": {
+                                "naip:year": str(years[name]),
+                                "gsd": (gsd or {}).get(name),
+                            },
                         }
                         for name in pictures
                     ]
@@ -168,6 +196,21 @@ def test_a_square_is_every_tile_of_both_zooms_and_an_older_photo_fills_gaps() ->
     x, y = cell[0] * 16, cell[1] * 16
     left, right = middle(by[(18, x, y)]), middle(by[(18, x + 3, y)])
     assert left[0] > 150 > left[2] and right[2] > 150 > right[0]
+
+
+def test_the_closest_zoom_comes_only_from_photos_that_show_more() -> None:
+    red, blue = (200, 0, 0), (0, 0, 200)
+    both = {"old": photo(blue), "new": photo(red)}
+    cell = at(HOSPITAL)
+    fine = sh.square(cell, service(both, {"new": 0.6, "old": 0.3}), closest=True)
+    where = {(z, x, y) for z, x, y, _ in fine}
+    first = (cell[0] * 32, cell[1] * 32)
+    assert len(fine) == len(where) == 32 * 32 and {z for z, _, _ in where} == {19}
+    assert min(x for _, x, _ in where) == first[0]
+    assert max(y for _, _, y in where) == first[1] + 31
+    assert middle(fine[0][3])[2] > 150  # the older photo, the finer one
+    # 0.6 m a pixel is what zoom 18 shows already; not saying it is no promise.
+    assert sh.square(cell, service(both, {"new": 0.6}), closest=True) == []
 
 
 def test_a_part_no_photo_covers_is_left_to_the_map_below() -> None:
@@ -272,6 +315,45 @@ def test_each_group_is_installed_when_it_is_finished(tmp_path: Path) -> None:
     assert len(sh.already(root.maps, MAP)[0]) == 100
 
 
+def test_the_closest_pictures_are_installed_and_a_batch_without_any_is_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Root(tmp_path)
+    monkeypatch.setattr(sh, "FINE_BATCHES", (1, 80))
+    plan = sh.make_plan(MAP, BOX, {"hospitals": [HOSPITAL]}, typed=[TYPED])
+    plan["addons"] = [a for a in plan["addons"] if "zoom" in a]
+
+    def closest(cell: tuple[int, int]) -> list[sh.Tile]:
+        # Where the first place is, no photo is that sharp.
+        here = (19, cell[0] * 32, cell[1] * 32, b"\xff\xd8\xff")
+        return [] if cell == at(TYPED) else [here]
+
+    s = job(root, plan, make_closest=closest)
+    s.run()
+    assert s.state["finished"] and root.asked == ["aor-270123-1200-fine2"]
+    with sqlite3.connect(root.maps / "aor-270123-1200-fine2.mbtiles") as db:
+        meta = dict(db.execute("SELECT name, value FROM metadata"))
+    assert (meta["minzoom"], meta["maxzoom"]) == ("19", "19")
+    done, last = sh.already_fine(root.maps, MAP)
+    assert last == 2 and at(HOSPITAL) in done and at(TYPED) not in done
+    # They count against the limit, and not as squares with a zoom 18.
+    squares, addons, used = sh.already(root.maps, MAP)
+    assert not squares and not addons and used > 0
+
+
+def test_the_page_says_when_places_get_closer_still(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Root(tmp_path)
+    page = desk(root, monkeypatch)
+    page.job = job(root, sh.make_plan(MAP, BOX, {"hospitals": [HOSPITAL]}))
+    state = page.job.state
+    state["running"], state["done"] = True, state["total"] + 1
+    assert f"closer still: 1 of {state['closest']}" in page.status("c")
+    state["done"] = 1
+    assert "squares in all" in page.status("c")
+
+
 def test_a_restart_goes_on_and_downloads_no_square_twice(tmp_path: Path) -> None:
     root = Root(tmp_path)
     plan = sh.make_plan(MAP, BOX, {}, limit_gb=30 * SQUARE_GB)
@@ -364,7 +446,7 @@ def soon(ready: Callable[[], object]) -> None:
 
 
 def desk(root: Root, monkeypatch: pytest.MonkeyPatch) -> pg.SharperPage:
-    monkeypatch.setattr(sh.Sharpen.__init__, "__defaults__", (tiles_of, None))
+    monkeypatch.setattr(sh.Sharpen.__init__, "__defaults__", (tiles_of, None, tiles_of))
     monkeypatch.setattr(sh, "KEEP_FREE_BYTES", 0)
     monkeypatch.setattr(sh, "BATCHES", (5, 5))
     return pg.SharperPage(

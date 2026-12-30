@@ -100,6 +100,7 @@ class SharperPage:
                 done,
                 addons,
                 used,
+                ftx_sharper.already_fine(self.maps_dir, map_id),
             )
             if not plan["addons"]:
                 return "Every square of this map within the limit is sharp already."
@@ -178,7 +179,9 @@ class SharperPage:
             "<p class=hint>People can use the map as soon as it is here. The pictures "
             "then get sharper while the MULE has internet, about two squares of 2 km a "
             "minute: first the places typed below, then your starting points, then "
-            "the places ticked above, then the rest. A whole area takes about half a "
+            "the places ticked above, then the rest. If there is space left, the "
+            "places that matter get closer still, where such photos exist. "
+            "A whole area takes about half a "
             "day, so leave it on overnight. Let it finish before people join, if "
             "you can: a phone may keep the blurred pictures of places it has already "
             "shown. The photos come from Microsoft's public "
@@ -210,10 +213,14 @@ class SharperPage:
                 if matter
                 else ""
             )
-            out = (
-                f"{first}<p>{done:,} of {s['total']:,} squares in all. People can use "
-                "the map now. It gets sharper by itself.</p>"
+            closest = done - s["total"]
+            now = (
+                f"{first}<p>{done:,} of {s['total']:,} squares in all."
+                if closest < 0 or not s["closest"]
+                else "<p>Every square is sharp. The ones that matter most now get "
+                f"closer still: {closest:,} of {s['closest']:,}."
             )
+            out = f"{now} People can use the map now. It gets sharper by itself.</p>"
             if s["note"]:
                 out += f"<p>{html.escape(s['note'])}</p>"
             out += (

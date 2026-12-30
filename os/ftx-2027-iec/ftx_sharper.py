@@ -12,12 +12,14 @@ A square is one zoom 14 tile, about 1.9 km a side at 40 degrees north. The order
 1. Places the administrator typed, then the starting points every phone gets.
 2. Squares with the places ticked on the setup page, by WEIGHTS.
 3. The rest of the area, from the middle out.
+4. If the space allows, the squares of 1 and 2 again, one zoom closer.
 
 The pictures come as finished squares from Microsoft's Planetary Computer, which
 cuts them from NAIP, the US aerial photo set tools/ftx-map-photos.py uses on a
 computer. So a node needs only Pillow, and holds one picture at a time.
 
 They are kept in add-on maps beside the map they sharpen, <set>-close1 and up,
+then <set>-fine1 and up for the closest zoom,
 installed one by one as each is finished. The map in use is never rewritten, its
 address on the phones never changes, and another node copies each add-on once.
 ftx_closeup.py looks in them first.
@@ -49,17 +51,23 @@ Spot = tuple[float, float]
 Tile = tuple[int, int, int, bytes]
 
 CELL_ZOOM = 14
-#: The add-ons hold these zooms. NAIP is 0.6 m a pixel or finer; zoom 18 is about
-#: 0.46 m at 40 degrees north, so a closer zoom would be four times the download for
-#: little more to see. tools/ftx-map-photos.py makes zoom 19 on a computer.
+#: The add-ons hold these zooms. Zoom 18 is about 0.46 m a pixel at 40 degrees north.
 FIRST, DEEPEST = 17, 18
+#: The closest zoom, 0.23 m, for the squares that matter only. It is four times the
+#: download, and shows more only where the photo is finer than zoom 18. NAIP is 0.3 m
+#: in some states (Colorado 2023, Kansas 2025) and 0.6 m in others (California, Texas
+#: and Wyoming 2024): the service's own "gsd", asked 2026-12-29.
+CLOSEST, CLOSEST_GSD_M = 19, 0.45
 #: The setup page's map that add-ons sharpen, and their own names. ftx_render.py
 #: leaves the add-ons out of every list a person sees.
 BASE = re.compile(r"(aor-\d{6}-\d{4})-imagery")
-ADDON = re.compile(r"(aor-\d{6}-\d{4})-close([1-9])")
+ADDON = re.compile(r"(aor-\d{6}-\d{4})-(?:close[1-9]|fine[1-3])")
 #: Squares in each add-on. Small first, so the most important places are sharp
 #: within the hour; then larger, so a whole area makes no more than nine.
 BATCHES = (30, 100, 300, 600, 1000, 1000, 1000, 1000, 1000)
+#: The same for the closest zoom: about 2 minutes and 15 MB a square, so 300 is a
+#: night and 4.5 GB.
+FINE_BATCHES = (20, 80, 200)
 
 #: Kind of place on the setup page (ftx_points.LAYERS): how much it counts, and how
 #: far around it, in km. In line with tools/ftx-map-plan.py's; chosen, not measured.
@@ -116,6 +124,9 @@ TRIES = 3
 #: Kansas farmland, 16.5 KB in the Colorado Springs map; the larger, so that a plan
 #: seldom ends early. What is stored is measured too, and never passes the limit.
 SQUARE_BYTES = 5_300_000
+#: The same at zoom 19 alone: 3.33 times the zoom 18 part, measured on 40 squares by
+#: tools/ftx-map-photos.py.
+FINE_BYTES = 15_000_000
 #: The limit when none is chosen, and what must stay free on the card.
 DEFAULT_LIMIT_GB = 8.0
 KEEP_FREE_BYTES = 4 * 1024**3
@@ -247,11 +258,13 @@ def order(
     return ranked, len(score)
 
 
-def batches(squares: list[Cell], used: int = 0) -> list[list[Cell]]:
+def batches(
+    squares: list[Cell], used: int = 0, sizes: tuple[int, ...] = BATCHES
+) -> list[list[Cell]]:
     """Split the squares into the add-ons they are installed in, after used ones."""
     out: list[list[Cell]] = []
     at = 0
-    for size in BATCHES[used:]:
+    for size in sizes[used:]:
         if at >= len(squares):
             break
         out.append(squares[at : at + size])
@@ -269,11 +282,13 @@ def make_plan(
     done: frozenset[Cell] = frozenset(),
     addons: int = 0,
     used: int = 0,
+    fine: tuple[frozenset[Cell], int] = (frozenset(), 0),
 ) -> dict[str, Any]:
     """Return what to make for one map: its add-ons and each one's squares.
 
     done are the squares the map's add-ons already hold, addons how many of those
-    there are and used their bytes, so a later choice adds to them.
+    there are and used their bytes, so a later choice adds to them. fine is the same
+    for the closest zoom, whose bytes are in used too.
     """
     found = BASE.fullmatch(map_id)
     if not found:
@@ -285,22 +300,61 @@ def make_plan(
     taken = [cell for cell in ranked if cell not in done][:most]
     parts = batches(taken, addons)
     taken = [cell for part in parts for cell in part]
+    room = max(0, limit - used - len(taken) * SQUARE_BYTES) // FINE_BYTES
+    # Only what has its zoom 18: without it there would be a gap in between.
+    sharp = done.union(taken)
+    again = [c for c in ranked[:matter] if c in sharp and c not in fine[0]][:room]
+    closest = batches(again, fine[1], FINE_BATCHES)
     return {
         "map": map_id,
         "bbox": list(box),
         "matter": len(important.intersection(taken)),
         "squares": len(taken),
+        "closest": sum(len(part) for part in closest),
         "area_squares": len(ranked),
         "limit": limit,
         "addons": [
             {"id": f"{found[1]}-close{i}", "squares": [list(c) for c in part]}
             for i, part in enumerate(parts, addons + 1)
+        ]
+        + [
+            {
+                "id": f"{found[1]}-fine{i}",
+                "squares": [list(c) for c in part],
+                "zoom": CLOSEST,
+            }
+            for i, part in enumerate(closest, fine[1] + 1)
         ],
     }
 
 
+def _done(path: Path) -> set[Cell]:
+    """Return the squares an installed add-on has finished."""
+    with contextlib.closing(
+        sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    ) as db:
+        return {(x, y) for x, y in db.execute("SELECT x, y FROM ftx_done")}
+
+
+def already_fine(maps_dir: Path, map_id: str) -> tuple[frozenset[Cell], int]:
+    """Return the squares that have the closest zoom, and the last add-on's number."""
+    found = BASE.fullmatch(map_id)
+    done: set[Cell] = set()
+    last = 0
+    for i in range(1, len(FINE_BATCHES) + 1 if found else 1):
+        path = maps_dir / f"{found[1]}-fine{i}.mbtiles"  # type: ignore[index]
+        # One can be missing: no photo in it was that sharp.
+        if path.exists():
+            done |= _done(path)
+            last = i
+    return frozenset(done), last
+
+
 def already(maps_dir: Path, map_id: str) -> tuple[frozenset[Cell], int, int]:
-    """Return the squares a map's add-ons hold, how many add-ons, and their bytes."""
+    """Return the squares a map's add-ons hold, how many add-ons, and all their bytes.
+
+    The closest zoom's files count in the bytes only.
+    """
     found = BASE.fullmatch(map_id)
     done: set[Cell] = set()
     count = used = 0
@@ -308,12 +362,13 @@ def already(maps_dir: Path, map_id: str) -> tuple[frozenset[Cell], int, int]:
         path = maps_dir / f"{found[1]}-close{count + 1}.mbtiles"
         if not path.exists():
             break
-        with contextlib.closing(
-            sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
-        ) as db:
-            done.update((x, y) for x, y in db.execute("SELECT x, y FROM ftx_done"))
+        done |= _done(path)
         count += 1
         used += path.stat().st_size
+    if found:
+        used += sum(
+            p.stat().st_size for p in maps_dir.glob(f"{found[1]}-fine?.mbtiles")
+        )
     return frozenset(done), count, used
 
 
@@ -341,10 +396,13 @@ def _get(url: str, body: bytes | None = None) -> bytes:
         return answer.read()
 
 
-def photos(cell: Cell, get: Callable[..., bytes] = _get) -> list[str]:
+def photos(
+    cell: Cell, get: Callable[..., bytes] = _get, finest: bool = False
+) -> list[str]:
     """Return the names of the photos over a square, the newest year first.
 
     Every year is kept: a state is flown at a time, so the newest can miss a part.
+    With finest, only those that show more than zoom 18 does.
     """
     (w, n), (e, s) = (
         corner(*cell, CELL_ZOOM),
@@ -358,18 +416,29 @@ def photos(cell: Cell, get: Callable[..., bytes] = _get) -> list[str]:
         away = math.dist(((a + c) / 2, (b + d) / 2), ((w + e) / 2, (s + n) / 2))
         return -int(item["properties"]["naip:year"]), away, str(item["id"])
 
+    if finest:
+        # One that does not say how fine it is counts as too coarse.
+        listed = [
+            i for i in listed if 0 < (i["properties"].get("gsd") or 0) <= CLOSEST_GSD_M
+        ]
     return [name for _year, _away, name in sorted(place(i) for i in listed)]
 
 
-def picture(x: int, y: int, names: list[str], get: Callable[..., bytes] = _get) -> Any:  # noqa: ANN401
-    """Return one part of a square, PART_TILES zoom 18 tiles a side, or None.
+def picture(
+    x: int,
+    y: int,
+    names: list[str],
+    get: Callable[..., bytes] = _get,
+    deepest: int = DEEPEST,
+) -> Any:  # noqa: ANN401
+    """Return one part of a square, PART_TILES of its deepest tiles a side, or None.
 
     Each photo fills only what the newer ones left empty. A part no photo covers
     fully is left out, so the basic map shows there and not a black edge.
     """
     from PIL import Image
 
-    zoom = DEEPEST - int(math.log2(PART_TILES))
+    zoom = deepest - int(math.log2(PART_TILES))
     (w, n), (e, s) = corner(x, y, zoom), corner(x + 1, y + 1, zoom)
     px = PART_TILES * TILE_PX
     whole = Image.new("RGBA", (px, px))
@@ -396,11 +465,17 @@ def picture(x: int, y: int, names: list[str], get: Callable[..., bytes] = _get) 
     return None
 
 
-def cut(x: int, y: int, whole: Any) -> list[Tile]:  # noqa: ANN401
-    """Return a part's JPEG tiles, zoom 18 and 17."""
+def cut(
+    x: int,
+    y: int,
+    whole: Any,  # noqa: ANN401
+    first: int = FIRST,
+    deepest: int = DEEPEST,
+) -> list[Tile]:
+    """Return a part's JPEG tiles, from its deepest zoom out to the first."""
     out = []
-    zoom, across, image = DEEPEST, PART_TILES, whole
-    while zoom >= FIRST:
+    zoom, across, image = deepest, PART_TILES, whole
+    while zoom >= first:
         for i in range(across):
             for j in range(across):
                 left, top = i * TILE_PX, j * TILE_PX
@@ -419,8 +494,11 @@ def square(
     sleep: Callable[[float], None] = time.sleep,
     workers: int = WORKERS,
     stopped: Callable[[], bool] = lambda: False,
+    closest: bool = False,
 ) -> list[Tile]:
     """Return every tile of one square; empty where there is no photo.
+
+    With closest, zoom 19 alone, and nothing where no photo is that sharp.
 
     Raises OSError or ValueError once TRIES are used up, or when stopped, which is
     asked before each request: a slow service can take minutes for one square.
@@ -438,10 +516,11 @@ def square(
                 sleep(2.0 ** (TRIES - left))
         return None
 
-    names = tried(lambda: photos(cell, get))
+    first, deepest = (CLOSEST, CLOSEST) if closest else (FIRST, DEEPEST)
+    names = tried(lambda: photos(cell, get, closest))
     if not names:
         return []
-    across = 2 ** (DEEPEST - CELL_ZOOM) // PART_TILES
+    across = 2 ** (deepest - CELL_ZOOM) // PART_TILES
     parts = [
         (cell[0] * across + i, cell[1] * across + j)
         for i in range(across)
@@ -449,8 +528,8 @@ def square(
     ]
 
     def one(part: Cell) -> list[Tile]:
-        whole = tried(lambda: picture(*part, names, get))
-        return cut(*part, whole) if whole is not None else []
+        whole = tried(lambda: picture(*part, names, get, deepest))
+        return cut(*part, whole, first, deepest) if whole is not None else []
 
     with ThreadPoolExecutor(workers) as pool:
         return [tile for tiles in pool.map(one, parts) for tile in tiles]
@@ -489,15 +568,16 @@ def keep_square(db: sqlite3.Connection, cell: Cell, tiles: list[Tile]) -> None:
 def describe(db: sqlite3.Connection, addon: dict[str, Any], box: Box) -> int:
     """Write what the map server and the installer read; return the tile count."""
     count = db.execute("SELECT count(*) FROM tiles").fetchone()[0]
+    closest = addon.get("zoom")
     w, s, e, n = box
     rows = {
-        "name": f"Sharper pictures {addon['id'][-1]}",
+        "name": f"{'Closest' if closest else 'Sharper'} pictures {addon['id'][-1]}",
         "format": "jpg",
         "type": "overlay",
         "bounds": f"{w},{s},{e},{n}",
-        "center": f"{(w + e) / 2},{(s + n) / 2},{FIRST}",
-        "minzoom": str(FIRST),
-        "maxzoom": str(DEEPEST),
+        "center": f"{(w + e) / 2},{(s + n) / 2},{closest or FIRST}",
+        "minzoom": str(closest or FIRST),
+        "maxzoom": str(closest or DEEPEST),
         "attribution": ATTRIBUTION,
         # Another node copies it: there is no recipe to download it from.
         "ftx_copy_only": "sharper pictures for chosen squares",
@@ -521,12 +601,16 @@ class Sharpen:
         free_bytes: Callable[[], int],
         make: Callable[[Cell], list[Tile]] | None = None,
         sleep: Callable[[float], None] | None = None,
+        make_closest: Callable[[Cell], list[Tile]] | None = None,
     ) -> None:
         """Set up; start() runs it. waiting() is whether a root step is queued."""
         self.plan, self.staging, self.maps_dir = plan, staging, maps_dir
         self.request, self.waiting, self.free_bytes = request, waiting, free_bytes
         self._stop = threading.Event()
         self.make = make or (lambda c: square(c, stopped=self._stop.is_set))
+        self.make_closest = make_closest or (
+            lambda c: square(c, stopped=self._stop.is_set, closest=True)
+        )
         self.full = False  # the pictures have reached the plan's limit
         self.sleep = sleep or (lambda s: self._stop.wait(s) and None)
         self.pause = sleep or time.sleep  # one that Stop does not cut short
@@ -535,6 +619,7 @@ class Sharpen:
             "done": 0,
             "total": plan["squares"],
             "matter": plan["matter"],
+            "closest": plan.get("closest", 0),
             "skipped": 0,
             "note": "",
             "error": "",
@@ -581,6 +666,9 @@ class Sharpen:
 
     def _addon(self, addon: dict[str, Any]) -> bool:
         path = self.staging / f"{addon['id']}.mbtiles"
+        make, size = self.make, SQUARE_BYTES
+        if addon.get("zoom"):
+            make, size = self.make_closest, FINE_BYTES
         room = self.plan["limit"] - already(self.maps_dir, self.plan["map"])[2]
         db = opened(path)
         try:
@@ -589,12 +677,12 @@ class Sharpen:
             for x, y in addon["squares"]:
                 if (x, y) in have:
                     continue
-                if path.stat().st_size + SQUARE_BYTES > room:
+                if path.stat().st_size + size > room:
                     self.full = True
                     break
                 if self.free_bytes() < KEEP_FREE_BYTES:
                     raise SharperError("the card is nearly full")
-                tiles = self._patiently((x, y))
+                tiles = self._patiently((x, y), make)
                 if tiles is None:
                     break  # stopped: what is finished is installed all the same
                 keep_square(db, (x, y), tiles)
@@ -609,12 +697,14 @@ class Sharpen:
             self._install(addon, path)
         return not self._stop.is_set()
 
-    def _patiently(self, cell: Cell) -> list[Tile] | None:
+    def _patiently(
+        self, cell: Cell, make: Callable[[Cell], list[Tile]]
+    ) -> list[Tile] | None:
         """One square, waiting as long as the internet is away; None when stopped."""
         fails = 0
         while not self._stop.is_set():
             try:
-                tiles = self.make(cell)
+                tiles = make(cell)
             except (OSError, ValueError, KeyError) as e:
                 if self._stop.is_set():
                     break

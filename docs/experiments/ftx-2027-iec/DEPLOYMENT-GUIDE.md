@@ -1224,6 +1224,10 @@ another:
 3. Squares with the places ticked below: hospitals count most, then airfields, shelters,
    fire and police stations, and so on (`WEIGHTS` in `ftx_sharper.py`).
 4. The rest of the area, from the middle out, up to the size chosen (8 GB unless changed).
+5. If the size chosen leaves room, the squares of 1 to 3 again, one zoom closer (at most
+   300), and only where the photo is finer than 0.45 m a pixel: at the end of 2026 that is
+   so in Colorado and Kansas, and not in California, Texas or Wyoming. For a 50 by 50 mile
+   area choose about 14 GB; with 8 GB there is no room for this step.
 
 A square took 22 to 26 s on a virtual node with a fast connection (2026-12-29), so the
 squares that matter are done first, in minutes to hours, and a whole 50 by 50 mile area,

@@ -304,3 +304,12 @@ def test_a_close_view_comes_from_the_add_on_that_has_the_square() -> None:
     assert look(20, 1600, 1600) == (BLUE, 2)
     assert look(18, 404, 400) == (RED, 2)
     assert deepest(SHARPENED) == 18 and deepest("other") is None
+
+    # The closest zoom of some squares; the first add-on had no photo that sharp.
+    held["aor-270123-1200-fine2", 19, 800, 800] = one_colour(WHITE)
+    ends["aor-270123-1200-fine2"] = 19
+    tile, deepest = c.with_addons(stored, ends.get, lambda: 0.0)
+    assert deepest(SHARPENED) == 19
+    assert look(19, 800, 800) == (WHITE, 0) and look(20, 1601, 1600) == (WHITE, 1)
+    # Beside it, and further out, what was there before.
+    assert look(19, 801, 800) == (BLUE, 1) and look(18, 400, 400) == (BLUE, 0)

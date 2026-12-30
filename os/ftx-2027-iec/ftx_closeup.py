@@ -67,6 +67,9 @@ ENLARGED_KEEPS_S = 60
 SHARPENED = re.compile(r"(aor-\d{6}-\d{4})-imagery")
 MOST_ADDONS = 9
 ADDON_FIRST = 17
+#: The same for the squares with a zoom closer still. One can be missing: where no
+#: photo is that sharp, there is nothing to install.
+MOST_FINE, FINE_FIRST = 3, 19
 #: Which add-on has a square is kept for this many squares, a few bytes each.
 KEEP_SQUARES = 4096
 
@@ -124,6 +127,17 @@ def with_addons(
             out.append(addon)
         return out
 
+    def fine(name: str) -> list[str]:
+        found = SHARPENED.fullmatch(name)
+        names = (
+            (f"{found[1]}-fine{i}" for i in range(1, MOST_FINE + 1)) if found else ()
+        )
+        return [addon for addon in names if map_deepest(addon) is not None]
+
+    def fine_holder(name: str, x: int, y: int) -> str | None:
+        """Return the add-on that has a zoom 19 tile."""
+        return next((a for a in fine(name) if stored(a, FINE_FIRST, x, y)), None)
+
     def holder(name: str, x: int, y: int) -> str | None:
         """Return the add-on that has a zoom 17 tile."""
         for addon in addons(name):
@@ -132,11 +146,16 @@ def with_addons(
         return None
 
     holder = keep(holder, KEEP_SQUARES, KEEP_S, clock)
+    fine_holder = keep(fine_holder, KEEP_SQUARES, KEEP_S, clock)
 
     def tile(name: str, z: int, x: int, y: int) -> tuple[bytes, str] | None:
         up = z - ADDON_FIRST
         if up >= 0 and SHARPENED.fullmatch(name):
-            addon = holder(name, x >> up, y >> up)
+            closest = z - FINE_FIRST
+            if closest >= 0:
+                addon = fine_holder(name, x >> closest, y >> closest)
+            else:
+                addon = holder(name, x >> up, y >> up)
             found = stored(addon, z, x, y) if addon else None
             if found:
                 return found
@@ -146,7 +165,7 @@ def with_addons(
         own = map_deepest(name)
         if own is None:
             return None
-        return max([own, *(map_deepest(a) or 0 for a in addons(name))])
+        return max([own, *(map_deepest(a) or 0 for a in addons(name) + fine(name))])
 
     return tile, deepest
 
