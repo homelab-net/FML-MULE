@@ -199,6 +199,11 @@ USER@<node address>` also works, for anyone with the Wi-Fi password and the
 login (Program Owner, 2026-12-19: "SSH with the device credentials is
 acceptable over any means"). `SIMULATED`; not yet on a Pi.
 
+**WPA3:** the links between MULEs, Wi-Fi and HaLow, are WPA3 only. The phones' Wi-Fi
+offers WPA3 and WPA2 together, with one password, where its radio can host WPA3. A
+Raspberry Pi's own radio cannot, so there it is WPA2: use a long password. To see which
+one a MULE uses: `journalctl -u ftx-hostapd | grep "Wi-Fi for phones"`.
+
 **Changing the Wi-Fi password later:** sign in to the host's setup page, open
 **More** at the bottom and use **Wi-Fi password**. Everyone drops off until
 they enter the new one. Each other node asks the host for it once a minute
