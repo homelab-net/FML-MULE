@@ -13,8 +13,11 @@ Group=ots
 EnvironmentFile=/etc/fml-ftx/ots.env
 WorkingDirectory=/var/lib/ots
 # ftx_presence.py writes here which TAK client is at which address, for
-# ftx_where.py. Every phone connects again after a restart.
+# ftx_where.py. Every phone connects again after a restart, so those files go.
+# ftx_chats.py keeps there which chats each phone has had, and those stay.
 RuntimeDirectory=fml-ftx-phones
+RuntimeDirectoryPreserve=restart
+ExecStartPre=/bin/sh -c 'rm -f /run/fml-ftx-phones/[0-9]*'
 # At a start seven Python services load at once, and phones wait for this one
 # (BB-94). systemd.resource-control(5): the Startup weight counts only then.
 StartupCPUWeight=1000

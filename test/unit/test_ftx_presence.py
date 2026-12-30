@@ -165,16 +165,19 @@ def test_the_last_removal_of_each_point_counts() -> None:
     assert pr.removed(events) == {"A": 9, "B": 6}
 
 
-def test_an_arrival_shows_people_then_points(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_arrival_shows_people_then_points_then_chats(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     done: list[str] = []
     monkeypatch.setattr(pr, "show_others", lambda *_: done.append("people"))
     monkeypatch.setattr(pr, "show_points", lambda *_: done.append("points"))
+    monkeypatch.setattr(pr, "show_chats", lambda *_: done.append("chats"))
     db = types.SimpleNamespace(
         session=types.SimpleNamespace(close=lambda: None),
         engine=types.SimpleNamespace(dispose=lambda: None),
     )
     pr.arrived(_handler([]), db)
-    assert done == ["people", "points"]
+    assert done == ["people", "points", "chats"]
 
 
 @pytest.mark.skipif(not hasattr(socket, "TCP_USER_TIMEOUT"), reason="Linux only")

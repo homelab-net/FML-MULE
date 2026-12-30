@@ -724,6 +724,7 @@ if [ "$SOFT_ROLE" = authority ]; then
   install -m 0644 "$HERE/ftx_warm.py" "$site/ftx_warm.py"
   # Shows a joining phone who is there, and notices one that goes out of range.
   install -m 0644 "$HERE/ftx_presence.py" "$site/ftx_presence.py"
+  install -m 0644 "$HERE/ftx_chats.py" "$site/ftx_chats.py"
   # The administrator's starting points, for every phone.
   install -m 0644 "$HERE/ftx_start_points.py" "$site/ftx_start_points.py"
   # The setup page writes the list there and OpenTAKServer reads it.
