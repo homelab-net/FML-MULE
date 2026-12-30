@@ -154,6 +154,15 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   access point check (BB-42) against a real hostapd, with a phone stand-in
   that tries to join in each state the check judges.
 
+- `bridge-filter.sh`, as root on a Linux machine with nftables and avahi-daemon
+  (not CI, never a node): two stand-in nodes, each a bridge with its access point
+  port and its mesh port `bat0`, cabled to each other, a phone on each, and the
+  renderer's own `bridge-filter.nft` and `avahi-daemon.conf`. Without the rules
+  node B becomes `mule-2.local` and node A answers node B's phone; with them each
+  phone hears only its own node, TAK's multicast still crosses, and a phone with
+  an address in the node join range reaches nothing (B-25). `mdns_ask.py` asks
+  for the name as a phone does.
+
 Every result is `SIMULATED`. No radio, no phone, no Raspberry Pi. The recorded
 run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.
 

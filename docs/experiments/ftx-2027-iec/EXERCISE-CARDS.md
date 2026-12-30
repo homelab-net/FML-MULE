@@ -34,7 +34,8 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
    connected" when it warns there is no internet. iPhone: allow ATAK or iTAK
    "Local Network" access when asked.
 2. Point the camera at the second QR code, or open Safari or Chrome and go to
-   `http://go.ftx.lan`. Your browser says **once** that the connection is not
+   `http://go.ftx.lan` (or `http://mule.local`, which some Android phones cannot
+   open). Your browser says **once** that the connection is not
    private. Check that the address is `ots.ftx.lan`, then continue. **Stop at any
    other certificate warning** and ask the administrator.
    Select **Get your iTAK file** (or ATAK). Type your callsign and the exercise

@@ -21,6 +21,14 @@ this program needs them visible:
 - The last build sprint before the exercise is planned in
   `docs/experiments/ftx-2027-iec/FINAL-SPRINT.md`.
 
+### Small items of the final sprint
+
+- `http://mule.local` opens the start page. Each node answers it for the phones on its own
+  Wi-Fi only, so two nodes never clash over the name (unit tests and two stand-in nodes in
+  network namespaces with avahi-daemon; no real phone yet). `go.ftx.lan` stays.
+- A phone that gives itself an address in the node join range is dropped on the phones'
+  Wi-Fi (B-25, the same stand-in nodes).
+
 ### Joining
 
 - The join pages show one step at a time, and whether the phone's TAK app is connected

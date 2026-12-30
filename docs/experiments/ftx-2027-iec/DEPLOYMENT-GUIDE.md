@@ -878,6 +878,15 @@ participant is out of Wi-Fi range.
    authority. This is the one warning a participant accepts, and only after
    checking that the address is `ots.<domain>`. From `go.<domain>` they then select
    **Get your iTAK file** or **Connect ATAK**.
+
+   `http://mule.local` opens the same start page (*simulated only*). Each node
+   answers it for the phones on its own Wi-Fi, so a phone always reaches the node
+   it is on, and the two nodes never meet the name across the mesh. `go.<domain>`
+   stays, and is the one to print: some Android phones do not look up names that
+   end in `.local`. The secure pages behind it still show their one-time
+   certificate warning. After the install a node no longer answers to its own
+   name ending in `.local` on other networks; reach it by its address or by the
+   administration cable.
 4. They type their callsign and the exercise code, and tick that they know the
    exercise records positions and messages (CONOPS section 57). Their account is
    made and the page shows the steps for their device:

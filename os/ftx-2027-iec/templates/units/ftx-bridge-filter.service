@@ -1,0 +1,22 @@
+# FTX 2027 experimental node ${node_name}: the bridge rules for the phones' Wi-Fi
+# and for mule.local (bridge-filter.nft; backlog B-25).
+# Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
+[Unit]
+Description=Bridge rules for the Wi-Fi for phones (FTX experimental)
+# systemd.special(7), network-pre.target: "This passive target unit may be
+# pulled in by services that want to run before any network is set up, for
+# example for the purpose of setting up a firewall." The rules are in place
+# before a phone can send anything.
+Wants=network-pre.target
+Before=network-pre.target avahi-daemon.service
+DefaultDependencies=no
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/fml-ftx/bridge-filter.nft
+ExecStop=/usr/sbin/nft delete table bridge ftx_bridge
+
+[Install]
+WantedBy=multi-user.target
