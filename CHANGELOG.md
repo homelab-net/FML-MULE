@@ -33,6 +33,9 @@ this program needs them visible:
 - Participants never see OpenTAKServer's own pages: its sign-in, dashboard and video pages
   lead to the join page and the browser map. The administrator keeps them from the setup
   page (BB-133, tested with the rendered nginx configuration on loopback).
+- The radio page and the guide gave iPhones wrong advice. They now say Read-Only Mode off, Mesh
+  to CoT Converter off and location on, that chat in iTAK has no photo button (use a pin),
+  and that drawings need Broadcast (BB-134).
 - The join pages show one step at a time, and whether the phone's TAK app is connected
   and its position has arrived. If not, they say what to try (unit tests only).
 - The accounts list says who has not joined, is not connected now or is connected.

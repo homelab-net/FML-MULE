@@ -64,6 +64,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-131 | Serious | A phone already on TAK was sent to the map, with no way to join |
 | [x] | BB-132 | Minor | Going back to the join page after joining offered an empty form |
 | [x] | BB-133 | Serious | A participant met OpenTAKServer's own sign-in page and could not join |
+| [x] | BB-134 | Blocker | The radio page told iPhones to turn Read-Only Mode and the converter on |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1101,3 +1102,21 @@ and "7 h ago" beside their names.
   participant and as the administrator; it fails without the fix.
   `patch-ots-map.test.mjs` runs the two patched sign-in checks. The browser map with the
   patch is not built yet.
+
+## BB-134: The radio page told iPhones to turn Read-Only Mode and the converter on
+
+- **What the person would see:** with Read-Only Mode on, iTAK sends nothing, says nothing
+  and sends nothing later, the emergency button included. With Mesh to CoT Converter on,
+  strangers' radios become contacts. With location set to Never, an old position goes
+  out as if it were new.
+- **Evidence:** the iPhone session of 2026-12-30: four strangers' radios became contacts
+  in 4 minutes with the converter on.
+- **Cause:** `away.html` and the guide's LoRa section gave advice read from the app's
+  source, never tried on a phone (B-71).
+- **Fix:** both say Read-Only Mode off, the converter off and location on, and that the
+  app may turn Read-Only Mode on by itself. They also say that chat in iTAK has no photo
+  button, so a photo goes on a pin, saved to Files first, and that drawings need
+  **Broadcast**. The cards say the same.
+- **Retest:** `SIMULATED` only as far as the words go:
+  `test_the_check_and_the_radio_page_are_on_the_join_site` checks them, and fails on the old
+  page. The settings themselves are validation part B.

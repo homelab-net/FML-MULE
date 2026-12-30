@@ -675,10 +675,14 @@ traffic; it needs no MULE and no phone. From the 2.7.26 firmware source:
   The short form is one packet of about 1 s, not 4 s. Phones draw it as a person, so
   its name begins with **TEAM**, and they drop it after 10 minutes. The marker comes
   back once the MULE has stopped. It cannot slow what other people's radios send.
-- **iTAK for everyone out there:** Meshtastic app, TAK Server, **Read-Only Mode** on
-  and **Mesh to CoT Converter** on. iTAK then receives and sends nothing; the radio's
-  own GPS gives the position, and people write in the Meshtastic app. iTAK's emergency
-  button does not work this way. Read from the app's source, not yet tried.
+- **iTAK for everyone out there** (corrected after the iPhone session of 2026-12-30,
+  BB-134): Meshtastic app, TAK Server, **Read-Only Mode off** and **Mesh to CoT Converter
+  off**, and iTAK's location **While Using the App** or **Always**. With Read-Only Mode
+  on, iTAK sent nothing, said nothing and sent nothing later, the emergency button
+  included. With the converter on, four strangers' radios became contacts in 4 minutes.
+  With location set to Never, a frozen position went on being sent as if it were fresh.
+  The gateway slows everyone down as the channel fills (above); an iPhone cannot slow
+  its own positions.
 
 ### LoRa fallback between the nodes (*simulated only*)
 
@@ -716,6 +720,11 @@ access node's file; the installer configures both gateways.
 **Someone going out of Wi-Fi range** follows `https://ots.<domain>/away.html`, linked
 from the join page, before leaving. It ends with a test beside the node.
 
+**Photos and drawings from iTAK.** Chat in iTAK has no photo button: to send a photo, put
+a pin, add the photo to it and tap **Broadcast**. Save the photo to Files first, so iTAK
+can pick it. Drawings stay on the phone until **Broadcast** is tapped too. Over LoRa
+photos do not cross at all.
+
 **A phone that was off the Wi-Fi gets the chats it missed** when its TAK app connects
 again (B-66, `ftx_chats.py`): the newest 50, oldest first, with their own times. Those
 are the messages to everyone it would have heard, and direct ones that were lost on the
@@ -736,14 +745,20 @@ Blocked people are left out, and each person still sees only whom their groups a
 Settings, TAK Server:
 
 - **Read-Only Mode off.** On, the phone's position and chat never reach the
-  mesh. The app turns it on by itself while the radio is on a default channel.
+  mesh, the emergency button included, and iTAK does not say so (the iPhone session of
+  2026-12-30). The app turns it on by itself while the radio is on a default channel,
+  so check it again after scanning the deployment's channel code.
+- **Location on for iTAK:** in the phone's Settings, iTAK, Location, **While Using the
+  App** or **Always**, with Precise Location on. Set to Never, iTAK goes on sending its
+  last position as if it were new.
 - **Do not press "Fix Channel".** It replaces the primary channel with a new
   random one named TAK and the Short Fast preset, which leaves the deployment.
   Scan the deployment's channel QR code instead.
 - **TAK Channel Index:** the deployment's channel, normally the primary (0).
   The gateway listens only there.
-- **Mesh to CoT Converter:** on to see plain trackers in iTAK; a TAK user's own
-  radio may then also show as a second marker.
+- **Mesh to CoT Converter off.** On, every radio the phone's radio hears becomes a
+  contact in iTAK: four strangers' radios did in 4 minutes on 2026-12-30. The team's
+  people reach iTAK through the gateway without it.
 - **Team and Role** apply only in the TAK device roles, which 2.7.26 must not
   use; **mTLS on port 8089** is only the link between the app and iTAK on the
   same phone, not the MULE's server.

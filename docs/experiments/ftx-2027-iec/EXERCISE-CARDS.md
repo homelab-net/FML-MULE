@@ -54,6 +54,9 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
 A teammate whose phone has lost its signal can look the same on the map as one who
 is standing still. Before you rely on where someone is, ask them.
 
+**Photos and drawings in iTAK:** chat has no photo button. Put a pin, add the photo
+(saved to Files first) and tap **Broadcast**. A drawing needs **Broadcast** too.
+
 **No TAK app?** Use the map in your browser. **Chat** talks to everyone, and
 **Share location** shows them where you are now, once. It does not follow you.
 
@@ -86,8 +89,10 @@ Only if the administrator turned it on. One person shares at a time.
   app. Not with the camera app.
 - If the app asks, choose **Replace**, not Add: the code also carries our own
   frequency, and a radio on another one hears nobody.
-- iPhone, Meshtastic app, Settings, TAK Server: Read-Only Mode **off**; do
-  **not** press "Fix Channel".
+- iPhone, Meshtastic app, Settings, TAK Server: Read-Only Mode **off** and Mesh to
+  CoT Converter **off**; do **not** press "Fix Channel". Check Read-Only Mode again
+  after scanning the code: the app may turn it on by itself.
+- iPhone, Settings, iTAK, Location: **While Using the App** or **Always**, never Never.
 - Out of Wi-Fi range, positions and chat still reach the team over the radio,
   at most one position every two minutes. The first can take three minutes
   after you leave the Wi-Fi.

@@ -1903,9 +1903,14 @@ def test_the_check_and_the_radio_page_are_on_the_join_site(tmp_path: Path) -> No
     radio = (ROOT / "os" / "ftx-2027-iec" / "ftx_radio.py").read_text()
     firmware = re.search(r'^FIRMWARE = "([\d.]+)"', radio, re.M)
     assert firmware and firmware[1] in away
-    assert (
-        "Read-Only Mode and Mesh to CoT Converter on" in away
-        and "Never tap Fix Channel" in away
-    )
+    # The iPhone session of 2026-12-30 (BB-134): Read-Only Mode on sent nothing, the
+    # converter made strangers' radios contacts, location Never sent an old position.
+    said = " ".join(away.split())
+    assert "Turn Read-Only Mode off" in said
+    assert "Turn Mesh to CoT Converter off" in said
+    assert "While Using the App" in said and "Never tap Fix Channel" in said
+    assert "on" not in re.findall(r"Read-Only Mode (on|off)", said)
+    assert "no photo button" in said and "Save the photo to Files first" in said
+    assert "Drawings need <b>Broadcast</b>" in said
     assert "Tried on one iPhone, close by." in away
     assert "https://ots.ftx.lan/away.html" in (www / "join.html").read_text()
