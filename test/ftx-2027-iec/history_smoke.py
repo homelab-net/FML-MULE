@@ -18,6 +18,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import offline_smoke
@@ -63,14 +64,28 @@ def request(
     return body
 
 
+#: Longer than this whole check takes.
+RECENT_S = 900
+
+
 def history(client: ots_bootstrap.Api) -> dict[str, str]:
     """Check the response projection before comparing the synthetic messages."""
     body = request(client, CHAT + "chat/history")
     rows = body["messages"]
     if not body["bounded"] or len(rows) > 64:
         raise RuntimeError("history window is not bounded")
-    if any(set(row) != {"id", "sender", "kind", "text"} for row in rows):
+    fields = {"id", "sender", "kind", "text", "time", "mine"}
+    if any(set(row) != fields for row in rows):
         raise RuntimeError("unexpected history field")
+    # The browser map shows when each message was sent; these were just sent.
+    now = datetime.now(UTC)
+    for row in rows:
+        sent = datetime.fromisoformat(row["time"])
+        if sent.tzinfo is None or abs((now - sent).total_seconds()) > RECENT_S:
+            raise RuntimeError("a history message has the wrong time")
+    # The map marks a person's own messages.
+    if any(type(row["mine"]) is not bool for row in rows):
+        raise RuntimeError("a history message does not say whose it is")
     if len({row["id"] for row in rows}) != len(rows):
         raise RuntimeError("duplicate history row")
     # Each synthetic send carries a unique token. Mapping by text alone
@@ -182,14 +197,15 @@ def main() -> int:
     recipient, receiver = join("receiver")
     member, peer = join("peer")
     if request(receiver, CHAT + "access") != {
-        "actions": ["send", "receive", "history"]
+        "actions": ["check-in", "send", "receive", "history"]
     }:
         raise RuntimeError("unexpected access projection")
     contacts = request(sender, CHAT + "chat/contacts")["contacts"]
     (target,) = [
-        row["uid"] for row in contacts if row["callsign"] == "browser-" + recipient
+        row["uid"] for row in contacts if row["callsign"] == recipient + " (web)"
     ]
     expected = {}
+    everyone: dict[str, str] = {}  # the chat of people in no group
     for kind in ("group", "direct"):
         text = secrets.token_hex(12)
         data = {"text": text}
@@ -234,17 +250,28 @@ def main() -> int:
                 if next(live, None) is not None:
                     raise RuntimeError("stream continued after OUT removal")
                 print("PASS  established browser stream revoked on OUT removal")
-            request(peer, CHAT + "chat/history", expected=403)
-            if request(peer, CHAT + "access") != {"actions": ["send"]}:
-                raise RuntimeError("receive permission survived group removal")
+            # Now in no group to hear, so with everyone else who is in none (B-67):
+            # offline_smoke's phones are, and one of them wrote to All Chat Rooms.
+            everyone = history(peer)
+            if everyone.keys() & expected.keys():
+                raise RuntimeError("group history survived group removal")
             if history(receiver) != expected:
                 raise RuntimeError("unrelated recipient lost history")
         else:
             request(admin, "/api/groups/members?" + query, "DELETE")
-            if "send" in request(sender, CHAT + "access")["actions"]:
-                raise RuntimeError("send permission survived group removal")
             if history(receiver):
                 raise RuntimeError("history remained after sender permission removal")
+            # In no group to send to, a message reaches the people in no group.
+            time.sleep(3)
+            probe = secrets.token_hex(12)
+            request(sender, CHAT + "group-chat", "POST", {"text": probe}, 202)
+            deadline = time.monotonic() + 30
+            while history(peer) != {**everyone, probe: "group"}:
+                if time.monotonic() > deadline:
+                    raise RuntimeError("people in no group did not share chat")
+                time.sleep(1)
+            if history(receiver):
+                raise RuntimeError("chat between people in no group reached a group")
         print(f"PASS  {direction} membership removal")
     with stream(receiver) as live:
         request(admin, "/api/user/deactivate", "POST", {"username": recipient})

@@ -21,7 +21,7 @@ STUB
   chmod +x "$BATS_TEST_TMPDIR/bin/systemctl"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   ots_flask() { echo "flask $*" >>"$CALLS"; }
-  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_queue_limit() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^keep_line() {$/,/^}$/p; /^swap_in() {$/,/^}$/p; /^publish_rendered() {$/,/^}$/p; /^bus_down_early() {$/,/^}$/p; /^no_cloud_init() {$/,/^}$/p; /^ots_patch() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p' \
+  eval "$(sed -n '/^ots_bus() {$/,/^}$/p; /^ots_queue_limit() {$/,/^}$/p; /^ots_database_up() {$/,/^}$/p; /^gateway_cert_good() {$/,/^}$/p; /^gateway_cert() {$/,/^}$/p; /^standby_gateway() {$/,/^}$/p; /^keep_line() {$/,/^}$/p; /^swap_in() {$/,/^}$/p; /^publish_rendered() {$/,/^}$/p; /^bus_down_early() {$/,/^}$/p; /^no_cloud_init() {$/,/^}$/p; /^ots_patch() {$/,/^}$/p; /^units_on() {$/,/^}$/p; /^units_off() {$/,/^}$/p; /^drop_standby() {/,/^}$/p' \
     "$repo/os/ftx-2027-iec/install.sh")"
 }
 
@@ -91,17 +91,24 @@ cert() {
   mkdir -p "$PREFIX/ots-venv/bin" "$HERE" "$site"
   echo a >"$site/a.py"
   echo p >"$HERE/patch-ots-position.py"
-  printf '#!/bin/sh\necho patched >>"%s"\nexit "${PATCH_RC:-0}"\n' "$CALLS" >"$PREFIX/ots-venv/bin/python"
+  echo f >"$HERE/patch-ots-files.py"
+  echo v >"$HERE/patch-ots-video.py"
+  all="patch-ots-position.py,patch-ots-files.py,patch-ots-video.py,"
+  printf '#!/bin/sh\nbasename "$1" >>"%s"\nexit "${PATCH_RC:-0}"\n' "$CALLS" >"$PREFIX/ots-venv/bin/python"
   chmod +x "$PREFIX/ots-venv/bin/python"
   ots_patch
   ots_patch
-  [ "$(calls)" = "patched," ]
+  [ "$(calls)" = "$all" ]
   echo b >"$site/a.py"
   ots_patch
   echo q >"$HERE/patch-ots-position.py"
   ots_patch
+  echo g >"$HERE/patch-ots-files.py"
   ots_patch
-  [ "$(calls)" = "patched,patched,patched," ]
+  echo q >"$HERE/patch-ots-video.py"
+  ots_patch
+  ots_patch
+  [ "$(calls)" = "$all$all$all$all$all" ]
   rm "$site/a.py"
   export PATCH_RC=1
   run bash -c "$(declare -f ots_patch); set -e; PREFIX='$PREFIX' HERE='$HERE' site='$site'; ots_patch"
@@ -239,7 +246,7 @@ cert() {
   [ "$(sed -n 6p "$CALLS")" = '{"max-length":2000,"overflow":"drop-head"}' ]
   # Every phone's line, and none of the server's own.
   pattern=$(sed -n 5p "$CALLS")
-  printf '%s\n' ANDROID-1 Pegleg cot_parser2 | grep -cP "$pattern" | grep -qx 3
+  printf '%s\n' ANDROID-1 Example cot_parser2 | grep -cP "$pattern" | grep -qx 3
   run -1 grep -P "$pattern" <<<$'cot_parser\nfed_daemon\nmeshtastic'
 }
 
@@ -250,4 +257,20 @@ cert() {
   run ots_queue_limit
   [ "$status" -eq 0 ]
   [[ "$output" == *"warning: no limit"* ]]
+}
+
+@test "a node that is no longer the standby stops copying the host" {
+  render="$BATS_TEST_TMPDIR/render" && mkdir -p "$render"
+  touch "$UNITS/ftx-replica-pull.timer" "$UNITS/ftx-replica-pull.service"
+  ROLE=authority drop_standby "$render" "$UNITS"
+  [ -e "$UNITS/ftx-replica-pull.timer" ]
+  touch "$render/ftx-replica-pull.timer"
+  ROLE=access drop_standby "$render" "$UNITS"
+  [ -e "$UNITS/ftx-replica-pull.timer" ] && [ "$(calls)" = "" ]
+  rm "$render/ftx-replica-pull.timer"
+  ROLE=access drop_standby "$render" "$UNITS"
+  [ ! -e "$UNITS/ftx-replica-pull.timer" ] && [ ! -e "$UNITS/ftx-replica-pull.service" ]
+  [ "$(calls)" = "disable --no-reload ftx-replica-pull.timer ftx-failover.timer," ]
+  grep -qF 'drop_standby "$render/etc/systemd/system" /etc/systemd/system' \
+    "$repo/os/ftx-2027-iec/install.sh"
 }

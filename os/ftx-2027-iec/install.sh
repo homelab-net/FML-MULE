@@ -42,17 +42,22 @@ OTS_VERSION=1.8.4
 # The TAK server's web pages, with this node's own maps in place of internet ones:
 # OpenTAKServer-UI at FTX_UI_SOURCE, changed by patch-ots-map.mjs and built by
 # tools/build-ftx-ui.sh. The published build is stock pages plus those changes.
-FTX_UI=ftx-browser-map-1
+FTX_UI=ftx-browser-map-2
 FTX_UI_URL=https://github.com/homelab-net/FML-MULE/releases/download
-FTX_UI_SHA256=611cb8784f4b74ac1ea9601482ae6c947fad68741d546f6646f8d4833b2f6bd6
-# SHA-256 of patch-ots-map.mjs then ftx-participant.css, as built.
+FTX_UI_SHA256=d034c514b1b2aeea322aababb0b55534057c6a932d06262885cbcbca4c302733
+# SHA-256 of patch-ots-map.mjs, ftx-participant.css,
+# ftx-map-tools.ts, then ftx-live-video.ts, as built.
 # shellcheck disable=SC2034 # read by test_ftx_freeze.py
-FTX_UI_INPUTS=4cd6d2d3109ccb0f75333db20bddca301278d393e9d48cc2f2fe20119b557094
+FTX_UI_INPUTS=11306a3b0f6d5e05f2c3078863695c929e9e664f5376d11b6d27682709cafaa4
 FTX_UI_SOURCE=e2a9976b0494acadc777a2f94923c84348ff48a1
 MARTIN_VERSION=2.1.0
 MARTIN_SHA256_X86_64=180a590355aae41814fdac53e352a99127c5828fd6ca587089b9a3cfcf3e1744
 MARTIN_SHA256_AARCH64=bdef9aeada6fe20965e3dc2007265e18bca81761c2147dc391c6fd46f7fd1007
 PYTAK_VERSION=7.6.1
+# The live video program (B-51, MIT licence), from the release's checksums.sha256.
+MEDIAMTX_VERSION=1.23.0
+MEDIAMTX_SHA256_X86_64=cd82c51ba450f2a495a54e3a2780c63cfe06fc2686ef453171b71759f1c30bbc
+MEDIAMTX_SHA256_AARCH64=012019f4a4b63f3b6a0fded157ec849b0731e16a650e074ce0111f6769dbb8ef
 # An offline rebuild kit (ftx_freeze.py kit; Program Owner, 2026-12-18): when
 # set, every download above comes from the kit instead of the internet, still
 # checked against the same versions and hashes.
@@ -169,6 +174,14 @@ units_off() {
   systemctl disable --no-reload "$@" 2>/dev/null || true
 }
 
+# A node that was the standby, was cleared and joined again as another node keeps
+# the standby's units. Its copy of the host then failed every 30 s (BB-115).
+drop_standby() { # rendered units, installed units
+  [ "$ROLE" = authority ] || [ -e "$1/ftx-replica-pull.timer" ] && return 0
+  units_off ftx-replica-pull.timer ftx-failover.timer
+  rm -f "$2/ftx-replica-pull.timer" "$2/ftx-replica-pull.service"
+}
+
 # RabbitMQ and Erlang's port mapper, on loopback only.
 # Debian starts the port mapper (4369) from epmd.socket, which does not read
 # ERL_EPMD_ADDRESS. systemd.socket(5), ListenStream=: "If the empty string is
@@ -266,8 +279,8 @@ no_cloud_init() {
 }
 
 # Patching loads OpenTAKServer to check its database versions, 5 to 9 s of a
-# takeover (BB-94). It is skipped only while the patcher and every file it was
-# last run on are as it left them: any other version, or a changed file, runs it.
+# takeover (BB-94). It is skipped only while the patchers and every file they were
+# last run on are as they left them: any other version, or a changed file, runs it.
 ots_patch() {
   sums=$PREFIX/ots-patched.sha256
   if [ -s "$sums" ] && sha256sum --check --status --strict "$sums" 2>/dev/null; then
@@ -275,7 +288,9 @@ ots_patch() {
   fi
   rm -f "$sums"
   "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-position.py" "$site"
-  find "$site" "$HERE/patch-ots-position.py" -type f -name '*.py' -exec sha256sum {} + >"$sums.new"
+  "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-files.py" "$site"
+  "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-video.py" "$site"
+  find "$site" "$HERE/patch-ots-position.py" "$HERE/patch-ots-files.py" "$HERE/patch-ots-video.py" -type f -name '*.py' -exec sha256sum {} + >"$sums.new"
   mv "$sums.new" "$sums"
 }
 
@@ -357,6 +372,14 @@ if [ "$STANDARD" -eq 1 ]; then
   # host on its own, with the uplink port left out of the bridge so that two
   # nodes in setup mode never meet each other's DHCP.
   install -d -m 0755 "$CONF"
+  # ftx_hardware.py asks iw which adapter can make the setup Wi-Fi. A kit has
+  # installed it already; with no network it goes by the parts it knows.
+  if [ -z "$KIT" ] && ! command -v iw >/dev/null 2>&1; then
+    apt-get update -q || true
+    # One package list a line: ftx_freeze.py reads the names from here for the kit.
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q iw ||
+      printf 'iw could not be installed: going by the parts already known\n' >&2
+  fi
   python3 "$HERE/ftx_setup.py" setup-mode --conf "$CONF"
 fi
 if [ "$STANDARD" -eq 1 ] || [ "$OFFLINE" -eq 1 ]; then
@@ -379,8 +402,16 @@ case "$ID:$VERSION_ID:$ARCH" in
   *) die "unsupported platform $ID $VERSION_ID $ARCH" ;;
 esac
 case "$ARCH" in
-  aarch64) MARTIN_SHA256=$MARTIN_SHA256_AARCH64 ;;
-  x86_64) MARTIN_SHA256=$MARTIN_SHA256_X86_64 ;;
+  aarch64)
+    MARTIN_SHA256=$MARTIN_SHA256_AARCH64
+    MEDIAMTX_FILE=mediamtx_v${MEDIAMTX_VERSION}_linux_arm64.tar.gz
+    MEDIAMTX_SHA256=$MEDIAMTX_SHA256_AARCH64
+    ;;
+  x86_64)
+    MARTIN_SHA256=$MARTIN_SHA256_X86_64
+    MEDIAMTX_FILE=mediamtx_v${MEDIAMTX_VERSION}_linux_amd64.tar.gz
+    MEDIAMTX_SHA256=$MEDIAMTX_SHA256_X86_64
+    ;;
 esac
 
 if [ "$OFFLINE" -eq 0 ]; then
@@ -592,6 +623,17 @@ if ! "$PREFIX/bin/martin" --version 2>/dev/null | grep -q "$MARTIN_VERSION"; the
   tar -xzf "$tmp/martin.tgz" -C "$tmp" martin
   install -m 0755 "$tmp/martin" "$PREFIX/bin/martin"
 fi
+if [ "$("$PREFIX/bin/mediamtx" --version 2>/dev/null)" != "v$MEDIAMTX_VERSION" ]; then
+  if [ -n "$KIT" ]; then
+    cp "$KIT/$MEDIAMTX_FILE" "$tmp/mediamtx.tgz"
+  else
+    curl -fsSL -o "$tmp/mediamtx.tgz" \
+      "https://github.com/bluenviron/mediamtx/releases/download/v$MEDIAMTX_VERSION/$MEDIAMTX_FILE"
+  fi
+  echo "$MEDIAMTX_SHA256  $tmp/mediamtx.tgz" | sha256sum -c -
+  tar -xzf "$tmp/mediamtx.tgz" -C "$tmp" mediamtx
+  install -m 0755 "$tmp/mediamtx" "$PREFIX/bin/mediamtx"
+fi
 if [ -n "$MAPS" ]; then
   for f in "$MAPS"/*.mbtiles; do
     [ -e "$f" ] || continue
@@ -682,6 +724,7 @@ if [ "$SOFT_ROLE" = authority ]; then
   install -m 0644 "$HERE/ftx_warm.py" "$site/ftx_warm.py"
   # Shows a joining phone who is there, and notices one that goes out of range.
   install -m 0644 "$HERE/ftx_presence.py" "$site/ftx_presence.py"
+  install -m 0644 "$HERE/ftx_chats.py" "$site/ftx_chats.py"
   # The administrator's starting points, for every phone.
   install -m 0644 "$HERE/ftx_start_points.py" "$site/ftx_start_points.py"
   # The setup page writes the list there and OpenTAKServer reads it.
@@ -849,6 +892,8 @@ install -m 0755 "$HERE/ftx_heat.py" "$PREFIX/ftx_heat.py"
 bus_down_early
 say "render configuration"
 render=$(mktemp -d)
+# A joining node gets the host's list of maps before it has the files (BB-112).
+python3 "$HERE/ftx_setup.py" maps-here --tools "$REPO/tools"
 python3 "$HERE/ftx_render.py" render --deployment "$CONF/deployment.yml" --node "$CONF/node.yml" \
   --secrets "$CONF/secrets.env" --out "$render" --maps-dir "$STATE/maps" >/dev/null
 # Select the optional browser leaf only after validating its chain, hostname
@@ -877,6 +922,7 @@ if [ -e "$CONF/role.pending" ]; then
   done
 fi
 publish_rendered "$render" /
+drop_standby "$render/etc/systemd/system" /etc/systemd/system
 rm -rf "$render"
 # maps/manifest.json: what access nodes copy from the host.
 python3 "$HERE/ftx_setup.py" manifest --tools "$REPO/tools"
@@ -915,7 +961,7 @@ fi
 say "network and services"
 [ "$OFFLINE" -eq 1 ] ||
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony \
-    wpasupplicant batctl iproute2
+    wpasupplicant batctl iproute2 nftables usbmuxd
 no_cloud_init
 # Keep NetworkManager (Raspberry Pi OS default) off the interfaces networkd owns.
 if [ -d /etc/NetworkManager/conf.d ]; then
@@ -941,7 +987,7 @@ if [ "$OFFLINE" -eq 0 ]; then
   systemctl daemon-reexec
   systemctl daemon-reload
 fi
-units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go dnsmasq ftx-leases nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
+units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go ftx-video dnsmasq ftx-leases nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-wan.timer fml-reset ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-start-points.path ftx-start-points ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-join-copy.path ftx-failover.timer ftx-host-gate ftx-peer"
 else
@@ -1002,6 +1048,8 @@ for old in /etc/systemd/network/15-ftx-mesh-*.network; do
   rm -rf "/etc/systemd/system/wpa_supplicant@$m.service.d"
   rm -f "/etc/systemd/system/sys-subsystem-net-devices-$m.device.wants/wpa_supplicant@$m.service"
 done
+# With no adapter for it, the access point would only wait for one and fail.
+[ ! -s "$CONF/no-setup-wifi.txt" ] || units=$(printf '%s' "$units" | sed 's/ ftx-hostapd / /')
 # Word splitting is intended: units_on takes a unit list.
 # shellcheck disable=SC2086
 units_on $units
@@ -1014,6 +1062,16 @@ if [ -n "$HALOW" ]; then
 fi
 if [ "$STANDARD" -eq 1 ]; then
   say "installed in setup mode"
+fi
+if [ "$STANDARD" -eq 1 ] && [ -s "$CONF/no-setup-wifi.txt" ]; then
+  # B-28: without this the installer named a Wi-Fi that nothing makes.
+  printf '%s\n' "$(cat "$CONF/no-setup-wifi.txt")"
+  printf 'So this node has no setup Wi-Fi. After a reboot, use one of these:\n'
+  printf '  Plug in an adapter that can make one, and run this install again.\n'
+  printf '  On this node, open https://10.78.0.1/setup/\n'
+  printf '  From a computer on the same network: ssh -L 9443:10.78.0.1:443 USER@THIS-NODE\n'
+  printf '  and open https://localhost:9443/setup/ there.\n'
+elif [ "$STANDARD" -eq 1 ]; then
   printf 'After a reboot, join the Wi-Fi below and open https://ots.ftx.lan/setup/\n'
   [ ! -e "$CONF/ap-open" ] ||
     printf 'It is OPEN until you set its password there: do that first, at once.\n'
@@ -1026,6 +1084,13 @@ if [ "$OFFLINE" -eq 1 ]; then
     # A cut before this point requires review before replaying the installer.
     sync
     rm -f "$CONF/configure.installing"
+    sync
+  fi
+  # The reset after a lost mule is done once this is on the disk; until then
+  # fml-reset.service does it all again at the next start.
+  if [ -f /etc/fml-ftx-reset/wanted.json ]; then
+    sync
+    rm -f /etc/fml-ftx-reset/wanted.json
     sync
   fi
   # Persist the completed install before allowing reconciliation on a new boot.

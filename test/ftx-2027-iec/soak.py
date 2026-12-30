@@ -169,7 +169,15 @@ def analyse(log: Log, phones: list[str], end: float) -> dict[str, Any]:
             "sent": len(log.chats_sent),
             "sent_outside_faults": len(clean),
             "missing_outside_faults": len(missing),
-            "examples": dict(list(missing.items())[:5]),
+            # When it was sent says whether a fault caught it on its way.
+            "examples": {
+                m: {
+                    "from": clean[m][0],
+                    "at_s": round(clean[m][1], 1),
+                    "not_got_by": who,
+                }
+                for m, who in list(missing.items())[:5]
+            },
         },
         "stopped_outside_faults": crashes,
         "ok": bool(faults)

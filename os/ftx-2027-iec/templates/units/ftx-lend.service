@@ -1,0 +1,14 @@
+# FTX 2027 experimental node ${node_name}: internet for setup by Wi-Fi or by this
+# node's own port (ftx_lend.py). Started by the setup page only, never at start-up:
+# after a restart the mesh has its link back.
+[Unit]
+Description=Lend a mesh link for internet while setting up
+After=systemd-networkd.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_lend.py hold
+# systemd.service(5), ExecStopPost=: "Additional commands that are executed after the
+# service is stopped. This includes cases where ... the service exited unexpectedly".
+ExecStopPost=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_lend.py back
+TimeoutStopSec=1min

@@ -4,7 +4,7 @@
 # first matching file wins, so this one sorts before 99-default.link. With two
 # radios on one driver only the first gets the name.
 [Match]
-Driver=${driver}
+${match}
 OriginalName=wlan*
 
 [Link]

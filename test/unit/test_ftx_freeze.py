@@ -66,7 +66,12 @@ def test_the_published_browser_map_was_built_from_this_source() -> None:
     pins = dict(re.findall(r"^(FTX_UI\w*)=(\S+)$", INSTALL, re.M))
     source = b"".join(
         (FTX / name).read_bytes()
-        for name in ("patch-ots-map.mjs", "ftx-participant.css")
+        for name in (
+            "patch-ots-map.mjs",
+            "ftx-participant.css",
+            "ftx-map-tools.ts",
+            "ftx-live-video.ts",
+        )
     )
     assert hashlib.sha256(source).hexdigest() == pins["FTX_UI_INPUTS"], (
         "publish a new browser map: see tools/build-ftx-ui.sh"
@@ -258,3 +263,10 @@ def test_the_guide_makes_the_kit_from_the_nodes_git_copy() -> None:
     bootstrap = (FTX / "bootstrap.sh").read_text("utf-8")
     (home,) = re.findall(r"^SRC=\$\{FML_FTX_SRC:-(\S+)\}$", bootstrap, re.M)
     assert command == f"{home}/os/ftx-2027-iec/ftx_freeze.py"
+
+
+def test_every_package_the_real_scripts_name_is_a_package_name() -> None:
+    """A brace after a name went into the kit's list, and no kit could be made."""
+    named = fz.apt_packages(fz.scripts())
+    assert "iw" in named
+    assert all(re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", name) for name in named)

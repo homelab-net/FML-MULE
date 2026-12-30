@@ -95,6 +95,7 @@ def test_a_new_radio_differs_and_is_set_in_one_transaction() -> None:
         "begin",
         "config:lora",
         "config:device",
+        "config:position",
         "channel:0",
         "commit",
     ]
@@ -110,6 +111,13 @@ def test_a_new_radio_differs_and_is_set_in_one_transaction() -> None:
     assert ch.role == channel_pb2.Channel.Role.PRIMARY
     assert (ch.settings.name, ch.settings.psk) == ("WINTER", KEY)
     assert ch.settings.module_settings.position_precision == 32
+    # B-70: one interval for all: hourly when still, sooner on moving.
+    where = node.localConfig.position
+    assert where.position_broadcast_secs == 3600
+    assert where.position_broadcast_smart_enabled
+    assert where.broadcast_smart_minimum_distance == 100
+    assert where.broadcast_smart_minimum_interval_secs == 300
+    assert not where.fixed_position
 
 
 def test_each_wrong_setting_is_named_and_the_key_is_not_shown() -> None:
@@ -117,10 +125,12 @@ def test_each_wrong_setting_is_named_and_the_key_is_not_shown() -> None:
     fr.apply(node, want())
     node.channels[0].settings.psk = b"\x01"
     node.localConfig.device.role = config_pb2.Config.DeviceConfig.Role.TAK
+    node.localConfig.position.position_broadcast_secs = 900
     node.channels[0].settings.module_settings.position_precision = 13
     got = fr.mismatches(node, want())
     assert got == [
         "role: 'TAK'",
+        "position interval: 900",
         "channel key: (key differs)",
         "position precision: 13",
     ]
@@ -321,6 +331,21 @@ def test_a_radio_on_other_firmware_is_set_up_with_a_warning(
     said = capsys.readouterr().err
     assert "warning" in said and fr.FIRMWARE in said
     assert not version or version[:5] in said
+
+
+@pytest.mark.parametrize("version", ["2.8.4.e2075ee", None])
+def test_pinned_only_changes_nothing_on_other_firmware(
+    version: str | None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """B-60: the setup page asks before it sets up such a radio."""
+    iface = FakeIface(version)
+    applied: list[object] = []
+    monkeypatch.setattr(fr, "apply", lambda node, _w: applied.append(node))
+    with pytest.raises(SystemExit) as stop:
+        fr.configure(want(), dev="/dev/x", iface=iface, pinned_only=True)
+    assert stop.value.code == fr.OTHER_FIRMWARE and applied == [] and iface.closed
+    said = "firmware 2.8.4" if version else "firmware unknown"
+    assert said in capsys.readouterr().out.splitlines()
 
 
 def test_a_radio_on_the_exercise_firmware_is_set_up(

@@ -105,7 +105,8 @@ python3 tools/ftx-mbtiles.py validate maps/usgs-imagery.mbtiles
 The box above is an arbitrary public example, not an exercise area. A build can
 be stopped and resumed; it waits between requests to be polite to USGS. For closer satellite in the
 places that matter, `tools/ftx-map-plan.py` and `tools/ftx-map-photos.py` add zooms 17
-to 19 from public domain aerial photos, up to a size you set. The file
+to 19 from public domain aerial photos, up to a size you set. The setup page does zooms
+17 and 18 by itself after its own maps (**Sharper pictures**, section 8). The file
 name before `.mbtiles` must equal the map's `id` in `deployment.yml`, and the
 installer refuses a file whose format or zoom range disagrees with the
 deployment file.
@@ -121,7 +122,8 @@ Every node gets the same install, with no file to write: the one line in the
 Quick start, which runs `os/ftx-2027-iec/install.sh --standard` from its copy
 of the branch. It installs the software for either role and puts the node in
 setup mode. The
-last lines it prints name the node's setup Wi-Fi, `FTX-SETUP-` and four letters.
+last lines it prints name the node's setup Wi-Fi, `FERAL MULE - Set Up` and four
+letters or digits.
 The Wi-Fi appears about a minute before the page opens. If the page does not
 open at once, wait a minute and try again.
 **That Wi-Fi is open** (Program Owner, 2026-12-18). Join it from a phone or
@@ -134,15 +136,16 @@ password or is already locked when you arrive, someone else set it; install
 that node again from a fresh image.
 In setup mode the page answers only on that setup Wi-Fi, never on the HaLow
 side. The first setup is three steps, each on its own page: the Wi-Fi password
-(step 1), **Choose this node's job** (step 2), then the host's details or the
-join code (step 3). Step 2 offers two choices:
+(step 1), **What will this MULE do?** (step 2), then the host's details or the
+join code (step 3). The pages say **main MULE** for the TAK host and
+**backup MULE** for the standby. Step 2 offers these choices:
 
-1. **Run the exercise**, on the first node. Its page, **Name the exercise**,
+1. **Start a new exercise**, on the first node. Its page, **Name the exercise**,
    asks for the exercise name, the Wi-Fi name participants will see, the
    administrator password twice, and the LoRa radio frequency: the public
    Meshtastic mesh's, so other people's radios can relay your packets (they
    cannot read them), or the exercise's own. The HaLow channel and the certificate life
-   are under **More options**. Then press **Make this the TAK host**.
+   are under **More options**. Then press **Start the exercise**.
    The Wi-Fi keeps the password you set. A Meshtastic channel key is made for
    you, and radios are set to it (section 7).
    The node configures itself with no internet
@@ -158,7 +161,7 @@ join code (step 3). Step 2 offers two choices:
    Before approval, complete **Local CA trust** in section 8. Verify
    the host serves a certificate for `ots.<domain>` on port 443.
    Without it, the standby cannot refresh its copy.
-   Choose **Join a TAK host** on each client once it can reach the host
+   Choose **Join by cable** on each client once it can reach the host
    (section 5): the page shows a six-digit code. On the host's setup page
    (`https://ots.<domain>/setup/`, signed in), the waiting nodes are listed by
    address with no code under **Needs you**; type the code from the new node's
@@ -196,6 +199,11 @@ USER@<node address>` also works, for anyone with the Wi-Fi password and the
 login (Program Owner, 2026-12-19: "SSH with the device credentials is
 acceptable over any means"). `SIMULATED`; not yet on a Pi.
 
+**WPA3:** the links between MULEs, Wi-Fi and HaLow, are WPA3 only. The phones' Wi-Fi
+offers WPA3 and WPA2 together, with one password, where its radio can host WPA3. A
+Raspberry Pi's own radio cannot, so there it is WPA2: use a long password. To see which
+one a MULE uses: `journalctl -u ftx-hostapd | grep "Wi-Fi for phones"`.
+
 **Changing the Wi-Fi password later:** sign in to the host's setup page, open
 **More** at the bottom and use **Wi-Fi password**. Everyone drops off until
 they enter the new one. Each other node asks the host for it once a minute
@@ -213,16 +221,17 @@ Not tested: the open Wi-Fi and setting its password on a node, a phone,
 (backlog B-16).
 
 **By cable or by radio.** A client in setup mode asks the host over its
-Ethernet port (`eth0`), speaking batman-adv on it because the host's port is a
+Ethernet port (`eth0` on a Pi, else the one step 2 names),
+speaking batman-adv on it because the host's port is a
 mesh link, or over its mesh radio. For the cable, join each client over a short
 Ethernet cable between the two Pis. The cable is not a loop for batman-adv, but
 do not count on it as a backup path until the bench has shown it carries
 traffic when HaLow drops (see section 5).
 
 For the radio (*simulated only*), the host's page shows a **Join code** under
-**Nodes**: the mesh ID, the mesh passphrase and, where the exercise has HaLow,
+**MULEs**: the mesh ID, the mesh passphrase and, where the exercise has HaLow,
 its channel and operating class. On a new node whose mesh radio is found
-(a HaLow HAT or the ALFA adapter), step 2 offers **Join a TAK host by radio**;
+(a HaLow HAT, or a second Wi-Fi adapter that can link nodes), step 2 offers **Join by radio**;
 type the code there. The node joins the host's 802.11s mesh with it, takes a
 join address on `bat0`, and asks for approval as over the cable. The code lets
 a node onto the exercise network as the Wi-Fi password lets a phone on, so
@@ -409,8 +418,10 @@ The HaLow kernel and driver ran on two Pi 4s on 2026-12-25 (O-15). Every step is
    open `http://status.<domain>/` from a phone on each node's Wi-Fi.
    `batctl meshif bat0 neighbors` lists the other node on `halow0`.
 
-The setup page also recognizes an `mt76x2u` interface as a Wi-Fi mesh
-candidate (B-24). Check the installed adapter against the bench inventory.
+The setup page also uses any adapter that Linux says can link to another node
+(B-24, B-28); [HARDWARE.md](HARDWARE.md) says which are tested. Step 2 lists what
+this MULE has under **This MULE has**. **Change** gives a job to another part.
+Check the installed adapter against the bench inventory.
 Setup validates each candidate against the region profile independently.
 The ALFA link uses channel 36 (5180 MHz), the Program Owner's choice of
 2026-12-25 in `os/ftx-2027-iec/owner-decisions.yml`; the access points use 2.4 GHz,
@@ -526,6 +537,44 @@ timestamp before continuing. Record the result on each phone.
 
 The status page shows a clock warning while the time is before December 2026.
 
+### Internet through a MULE (*simulated only*)
+
+A MULE needs internet to download its maps and places. After that the exercise needs none.
+Three ways, all on the setup page under **Internet**:
+
+- **Connect by Wi-Fi:** type the network's name and password. The MULE lends that network
+  the adapter it links to other MULEs with, so do this while setting up, not during the
+  exercise. Phones stay connected. It gives the adapter back when you press **Disconnect**,
+  when the network is gone for a minute, 20 minutes after the last download, or when the
+  MULE restarts. The password is then forgotten. A wrong password or name is said on the
+  page within about a minute. Networks with a sign-in page or a user name do not work.
+- **Connect by network cable:** unplug any cable to another MULE, press **Use the network
+  port**, and only then plug in the cable from the router. Unplug it when the downloads are
+  done; the port then links MULEs again. Never plug a router in without pressing the button:
+  the port would send mesh traffic to it.
+- **Connect by USB**, below.
+
+Nothing comes in from the lender's network but answers and SSH with the node's own login.
+
+Plug a phone with USB tethering, or a USB Ethernet adapter, into the MULE's USB port.
+The setup page says what is
+connected, under **Internet**, within about 15 seconds. The MULE then has internet for
+itself, for map pulls.
+
+**Share with phones** is off until the administrator turns it on. Then every MULE that
+has internet shares it with the phones on its own Wi-Fi:
+
+- About 2 Mbit/s for everyone on that MULE together, both ways.
+- Public addresses only. The lender's own network cannot be reached, and nothing from
+  it gets in except SSH with the node's own login.
+- A phone that walks to another MULE loses it until its address is renewed.
+- It uses the data plan of whoever lent it.
+
+This differs from `FML-ADR-068`, which has every phone forwarded to the uplink: for this exercise
+it is a switch, off by default, with a limit (Program Owner's plan, 2026-12-28). Not included:
+sharing between MULEs. An iPhone needs the package `usbmuxd`, which a new install adds and a node
+installed earlier does not have.
+
 ## 7. Meshtastic radios
 
 These settings follow from upstream facts in `INITIAL-CAPABILITY.md` section 4.
@@ -534,16 +583,16 @@ simulated 2.7.26 radio exposed as a USB serial port; no real radio yet):
 
 - **Each node's own radio:** plugged in by USB before the setup button is
   pressed, it is found, set up and used as that node's gateway radio.
-- **Participants' radios:** connect one to the host with a data cable.
-  Open **Radios** on the administrator setup page. Leave the
-  reserved gateway connected. Identify the participant's device by plugging
-  it in and reloading. A USB name alone cannot identify the model.
-  Choose **Check USB response** and reload for the last request result.
-  This checks a local Meshtastic session without changing radio settings.
-  If unconfirmed, check the data cable, firmware and other connected apps.
-  To enroll the radio, open **Change radio settings**, confirm replacement
-  of its primary channel and select **Set up this radio**. Reload to check
-  the result before unplugging. Verify delivery with a second radio.
+- **Radios people carry, and relays:** on the administrator setup page, open
+  **Set up radios by USB** (`https://ots.ftx.lan/setup/radios`). Plug one radio in
+  with a data cable, or several through a USB hub. The page finds them by itself
+  and never offers the MULE's own radio. Tick the team's radios and press
+  **Set up**: this replaces each one's main channel, region and radio settings.
+  When the page says **Ready. Unplug it**, unplug it and plug in the next. The
+  list shows the last four characters of each radio's name. If one was not set
+  up, the page says why. A radio whose firmware is not 2.7.26 is left unchanged the
+  first time: put 2.7.26 on it, or tick it again to use it as it is. Verify delivery
+  with a second radio.
 - **Phones with their own radio:** the same section shows the channel as a QR
   code. Scan it inside the Meshtastic app and accept the channel. A phone's
   camera app would open the link on the Meshtastic website instead; the key
@@ -567,7 +616,9 @@ What the nodes set, and what to set by hand on the file path:
   (owner test O-3).
 - **Standalone GPS units:** CLIENT or TRACKER role, GPS on, position broadcast
   every few minutes. They appear on TAK as `MESHTASTIC-<id>` markers labelled
-  as radio fixes, stale after 15 minutes.
+  as radio fixes, stale after two and a half hours; each says when it was last
+  heard. A radio that lies still reports once an hour, and one that moves 100 m
+  reports every 5 minutes at most (**Set up radios** sets both).
 - **Gateway radios** (USB on each node): CLIENT role, same channel, no GPS
   needed.
 
@@ -609,6 +660,25 @@ traffic; it needs no MULE and no phone. From the 2.7.26 firmware source:
   gateway's log shows it (`position_every_s`). Phones on Wi-Fi and HaLow see each
   other at full rate.
   MediumFast is about three times faster on air with less range.
+- **A busy channel is cut back** (B-71, `lora_load.py`). The gateway reads how busy its
+  radio finds the channel and averages five minutes. From 15 % (or more than 8 MULEs
+  and radio-only people) it is *busy*, from 25 % *full*, and it eases 5 points lower.
+  The log's `channel_use` and `cut_back` (0, 1, 2) show it. In order of rank:
+
+  | What | Busy | Full |
+  | --- | --- | --- |
+  | Emergencies, then chat | Not cut | Not cut |
+  | People's positions | Half as often | A quarter as often, 10 minutes at most |
+  | A MULE that moves | Short form, 10 minutes at most | Every 20 minutes at most |
+  | Pins, a still MULE's marker too | Not cut | Wait |
+
+  The short form is one packet of about 1 s, not 4 s. Phones draw it as a person, so
+  its name begins with **TEAM**, and they drop it after 10 minutes. The marker comes
+  back once the MULE has stopped. It cannot slow what other people's radios send.
+- **iTAK for everyone out there:** Meshtastic app, TAK Server, **Read-Only Mode** on
+  and **Mesh to CoT Converter** on. iTAK then receives and sends nothing; the radio's
+  own GPS gives the position, and people write in the Meshtastic app. iTAK's emergency
+  button does not work this way. Read from the app's source, not yet tried.
 
 ### LoRa fallback between the nodes (*simulated only*)
 
@@ -646,6 +716,13 @@ access node's file; the installer configures both gateways.
 **Someone going out of Wi-Fi range** follows `https://ots.<domain>/away.html`, linked
 from the join page, before leaving. It ends with a test beside the node.
 
+**A phone that was off the Wi-Fi gets the chats it missed** when its TAK app connects
+again (B-66, `ftx_chats.py`): the newest 50, oldest first, with their own times. Those
+are the messages to everyone it would have heard, and direct ones that were lost on the
+way. Each comes once, unless the phone read it by its own radio meanwhile. A phone that
+connects for the first time gets none. After a takeover or a restart of the node, a
+phone may see its last few again.
+
 **An iPhone with its own radio, through the Meshtastic app's TAK server**
 (*read from the app's source, versions 2.7.30 and 2.7.31; untested on a phone*). In
 Settings, TAK Server:
@@ -668,6 +745,29 @@ Settings, TAK Server:
 - **Maps:** the Meshtastic app can import a whole map file, `.mbtiles`, copied from
   the MULE by cable (Map settings, Import MBTiles) and shows radio positions on it; TAK users
   relayed from the server show in iTAK, not in the Meshtastic app.
+
+**Emergencies over LoRa** (*simulated only*). When someone raises an emergency in TAK,
+the gateway sends it at once, ahead of the chats, pins and positions that wait, and
+again after 15 seconds and after a minute. The other nodes show it once. Ending it goes
+the same way. The gateway sends its name, place and kind, and leaves out anything
+attached to it. ATAK makes the alert's id from the phone's own number, when it can read
+it, so everyone on the TAK server receives that number, with or without LoRa. People
+with only a Meshtastic radio do not see it. This does not make TAK an emergency service:
+keep the exercise's normal emergency means.
+
+**Medevac requests over LoRa** (*simulated only*). When someone sends ATAK's **CASEVAC**
+form, the gateway puts it on the air once, behind emergencies and ahead of chat: a short
+message in All Chat with the place and the lines that are filled in, and the marker
+itself. A changed form goes again, 30 seconds later at the earliest. A LoRa message is
+short, so it says when something did not fit:
+
+- **MORE ON THE PIN:** the marker has the rest. Open it.
+- **NOT ALL FITTED: ASK:** part of it did not cross at all. Ask the sender. The sender
+  gets a chat that names what is missing.
+
+It has no acknowledgement: the sender does not know that anybody saw it until somebody
+answers. People with only a Meshtastic radio and no TAK app do not see it. It does not
+replace the exercise's normal emergency means: call for help on those first.
 
 **Map pins over LoRa, both ways** (*simulated only*: two simulated radios
 and the gateway's code; no phone app yet, owner test O-20). A pin, marker,
@@ -699,6 +799,32 @@ through the host's gateway, and one shared on the server reaches their phones.
   only through the server, so the host has to be in radio range.
 - **A lost packet** can lose the pin: the gateway does not resend, to save
   airtime.
+- **Plan for at most three people using iTAK off the Wi-Fi.** The iPhone app sends every
+  position iTAK gives it, and the gateway cannot slow that down. One real iPhone sent
+  498 in 218 minutes (bench, 2026-12-28): one in 26 s on average, one in 11 s at the
+  middle. A position is about 0.9 s on LongFast. By that count, not measured:
+
+  | People | Average | All moving |
+  | --- | --- | --- |
+  | 1 | 3 % of the channel | 8 % |
+  | 3 | 10 % | 24 % |
+  | 5 | 17 % | 40 %, where radios hold sends back |
+
+  Relaying by other radios adds to it. Give anyone beyond three the Meshtastic app
+  alone. Whether iTAK has a slower setting is a question for the iPhone session.
+- **Chat goes first.** The radio sends chat before positions, and positions before pins.
+- **Someone who has just left the Wi-Fi** is sent the pins they missed: those
+  changed since they were last on it, the newest ten of the last two hours. New
+  pins go first, and a third of the airtime for pins is kept for them, so ten can
+  take 20 minutes. Everyone off the Wi-Fi hears them. A gateway that restarts
+  forgets the earlier pins (`SIMULATED`, `remote-twin.py`; no real phone yet).
+
+**Someone with only the Meshtastic app** is a TAK contact for 15 minutes after each
+message they send on the channel. A TAK user's direct message reaches them as plain
+text. Their direct reply to the mule's radio goes to the TAK user who wrote to them in
+the last hour. If several did, it has to begin with a name and a colon, and the gateway
+says so. A reply to nobody, or to the standby's radio, is answered with "Not
+delivered", at most once a minute (`SIMULATED`, `remote-twin.py`; no real phone yet).
 
 **A blocked account still on LoRa.** Blocking (section 8) stops a person's
 TAK server connection only. With the channel key, their radio still reaches
@@ -836,12 +962,20 @@ callsign for each device. Client selection grants no permissions.
 The portal links to the existing OTS login and map routes (Epic 3.1).
 Sign in with an ordinary exercise account and open the participant map.
 It draws the node's own maps and asks the internet for nothing.
-The browser offers experimental single-fix check-in and unified live
-GeoChat, disabled by default. Sending needs enabled native IN membership.
-Receiving needs enabled native OUT membership. Connect live chat, refresh
-contacts and choose a group or eligible device before sending. Messages missed while disconnected
-are not replayed. When live reception is connected, bounded recovery
-attempts are automatic; connect manually if recovery is exhausted.
+Three buttons sit at the bottom of the map:
+
+- **Chat** opens the conversation with everyone. It connects by itself, reads
+  the recent messages, and marks the button with how many are unread. **To**
+  picks one person instead. People who use a TAK app read and write the same
+  conversation. If the administrator makes groups in OpenTAKServer, a group's
+  chat stays in the group.
+- **Share location** sends where the person is now, once, to everyone. It does
+  not follow them. A TAK app does.
+- **Live video** is there only when the administrator turned it on; see
+  [Live video](#live-video-b-51).
+
+A message sent while the phone was away is read again when it returns, as long
+as it is among the last 64.
 The line at the top left says whether the map is connected and whether
 positions may be old. Each person is drawn at their latest stored position
 as soon as the map opens, those who have dropped off included, with how long
@@ -849,18 +983,14 @@ ago it was beside the name ("10 min ago"). A name alone means a position from
 the last 120 seconds, a display choice and not a delivery guarantee.
 The map does not zoom out or in past the levels installed on the node.
 
-Chat and check-in are not shown unless the server allows them for the
-account, and the server checks every request again.
-Keep browser publication and chat off outside the disposable lab.
-Share one location checks current permission before prompting. If that
-check fails, the browser requests no fix. Canceling also requests no fix.
-The server checks the account again before accepting a submitted point.
-Local centering is a separate control.
+A button is not shown unless the server allows it for the account, and the
+server checks every request again. `ots_config.py` turns chat and sharing a
+location on (`FTX_BROWSER_*`). The administrator's own account gets neither.
 
-**Full screen** appears where the browser supports it; an iPhone does not,
-and its map still fills the page.
+The corner menu holds the map layers and **Full screen**, which appears where
+the browser supports it; an iPhone does not, and its map still fills the page.
 No OS kiosk lockdown or guaranteed iPhone fullscreen is provided.
-**My location** shows the person's own position to them only.
+**Find me** shows the person's own position to them only.
 Native apps must be installed before the exercise.
 Personal radios retain administrator-mediated channel onboarding as in the
 radio section above; no public channel key or separate OTS account is
@@ -880,7 +1010,7 @@ such a node the archive by hand, on **both** nodes:
 
 ```sh
 sudo os/ftx-2027-iec/install.sh --configure \
-  --browser-ui "$PWD/ftx-browser-map-1.zip" \
+  --browser-ui "$PWD/ftx-browser-map-2.zip" \
   --browser-ui-sha256 "$(sed -n 's/^FTX_UI_SHA256=//p' os/ftx-2027-iec/install.sh)"
 ```
 
@@ -1051,8 +1181,8 @@ enter a known position instead. The map scales with the available width.
 **Internet for a map pull (*untested on a Pi*).** Plug a phone into the node
 by USB with USB tethering on, or a USB Ethernet adapter cabled to a router.
 The node takes an address by DHCP on that link for itself only; nothing is
-forwarded to the exercise Wi-Fi. Do not plug a router into the node's own
-Ethernet port (`eth0`): it is part of the exercise network. On Raspberry Pi OS,
+forwarded to the exercise Wi-Fi. The node's own Ethernet port (`eth0`) is part
+of the exercise network until **Use the network port** is pressed (section 6). On Raspberry Pi OS,
 NetworkManager may also try to manage the tethered link; owner test B-17
 checks the wizard shows "Internet for a map pull: yes".
 
@@ -1071,6 +1201,39 @@ page, open **Choose starting points**:
   off every phone, and so may the same place in a person's own places layer.
 - If someone edits or deletes a point later, theirs is the one that stays.
 - The standby holds the list, so a takeover keeps it.
+
+**Sharper pictures (*run on a virtual node; not yet on a Pi or a phone*).** The
+page that confirms the area also offers **Get sharper satellite pictures after the maps**,
+ticked. The maps finish first and people can use them. Then, while the node has
+internet, the satellite map gets sharper by itself, one square of about 1.9 km after
+another:
+
+1. Places typed in **Places that matter most**.
+2. The starting points every phone gets.
+3. Squares with the places ticked below: hospitals count most, then airfields, shelters,
+   fire and police stations, and so on (`WEIGHTS` in `ftx_sharper.py`).
+4. The rest of the area, from the middle out, up to the size chosen (8 GB unless changed).
+
+A square took 22 to 26 s on a virtual node with a fast connection (2026-12-29), so the
+squares that matter are done first, in minutes to hours, and a whole 50 by 50 mile area,
+about 1,800 squares, in about half a day. Each needs 3 to 5 MB, so 8 GB holds 1,500 or
+more. A Pi or a slow connection takes longer.
+
+The first 30 squares go into use together, then larger groups. Nobody has to do anything
+on a phone: the map stays the same one, and a square that is not sharp yet shows the
+basic picture enlarged. The setup page says how many squares are done, and **Stop** keeps
+the finished ones. A restart, or internet that comes and goes, only delays it. Other nodes
+copy each group, over the Wi-Fi mesh or a cable only. For a map that is already here, open
+**Make the map here sharper**.
+
+**Let it finish before people join, if you can.** iTAK keeps the pictures it has shown,
+also after it is closed. A place somebody looked at while it was still blurred may stay
+blurred on that phone (seen 2026-12-29, BB-117). Other TAK apps are not tested. So start
+the day before, and give people their setup when the page says that all squares are done.
+
+The photos are NAIP, public domain, cut by Microsoft's Planetary Computer, which learns
+where the area is. They cover the 48 connected states. Zoom 19 is made only on a
+computer, with `tools/ftx-map-photos.py`.
 
 **Places on the map (*simulated; packages made off the node opened in iTAK*).** The same page
 that starts a map pull lists kinds of place, such as hospitals, fuel and water
@@ -1141,6 +1304,43 @@ keeps a list of blocked accounts that the node's web server refuses
 (*lab-tested*). A block made in OpenTAKServer's own page reaches 8443 the next
 time the wizard's page is opened, so block from the wizard.
 
+### Live video (B-51)
+
+One person at a time shows everyone what their phone's camera sees. It is off
+until the administrator turns it on: setup page, **Live video**, **Turn on**.
+
+**To share:** on the map in the browser, **Live video**, **Share my camera**,
+check the picture, **Start**. The page says **You are live** and how many are
+watching. Sharing ends on **Stop**, after 30 seconds without a picture (a locked
+phone or another app), or after 15 minutes without a tap on **Keep sharing**. The
+administrator can stop it from the setup page.
+
+**To watch,** at most 8 people at once:
+
+| With | How | Tested |
+| --- | --- | --- |
+| The browser map | **Live video**, **Watch** | Chromium, `SIMULATED` |
+| ATAK | Menu, **Video**, the download button, the server, tick **Live camera**, **OK**. Then tap it. Once is enough: the entry stays | ATAK 5.5.1.8 on an emulator, `SIMULATED` |
+| iTAK | **Video Streams**, plus sign, **Download from Server**, **Live camera** | A test video by the same method on a real iPhone, not this entry |
+| WinTAK | **Live camera** from the server's video list | A test video by the same method on a real PC, not this entry |
+| TAK Aware, TAKX | The same address, `http://ots.<domain>/live/index.m3u8` | Not tested |
+
+WinTAK opens every video in its list to draw small pictures, so an open list
+counts as one person watching.
+
+There is no sound and the node records nothing, but someone who watches can
+record their own screen. Anyone on the exercise Wi-Fi can watch.
+
+A new install brings the video program. `install.sh --configure` downloads
+nothing, so a node updated that way shows **Live video: not installed**. To add
+it, download the file `ftx_freeze.py` names for this node (`mediamtx_v...`), check
+it against the SHA-256 in `install.sh`, unpack it and copy `mediamtx` to
+`/opt/fml-ftx/bin/` with mode 0755. The page offers video at once.
+
+Video runs on the TAK host over the ALFA link. When only HaLow or LoRa connects
+the nodes, it stays off and the page says why. After a takeover the new host
+offers it, and the person sharing taps **Start** again.
+
 ## 9. Offline maps on phones (*untested on phones*)
 
 - **ATAK, main path: the live map.** The ATAK file a person joins with
@@ -1180,6 +1380,10 @@ time the wizard's page is opened, so block from the wizard.
   An area saved on a phone may now include those zooms and take longer to save
   (*untested*). A phone that added a map before this change keeps its old file:
   delete that map in the app and add it again.
+- **Map speed.** The node always sends the zoom a phone asks for where the map has it,
+  and enlarges the closest it has everywhere else. It keeps the enlarged tiles it has
+  made on its card, 512 MB at most, and a phone may keep a tile for an hour. After you
+  replace a map, a phone can show the old close-up pictures for that long (B-63).
 - **iTAK, offline copy:** with the live map selected and the phone on the MULE's
   Wi-Fi, use iTAK's download-area tool. iTAK does not document MBTiles import.
   Its menu has "Import Saved Maps"; what that accepts is not known. Record the
@@ -1315,12 +1519,12 @@ for a dead host (*simulated only*). A relay radio in between still repeats the
 heartbeat unless it is a ROUTER left at its default rebroadcast mode
 (section 7).
 
-On the host, sign in to **Setup** and find **Standby backup** under **Nodes**. Refresh
-the page to read the local export time in UTC. If unavailable, check
-the host clock, storage and export service. This time comes from the
+On the host, sign in to **Setup** and find **Backup MULE** under **MULEs**. Refresh
+the page to read the time of the last copy in UTC. If it says there is no copy yet,
+check the host clock, storage and export service. This time comes from the
 host manifest. It does not verify archive contents. Below it the page says
 whether node 2 holds the newest copy: node 2 names the copy it has each time it
-asks for one, every 30 s. It says **Standby receipt unconfirmed** when node 2 has
+asks for one, every 30 s. It says **No backup MULE is copying this one** when node 2 has
 not asked for 2 minutes.
 The export and pull timers run separately. Their intervals do not bound
 data loss.
@@ -1433,7 +1637,7 @@ with synthetic accounts and use the independent communications plan.
 - **IP is down but the host is heard on LoRa:** no takeover. The LoRa
   fallback carries positions and chat until IP service returns.
 - **A planned shutdown of the host** (*simulated only*): sign in to **Setup**, open
-  **Nodes**, and choose **Review handover**, then **Hand over now**. The setup
+  **MULEs**, and choose **Review handover**, then **Hand over now**. The setup
   page then takes no more changes, and nobody can join. The host writes a fresh copy,
   waits until node 2 says it holds that copy and every file people sent, and has it take
   over at once. TAK stops for about 2 minutes. Open the page again: it now comes from
@@ -1481,6 +1685,33 @@ even if both start together (BB-68). That passed 10 of 10 times on virtual nodes
 both on, power one off. If you do not know which node was host last, power
 one node at a time with the other off, run `cat /var/lib/fml-ftx/epoch` on
 each, and start the node with the higher number first.
+
+### When a mule is lost to someone else (*simulated only*; backlog B-57)
+
+Whoever has a lost host or standby can read its card: the Wi-Fi password, the keys
+between nodes, the administrator password and the key that signs every TAK
+account. To make those useless on the node you still have:
+
+1. **Wait until that node is the host.** Its status page says so, about 3 minutes
+   after the other one went silent.
+2. On the administrator page open **A mule is lost**, then **Review starting
+   again**. It shows the new Wi-Fi password: **write it down first**, because the
+   Wi-Fi goes off right after. Choose a new administrator password and press
+   **Start again now**.
+3. Join the Wi-Fi with the new password. Add the people again, and let the radios
+   scan the new channel code with **Replace**.
+
+From a terminal it is `sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_reset.py
+run --yes`.
+
+- **It cannot be undone.** Positions, chat, pins and accounts go. A copy is saved in
+  `/root/ftx-record-<date>-<time>-lost` first, and if that fails nothing changes.
+- **Maps, places, the exercise's name and its settings stay.**
+- **A power cut does no harm.** Before the new settings are stored nothing has
+  changed. After that the node finishes the work at its next start, before any
+  Wi-Fi or TAK service runs.
+- **Any other node** needs the new join code too. The lost one's no longer works.
+- **It does not hide what was on the lost card,** or stop someone from reading it.
 
 ### Power cuts and the SD card (O-11)
 
@@ -1568,8 +1799,13 @@ of the last known / connected phone"). Nobody has to do anything.
 - The last person to walk away does not take the marker along: a phone the node
   hears only faintly (`FAINT_DBM` in the gateway) does not move it. That limit
   is a guess until it is tried outdoors.
+- A phone more than 50 km from everyone else does not move it (`FAR_M`). That needs
+  two others to compare with, people or nodes; with fewer, the phone is believed.
 - After a takeover, the lost host stays on the map as "(lost)", where it was last.
-- These markers go to TAK over Wi-Fi only, never over LoRa.
+- They go to TAK over Wi-Fi. A short form of each also goes over LoRa once an
+  hour, and within 10 minutes when it has moved 100 m or someone new is heard, for
+  people on radio only (B-68). Tried 2026-12-29: two went between two mules' radios,
+  and iTAK on an iPhone off the Wi-Fi showed both.
 
 ## 12. Troubleshooting
 
@@ -1628,7 +1864,9 @@ sudo python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_record.py
 
 It reads the TAK database without changing it and writes a new folder
 `/root/ftx-record-<date>-<time>/` that only root can read, holding
-`positions.csv` and `chat.csv` (open in a spreadsheet), `tracks.kml` (one
+`report.html` (one page for people without TAK: a map, who was where and when,
+pins and chat; opens on a phone with no signal, and prints), `positions.csv`,
+`chat.csv` and `pins.csv` (open in a spreadsheet), `tracks.kml` (one
 track per callsign, opens in Google Earth or ATAK), `positions.geojson` (opens
 in QGIS or any web map) and a `README.txt`. It does not copy accounts,
 certificates or the CA. It has been run against a lab database of
@@ -1638,6 +1876,11 @@ The record holds everyone's positions and chat: it is sensitive, it never goes
 in this repository, and it is copied off the host only to storage the
 exercise's record-keeping rules allow. The recording notice tells participants
 it is kept.
+
+**A label:** under **More options** when you name the exercise, a tick puts EXERCISE
+across the top of every page, the report and the record. TAK apps have no marking
+of their own and do not show it. On a node already set up, add `marking: EXERCISE` to
+`/etc/fml-ftx/deployment.yml` on each node; the join page takes it at the next install.
 
 **Clear the nodes:** every node except the host when the exercise ends, the
 host on day 30. The host's teardown also deletes the record folders in

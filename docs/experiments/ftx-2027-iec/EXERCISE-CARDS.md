@@ -51,10 +51,20 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
 A teammate whose phone has lost its signal can look the same on the map as one who
 is standing still. Before you rely on where someone is, ask them.
 
-If using the approved browser fallback, open **Access** on the participant
-map to see your permissions. Select **Check again** after reconnecting.
-If access is unknown, ask the administrator. Keep using native TAK where
-available.
+**No TAK app?** Use the map in your browser. **Chat** talks to everyone, and
+**Share location** shows them where you are now, once. It does not follow you.
+
+### Live camera
+
+Only if the administrator turned it on. One person shares at a time.
+
+- **Share:** map in your browser, **Live video**, **Share my camera**, **Start**.
+  Keep the page open and the phone unlocked. **Stop** when you are done.
+- **Watch in the browser map:** **Live video**, **Watch**.
+- **Watch in ATAK:** menu, **Video**, the download button, the server, tick
+  **Live camera**, **OK**, then tap it.
+- **Watch in iTAK:** **Video Streams**, plus sign, **Download from Server**.
+- Everyone on this Wi-Fi can watch. Do not film anyone who has not agreed.
 
 ### Maps
 
@@ -107,7 +117,10 @@ Read this out, or hand it over, before anyone enrolls (CONOPS sections 55 to
 > refreshed every five minutes. The nodes' logs also record your phone's
 > network and hardware addresses and the pages and maps it asked for, and the
 > radio gateway logs the callsigns and radio numbers of messages it relays,
-> not their text. Nothing is sent to the internet. The exercise administrators
+> not their text. If live video is on, everyone on this Wi-Fi can watch the
+> camera someone shares. The network does not keep the video, but a person
+> watching can record their own screen.
+> Nothing is sent to the internet. The exercise administrators
 > can see all of it. The exercise record stays on the TAK host for 30 days
 > after the exercise ends, then it is deleted; the backup node's copy is
 > deleted when the exercise ends. Your own phone and radio keep their own
@@ -152,11 +165,10 @@ Changing versions does not invalidate previously issued credentials.
    using [nominal cases N1–N9](BEARER-ACCEPTANCE.md).
 4. `http://status.ftx.lan/` on each node: every line green, clock plausible.
 5. Two test phones on different nodes see each other and exchange a chat.
-6. Connect one participant radio at a time to the host. Leave the gateway
-   connected. In section 3 of `https://ots.ftx.lan/setup/`, select **Check
-   USB response** and reload. For an approved replacement, open **Change
-   radio settings**, confirm and press **Set up this radio**. Check the
-   result before unplugging. Confirm delivery separately.
+6. Leave the gateway radio connected. On `https://ots.ftx.lan/setup/`, open **Set
+   up radios by USB**. Plug in the team's radios, one at a time or through a USB
+   hub, tick them and press **Set up**. Unplug each when the page says **Ready**.
+   Confirm delivery separately.
 
 ### After power loss or a battery swap
 
@@ -192,7 +204,7 @@ Check a fresh position and chat. Record any repair or missing change.
   device and an unaffected user can exchange fresh messages. Record
   whether the old credentials were actually tested.
 - **Planned host shutdown or battery swap:** tell people TAK stops for about 2
-  minutes. On the setup page, under **Nodes**, choose **Review handover**, then
+  minutes. On the setup page, under **MULEs**, choose **Review handover**, then
   **Hand over now**. After about 5 minutes open the page again. Switch the old host
   off when the page says the standby holds the newest copy.
 - Keep the provisioning cable disconnected for radio acceptance.
@@ -288,3 +300,64 @@ of the [acceptance matrix](BEARER-ACCEPTANCE.md).
   `sudo systemctl start eud_handler_ssl`.
 - **Record:** who could still pass a position, and how; how long until every
   phone was back.
+
+## 5. Lost mule card
+
+For the exercise lead and the administrator. *Not yet practiced.* The clean
+start below is lab-tested on one node, not on a Pi.
+
+**Decide before the exercise.** If a mule is lost: we stop using TAK / we carry
+on and accept the risk. Who decides: ______ Backup: ______
+
+### What a lost mule gives away
+
+Its memory card is not encrypted. Someone who has it, and knows how, can read:
+
+- everyone's positions, chat, pins and callsigns, up to when it was lost
+- the Wi-Fi password and the mules' shared key
+- on a host or a standby, also the administrator password and the key that
+  signs every TAK account
+
+With only two mules, one is the host and the other the standby, so **either one
+gives away everything**. They could also follow the exercise while they are in
+range.
+
+### The first 10 minutes
+
+1. **Check that it is lost.** Look at the other mule's status page. A flat
+   battery or a hill looks the same. Send someone to where it was last seen.
+2. **Not found in 10 minutes: treat it as lost.** Write down the time, the place
+   and who had it: ______
+3. **Tell everyone on the normal radio,** not on TAK: "A mule is lost. Do not
+   send anything sensitive on TAK."
+4. **Make the decision above.** If you stop, everyone closes TAK and turns off
+   their Meshtastic radio.
+
+**Remove a node** on the administrator page does not protect you. It frees the
+number; the lost mule's passwords still work.
+
+### To start clean on the mule you still have
+
+Everyone has to join again, so allow time. How long is *not known yet*.
+
+1. If the lost mule was the host, wait until the other one's status page says it
+   is the host. That takes about 3 minutes, and both need their LoRa radio.
+2. **Save the record and copy it off the mule first.** The next step deletes it.
+   Use `ftx_record.py`, `DEPLOYMENT-GUIDE.md` section 13.
+3. Clear the mule with `ftx_teardown.py`, same section. It keeps the maps.
+4. Set it up again from its setup page. That makes a new Wi-Fi password, radio
+   key, administrator password and TAK accounts.
+5. Everyone deletes the old server from their TAK app, joins the new Wi-Fi and
+   gets a new file. Radios scan the new channel code and choose **Replace**.
+
+### If you find it
+
+- **Do not turn it on near the others.** It would try to rejoin, or act as host.
+- Treat what was on it as seen by someone else, even if it looks untouched.
+- Clear it before you use it again.
+
+### Afterward
+
+- Never use that exercise's passwords again, on anything.
+- If the mule's own login is used anywhere else, change it there.
+- Tell the Program Owner what was exposed and for how long.

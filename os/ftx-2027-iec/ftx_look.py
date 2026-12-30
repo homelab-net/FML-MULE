@@ -12,6 +12,7 @@ teams wear to be seen, so here it only ever means "this needs you".
 from __future__ import annotations
 
 import html
+from pathlib import Path
 
 #: The name on every page's masthead.
 PRODUCT = "FERAL MULE"
@@ -37,6 +38,9 @@ STYLE = (
     "body{margin:0;background:var(--bg);color:var(--ink);overflow-wrap:anywhere;"
     'font:1.0625rem/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}'
     "main{max-width:36rem;margin:0 auto;padding:0 16px 48px}"
+    ".marking{margin:0;padding:.3rem 16px;background:var(--ink);color:var(--bg);"
+    "text-align:center;font-weight:700;print-color-adjust:exact;"
+    "-webkit-print-color-adjust:exact}"
     # Focus is shown on every control, for a keyboard or a switch.
     ":focus-visible{outline:3px solid var(--blaze);outline-offset:2px}"
     ".top{display:flex;align-items:center;justify-content:space-between;gap:12px;"
@@ -102,6 +106,9 @@ STYLE = (
     "min-height:0;margin:0 .5rem 0 0;vertical-align:middle;accent-color:var(--btn)}"
     ".agree{display:grid;grid-template-columns:24px 1fr;gap:12px;align-items:start;"
     "min-height:44px}.agree input[type=checkbox]{margin:0}"
+    # A long list of them: a row each, with the text beside its box, not under it.
+    ".ticks .agree{margin:0;align-items:center}.ticks+h2{margin-top:1.4rem}"
+    "button.primary+button{margin-top:.7rem}"
     "button{font:inherit;min-height:46px;padding:.5rem 1.1rem;border-radius:12px;"
     "border:1.5px solid var(--line);background:var(--card);color:var(--ink);"
     "cursor:pointer}"
@@ -139,6 +146,9 @@ STYLE = (
     "table{width:100%;border-collapse:collapse;margin:.5rem 0}"
     "td,th{border-top:1px solid var(--line);padding:.5rem .4rem;text-align:left;"
     "}td:last-child,th:last-child,td code{white-space:nowrap}"
+    # Large text on a small phone: a password may break rather than run off the page.
+    "main{container-type:inline-size}@container (max-width:14em)"
+    "{td:last-child,th:last-child,td code{white-space:normal}}"
     ".chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;"
     "margin:0 0 14px}.chip{background:var(--card);border:1px solid var(--line);"
     "border-radius:12px;padding:12px;font-size:.95rem}"
@@ -154,6 +164,9 @@ STYLE = (
     ".joincode{font-size:1.2em;font-weight:700;letter-spacing:.05em}"
     ".address{font-size:1.9rem;letter-spacing:-.01em;margin:.2rem 0}"
     ".long{font-size:1.3rem}"
+    # Said aloud, not shown (ftx_again.live).
+    ".hush{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;"
+    "clip-path:inset(50%)}"
     ".bad{color:var(--bad)}.ok{color:var(--ok)}.unknown{color:var(--warn)}"
     ".note{border-radius:12px;padding:12px 14px;background:var(--chip);"
     "margin:0 0 14px}.note.act{border-left:5px solid var(--blaze)}"
@@ -211,6 +224,27 @@ STOPS = ("This Wi-Fi", "TAK app", "On the map")
 BRAND = f"<span class=brand>{MARK}{PRODUCT}</span>"
 
 
+#: The settings every node of an exercise shares; ``marking`` there is the label.
+DEPLOYMENT = Path("/etc/fml-ftx/deployment.yml")
+#: The label the setup page offers. TAK itself has no marking to set.
+EXERCISE = "EXERCISE"
+
+
+def marking(path: Path | None = None) -> str:
+    """Return this exercise's label, or nothing. A page never fails for want of it."""
+    import yaml
+
+    try:
+        return str(yaml.safe_load((path or DEPLOYMENT).read_text()).get("marking", ""))
+    except (OSError, ValueError, AttributeError, yaml.YAMLError):
+        return ""
+
+
+def band(label: str) -> str:
+    """Return the strip across the top of a page that carries the label."""
+    return f"<p class=marking>{html.escape(label)}</p>" if label else ""
+
+
 def masthead(link: str = "") -> str:
     """Return the top of a page: the mark, the name, and a link if there is one."""
     return f"<header class=top>{BRAND}{link}</header>"
@@ -234,5 +268,5 @@ def document(title: str, body: str, *, head: str = "", link: str = "") -> str:
         "<!DOCTYPE html><html lang=en><head><meta charset=utf-8>"
         '<meta name=viewport content="width=device-width, initial-scale=1">'
         f"{head}<title>{html.escape(title)}</title><style>{STYLE}</style></head>"
-        f"<body>{masthead(link)}<main>{body}</main></body></html>"
+        f"<body>{band(marking())}{masthead(link)}<main>{body}</main></body></html>"
     )

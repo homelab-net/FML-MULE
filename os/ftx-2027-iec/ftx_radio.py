@@ -91,6 +91,18 @@ RELAY_NODE, RELAY_PERSON = "LOCAL_ONLY", "ALL"
 HOP_LIMIT = 3
 #: Full precision. The default 13 puts markers about 3 km off (section 7).
 POSITION_PRECISION = 32
+#: One interval for every radio and every mule (Program Owner, 2026-12-29): a radio
+#: that lies still says where it is this often, as a mule's own pin does, and the
+#: gateway keeps its marker for longer than that (fml-lora-gw.py, MULE_PIN_S,
+#: NODE_STALE_S; B-70). It is the default of firmware 2.7.26, Default.h:
+#: "default_broadcast_interval_secs IF_ROUTER(ONE_DAY / 2, 60 * 60)", but 2.7.15 has
+#: 15 minutes. With more than 40 radios heard, the firmware stretches it
+#: (congestionScalingCoefficient).
+POSITION_EVERY_S = 3600
+#: One that moves this far reports sooner, at most this often. Both are the
+#: firmware's own defaults (PositionModule.cpp, Default.h), set so that a radio
+#: used before is put right.
+MOVED_M, MOVED_EVERY_S = 100, 300
 #: The firmware every radio runs (DEPLOYMENT-GUIDE.md section 7). The role,
 #: TAK packet and position behaviour this file and the gateway rely on were
 #: read from its source; from 2.8.0 the apps send TAK traffic in a format the
@@ -224,6 +236,13 @@ def apply(node: Any, want: Wanted) -> None:  # noqa: ANN401 - meshtastic is unty
     )
     node.writeConfig("device")
     time.sleep(ADMIN_GAP_S)
+    where = node.localConfig.position
+    where.position_broadcast_secs = POSITION_EVERY_S
+    where.position_broadcast_smart_enabled = True
+    where.broadcast_smart_minimum_distance = MOVED_M
+    where.broadcast_smart_minimum_interval_secs = MOVED_EVERY_S
+    node.writeConfig("position")
+    time.sleep(ADMIN_GAP_S)
     ch = node.channels[0]
     ch.role = channel_pb2.Channel.Role.PRIMARY
     ch.settings.name = want.channel_name
@@ -239,6 +258,10 @@ def apply(node: Any, want: Wanted) -> None:  # noqa: ANN401 - meshtastic is unty
         node.writeChannel(NODES_CHANNEL_INDEX)
         time.sleep(ADMIN_GAP_S)
     node.commitSettingsTransaction()
+
+
+#: configure --pinned-only: the exit code when the radio runs another firmware.
+OTHER_FIRMWARE = 3
 
 
 def firmware(iface: Any) -> str | None:  # noqa: ANN401 - an open meshtastic interface
@@ -273,6 +296,7 @@ def mismatches(node: Any, want: Wanted) -> list[str]:  # noqa: ANN401 - as apply
 
     lora_t = config_pb2.Config.LoRaConfig
     lora, dev = node.localConfig.lora, node.localConfig.device
+    where = node.localConfig.position
     ch = node.channels[0].settings if node.channels else None
     checks = [
         ("region", lora_t.RegionCode.Name(lora.region), want.region),
@@ -291,6 +315,14 @@ def mismatches(node: Any, want: Wanted) -> list[str]:  # noqa: ANN401 - as apply
             "relaying",
             config_pb2.Config.DeviceConfig.RebroadcastMode.Name(dev.rebroadcast_mode),
             relay_mode(want),
+        ),
+        ("position interval", where.position_broadcast_secs, POSITION_EVERY_S),
+        ("position on moving", where.position_broadcast_smart_enabled, True),
+        ("distance moved", where.broadcast_smart_minimum_distance, MOVED_M),
+        (
+            "interval on moving",
+            where.broadcast_smart_minimum_interval_secs,
+            MOVED_EVERY_S,
         ),
         ("channel name", ch.name if ch else None, want.channel_name),
         ("channel key", ch.psk if ch else None, want.psk),
@@ -383,12 +415,15 @@ def configure(
     dev: str | None = None,
     tcp: str | None = None,
     iface: Any = None,  # noqa: ANN401 - an open meshtastic interface
+    pinned_only: bool = False,
 ) -> None:
     """Set one radio up and read it back after its reboot.
 
     iface: the radio already open on dev, if the caller has it. Opening a
     serial port twice in a row lost the second connection's configuration in
     the lab, so detect() hands over the one it found the radio with.
+
+    pinned_only: change nothing on a radio with other firmware, and say which it has.
     """
     iface = iface or try_connect(dev, tcp, CONNECT_TIMEOUT_S + 5)
     if iface is None:
@@ -397,6 +432,13 @@ def configure(
         warning = firmware_warning(iface)
         if warning:
             print(warning, file=sys.stderr)
+        # Named for the setup page (ftx_again.RADIO_LINE).
+        number = getattr(getattr(iface, "myInfo", None), "my_node_num", None)
+        if isinstance(number, int):
+            print(f"radio !{number:08x}")
+        if pinned_only and warning:
+            print(f"firmware {firmware(iface) or 'unknown'}")
+            raise SystemExit(OTHER_FIRMWARE)
         if not mismatches(iface.localNode, want):
             print("already set up for this exercise")
             return
@@ -556,6 +598,7 @@ def main(argv: list[str]) -> int:
     )
     p.add_argument("--conf", type=Path, default=Path("/etc/fml-ftx"))
     p.add_argument("--dev")
+    p.add_argument("--pinned-only", action="store_true", help="configure: see there")
     p.add_argument("--yes", action="store_true", help="power-cycle: do it")
     p.add_argument("--tcp", help="a simulated radio's HOST[:PORT], for the lab")
     p.add_argument("--link", type=Path, default=RADIO_LINK)
@@ -587,7 +630,7 @@ def main(argv: list[str]) -> int:
     elif a.command == "configure":
         if not (a.dev or a.tcp):
             p.error("configure needs --dev or --tcp")
-        configure(wanted(a.conf), a.dev, a.tcp)
+        configure(wanted(a.conf), a.dev, a.tcp, pinned_only=a.pinned_only)
     elif a.command == "ensure":
         dev = ensure(a.conf, a.link, serial_devices())
         print(dev or "no Meshtastic radio plugged in")

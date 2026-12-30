@@ -55,6 +55,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-108 | Blocker | A power cut during an install or a takeover can leave a node that never starts again |
 | [ ] | BB-109 | Serious | The browser map has no map behind the people when there is no internet |
 | [ ] | BB-110 | Serious | The browser map shows nobody until each phone next reports |
+| [ ] | BB-117 | Minor | A phone shows the old blurred map beside the new sharp one |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -552,6 +553,10 @@ What each open row still needs (2026-12-27):
   with no phone: both ran about 375 s slow. One ATAK 5.5.1.8 then connected. The host was
   corrected 87 s after ATAK opened, and logged "set from one phone". The other node
   followed at 146 s, and was 1.0 s off. `SIMULATED` phone, on an Android 15 emulator.
+- **Again (`SIMULATED`), 2026-12-29:** two virtual nodes with no clock battery and no
+  internet ran 249 s slow. One simulated phone brought the host within 1 s after 80 s, and
+  the other node followed by 129 s. They have no radio, so the LoRa program's own clock
+  code (`note_clock`) ran beside its stand-in.
 - **Still true:** until a phone connects, the clocks stay as far behind as the restart
   left them. The setup page's Clock check sets the host from the administrator's phone.
 
@@ -882,6 +887,10 @@ What each open row still needs (2026-12-27):
 - **Result (`SIMULATED`):** the same cut again, and the node was the host by itself after
   543 s. Two more cuts in the installer, one in a takeover and one in a step back,
   also ended with one host and one standby, after 155 and 157 s.
+- **Again (`SIMULATED`), 2026-12-29:** seven more cuts on two virtual nodes, two while the
+  standby was updated (2 and 15 s in), two of both nodes while they started, two in a
+  takeover (3 and 25 s in) and one of both at once. Each ended with one host and one
+  standby by itself, 24 to 157 s after the power was back.
 - **Left:** files that packages install, and a card that is itself damaged by the cut. Do
   not unplug a node that is updating or changing roles.
 - **Retest:** with the cuts of BB-67 and BB-70, on a Pi.
@@ -957,3 +966,23 @@ and "7 h ago" beside their names.
 - **Left:** 40 phones that lose the Wi-Fi together, with the fourth fix; clearing at the start,
   on a virtual node. B-50 limits such a
   queue to 2,000 messages.
+
+## BB-117: A phone shows the old blurred map beside the new sharp one
+
+- **What the person would see:** a straight edge on the map, blurred on one side and sharp
+  on the other, after a map was replaced or got sharper.
+- **Evidence:** iPhone with iTAK, 2026-12-29, two Pi 4B, of which only the standby had the
+  sharper map. The phone loaded a hospital from the host, then moved to the standby's
+  Wi-Fi. In the log it asked the standby for none of the tiles it had from the host.
+- **Cause:** iTAK keeps tiles, and the address of a tile is the same in both maps. That
+  version said nothing about how long to keep one. The next version said an hour, for
+  enlarged tiles too.
+- **Fix:** an enlarged tile may be kept for a minute, a stored one for an hour.
+- **Closing iTAK does not help:** opened again on the standby's Wi-Fi, it still showed the
+  old tiles and asked for none of them. They are kept on the phone.
+- **Not covered:** tiles a phone kept before the change. Whether iTAK, ATAK, WinTAK, TAK
+  Aware and TAKX follow the time they are given is not tested. If one does not, places a
+  person has already looked at stay blurred there while the map gets sharper.
+- **For the exercise:** load the map on every node before anyone joins. A map made for a new
+  area has a new address, so no phone has old tiles for it.
+- **Retest:** on an iPhone, with both nodes on the new version.

@@ -474,6 +474,13 @@ def test_a_tile_past_the_stored_zoom_goes_to_the_close_up_service(
         assert "proxy_pass http://127.0.0.1:8093;" in tiles.split("@closer {")[1]
         assert "proxy_pass http://127.0.0.1:8093;" in near
         assert "error_page 502 504 = @stored_only;" in near
+        # B-63: made tiles are kept on the card, within limits, not in memory.
+        portal = (out / "etc/nginx/sites-available/ftx-portal").read_text()
+        zone = re.search(r"^proxy_cache_path (/var/lib/nginx/\S+)[^;]+;", portal, re.M)
+        assert zone and "keys_zone=ftx_tiles:4m" in zone[0]
+        assert "max_size=512m min_free=2g" in zone[0]
+        assert "proxy_cache ftx_tiles;" in near and "proxy_cache_key $tile;" in near
+        assert "proxy_cache_background_update on;" in near
         unit = (out / "etc/systemd/system/ftx-closeup.service").read_text()
         assert f"--most {r.CLOSER_ZOOMS} --deepest {r.CLOSEST_ZOOM}\n" in unit
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
@@ -595,6 +602,10 @@ def test_ots_config_turns_off_what_needs_the_internet(tmp_path: Path) -> None:
     assert conf["SECURITY_SEND_PASSWORD_CHANGE_EMAIL"] is False
     assert conf["KEEP"] == 1
     assert yaml.safe_load(p.read_text())["OTS_ENABLE_EMAIL"] is False
+    # B-61: what an iPhone sends, and all that was accepted before.
+    types = yaml.safe_load(p.read_text())["ALLOWED_EXTENSIONS"]
+    assert {"heic", "mov", "gpx", "docx"} <= set(types)
+    assert {"zip", "jpg", "kml", "p12"} <= set(types) and "exe" not in types
 
 
 def test_no_unauthenticated_cot_handler_is_rendered(tmp_path: Path) -> None:
@@ -772,6 +783,12 @@ def test_every_node_joins_the_mesh_by_batman_adv_not_by_bridging_its_port(
         for f in ("10-ftx-br0.netdev", "13-ftx-bat0.netdev", "13-ftx-anchor.netdev")
     }
     assert len({m[0] for m in macs.values()}) == 3, macs
+    # The folder of its resolv-file must exist before it starts.
+    conf = (out / "etc/dnsmasq.d/ftx.conf").read_text()
+    folder = re.search(r"^resolv-file=(.+)/", conf, re.M)
+    assert (
+        folder and f"ExecStartPre=/usr/bin/mkdir -p {folder[1]}\n" in unit.read_text()
+    )
 
 
 def test_a_full_packet_on_halow_fits_what_its_card_carries() -> None:
@@ -986,20 +1003,18 @@ def test_portal_lists_all_participant_paths(tmp_path: Path) -> None:
     for client in ("atak", "itak", "browser"):
         assert f'id="{client}"' in portal
     assert "/join/" not in portal
-    assert "certificate warning" in portal
-    assert 'id="radio"' in portal
-    assert "private channel key is not published here" in portal
-    assert 'href="https://ots.ftx.lan/login"' in portal
-    assert 'href="https://ots.ftx.lan/map"' in portal
+    assert 'id="radio"' in portal and 'href="/away.html"' in portal
     assert 'href="https://ots.ftx.lan/map?participant=1"' in portal
-    assert "local-map UI build" in portal
-    assert "does not provide an" in portal
+    # B-60: a participant reads this, so no administrator's terms.
+    for term in ("CA", "SSL", "8089", "OTS", "WAN", "authority", "standby"):
+        assert not re.search(rf"\b{term}\b", portal), term
+    assert "there is no app store here" in portal
     assert "/join/?client=radio" not in portal
     assert 'id="wintak"' in portal
     assert portal.index('id="atak"') < portal.index('id="browser"')
     assert portal.index('id="itak"') < portal.index('id="browser"')
     assert portal.index('id="wintak"') < portal.index('id="browser"')
-    assert "Browser fallback (experimental)" in portal
+    assert "No TAK app: the browser map" in portal
 
 
 def test_authority_ingress_requires_bootstrap(tmp_path: Path) -> None:
@@ -1051,7 +1066,7 @@ def test_map_service_has_stable_tile_contract(tmp_path: Path, name: str) -> None
     assert "alias /var/lib/fml-ftx/maps/manifest.json;" in snippet
     assert "proxy_pass http://127.0.0.1:3000/$1;" in snippet
     assert '})$" {' in snippet
-    assert snippet.count(chr(36)) == 6
+    assert snippet.count(chr(36)) == 7
     assert "location /tiles/ { return 404; }" in snippet
     config = json.loads(
         (tmp_path / "var/lib/fml-ftx/www/ftx-map-config.json").read_text()
@@ -1291,6 +1306,39 @@ def test_mesh_radios_get_names_that_do_not_depend_on_probe_order(
     assert r.pin_mesh_links({"name": "x"}) == {"name": "x"}
 
 
+def test_another_adapter_gets_the_mesh_name_by_its_address(tmp_path: Path) -> None:
+    """B-28 and B-38: by driver, the name could land on the phones' adapter."""
+    link = {
+        "interface": "wmesh0",
+        "bearer": "wifi",
+        "driver": "ath9k_htc",
+        "address": "00:11:22:33:44:55",
+    }
+    out = tmp_path / "out"
+    secrets = {**MESH_TEST, "MESH_SAE": "example-only-mesh-key"}
+    r.render(dep(), {**node("mule-b"), "mesh_links": [link]}, secrets, out)
+    text = (out / "etc/systemd/network/10-ftx-wmesh0.link").read_text()
+    assert "\nPermanentMACAddress=00:11:22:33:44:55\n" in text
+    assert "\nDriver=" not in text
+    manifest = json.loads(next(out.rglob("node.json")).read_text())
+    assert manifest["mesh_drivers"] == {"wmesh0": "ath9k_htc"}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"driver": "x\nName=eth0", "address": "00:11:22:33:44:55"},
+        {"driver": "ath9k_htc", "address": "any\nName=eth0"},
+        {"driver": "ath9k_htc"},
+        {"bearer": "halow", "driver": "ath9k_htc", "address": "00:11:22:33:44:55"},
+    ],
+)
+def test_an_adapter_that_is_not_plain_is_refused(bad: dict[str, str]) -> None:
+    link = {"interface": "wmesh0", "bearer": "wifi", **bad}
+    with pytest.raises(r.DeploymentError):
+        r.check(dep(), {**node("mule-b"), "mesh_links": [link]})
+
+
 def test_networkmanager_leaves_every_mesh_radio_alone(tmp_path: Path) -> None:
     """BB-7: it took the mesh radio 10 s after it joined, on 2026-12-18."""
     n = {**node("mule-b"), "mesh_links": [{"interface": "wlan2", "bearer": "wifi"}]}
@@ -1400,7 +1448,8 @@ def test_the_participant_page_matches_the_approved_record_wording(
     page = " ".join((out / "var/lib/fml-ftx/www/index.html").read_text().split())
     assert "for 30 days after the exercise ends" in page
     assert "printed card" not in page
-    assert "position precision" in page
+    away = (EX.parent / "templates/away.html").read_text("utf-8")
+    assert "position precision" in " ".join(away.split())
 
 
 def test_a_node_finds_its_own_service_names() -> None:
@@ -1853,6 +1902,9 @@ def test_the_check_and_the_radio_page_are_on_the_join_site(tmp_path: Path) -> No
     radio = (ROOT / "os" / "ftx-2027-iec" / "ftx_radio.py").read_text()
     firmware = re.search(r'^FIRMWARE = "([\d.]+)"', radio, re.M)
     assert firmware and firmware[1] in away
-    assert "Read-Only Mode off" in away and "Never tap Fix Channel" in away
-    assert "Not yet proven on a real phone" in away
+    assert (
+        "Read-Only Mode and Mesh to CoT Converter on" in away
+        and "Never tap Fix Channel" in away
+    )
+    assert "Tried on one iPhone, close by." in away
     assert "https://ots.ftx.lan/away.html" in (www / "join.html").read_text()

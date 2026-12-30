@@ -152,7 +152,8 @@ PEOPLE_JS = (
     "b.innerHTML='<p class=hint role=status>Loading the accounts.</p>';"
     "fetch('people?part').then(function(r){if(!r.ok)throw r;return r.text()})"
     ".then(function(t){b.innerHTML=t})"
-    ".catch(function(){b.innerHTML='<p class=bad>The accounts did not load.</p>'"
+    ".catch(function(){b.innerHTML='<p class=bad>The accounts did not load. "
+    "Refresh this page.</p>'"
     "+old})})()</script>"
 )
 #: Added to PAGE_CSP for a page that asks this server for more. Not for the sign-in
@@ -163,6 +164,8 @@ JOIN_LIMIT = 5
 JOIN_WINDOW_S = 10 * 60
 #: Where nginx forwards the administrator wizard.
 SETUP_PREFIX = "/setup/"
+#: The way back at the top of a page under the host page.
+SETUP_LINK = '<a href="./">Back to setup</a>'
 JOIN_PREFIX = "/join/"
 #: A person's own connection file, by a link only they are shown (ftx_person.py).
 FILE_PREFIX = SETUP_PREFIX + "file/"
@@ -1153,10 +1156,17 @@ ROOT_STEPS = {
     "wifi-password": "The Wi-Fi password was not changed",
     "disconnect": "The phones were not disconnected",
     "places": "The places were not installed",
+    "internet": "The MULE was not connected to the internet",
+    "reset": "Starting again after a lost mule",
 }
+NO_INTERNET = (
+    "This MULE has no internet. Connect it under Internet on the setup page, then "
+    "start again."
+)
 #: What anyone who joins or changes something here is told meanwhile.
 HANDING_OVER = (
-    "The TAK host is moving to another node. Try again in 5 minutes, on the same Wi-Fi."
+    "Another MULE is taking over as the main one. Try again in 5 minutes, on the same "
+    "Wi-Fi."
 )
 
 
@@ -1397,6 +1407,28 @@ def known_sums(manifest: Path) -> dict[tuple[str, int, int], str]:
         return {}
 
 
+def keep_maps_here(conf: Path, maps_dir: Path) -> list[str]:
+    """Drop maps this node has no file of from its deployment; return their ids.
+
+    A node that joins, or takes over, gets the host's list. The map server does not
+    start while a listed file is missing, and the join stopped half way (BB-112).
+    ``sync`` copies the maps later and lists them again.
+    """
+    import yaml
+
+    path = conf / "deployment.yml"
+    dep = yaml.safe_load(path.read_text())
+    listed = list(dep.get("maps") or [])
+    here = [m for m in listed if (maps_dir / f"{m['id']}{STORE_SUFFIX}").is_file()]
+    if len(here) == len(listed):
+        return []
+    tmp = path.with_suffix(".yml.new")
+    tmp.write_text(yaml.safe_dump({**dep, "maps": here}, sort_keys=False))
+    shutil.copymode(path, tmp)
+    os.replace(tmp, path)
+    return [m["id"] for m in listed if m not in here]
+
+
 def publish_manifest(maps_dir: Path, entries: list[dict[str, Any]]) -> None:
     """maps/manifest.json, which access nodes copy from (served at /maps/)."""
     files = []
@@ -1416,8 +1448,12 @@ def publish_manifest(maps_dir: Path, entries: list[dict[str, Any]]) -> None:
                 **({"pull": recipe} if recipe else {}),
             }
         )
+    # The browser map lists "sources" when there are any (patch-ots-map.mjs): every
+    # map but the add-ons, which nobody chooses. Other nodes copy all of "maps".
+    shown = [m for m in files if not ftx_sharper.ADDON.fullmatch(str(m["id"]))]
+    listed = {"maps": files} | ({"sources": shown} if shown != files else {})
     tmp = maps_dir / "manifest.json.new"
-    tmp.write_text(json.dumps({"maps": files}, indent=1))
+    tmp.write_text(json.dumps(listed, indent=1))
     os.replace(tmp, maps_dir / "manifest.json")
 
 
@@ -1522,6 +1558,9 @@ def host_bearer(
         return None
     if interface == node.get("uplink_interface"):
         return "cable"
+    driver = (node.get("mesh_drivers") or {}).get(interface)
+    if driver:  # what this node was set up with, whoever made it
+        return "halow" if driver == ftx_hardware.HALOW else "wifi"
     for link in detect_mesh_links(sys_net or SYS_NET) or []:
         if link["interface"] == interface:
             return link["bearer"]
@@ -1726,15 +1765,24 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
 
 
 sys.path.insert(0, str(HERE))
+import ftx_again  # noqa: E402
 import ftx_handover  # noqa: E402
+import ftx_hardware  # noqa: E402
 import ftx_join  # noqa: E402
+import ftx_lend  # noqa: E402
 import ftx_look  # noqa: E402
+import ftx_parts  # noqa: E402
 import ftx_people  # noqa: E402
 import ftx_person  # noqa: E402
 import ftx_places  # noqa: E402
 import ftx_points  # noqa: E402
 import ftx_radio  # noqa: E402
+import ftx_sharper  # noqa: E402
+import ftx_sharper_page  # noqa: E402
 import ftx_start_page  # noqa: E402
+import ftx_team  # noqa: E402
+import ftx_video  # noqa: E402
+import ftx_wan  # noqa: E402
 from ftx_ap import (  # noqa: E402
     AP_OPEN,
     MAX_PASSWORD,
@@ -1753,16 +1801,17 @@ from mule.sysfs import network_modules  # noqa: E402
 
 
 def detect_mesh_links(sys_net: Path = SYS_NET) -> list[dict[str, str]] | None:
-    """Find candidates by Linux driver, without selecting a channel."""
-    modules = network_modules(sys_net)
-    if modules is None:
+    """List the radios that can link to another node, without selecting a channel.
+
+    HaLow by its driver, Wi-Fi by what Linux says the adapter can do (B-28).
+    """
+    found = ftx_hardware.scan(sys_net)
+    if found is None:
         return None
-    render = _load("ftx_render", HERE / "ftx_render.py")
     return [
-        {"interface": name, "bearer": bearer}
-        for name, module in modules.items()
-        for bearer, driver in render.MESH_DRIVERS.items()
-        if module == driver
+        {"interface": r.name, "bearer": "halow" if r.halow else "wifi"}
+        for r in found.radios
+        if r.halow or r.can_mesh()
     ]
 
 
@@ -1804,6 +1853,13 @@ def with_mesh_links(
         else:
             selected.append(link)
     return ({**node, "mesh_links": selected} if selected else node), " ".join(notes)
+
+
+def mesh_channel() -> int | None:
+    """Return the region's channel for links by Wi-Fi: an adapter must have it."""
+    render = _load("ftx_render", HERE / "ftx_render.py")
+    region = render.load_region(DEFAULT_REGION)
+    return (region.get("wifi") or {}).get("mesh_channel")
 
 
 def sync_places(
@@ -1859,6 +1915,12 @@ LORA_FREQUENCIES = {
 DEFAULT_LORA_FREQUENCY = "public"
 
 
+def new_wifi_password(rand: Callable[[int], bytes] = os.urandom) -> str:
+    """Return a Wi-Fi password nobody chose, without letters that look alike."""
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
+    return "".join(alphabet[b % len(alphabet)] for b in rand(WIFI_PSK_LENGTH))
+
+
 def host_config(
     exercise: str,
     ssid: str,
@@ -1867,6 +1929,7 @@ def host_config(
     halow: tuple[str, str] = ("", ""),
     cert_days: str = DEFAULT_CERT_LIFETIME,
     lora: str = DEFAULT_LORA_FREQUENCY,
+    marking: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
     """Make a new deployment from the host page: deployment, node, secrets.
 
@@ -1900,8 +1963,7 @@ def host_config(
         raise SetupError("pick how long participants' certificates last")
     if lora not in LORA_FREQUENCIES:
         raise SetupError("pick a LoRa radio frequency from the list")
-    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
-    psk = "".join(alphabet[b % len(alphabet)] for b in rand(WIFI_PSK_LENGTH))
+    psk = new_wifi_password(rand)
     channel = re.sub(r"[^A-Za-z0-9]", "", exercise.upper())[:11] or "FTX"
     deployment = {
         "name": exercise,
@@ -1926,6 +1988,8 @@ def host_config(
         # Short enough to type in a node's join code (ftx_render.MESH_ID).
         "mesh_id": f"ftx-{rand(3).hex()}",
     }
+    if marking:
+        deployment["marking"] = marking
     channel, op_class = (x.strip() for x in halow)
     if channel or op_class:
         if not (channel.isdigit() and op_class.isdigit()):
@@ -1957,6 +2021,8 @@ CONFIG_FAILED = "configure.failed"
 CONFIG_INSTALLING = "configure.installing"
 #: Setup mode's own network, apart from DEFAULT_PREFIX.
 SETUP_LAN = "10.78.0.0/16"
+#: Why this node has no setup Wi-Fi, when no adapter can make one (B-28).
+NO_SETUP_WIFI = "no-setup-wifi.txt"
 SETUP_ADDRESS = "10.78.0.1"
 #: The port cabled to the HaLow unit, as node_for() names it.
 UPLINK_PORT = "eth0"
@@ -2247,7 +2313,11 @@ def on_setup_wifi(address: str) -> bool:
     return a.is_loopback or a in ipaddress.IPv4Network(SETUP_LAN)
 
 
-def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[str, str]:
+def setup_mode(
+    conf: Path,
+    rand: Callable[[int], bytes] = os.urandom,
+    sys_net: Path = SYS_NET,
+) -> dict[str, str]:
     """Put an unconfigured node into setup mode; return its setup Wi-Fi.
 
     The node is a host on its own: its uplink port is left out of the bridge
@@ -2271,7 +2341,8 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
         )
         return {"ssid": kept["SETUP_SSID"]}
     suffix = rand(2).hex().upper()
-    ssid = f"FTX-SETUP-{suffix}"
+    # With a suffix: phones take two nodes with one Wi-Fi name for one network.
+    ssid = f"{ftx_again.SETUP_WIFI} {suffix}"
     # The suffix is in the name because the mesh addresses come from it
     # (ftx_render.node_mac): nodes with one name cannot join a host together.
     deployment, node, env = host_config(
@@ -2281,9 +2352,19 @@ def setup_mode(conf: Path, rand: Callable[[int], bytes] = os.urandom) -> dict[st
     # the host at 10.77.0.1 over its uplink port without its own address in the way.
     deployment["lan"] = {"prefix": SETUP_LAN, "authority_address": SETUP_ADDRESS}
     node["address"] = SETUP_ADDRESS
-    node["uplink_interface"] = "setupnone0"
     env = {k: v for k, v in env.items() if k != "WIFI_PSK"}
     conf.mkdir(parents=True, exist_ok=True)
+    node["uplink_interface"] = "setupnone0"
+    found = ftx_hardware.scan(sys_net)
+    plan = ftx_hardware.suggest(found) if found else None
+    if plan and plan.phones:
+        node["ap_interface"] = plan.phones
+    no_wifi = conf / NO_SETUP_WIFI
+    if plan and not plan.phones:
+        # install.sh says it, with the ways to open the page without the Wi-Fi.
+        publish_record(no_wifi, plan.notes[0] + "\n", public=True)
+    else:
+        no_wifi.unlink(missing_ok=True)
     publish_record(conf / SETUP_MARKER, "")
     publish_record(conf / AP_OPEN, "")
     write_conf(conf, deployment, node, {**env, "SETUP_OPEN_AP": "1"})
@@ -2334,8 +2415,11 @@ def configure(conf: Path, req: dict[str, Any]) -> None:
             raise SetupError("set the Wi-Fi password first")
         secrets_env = {"WIFI_PSK": psk, **secrets_env}
     write_conf(conf, req["deployment"], req["node"], secrets_env)
+    if "team_marker" in req:
+        ftx_team.write(conf, req["team_marker"])
     (conf / WIFI_CHECK).unlink(missing_ok=True)
     (conf / AP_OPEN).unlink(missing_ok=True)
+    (conf / NO_SETUP_WIFI).unlink(missing_ok=True)
     (conf / SETUP_MARKER).unlink(missing_ok=True)
     sync_directory(conf)
 
@@ -2603,8 +2687,6 @@ GW_PYTHON = "/opt/fml-ftx/gw-venv/bin/python"
 #: Written by install.sh --configure from ftx_radio.py url: the channel as the
 #: Meshtastic apps' share link. Holds the channel key, so 0640 root:ftx-setup.
 CHANNEL_URL_FILE = "meshtastic-url.txt"
-#: The root step's answer to the last "set up this radio", for the page.
-RADIO_RESULT = "radio-result.txt"
 #: Where udev lists USB serial devices by a name that survives replugging.
 SERIAL_BY_ID = Path("/dev/serial/by-id")
 
@@ -2650,51 +2732,55 @@ def reserved_radio(dev: str, gateway: str) -> bool:
         return True
 
 
+def run_radio_tool(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+    """As root: run ftx_radio.py; only the radio's id is read from what it says."""
+    return subprocess.run(  # noqa: S603 - fixed program
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        errors="replace",
+        check=False,
+        timeout=300,
+    )
+
+
 def set_up_radio(
     conf: Path,
     staging: Path,
     dev: str,
     devices: list[str],
     run: Callable[[list[str]], subprocess.CompletedProcess[str]],
-    *,
-    check_only: bool = False,
 ) -> str:
-    """Recheck the device and gateway reservation at privileged execution."""
+    """As root: set up one radio, checked again here; return why not, or nothing."""
     gateway = gateway_radio(conf)
+    said, why = "", ""
     if dev not in devices:
-        result = "That radio is no longer plugged in."
+        why = "It was unplugged."
     elif gateway is None:
-        result = "Gateway assignment unavailable. Check node setup."
+        why = "This MULE does not know which radio is its own."
     elif reserved_radio(dev, gateway):
-        result = "That is this node's own gateway radio. Leave it connected."
+        why = "That is this MULE's own radio. Leave it connected."
     else:
-        action = "check" if check_only else "configure"
-        cmd = [GW_PYTHON, str(HERE / "ftx_radio.py"), action, "--dev", dev]
-        name = Path(dev).name
+        cmd = [GW_PYTHON, str(HERE / "ftx_radio.py"), "configure", "--dev", dev]
+        # Another firmware stops it once; asked again, it goes on (B-60).
+        if not ftx_again.told_firmware(staging, dev):
+            cmd.append("--pinned-only")
         try:
             done = run([*cmd, "--conf", str(conf)])
         except subprocess.TimeoutExpired:
-            result = f"{name}: no answer in time. Check the data cable and retry."
+            why = f"It did not answer in time. {ftx_again.RETRY}"
         except OSError:
-            result = "Radio tool unavailable. Check the node installation."
+            why = "This MULE's radio program is missing. Check its installation."
         else:
-            # Never copy helper output, which can contain radio data, to the page.
-            if check_only:
-                result = (
-                    f"{name}: Meshtastic answered over USB. Settings unchanged. "
-                    "Test delivery with another radio."
-                    if done.returncode == 0
-                    else f"{name}: USB detected. Meshtastic response unconfirmed. "
-                    "Check the data cable, firmware and other connected apps."
-                )
-            elif done.returncode == 0:
-                result = f"{name}: set up and checked. Unplug it."
-            else:
-                result = (
-                    f"{name}: setup not confirmed. Check USB response before retrying."
-                )
-    publish_record(staging / RADIO_RESULT, result + "\n", public=True)
-    return result
+            # Only the radio's id is taken from this: it can hold radio data.
+            said = done.stdout or ""
+            if done.returncode == ftx_radio.OTHER_FIRMWARE:
+                why = ftx_again.other_firmware(said, ftx_radio.FIRMWARE)
+            elif done.returncode != 0:
+                why = f"It did not take the settings. {ftx_again.RETRY}"
+    ftx_again.finish(staging, dev, why, said)
+    return why
 
 
 class NodeRegistry:
@@ -2794,8 +2880,8 @@ class NodeRegistry:
             ]
             if len(match) != 1:
                 raise SetupError(
-                    "no node waiting shows that code; check it on the node's "
-                    "screen, or ask again from the node"
+                    "no MULE waiting shows that number; check it on the new MULE's "
+                    "screen, or ask again from that MULE"
                 )
             token = match[0]
             nodes = self.data["nodes"].copy()
@@ -2846,11 +2932,11 @@ class NodeRegistry:
 
 #: B-35: who gets each password, said wherever one is set.
 WIFI_FOR = "Everyone in the exercise gets this one."
-ADMIN_FOR = "Only for whoever runs the exercise. It controls this host."
+ADMIN_FOR = "Only for whoever runs the exercise. It controls this MULE."
 #: BB-3: what the page says when one password is given for both.
 REUSED_NOTE = (
     "use different passwords: everyone in the exercise gets the Wi-Fi one, and "
-    "the administrator one controls this host"
+    "the administrator one controls this MULE"
 )
 
 #: The two password boxes of the Wi-Fi password form.
@@ -2930,9 +3016,19 @@ def card(body: str, warn: bool = False) -> str:
     return f'<div class="card{" warn" if warn else ""}">{body}</div>'
 
 
+def _asked(age_s: float) -> str:
+    """Say how long ago a MULE asked to join."""
+    minutes = max(0, int(age_s // 60))
+    return f"Asked {minutes} min ago" if minutes else "Asked just now"
+
+
 def problem(note: str) -> str:
     """Say at the top of a page that something went wrong (note is escaped)."""
-    return f'<p class="note bad">{html.escape(note)}</p>' if note else ""
+    if not note:
+        return ""
+    # The same words are a command's error, in lower case with no full stop.
+    whole = note[0].upper() + note[1:] + ("" if note[-1] in ".?!" else ".")
+    return f'<p class="note bad" role=alert>{html.escape(whole)}</p>'
 
 
 def basemap_tile(
@@ -3081,10 +3177,15 @@ class Wizard:
         self.callsign_report = callsign_report
         self.conf, self.host, self.radios, self.heard = conf, host, radios, heard
         self.sys_net = sys_net
+        self.parts = ftx_parts.Parts(
+            staging, lambda: self.sys_net, radios, mesh_channel()
+        )
         self.replica_dir = replica_dir
         self.holds = ftx_handover.HOLDS_FILE
         self.handover_state = ftx_handover.STATE_FILE
         self.changes = ftx_handover.Changes()
+        #: The review a new Wi-Fi password was shown with, and that password.
+        self.reset_shown = ("", "")
         self.registry = NodeRegistry(staging.parent / "nodes.json")
         self.joining: dict[str, Any] | None = None
         #: A join's steps, from its page and from the thread that finishes it
@@ -3106,6 +3207,14 @@ class Wizard:
         #: on Start cannot both pass the check (finding setup-3).
         self.pull_lock = threading.Lock()
         self.plan: dict[str, Any] | None = None
+        self.sharper = ftx_sharper_page.SharperPage(
+            staging,
+            maps_dir,
+            places,
+            self.request,
+            lambda: request_waiting(staging),
+            online,
+        )
         self.added: list[str] = []
         self.links = ftx_person.Links()
         self.sign_up = ftx_join.SignUp(staging.parent / "signup.json")
@@ -3211,11 +3320,11 @@ class Wizard:
             else "No reason was recorded."
         )
         body = problem(note) + card(
-            f"<h2>Setting up this node stopped</h2><p>{html.escape(said)}</p>"
-            "<p>The settings you chose are kept. Nothing on the other nodes "
+            f"<h2>Setting up this MULE stopped</h2><p>{html.escape(said)}</p>"
+            "<p>The settings you chose are kept. Nothing on the other MULEs "
             "changed.</p>"
-            "<details><summary>For whoever looks after the node</summary>"
-            "<p>The installer's full output is in the node's log: "
+            "<details><summary>For whoever looks after the MULE</summary>"
+            "<p>The installer's full output is in the MULE's log: "
             "<code>journalctl -u ftx-maps-apply</code></p></details>",
             warn=True,
         )
@@ -3229,7 +3338,7 @@ class Wizard:
             )
         else:
             body += card(
-                "<p>To try again, join this node's setup Wi-Fi and open "
+                "<p>To try again, join this MULE's setup Wi-Fi and open "
                 "this page there.</p>"
             )
         return page("Setup stopped", body)
@@ -3243,22 +3352,29 @@ class Wizard:
         if self.joining:
             return self.setup_client_poll()
         return page(
-            "Choose this node's job",
+            "What will this MULE do?",
             problem(note)
-            + "<a class=choice href=host><b>Run the exercise</b><span>The TAK "
-            "host. Pick this on the first node.</span></a>"
+            + self.parts.summary()
+            + "<a class=choice href=host><b>Start a new exercise</b>"
+            "<span>For your first MULE. It becomes the main one.</span></a>"
             "<form method=post action=client><button class=choice>"
-            "<b>Join a TAK host</b><span>Any other node. Plug a cable from it "
-            "into the host first.</span></button></form>"
+            "<b>Join by cable</b><span>For every other MULE. First connect it to the "
+            "main MULE with an Ethernet cable.</span></button></form>"
             + (
-                "<a class=choice href=radio-join><b>Join a TAK host by radio</b>"
-                "<span>No cable needed. Type the join code from the host's "
-                "page.</span></a>"
+                "<a class=choice href=radio-join><b>Join by radio</b>"
+                "<span>For every other MULE, with no cable. You need the join code "
+                "from the main MULE.</span></a>"
                 if self.radio_link()
                 else ""
             ),
             step=2,
         )
+
+    def parts_page(self, note: str = "") -> bytes:
+        """Show this node's radios and ports, and let each job be given to another."""
+        if self.ap_open():
+            return self.ap_password_page(note)
+        return page("This node's parts", self.parts.form(note), step=2)
 
     def host_form_page(
         self, note: str = "", form: dict[str, str] | None = None
@@ -3284,7 +3400,9 @@ class Wizard:
             for k, v in LORA_FREQUENCIES.items()
         )
         extra = any(typed.get(k) for k in ("halow_channel", "halow_op_class"))
-        opened = " open" if extra or days != DEFAULT_CERT_LIFETIME else ""
+        extra = extra or typed.get("team") == "1"
+        label = " checked" if typed.get("marking") else ""
+        opened = " open" if extra or label or days != DEFAULT_CERT_LIFETIME else ""
 
         def put(name: str) -> str:
             return f'name={name} value="{html.escape(typed.get(name, ""))}"'
@@ -3303,7 +3421,7 @@ class Wizard:
                 "required></label>"
                 "<label>Same password again<input name=password2 type=password "
                 "autocomplete=new-password required></label>"
-                "<label>LoRa radio frequency"
+                "<label>Long-range radio (LoRa) frequency"
                 f"<select name=lora>{frequencies}</select></label>"
                 "<p class=hint>On the public mesh, other people's Meshtastic radios "
                 "nearby can carry your messages further, but cannot read them. "
@@ -3311,15 +3429,21 @@ class Wizard:
                 "is not shared with it. Every radio must use the one "
                 "you pick, and it cannot be changed after setup.</p>"
                 f"<details{opened}><summary>More options</summary>"
-                "<label>HaLow channel (only with a HaLow HAT; leave empty "
-                f"otherwise)<input {put('halow_channel')} inputmode=numeric></label>"
-                f"<label>HaLow operating class<input {put('halow_op_class')} "
+                "<p class=hint>Most people leave these as they are.</p>"
+                "<label class=agree><input type=checkbox "
+                f"name=marking value=yes{label}>"
+                f"<span>Show {ftx_look.EXERCISE} at the top of every page and in the "
+                "exported record. TAK apps do not show it.</span></label>"
+                + ftx_team.setup_field(typed)
+                + "<label>HaLow channel (empty unless you were given one)"
+                f"<input {put('halow_channel')} inputmode=numeric></label>"
+                f"<label>HaLow operating class (empty unless you were given "
+                f"one)<input {put('halow_op_class')} "
                 "inputmode=numeric></label>"
-                "<label>Phone certificates last"
+                "<label>How long phones stay signed up"
                 f"<select name=cert_days>{lifetimes}</select></label>"
-                "<p class=hint>A short certificate life needs the node's clock "
-                "right.</p></details>"
-                "<button class=primary>Make this the TAK host</button></form>"
+                "<p class=hint>After that, each person signs up again.</p></details>"
+                "<button class=primary>Start the exercise</button></form>"
             )
             + '<p><a href="./">Back</a></p>',
             step=3,
@@ -3331,7 +3455,7 @@ class Wizard:
         halow: True only a HaLow radio, False only a Wi-Fi mesh radio. A bearer
         with two candidates is left out, as with_mesh_links leaves it out.
         """
-        links = detect_mesh_links(self.sys_net) or []
+        links = self.parts.links_now()
         for bearer in ("halow", "wifi"):
             if halow is not None and halow != (bearer == "halow"):
                 continue
@@ -3348,14 +3472,15 @@ class Wizard:
             "Type the join code",
             problem(note)
             + card(
-                "<p>It is on the host's page, under <b>Nodes</b>.</p>"
+                "<p>It is on the main MULE's setup page, under <b>MULEs</b>.</p>"
                 "<form method=post action=radio-join>"
                 "<label>Join code<input name=code autocomplete=off "
                 "autocapitalize=characters spellcheck=false required></label>"
                 "<button class=primary>Join by radio</button></form>"
             )
-            + "<p class=hint>The host still approves this node with a six-digit "
-            'code.</p><p><a href="./">Back</a></p>',
+            + "<p class=hint>Next, this MULE shows a six-digit number. You type it "
+            "on the main "
+            'MULE to let this one in.</p><p><a href="./">Back</a></p>',
             step=3,
         )
 
@@ -3391,14 +3516,23 @@ class Wizard:
             halow=(form.get("halow_channel", ""), form.get("halow_op_class", "")),
             cert_days=form.get("cert_days", DEFAULT_CERT_LIFETIME),
             lora=form.get("lora", DEFAULT_LORA_FREQUENCY),
+            marking=ftx_look.EXERCISE if form.get("marking") else "",
         )
         node, note = with_mesh_links(
-            deployment, node, detect_mesh_links(self.sys_net), self.render()
+            deployment, self.parts.apply(node), self.parts.links(), self.render()
         )
+        team = ftx_team.chosen({"team": form.get("team", "0")})
         # The root step adds the Wi-Fi password this node already has.
         env = {k: v for k, v in env.items() if k != "WIFI_PSK"}
         self.request(
-            {"configure": {"deployment": deployment, "node": node, "secrets": env}}
+            {
+                "configure": {
+                    "deployment": deployment,
+                    "node": node,
+                    "secrets": env,
+                    "team_marker": team,
+                }
+            }
         )
         halow = f"<p class=bad>{html.escape(note)}</p>" if note else ""
         if node.get("mesh_links"):
@@ -3407,15 +3541,15 @@ class Wizard:
             )
             halow += f"<p>Mesh configured for {names}. Check status after reboot.</p>"
         return page(
-            "Setting up the TAK host",
+            "Setting up the main MULE",
             card(
-                "<p>The node is configuring itself and will restart in a few "
+                "<p>The MULE is configuring itself and will restart in a few "
                 "minutes. Then join this Wi-Fi and open "
                 f"<b>https://ots.{html.escape(deployment['domain'])}/setup/</b>, "
                 "signed in with your administrator password, to pick the area and "
-                "approve other nodes.</p>"
+                "approve other MULEs.</p>"
                 f"<p>Wi-Fi <b>{html.escape(deployment['wifi']['ssid'])}</b>, with "
-                "the Wi-Fi password this node already has. You can change it later "
+                "the Wi-Fi password this MULE already has. You can change it later "
                 "on this setup page.</p>" + halow
             ),
         )
@@ -3426,7 +3560,8 @@ class Wizard:
 
     def setup_client_start(self) -> bytes:
         """Reach the host over the uplink and ask to join."""
-        self.request({"uplink": True})
+        _, plan = self.parts.look()
+        self.request({"uplink": True, **({"port": plan.cable} if plan.cable else {})})
         self.joining = {"token": None, "code": None, "tries": 0}
         self.join_shown = None
         self.watch_join()
@@ -3477,13 +3612,16 @@ class Wizard:
                 reason = (self.staging / UPLINK_ERROR).read_text("utf-8").strip()
             except OSError:
                 reason = ""
-            failed = f"The link to the host did not start: {reason}" if reason else ""
+            failed = (
+                f"The link to the main MULE did not start: {reason}" if reason else ""
+            )
             return page(
-                "Looking for the TAK host",
+                "Looking for the main MULE",
                 problem(failed)
                 + card(
                     "<p>No answer yet. Check the cable or the join code, and that "
-                    "the host is set up. This page tries again every 5 seconds.</p>"
+                    "the main MULE is set up. This page tries again every 5 "
+                    "seconds.</p>"
                 ),
                 refresh=True,
                 step=3,
@@ -3491,14 +3629,14 @@ class Wizard:
         if status == 410:
             self.joining = None
             return self.setup_home(
-                "This request expired or was replaced. Check the host clock, "
-                "then choose Join a TAK host for a new code."
+                "This request expired or was replaced. Check the main MULE clock, "
+                "then choose Join by cable or by radio for a new code."
             )
         if status == 200 and body:
             body["node"], note = with_mesh_links(
                 body["deployment"],
-                body["node"],
-                detect_mesh_links(self.sys_net),
+                self.parts.apply(body["node"]),
+                self.parts.links(),
                 self.render(),
             )
             self.request({"configure": body})
@@ -3506,11 +3644,18 @@ class Wizard:
             self.joined = page(
                 "Joined",
                 card(
-                    "<p>Approved. This node is configuring itself and will restart "
+                    "<p>Approved. This MULE is configuring itself and will restart "
                     "in a few minutes as part of "
                     f"<b>{html.escape(str(body['deployment']['name']))}</b>, Wi-Fi "
                     f"<b>{html.escape(str(body['deployment']['wifi']['ssid']))}</b>."
                     "</p>" + (f"<p class=bad>{html.escape(note)}</p>" if note else "")
+                )
+                + card(
+                    ftx_again.way_back(
+                        f"ots.{body['deployment'].get('domain', DEFAULT_DOMAIN)}",
+                        str(body["deployment"]["wifi"]["ssid"]),
+                    )
+                    + "<p>There you can set up another MULE, or radios.</p>"
                 ),
                 step=3,
             )
@@ -3519,10 +3664,12 @@ class Wizard:
             "Waiting for approval",
             card(
                 f"<p class=code>{html.escape(str(j['code']))}</p>"
-                "<p>Type this code on the host's setup page, under <b>Needs "
-                "you</b>.</p><p>The node finishes the join by itself once it is "
-                "approved, so this page can be closed.</p>"
-            ),
+                "<p>Remember this number. Type it on the main MULE's setup page, under "
+                "<b>Needs you</b> or <b>Set up another MULE</b>.</p><p>The MULE "
+                "finishes the join by itself once it is approved, so this page can "
+                "be closed.</p>"
+            )
+            + card(ftx_again.way_back(f"ots.{DEFAULT_DOMAIN}")),
             refresh=True,
             step=3,
         )
@@ -3572,7 +3719,7 @@ class Wizard:
         """Show the B-26 host export record and what the standby says it holds."""
         _, status = self._backup_state()
         return (
-            f"<h3>Standby backup</h3><p>{status}</p>{self._receipt_html()}"
+            f"<h3>Backup MULE</h3><p>{status}</p>{self._receipt_html()}"
             f"{self._handover_html(csrf)}"
         )
 
@@ -3581,22 +3728,24 @@ class Wizard:
         has = ftx_handover.standby(self.holds)
         if has.age > ftx_handover.STANDBY_S:
             return (
-                "<p><b>Standby receipt unconfirmed.</b> No standby has asked for a "
+                "<p><b>No backup MULE is copying this one.</b> None has asked for a "
                 "copy in the last 2 minutes.</p>"
             )
         if self._copy_coming() or has.copy != self._newest_copy():
-            return "<p>The standby is fetching the newest copy.</p>"
+            return "<p>The backup MULE is fetching the newest copy.</p>"
         if has.missing:
             return (
-                f"<p>The standby holds the newest copy, but not {has.missing} files "
+                f"<p>The backup MULE holds the newest copy, but not {has.missing} "
+                f"files "
                 "that people sent. Files over 50 MB need the Wi-Fi mesh or a cable "
-                "between the nodes.</p>"
+                "between the MULEs.</p>"
             )
         return (
-            '<p><span class="dot ok"></span>The standby holds the newest copy '
-            f"(it said so {int(has.age)} s ago). The standby can be switched off, for "
+            '<p><span class="dot ok"></span>The backup MULE holds the newest copy '
+            f"(it said so {int(has.age)} s ago). The backup MULE can be switched "
+            f"off, for "
             "example to swap its battery. Until it is back, nothing takes over from "
-            "this node.</p>"
+            "this MULE.</p>"
         )
 
     def _copy_coming(self) -> bool:
@@ -3628,17 +3777,20 @@ class Wizard:
         """Offer to hand the host over, or say what stands in the way."""
         if ftx_handover.under_way(self.handover_state):
             return (
-                "<h3>Handing over</h3><p>The standby is taking over. This page stops "
-                "for about 3 minutes. Then open it again: it comes from the new host, "
-                "and says when this node can be switched off.</p>"
+                "<h3>Handing over</h3><p>The backup MULE is taking over. This page "
+                "stops "
+                "for about 3 minutes. Then open it again: it comes from the new "
+                "main MULE, "
+                "and says when this MULE can be switched off.</p>"
             )
         if why := self.handover_refused():
             return (
-                "<h3>Hand over to the standby</h3>"
+                "<h3>Hand over to the backup MULE</h3>"
                 f"<p class=hint>Not possible now. {html.escape(why)}.</p>"
             )
         return (
-            "<h3>Hand over to the standby</h3><p class=hint>To switch this node off, "
+            "<h3>Hand over to the backup MULE</h3><p class=hint>To switch this MULE "
+            "off, "
             "for example to swap its battery.</p>"
             "<form method=post action=review-handover>"
             f"<input type=hidden name=csrf value={csrf}>"
@@ -3652,7 +3804,40 @@ class Wizard:
         self.request({"handover": True})
         return (
             "Handover requested. This page stops for about 3 minutes. Then open it "
-            "again. If this node is still the host, it says why."
+            "again. If this MULE is still the main MULE, it says why."
+        )
+
+    def review_reset(self, csrf: str, review: str, note: str = "") -> bytes:
+        """Show the new Wi-Fi password before anything changes: later is too late."""
+        _, wifi = self.reset_shown
+        self.reset_shown = (review, wifi or new_wifi_password())
+        return reset_page(csrf, review, self.wifi_name(), self.reset_shown[1], note)
+
+    def start_over(self, form: dict[str, str]) -> bytes:
+        """Ask the root step to start again with new secrets (ftx_reset.py)."""
+        password, (review, wifi) = form.get("password", ""), self.reset_shown
+        if not wifi or review != form.get("review"):
+            raise SetupError("Nothing changed. Open the review again")
+        if form.get("noted") != "yes":
+            raise SetupError("Nothing changed. Write the Wi-Fi password down first")
+        if password != form.get("password2", ""):
+            raise SetupError("Nothing changed. The two passwords do not match")
+        if hmac.compare_digest(password.encode(), self.admin_password().encode()):
+            raise SetupError("Nothing changed. The lost mule has that password")
+        # Its rules for a password, here where they can still be corrected.
+        host_config("check", "check", password)
+        self.request({"reset": {"password": password, "wifi": wifi}})
+        self.reset_shown = ("", "")
+        return page(
+            "Starting again",
+            card(
+                "<p>This mule saves the record first, then restarts with everything "
+                "new. Allow 10 minutes.</p><p>Then join <b>"
+                f"{html.escape(self.wifi_name())}</b> with the new Wi-Fi password and "
+                'open <a href="./">this page</a> again.</p><p>If the old Wi-Fi '
+                "password still works after 10 minutes, nothing changed: this page "
+                "then says why.</p>"
+            ),
         )
 
     def _backup_state(self) -> tuple[bool, str]:
@@ -3678,39 +3863,43 @@ class Wizard:
             ):
                 raise ValueError("unusable local export record")
             stamp = datetime.fromtimestamp(created, UTC)
-            return True, (
-                f"Last host export recorded at <b>{stamp:%Y-%m-%d %H:%M:%S UTC}</b>."
-            )
+            return True, (f"Last copy made at <b>{stamp:%Y-%m-%d %H:%M:%S UTC}</b>.")
         except (OSError, ValueError, OverflowError, SystemExit):
             # epoch() stops command-line operations on an unreadable counter.
             return False, (
-                "<b class=bad>Host export unavailable.</b> Check the host clock, "
-                "storage and export service. Refresh this page after the next export."
+                "<b class=bad>No copy for the backup MULE yet.</b> One is made "
+                "every five "
+                "minutes. If this stays, check this MULE's clock and free space."
             )
 
-    def _join_code_html(self) -> str:
-        """Show the code a new node types to join this host by radio, if any."""
+    def join_code(self) -> str | None:
+        """Return the code a new node types to join this host by radio, if any."""
         import yaml
 
         if self.conf is None:
-            return ""
+            return None
         try:
             dep = yaml.safe_load((self.conf / "deployment.yml").read_text("utf-8"))
             sae = read_env_file(self.conf / JOIN_SECRETS).get("MESH_SAE", "")
         except (OSError, ValueError, yaml.YAMLError):
+            return None
+        return join_code(dep if isinstance(dep, dict) else {}, sae)
+
+    def _join_code_html(self) -> str:
+        """Show that code on the host page, or how to join without one."""
+        if self.conf is None:
             return ""
-        code = join_code(dep if isinstance(dep, dict) else {}, sae)
+        code = self.join_code()
         if code is None:
             return (
-                "<h3>Add a node</h3><p class=hint>Plug it into this one with a "
-                "cable. This exercise was set up before join codes, so a node "
-                "joins by cable only.</p>"
+                "<h3>Join by cable only</h3><p class=hint>This exercise was set up "
+                "before join codes. Connect a new MULE to this one with an Ethernet "
+                "cable.</p>"
             )
         return (
             f"<h3>Join code</h3><p class=joincode>{html.escape(code)}</p>"
-            "<p class=hint>Type it on a new node to join by radio, or use a "
-            "cable. Like the Wi-Fi password, it lets a node onto the network; "
-            "you still approve each node.</p>"
+            "<p class=hint>A new MULE needs it to join by radio. Keep it private, like "
+            "the Wi-Fi password. You still approve each MULE.</p>"
         )
 
     def _nodes_html(self, csrf: str) -> str:
@@ -3719,21 +3908,21 @@ class Wizard:
             return ""
         now = self.registry.clock()
         rows = "".join(
-            f"<li>from {html.escape(origin or 'unknown')}, "
-            f"{max(0, int((now - asked) // 60))} min ago</li>"
+            f"<li>{_asked(now - asked)} "
+            f"(address {html.escape(origin or 'unknown')})</li>"
             for origin, asked in waiting
         )
         # The codes are not listed: the administrator reads the code from the
         # node being set up, so a request someone else made cannot be picked.
         return (
-            f"<h3>Nodes asking to join ({len(waiting)})</h3><ul>{rows}</ul>"
+            f"<h3>MULEs asking to join ({len(waiting)})</h3><ul>{rows}</ul>"
             "<form method=post action=approve>"
             f"<input type=hidden name=csrf value={csrf}>"
-            "<label>Code shown on the new node"
+            "<label>Number shown on the new MULE"
             "<input name=code inputmode=numeric autocomplete=off required></label>"
             "<button class=primary>Approve</button></form>"
-            "<p class=hint>The first node you approve becomes the standby: it gets "
-            "a copy of the CA private key and the administrator password.</p>"
+            "<p class=hint>The first MULE you approve becomes the backup: it can take "
+            "over, so it gets a copy of everything, passwords included.</p>"
         )
 
     def approve(self, form: dict[str, str]) -> str:
@@ -3742,23 +3931,23 @@ class Wizard:
         if index == self.render().STANDBY_INDEX:
             # BB-23: it learns the host is gone only over LoRa (ftx_failover.py).
             return (
-                f"Approved: mule-{index} joins as the standby and restarts. "
+                f"Approved: mule-{index} joins as the backup MULE and restarts. "
                 "It takes over only if it has a LoRa radio: check that one is "
                 "plugged in."
             )
-        return f"Approved: mule-{index} joins as an access node and restarts."
+        return f"Approved: mule-{index} joins and restarts."
 
     def remove_node(self, form: dict[str, str]) -> str:
         """Forget an approved node, once the administrator says it is off."""
         if form.get("gone") != "1":
-            raise SetupError("tick that the node is wiped or switched off first")
+            raise SetupError("tick that the MULE is wiped or switched off first")
         try:
             index = int(form.get("index", ""))
         except ValueError:
-            raise SetupError("choose a node") from None
+            raise SetupError("choose a MULE") from None
         self.registry.remove(index)
         return (
-            f"Removed mule-{index}. The next node you approve can have its number. "
+            f"Removed mule-{index}. The next MULE you approve can have its number. "
             "It still holds the passwords it was given."
         )
 
@@ -3770,20 +3959,20 @@ class Wizard:
         standby = self.render().STANDBY_INDEX
         options = "".join(
             f"<option value={i}>mule-{i}"
-            + (" (standby)" if i == standby else "")
+            + (" (backup)" if i == standby else "")
             + "</option>"
             for i in numbers
         )
         return (
-            "<details><summary>Remove a node</summary>"
+            "<details><summary>Remove a MULE</summary>"
             "<form method=post action=remove-node>"
             f"<input type=hidden name=csrf value={csrf}>"
-            f"<label>Node<select name=index>{options}</select></label>"
+            f"<label>MULE<select name=index>{options}</select></label>"
             "<label><input type=checkbox name=gone value=1 required>"
             "It is wiped or switched off</label>"
-            "<p class=hint>Its number goes to the next node you approve. Two "
-            "nodes with one number cannot both work. It keeps the passwords it "
-            "was given, and a standby keeps the CA key.</p>"
+            "<p class=hint>Its number goes to the next MULE you approve. Two "
+            "MULEs with one number cannot both work. It keeps the passwords it "
+            "was given, and a backup MULE keeps everything it copied.</p>"
             "<button>Remove</button></form></details>"
         )
 
@@ -3802,7 +3991,7 @@ class Wizard:
             return "MULE setup", ""
         exercise = str(read("deployment.yml").get("name") or "") or "MULE setup"
         node = read("node.yml")
-        role = "TAK host" if node.get("role") == "authority" else "Node"
+        role = "Main MULE" if node.get("role") == "authority" else "MULE"
         return exercise, f"{role}, {node['name']}" if node.get("name") else role
 
     def home(self, csrf: str, note: str = "") -> bytes:
@@ -3857,13 +4046,13 @@ class Wizard:
         if phase == "failed":
             needs.append(
                 f"<h3>Not handed over</h3><p class=bad>{html.escape(why)}.</p>"
-                "<p>This node is still the TAK host.</p>"
+                "<p>This is still the main MULE.</p>"
             )
-        needs += [self._nodes_html(csrf), self._callsign_html()]
+        needs += [self._parts_html(), self._nodes_html(csrf), self._callsign_html()]
         if not clock_set:
             needs.append(
-                "<h3>Clock not set</h3><p>Host clock: not checked yet. Set it from "
-                f"your phone; the other nodes follow this host.</p>{clock_form}"
+                "<h3>Clock not set</h3><p>Set it from your phone. The other MULEs "
+                f"follow this one.</p>{clock_form}"
             )
         needs = [n for n in needs if n]
         parts = [f"<p class=note>{note}</p>" if note else ""]
@@ -3897,6 +4086,8 @@ class Wizard:
         )
         if self.pull:
             parts.append(card(self._pull_html(csrf)))
+        if sharper := self.sharper.status(csrf):
+            parts.append(card(sharper))
         if places := self._places_html():
             parts.append(card(places))
         parts.append(card(self.start_page.summary()))
@@ -3927,15 +4118,19 @@ class Wizard:
             )
         )
         maps_line = (
-            f"{len(maps)} on this node: {', '.join(maps)}"
+            f"{len(maps)} on this MULE: {', '.join(maps)}"
             if maps
-            else "No maps on this node yet."
+            else "No maps on this MULE yet."
         )
         parts.append(
             card(
                 "<h2>Maps</h2><p class=sub>"
                 + html.escape(maps_line)
-                + ("<br>Internet for a map pull: yes" if online else "")
+                + (
+                    "<br>Internet for a map pull: yes"
+                    if online
+                    else "<br>Internet for a map pull: no. Connect it below"
+                )
                 + "</p><details><summary>Add a map area</summary>"
                 "<p class=hint>Area of operations: a square "
                 f"{AOR_SIDE_MILES:g} miles a side. Maps already here stay; the "
@@ -3956,13 +4151,16 @@ class Wizard:
         )
         parts.append(
             card(
-                "<h2>Nodes</h2>"
+                "<h2>MULEs</h2>"
                 + self._join_code_html()
+                + '<a class=go href="add-mule">Set up another MULE</a>'
                 + self._backup_html(csrf)
                 + self._remove_html(csrf)
             )
         )
         parts.append(card(self._radios_html(csrf)))
+        if internet := ftx_wan.card_html(self.conf, csrf):
+            parts.append(card(internet))
         parts.append(
             card(
                 "<details><summary>More: Wi-Fi password"
@@ -3975,14 +4173,24 @@ class Wizard:
                 + (
                     ""
                     if not clock_set
-                    else f"<h3>Clock</h3><p>Host clock: {html.escape(clock)}.</p>"
+                    else f"<h3>Clock</h3><p>Now: {html.escape(clock)}.</p>"
                     + (
-                        "<p class=hint>The host checks and corrects it by itself.</p>"
+                        "<p class=hint>It checks and corrects itself.</p>"
                         if automatic
                         else clock_form
                     )
                 )
                 + "</details>"
+            )
+        )
+        parts.append(
+            card(
+                "<details><summary>A mule is lost</summary><p class=hint>Whoever has "
+                "it can read the passwords and what was said. This gives the mule you "
+                "still have new ones, and everyone joins again.</p>"
+                "<form method=post action=review-reset>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                "<button>Review starting again</button></form></details>"
             )
         )
         title, sub = self._heading()
@@ -3998,6 +4206,20 @@ class Wizard:
         """Show the accounts on a page of their own."""
         body = self._accounts_html(csrf) or "<p>No accounts yet.</p>"
         return page("People", card(body), link="<a href=./>Back</a>")
+
+    def _parts_html(self) -> str:
+        """Say which part this node was set up with is gone, or nothing."""
+        try:
+            node = json.loads(((self.conf or Path()) / "node.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            return ""
+        gone = ftx_parts.missing(
+            node, network_modules(self.sys_net), bool(self.radios())
+        )
+        if not gone:
+            return ""
+        lines = "".join(f"<p class=bad>{html.escape(line)}</p>" for line in gone)
+        return f"<h3>A part is missing</h3>{lines}"
 
     def _radios_html(self, csrf: str) -> str:
         url_file = self.conf / CHANNEL_URL_FILE if self.conf else None
@@ -4022,57 +4244,57 @@ class Wizard:
             )
         else:
             out.append(
-                "<p>No channel yet: this node was not set up from this page.</p>"
+                "<p>No radio channel yet. It is made when an exercise is started "
+                "here.</p>"
             )
         out.append(self._heard_html(csrf))
         out.append(self._pins_for_html(csrf))
-        out.append('<h3 id="usb-radios">Plugged in by USB</h3>')
-        result = self.staging / RADIO_RESULT
-        if result.exists():
-            out.append(
-                f"<p><b>Last request</b> {html.escape(result.read_text().strip())}</p>"
-            )
-        devices = self.radios()
+        out.append(ftx_team.card(self.conf, csrf) if self.conf else "")
+        out.append(ftx_video.card(self.conf, csrf) if self.conf else "")
+        out.append('<a class=go href="radios">Set up radios by USB</a>')
+        return "".join(out)
+
+    def radios_part(self, csrf: str) -> str:
+        """Return the part of the radios page that changes as radios come and go."""
+        gateway = gateway_radio(self.conf)
+        theirs = [d for d in self.radios() if not reserved_radio(d, gateway or "")]
+        return ftx_again.radios_part(
+            self.staging, theirs, gateway, request_waiting(self.staging), csrf
+        )
+
+    def radios_page(self, csrf: str, note: str = "") -> bytes:
+        """Show the page that sets up radios one after another."""
+        body = ftx_again.radios_page(self.radios_part(csrf), self.told_host())
+        return page("Set up radios", problem(note) + body, link=SETUP_LINK)
+
+    def start_radios(self, form: dict[str, str]) -> None:
+        """Ask the root step to set up the radios ticked on the page."""
         gateway = gateway_radio(self.conf)
         if gateway is None:
-            out.append(
-                "<p class=bad>Gateway assignment unavailable. Check node setup.</p>"
-            )
-        elif not devices:
-            out.append(
-                "<p class=hint>No radio plugged in. Use a data cable; a charging "
-                "light only shows power.</p>"
-            )
-        else:
-            out.append(
-                "<p class=hint>Check only a participant's Meshtastic radio: USB "
-                "alone cannot tell what a device is. Checking changes nothing. "
-                "Reload the page for the result.</p>"
-            )
-            for dev in devices:
-                name = html.escape(Path(dev).name)
-                if reserved_radio(dev, gateway):
-                    out.append(
-                        f"<p><b>Gateway reserved</b> · {name}. Leave connected.</p>"
-                    )
-                    continue
-                fields = (
-                    f'<input type=hidden name=csrf value="{html.escape(csrf)}">'
-                    f'<input type=hidden name=dev value="{html.escape(dev)}">'
-                )
-                out.append(
-                    f"<fieldset><b>{name}</b><form method=post action=radio>{fields}"
-                    "<button name=action value=check>Check USB response</button></form>"
-                    "<details><summary>Change radio settings</summary>"
-                    f"<form method=post action=radio>{fields}"
-                    "<label><input type=checkbox name=replace value=yes required>"
-                    "Replace the primary channel, region and settings. "
-                    "The radio may restart.</label>"
-                    "<p><button name=action value=configure>Set up this radio"
-                    "</button></p>"
-                    "</form></details></fieldset>"
-                )
-        return "".join(out)
+            raise SetupError("This MULE does not know which radio is its own")
+        theirs = [d for d in self.radios() if not reserved_radio(d, gateway)]
+        chosen = ftx_again.wanted(form, theirs)
+        if not chosen:
+            raise SetupError("Tick a radio that is plugged in, then press Set up")
+        self.request({"radios": chosen})
+
+    def mules_part(self, csrf: str) -> str:
+        """Return the part of the add-a-MULE page that changes."""
+        return ftx_again.mules_part(len(self.registry.pending()), csrf)
+
+    def mules_page(self, csrf: str, note: str = "") -> bytes:
+        """Show how to set up another MULE with this same phone."""
+        body = ftx_again.mules_page(
+            self.mules_part(csrf), self.join_code(), self.wifi_name(), self.told_host()
+        )
+        return page("Set up another MULE", note + body, link=SETUP_LINK)
+
+    def told_host(self) -> str:
+        """Return the address people are given, this exercise's or the usual one."""
+        try:
+            return self.service_host()
+        except (OSError, ValueError, KeyError, TypeError):
+            return f"ots.{DEFAULT_DOMAIN}"
 
     def _heard_html(self, csrf: str) -> str:
         refused = refused_radios(self.conf) if self.conf else set()
@@ -4110,7 +4332,7 @@ class Wizard:
         )
         return (
             f"{warning}<details><summary>{len(rows)} heard on LoRa in the last hour"
-            "</summary><p class=hint><b>Refuse</b> stops this node relaying a "
+            "</summary><p class=hint><b>Refuse</b> stops this MULE relaying a "
             "lost radio or a blocked person's. A radio's number can be copied, so "
             "only a new channel key stops someone determined.</p>"
             "<p class=hint><b>Not signed up</b>: no account has this name. It can "
@@ -4142,11 +4364,60 @@ class Wizard:
             "</form></details>"
         )
 
+    def team_marker(self, form: dict[str, str]) -> str:
+        """Ask the root step to show everyone on LoRa, or one marker a team."""
+        try:
+            setting = ftx_team.chosen(form)
+        except ValueError as e:
+            return f"Not saved. {e}."
+        self.request({"team_marker": setting})
+        who = "each node's team as one marker" if setting["on"] else "everyone"
+        return f"LoRa shows {who}. It takes effect within a few seconds."
+
     def pins_for(self, form: dict[str, str]) -> str:
         """Ask the root step to send pins to iPhones only, or to both."""
         only = form.get("iphone") == "1"
         self.request({"pins_iphone_only": only})
         return f"Pins over LoRa go to {'iPhones only' if only else 'both'}."
+
+    def lend(self, form: dict[str, str]) -> str:
+        """Ask the root step for internet by Wi-Fi or cable, or to end it."""
+        how = form.get("how", "")
+        if how not in ("wifi", "cable", "off"):
+            return "Nothing was changed. Use the buttons on this page."
+        ask = {"how": how}
+        if how == "wifi":
+            ask |= {k: form.get(k, "") for k in ("ssid", "password")}
+            try:
+                ftx_lend.check_wifi(ask["ssid"], ask["password"])
+            except ftx_lend.LendError as e:
+                return f"Not connected: {e}."
+        self.request({"lend": ask})
+        return {
+            "wifi": "Connecting. Open this page again in a minute to see if it worked.",
+            "cable": "Plug in the cable now. Open this page again in a minute.",
+            "off": "Disconnecting. The link to other MULEs is back in a minute.",
+        }[how]
+
+    def share_internet(self, form: dict[str, str]) -> str:
+        """Ask the root step to share this exercise's USB internet, or to stop."""
+        on = form.get("share") == "1"
+        self.request({"share_internet": on})
+        return (
+            "Phones get internet within 20 seconds where a MULE has it."
+            if on
+            else "Phones stop getting internet within 20 seconds."
+        )
+
+    def video(self, form: dict[str, str]) -> str:
+        """Turn live video on or off by the root step, or stop who is sharing."""
+        what = form.get("video", "")
+        if what == "stop":
+            return ftx_video.stop_now()
+        if what not in ("on", "off"):
+            return "Live video was not changed. Use the buttons on this page."
+        self.request({"video": what == "on"})
+        return f"Live video is {what}. It takes effect within a few seconds."
 
     def refuse(self, form: dict[str, str]) -> str:
         """Ask the root step to refuse or allow one radio at the gateway."""
@@ -4160,23 +4431,6 @@ class Wizard:
             nodes.discard(node)
         self.request({"refuse_radios": sorted(nodes)})
         return f"Radio {node} will be {'refused' if node in nodes else 'relayed'}."
-
-    def radio(self, form: dict[str, str]) -> None:
-        """Ask the root step to check or configure a participant radio."""
-        dev = form.get("dev", "")
-        if dev not in self.radios():
-            raise SetupError("that radio is not plugged in")
-        gateway = gateway_radio(self.conf)
-        if gateway is None or reserved_radio(dev, gateway):
-            raise SetupError("Gateway reserved or unknown. Check node setup.")
-        if form.get("action") == "check":
-            request = {"check_radio": dev}
-        elif form.get("action") == "configure" and form.get("replace") == "yes":
-            request = {"radio": dev, "replace": True}
-        else:
-            raise SetupError("Confirm channel replacement first.")
-        (self.staging / RADIO_RESULT).unlink(missing_ok=True)
-        self.request(request)
 
     def _sign_up_html(self, csrf: str) -> str:
         return ftx_join.panel(csrf, self.sign_up.code())
@@ -4541,12 +4795,35 @@ class Wizard:
                 for e in listed["layers"]
             )
             out += (
-                f"<details open><summary>On this node, round {area}</summary>"
+                f"<details open><summary>On this MULE, round {area}</summary>"
                 f"<ul>{rows}</ul></details>"
-                "<p class=hint>People take them from this node's page, under "
+                "<p class=hint>People take them from this MULE's page, under "
                 "Places. To change them, add a map area again.</p>"
             )
         return f"<h2>Places</h2>{out}" if out else ""
+
+    def start_maps(self, form: dict[str, str]) -> str:
+        """Start the maps, the places and then the sharper pictures, as ticked."""
+        only_places = form.get("only") == "places"
+        plan, sharper = self.plan, "sharper" in form and not only_places
+        typed, limit = form.get("matter", ""), form.get("sharper_gb", "")
+        if sharper:
+            ftx_sharper_page.checked(typed, limit)  # refused before any download
+        notes = [] if only_places else [self.start()]
+        notes.append(self.start_places(form))
+        if not only_places and plan and self.pull and self.pull.maps is plan["maps"]:
+            self.sharper.halt()  # it was for the area before
+            if sharper:
+                here = next(m["id"] for m in plan["maps"] if "imagery" in m["id"])
+                self.sharper.after(here, plan["bbox"], typed, limit, self._downloading)
+        # One reason, such as no internet, is said once.
+        return " ".join(dict.fromkeys(notes))
+
+    def _downloading(self) -> bool:
+        """Whether the maps or the places are still on their way."""
+        return any(
+            job and job.state["running"] for job in (self.pull, self.places_fetch)
+        )
 
     def _kinds_html(self) -> str:
         """Return the kinds to tick, by tier. Those here now start ticked."""
@@ -4555,7 +4832,7 @@ class Wizard:
         out = ""
         for tier in sorted({x.tier for x in ftx_points.LAYERS}):
             ticks = "".join(
-                f"<label><input type=checkbox name=kind-{x.ident} value=1"
+                f"<label class=agree><input type=checkbox name=kind-{x.ident} value=1"
                 f"{' checked' if x.ident in here else ''}> {html.escape(x.title)}"
                 "</label>"
                 for x in ftx_points.LAYERS
@@ -4563,10 +4840,10 @@ class Wizard:
             )
             out += (
                 f"<h3>{html.escape(ftx_points.TIERS[tier])}</h3>"
-                f"<label><input type=checkbox name=tier-{tier} value=1> "
+                f"<label class=agree><input type=checkbox name=tier-{tier} value=1> "
                 f"<b>All of tier {tier}</b></label>{ticks}"
             )
-        return out
+        return f"<div class=ticks>{out}</div>"
 
     def make_plan(self, form: dict[str, str], csrf: str) -> bytes:
         """Show the area and tile counts, with a button to start."""
@@ -4612,7 +4889,7 @@ class Wizard:
                 "Department of Transportation, the Department of Education, "
                 "All the Places, Overture Maps and OpenStreetMap's public "
                 "servers.</p>"
-                f"{self._kinds_html()}"
+                f"{self._kinds_html()}{self.sharper.choice()}"
                 "<button class=primary>Start the map pull, with these places</button> "
                 "<button name=only value=places>Get only the places</button></form>"
             )
@@ -4626,8 +4903,8 @@ class Wizard:
         """Size and time from sampled tiles, or why there is none yet."""
         if not self.online():
             return (
-                "<p>No internet now, so no size estimate. It shows here once the "
-                "node has internet.</p>"
+                "<p>No internet now, so no size estimate. Connect this MULE under "
+                "<b>Internet</b> on the setup page, then come back.</p>"
             )
         e = estimate_pull(self.mb, maps, bbox, self.mb.fetch_http)
         if not e["bytes"]:
@@ -4658,7 +4935,7 @@ class Wizard:
             if not plan:
                 return "Pick the area first."
             if not self.online():
-                return "This node has no internet. Connect it, then start again."
+                return NO_INTERNET
             self.pull = Pull(
                 self.mb,
                 self.staging,
@@ -4685,7 +4962,7 @@ class Wizard:
             if not kinds and not ftx_places.read_set(self.places):
                 return "No places ticked."
             if kinds and not self.online():
-                return "This node has no internet. Connect it, then start again."
+                return NO_INTERNET
             self.places_fetch = ftx_places.Fetch(
                 kinds,
                 region_bbox(self.plan["bbox"]),
@@ -4746,23 +5023,57 @@ def disconnect_page(csrf: str, review: str) -> bytes:
 def handover_page(csrf: str, review: str) -> bytes:
     """Say what a handover does before asking for it."""
     return page(
-        "Hand over to the standby?",
-        '<div class="card warn"><p>The standby becomes the TAK host. Everyone keeps '
+        "Hand over to the backup MULE?",
+        '<div class="card warn"><p>The backup MULE becomes the main MULE. Everyone '
+        "keeps "
         "their account and their app reconnects by itself.</p><ul>"
         "<li><b>TAK stops for about 2 minutes</b>, in about 2 minutes from now.</li>"
         "<li>Messages and points sent in the next 5 minutes may not reach everyone. "
         "Tell people first.</li>"
         "<li>Nobody new can join meanwhile, and nothing can be changed on this "
         "page.</li>"
-        "<li><b>Leave this node on</b> until this page, opened again, says that the "
+        "<li><b>Leave this MULE on</b> until this page, opened again, says that the "
         "standby holds the newest copy.</li></ul>"
-        "<p>If the standby does not take over, this node goes on as the host and says "
+        "<p>If the backup MULE does not take over, this MULE goes on as the main "
+        "MULE and says "
         "why.</p>"
         "<form method=post action=handover>"
         f"<input type=hidden name=csrf value={csrf}>"
         f"<input type=hidden name=review value={review}>"
         "<p><button name=decision value=cancel>Cancel</button></p>"
         "<p><button name=decision value=confirm>Hand over now</button></p>"
+        "</form></div>",
+    )
+
+
+def reset_page(csrf: str, review: str, name: str, wifi: str, note: str) -> bytes:
+    """Say what starting again does, and show the Wi-Fi password it will use."""
+    return page(
+        "Start again after a lost mule?",
+        (f"<p class=bad>{html.escape(note)}.</p>" if note else "")
+        + '<div class="card warn"><p><b>This cannot be undone.</b></p><ul>'
+        "<li><b>New:</b> the Wi-Fi password, the key between mules, the radio "
+        "channel, the join code, the administrator password and every TAK "
+        "account.</li>"
+        "<li><b>Deleted here:</b> positions, chat, pins and accounts. A copy is "
+        "saved on this mule first.</li>"
+        "<li><b>Kept:</b> maps, places, the exercise's name and settings.</li>"
+        "<li>TAK stops for up to 10 minutes. Then everyone joins again: phones get a "
+        "new file and radios scan the new code.</li></ul>"
+        "<p>What is on the lost mule can still be read by whoever has it.</p>"
+        "<form method=post action=reset>"
+        f"<input type=hidden name=csrf value={csrf}>"
+        f"<input type=hidden name=review value={review}>"
+        f"<h3>1. Write this down now</h3><p>New password for the Wi-Fi "
+        f"<b>{html.escape(name)}</b>:</p><p><code>{wifi}</code></p>"
+        "<label><input type=checkbox name=noted value=yes> I wrote it down</label>"
+        "<h3>2. Choose a new administrator password</h3>"
+        f"<label>New password ({MIN_ADMIN_PASSWORD} or more characters)"
+        "<input name=password type=password autocomplete=new-password></label>"
+        "<label>The same again<input name=password2 type=password "
+        "autocomplete=new-password></label>"
+        "<p><button name=decision value=cancel>Cancel</button></p>"
+        "<p><button name=decision value=confirm>Start again now</button></p>"
         "</form></div>",
     )
 
@@ -4981,6 +5292,8 @@ def make_handler(wiz: Wizard) -> type:
                     return self._send(wiz.host_form_page())
                 if last == "radio-join":
                     return self._send(wiz.radio_join_page())
+                if last == "parts":
+                    return self._send(wiz.parts_page())
                 return self._send(wiz.setup_home())
             if self.path == SETUP_PREFIX + "node/status":
                 values = self.headers.get_all("Authorization", [])
@@ -5000,6 +5313,14 @@ def make_handler(wiz: Wizard) -> type:
                 if pw is None:
                     return self._json(403, None)
                 return self._json(200, {"password": pw})
+            if self.path == SETUP_PREFIX + "node/internet":
+                grant = re.fullmatch(
+                    r"Bearer ([0-9a-f]{64})", self.headers.get("Authorization") or ""
+                )
+                on = ftx_wan.serve(wiz.conf, grant[1]) if grant and wiz.conf else None
+                if on is None:
+                    return self._json(403, None)
+                return self._json(200, {"share": on})
             if self.path.startswith(SETUP_PREFIX + "node/"):
                 return self._json(410, None)
             if self.path.startswith(SETUP_PREFIX + "replica/"):
@@ -5019,10 +5340,22 @@ def make_handler(wiz: Wizard) -> type:
                 if csrf is None:
                     return self._send(b"", 403, ctype="text/plain")
                 return self._send(wiz._accounts_html(csrf).encode())
+            parts = {
+                SETUP_PREFIX + "radios?part": wiz.radios_part,
+                SETUP_PREFIX + "add-mule?part": wiz.mules_part,
+            }
+            if self.path in parts:
+                if csrf is None:
+                    return self._send(b"", 403, ctype="text/plain")
+                return self._send(parts[self.path](csrf).encode())
             if csrf is None:
                 return self._login_page()
             if self.path == SETUP_PREFIX + "people":
                 return self._send(wiz.people_page(csrf))
+            if self.path == SETUP_PREFIX + "radios":
+                return self._host(wiz.radios_page(csrf))
+            if self.path == SETUP_PREFIX + "add-mule":
+                return self._host(wiz.mules_page(csrf))
             tile = re.fullmatch(
                 re.escape(SETUP_PREFIX) + r"basemap/(\d+)/(\d+)/(\d+)", self.path
             )
@@ -5085,6 +5418,12 @@ def make_handler(wiz: Wizard) -> type:
                             return self._send(wiz.host_form_page(str(e), form), 400)
                     if action == "client":
                         return self._send(wiz.setup_client_start())
+                    if action == "parts":
+                        try:
+                            wiz.parts.save(form)
+                        except ftx_hardware.ChoiceError as e:
+                            return self._send(wiz.parts_page(str(e)), 400)
+                        return self._send(wiz.setup_home())
                     if action == "radio-join":
                         try:
                             return self._send(wiz.setup_radio_join(form))
@@ -5137,11 +5476,14 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "plan":
                     return self._send(wiz.make_plan(form, csrf))
                 if action == "start":
-                    notes = [] if form.get("only") == "places" else [wiz.start()]
-                    notes.append(wiz.start_places(form))
-                    # One reason, such as no internet, is said once.
-                    note = " ".join(dict.fromkeys(notes))
+                    note = wiz.start_maps(form)
                     return self._host(wiz.home(csrf, html.escape(note)))
+                if action == "sharper":
+                    note = wiz.sharper.from_form(form)
+                    return self._host(wiz.home(csrf, html.escape(note)))
+                if action == "sharper-stop":
+                    wiz.sharper.halt()
+                    return self._redirect()
                 if action == "stop" and wiz.pull:
                     wiz.pull.stop()
                     return self._redirect()
@@ -5172,7 +5514,10 @@ def make_handler(wiz: Wizard) -> type:
                         raise SetupError(f"Not possible now. {why}.")
                     review = wiz.gate.review_disconnect(self._sid() or "", "handover")
                     return self._send(handover_page(csrf, review))
-                if action in ("disconnect", "handover"):
+                if action == "review-reset":
+                    review = wiz.gate.review_disconnect(self._sid() or "", "reset")
+                    return self._send(wiz.review_reset(csrf, review))
+                if action in ("disconnect", "handover", "reset"):
                     review = form.get("review", "")
                     if not wiz.gate.consume_disconnect(
                         self._sid() or "", review
@@ -5183,6 +5528,14 @@ def make_handler(wiz: Wizard) -> type:
                         )
                     if form.get("decision") != "confirm":
                         return self._redirect()
+                    if action == "reset":
+                        try:
+                            return self._send(wiz.start_over(form))
+                        except SetupError as e:
+                            # The same Wi-Fi password: it may be on paper already.
+                            sid = self._sid() or ""
+                            again = wiz.gate.review_disconnect(sid, "reset")
+                            return self._send(wiz.review_reset(csrf, again, str(e)))
                     act = wiz.disconnect if action == "disconnect" else wiz.hand_over
                     return self._host(wiz.home(csrf, html.escape(act())))
                 if action == "approve":
@@ -5190,8 +5543,18 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "remove-node":
                     note = html.escape(wiz.remove_node(form))
                     return self._host(wiz.home(csrf, note))
+                if action == "lend":
+                    return self._host(wiz.home(csrf, html.escape(wiz.lend(form))))
+                if action == "internet":
+                    note = html.escape(wiz.share_internet(form))
+                    return self._host(wiz.home(csrf, note))
                 if action == "pins-for":
                     return self._host(wiz.home(csrf, html.escape(wiz.pins_for(form))))
+                if action == "team-marker":
+                    note = html.escape(wiz.team_marker(form))
+                    return self._host(wiz.home(csrf, note))
+                if action == "video":
+                    return self._host(wiz.home(csrf, html.escape(wiz.video(form))))
                 if action == "start-points":
                     try:
                         note = html.escape(wiz.start_page.act(form))
@@ -5201,10 +5564,19 @@ def make_handler(wiz: Wizard) -> type:
                     return self._start_points(csrf, form, note)
                 if action == "refuse":
                     return self._host(wiz.home(csrf, html.escape(wiz.refuse(form))))
-                if action == "radio":
-                    wiz.radio(form)
-                    # Reloading a result must never repeat channel replacement.
-                    return self._redirect(fragment="#usb-radios")
+                if action == "radios":
+                    try:
+                        wiz.start_radios(form)
+                    except SetupError as e:
+                        return self._host(wiz.radios_page(csrf, str(e)))
+                    # Reloading the page must not set the radios up again.
+                    return self._redirect(fragment="radios")
+                if action == "add-mule":
+                    try:
+                        note = f"<p class=note>{html.escape(wiz.approve(form))}</p>"
+                    except SetupError as e:
+                        note = problem(str(e))
+                    return self._host(wiz.mules_page(csrf, note))
             except (SetupError, ValueError) as e:
                 return self._host(
                     wiz.home(csrf, f"<b class=bad>{html.escape(str(e))}</b>")
@@ -5289,7 +5661,8 @@ def main(argv: list[str]) -> int:
     """Command-line entry point."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument(
-        "command", choices=["serve", "apply", "sync", "manifest", "setup-mode"]
+        "command",
+        choices=["serve", "apply", "sync", "maps-here", "manifest", "setup-mode"],
     )
     p.add_argument("--conf", type=Path, default=Path("/etc/fml-ftx"))
     p.add_argument("--state", type=Path, default=Path("/var/lib/fml-ftx/setup"))
@@ -5305,6 +5678,10 @@ def main(argv: list[str]) -> int:
     if a.command == "setup-mode":
         wifi = setup_mode(a.conf)
         print(f"setup Wi-Fi {wifi['ssid']}")
+        return 0
+    if a.command == "maps-here":
+        for name in keep_maps_here(a.conf, a.maps):
+            print(f"map {name} is not on this node yet; it is copied from the host")
         return 0
     if a.command == "manifest":
         import yaml
@@ -5326,7 +5703,17 @@ def main(argv: list[str]) -> int:
         body = json.loads(req.read_text())
         if body.get("uplink"):
             req.unlink()
-            return join_uplink(staging)
+            port = body.get("port", UPLINK_PORT)
+            found = ftx_hardware.scan()
+            if port != UPLINK_PORT and not (found and port in found.ports):
+                print("cable join refused: no such port", file=sys.stderr)
+                return 1
+            steps = uplink_for_join(mesh_exists=(SYS_NET / JOIN_MESH).exists())
+            return join_uplink(
+                staging,
+                port=port,
+                steps=[[port if x == UPLINK_PORT else x for x in cmd] for cmd in steps],
+            )
         if body.get("radio_join"):
             req.unlink()
             return join_by_radio(a.conf, body["radio_join"], staging)
@@ -5358,6 +5745,35 @@ def main(argv: list[str]) -> int:
             req.unlink()
             write_pins_for(a.conf, body["pins_iphone_only"] is True)
             return 0
+        if "lend" in body:
+            req.unlink()  # it holds the password of the lender's network
+            try:
+                ftx_lend.asked(body["lend"])
+            except ftx_lend.LendError as e:
+                report_step(staging, "internet", str(e))
+                return 1
+            report_step(staging, "internet", None)
+            return 0
+        if "share_internet" in body:
+            req.unlink()
+            ftx_wan.set_share(a.conf, body["share_internet"] is True)
+            return 0
+        if "team_marker" in body:
+            req.unlink()
+            try:
+                ftx_team.write(a.conf, body["team_marker"])
+            except ValueError as e:
+                print(f"team marker refused: {e}", file=sys.stderr)
+                return 1
+            return 0
+        if "video" in body:
+            req.unlink()
+            try:
+                ftx_video.write(a.conf, body["video"])
+            except ValueError as e:
+                print(f"live video refused: {e}", file=sys.stderr)
+                return 1
+            return 0
         if "refuse_radios" in body:
             req.unlink()
             write_refused(a.conf, [str(n) for n in body["refuse_radios"]])
@@ -5388,30 +5804,12 @@ def main(argv: list[str]) -> int:
                     check=False,
                 )
             return 0
-        if "radio" in body or "check_radio" in body:
+        if "radios" in body:
             req.unlink()
-            check_only = "check_radio" in body
-            if "radio" in body and (check_only or body.get("replace") is not True):
-                publish_record(
-                    staging / RADIO_RESULT,
-                    "Confirm channel replacement first.",
-                    public=True,
-                )
-                return 1
-            set_up_radio(
-                a.conf,
-                staging,
-                str(body["check_radio" if check_only else "radio"]),
-                radio_devices(),
-                lambda cmd: subprocess.run(  # noqa: S603 - fixed program
-                    cmd,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=False,
-                    timeout=300,
-                ),
-                check_only=check_only,
-            )
+            asked = [str(d) for d in body["radios"]][: ftx_again.MOST]
+            ftx_again.begin(staging, asked)
+            for dev in asked:
+                set_up_radio(a.conf, staging, dev, radio_devices(), run_radio_tool)
             return 0
         if "clock_offset" in body:
             req.unlink()
@@ -5436,6 +5834,13 @@ def main(argv: list[str]) -> int:
                 check=False,
             )
             return r.returncode
+        if "reset" in body:
+            req.unlink()
+            import ftx_reset
+
+            why = ftx_reset.begin_from_page(a.conf, body["reset"])
+            report_step(staging, "reset", why)
+            return 1 if why else 0
         if "disconnect" in body:
             req.unlink()
             if body["disconnect"] is not True or (a.conf / RELOAD_PENDING).exists():
@@ -5528,6 +5933,8 @@ def main(argv: list[str]) -> int:
         conf=a.conf,
         places=a.places,
     )
+    if wiz.sharper.resume():
+        print("going on with the sharper pictures", flush=True)
     host, _, port = a.listen.rpartition(":")
     server = http.server.ThreadingHTTPServer((host, int(port)), make_handler(wiz))
     print(f"setup wizard on {a.listen}", flush=True)

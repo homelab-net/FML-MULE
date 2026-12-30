@@ -50,6 +50,8 @@ def _load(name: str, path: Path) -> types.ModuleType:
 
 
 su = _load("ftx_setup", FTX / "ftx_setup.py")
+ftx_again = su.ftx_again
+ftx_radio = su.ftx_radio
 render = _load("ftx_render", FTX / "ftx_render.py")
 mb = su.tools_module(ROOT / "tools")
 
@@ -532,6 +534,30 @@ def test_a_store_with_photo_tiles_is_copied_and_never_rebuilt(tmp_path: Path) ->
     assert [("pull" in f, f["file"]) for f in listed] == [(False, store.name)]
 
 
+def test_a_node_lists_only_the_maps_it_has(tmp_path: Path) -> None:
+    """BB-112: a node joining a host that has maps stopped half way."""
+    conf, maps = tmp_path / "conf", tmp_path / "maps"
+    conf.mkdir()
+    maps.mkdir()
+    mb.synthetic(maps / "a-topo.mbtiles", BOX, (su.MIN_ZOOM, su.MIN_ZOOM + 1))
+    entries = [{"id": "a-topo", "title": "T"}, {"id": "a-imagery", "title": "S"}]
+    path = conf / "deployment.yml"
+    path.write_text(yaml.safe_dump({"name": "X", "maps": entries}))
+    path.chmod(0o640)
+    where = ["--conf", str(conf), "--maps", str(maps), "--tools", str(ROOT / "tools")]
+    assert su.main(["maps-here", *where]) == 0
+    assert yaml.safe_load(path.read_text()) == {"name": "X", "maps": entries[:1]}
+    assert path.stat().st_mode & 0o777 == 0o640
+    assert su.main(["manifest", *where]) == 0
+    listed = json.loads((maps / "manifest.json").read_text())["maps"]
+    assert [m["id"] for m in listed] == ["a-topo"]
+    before = path.stat().st_ino
+    assert su.keep_maps_here(conf, maps) == [] and path.stat().st_ino == before
+    # install.sh does it before anything is made from the list.
+    script = (ROOT / "os/ftx-2027-iec/install.sh").read_text()
+    assert script.index("maps-here") < script.index('ftx_render.py" render')
+
+
 def test_a_map_is_read_whole_only_when_it_changed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -781,6 +807,54 @@ def test_two_taps_on_start_run_one_pull(
     second.join(5)
     assert len(started) == 1 and wiz.pull is started[0]
     assert sorted(answers) == ["A pull is already running.", "Map pull started."]
+
+
+def test_the_sharper_pictures_follow_the_maps_the_same_tap_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(su.Pull, "start", lambda self: None)
+    asked: list[tuple[Any, ...]] = []
+    internet: list[bool] = []  # none yet, or the page samples real tiles
+    wiz = su.Wizard(
+        su.Gate(lambda pw: pw == "right"),
+        mb,
+        tmp_path / "st",
+        tmp_path / "maps",
+        admin_password=lambda: "right",
+        api=FakeUserApi,
+        online=lambda: bool(internet),
+        request=[].append,
+    )
+    monkeypatch.setattr(wiz.sharper, "after", lambda *a: asked.append(a))
+    page = wiz.make_plan({"position": "39.2, -98.4"}, "c").decode()
+    assert "Get sharper satellite pictures after the maps" in page
+    internet.append(True)
+    form = {"sharper": "1", "matter": "39.2, -98.4", "sharper_gb": "5"}
+    with pytest.raises(ValueError, match="Line 1"):
+        wiz.start_maps(form | {"matter": "nowhere"})
+    assert wiz.pull is None
+    wiz.start_maps(form | {"only": "places"})
+    assert not asked
+    wiz.start_maps(form)
+    assert asked[0][0].endswith("-imagery") and asked[0][2:4] == ("39.2, -98.4", "5")
+    wiz.start_maps({})
+    assert len(asked) == 1
+
+
+def test_the_browser_map_lists_no_add_on_and_other_nodes_copy_them(
+    tmp_path: Path,
+) -> None:
+    entries = []
+    for name in ("aor-270123-1200-imagery", "aor-270123-1200-close1"):
+        with sqlite3.connect(tmp_path / f"{name}.mbtiles") as db:
+            db.execute("CREATE TABLE metadata (name TEXT, value TEXT)")
+        entries.append({"id": name, "title": name})
+    su.publish_manifest(tmp_path, entries)
+    listed = json.loads((tmp_path / "manifest.json").read_text())
+    assert [m["id"] for m in listed["maps"]] == [e["id"] for e in entries]
+    assert [m["id"] for m in listed["sources"]] == ["aor-270123-1200-imagery"]
+    su.publish_manifest(tmp_path, entries[:1])
+    assert "sources" not in json.loads((tmp_path / "manifest.json").read_text())
 
 
 # --- applying -------------------------------------------------------------------
@@ -1846,7 +1920,7 @@ def test_a_client_joins_only_after_approval_and_renders(tmp_path: Path) -> None:
     assert len(code) == su.JOIN_CODE_DIGITS == 6
     assert reg.pending() == [("10.77.255.7", clock.t)]  # the code is not listed
     assert reg.bundle(token, dep, sec) is None
-    with pytest.raises(su.SetupError, match="shows that code"):
+    with pytest.raises(su.SetupError, match="shows that number"):
         reg.approve(f"{(int(code) + 1) % 10**6:06d}")
     assert reg.approve(code) == 2
     b = reg.bundle(token, dep, sec)
@@ -1878,7 +1952,7 @@ def test_join_requests_expire_and_a_deployment_stops_at_nine(tmp_path: Path) -> 
     _old, code = reg.request("10.77.255.2")
     clock.t += su.JOIN_REQUEST_S
     assert reg.pending() == []
-    with pytest.raises(su.SetupError, match="shows that code"):
+    with pytest.raises(su.SetupError, match="shows that number"):
         reg.approve(code)
     for i in range(8):
         reg.approve(reg.request(f"10.77.255.{10 + i}")[1])
@@ -1889,7 +1963,7 @@ def test_join_requests_expire_and_a_deployment_stops_at_nine(tmp_path: Path) -> 
 def test_setup_mode_is_a_lone_host_on_its_own_subnet(tmp_path: Path) -> None:
     conf = tmp_path / "conf"
     wifi = su.setup_mode(conf)
-    assert wifi["ssid"].startswith("FTX-SETUP-")
+    assert wifi["ssid"].startswith("FERAL MULE - Set Up ")
     assert (conf / su.AP_OPEN).exists()
     assert (conf / su.SETUP_MARKER).exists()
     assert oct((conf / "setup-wifi.txt").stat().st_mode & 0o777) == "0o600"
@@ -2065,11 +2139,12 @@ def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> No
     client = _wizard(tmp_path / "c", cconf, client_asked.append, host=call)
     cport = _serve(client)
     body = _req(cport, "GET", "/setup/")[2]
-    assert "TAK host" in body and "Join a TAK host" in body
+    assert "Start a new exercise" in body and "Join by cable" in body
     _s, _h, body = _req(cport, "POST", "/setup/client")
     assert client_asked[0] == {"uplink": True}
     code = body.split("<p class=code>")[1][:6]
     assert "Waiting for approval" in body
+    assert "Back to the main MULE" in body and "https://ots.ftx.lan/setup/" in body
     # Nothing is handed over before approval.
     token = client.joining["token"]
     assert call("/setup/node/status", token=token)[0] == 202
@@ -2077,12 +2152,13 @@ def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> No
     _s, headers, _ = _req(hport, "POST", "/setup/login", {"password": "right"})
     cookie = headers["Set-Cookie"].split(";")[0]
     page_ = _req(hport, "GET", "/setup/", cookie=cookie)[2]
-    assert code not in page_ and "from 10.77.255.40" in page_
-    assert "standby" in page_ and "private key" in page_
+    assert code not in page_ and "address 10.77.255.40" in page_
+    assert "becomes the backup" in page_ and "passwords included" in page_
     csrf = page_.split("name=csrf value=")[1].split(">")[0]
     _req(hport, "POST", "/setup/approve", {"csrf": csrf, "code": code}, cookie)
     body = _req(cport, "GET", "/setup/")[2]
     assert "Joined" in body
+    assert "Back to the main MULE" in body and "<b>EX-WIFI</b>.</li>" in body
     got = client_asked[-1]["configure"]
     assert got["node"]["role"] == "access" and got["node"]["address"] == "10.77.0.2"
     assert got["secrets"]["WIFI_PSK"] == sec["WIFI_PSK"]
@@ -2271,7 +2347,7 @@ def test_the_host_page_puts_what_needs_the_administrator_first(
     wiz.clock_state = tmp_path / "clock.json"
     monkeypatch.setattr(su, "list_users", lambda *_a: [])
     body = wiz.home("tok").decode()
-    assert "<h1>Winter FTX</h1>" in body and f"TAK host, {node['name']}" in body
+    assert "<h1>Winter FTX</h1>" in body and f"Main MULE, {node['name']}" in body
     needs = body.index("Needs you (1)")
     assert needs < body.index("Area of operations")
     assert needs < body.index("<h3>Clock not set") < body.index("Area of")
@@ -2292,13 +2368,13 @@ def test_the_host_page_puts_what_needs_the_administrator_first(
         wiz.clock_state.write_text(json.dumps(state))
         body = wiz.home("tok").decode()
         assert "Set the clock from this phone" not in body
-        assert "corrects it by itself" in body
+        assert "corrects itself" in body
     # Network time that set the clock and then went away corrects nothing.
     gone = {"reason": "set since this boot", "source": "network", "network": False}
     wiz.clock_state.write_text(json.dumps(gone))
     body = wiz.home("tok").decode()
     assert "Set the clock from this phone" in body
-    assert "corrects it by itself" not in body
+    assert "corrects itself" not in body
 
 
 def test_the_setup_pages_follow_the_phones_dark_mode() -> None:
@@ -2381,155 +2457,198 @@ def test_radios_are_listed_by_their_stable_name(tmp_path: Path) -> None:
     ]
 
 
+def _radio_host(tmp_path: Path, own: str = "") -> Path:
+    """Return a configured host's folder, with its own radio if one is named."""
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    node["lora_device"] = own
+    su.write_conf(conf, dep, node, sec)
+    return conf
+
+
 def test_setting_up_a_radio_runs_the_radio_tool_on_that_device_only(
     tmp_path: Path,
 ) -> None:
-    conf, staging = tmp_path / "conf", tmp_path / "st"
-    staging.mkdir()
-    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
-    node["lora_device"] = "/dev/serial/by-id/own"
-    su.write_conf(conf, dep, node, sec)
-    ran: list[list[str]] = []
+    own, theirs = "/dev/serial/by-id/own", "/dev/serial/by-id/theirs"
+    conf, ran = _radio_host(tmp_path, own), []
 
-    def ok(cmd: list[str]) -> su.subprocess.CompletedProcess[str]:
-        ran.append(cmd)
-        return su.subprocess.CompletedProcess(cmd, 0, "set up and checked\n", "")
+    def run(code: int, said: str = "") -> Callable[[list[str]], Any]:
+        def call(cmd: list[str]) -> Any:  # noqa: ANN401
+            ran.append(cmd)
+            return su.subprocess.CompletedProcess(cmd, code, said, "")
 
-    plugged = ["/dev/serial/by-id/own", "/dev/serial/by-id/theirs"]
-    assert "no longer plugged in" in su.set_up_radio(
-        conf, staging, "/dev/serial/by-id/gone", plugged, ok
-    )
-    assert "own gateway radio" in su.set_up_radio(
-        conf, staging, "/dev/serial/by-id/own", plugged, ok
-    )
+        return call
+
+    def slow(cmd: list[str]) -> Any:  # noqa: ANN401
+        raise su.subprocess.TimeoutExpired(cmd, 1)
+
+    plugged = [own, theirs]
+    assert "unplugged" in su.set_up_radio(conf, tmp_path, "/dev/gone", plugged, run(0))
+    assert "own radio" in su.set_up_radio(conf, tmp_path, own, plugged, run(0))
     assert ran == []
-    got = su.set_up_radio(conf, staging, "/dev/serial/by-id/theirs", plugged, ok)
-    assert got == "theirs: set up and checked. Unplug it."
-    assert ran[0][0] == su.GW_PYTHON
+    said = "radio !22509c08\nset up and checked: private output\n"
+    assert su.set_up_radio(conf, tmp_path, theirs, plugged, run(0, said)) == ""
     assert ran[0][1].endswith("ftx_radio.py")
-    assert ran[0][2:] == [
-        "configure",
-        "--dev",
-        "/dev/serial/by-id/theirs",
-        "--conf",
-        str(conf),
-    ]
-    assert (staging / su.RADIO_RESULT).read_text().strip() == got
-
-    def fails(cmd: list[str]) -> su.subprocess.CompletedProcess[str]:
-        return su.subprocess.CompletedProcess(cmd, 1, "", "no radio answered\n")
-
-    def hangs(cmd: list[str]) -> su.subprocess.CompletedProcess[str]:
-        raise su.subprocess.TimeoutExpired(cmd, 300)
-
-    assert "setup not confirmed" in su.set_up_radio(
-        conf, staging, "/dev/serial/by-id/theirs", plugged, fails
-    )
-    assert "no answer in time" in su.set_up_radio(
-        conf, staging, "/dev/serial/by-id/theirs", plugged, hangs
-    )
+    assert ran[0][2:5] == ["configure", "--dev", theirs]
+    assert "not take" in su.set_up_radio(conf, tmp_path, theirs, plugged, run(1))
+    assert "in time" in su.set_up_radio(conf, tmp_path, theirs, plugged, slow)
+    record = (tmp_path / ftx_again.RECORD).read_text()
+    assert "!22509c08" in record and "private output" not in record
 
 
-def test_the_wizard_shows_the_channel_code_and_sets_up_plugged_radios(
+def test_the_wizard_shows_the_channel_code_and_leads_to_the_radios(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    conf = tmp_path / "conf"
-    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
-    su.write_conf(conf, dep, node, sec)
-    asked: list[dict] = []
-    wiz = _wizard(tmp_path, conf, asked.append)
-    wiz.radios = lambda: ["/dev/serial/by-id/usb-radio-if00"]
+    conf = _radio_host(tmp_path)
+    wiz = _wizard(tmp_path, conf, [].append)
     monkeypatch.setattr(su, "list_users", lambda *_a: [])
     body = wiz.home("tok").decode()
-    assert "No channel yet" in body
-    assert "usb-radio-if00" in body and "Set up this radio" in body
+    assert "No radio channel yet" in body
+    assert 'href="radios"' in body and 'href="add-mule"' in body
 
     (conf / su.CHANNEL_URL_FILE).write_text("https://meshtastic.org/e/#CgUSAQE\n")
     monkeypatch.setattr(su, "qr_svg", lambda text: f"<svg data-text='{text}'></svg>")
     body = wiz.home("tok").decode()
     assert "<svg style=width:100%;height:auto data-text='https://meshtastic" in body
 
-    with pytest.raises(su.SetupError):
-        wiz.radio({"dev": "/dev/ttyS0"})
-    assert asked == []
-    wiz.radio(
-        {
-            "dev": "/dev/serial/by-id/usb-radio-if00",
-            "replace": "yes",
-            "action": "configure",
-        }
-    )
-    assert asked == [{"radio": "/dev/serial/by-id/usb-radio-if00", "replace": True}]
 
-
-def test_usb_check_and_replacement_are_distinct(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    conf, state = tmp_path / "conf", tmp_path / "state"
-    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
-    gateway, dev = "/dev/serial/by-id/own", "/dev/serial/by-id/test"
-    node["lora_device"] = gateway
-    su.write_conf(conf, dep, node, sec)
-    requests = []
-    wiz = _wizard(tmp_path, conf, requests.append)
-    wiz.radios = lambda: [gateway, dev]
-    page = wiz._radios_html("token")
-    assert "Check USB response" in page and "Gateway reserved" in page
-    assert gateway not in page and page.count("Set up this radio") == 1
-    for form in (
-        {"dev": dev},
-        {"dev": gateway, "action": "check"},
-        {"dev": gateway, "action": "configure", "replace": "yes"},
-    ):
-        with pytest.raises(su.SetupError):
-            wiz.radio(form)
-    assert not requests
-    port = _serve(wiz)
-    form = {"dev": dev, "action": "check"}
-    _req(port, "POST", "/setup/radio", form)
+def _signed_in(port: int) -> tuple[str, str]:
+    """Sign in; return the cookie and the form token."""
     _, headers, _ = _req(port, "POST", "/setup/login", {"password": "right"})
     cookie = headers["Set-Cookie"].split(";")[0]
-    assert _req(port, "POST", "/setup/radio", form, cookie)[0] == 403
-    assert not requests
     home = _req(port, "GET", "/setup/", cookie=cookie)[2]
-    form["csrf"] = home.split("name=csrf value=")[1].split(">")[0]
-    status, headers, _ = _req(port, "POST", "/setup/radio", form, cookie)
-    assert status == 303
-    route, section = headers["Location"].split("#")
-    for _ in range(2):
-        page = _req(port, "GET", route, cookie=cookie)[2]
-        assert f'id="{section}"' in page
-    assert requests == [{"check_radio": dev}]
+    return cookie, home.split("name=csrf value=")[1].split(">")[0].strip('"')
 
-    staging = state / "staging"
-    staging.mkdir(parents=True)
-    args = ["apply", "--state", str(state), "--conf", str(conf)]
+
+def test_radios_are_set_up_one_after_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plug in, set up, unplug, plug in the next: the page follows each step."""
+    usb = tmp_path / "usb"
+    usb.mkdir()
+    own, first, second = (str(usb / f"usb-Make_Radio_{n}-if00") for n in "012")
+    conf, asked = _radio_host(tmp_path, own), []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    wiz.staging = tmp_path / "state/staging"
+    wiz.radios = functools.partial(su.radio_devices, usb)
     monkeypatch.setattr(su, "radio_devices", wiz.radios)
-    executed = []
+    Path(own).touch()
+    port = _serve(wiz)
+    assert _req(port, "GET", "/setup/radios?part")[0] == 403
+    cookie, csrf = _signed_in(port)
 
-    def run(cmd: list[str], **kwargs: object) -> su.subprocess.CompletedProcess[str]:
-        executed.append(cmd)
-        return su.subprocess.CompletedProcess(cmd, 0, "private output", "")
+    def seen() -> str:
+        return _req(port, "GET", "/setup/radios?part", cookie=cookie)[2]
+
+    def press(form: dict[str, str]) -> tuple[int, Any, str]:
+        return _req(port, "POST", "/setup/radios", {"csrf": csrf} | form, cookie)
+
+    whole = _req(port, "GET", "/setup/radios", cookie=cookie)
+    assert "connect-src 'self'" in whole[1]["Content-Security-Policy"]
+    assert "Back to setup" in whole[2] and "Plug in a radio" in seen()
+
+    Path(first).touch()
+    Path(second).touch()
+    page = seen()
+    assert "2 radios found" in page and first in page and own not in page
+    # Nothing is ticked for the person, and nothing is set up without a tick.
+    assert "checked" not in page
+    assert "Tick a radio" in press({})[2] and "Tick a radio" in press({"dev0": own})[2]
+    assert asked == []
+    status, headers, _ = press({"dev0": first, "dev1": second})
+    assert status == 303 and headers["Location"] == "/setup/radios"
+    assert asked == [{"radios": [first, second]}]
+
+    staging = wiz.staging
+    staging.mkdir(parents=True, exist_ok=True)
+    views = []
+
+    def run(cmd: list[str], **_kw: object) -> Any:  # noqa: ANN401
+        views.append(seen())
+        good = cmd[cmd.index("--dev") + 1] == first
+        said = "radio !22509c08\nset up and checked\n" if good else ""
+        return su.subprocess.CompletedProcess(cmd, 0 if good else 1, said, "")
 
     monkeypatch.setattr(su.subprocess, "run", run)
+    (staging / "request.json").write_text(json.dumps(asked[0]))
+    su.main(["apply", "--state", str(staging.parent), "--conf", str(conf)])
+    assert "Setting up" in views[0] and "1 more after this one" in views[0]
+    page = seen()
+    assert "Ready. Unplug it." in page and "Set up today: 1" in page
+    assert "ending <b>9c08</b>" in page
+    assert "Not set up.</b> It did not take the settings. Use a data cable" in page
 
-    def apply(body: dict) -> str:
-        (staging / "request.json").write_text(json.dumps(body))
-        su.main(args)
-        return (staging / su.RADIO_RESULT).read_text()
+    # The next radio of a make whose radios all have one name is a new radio.
+    Path(second).unlink()
+    os.utime(first, ns=(1, 1))
+    page = seen()
+    assert "Radio found" in page and "Unplug it" not in page
+    assert "Set up today: 1" in page
 
-    answer = apply(requests[0])
-    assert "Meshtastic answered" in answer and "private output" not in answer
-    assert len(executed) == 1 and executed[0][2:5] == ["check", "--dev", dev]
-    executed.clear()
-    assert "confirm" in apply({"radio": dev}).lower()
-    assert "gateway" in apply({"check_radio": gateway})
-    assert "gateway" in apply({"radio": gateway, "replace": True})
-    assert not executed
-    form.update(action="configure", replace="yes")
-    assert _req(port, "POST", "/setup/radio", form, cookie)[0] == 303
-    apply(requests[-1])
-    assert len(executed) == 1 and executed[0][2:5] == ["configure", "--dev", dev]
+
+def test_other_firmware_stops_the_first_try_and_not_the_second(tmp_path: Path) -> None:
+    """B-60: nothing changes on that radio until the administrator asks again."""
+    usb = tmp_path / "usb"
+    usb.mkdir()
+    dev, ran = str(usb / "usb-Make_Radio_1-if00"), []
+    Path(dev).touch()
+    conf = _radio_host(tmp_path, str(usb / "own"))
+
+    def run(cmd: list[str]) -> Any:  # noqa: ANN401
+        ran.append(cmd)
+        held = "--pinned-only" in cmd
+        said = "firmware 2.8.1\n" if held else "radio !22509c08\n"
+        code = ftx_radio.OTHER_FIRMWARE if held else 0
+        return su.subprocess.CompletedProcess(cmd, code, said, "")
+
+    why = su.set_up_radio(conf, tmp_path, dev, [dev], run)
+    assert "2.8.1" in why and ftx_radio.FIRMWARE in why and "Nothing was" in why
+    assert "cannot read TAK messages" in why
+    assert su.set_up_radio(conf, tmp_path, dev, [dev], run) == ""
+    assert ["--pinned-only" in cmd for cmd in ran] == [True, False]
+    # Another radio in the same socket is asked about afresh.
+    ftx_again.finish(tmp_path, dev, "why", "firmware 2.7.9\n")
+    assert ftx_again.told_firmware(tmp_path, dev)
+    os.utime(dev, ns=(1, 1))
+    assert not ftx_again.told_firmware(tmp_path, dev)
+    assert "cannot read" not in ftx_again.other_firmware("firmware 2.7.9\n", "2.7.26")
+    assert "is unknown" in ftx_again.other_firmware("", "2.7.26")
+
+
+def test_an_error_reads_as_a_sentence() -> None:
+    assert ">The two do not match.</p>" in su.problem("the two do not match")
+    assert "role=alert" in su.problem("x") and su.problem("") == ""
+    assert "Again?</p>" in su.problem("again?")
+
+
+def test_a_radio_is_not_offered_when_the_mules_own_is_unknown(tmp_path: Path) -> None:
+    wiz = _wizard(tmp_path, tmp_path / "none", [].append)
+    wiz.radios = lambda: ["/dev/serial/by-id/x"]
+    assert "Not possible yet" in wiz.radios_part("t")
+    with pytest.raises(su.SetupError):
+        wiz.start_radios({"dev0": "/dev/serial/by-id/x"})
+
+
+def test_another_mule_is_set_up_from_the_same_phone(tmp_path: Path) -> None:
+    """The steps, the way back, and the approval are on one page."""
+    wiz = _wizard(tmp_path, _radio_host(tmp_path), [].append)
+    port = _serve(wiz)
+    cookie, csrf = _signed_in(port)
+    page = _req(port, "GET", "/setup/add-mule", cookie=cookie)[2]
+    assert (
+        "FERAL MULE - Set Up" in page
+        and "EX-WIFI" in page
+        and "Waiting for the new" in page
+    )
+    before = _req(port, "GET", "/setup/add-mule?part", cookie=cookie)[2]
+    _token, code = wiz.registry.request("10.77.255.40")
+    after = _req(port, "GET", "/setup/add-mule?part", cookie=cookie)[2]
+    assert "asking to join" in after and code not in after and before != after
+    form = {"csrf": csrf, "code": "000000" if code != "000000" else "111111"}
+    assert "note bad" in _req(port, "POST", "/setup/add-mule", form, cookie)[2]
+    form["code"] = code
+    page = _req(port, "POST", "/setup/add-mule", form, cookie)[2]
+    assert "Approved: mule-2" in page and "Waiting for the new" in page
 
 
 def test_radio_alias_and_unreadable_assignment_are_protected(tmp_path: Path) -> None:
@@ -2544,28 +2663,10 @@ def test_radio_alias_and_unreadable_assignment_are_protected(tmp_path: Path) -> 
     wiz = _wizard(tmp_path, conf, lambda _: pytest.fail("unexpected request"))
     wiz.radios = lambda: [str(alias)]
     for _ in range(2):
-        assert "Check USB response" not in wiz._radios_html("token")
+        assert str(alias) not in wiz.radios_part("token")
         with pytest.raises(su.SetupError):
-            wiz.radio({"dev": str(alias), "action": "check"})
+            wiz.start_radios({"dev0": str(alias)})
         (conf / "node.yml").write_text("[")
-
-
-def test_usb_check_does_not_expose_errors_or_claim_silence_is_absence(
-    tmp_path: Path,
-) -> None:
-    conf = tmp_path / "conf"
-    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
-    su.write_conf(conf, dep, node, sec)
-    dev = "/dev/serial/by-id/radio"
-
-    def silent(cmd: list[str]) -> su.subprocess.CompletedProcess[str]:
-        return su.subprocess.CompletedProcess(cmd, 1, "", "private error")
-
-    result = su.set_up_radio(conf, tmp_path, dev, [dev], silent, check_only=True)
-    assert "USB detected" in result and "private error" not in result
-    assert "no longer plugged in" in su.set_up_radio(
-        conf, tmp_path, dev, [], silent, check_only=True
-    )
 
 
 def test_the_qr_code_is_drawn_when_the_library_is_there() -> None:
@@ -2902,7 +3003,7 @@ def test_expired_join_returns_to_setup_without_configuring(tmp_path: Path) -> No
     old = client.joining["token"]
     clock.t += su.JOIN_REQUEST_S
     page = client.setup_home()
-    assert b"Join a TAK host" in page
+    assert b"Join by cable" in page
     assert client.joining is None
     assert actions == [{"uplink": True}]
     assert b"Waiting for approval" in client.setup_client_start()
@@ -3107,7 +3208,7 @@ def test_host_export_is_admin_only_and_distinct_from_standby_receipt(
     _, headers, body = _req(port, "GET", "/setup/", cookie=cookie)
     assert headers["Cache-Control"] == "no-store"
     assert stamp in body
-    assert "Standby receipt unconfirmed" in body
+    assert "No backup MULE is copying this one" in body
     assert marker not in body and data.decode() not in body
     wiz.gate.clock = lambda: created.timestamp() + su.SESSION_S + 2
     assert stamp not in _req(port, "GET", "/setup/", cookie=cookie)[2]
@@ -3154,7 +3255,7 @@ def test_only_a_standby_with_the_token_says_what_it_holds(tmp_path: Path) -> Non
     rp_new = rp.SNAPSHOT + ".new"
     assert rp_new == su.COPY_BEING_MADE
     assert ask("wrong", f"{'b' * 64} none 0") == 403 and not holds.exists()
-    assert "Standby receipt unconfirmed" in wiz.home("x").decode()
+    assert "No backup MULE is copying this one" in wiz.home("x").decode()
     assert ask("example-token", f"{'a' * 64} none 0") == 200
     assert "is fetching the newest copy" in wiz.home("x").decode()
     assert ask("example-token", f"{'b' * 64} none 2") == 200
@@ -3179,7 +3280,7 @@ def test_a_handover_needs_its_own_review(tmp_path: Path) -> None:
     home = _req(port, "GET", "/setup/", cookie=cookie)[2]
     csrf = home.split("name=csrf value=")[1].split(">")[0]
     assert "action=review-handover" not in home
-    assert "not asked for this host" in home  # the reason, not only no button
+    assert "not asked for this MULE" in home  # the reason, not only no button
     ho.note_standby(f"{'a' * 64} none 0", path=holds)
     home = _req(port, "GET", "/setup/", cookie=cookie)[2]
     assert "action=review-handover" in home and "action=handover>" not in home
@@ -3201,6 +3302,74 @@ def test_a_handover_needs_its_own_review(tmp_path: Path) -> None:
     assert "Handover requested" in act("handover", form)
     act("handover", form)
     assert asked == [{"handover": True}]
+
+
+def test_starting_again_needs_a_review_and_the_password_on_paper(
+    tmp_path: Path,
+) -> None:
+    asked: list[dict] = []
+    wiz, _holds = _host_with_a_standby(tmp_path, asked)
+    port = _serve(wiz)
+    login = {"password": "right"}
+    cookie = _req(port, "POST", "/setup/login", login)[1]["Set-Cookie"].split(";")[0]
+    home = _req(port, "GET", "/setup/", cookie=cookie)[2]
+    csrf = home.split("name=csrf value=")[1].split(">")[0]
+    assert "action=review-reset" in home and "action=reset>" not in home
+
+    def post(action: str, **form: str) -> str:
+        form["csrf"] = csrf
+        return _req(port, "POST", f"/setup/{action}", form, cookie)[2]
+
+    def parts(body: str) -> tuple[str, str]:
+        code = body.split("<p><code>")[1].split("<")[0]
+        return body.split("name=review value=")[1].split(">")[0], code
+
+    new = "another-admin-pw"
+    good = {"noted": "yes", "password": new, "password2": new, "decision": "confirm"}
+    token, wifi = parts(post("review-reset"))
+    assert len(wifi) == su.WIFI_PSK_LENGTH
+    post("reset", **good)  # no review
+    disconnect = post("review-disconnect").split("name=review value=")[1].split(">")[0]
+    post("reset", **good, review=disconnect)
+    for wrong, why in (
+        ({"noted": ""}, "Write the Wi-Fi password down"),
+        ({"password2": "x"}, "do not match"),
+        ({"password": "short", "password2": "short"}, "at least"),
+        (dict.fromkeys(("password", "password2"), wiz.admin_password()), "lost mule"),
+    ):
+        token = parts(post("review-reset"))[0]
+        body = post("reset", **{**good, **wrong}, review=token)
+        assert why in body
+        assert parts(body)[1] == wifi  # what is on paper stays right
+    token = parts(post("review-reset"))[0]
+    post("reset", **{**good, "decision": "cancel"}, review=token)
+    assert asked == []
+    token = parts(post("review-reset"))[0]
+    assert "Starting again" in post("reset", **good, review=token)
+    post("reset", **good, review=token)
+    assert asked == [{"reset": {"password": new, "wifi": wifi}}]
+
+
+def test_the_root_step_says_why_it_did_not_start_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ftx_reset
+
+    answers = iter(["nothing changed, no space", None])
+    got: list[object] = []
+
+    def begin(conf: Path, asked: dict) -> str | None:
+        got.append((conf, asked))
+        return next(answers)
+
+    monkeypatch.setattr(ftx_reset, "begin_from_page", begin)
+    staging, args = tmp_path / "staging", ["apply", "--conf", str(tmp_path / "c")]
+    for status, failed in ((1, 1), (0, 0)):
+        su.request_apply(staging)({"reset": {"password": "p", "wifi": "w"}})
+        assert su.main([*args, "--state", str(tmp_path)]) == status
+        assert len(su.failed_steps(staging)) == failed
+        assert not su.request_waiting(staging)
+    assert got == [(tmp_path / "c", {"password": "p", "wifi": "w"})] * 2
 
 
 def test_a_host_without_a_radio_offers_no_handover(tmp_path: Path) -> None:
@@ -3227,13 +3396,15 @@ def test_nothing_changes_while_the_host_is_handed_over(tmp_path: Path) -> None:
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     for path in (
         *("users", "block", "approve", "remove-node", "refuse", "pins-for", "radio"),
+        "internet",
         *("ap-password", "start-points", "clock", "signup", "phone-file", "plan"),
         *("start", "disconnect", "review-handover", "handover", "node/request"),
+        *("review-reset", "reset"),
     ):
         status, _h, body = _req(port, "POST", f"/setup/{path}", {"csrf": csrf}, cookie)
-        assert (status, "another node" in body) == (503, True), path
+        assert (status, "Another MULE is taking over" in body) == (503, True), path
     status, _h, body = _req(port, "POST", su.JOIN_PREFIX, {"name": "late"})
-    assert (status, "another node" in body) == (503, True)
+    assert (status, "Another MULE is taking over" in body) == (503, True)
     assert asked == []
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
     # Signing in still works, to see how it stands.
@@ -3282,7 +3453,7 @@ def test_export_view_refuses_unusable_local_evidence(tmp_path: Path) -> None:
 
     def unavailable() -> None:
         body = wiz.home("example").decode()
-        assert "Host export unavailable" in body
+        assert "No copy for the backup MULE yet" in body
         assert "Last host export" not in body
         assert "Area of operations" in body
 
@@ -3558,7 +3729,7 @@ def test_the_host_page_sets_the_clock_from_the_administrators_phone(
     monkeypatch.setattr(su, "list_users", lambda *_a: [])
     body = wiz.home("tok").decode()
     assert "Set the clock from this phone" in body
-    assert "Date.now()" in body and "not checked yet" in body
+    assert "Date.now()" in body and "Clock not set" in body
     wiz.clock_state.write_text(json.dumps({"reason": "set from the phones"}))
     assert "set from the phones" in wiz.home("tok").decode()
 
@@ -3795,8 +3966,11 @@ def test_a_new_node_with_a_mesh_radio_can_join_by_code(tmp_path: Path) -> None:
     wiz = _wizard(tmp_path, conf, asked.append, host=lambda *_a, **_k: (202, None))
     port = _serve(wiz)
     assert "radio-join" not in _req(port, "GET", "/setup/")[2]
-    wiz.sys_net = _sysfs(tmp_path / "sys", {"wlan1": "mt76x2u"})
-    assert "Join a TAK host by radio" in _req(port, "GET", "/setup/")[2]
+    # Its only adapter makes the Wi-Fi this page is on, so it cannot join by it too.
+    wiz.sys_net = _sysfs(tmp_path / "one", {"wlan1": "mt76x2u"})
+    assert "radio-join" not in _req(port, "GET", "/setup/")[2]
+    wiz.sys_net = _sysfs(tmp_path / "sys", {"wlan0": "brcmfmac", "wlan1": "mt76x2u"})
+    assert "Join by radio" in _req(port, "GET", "/setup/")[2]
     assert "name=code" in _req(port, "GET", "/setup/radio-join")[2]
     status, _h, body = _req(port, "POST", "/setup/radio-join", {"code": "nonsense"})
     assert status == 400 and "join code" in body and asked == []
@@ -3806,6 +3980,68 @@ def test_a_new_node_with_a_mesh_radio_can_join_by_code(tmp_path: Path) -> None:
     good = {"code": "0A1B2C-EXAM-PLEL-ABME-SHKY"}
     _req(port, "POST", "/setup/radio-join", good)
     assert asked == [{"radio_join": {**good, "interface": "wlan1", "bearer": "wifi"}}]
+
+
+def test_the_parts_page_changes_the_node_that_is_set_up(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    _provision(conf)
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    port = _serve(wiz)
+    wiz.sys_net = _sysfs(
+        tmp_path / "sys", {"wlan0": "brcmfmac", "wlan1": "mt76x2u", "enp3s0": "r8169"}
+    )
+    home = _req(port, "GET", "/setup/")[2]
+    assert "This MULE has" in home and 'href="parts"' in home
+    assert "enp3s0" in _req(port, "GET", "/setup/parts")[2]
+    pick = {"phones": "wlan9", "mesh": "", "cable": "enp3s0"}
+    status, _h, body = _req(port, "POST", "/setup/parts", pick)
+    assert status == 400 and "wlan9 is not plugged in" in body
+    pick["phones"] = "wlan1"
+    assert _req(port, "POST", "/setup/parts", pick)[0] == 200
+    form = {"exercise": "Ex", "ssid": "W", "password": "a-long-admin-pw"}
+    form["password2"] = form["password"]
+    assert _req(port, "POST", "/setup/host", form)[0] == 200
+    node = asked[-1]["configure"]["node"]
+    assert (node["ap_interface"], node["uplink_interface"]) == ("wlan1", "enp3s0")
+    assert "mesh_links" not in node
+
+
+def test_the_host_page_says_when_a_part_is_gone(tmp_path: Path) -> None:
+    conf = tmp_path / "host"
+    su.write_conf(conf, *su.host_config("Ex", "W", "a-long-admin-pw"))
+    wiz = _wizard(tmp_path, conf, [].append)
+    wiz.sys_net = _sysfs(tmp_path / "sys", {"wlan0": "brcmfmac", "eth0": "bcmgenet"})
+    made = {
+        "ap_interface": "wlan0",
+        "uplink_interface": "eth0",
+        "mesh_links": ["halow0"],
+        "mesh_drivers": {"halow0": "morse"},
+    }
+    (conf / "node.json").write_text(json.dumps(made))
+    assert "HaLow radio (halow0) is missing" in wiz.home("x").decode()
+    (conf / "node.json").write_text(json.dumps({**made, "mesh_links": []}))
+    assert "A part is missing" not in wiz.home("x").decode()
+
+
+def test_setup_mode_uses_the_adapter_that_can_make_a_wifi(tmp_path: Path) -> None:
+    import yaml
+
+    net = _sysfs(tmp_path / "sys", {"wlp2s0": "brcmfmac", "enp3s0": "r8169"})
+    su.setup_mode(tmp_path / "a", sys_net=net)
+    made = yaml.safe_load((tmp_path / "a/node.yml").read_text())
+    assert made["ap_interface"] == "wlp2s0"
+    assert not (tmp_path / "a" / su.NO_SETUP_WIFI).exists()
+    # With none, it says why, for the installer to print.
+    su.setup_mode(tmp_path / "b", sys_net=_sysfs(tmp_path / "s2", {"eth0": "r8169"}))
+    assert "phones" in (tmp_path / "b" / su.NO_SETUP_WIFI).read_text()
+
+
+def test_a_link_to_the_host_is_known_whatever_adapter_makes_it(tmp_path: Path) -> None:
+    node, route = tmp_path / "node.json", tmp_path / "route.json"
+    node.write_text(json.dumps({"mesh_drivers": {"wmesh0": "ath9k_htc"}}))
+    _route(route, "wmesh0", 100.0)
+    assert su.host_bearer(route, node, tmp_path, lambda: 101.0) == "wifi"
 
 
 def test_the_root_step_checks_a_radio_join_again(
@@ -3870,7 +4106,7 @@ def test_the_host_page_shows_the_join_code(
     body = wiz.home("tok").decode()
     assert su.join_code(dep, sec["MESH_SAE"]) in body
     (conf / su.JOIN_SECRETS).write_text("MESH_SAE=OldMixedCaseKey1\n")
-    assert "joins by cable only" in wiz.home("tok").decode()
+    assert "Join by cable only" in wiz.home("tok").decode()
 
 
 # --- one request at a time (bench bug BB-10) ----------------------------------------
@@ -4256,12 +4492,12 @@ def test_the_host_page_removes_a_node_only_when_told_it_is_off(
     su.write_conf(conf, *su.host_config("Ex", "W", "a-long-admin-pw"))
     (conf / su.JOIN_SECRETS).write_text("")
     wiz = _wizard(tmp_path, conf, [].append)
-    assert "Remove a node" not in wiz.home("tok").decode()
+    assert "Remove a MULE" not in wiz.home("tok").decode()
     _token, code = wiz.registry.request("example.invalid")
     said = wiz.approve({"code": code})
-    assert "standby" in said and "LoRa radio" in said
+    assert "backup MULE" in said and "LoRa radio" in said
     body = wiz.home("tok").decode()
-    assert "Remove a node" in body and "mule-2 (standby)" in body
+    assert "Remove a MULE" in body and "mule-2 (backup)" in body
     with pytest.raises(su.SetupError, match="wiped or switched off"):
         wiz.remove_node({"index": "2"})
     assert wiz.registry.approved() == [2]
@@ -4325,7 +4561,7 @@ def test_a_failed_setup_is_tried_again_only_from_the_setup_wifi(
     port = _serve(wiz)
     status, _h, body = _req(port, "POST", "/setup/retry-setup")
     assert status == 503 and asked == []
-    assert "join this node's setup Wi-Fi" in body
+    assert "join this MULE's setup Wi-Fi" in body
     assert "retry-setup" not in body
 
 
@@ -4378,6 +4614,47 @@ def test_a_radio_whose_name_has_no_account_is_flagged_not_refused(
 
     monkeypatch.setattr(su, "list_users", down)
     assert ", <b>Not signed up" not in wiz.home("tok").decode()
+
+
+def test_the_administrator_chooses_who_shows_on_lora(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    assert "Who shows on LoRa: everyone" in su.ftx_team.card(conf, "t")
+    form = {"team": "1", "team_name": "Rescue", "team_leave": "30"}
+    assert "one marker" in wiz.team_marker(form)
+    setting = {"on": True, "name": "Rescue", "leave_m": 30}
+    assert asked == [{"team_marker": setting}]
+    su.ftx_team.write(conf, setting)
+    page = su.ftx_team.card(conf, "t")
+    assert "one marker a team" in page and 'value="Rescue"' in page
+    for bad in ({"team_name": "<b>"}, {"team_leave": "7"}, {"team_leave": "x"}):
+        assert "Not saved" in wiz.team_marker({**form, **bad})
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize(
+    "bad", [None, [], {}, {"on": True, "name": "<b>", "leave_m": 20}]
+)
+def test_the_root_step_checks_the_team_setting_again(
+    tmp_path: Path, bad: object
+) -> None:
+    with pytest.raises(ValueError, match="team marker"):
+        su.ftx_team.write(tmp_path, bad)
+    assert not (tmp_path / su.ftx_team.FILE).exists()
+
+
+def test_the_first_setup_carries_the_team_choice(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    _provision(conf)
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    form = {"exercise": "Ex", "ssid": "W", "password": "a-long-admin-pw", "team": "1"}
+    wiz.setup_host({**form, "password2": form["password"]})
+    su.configure(conf, asked[-1]["configure"])
+    got = su.ftx_team.current(conf)
+    assert (got.on, got.name, got.leave_m) == (True, "Fire Team", 30)
 
 
 def test_the_administrator_chooses_whose_pins_go_on_lora(tmp_path: Path) -> None:

@@ -40,6 +40,10 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   is lost, or if a service stops when no fault is running. Memory, database
   and log sizes are sampled each minute and projected to a 12-hour day. Its
   own CI scenario; `test_ftx_soak.py` tests what it decides.
+- `range_log.py` is for the outdoor range walk (O-26), not CI. One of our radios stays put and
+  records how strongly it hears another of ours being carried around it. It then estimates where
+  the one that stayed is, and how far off that was. It records only the radios named, never
+  content, and sends nothing. The file holds real places: keep it out of the repository.
 - `lab_smoke.py` drives the node the way a phone does, with synthetic clients:
   administrator password replacement, enrollment over 8446, mutual-TLS CoT on
   8089, chat between two clients, tile and offline-map delivery. Stage at
@@ -78,6 +82,10 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   size may need new positions. Its result is `SIMULATED`.
 - `pins-twin.py` passes map pins between two simulated Meshtastic radios
   through the LoRa gateway's code, both apps' forms both ways (backlog B-20).
+- `team_marker_noise.py` counts how often GPS error alone moves someone in or out of
+  the team marker, at each distance the setup page offers.
+- `alert-twin.py` raises and ends a TAK emergency between two simulated radios while
+  positions wait: each must cross within 15 seconds, once, with its name and place.
 - `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway
   stops, then plugs a second radio in its place and checks it is set up and the
   gateway comes back on it (backlog B-22). The radio swap tests in
@@ -93,6 +101,11 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   arrive at the standby radio. Its gateway relays the first, counts a
   refusal without relaying the second, then relays after **Allow**.
   This tests neither the download transport nor physical radios.
+- `remote-twin.py` lets people leave the Wi-Fi one after another, each having missed
+  ten pins, while someone on TAK chats: every pin has to arrive and no chat may wait
+  over 15 s. Then 20 direct messages go each way with a TAK app phone and with a bare
+  radio, and none may reach anyone else (backlog B-53, B-54). `DEPARTURES` sets how
+  many leave.
 - `failover-twin.py` sends the TAK host's heartbeat between two simulated
   radios on the nodes' channel, with its keyed hash, and lets the takeover
   check decide: a heartbeat made with another key and one with an old
@@ -106,6 +119,9 @@ The end to end check of an FTX node on an ordinary Linux machine, after
 - `large-file-path.py`, on a Linux VM with batman-adv, as root (not CI): a file over
   50 MB waits while HaLow is the only path between two nodes, stops when the path
   turns to HaLow, and arrives once the Wi-Fi link is back (`FML-ADR-092`).
+- `hardware-hwsim.py`, on a Linux VM with `mac80211_hwsim` (not CI): makes adapters
+  with odd names and different abilities, and checks what the setup page's finder
+  says about each. `SIMULATED`.
 - `mesh-hwsim.sh`, on a Linux VM or machine with `mac80211_hwsim` (not CI):
   two nodes from the renderer's own files, linked by batman-adv over an 802.11s
   mesh and an Ethernet cable, each with its access point, and a phone on node
@@ -367,17 +383,14 @@ latency or demonstrate message delivery.
 
 The browser UI overlay adds a single-fix sharing control. It is not a
 background tracker. The pinned OTS adapter is installed locally and
-disabled by default. On a disposable isolated lab only, the administrator
-may set `FTX_BROWSER_POSITION_ENABLED: true` in the existing OTS config.yml
-and restart the OTS service after reviewing the new route. Reset the flag
-and restore the lab snapshot after testing. Do not enable field use until
-authorization and parser integration are verified.
+turned on by `ots_config.py` (`FTX_BROWSER_POSITION_ENABLED`) since 2026-12-29.
+Without that setting in the OTS config.yml it is off.
 
 Test with synthetic coordinates and ordinary test accounts. Verify that
 disabled, anonymous, blocked, administrator, wrong-origin, oversized,
 invalid and identity-injection requests are rejected. Confirm the
-browser asks before acquiring a location, and does not publish without
-consent. Verify a second request is throttled, no arbitrary identity is
+browser reads no location until the person presses the button that says who
+will see it. Verify a second request is throttled, no arbitrary identity is
 accepted, the server reuses one EUD per account, and a collision fails.
 Observe a broker acceptance separately from actual parser persistence
 and native client receipt. Confirm the last point is shown as historical
@@ -387,16 +400,16 @@ boundaries before allowing real participant data. Test with WAN denied.
 
 ## Experimental browser group chat (Epic 3.4)
 
-Native TAK is the primary operational interface. Browser chat is a live
-fallback only. On a disposable isolated lab only, the administrator may
-enable `FTX_BROWSER_GROUP_CHAT_ENABLED` in the existing OTS config after
-reviewing the routes. Reset the flag and restore the lab after testing.
-Do not enable field use.
+Native TAK is the primary operational interface. Browser chat is for people
+without a TAK app. `ots_config.py` turns it on (`FTX_BROWSER_GROUP_CHAT_ENABLED`,
+`FTX_BROWSER_HISTORY_ENABLED`) since 2026-12-29. As in OpenTAKServer, people in
+no group share chat with everyone else in no group, and a group's chat stays in
+the group (B-67).
 
 Assign synthetic sender and receiver accounts explicit enabled native
 group IN and OUT memberships through OTS. Include a separate account
-with no matching OUT membership. Do not rely on anonymous groups.
-Connect the browser chat control before transmitting.
+with no matching OUT membership.
+Open the browser map before transmitting.
 
 - Confirm disabled, unauthenticated, blocked, cross-origin and privileged
   accounts cannot open a stream or submit a message.
@@ -565,12 +578,9 @@ If the staged map configuration uses a distinct verified local map HTTPS
 origin, supply it using the optional maps-origin argument. The browser
 uses real login, socket and snapshot responses, not an injected login
 flag or fake map API. It exercises portrait, landscape and desktop layouts
-with synthetic location permission denial. First, the real default-off
-server returns no sharing permission. The test requires no prompt and no
-location read. Only for the two consent cases, the browser intercepts two
-access reads and supplies a synthetic check-in permission. Actual posting
-remains prohibited. Canceling the share prompt leaves the provider untouched.
-Confirming once exercises the
+with synthetic location permission denial. The browser answers one access
+read itself, as a server that refuses, and the test requires no location
+read. Pressing the button again exercises the
 denial message and retry control without reading a real position. It tests
 native details tools, focus restoration and fullscreen
 or its unsupported fallback. It blocks unexpected external HTTP
@@ -593,7 +603,8 @@ same-origin access view returns action names only. It creates no EUD,
 sends no message and asks for no location. The result is a snapshot,
 never a credential. The browser discards it on disconnect or refresh.
 
-The compiled browser run expects Map only with the default switches.
+The compiled browser run expects chat and location sharing, which
+`install.sh` turns on (`ots_config.py`), and no live video, which it does not.
 The isolated history run checks permission changes on removal of send
 and receive membership, administrator exclusion and deactivation. The
 Node test exercises a delayed reply after disconnect. Keep the real

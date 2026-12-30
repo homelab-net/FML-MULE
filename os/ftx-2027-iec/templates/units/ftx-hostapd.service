@@ -8,7 +8,15 @@ BindsTo=sys-subsystem-net-devices-${ap_interface}.device
 
 [Service]
 ExecStartPre=/usr/sbin/rfkill unblock wlan
-ExecStart=/usr/sbin/hostapd /etc/hostapd/ftx.conf
+# WPA3 where the radio can (ftx_ap_wpa3.py). hostapd reads a copy, so a check that
+# fails leaves WPA2. "-": the access point starts whatever the check does.
+RuntimeDirectory=ftx-ap
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ExecStartPre=/usr/bin/cp --preserve=mode /etc/hostapd/ftx.conf /run/ftx-ap/hostapd.conf
+ExecStartPre=-/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_ap_wpa3.py
+ExecStart=/usr/sbin/hostapd /run/ftx-ap/hostapd.conf
+ExecStopPost=-/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_ap_wpa3.py ended
 Restart=on-failure
 RestartSec=5s
 

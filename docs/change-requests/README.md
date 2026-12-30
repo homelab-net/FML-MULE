@@ -34,6 +34,7 @@ block parent-system integration baseline closure.
 | `CCR-04` | Optional remote-EUD overlay membership ends at the assigned MULE (CONOPS v1.1) | `ACCEPTED` |
 | `CCR-05` | Mission observations and optional sensing (CONOPS v1.2) | `ACCEPTED` |
 | `CCR-06` | EUD roster and contact seeding: address a person by callsign, not a mesh radio | `ACCEPTED` |
+| `CCR-07` | Estimated area of an unknown radio, for search and rescue first | `OPEN` |
 | `PBCR-01` | TAK and communications-gateway allocation moves from NOMAD-only to the controlled Field Service Plane | `OPEN` |
 
 CONOPS change requests are numbered `CCR-##`. Like every identifier in this

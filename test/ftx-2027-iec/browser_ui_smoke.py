@@ -15,14 +15,13 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Dialog, Locator, Page, Route
+    from playwright.sync_api import Locator, Page, Route
 
 from offline_smoke import check_isolation
 
 VIEWPORTS = ((390, 844), (844, 390), (1440, 900))
 # Reuse the existing map layout observation window for the QR canvas.
 LAYOUT_TIMEOUT_S = 5.0
-SHOW_TOOLS = "document.body.classList.add('ftx-can-check-in', 'ftx-can-chat')"
 WRITE_PATHS = {
     "/api/ftx/browser/position",
     "/api/ftx/browser/group-chat",
@@ -116,43 +115,27 @@ def check_itak_dialog(page: Page, base: str, port: int) -> None:
 
 
 def check_consent(page: Page) -> None:
-    """Require cancellation before acquisition and retry after denial."""
+    """Require the server's permission, then a press, before a location is read."""
     from playwright.sync_api import expect
 
-    share = page.get_by_role("button", name="Share one location")
-    expect(share).to_be_enabled()
-    assert page.evaluate("window.ftxGeoCalls") == 0
-    dialogs = []
-
-    def cancel(dialog: Dialog) -> None:
-        dialogs.append(dialog.type)
-        dialog.dismiss()
-
-    # First exercise the actual default-off server. Do not grant location.
+    share = page.get_by_role("button", name="Share where I am now")
     status = page.locator(".ftx-location [role=status]")
-    page.on("dialog", cancel)
-    share.click()
-    expect(status).to_contain_text("Sharing unavailable")
-    assert not dialogs and page.evaluate("window.ftxGeoCalls") == 0
-    page.remove_listener("dialog", cancel)
-
-    # Isolated consent fixture only. Intercept just two access reads. The
-    # context guard still prohibits every publication. Server flags stay off.
-    def permitted(route: Route) -> None:
-        assert route.request.method == "GET"
-        route.fulfill(json={"actions": ["check-in"]})
-
-    page.route("**/api/ftx/browser/access", permitted, times=2)
-    page.once("dialog", cancel)
-    share.click()
-    expect(status).to_contain_text("Canceled")
-    assert dialogs == ["confirm"]
+    expect(share).to_be_enabled()
+    # Pressing it is the consent, so who will see it has to be on the screen.
+    expect(status).to_contain_text("Everyone will see where you are now")
     assert page.evaluate("window.ftxGeoCalls") == 0
-    page.once("dialog", lambda dialog: dialog.accept())
+
+    # The one access read below is answered here, as a server that says no.
+    def refused(route: Route) -> None:
+        assert route.request.method == "GET"
+        route.fulfill(json={"actions": []})
+
+    page.route("**/api/ftx/browser/access", refused, times=1)
     share.click()
-    expect(page.locator(".ftx-location [role=status]")).to_contain_text(
-        "permission denied"
-    )
+    expect(status).to_contain_text("Nothing was shared")
+    assert page.evaluate("window.ftxGeoCalls") == 0
+    share.click()
+    expect(status).to_contain_text("did not give its location")
     assert page.evaluate("window.ftxGeoCalls") == 1
     expect(share).to_be_enabled()
 
@@ -290,29 +273,28 @@ def main() -> int:
                     stage = "map-size"
                     check_map_size(map_view, width, height)
 
-                    stage = "tools-hidden"
-                    # The server's flags are off, so none of these is offered.
+                    stage = "tools"
+                    # install.sh turns chat and sharing a location on for people who
+                    # joined. Live video is off until an administrator turns it on.
                     location = page.locator(".ftx-location summary")
                     chat = page.locator(".ftx-chat summary")
-                    for tool in (location, chat, page.locator(".ftx-access")):
-                        expect(tool).to_be_hidden()
+                    for tool in (location, chat):
+                        expect(tool).to_be_visible(timeout=30000)
+                    for tool in (".ftx-access", ".ftx-live"):
+                        expect(page.locator(tool)).to_be_hidden()
                     assert page.evaluate("window.ftxGeoCalls") == 0
-                    stage = "tools"
-                    # Shown by hand to check the panels; the server still refuses.
-                    page.evaluate(SHOW_TOOLS)
                     location.click()
-                    expect(
-                        page.get_by_role("button", name="Share one location")
-                    ).to_be_visible()
                     stage = "location-consent"
                     check_consent(page)
                     stage = "chat-control"
                     chat.click()
                     expect(page.locator(".ftx-location[open]")).to_have_count(0)
-                    expect(page.get_by_label("Message recipient")).to_be_visible()
+                    expect(page.get_by_role("textbox", name="Message")).to_be_visible()
+                    expect(page.get_by_label("Send to")).to_have_value("")
+                    # In reach without scrolling, on a phone on its side too.
                     expect(
-                        page.get_by_role("button", name="Refresh contacts")
-                    ).to_be_visible()
+                        page.get_by_role("button", name="Send", exact=True)
+                    ).to_be_in_viewport(ratio=1)
                     chat.focus()
                     chat.press("Escape")
                     expect(page.locator(".ftx-chat[open]")).to_have_count(0)
@@ -332,6 +314,8 @@ def main() -> int:
                         assert rect["y"] + rect["height"] <= height + 1
 
                     stage = "fullscreen"
+                    # In the corner menu, with the map layers.
+                    page.locator(".leaflet-control-layers").first.hover()
                     fullscreen = page.locator(".ftx-kiosk-toggle")
                     if fullscreen.is_visible():
                         fullscreen.click()

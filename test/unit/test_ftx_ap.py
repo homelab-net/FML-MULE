@@ -197,8 +197,8 @@ def test_an_open_node_takes_only_a_password(conf: Path, tmp_path: Path) -> None:
     assert asked == [{"ap_password": PW}]
     # Once the root step has run, the choice of host or client follows.
     ap.set_password(conf, PW, tmp_path / "root", quiet, quiet)
-    assert "The TAK host" in req(port, "GET", "/setup/")[2]
-    assert "Make this the TAK host" in req(port, "GET", "/setup/host")[2]
+    assert "Start a new exercise" in req(port, "GET", "/setup/")[2]
+    assert "Start the exercise" in req(port, "GET", "/setup/host")[2]
     req(port, "POST", "/setup/ap-password", {"password": NEW, "password2": NEW})
     assert len(asked) == 1
 

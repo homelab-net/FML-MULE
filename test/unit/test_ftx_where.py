@@ -115,7 +115,7 @@ def test_the_host_puts_every_node_together(
     node.write_text(
         json.dumps({"node": "mule-1", "role": "authority", "ap_interface": "wlan0"})
     )
-    for name in ("NEAREST", "PHONES"):
+    for name in ("NEAREST", "PHONES", "LINKS"):
         monkeypatch.setattr(w, name, tmp_path / name)
     monkeypatch.setattr(w, "identity", lambda: "aaaaaa")
     monkeypatch.setattr(w, "heard", lambda _i: [(NEAR, -50, 0.0)])
@@ -130,6 +130,10 @@ def test_the_host_puts_every_node_together(
         ("aaaaaa", [["U1", -50]]),
         ("bbbbbb", [["U2", -44]]),
     ]
+    # mule-2 did not say how it is linked, so video does not go there (B-51).
+    links = json.loads((tmp_path / "LINKS").read_text())
+    assert (links["fast"], links["slow"]) == (["i1"], ["i2"])
+    assert links["all_fast"] is False
 
 
 def test_a_box_keeps_its_identity(tmp_path: Path) -> None:

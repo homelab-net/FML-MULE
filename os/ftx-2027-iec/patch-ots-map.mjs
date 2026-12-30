@@ -7,7 +7,10 @@ export const upstreamCommit = "e2a9976b0494acadc777a2f94923c84348ff48a1";
 
 const localLayers = `                    <LocalBasemaps />\n                    <BrowserCheckIn />
                     <BrowserGroupChat />
-                    <ParticipantTools />`;
+                    <ParticipantTools />
+                    <LiveVideo />`;
+const mapTools = readFileSync(new URL("./ftx-map-tools.ts", import.meta.url), "utf8");
+const liveVideo = readFileSync(new URL("./ftx-live-video.ts", import.meta.url), "utf8");
 
 const component = `
 type LocalMap = {
@@ -212,6 +215,8 @@ function toolPanel(label: string, name: string) {
             ? 'M4 6h16 M4 12h16 M4 18h16'
             : name === 'chat'
             ? 'M4 4h16v12H9l-5 4V4z M8 8h8 M8 12h6'
+            : name === 'live'
+            ? 'M3 6h12v12H3z M15 10l6-3v10l-6-3'
             : 'M12 3v4 M12 17v4 M3 12h4 M17 12h4 M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10';
         toolLabel(summary, label, icon);
     } else summary.textContent = label;
@@ -334,6 +339,7 @@ function ParticipantTools() {
             const chat = ['send', 'receive', 'history'].some(key => actions.includes(key));
             document.body.classList.toggle('ftx-can-check-in', actions.includes('check-in'));
             document.body.classList.toggle('ftx-can-chat', chat);
+            if (chat) document.dispatchEvent(new Event('ftx-chat-offered'));
         };
         void offer();
         socket.on('connect', offer);
@@ -343,6 +349,7 @@ function ParticipantTools() {
         const tools = new L.Control({position: 'topright'});
         let disposed = false;
         let localFix: L.Circle | undefined;
+        let corner = 0;
         let removeFullscreenListener = () => {};
         let ownsFullscreen = false;
         tools.onAdd = () => {
@@ -350,7 +357,7 @@ function ParticipantTools() {
             L.DomEvent.disableClickPropagation(panel);
             const center = document.createElement('button');
             center.type = 'button';
-            toolLabel(center, 'My location',
+            toolLabel(center, 'Find me',
                 'M12 3v4 M12 17v4 M3 12h4 M17 12h4 M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10');
             center.disabled = !window.isSecureContext || !navigator.geolocation;
             const note = document.createElement('div');
@@ -420,7 +427,12 @@ function ParticipantTools() {
                     if (!disposed) updateFullscreen();
                 }
             };
-            panel.append(center, note, fullscreen, fullscreenStatus);
+            panel.append(center, note);
+            // Seldom used, so it is in the corner menu with the map layers.
+            corner = window.requestAnimationFrame(() => {
+                const layers = document.querySelector('.leaflet-control-layers-list');
+                if (!disposed) (layers ?? panel).append(fullscreen, fullscreenStatus);
+            });
             return panel;
         };
         tools.addTo(map);
@@ -434,6 +446,7 @@ function ParticipantTools() {
             asked.abort();
             socket.off('connect', offer);
             window.cancelAnimationFrame(frame);
+            window.cancelAnimationFrame(corner);
             socket.off('connect', update);
             socket.off('disconnect', update);
             map.off('ftxmapstate', update);
@@ -447,427 +460,6 @@ function ParticipantTools() {
             localFix?.remove();
             document.body.classList.remove('ftx-participant-map', 'ftx-can-check-in', 'ftx-can-chat');
         };
-    }, [map]);
-    return null;
-}
-
-function BrowserCheckIn() {
-    const map = useMap();
-    useEffect(() => {
-        const controller = new AbortController();
-        let disposed = false;
-        const control = new L.Control({position: 'bottomleft'});
-        control.onAdd = () => {
-            const {wrapper, panel} = toolPanel('Location', 'location');
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.textContent = 'Share one location';
-            const status = document.createElement('div');
-            status.setAttribute('role', 'status');
-            status.textContent = 'Check access first. Sharing one fix requires confirmation.';
-            panel.append(button, status);
-            button.disabled = !window.isSecureContext || !navigator.geolocation;
-            if (button.disabled) status.textContent = 'Verified HTTPS and location required.';
-            button.onclick = async () => {
-                if (disposed || button.disabled) return;
-                button.disabled = true;
-                status.textContent = 'Checking access…';
-                let permitted = false;
-                try {
-                    const actions = await browserActions(controller.signal);
-                    permitted = actions.includes('check-in');
-                } catch {
-                    if (disposed) return;
-                    status.textContent = 'Access unknown. No location requested.';
-                    button.disabled = false;
-                    return;
-                }
-                if (disposed) return;
-                button.disabled = false;
-                if (!permitted || !wrapper.open || !socket.connected) {
-                    status.textContent = 'Sharing unavailable. No location requested.';
-                    return;
-                }
-                if (!window.confirm('Share your current location once with the exercise network?')) {
-                    status.textContent = 'Canceled. No location requested.';
-                    return;
-                }
-                button.disabled = true;
-                status.textContent = 'Requesting location';
-                navigator.geolocation.getCurrentPosition(async position => {
-                    if (disposed) return;
-                    try {
-                        const {latitude, longitude, accuracy} = position.coords;
-                        const response = await axios.post('/api/ftx/browser/position',
-                            {latitude, longitude, accuracy}, {
-                                withCredentials: true, withXSRFToken: true,
-                                signal: controller.signal, timeout: 10000
-                            });
-                        if (!disposed) status.textContent = response.status === 202
-                            ? 'Check-in accepted by server; delivery not confirmed.'
-                            : 'Check-in not confirmed.';
-                    } catch {
-                        if (!disposed) status.textContent = 'Check-in failed or not enabled.';
-                    } finally {
-                        if (!disposed) button.disabled = false;
-                    }
-                }, () => {
-                    if (!disposed) {
-                        status.textContent = 'Location unavailable or permission denied.';
-                        button.disabled = false;
-                    }
-                }, {maximumAge: 0, timeout: 30000});
-            };
-            return wrapper;
-        };
-        control.addTo(map);
-        return () => { disposed = true; controller.abort(); control.remove(); };
-    }, [map]);
-    return null;
-}
-
-// Browser fallback with optional bounded server-authorized recent history.
-function attachGroupReception(panel: HTMLElement, signal: AbortSignal, clearContacts: () => void) {
-    const receive = document.createElement('button');
-    receive.type = 'button';
-    receive.textContent = 'Connect live chat';
-    receive.disabled = !window.isSecureContext || !window.EventSource;
-    const status = document.createElement('div');
-    status.setAttribute('role', 'status');
-    status.textContent = receive.disabled
-        ? 'Live reception unavailable on this browser.'
-        : 'Missed messages are not replayed in the live stream.';
-    const list = document.createElement('div');
-    list.setAttribute('role', 'log');
-    list.setAttribute('aria-label', 'Received chat messages');
-    list.style.maxHeight = '180px';
-    list.style.overflowY = 'auto';
-    list.style.overflowWrap = 'anywhere';
-    const historyStatus = document.createElement('div');
-    historyStatus.setAttribute('role', 'status');
-    historyStatus.textContent = 'Recent history requires server authorization.';
-    const history = document.createElement('div');
-    history.setAttribute('role', 'log');
-    history.setAttribute('aria-label', 'Recent authorized history');
-    history.style.maxHeight = '160px';
-    history.style.overflowY = 'auto';
-    const historyButton = document.createElement('button');
-    historyButton.type = 'button';
-    historyButton.textContent = 'Refresh recent history';
-    historyButton.disabled = true;
-    const seen = new Set<string>();
-    let stream: EventSource | undefined;
-    let ready = false;
-    let wanted = false;
-    let attempt = 0;
-    let generation = 0;
-    let retryTimer: number | undefined;
-    let lastActivity = 0;
-    const capable = !receive.disabled;
-
-    function closeStream() {
-        stream?.close();
-        stream = undefined;
-        ready = false;
-        lastActivity = 0;
-        historyButton.disabled = true;
-        history.replaceChildren();
-        historyStatus.textContent = 'Recent history unavailable while disconnected.';
-        if (retryTimer !== undefined) window.clearTimeout(retryTimer);
-        retryTimer = undefined;
-    }
-
-    function disconnect(clear: boolean) {
-        wanted = false;
-        generation++;
-        closeStream();
-        receive.textContent = 'Connect live chat';
-        if (clear) {
-            seen.clear();
-            list.replaceChildren();
-            clearContacts();
-        }
-    }
-
-    function retry(renew = false) {
-        if (!wanted || signal.aborted) return;
-        generation++;
-        closeStream();
-        clearContacts();
-        const delay = renew ? 500 : chatRetryDelay(attempt++);
-        if (delay === null) {
-            disconnect(true);
-            status.textContent = 'Chat recovery exhausted. Connect manually.';
-            return;
-        }
-        status.textContent = renew
-            ? 'Renewing live chat; checking recent history on reconnect.'
-            : 'Chat reconnecting; checking recent history on reconnect.';
-        retryTimer = window.setTimeout(() => {
-            retryTimer = undefined;
-            void connect();
-        }, delay);
-    }
-
-    async function loadHistory() {
-        const current = generation;
-        if (!ready || !wanted || signal.aborted) return;
-        historyButton.disabled = true;
-        historyStatus.textContent = 'Checking recent authorized history…';
-        try {
-            const response = await axios.get('/api/ftx/browser/chat/history', {
-                withCredentials: true, signal, timeout: 10000
-            });
-            if (!ready || signal.aborted || current !== generation) return;
-            history.replaceChildren();
-            if (!Array.isArray(response.data?.messages)) throw new Error('Invalid history');
-            const ids = new Set<string>();
-            for (const item of response.data.messages.slice(0, 64)) {
-                if (!item || typeof item.id !== 'string' || !item.id
-                    || item.id.length > 255 || ids.has(item.id)
-                    || typeof item.sender !== 'string' || item.sender.length > 255
-                    || typeof item.text !== 'string' || item.text.length > 255
-                    || (item.kind !== 'group' && item.kind !== 'direct')) continue;
-                const row = document.createElement('p');
-                row.textContent = (item.kind === 'direct' ? '[Direct] ' : '[Group] ')
-                    + item.sender + ': ' + item.text;
-                ids.add(item.id);
-                history.append(row);
-            }
-            historyStatus.textContent = 'Recent authorized history; not a complete archive.';
-            history.scrollTop = history.scrollHeight;
-        } catch (error) {
-            if (!ready || signal.aborted || current !== generation) return;
-            history.replaceChildren();
-            if (axios.isAxiosError(error) && [401, 403].includes(error.response?.status ?? 0)) {
-                disconnect(true);
-                status.textContent = 'Chat access changed; reception stopped.';
-                return;
-            }
-            historyStatus.textContent = 'Recent history unavailable or disabled.';
-        } finally {
-            if (ready && !signal.aborted && current === generation)
-                historyButton.disabled = false;
-        }
-    }
-    historyButton.onclick = () => void loadHistory();
-
-    async function connect() {
-        if (!wanted || signal.aborted) return;
-        const current = ++generation;
-        status.textContent = 'Connecting to authorized chat…';
-        try {
-            await axios.post('/api/ftx/browser/chat/connect', {}, {
-                withCredentials: true, withXSRFToken: true, signal, timeout: 10000
-            });
-        } catch (error) {
-            if (!wanted || signal.aborted || current !== generation) return;
-            if (axios.isAxiosError(error) && [401, 403, 409, 503].includes(error.response?.status ?? 0)) {
-                disconnect(true);
-                status.textContent = 'Chat not enabled, authorized or available. Connect manually.';
-            } else retry();
-            return;
-        }
-        if (!wanted || signal.aborted || current !== generation) return;
-        const source = new EventSource('/api/ftx/browser/group-chat/stream');
-        stream = source;
-        lastActivity = performance.now();
-        source.addEventListener('ready', () => {
-            if (signal.aborted || stream !== source) return;
-            ready = true;
-            attempt = 0;
-            lastActivity = performance.now();
-            status.textContent = 'Live group and direct reception connected.';
-            void loadHistory();
-        });
-        source.addEventListener('heartbeat', () => {
-            if (stream === source && ready) lastActivity = performance.now();
-        });
-        source.addEventListener('renew', () => {
-            if (stream === source) retry(true);
-        });
-        source.addEventListener('chat', event => {
-            if (!ready || signal.aborted || stream !== source) return;
-            lastActivity = performance.now();
-            try {
-                const item = JSON.parse((event as MessageEvent).data);
-                if (!item || typeof item.id !== 'string' || !item.id
-                    || item.id.length > 255 || seen.has(item.id)
-                    || typeof item.sender !== 'string' || item.sender.length > 255
-                    || typeof item.text !== 'string' || item.text.length > 255
-                    || (item.kind !== 'group' && item.kind !== 'direct'))
-                    return;
-                const row = document.createElement('p');
-                row.dataset.messageId = item.id;
-                row.textContent = (item.kind === 'direct' ? '[Direct] ' : '[Group] ')
-                    + item.sender + ': ' + item.text;
-                seen.add(item.id);
-                list.append(row);
-                while (list.childElementCount > 64) {
-                    const oldest = list.firstElementChild as HTMLElement;
-                    seen.delete(oldest.dataset.messageId || '');
-                    oldest.remove();
-                }
-                list.scrollTop = list.scrollHeight;
-            } catch {
-                // Ignore malformed stream data, never interpret it as HTML.
-            }
-        });
-        source.addEventListener('revoked', () => {
-            if (stream !== source) return;
-            disconnect(true);
-            status.textContent = 'Group access changed; reception stopped.';
-        });
-        source.addEventListener('unavailable', () => {
-            if (stream === source) retry();
-        });
-        source.onerror = () => {
-            if (stream === source && !signal.aborted) retry();
-        };
-    }
-
-    receive.onclick = () => {
-        if (signal.aborted || !capable) return;
-        if (wanted) {
-            disconnect(true);
-            status.textContent = 'Disconnected.';
-            return;
-        }
-        wanted = true;
-        attempt = 0;
-        receive.textContent = 'Disconnect chat';
-        void connect();
-    };
-    const watchdog = () => {
-        if (wanted && stream && performance.now() - lastActivity >= 15000) retry();
-    };
-    const timer = window.setInterval(watchdog, 1000);
-    document.addEventListener('visibilitychange', watchdog);
-    signal.addEventListener('abort', () => {
-        window.clearInterval(timer);
-        document.removeEventListener('visibilitychange', watchdog);
-        disconnect(true);
-    }, {once: true});
-    panel.append(receive, status, list, historyButton, historyStatus, history);
-}
-
-function BrowserGroupChat() {
-    const map = useMap();
-    useEffect(() => {
-        const controller = new AbortController();
-        const control = new L.Control({position: 'bottomleft'});
-        control.onAdd = () => {
-            const {wrapper, panel} = toolPanel('Chat (lab)', 'chat');
-            const label = document.createElement('label');
-            label.textContent = 'Exercise chat (lab)';
-            const recipient = document.createElement('select');
-            recipient.setAttribute('aria-label', 'Message recipient');
-            const groupOption = () => new Option('All Chat Rooms (send groups)', '');
-            const selectPrompt = () => {
-                const option = new Option('Choose recipient', '__choose__');
-                option.disabled = true;
-                return option;
-            };
-            recipient.append(selectPrompt(), groupOption());
-            recipient.value = '__choose__';
-            const clearContacts = () => {
-                recipient.replaceChildren(selectPrompt(), groupOption());
-                recipient.value = '__choose__';
-            };
-            const refresh = document.createElement('button');
-            refresh.type = 'button';
-            refresh.textContent = 'Refresh contacts';
-            const contactStatus = document.createElement('div');
-            contactStatus.setAttribute('role', 'status');
-            contactStatus.textContent = 'Select group chat or refresh direct contacts.';
-            refresh.disabled = !window.isSecureContext;
-            refresh.onclick = async () => {
-                if (controller.signal.aborted || refresh.disabled) return;
-                refresh.disabled = true;
-                const previous = recipient.value;
-                clearContacts();
-                try {
-                    const result = await axios.get('/api/ftx/browser/chat/contacts', {
-                        withCredentials: true, signal: controller.signal, timeout: 10000
-                    });
-                    if (controller.signal.aborted) return;
-                    const contacts = result.data?.contacts;
-                    if (!Array.isArray(contacts)) throw new Error('Invalid directory');
-                    for (const c of contacts.slice(0, 128)) {
-                        if (typeof c.uid === 'string' && c.uid.length <= 128
-                            && typeof c.callsign === 'string' && c.callsign.length <= 255)
-                            recipient.append(new Option(c.callsign, c.uid));
-                    }
-                    if (Array.from(recipient.options).some(option => option.value === previous))
-                        recipient.value = previous;
-                    contactStatus.textContent = 'Eligible devices; presence not confirmed.';
-                } catch {
-                    if (!controller.signal.aborted)
-                        contactStatus.textContent = 'Contacts unavailable or not authorized.';
-                } finally {
-                    if (!controller.signal.aborted) refresh.disabled = false;
-                }
-            };
-            const input = document.createElement('textarea');
-            input.rows = 2;
-            input.maxLength = 255;
-            input.style.width = '100%';
-            label.append(input);
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.textContent = 'Send message';
-            const status = document.createElement('div');
-            status.setAttribute('role', 'status');
-            status.textContent = 'Sending requires an enabled native send group.';
-            attachGroupReception(panel, controller.signal, clearContacts);
-            panel.append(recipient, refresh, contactStatus, label, button, status);
-            button.disabled = !window.isSecureContext;
-            button.onclick = async () => {
-                if (button.disabled || controller.signal.aborted) return;
-                if (refresh.disabled || recipient.value === '__choose__') {
-                    status.textContent = 'Choose a recipient before sending.';
-                    return;
-                }
-                const text = input.value.trim();
-                if (!text || new TextEncoder().encode(text).length > 255) {
-                    status.textContent = 'Enter 1–255 UTF-8 bytes.';
-                    return;
-                }
-                button.disabled = true;
-                recipient.disabled = true;
-                refresh.disabled = true;
-                input.disabled = true;
-                try {
-                    const uid = recipient.value;
-                    const endpoint = uid ? '/api/ftx/browser/direct-chat'
-                        : '/api/ftx/browser/group-chat';
-                    const payload = uid ? {text, recipient_uid: uid} : {text};
-                    const response = await axios.post(endpoint,
-                        payload, {withCredentials: true, withXSRFToken: true,
-                            signal: controller.signal, timeout: 10000});
-                    if (controller.signal.aborted) return;
-                    if (response.status === 202) {
-                        input.value = '';
-                        status.textContent = 'Accepted; delivery not confirmed.';
-                    } else {
-                        status.textContent = 'Delivery unknown.';
-                    }
-                } catch {
-                    if (!controller.signal.aborted)
-                        status.textContent = 'Not confirmed; check before resending.';
-                } finally {
-                    if (!controller.signal.aborted) {
-                        button.disabled = false;
-                        recipient.disabled = false;
-                        refresh.disabled = false;
-                        input.disabled = false;
-                    }
-                }
-            };
-            return wrapper;
-        };
-        control.addTo(map);
-        return () => { controller.abort(); control.remove(); };
     }, [map]);
     return null;
 }
@@ -1280,7 +872,7 @@ export function patchMap(source) {
     }
     const patched = (source.slice(0, start) + localLayers + "\n" + source.slice(end))
         .replace(imported, "TileLayer, useMap")
-        .replace(entry, component + entry)
+        .replace(entry, () => component + mapTools + liveVideo + "\n" + entry)
         .replace(last, '                    {!participantMode() && <FullscreenControl />}')
         .replace("import 'leaflet/dist/leaflet.css';",
             "import 'leaflet/dist/leaflet.css';\nimport './ftx-participant.css';")

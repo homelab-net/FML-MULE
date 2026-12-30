@@ -72,6 +72,9 @@ MESH_NAMES = {"halow": "halow0", "wifi": "wmesh0"}
 #: What systemd.link(5) Driver= matches: the bound driver's own name.
 #: MorseMicro/morse_driver 7a636e45, spi.c: .name = "morse_spi".
 MESH_LINK_DRIVERS = {"halow": "morse_spi", "wifi": "mt76x2u"}
+#: A kernel module's name, and a MAC address as sysfs writes it.
+DRIVER_PATTERN = re.compile(r"[a-z0-9_-]{1,40}", re.IGNORECASE)
+ADDRESS_PATTERN = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
 #: The largest packet given to each mesh radio. A full 1500-byte packet is 1524
 #: with batman-adv's header, and its kernel message asks for 1560. The HaLow HAT
 #: carries at most 1518 and drops the rest without a word (two Pi 4s, 2026-12-25),
@@ -109,6 +112,9 @@ PROBE_HOSTS = (
 
 #: A map id becomes a URL path segment and a Martin source id.
 MAP_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+#: A map that only sharpens another (ftx_sharper.py). It is served and copied to
+#: the other nodes like any map, and left out of every list a person sees.
+ADDON_PATTERN = re.compile(r"^aor-\d{6}-\d{4}-close[1-9]$")
 
 #: Where the LoRa gateway opens its radio. ftx_radio.py ensure (RADIO_LINK
 #: there) points it at the plugged-in radio before each start (backlog B-22).
@@ -355,10 +361,24 @@ def _mesh_links(node: dict[str, Any]) -> list[dict[str, str]]:
             )
         if iface in (str(node.get("ap_interface", "wlan0")), "br0", "bat0"):
             raise DeploymentError(f"{iface} cannot be both a mesh link and {iface}")
-        out.append({"interface": iface, "bearer": bearer})
+        out.append({"interface": iface, "bearer": bearer, **_own_adapter(link, bearer)})
     if len({x["interface"] for x in out}) != len(out):
         raise DeploymentError("a mesh link interface is listed twice")
     return out
+
+
+def _own_adapter(link: dict[str, Any], bearer: str) -> dict[str, str]:
+    """Validate the adapter a Wi-Fi link is tied to (ftx_hardware.link_for), if any."""
+    driver, address = link.get("driver"), link.get("address")
+    if driver is None and address is None:
+        return {}
+    if bearer != "wifi":
+        raise DeploymentError("only a Wi-Fi mesh link names its own adapter")
+    if not (isinstance(driver, str) and DRIVER_PATTERN.fullmatch(driver)):
+        raise DeploymentError(f"mesh link driver {driver!r} is not a usable name")
+    if not (isinstance(address, str) and ADDRESS_PATTERN.fullmatch(address)):
+        raise DeploymentError(f"mesh link address {address!r} is not a MAC address")
+    return {"driver": driver, "address": address}
 
 
 def with_identity(
@@ -614,6 +634,11 @@ def resolve_maps(deployment: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def to_look_at(maps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the maps a person can choose: all but the add-ons."""
+    return [m for m in maps if not ADDON_PATTERN.fullmatch(str(m["id"]))]
+
+
 def check_map_stores(maps: list[dict[str, Any]], maps_dir: Path) -> None:
     """Refuse a map whose MBTiles disagrees with what the deployment says.
 
@@ -684,6 +709,9 @@ def check(deployment: dict[str, Any], node: dict[str, Any], root: Path = REPO) -
         raise DeploymentError(f"domain {domain!r} is not a usable local DNS suffix")
     if not isinstance(deployment.get("browser_map_local_https", False), bool):
         raise DeploymentError("browser_map_local_https must be a boolean")
+    label = deployment.get("marking", "")
+    if not (isinstance(label, str) and label.isprintable() and len(label) <= 40):
+        raise DeploymentError("marking must be one line of up to 40 characters")
     region = load_region(str(deployment.get("region", "")), root)
     resolve_ap(deployment, region)
     resolve_mesh(deployment, region, n)
@@ -884,6 +912,13 @@ def plan(
         # A week of temperature and power warnings (2026-12-22).
         "etc/systemd/system/ftx-heat.service": "units/ftx-heat.service",
         "etc/systemd/system/ftx-heat.timer": "units/ftx-heat.timer",
+        # Internet by USB, and sharing it with phones (FML-ADR-068).
+        "etc/systemd/system/ftx-wan.service": "units/ftx-wan.service",
+        "etc/systemd/system/ftx-wan.timer": "units/ftx-wan.timer",
+        # Internet by Wi-Fi or the network port, while setting up.
+        "etc/systemd/system/ftx-lend.service": "units/ftx-lend.service",
+        # Starting again after a mule is lost (ftx_reset.py).
+        "etc/systemd/system/fml-reset.service": "units/fml-reset.service",
         # A hung board reboots itself (backlog B-22).
         "etc/systemd/system.conf.d/50-ftx-watchdog.conf": "system-watchdog.conf",
         # The log survives a restart (BB-64).
@@ -894,6 +929,8 @@ def plan(
         "var/lib/fml-ftx/www/away.html": "away.html",
         "var/lib/fml-ftx/www/phone-check.js": "phone-check.js",
         "etc/systemd/system/ftx-go.service": "units/ftx-go.service",
+        # One live camera, once the administrator turns it on (B-51).
+        "etc/systemd/system/ftx-video.service": "units/ftx-video.service",
         # A phone has one address, whichever node it walks to (BB-83).
         "etc/systemd/system/ftx-leases.service": "units/ftx-leases.service",
         "var/lib/fml-ftx/www/browser-check.html": "browser-check.html",
@@ -1036,7 +1073,7 @@ def values_for(
             f"(zoom {m['min_zoom']}-{m['max_zoom']}): "
             f'<a href="/sources/{m["id"]}.xml">live map for ATAK and iTAK</a>'
             f"<br><small>{html.escape(str(m['attribution']))}</small></li>"
-            for m in maps
+            for m in to_look_at(maps)
         )
         or "<li>No maps are loaded on this node yet.</li>"
     )
@@ -1053,6 +1090,7 @@ def values_for(
             f"--allow-primary --pli-interval {LORA_PLI_INTERVAL_S}"
             f" --pli-spacing {LORA_PLI_SPACING_S}"
             " --pins-iphone-only /etc/fml-ftx/pins-iphone-only"
+            " --team-marker /etc/fml-ftx/team-marker.json"
             + (" --relay-node-positions" if lora.get("relay_node_positions") else "")
         )
         if n.role == "authority" or n.index == STANDBY_INDEX:
@@ -1145,11 +1183,12 @@ def values_for(
         "dns_servers": dns,
         "martin_sources": martin_sources or "{}",
         "map_rows": map_rows,
-        "map_steps_iphone": map_steps(maps, "iphone"),
-        "map_steps_android": map_steps(maps, "android"),
+        "map_steps_iphone": map_steps(to_look_at(maps), "iphone"),
+        "map_steps_android": map_steps(to_look_at(maps), "android"),
         "deployment_name": deployment.get("name", "exercise"),
         "style": ftx_look.STYLE,
         "brand": ftx_look.BRAND,
+        "marking": ftx_look.band(deployment.get("marking", "")),
         "trail": ftx_look.trail("done", "now", ""),
         "gw_args": gw_args,
         # systemd.exec(5), LoadCredential=: "The data is only accessible to the
@@ -1278,10 +1317,19 @@ def render(
         if rel == "etc/hostapd/ftx.conf":
             p.chmod(0o600)  # carries the passphrase
         written.append(p)
+    own = {x["bearer"]: x["address"] for x in n.mesh_links if "address" in x}
     for bearer, name in MESH_NAMES.items():
+        # systemd.link(5), PermanentMACAddress=: "While MACAddress= matches the
+        # device's current MAC address, this matches the device's permanent MAC
+        # address". It holds with two adapters on one driver.
+        match = (
+            f"PermanentMACAddress={own[bearer]}"
+            if bearer in own
+            else f"Driver={MESH_LINK_DRIVERS[bearer]}"
+        )
         p = out / f"etc/systemd/network/10-ftx-{name}.link"
         p.parent.mkdir(parents=True, exist_ok=True)
-        lv = {"node_name": n.name, "name": name, "driver": MESH_LINK_DRIVERS[bearer]}
+        lv = {"node_name": n.name, "name": name, "match": match}
         p.write_text(_fill("mesh-radio.link", lv), "utf-8")
         written.append(p)
     links = resolve_mesh(deployment, region, n)
@@ -1325,7 +1373,7 @@ def render(
         p.write_text(secrets[NODES_SECRET] + "\n", "utf-8")
         p.chmod(0o600)
         written.append(p)
-    for m in maps:
+    for m in to_look_at(maps):
         p = out / "var/lib/fml-ftx/www/sources" / f"{m['id']}.xml"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(map_source_xml(m, deployment["domain"]), "utf-8")
@@ -1358,7 +1406,7 @@ def render(
                 "authority": str(n.authority),
                 "network": str(n.network),
                 "domain": deployment["domain"],
-                "maps": [m["id"] for m in maps],
+                "maps": [m["id"] for m in to_look_at(maps)],
                 "lora": bool(n.lora_device),
                 # The interfaces install.sh starts wpa_supplicant@ on (B-13).
                 "mesh_links": [x["interface"] for x in links],
@@ -1367,7 +1415,8 @@ def render(
                 # ftx_ap_health.py asks this access point's hostapd.
                 "ap_interface": n.ap_interface,
                 "mesh_drivers": {
-                    x["interface"]: MESH_DRIVERS[x["bearer"]] for x in links
+                    x["interface"]: x.get("driver", MESH_DRIVERS[x["bearer"]])
+                    for x in links
                 },
             },
             indent=2,

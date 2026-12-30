@@ -58,7 +58,7 @@ further:
 | Decision | Options | What it changes for January | When |
 | --- | --- | --- | --- |
 | ~~HaLow channel and operating class~~ | Settled on the bench: channel 46, operating class 2 (924 to 926 MHz), on both nodes since 2026-12-25 | HaLow starts at boot. LoRa stays on 906.875 MHz, clear of it (B-47) | Done |
-| Live video or pictures | None, or one shared feed while the ALFA link is up ([CAPACITY-2026-12-27](CAPACITY-2026-12-27.md)); none is recommended | A feed needs a media server and work in each app | Before 2027-01-03, when new features stop |
+| ~~Live video or pictures~~ | One phone camera at a time while the ALFA link is up, off until the administrator turns it on (Program Owner, 2026-12-29; limits from [CAPACITY-2026-12-27](CAPACITY-2026-12-27.md)) | Built (B-51), `SIMULATED` | Done |
 | A reduced exercise if a path fails acceptance | Approve the ALFA plus LoRa fallback above, a one-node exercise, or hold the date ([BEARER-ACCEPTANCE](BEARER-ACCEPTANCE.md)) | All three paths are required; any failure needs your recorded approval | By the freeze, 2027-01-19 |
 | Power | Batteries, ordered later (Program Owner, 2026-12-27). The USB-C power bank routine is unverified (O-11), and both nodes ran short of power on the bench | Runtime and recovery after a swap are unknown; low-battery handover (B-26) needs a battery that reports charge | By the rehearsal, 2027-01-16 |
 | Revision 4 findings | V-01 to V-18 and the 18 revision 4 findings are kept open until the original list is available | Unknown items may still be open | When you can share the list |

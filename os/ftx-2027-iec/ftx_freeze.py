@@ -173,6 +173,8 @@ def release_files(install_sh: str, arch: str) -> list[tuple[str, str, str]]:
     v = dict(re.findall(r"^([A-Z0-9_]+)=(\S+)$", install_sh, re.M))
     martin = f"martin-{arch}-unknown-linux-gnu.tar.gz"
     ui = f"{v['FTX_UI']}.zip"
+    machine = {"aarch64": "arm64", "x86_64": "amd64"}[arch]
+    video = f"mediamtx_v{v['MEDIAMTX_VERSION']}_linux_{machine}.tar.gz"
     return [
         (
             martin,
@@ -184,6 +186,12 @@ def release_files(install_sh: str, arch: str) -> list[tuple[str, str, str]]:
             ui,
             f"{v['FTX_UI_URL']}/{v['FTX_UI']}/{ui}",
             v["FTX_UI_SHA256"],
+        ),
+        (
+            video,
+            "https://github.com/bluenviron/mediamtx/releases/download/"
+            f"v{v['MEDIAMTX_VERSION']}/{video}",
+            v[f"MEDIAMTX_SHA256_{arch.upper()}"],
         ),
     ]
 

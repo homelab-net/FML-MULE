@@ -7,11 +7,11 @@
 <style>${style}</style>
 </head>
 <body>
-<header class="top">${brand}</header>
+${marking}<header class="top">${brand}</header>
 <main>
 <h1>${deployment_name}</h1>
-<p>You are connected to node <b>${node_name}</b>. Nothing here uses the internet.</p>
-<p class="safety">This is an exercise prototype. It does <b>not</b> replace your
+<p>You are connected to <b>${node_name}</b>. Nothing here uses the internet.</p>
+<p class="safety">This is an exercise system. It does <b>not</b> replace your
 radio, 911, or any emergency communications plan.</p>
 
 <section class="card">
@@ -25,69 +25,31 @@ then continue. Stop at any other warning and ask the administrator.</p>
 <section class="card">
 <h2>Service status</h2>
 <div class="box" id="status" role="status">Status not loaded yet. It refreshes automatically.</div>
-<p class="hint">These node checks do not confirm account access or message delivery.</p>
+<p class="hint">This checks the MULE, not your phone.</p>
 </section>
 
 <section class="card">
 <h2>Ways to take part</h2>
-<p>Use a compatible native TAK app whenever available. The browser is a
-limited fallback, not the primary participant application. Never enter a password on
-this HTTP page. Each TAK device needs a unique callsign; a new device does not require a
-new participant account.</p>
-<details id="atak"><summary>ATAK (Android)</summary>
-<p>Already installed? Use your exercise account.
-Settings, Network Preferences, TAK Servers, Add. Address
-<b>ots.${domain}</b>, port 8089, SSL, tick "Use authentication" and
-"Enroll for client certificate", then your user name and password.
-If Android warns that this Wi-Fi has no internet, choose to stay connected
-or turn mobile data off.</p></details>
-<details id="itak"><summary>iTAK (iPhone)</summary>
-<p>Already installed? Use your exercise account.
-Settings, Network, Servers, the plus sign, Advanced.
-Host <b>ots.${domain}</b>, port 8089, protocol SSL, then your user name and
-password when asked. Allow "Local Network" access if asked.</p>
-<p>For the iTAK trial, ask the administrator to show <b>iTAK QR Code</b>
-on a separate trusted screen. Check that it shows host <b>ots.${domain}</b>,
-port 8089 and SSL. The code supplies server details only. Use your own account. Stop if
-iTAK itself shows a certificate warning. Use manual setup for ATAK.</p>
-<p>Native apps must already be installed; this network does not provide an
-app store or an installer.</p></details>
-<details id="wintak"><summary>WinTAK and other native TAK clients</summary>
-<p>On the computer, join this Wi-Fi and open <a href="http://go.${domain}">the start
-page</a>. Choose <b>Joining with a computer</b> and sign up. The next page gives you
-your WinTAK file and says where to open it. WinTAK must already be
-installed. Other TAK clients that import an ATAK data package can use the same file;
-they have not been tried in this exercise.</p></details>
-<details id="browser"><summary>Browser fallback (experimental)</summary>
-<p><a href="https://ots.${domain}/browser-check.html">Check HTTPS and location
-availability</a> first. If needed, ask the administrator for the verified
-exercise CA. The diagnostic does not share coordinates. Use your ordinary
-exercise account to <a href="https://ots.${domain}/login">sign in to OpenTAKServer</a>,
-then return here and
-<a href="https://ots.${domain}/map?participant=1">open the participant map</a>.
-Select <b>Access</b> on the participant map to check your browser permissions.
-Use <b>Check again</b> after reconnecting.
-The <a href="https://ots.${domain}/map">standard OTS map</a> remains available.
-For offline browser maps, the administrator must have staged the FTX
-local-map UI build on the authority and standby. The unmodified upstream
-UI still requests internet basemaps; do not use it in the field. Confirm
-that local map layers load with WAN and cellular data disconnected.
-Browser check-in and live group/direct chat are disabled-by-default lab features.
-Chat requires explicit native group membership; missed messages are not replayed.
-Use native TAK for normal operations.</p></details>
-<details id="radio"><summary>Personal Meshtastic radio</summary>
-<p>To use your TAK app beyond this Wi-Fi, follow
-<a href="/away.html">Going out of Wi-Fi range</a> before you leave.</p>
-<p>Use the installed Meshtastic app to pair with your radio. Ask the
-administrator for the authorized exercise channel QR code and radio
-compatibility instructions. Scan the code inside the Meshtastic app,
-not with the phone camera. The private channel key is not published here.
-Then check two settings, or others see you about 3 km from where you are: in the
-channel, position precision at its most precise; in the device settings, the role
-<b>Client</b>.
-A radio alone does not need an OTS account; if also using native TAK on
-Wi-Fi, use the same exercise account as above. Radio-only access does not
-provide IP services or live map downloads.</p></details>
+<details id="itak"><summary>iPhone or iPad</summary>
+<p>Use <b>iTAK</b>, already installed: there is no app store here. Then
+<a href="http://go.${domain}/join.html#iphone">join with your iPhone</a>.</p></details>
+<details id="atak"><summary>Android phone or tablet</summary>
+<p>Use <b>ATAK</b>, already installed: there is no app store here. Then
+<a href="http://go.${domain}/join.html#android">join with your Android phone</a>. If
+Android says this Wi-Fi has no internet, choose to stay connected.</p></details>
+<details id="wintak"><summary>Windows computer</summary>
+<p>Use <b>WinTAK</b>, already installed. Open
+<a href="http://go.${domain}/join.html">the join page</a> and choose <b>Joining with a
+computer</b>. The next page gives you your file and says where to open it.</p></details>
+<details id="browser"><summary>No TAK app: the browser map</summary>
+<p>It shows people on a map, and does less than a TAK app. Join first, then
+<a href="https://ots.${domain}/map?participant=1">open the browser map</a>. If it asks you
+to sign in, use the name and password from the page that gave you your file.</p>
+<p><a href="https://ots.${domain}/browser-check.html">Check whether this browser can show
+your location</a>.</p></details>
+<details id="radio"><summary>Your own Meshtastic radio</summary>
+<p>It carries short messages and your position when you are too far for this Wi-Fi.
+<a href="/away.html">Set up your radio</a> before you leave.</p></details>
 </section>
 
 <section class="card">
@@ -100,8 +62,7 @@ map. It loads from the MULE you are connected to, wherever this Wi-Fi reaches.
 If you may walk out of range, also keep a copy now: iTAK users download the
 exercise area from the live map; ATAK users import a whole map file. Whole map files
 are large, so they come by cable only: connect a laptop to this MULE's Ethernet port
-and open <code>http://${admin_address}/</code>.
-Instructions are in the participant section of the deployment guide.</small></p>
+and open <code>http://${admin_address}/</code>.</small></p>
 <p><a href="/points/current/">Places</a>: hospitals, water, fuel and more, as
 layers you can show or hide, if the administrator added them.</p>
 </section>
@@ -121,7 +82,7 @@ the position is stale: the person may have moved.</li>
 <p>Your position is shared with everyone in this exercise while your TAK app
 is connected. Turn off position reporting, or disconnect, when you leave the
 exercise. The exercise server keeps your account, positions, messages and files
-for 30 days after the exercise ends, then they are deleted. The backup node's copy
+for 30 days after the exercise ends, then they are deleted. The backup MULE's copy
 is deleted when the exercise ends. Your own phone and radio keep their copies
 until you delete them.</p>
 </section>
@@ -149,7 +110,7 @@ function unknown(reason) {
 }
 
 function stale() {
-  unknown("Checks are stale. Ask the administrator to check the node clock and status timer.");
+  unknown("Checks are stale. Tell the administrator.");
 }
 
 async function load() {
@@ -171,7 +132,7 @@ async function load() {
     if (Number.isFinite(nodeNow) && age < 0 && age > -2000) age = 0; // whole seconds
     if (typeof stamp !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$$/.test(stamp) ||
         !Number.isFinite(age) || age < 0) {
-      unknown("The node's clock changed. Wait a minute, then tell the administrator.");
+      unknown("This MULE's clock changed. Wait a minute, then tell the administrator.");
       return;
     }
     if (age >= observationWindowMs) return stale();

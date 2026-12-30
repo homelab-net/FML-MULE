@@ -21,6 +21,7 @@ first member it keeps the originator address fixed whichever radio drops.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -30,6 +31,9 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+
+import ftx_first
+import ftx_lend
 
 # FML-ADR-053 and FML-ADR-056. Preserve the existing BATMAN_IV device,
 # its address and its bridge membership when a hard interface stops.
@@ -274,6 +278,8 @@ def reconcile(
     configured = list(node.get("mesh_links", []))
     if node.get("uplink_interface"):
         configured.append(node["uplink_interface"])
+    # A link lent for internet stays out of the mesh until it is given back.
+    configured = [name for name in configured if name != ftx_lend.lent()]
     links = read()
     if not any(x.get("ifname") == ANCHOR and x.get("master") == MESH for x in links):
         return []
@@ -358,6 +364,18 @@ def publish_route(
     os.replace(tmp, path)
 
 
+def node_network(node: dict[str, Any]) -> str:
+    """Return the first 256 addresses, which only nodes have; "" when not known.
+
+    The same range as ftx_render.py's node_addresses.
+    """
+    try:
+        network = ipaddress.IPv4Network(node["network"])
+    except (KeyError, ValueError):
+        return ""
+    return f"{network.network_address}/24"
+
+
 if __name__ == "__main__":
     MANIFEST = Path(sys.argv[1] if len(sys.argv) > 1 else "/etc/fml-ftx/node.json")
     for radio in stuck(
@@ -370,6 +388,9 @@ if __name__ == "__main__":
     PENALTIES = radio_penalties(json.loads(MANIFEST.read_text()))
     for radio in prefer_faster(PENALTIES, inventory()):
         print(f"{radio}: hop penalty not set, a faster link may not be preferred")
+    NODES = node_network(json.loads(MANIFEST.read_text()))
+    for name in ftx_first.mark(inventory(), nodes=NODES):
+        print(f"{name}: chat is not sent ahead of downloads here", file=sys.stderr)
     try:
         publish_route(json.loads(MANIFEST.read_text()))
     except OSError as e:  # the sync then reads an old or no route, and waits

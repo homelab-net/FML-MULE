@@ -16,6 +16,7 @@ import stat
 import sys
 import threading
 import time
+import types
 import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -474,8 +475,9 @@ def test_ticks_become_layers_on_the_page_and_on_a_second_node(
         places=folder,
     )
     plan = wiz.make_plan({"position": "38.03, -98.02"}, "t").decode()
-    assert plan.count("<input type=checkbox") == len(fp.LAYERS) + 3
-    assert "checked" not in plan  # nothing is chosen for the administrator
+    assert plan.count("<input type=checkbox") == len(fp.LAYERS) + len(fp.TIERS) + 1
+    # No kind is chosen for the administrator.
+    assert "checked" not in plan.split("<h2>Sharper")[0]
     assert "OpenStreetMap" in plan  # who learns the area is said
 
     ticks = {"tier-2": "1", "kind-hospitals": "1"}
@@ -506,7 +508,9 @@ def test_ticks_become_layers_on_the_page_and_on_a_second_node(
     assert "Boat launches and marinas: did not download; none here (" in shown
     wiz.online = lambda: False  # online, the page samples real map tiles
     again = wiz.make_plan({"position": "38.03, -98.02"}, "t").decode()
-    assert again.count(" checked") == len(want)  # so a re-run keeps them
+    assert again.split("<h2>Sharper")[0].count(" checked") == len(
+        want
+    )  # so a re-run keeps them
 
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *_a: object) -> None:
@@ -531,3 +535,13 @@ def test_ticks_become_layers_on_the_page_and_on_a_second_node(
         assert apply(node) == 0
         srv.shutdown()
     assert states(pl.read_set(node / "places")) == want
+
+
+def test_the_kinds_are_rows_with_the_text_beside_its_box(tmp_path: Path) -> None:
+    """A long name wrapped under its box, and the last box touched the next heading."""
+    wizard = types.SimpleNamespace(places=tmp_path)
+    form = su.Wizard._kinds_html(wizard)
+    assert form.startswith("<div class=ticks>") and form.endswith("</div>")
+    boxes = form.count("<input type=checkbox")
+    assert boxes == form.count("<label class=agree><input type=checkbox") > 25
+    assert ".ticks+h2{margin-top" in su.page("x", "").decode()

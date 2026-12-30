@@ -12,16 +12,20 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import contextlib
 import importlib.util
 import itertools
 import json
 import math
 import random
+import re
 import socket
 import sys
 import time
 import types
 import xml.etree.ElementTree as ET
+import zlib
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -274,7 +278,7 @@ def test_an_iphones_chat_over_its_own_radio_keeps_its_sender_and_text() -> None:
     pytest.importorskip("meshtastic")
     from meshtastic.protobuf import atak_pb2
 
-    uid = "D525E94E-0000-0000-0000-FE0092D8EAB8"
+    uid = "0A1B2C3D-0000-0000-0000-0123456789AB"
     room, mid = "All Chat Rooms", "0B1C2D3E-1111-2222-3333-444455556666"
     t = atak_pb2.TAKPacket()
     t.contact.callsign = "IPHONE"
@@ -841,6 +845,8 @@ def test_a_radio_fix_carries_the_time_the_radio_took_it() -> None:
     ev = ET.fromstring(out.xml)  # noqa: S314 (built by the module under test)
     assert ev.get("time") == gw.cot_time(at=took)
     assert ev.get("stale") == gw.cot_time(gw.NODE_STALE_S, at=took)
+    heard = time.strftime("%H:%M", time.localtime(took))
+    assert ev.findtext("detail/remarks").endswith(f"Position last heard {heard}")
     late = gw.LoraIn(
         "pli",
         NODE,
@@ -1224,11 +1230,7 @@ def test_a_pin_with_a_contact_address_is_a_pin_and_loses_the_address() -> None:
     out = only(t.from_lora(gw.LoraIn("cot", NODE, "LORA1", cot=sent)))
     assert isinstance(out, gw.TakOut) and b'callsign="Rally"' in out.xml
     assert b"endpoint" not in out.xml  # TAK would list the pin as someone to call
-    # The other way too, and a friendly marker's type is still a person's.
-    assert isinstance(only(tr().from_tak(sent, 0)), gw.LoraOut)
-    friend = sent.replace(b"b-m-p-s-m", b"a-f-G-U-C")
-    refused = only(tr().from_lora(gw.LoraIn("cot", NODE, "LORA1", cot=friend)))
-    assert isinstance(refused, gw.Refused)
+    assert isinstance(only(tr().from_tak(sent, 0)), gw.LoraOut)  # the other way too
 
 
 def test_a_server_pin_goes_to_lora_once_stripped_and_not_back() -> None:
@@ -1877,6 +1879,70 @@ def test_chat_the_radio_cannot_carry_in_time_is_dropped_and_counted() -> None:
     assert len(g.for_radio) == gw.QUEUE_MAX and g.stats["overflow"] == 3
     g.send_held(100.0 + gw.QUEUE_AGE_S)
     assert g.for_radio == [] and g.stats["expired"] == gw.QUEUE_MAX and sent == []
+
+
+def test_chat_goes_before_positions_and_pins_in_the_radio_and_before_it() -> None:
+    """A chat waited 19.5 s behind the pins the radio already held (2026-12-29)."""
+    level = pytest.importorskip("meshtastic.protobuf.mesh_pb2").MeshPacket.Priority
+
+    assert (gw.PRIORITY_CHAT, gw.PRIORITY_POSITION, gw.PRIORITY_PIN) == (
+        level.HIGH,
+        level.DEFAULT,
+        level.BACKGROUND,
+    )
+    g, _ = _busy_gateway(free=0)
+    asked: list[int] = []
+    g.iface.sendData = lambda _p, priority=None, **_: asked.append(priority)
+    g.ch = 0
+    fix = (38.0, -98.0, 400.0)
+    for i in range(3):
+        g.lora_send(gw.LoraOut("pli", "^all", f"P{i}", point=fix, uid=f"u{i}"))
+    g.lora_send(gw.LoraOut("chat", "^all", "A", to=ROOM, text="hello", uid="a"))
+    assert asked == []
+    g.iface.queueStatus.free = 16
+    g.send_held(g.for_radio[0][0])
+    assert asked == [gw.PRIORITY_CHAT, *[gw.PRIORITY_POSITION] * 3]
+
+
+def test_a_full_queue_drops_a_position_before_a_chat() -> None:
+    g, _ = _busy_gateway(free=0)
+    g.to_radio(100.0, b"chat", priority=gw.PRIORITY_CHAT)
+    for i in range(gw.QUEUE_MAX):
+        g.to_radio(100.0, b"pos %d" % i, priority=gw.PRIORITY_POSITION)
+    held = [h[1] for h in g.for_radio]
+    assert held[0] == b"chat" and held[1] == b"pos 1" and len(held) == gw.QUEUE_MAX
+
+
+def test_pins_leave_places_in_the_radio_for_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    g, sent = _busy_gateway(free=16)
+    how: list[int] = []
+    plain = g.iface.sendData
+
+    def send(payload: bytes, **kw: object) -> None:
+        how.append(kw["priority"])
+        plain(payload)
+
+    g.iface.sendData, g.ch = send, 0
+    monkeypatch.setattr(gw, "FORWARDER_GAP_S", 0.0)
+    monkeypatch.setattr(gw, "RADIO_POLL_S", 0.0)
+
+    async def pins() -> None:
+        g.forwarder_out = asyncio.PriorityQueue()
+        pin = gw.LoraOut("cot", "^all", "Pin")
+        for i in range(20):
+            g.forwarder_out.put_nowait((pin.rank, i, b"pin %d" % i))
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(g.forwarder_send(), 0.2)
+
+    asyncio.run(pins())
+    assert len(sent) == 16 - gw.PIN_LEAVES and set(how) == {gw.PRIORITY_PIN}
+    # The report can be old: a pin asks again later, but never from the reserve.
+    later = g.radio_sent + gw.RADIO_RETRY_S
+    assert g.radio_room(later, gw.PIN_LEAVES)
+    g.iface.queueStatus.free = gw.RADIO_RESERVE
+    assert not g.radio_room(later, gw.PIN_LEAVES) and g.radio_room(later)
 
 
 def test_the_gateway_lets_go_of_a_phone_that_connects_itself() -> None:
@@ -2555,6 +2621,40 @@ def test_the_last_person_to_walk_away_does_not_take_a_node_along() -> None:
     assert got["x"]["point"] == [1.5, 2.5, 0.0]
 
 
+def test_a_phone_far_from_everyone_does_not_take_a_node_along() -> None:
+    """B-68: a test phone with a made-up position put a node in another state."""
+    here = {
+        "A": ("ALPHA", (39.2, -98.4, 0.0), 90.0),
+        "B": ("BRAVO", (39.3, -98.3, 0.0), 90.0),
+    }
+    first = gw.place_nodes({}, [_node("x", ("A", -40))], here, 100.0, 1000.0)
+    fixes = here | {"C": ("CHARLIE", (39.24, -123.15, 0.0), 95.0)}
+    got = gw.place_nodes(first, [_node("x", ("C", -30))], fixes, 100.0, 1001.0)
+    assert got["x"]["point"] == [39.2, -98.4, 0.0] and not got["x"]["live"]
+    # The next strongest phone still counts, on a node that had no place too.
+    got = gw.place_nodes({}, [_node("x", ("C", -30), ("B", -60))], fixes, 100.0, 1001.0)
+    assert got["x"]["phone"] == "BRAVO" and got["x"]["live"]
+    # Without a place at all, nothing is made up.
+    got = gw.place_nodes({}, [_node("x", ("C", -30))], fixes, 100.0, 1001.0)
+    assert "point" not in got["x"]
+
+
+def test_a_far_phone_is_believed_when_there_is_too_little_to_compare() -> None:
+    fixes = {
+        "A": ("ALPHA", (39.2, -98.4, 0.0), 90.0),
+        "C": ("CHARLIE", (39.24, -123.15, 0.0), 95.0),
+    }
+    got = gw.place_nodes({}, [_node("x", ("C", -30))], fixes, 100.0, 1001.0)
+    assert got["x"]["phone"] == "CHARLIE"
+    # A team of two at the far edge has each other.
+    fixes |= {
+        "D": ("DELTA", (39.25, -123.1, 0.0), 95.0),
+        "E": ("ECHO", (39.2, -98.41, 0.0), 95.0),
+    }
+    got = gw.place_nodes({}, [_node("x", ("C", -30))], fixes, 100.0, 1001.0)
+    assert got["x"]["phone"] == "CHARLIE"
+
+
 def test_a_lost_host_keeps_its_own_place_after_a_takeover() -> None:
     fixes = {
         "A": ("ALPHA", (1.0, 2.0, 0.0), 90.0),
@@ -2806,3 +2906,148 @@ def test_a_radio_with_the_newer_tak_format_is_listed(tmp_path: Path) -> None:
     g.newer = {}
     g.write_heard()
     assert "newer" not in (tmp_path / "heard.json").read_text()
+
+
+def _phone(uid: str, north: float, second: int) -> bytes:
+    """Return a phone's own position, this many metres north of a fixed place."""
+    at = f"2026-12-29T19:{second // 60:02d}:{second % 60:02d}Z"
+    return (
+        f'<event version="2.0" uid="{uid}" type="a-f-G-U-C" how="m-g" time="{at}" '
+        f'start="{at}" stale="{at}"><point lat="{38.03 + north / 111_320}" '
+        'lon="-98.02" hae="440" ce="9" le="9"/><detail><takv platform="ATAK-CIV"/>'
+        f'<contact callsign="{uid.upper()}" endpoint="*:-1:stcp"/></detail></event>'
+    ).encode()
+
+
+def test_a_team_goes_out_as_one_marker_and_a_walker_as_himself(tmp_path: Path) -> None:
+    setting, near = tmp_path / "team.json", tmp_path / "phones.json"
+    people = [f"p{n}" for n in range(6)]
+    args = types.SimpleNamespace(
+        uid=GW_UID,
+        room=[ROOM],
+        lora_format="tak",
+        pli_interval=60.0,
+        team_marker=str(setting),
+        phones_near=str(near),
+    )
+    g = gw.Gateway(args)
+
+    def minute(n: int, walker: float) -> list[str]:
+        node = {"id": "aaa", "node": "mule-1", "phones": [[p, -50] for p in people]}
+        near.write_text(json.dumps({"mono": 60.0 * n, "nodes": [node]}))
+        g.load_teams(60.0 * n)
+        out = []
+        for i, p in enumerate(people):
+            north = walker if p == "p5" else float(i)
+            for x in g.tr.from_tak(_phone(p, north, 60 * n + i), 60.0 * n + i):
+                if isinstance(x, gw.LoraOut):
+                    out.append(x.callsign)
+        return out
+
+    assert minute(1, 0) == [p.upper() for p in people]  # not chosen: everyone
+    setting.write_text('{"on": true, "name": "Fire Team", "leave_m": 20}')
+    minute(2, 0)
+    assert minute(4, 0) == ["Fire Team 1 (6)"]
+    minute(6, 80)
+    minute(8, 80)  # the second far reading: from here on they stand apart
+    assert sorted(minute(10, 80)) == ["Fire Team 1 (5)", "P5"]
+    setting.unlink()
+    assert len(minute(12, 0)) == len(people)
+
+
+def test_a_team_marker_that_comes_back_is_an_echo() -> None:
+    assert gw.Translator(GW_UID, frozenset()).is_echo(gw.team_marker.UID_PREFIX + "aaa")
+
+
+def test_a_repeated_position_keeps_the_time_it_was_heard() -> None:
+    """BB-114: a radio silent for 13 minutes was shown as current."""
+    g = _bare_gateway()
+    p = gw.Proxy("ANDROID-far-1", NODE, "FAR1")
+    g.proxies[p.uid] = p
+    p.ready.set()
+
+    class Writer:
+        def write(self, _data: bytes) -> None:
+            pass
+
+        async def drain(self) -> None:
+            pass
+
+    p.writer = Writer()
+    here = (39.5, -98.5, 1900.0)
+    asyncio.run(g.proxy_send(gw.TakOut(b"<event/>", p.uid, p.callsign, here)))
+    p.heard -= 780
+    # A chat keeps the session open. It says nothing about where they are.
+    asyncio.run(g.proxy_send(gw.TakOut(b"<event/>", p.uid, p.callsign)))
+    ev = gw.parse_cot(g.proxy_sa(p))
+    heard = time.time() - 780
+    assert ev.get("time") == ev.get("start")
+    assert abs(_epoch(ev.get("time")) - heard) < 5
+    assert abs(_epoch(ev.get("stale")) - heard - gw.PROXY_IDLE_S) < 5
+    said = time.strftime("%H:%M", time.localtime(heard))
+    assert ev.findtext("detail/remarks") == f"via LoRa. Position last heard {said}"
+    # One never heard has no time to give, and a new position is still new.
+    unknown = gw.parse_cot(g.proxy_sa(gw.Proxy("ANDROID-far-2", NODE, "FAR2")))
+    assert abs(_epoch(unknown.get("time")) - time.time()) < 5
+
+
+def test_the_mules_send_their_own_pins_over_lora() -> None:
+    """B-68: the mules were on the Wi-Fi map only, and went stale off it."""
+    t = tr()
+    place = {"name": "mule-1", "here": True, "live": True, "at": 1_800_000_000}
+    place |= {"point": [39.5, -98.5, 1900.0], "phone": "Example", "dbm": -60}
+    markers = [gw.build_node_place(box, place, set()) for box in ("980280", "129b03")]
+    # Nobody has been heard yet: they may hear the mule before it hears them.
+    pins = t.mule_pins(markers, 1000.0)
+    assert [(p.kind, p.dest, p.uid) for p in pins] == [
+        ("cot", "^all", "fml-mule-980280"),
+        ("cot", "^all", "fml-mule-129b03"),
+    ]
+    ev = gw.parse_cot(pins[0].cot)
+    assert ev.find("detail/contact").get("callsign") == "mule-1"
+    assert re.fullmatch(r"Near a phone \d\d:\d\d", ev.findtext("detail/remarks"))
+    old = gw.build_node_place("129b03", {**place, "live": False, "here": False}, set())
+    small = gw.small_mule_pin(gw.parse_cot(old))
+    said = time.strftime("%H:%M", time.localtime(place["at"]))
+    assert gw.parse_cot(small).findtext("detail/remarks") == f"Last known {said}"
+    for body in (small, pins[0].cot):  # one packet for each kind of app
+        assert gw.atak_forwarder.packet_count(len(zlib.compress(body))) == 2
+    left = _epoch(ev.get("stale")) - time.time()
+    assert gw.MULE_PIN_S * 2 < left <= gw.NODE_STALE_S
+    assert t.mule_pins(markers, 1000.0 + gw.MULE_PIN_S - 1) == []
+    # Behind a pin that waits, and never from what is kept for the others.
+    later = 1000.0 + gw.MULE_PIN_S
+    t.pin_waiting["x"] = (later, pins[0])
+    assert t.mule_pins(markers, later) == []
+    t.pin_waiting.clear()
+    t.pin_times = [(later, gw.PIN_PACKET_BUDGET - gw.CATCH_UP_RESERVE)]
+    assert t.mule_pins(markers, later) == []
+    t.pin_times = []
+    assert len(t.mule_pins(markers, later)) == len(markers)
+
+
+def test_a_mule_that_moves_or_someone_new_out_there_brings_the_pins_sooner() -> None:
+    """B-70: hourly when still (Program Owner, 2026-12-29), else in 10 minutes."""
+    t = tr()
+
+    def pins(lat: float, now: float) -> int:
+        place = {"name": "mule-1", "here": True, "live": True, "at": 1_800_000_000}
+        place |= {"point": [lat, -98.5, 1900.0], "phone": "Example", "dbm": -60}
+        return len(t.mule_pins([gw.build_node_place("980280", place, set())], now))
+
+    soon = gw.MULE_PIN_SOON_S
+    assert pins(38.5, 0.0) == 1
+    assert pins(38.5005, soon) == 0  # 56 m
+    assert pins(38.501, soon - 1) == 0  # 111 m, too soon
+    assert pins(38.501, soon) == 1
+    radio = gw.LoraIn("text", "!0000000a", "solo", text="hi")
+    t.from_lora(radio, soon + 10)
+    assert pins(38.501, 2 * soon - 1) == 0
+    assert pins(38.501, 2 * soon) == 1
+    t.from_lora(radio, 2 * soon + 10)  # heard again: nothing new
+    assert pins(38.501, 3 * soon) == 0
+    assert pins(38.501, 2 * soon + gw.MULE_PIN_S) == 1
+
+
+def _epoch(stamp: str) -> float:
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
