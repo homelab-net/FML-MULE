@@ -1774,6 +1774,7 @@ import ftx_look  # noqa: E402
 import ftx_parts  # noqa: E402
 import ftx_people  # noqa: E402
 import ftx_person  # noqa: E402
+import ftx_pick  # noqa: E402
 import ftx_places  # noqa: E402
 import ftx_points  # noqa: E402
 import ftx_radio  # noqa: E402
@@ -2948,36 +2949,8 @@ AP_PASSWORD_FIELDS = (
     "autocomplete=new-password required></label>"
 )
 
-#: The area picker's deepest zoom: streets read, and it stays within what the
-#: topographic source serves.
-PICKER_MAX_ZOOM = 15
-#: A three-by-three tile map: arrows pan, plus and minus zoom, a click fills
-#: the centre field. No library: nothing to vendor or fetch from the internet.
-MAP_JS = """
-<div id=map></div>
-<p class=pan><button type=button onclick="mv(0,-1)">&uarr;</button>
-<button type=button onclick="mv(0,1)">&darr;</button>
-<button type=button onclick="mv(-1,0)">&larr;</button>
-<button type=button onclick="mv(1,0)">&rarr;</button>
-<button type=button onclick="zm(1)">+</button>
-<button type=button onclick="zm(-1)">&minus;</button></p>
-<script>
-var z=4,cx=3,cy=6;
-function draw(){var m=document.getElementById('map');m.innerHTML='';
-for(var i=0;i<3;i++)for(var j=0;j<3;j++){var n=1<<z,x=((cx-1+i)%n+n)%n,
-y=cy-1+j;if(y<0||y>=n)continue;var im=document.createElement('img');
-im.src='basemap/'+z+'/'+x+'/'+y;im.style.left=i*100/3+'%';im.style.top=j*100/3+'%';
-m.appendChild(im);}}
-function mv(dx,dy){cx+=dx;cy+=dy;draw();}
-function zm(d){if(z+d<1||z+d>{max_zoom})return;cx=d>0?cx*2+1:cx>>1;cy=d>0?cy*2+1:cy>>1;
-z+=d;draw();}
-document.getElementById('map').onclick=function(e){var r=this.getBoundingClientRect(),
-n=1<<z,tx=cx-1+3*(e.clientX-r.left)/r.width,ty=cy-1+3*(e.clientY-r.top)/r.height,
-lon=tx/n*360-180,lat=Math.atan(Math.sinh(Math.PI*(1-2*ty/n)))*180/Math.PI;
-document.getElementsByName('position')[0].value=lat.toFixed(5)+', '+lon.toFixed(5);};
-draw();
-</script>
-""".replace("{max_zoom}", str(PICKER_MAX_ZOOM))
+#: The area picker's deepest tiles, which the topographic source still serves.
+PICKER_MAX_ZOOM = ftx_pick.TILE_ZOOM
 
 
 #: The first setup's steps: the Wi-Fi password, host or client, the host's
@@ -3171,7 +3144,12 @@ class Wizard:
     ) -> None:
         """Hold everything a request needs."""
         self.places = places
-        self.start_page = ftx_start_page.StartPage(places, parse_position, MAP_JS)
+        self.start_page = ftx_start_page.StartPage(
+            places, parse_position, ftx_pick.show
+        )
+        self.finder = ftx_pick.Finder(parse_position, online)
+        self.tiles = ftx_pick.Kept(ftx_pick.KEEP_TILES)
+        self.lately_online = ftx_pick.recent(online)
         self.places_fetch: ftx_places.Fetch | None = None
         self.clock, self.clock_state = clock, clock_state
         self.callsign_report = callsign_report
@@ -4135,10 +4113,10 @@ class Wizard:
                 "<p class=hint>Area of operations: a square "
                 f"{AOR_SIDE_MILES:g} miles a side. Maps already here stay; the "
                 "oldest go only if the card would fill.</p>"
-                f"{MAP_JS}"
+                f"{ftx_pick.show()}"
                 "<form method=post action=plan>"
                 f"<input type=hidden name=csrf value={csrf}>"
-                "<label>Centre: tap the map, or type latitude and longitude "
+                "<label>Centre: search or tap the map, or type latitude and longitude "
                 "(<code>38.03, -98.02</code>) or MGRS"
                 "<input name=position required></label>"
                 f"<label>Satellite to zoom<input name=imagery_max value="
@@ -5117,7 +5095,7 @@ def make_handler(wiz: Wizard) -> type:
             self.wfile.write(body)
 
         def _host(self, body: bytes) -> None:
-            """Send the host page, which loads the accounts after itself."""
+            """Send a page that asks this server for more after it has loaded."""
             self._send(body, csp=PAGE_CSP + CALLS_HOME)
 
         def _redirect(self, cookie: str = "", *, fragment: str = "") -> None:
@@ -5151,7 +5129,7 @@ def make_handler(wiz: Wizard) -> type:
             self, csrf: str, query: dict[str, str], note: str = ""
         ) -> None:
             body = wiz.start_page.body(csrf, query, note)
-            self._send(page("Starting points", body))
+            self._host(page("Starting points", body))
 
         def _join_closed(self) -> None:
             self._send(
@@ -5361,13 +5339,17 @@ def make_handler(wiz: Wizard) -> type:
             )
             if tile:
                 z, x, y = (int(v) for v in tile.groups())
-                data = basemap_tile(
-                    z, x, y, wiz.online, wiz.mb, local_tile(wiz.maps_dir)
+                data = wiz.tiles.get((z, x, y)) or basemap_tile(
+                    z, x, y, wiz.lately_online, wiz.mb, local_tile(wiz.maps_dir)
                 )
                 if data is None:
                     return self._send(b"", 404, ctype="image/png")
+                wiz.tiles.put((z, x, y), data)
                 return self._send(data, ctype="image/jpeg")
             asked = urllib.parse.urlsplit(self.path)
+            if asked.path == SETUP_PREFIX + "find":
+                words = urllib.parse.parse_qs(asked.query).get("q", [""])[0]
+                return self._json(200, wiz.finder.find(words))
             if asked.path == SETUP_PREFIX + "start-points":
                 query = urllib.parse.parse_qsl(asked.query)
                 return self._start_points(csrf, dict(query))

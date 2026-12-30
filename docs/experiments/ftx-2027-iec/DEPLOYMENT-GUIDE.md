@@ -1174,7 +1174,10 @@ existing administrator password. A setup or role transition can also
 keep the wizard unavailable. Follow the recovery checks before returning
 the node to service.
 
-On a phone, tap the map to fill the centre field. Confirm the coordinates
+The map works like any other: drag, pinch, and tap to put the pin, or search for an
+address, a ZIP code or a place. Searches go through the MULE to the US Census Bureau
+and OpenStreetMap, which see what is typed. Without internet, type the position.
+The pin fills the centre field. Confirm the coordinates
 before choosing **Show the area and its size**. If tiles are missing,
 enter a known position instead. The map scales with the available width.
 
@@ -1192,7 +1195,7 @@ page, open **Choose starting points**:
 
 1. **Add from places:** pick a kind, search if you like, tick places and press **Add
    the ticked places**. It needs the places below on the node first.
-2. **Add your own:** tap the map or type a position, then a label and a note.
+2. **Add your own:** search, tap the map or type a position, then a label and a note.
 3. **Check and share:** name the list and press **Share with every phone**. Until then
    nobody has it, and your choices are lost if the node restarts.
 
