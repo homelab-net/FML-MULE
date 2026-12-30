@@ -15,7 +15,8 @@
 # meet each other's name, then with them. WHAT A PASS SHOWS: each phone is
 # answered for mule.local by its own node only, the nodes keep the name
 # mule.local, ordinary multicast still crosses the mesh, and a phone that gives
-# itself an address in the node join range reaches nothing. `SIMULATED`: veth
+# itself an address in the node join range, or the administration cable's,
+# reaches nothing. `SIMULATED`: veth
 # pairs, not a radio; no batman-adv; no real phone's resolver.
 
 set -eu
@@ -57,7 +58,7 @@ for n in a b; do
     --secrets "$work/secrets.env" --out "$work/mule-$n" >/dev/null
 done
 ap=$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1]))["ap_interface"])' "$work/mule-a/etc/fml-ftx/node.json")
-join=$(sed -n 's/.*ip saddr \([0-9./]*\) drop.*/\1/p' "$work/mule-a/etc/fml-ftx/bridge-filter.nft")
+join=$(sed -n 's/.*ip saddr \([0-9./]*\) drop.*/\1/p' "$work/mule-a/etc/fml-ftx/bridge-filter.nft" | head -n 1)
 joiner=${join%.0/24}.9
 
 ip netns add ftxna
@@ -155,6 +156,9 @@ check "without the rules, the phone on node B is answered by node A" hears ftxpb
 ip -n ftxpa addr add "$joiner/16" dev eth0
 check "without the rules, a phone with a join-range address reaches its node" reaches ftxpa "$joiner" ftxna 10.77.0.1
 ip -n ftxpa addr del "$joiner/16" dev eth0
+ip -n ftxpa addr add 169.254.31.7/16 dev eth0
+check "without the rules, a phone with a cable address reaches its node" reaches ftxpa 169.254.31.7 ftxna 10.77.0.1
+ip -n ftxpa addr del 169.254.31.7/16 dev eth0
 avahi_stop
 
 echo "with the bridge rules:"
@@ -176,6 +180,9 @@ ip -n ftxpa addr add "$joiner/16" dev eth0
 check "a phone with a join-range address reaches nothing on its own node" not reaches ftxpa "$joiner" ftxna 10.77.0.1
 check "nor the other node" not reaches ftxpa "$joiner" ftxnb 10.77.0.2
 ip -n ftxpa addr del "$joiner/16" dev eth0
+ip -n ftxpa addr add 169.254.31.7/16 dev eth0
+check "a phone with an administration cable address reaches nothing (B-39)" not reaches ftxpa 169.254.31.7 ftxna 10.77.0.1
+ip -n ftxpa addr del 169.254.31.7/16 dev eth0
 ip -n ftxnb addr add "$joiner/16" dev br0
 check "a node joining with a join-range address from the mesh side still reaches the host" reaches ftxnb "$joiner" ftxna 10.77.0.1
 avahi_stop

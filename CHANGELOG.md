@@ -37,6 +37,9 @@ this program needs them visible:
   until its author sends it (unit tests; not tried in ATAK or WinTAK).
 - One hospital on two lists under two names, such as a "Medical Center" and a "Hospital"
   on one campus, is one pin with the fuller name (B-72, unit tests).
+- An administrator locked out of the setup page by wrong passwords gets in by cable: a
+  laptop on the host's network port, at `https://169.254.77.N/setup/`, is held only to
+  its own limit (B-39, unit tests; not on a real node yet).
 
 ### Joining
 

@@ -199,6 +199,16 @@ USER@<node address>` also works, for anyone with the Wi-Fi password and the
 login (Program Owner, 2026-12-19: "SSH with the device credentials is
 acceptable over any means"). `SIMULATED`; not yet on a Pi.
 
+**Locked out of the setup page:** 10 wrong passwords from one phone lock that phone
+for 15 minutes, and 50 from all addresses together lock everyone. The cable is
+the way back in (B-39, *simulated only*): plug a laptop into the TAK host's
+Ethernet port as above and open `https://169.254.77.N/setup/` there. A sign-in by
+cable is held only to its own limit of 10, so guesses from the Wi-Fi cannot lock
+it out. The browser warns that the certificate is for `ots.<domain>`: this one
+time, from the cable, continue. The page says this when it locks a phone. A phone
+on the Wi-Fi cannot pass for the cable: the node's answer to such an address
+leaves by the port, and the Wi-Fi's bridge rule drops such an address.
+
 **WPA3:** the links between MULEs, Wi-Fi and HaLow, are WPA3 only. The phones' Wi-Fi
 offers WPA3 and WPA2 together, with one password, where its radio can host WPA3. A
 Raspberry Pi's own radio cannot, so there it is WPA2: use a long password. To see which

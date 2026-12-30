@@ -214,6 +214,9 @@ Check a fresh position and chat. Record any repair or missing change.
   minutes. On the setup page, under **MULEs**, choose **Review handover**, then
   **Hand over now**. After about 5 minutes open the page again. Switch the old host
   off when the page says the standby holds the newest copy.
+- **Setup page says "Too many attempts":** plug a laptop into the host's network
+  port and open `https://169.254.77.N/setup/` (N is the host's number). The cable
+  is not locked out by guesses from the Wi-Fi.
 - Keep the provisioning cable disconnected for radio acceptance.
 
 ### After

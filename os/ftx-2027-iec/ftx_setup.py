@@ -124,6 +124,13 @@ MAX_FAILED_LOGINS = 10
 #: table, as no sign-in is checked, so none is counted, past it.
 MAX_FAILED_LOGINS_ALL = 5 * MAX_FAILED_LOGINS
 LOCKOUT_S = 15 * 60
+#: The administration cable (B-39): a laptop on the node's network port takes an
+#: address of its own in 169.254.0.0/16 and reaches the node on 169.254.77.N
+#: (ftx_render.admin_address, templates/uplink.network). The node's answer to
+#: such an address leaves by that port, never to the Wi-Fi, and bridge-filter.nft
+#: drops one on the Wi-Fi besides. A sign-in from it is held to its own limit
+#: only, so guesses from many addresses on the Wi-Fi cannot lock it out.
+ADMIN_CABLE = ipaddress.IPv4Network("169.254.0.0/16")
 #: A wizard session lasts an exercise day.
 SESSION_S = 12 * 3600
 #: The largest form body read. The biggest form is the user list.
@@ -565,6 +572,8 @@ class Gate:
         if pending:
             mine += self.checking.get(client, 0)
             everyone += sum(self.checking.values())
+        if on_admin_cable(client):
+            return mine >= MAX_FAILED_LOGINS  # B-39: the way in for a person there
         return mine >= MAX_FAILED_LOGINS or everyone >= MAX_FAILED_LOGINS_ALL
 
     def locked(self, client: str = "") -> bool:
@@ -2295,6 +2304,14 @@ def write_conf(
         conf / "node.yml", yaml.safe_dump(node, sort_keys=False), public=True
     )
     publish_record(conf / "secrets.env", "".join(f"{k}={v}\n" for k, v in env.items()))
+
+
+def on_admin_cable(address: str) -> bool:
+    """Whether a request comes by the administration cable (ADMIN_CABLE, B-39)."""
+    try:
+        return ipaddress.ip_address(address) in ADMIN_CABLE
+    except ValueError:
+        return False
 
 
 def in_join_network(address: str) -> bool:
@@ -4799,6 +4816,20 @@ class Wizard:
             "</form></details>"
         )
 
+    def cable_address(self) -> str:
+        """Return this node's address on its network port (ftx_render.admin_address)."""
+        import yaml
+
+        render = _load("ftx_render", HERE / "ftx_render.py")
+        index = 1
+        if self.conf is not None:
+            try:
+                node = yaml.safe_load((self.conf / "node.yml").read_text("utf-8"))
+                index = int(node["index"])
+            except (OSError, TypeError, KeyError, ValueError, yaml.YAMLError):
+                pass  # the first node's, which is the host's at the start
+        return f"{render.ADMIN_PREFIX}{index}"
+
     def save_own_package(self, filename: str, data: bytes) -> str:
         """Check and keep the administrator's package; say what happened."""
         try:
@@ -5621,7 +5652,10 @@ def make_handler(wiz: Wizard) -> type:
                     )
                 if sid is None:
                     note = (
-                        f"Too many attempts. Wait {LOCKOUT_S // 60} minutes."
+                        f"Too many attempts. Wait {LOCKOUT_S // 60} minutes, or "
+                        "sign in by cable: connect a laptop to this MULE's "
+                        "network port and open "
+                        f"https://{wiz.cable_address()}/setup/"
                         if wiz.gate.locked(self._client())
                         else "That password is not right."
                     )

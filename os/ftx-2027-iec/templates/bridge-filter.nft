@@ -32,6 +32,13 @@ table bridge ftx_bridge {
         iifname "${ap_interface}" ip saddr ${join_network} drop
         iifname "${ap_interface}" arp saddr ip ${join_network} drop
 
+        # B-39: 169.254.0.0/16 is the administration cable's (ftx_setup
+        # ADMIN_CABLE), where a sign-in is never locked out by guesses from the
+        # Wi-Fi. A phone that takes such an address here is dropped. Without a
+        # DHCP answer it reaches nothing on the node anyway.
+        iifname "${ap_interface}" ip saddr 169.254.0.0/16 drop
+        iifname "${ap_interface}" arp saddr ip 169.254.0.0/16 drop
+
         # mule.local (avahi-daemon.conf): no multicast DNS from another node.
         # Each node answers its own phones, under the same name, so the name
         # never meets itself and is never renamed mule-2.local. nft(8): "Meta

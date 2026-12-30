@@ -320,6 +320,48 @@ def test_guessing_from_many_addresses_still_meets_a_ceiling() -> None:
     assert gate.login("right", "10.78.2.1")
 
 
+def test_a_locked_out_administrator_gets_in_by_the_network_cable() -> None:
+    """B-39: guesses from many Wi-Fi addresses lock everyone out but the cable."""
+    clock = Clock()
+    gate = su.Gate(lambda pw: pw == "right", clock)
+    per = su.MAX_FAILED_LOGINS - 1
+    for n in range(su.MAX_FAILED_LOGINS_ALL // per + 1):
+        for _ in range(per):
+            gate.login("wrong", f"10.78.1.{n}")
+    assert gate.locked("10.78.2.1") and gate.login("right", "10.78.2.1") is None
+    # A laptop on the network port, with the address it takes for itself.
+    cable = "169.254.31.7"
+    assert su.on_admin_cable(cable) and not gate.locked(cable)
+    sid = gate.login("right", cable)
+    assert sid and gate.csrf(sid)
+    # The cable keeps its own limit: guessing there locks that laptop alone.
+    other = "169.254.9.9"
+    for _ in range(su.MAX_FAILED_LOGINS):
+        assert gate.login("wrong", other) is None
+    assert gate.login("right", other) is None
+    assert gate.login("right", "169.254.40.40")
+    # Only that range: a near or a malformed address is the Wi-Fi's.
+    assert not su.on_admin_cable("169.255.0.1") and not su.on_admin_cable("x")
+
+
+def test_the_lockout_says_how_to_get_in_by_cable(tmp_path: Path) -> None:
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)
+    wiz = _wizard(tmp_path, conf, lambda _r: None)
+    port = _serve(wiz)
+    for _ in range(su.MAX_FAILED_LOGINS):
+        _req(port, "POST", "/setup/login", {"password": "no"}, "", "10.77.9.9")
+    body = _req(port, "POST", "/setup/login", {"password": "no"}, "", "10.77.9.9")[2]
+    index = yaml.safe_load((conf / "node.yml").read_text())["index"]
+    assert "sign in by cable" in body
+    assert f"https://169.254.77.{index}/setup/" in body
+    status, headers, _ = _req(
+        port, "POST", "/setup/login", {"password": "right"}, "", "169.254.31.7"
+    )
+    assert status == http.client.SEE_OTHER and "ftxsetup=" in headers["Set-Cookie"]
+
+
 class MeetingFailures(dict[str, list[float]]):
     """A failure table that runs `meanwhile` once, just before one kind of use."""
 

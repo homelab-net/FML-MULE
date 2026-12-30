@@ -1959,6 +1959,11 @@ def test_the_bridge_rule_keeps_phones_out_of_the_node_join_range(
     assert f'iifname "{ap}" arp saddr ip {join} drop' in pre
     # Only the access point's port: a joining node comes in on bat0.
     assert 'iifname "bat0" ip saddr' not in nft
+    # B-39: nor the administration cable's addresses, which no lockout holds.
+    cable = str(_setup_module().ADMIN_CABLE)
+    assert f'iifname "{ap}" ip saddr {cable} drop' in pre
+    assert f'iifname "{ap}" arp saddr ip {cable} drop' in pre
+    assert r.ADMIN_PREFIX.startswith(cable.split(".0.0/")[0] + ".")
 
 
 def test_install_runs_the_bridge_rules_and_mule_local() -> None:
