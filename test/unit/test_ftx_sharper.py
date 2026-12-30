@@ -314,6 +314,18 @@ def test_stop_installs_what_is_finished(tmp_path: Path) -> None:
     assert len(sh.already(root.maps, MAP)[0]) == 5
 
 
+def test_stop_does_not_wait_for_a_slow_service_to_finish_the_square() -> None:
+    asked: list[str] = []
+
+    def slow(url: str, _body: bytes | None = None) -> bytes:
+        asked.append(url)
+        raise TimeoutError
+
+    with pytest.raises(OSError):
+        sh.square((3712, 6250), slow, lambda _s: None, stopped=lambda: len(asked) > 0)
+    assert len(asked) == 1
+
+
 def test_no_internet_waits_and_one_bad_square_does_not(tmp_path: Path) -> None:
     root = Root(tmp_path)
     plan = sh.make_plan(MAP, BOX, {}, limit_gb=5 * SQUARE_GB)
@@ -400,6 +412,18 @@ def test_bad_typing_is_refused_before_anything_starts(
         with pytest.raises(sh.SharperError):
             page.after(MAP, BOX, typed, limit, lambda: False)
     assert page.job is None and not page.later
+
+
+def test_the_page_says_that_it_is_stopping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Root(tmp_path)
+    page = desk(root, monkeypatch)
+    page.job = job(root, sh.make_plan(MAP, BOX, {}))
+    page.job.state["running"] = True
+    assert "Stop (finished" in page.status("c")
+    page.halt()
+    assert "Stopping" in page.status("c") and "<button" not in page.status("c")
 
 
 def test_the_map_already_here_can_be_made_sharper(
