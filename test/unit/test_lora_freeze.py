@@ -456,3 +456,25 @@ def _with_time(xml: bytes, t: float) -> bytes:
     raise_at = int(t // 180.0) * 180
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(1_798_000_000 + raise_at))
     return xml.replace(b"2026-12-30T19:47:22Z", stamp.encode())
+
+
+def test_the_gateway_records_when_its_radio_last_heard_another(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """B-41: what the status page reads to tell a deaf radio from a quiet one."""
+    from pubsub import pub
+
+    path = tmp_path / "radio-heard.json"
+    fw = Firmware()
+    g = radio_gateway(monkeypatch, fw, radio_heard=str(path))
+    g.write_radio_heard()
+    first = json.loads(path.read_text())
+    assert first["heard_monotonic"] is None and first["opened_monotonic"] > 0
+    own = {"fromId": "!0000aaaa", "decoded": {"portnum": "TELEMETRY_APP"}}
+    pub.sendMessage("meshtastic.receive", packet=own, interface=fw)
+    assert g.heard_any is None  # its own radio's reports are not hearing
+    other = {"fromId": "!0000beef", "decoded": {"portnum": "NODEINFO_APP"}}
+    pub.sendMessage("meshtastic.receive", packet=other, interface=fw)
+    g.write_radio_heard()
+    assert json.loads(path.read_text())["heard_monotonic"] == g.heard_any
+    pub.unsubscribe(g.on_rx, "meshtastic.receive")

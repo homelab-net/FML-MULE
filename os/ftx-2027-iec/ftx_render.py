@@ -130,6 +130,8 @@ STANDBY_INDEX = 2
 EPOCH_FILE = "/var/lib/fml-ftx/epoch"
 HANDOVER_FILE = "/run/fml-ftx-gw/handover"
 HEARTBEAT_FILE = "/run/fml-ftx-gw/heartbeat.json"
+#: fml-lora-gw.py --radio-heard, read by ftx_status.py (B-41).
+RADIO_HEARD_FILE = "/run/fml-ftx-gw/radio-heard.json"
 #: Exists while the host's start-up gate has failed (units/ftx-host-gate.service).
 GATE_FAILED_FILE = "/run/fml-ftx-host-gate-failed"
 #: Exists while a running host cannot get its address back (ftx_failover.py, BB-104).
@@ -1091,6 +1093,8 @@ def values_for(
             f" --pli-spacing {LORA_PLI_SPACING_S}"
             " --pins-iphone-only /etc/fml-ftx/pins-iphone-only"
             " --team-marker /etc/fml-ftx/team-marker.json"
+            # When the radio last heard any other, for the status page (B-41).
+            f" --radio-heard {RADIO_HEARD_FILE}"
             + (" --relay-node-positions" if lora.get("relay_node_positions") else "")
         )
         if n.role == "authority" or n.index == STANDBY_INDEX:

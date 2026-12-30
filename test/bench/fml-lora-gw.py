@@ -2853,6 +2853,9 @@ class Gateway:
         # Each phone's last position, and where that puts the nodes.
         self.fixes: dict[str, tuple[str, tuple[float, float, float], float]] = {}
         self.places: dict[str, dict[str, Any]] = {}
+        #: When the radio last heard any other radio, and when it was opened (B-41).
+        self.heard_any: float | None = None
+        self.radio_opened: float | None = None
 
     def relaying(self) -> bool:
         """Whether this gateway relays now (always, unless it is a standby)."""
@@ -2892,6 +2895,8 @@ class Gateway:
 
         def on_rx(packet: dict[str, Any], interface: Any) -> None:  # noqa: ANN401
             packet = with_sender(packet)
+            if packet.get("fromId") not in (None, self.me):
+                self.heard_any = time.monotonic()  # B-41: the radio hears something
             use = channel_use(packet, self.me)
             if use is not None:
                 now = time.monotonic()
@@ -2930,6 +2935,7 @@ class Gateway:
                     to=packet.get("toId"),
                 )
 
+        self.radio_opened = time.monotonic()
         # pypubsub holds listeners by weak reference: without this attribute the
         # closure is collected when radio_up returns and nothing is ever received.
         self.on_rx = on_rx
@@ -3713,6 +3719,20 @@ class Gateway:
             json.dump(rows, f)
         os.replace(tmp, path)
 
+    def write_radio_heard(self) -> None:
+        """Record when the radio last heard another radio, for the status page.
+
+        A standby whose radio hears nothing, say for a lost antenna, also hears no
+        heartbeat, and could take over from a host that is still running (B-41).
+        Monotonic seconds, as heartbeat.json has them: the status page runs on
+        the same node and boot.
+        """
+        path = getattr(self.a, "radio_heard", None)
+        if not path or self.radio_opened is None:
+            return
+        opened, heard = self.radio_opened, self.heard_any
+        self._write_json(path, {"opened_monotonic": opened, "heard_monotonic": heard})
+
     async def watchdog(self) -> None:
         """Tell systemd the event loop still runs; a hang stops the pings.
 
@@ -3768,6 +3788,7 @@ class Gateway:
                 self.write_heard()
             except OSError as e:
                 log("heard list not written", err=str(e)[:120])
+            self.write_radio_heard()
 
     def heartbeat_setup(self, channels: list[tuple[int, int, str]]) -> None:
         """Find the nodes' channel and read the key; without both, no heartbeat.
@@ -4006,6 +4027,7 @@ class Gateway:
         faulthandler.enable(all_threads=True)
         loop, inbox = asyncio.get_running_loop(), asyncio.Queue()
         self.radio_up(loop, inbox)
+        self.write_radio_heard()
         tasks = [
             self.pump_lora(inbox),
             self.keepalive(),
@@ -4116,6 +4138,10 @@ def main() -> None:
         "which carries about twice as many",
     )
     p.add_argument("--heard", help="where to write the TAK users heard on LoRa")
+    p.add_argument(
+        "--radio-heard",
+        help="where to write when the radio last heard another radio (B-41)",
+    )
     p.add_argument(
         "--clock-samples",
         help="as the TAK host, where to write the phones' clock offsets "

@@ -707,6 +707,12 @@ access node's file; the installer configures both gateways.
   switch.
 - **Check it:** `journalctl -u ftx-lora-gw` on node B shows `"failover"` lines
   when it switches, and a `"stats"` line every minute.
+- **A radio that hears nothing** (B-41): node B's status page shows **LoRa radio hears
+  other radios** in red after 10 minutes in which its radio heard no other radio, not
+  even the host's heartbeat. A lost antenna does that. Fix the antenna or radio: until it
+  hears again, node B cannot tell a live host from a lost one and may take over from a
+  host that is still running. A warning only; the takeover rules are unchanged. The host
+  has no such row. *Simulated only.*
 - **Not known yet:** whether ATAK keeps mesh SA on while connected to a server,
   whether iTAK does mesh SA at all, whether a phone with its screen off
   still receives it, and whether ATAK sends a direct chat to the address the

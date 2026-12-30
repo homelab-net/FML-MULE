@@ -322,6 +322,11 @@ def test_an_access_gateway_is_a_multicast_standby(tmp_path: Path) -> None:
     assert f"--multicast-if {b.address}" in unit
     assert f"--standby-while-reachable ots.ftx.lan:{r.TAK_TLS_PORT}" in unit
     assert "--cert" not in unit  # no TAK server session from this node
+    # What the status page reads to warn of a radio that hears nothing (B-41).
+    assert f"--radio-heard {r.RADIO_HEARD_FILE}" in unit
+    assert "--node-name mule-b" in unit  # its answer to an emergency names it
+    status = _load("ftx_status_heard", ROOT / "os" / "ftx-2027-iec" / "ftx_status.py")
+    assert str(status.RADIO_HEARD) == r.RADIO_HEARD_FILE
 
 
 def test_gateway_relays_positions_no_faster_than_the_airtime_budget(

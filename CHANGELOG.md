@@ -29,6 +29,8 @@ this program needs them visible:
   (B-80, `SIMULATED`; untested in every TAK app).
 - The setup page names someone whose radio fills the LoRa channel, by the callsign their
   phone sends, with what to ask of them (B-81, `SIMULATED`).
+- The status page of a node that could take over warns when its LoRa radio has heard no
+  other radio for 10 minutes, as with a lost antenna. A warning only (B-41, `SIMULATED`).
 - An iPhone's cancel of an emergency now crosses LoRa. iTAK gives it the same time as the
   emergency, and the gateway took it for a repeat (BB-120, unit test and a two-radio trial).
 - The last build sprint before the exercise is planned in
