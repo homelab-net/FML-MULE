@@ -372,6 +372,39 @@ def cut_off(
     ]
 
 
+#: Written by the LoRa gateway's ExecStopPost when systemd stopped it because it
+#: stood still or its radio stopped answering (BB-121; fml-lora-gw.py note_stop).
+GW_STOPPED = Path("/var/lib/fml-ftx/gw/stopped.json")
+GW_STOPPED_ROW = "LoRa gateway kept running in the last hour"
+
+
+def gateway_stops(
+    path: Path = GW_STOPPED, now: Callable[[], float] = time.time
+) -> list[dict[str, str]]:
+    """Say when the LoRa gateway last stood still and was started again."""
+    try:
+        record = json.loads(path.read_text("utf-8"))
+        at, count = float(record["at"]), int(record.get("count", 1))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    why = (
+        "its radio stopped answering"
+        if record.get("why") == "radio stuck"
+        else "it stood still"
+    )
+    when = time.strftime("%a %H:%M", time.localtime(at))
+    times = "once" if count == 1 else f"{count} times"
+    return [
+        {
+            "label": GW_STOPPED_ROW,
+            "state": "bad" if 0 <= now() - at < RESTART_WINDOW_S else "ok",
+            "note": f"last stopped {when} node time because {why}, and started "
+            f"again by itself; {times} since installed. Nothing crosses LoRa for "
+            "about a minute each time. journalctl -u ftx-lora-gw names the line",
+        }
+    ]
+
+
 STANDBY_COPY = "Standby holds a copy of the host"
 MAPS_ROW = "Maps on this node"
 MAPS_DIR = Path("/var/lib/fml-ftx/maps")
@@ -712,6 +745,8 @@ def main(argv: list[str]) -> int:
     results += power_row(flags) + temperature_row(thermometer(), flags)
     links = link_checks(peers(node))
     results += cut_off(node, links) + mesh_state(node) + links
+    if node.get("lora"):
+        results += gateway_stops()
     write(node, results, a.out)
     return 0
 

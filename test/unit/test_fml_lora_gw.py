@@ -1481,6 +1481,8 @@ def _gw_with_channels(
         handover_file=str(tmp_path / "ho"),
     )
     g.ch, g.me = 0, "!host0001"
+    # The heartbeat waits for the radio like every other packet (BB-121).
+    g.for_radio, g.radio_sent, g.stats = [], -math.inf, {"overflow": 0, "expired": 0}
     g.heartbeat_setup(channels)
     return g
 

@@ -100,6 +100,7 @@ import asyncio
 import base64
 import configparser
 import copy
+import faulthandler
 import glob
 import hashlib
 import hmac
@@ -108,15 +109,19 @@ import itertools
 import json
 import math
 import os
+import queue
 import random
 import re
 import socket
 import struct
 import sys
+import threading
 import time
+import traceback
 import uuid
 import xml.etree.ElementTree as ET
 import zlib
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -261,9 +266,33 @@ BAD_MESSAGE = (
 #: an event out again by recursion, so a deeply nested one, which fits in one
 #: 142-byte LoRa transfer once compressed, ended the gateway (bug hunt).
 COT_DEPTH_MAX = 32
-# How often the gateway tells systemd it is alive, when started with
-# Type=notify and WatchdogSec= (templates/units/ftx-lora-gw.service).
-WATCHDOG_PING_S = 30.0
+# How often the gateway looks at itself and tells systemd it is alive, when started
+# with Type=notify and WatchdogSec= (templates/units/ftx-lora-gw.service). Quoted
+# from sd_watchdog_enabled(3), systemd 257: "It is recommended that a daemon sends a
+# keep-alive notification message to the service manager every half of the time
+# returned here." 5 s is well inside half of the unit's 45 s.
+WATCHDOG_PING_S = 5.0
+#: A radio call that has not returned after this long is stuck (BB-121): the
+#: gateway names the line it waits on and exits, and systemd starts it again
+#: RestartSec= (10 s) later, about 45 s in all. Twice in one day on the bench the
+#: whole gateway stood for the unit's old 180 s (2026-12-30). An ordinary call
+#: returns in well under a second: the library pauses 0.1 s after each write
+#: (meshtastic 2.7.11, StreamInterface._writeBytes).
+RADIO_STUCK_S = 35.0
+#: How many times a packet the radio refuses is given to it, in all. Each try
+#: waits its turn in the gateway's queue again. An emergency, its answer, the
+#: heartbeat and acknowledgements get many more: with the radio's queue full of
+#: others' packets, three tries were all refused in the first second of the
+#: hour-long run (test_lora_freeze.py). Both are judgements.
+REFUSED_TRIES = 3
+URGENT_TRIES = 60
+#: Packets remembered until the radio answers for them; it answers within a second.
+SENT_MAX = 64
+#: Where RadioThread keeps a packet's tries while it waits on the radio's thread.
+TRIES = "_tries"
+#: Exit status for a stuck radio (EX_IOERR, sysexits.h), so the unit's
+#: ExecStopPost can tell it from the other ways the gateway ends.
+RADIO_STUCK_EXIT = 74
 # Seconds between port 257 packets this gateway sends (the plugin waits 1.6 s
 # at LongFast, getInterPacketDelay).
 FORWARDER_GAP_S = 2.0
@@ -333,6 +362,15 @@ ALERT_PRIORITY = 110
 #: A medevac request: behind an emergency, ahead of chat (medevac.py). The firmware
 #: sorts by the number, so one between two of its own names is in order.
 PRIORITY_MEDEVAC = 105
+#: The answer to an emergency from LoRa: behind emergencies, ahead of medevac
+#: requests and chat (Program Owner, 2026-12-30). Between two of the firmware's own
+#: numbers, so it is sorted where it should be, as PRIORITY_MEDEVAC is.
+PRIORITY_ANSWER = 107
+#: What the relaying node tells the person whose emergency it heard on LoRa, once for
+#: the emergency and once for its end. The first is the Program Owner's wording
+#: (FINAL-SPRINT.md, part 1); the second follows it.
+EMERGENCY_HEARD = "{node} received your emergency. This is not a promise of help."
+EMERGENCY_END_HEARD = "{node} received the end of your emergency."
 #: Per kind of port 257 packet, by its rank in the queue: what the radio is told, and
 #: the places that stay free for what is more urgent.
 RANK_PRIORITY = (ALERT_PRIORITY, PRIORITY_MEDEVAC, PRIORITY_PIN)
@@ -885,6 +923,7 @@ class LoraOut:
     apps: tuple[str, ...] = atak_forwarder.BOTH_APPS  # kind "cot": whose form
     urgent: bool = False  # kind "cot": an emergency, ahead of everything waiting
     medevac: bool = False  # next after an emergency, whatever its kind
+    answer: bool = False  # the answer to an emergency: behind it, ahead of chat
 
     @property
     def rank(self) -> int:
@@ -941,6 +980,10 @@ class Translator:
     loopback_phones: bool = False
     # The name on a notice to a sender whose message did not go out.
     own_callsign: str = "FML gateway"
+    #: The node's own name, in its answer to an emergency ("mule-1").
+    own_name: str = "This MULE"
+    #: uid -> the state of its emergency last answered (True: its end).
+    answered: dict[str, bool] = field(default_factory=dict)
     roster: dict[str, str] = field(default_factory=dict)  # uid -> uid (IP side)
     # uid -> (address, port) a phone named in its SA for its direct messages
     endpoints: dict[str, tuple[str, int]] = field(default_factory=dict)
@@ -1345,13 +1388,35 @@ class Translator:
         self.alerts.from_tak(uid, tak_alerts.is_cancel(ev), when, out, now)
         return list(self.alerts.ready(now))
 
-    def _lora_alert(self, ev: ET.Element, uid: str, m: LoraIn, now: float) -> Action:
+    def _lora_alert(
+        self, ev: ET.Element, uid: str, m: LoraIn, now: float
+    ) -> list[Action]:
         when = tak_alerts.event_time(ev)
         if when is None:
-            return Refused("an emergency from LoRa without a time")
-        if not self.alerts.from_lora(uid, tak_alerts.is_cancel(ev), when, now):
-            return Refused("repeat of an emergency already relayed")
-        return TakOut(ET.tostring(ev), "", m.callsign)
+            return [Refused("an emergency from LoRa without a time")]
+        cancel = tak_alerts.is_cancel(ev)
+        if not self.alerts.from_lora(uid, cancel, when, now):
+            return [Refused("repeat of an emergency already relayed")]
+        return [TakOut(ET.tostring(ev), "", m.callsign), *self._answer(ev, uid, m)]
+
+    def _answer(self, ev: ET.Element, uid: str, m: LoraIn) -> list[Action]:
+        """Tell the person on LoRa that this node heard their emergency, or its end.
+
+        A direct chat to the radio it came from, with the person's callsign in
+        ``GeoChat.to`` as every chat to LoRa has (FML-ADR-070). A phone with its own
+        radio shows it; a node that relayed it for a phone on its Wi-Fi passes it
+        on to that phone, as it does any chat to someone there. Once for each
+        state: the same emergency heard again is not answered again.
+        """
+        cancel = tak_alerts.is_cancel(ev)
+        if self.answered.get(uid) == cancel:
+            return []
+        remember(self.answered, uid, cancel)
+        name = tak_alerts.person(ev) or m.callsign
+        said = EMERGENCY_END_HEARD if cancel else EMERGENCY_HEARD
+        text = said.format(node=self.own_name)
+        outs = self._lora_chat(m.node, self.own_name, name, text, self.own_uid)
+        return [replace(o, answer=True) if isinstance(o, LoraOut) else o for o in outs]
 
     # Pins, both ways (FTX backlog B-20) --------------------------------------
 
@@ -1375,7 +1440,7 @@ class Translator:
         if contact is not None:
             contact.attrib.pop("endpoint", None)  # or TAK lists it as a person
         if urgent:
-            return [self._lora_alert(ev, uid, m, now)]
+            return self._lora_alert(ev, uid, m, now)
         if self._pin_repeat(ev, uid, now, from_lora=True):
             return [Refused("repeat of a pin already relayed")]
         self.pin_waiting.pop(uid, None)  # an older version waiting to go out
@@ -1886,6 +1951,8 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
 
 def priority_of(out: LoraOut) -> int:
     """Return the rank of a chat or position on the air."""
+    if out.answer:
+        return PRIORITY_ANSWER
     if out.kind != "pli":
         return PRIORITY_MEDEVAC if out.medevac else PRIORITY_CHAT
     is_mule = out.uid.startswith(PLACE_PREFIX)
@@ -1902,6 +1969,10 @@ def channel_use(packet: dict[str, Any], me: str) -> float | None:
     if packet.get("fromId") != me or "deviceMetrics" not in sent:
         return None
     return float(sent["deviceMetrics"].get("channelUtilization", 0.0))
+
+
+#: Where a held packet keeps how many radio places it leaves free (Gateway.to_radio).
+LEAVE = "_leave"
 
 
 def urgency(held: tuple[float, bytes, dict[str, Any]]) -> int:
@@ -1935,6 +2006,47 @@ def sd_notify(message: str, env: dict[str, str] | None = None) -> bool:
     return True
 
 
+def watchdog_times(env: Mapping[str, str]) -> tuple[float, float | None]:
+    """Return how often to ping systemd, and after how long a still loop dumps.
+
+    systemd.service(5), WatchdogSec=: "The time configured here will be passed to
+    the executed service process in the WATCHDOG_USEC= environment variable." With
+    none, nobody is watching, and nothing is dumped.
+    """
+    try:
+        limit = int(env.get("WATCHDOG_USEC", "")) / 1e6
+    except ValueError:
+        return WATCHDOG_PING_S, None
+    if limit <= 0:
+        return WATCHDOG_PING_S, None
+    return min(WATCHDOG_PING_S, limit / 3), limit * 2 / 3
+
+
+#: What the unit's ExecStopPost records, by systemd.exec(5)'s $SERVICE_RESULT
+#: ("watchdog: Watchdog keep-alive ping was enabled for the service, but the
+#: deadline was missed.") and $EXIT_STATUS ("the numeric exit code formatted as
+#: string if $EXIT_CODE is exited").
+STOPS = {"watchdog": "the gateway stood still", str(RADIO_STUCK_EXIT): "radio stuck"}
+
+
+def note_stop(path: str, env: dict[str, str], wall: float) -> dict[str, Any] | None:
+    """Record a stop by the watchdog or by a stuck radio, for the status page."""
+    why = STOPS.get(env.get("SERVICE_RESULT", ""))
+    if why is None and env.get("EXIT_CODE") == "exited":
+        why = STOPS.get(env.get("EXIT_STATUS", ""))
+    if why is None:
+        return None
+    try:
+        count = int(json.loads(Path(path).read_text("utf-8")).get("count", 0))
+    except (OSError, ValueError, AttributeError, TypeError):
+        count = 0
+    record = {"at": int(wall), "why": why, "count": count + 1}
+    tmp = f"{path}.new"
+    Path(tmp).write_text(json.dumps(record) + "\n", "utf-8")
+    os.replace(tmp, path)
+    return record
+
+
 def task_ended(task: asyncio.Task) -> None:
     """Exit when a background task fails, so systemd starts the gateway again."""
     if task.cancelled() or task.exception() is None:
@@ -1943,6 +2055,165 @@ def task_ended(task: asyncio.Task) -> None:
     log("task failed", task=name, err=repr(task.exception())[:200])
     sys.stdout.flush()
     os._exit(TASK_FAILED_EXIT)
+
+
+class RadioThread:
+    """The radio library's calls, made on a thread of their own (BB-121).
+
+    The event loop hands a packet over and goes on. It never waits for the radio,
+    so a radio that does not answer stops only this thread, and the gateway sees
+    how long it has waited (``stuck_s``) and on which line (``where``).
+
+    Two places in the library can hold a caller without limit (meshtastic 2.7.11,
+    pyserial 3.5). Which one stopped the gateway on 2026-12-30 is not known; the
+    next ``radio stuck`` line in the log names it.
+
+    1. A full radio. mesh_interface.py, MeshInterface._sendToRadio::
+
+           while not self._queueHasFreeSpace():
+               logger.debug("Waiting for free space in TX Queue")
+               time.sleep(0.5)
+
+       ``_queueHasFreeSpace`` reads ``self.queueStatus.free``, which each packet
+       lowers (``_queueClaim``) and only the radio's answer, read on the library's
+       reader thread, sets again (``_handleQueueStatusFromRadio``). Firmware
+       2.7.26 answers each packet it is given, and by itself only once a full
+       queue has room again (src/mesh/MeshService.cpp, MeshService::loop, ``if
+       (lastQueueStatus.free == 0)``). A radio that cannot get on the air keeps
+       its queue full, and the caller waits for as long as that lasts.
+    2. A radio that stops reading its USB line. serial_interface.py opens the
+       port with ``write_timeout=0``, and pyserial's serialposix.py,
+       Serial.write, then retries ``n = os.write(self.fd, d)`` for as long as
+       the line takes nothing, ignoring ``errno.EAGAIN``; ``flush`` is
+       ``termios.tcdrain(self.fd)``.
+
+    The heartbeat and acknowledgements used to call sendData() on the event
+    loop with no check of the radio's room at all.
+
+    A packet a full radio refuses is lost without a word: the library drops it
+    (``if queueStatus.res: return``), and the firmware makes room only by
+    dropping a lower-priority packet of the radio's own, never one it relays for
+    others (MeshPacketQueue::replaceLowerPriorityPacket skips a packet with
+    ``tx_after``). On a busy channel the radio's queue fills with others'
+    packets the library is never told of. So the radio's refusals are read
+    here, and the gateway gives each refused packet back to its own queue
+    (``take_refused``), up to REFUSED_TRIES times.
+    """
+
+    def __init__(
+        self,
+        iface: Any,  # noqa: ANN401 (a meshtastic interface)
+        clock: Any = time.monotonic,  # noqa: ANN401
+        start: bool = True,
+    ) -> None:
+        """Hold the interface, and start the thread that calls it."""
+        self.iface = iface
+        self.clock = clock
+        self.calls: queue.SimpleQueue[tuple[bytes, dict[str, Any]]] = (
+            queue.SimpleQueue()
+        )
+        self.lock = threading.Lock()
+        self.waiting = 0  # handed over and not yet sent
+        self.busy_since: float | None = None
+        self.failed = 0
+        #: packet id -> what was sent, and how many times, until the radio answers
+        self.sent: dict[int, tuple[bytes, dict[str, Any], int]] = {}
+        self.refused_ids: set[int] = set()  # refused before sendData() returned
+        self.refused: list[tuple[bytes, dict[str, Any], int]] = []
+        heard = getattr(iface, "_handleQueueStatusFromRadio", None)
+        if callable(heard):
+
+            def answered(status: Any) -> None:  # noqa: ANN401 (mesh_pb2.QueueStatus)
+                heard(status)
+                if status.res and status.mesh_packet_id:
+                    self.note_refused(status.mesh_packet_id)
+
+            # The reader thread calls it by this name for every answer
+            # (MeshInterface._handleFromRadio).
+            iface._handleQueueStatusFromRadio = answered
+        self.thread = threading.Thread(target=self.run, name="radio", daemon=True)
+        if start:
+            self.thread.start()
+
+    def __getattr__(self, name: str) -> Any:  # noqa: ANN401
+        """Everything but sending is the library's own (nodes, channels, status)."""
+        return getattr(self.__dict__["iface"], name)
+
+    def sendData(self, payload: bytes, tries: int = 0, **kw: Any) -> None:  # noqa: ANN401
+        """Hand one packet to the radio's thread; never waits."""
+        with self.lock:
+            self.waiting += 1
+        self.calls.put((payload, {**kw, TRIES: tries}))
+
+    def note_refused(self, pid: int) -> None:
+        """On the reader thread: the radio had no room for this packet."""
+        with self.lock:
+            item = self.sent.pop(pid, None)
+            if item is None:
+                self.refused_ids.add(pid)  # its sendData() has not returned yet
+                return
+            self._again(item)
+
+    def _again(self, item: tuple[bytes, dict[str, Any], int]) -> None:
+        payload, kw, tries = item
+        urgent = int(kw.get("priority", PRIORITY_ANSWER)) >= PRIORITY_ANSWER
+        if tries + 1 >= (URGENT_TRIES if urgent else REFUSED_TRIES):
+            log("radio refused a packet", tries=tries + 1, given_up=True)
+            return
+        self.refused.append((payload, kw, tries + 1))
+
+    def take_refused(self) -> list[tuple[bytes, dict[str, Any], int]]:
+        """Return the packets the radio refused, to be sent again."""
+        with self.lock:
+            out, self.refused = self.refused, []
+        return out
+
+    def ready(self) -> bool:
+        """Whether everything handed over has gone to the radio."""
+        with self.lock:
+            return self.waiting == 0
+
+    def stuck_s(self, now: float) -> float:
+        """How long the call to the radio now running has taken; 0 when idle."""
+        with self.lock:
+            since = self.busy_since
+        return 0.0 if since is None else max(0.0, now - since)
+
+    def where(self) -> list[str]:
+        """Return the radio thread's stack, innermost line last."""
+        frame = sys._current_frames().get(self.thread.ident or -1)
+        if frame is None:
+            return []
+        return [line.strip() for line in traceback.format_stack(frame)]
+
+    def run(self) -> None:
+        """Send what the event loop hands over, one packet at a time."""
+        while True:
+            self.send_one(*self.calls.get())
+
+    def send_one(self, payload: bytes, kw: dict[str, Any]) -> None:
+        """Give the library one packet; a failure costs only that packet."""
+        with self.lock:
+            self.busy_since = self.clock()
+        tries = kw.pop(TRIES, 0)
+        try:
+            packet = self.iface.sendData(payload, **kw)
+            pid = getattr(packet, "id", 0)
+            with self.lock:
+                if pid in self.refused_ids:
+                    self.refused_ids.discard(pid)
+                    self._again((payload, kw, tries))
+                elif pid:
+                    self.sent[pid] = (payload, kw, tries)
+                    while len(self.sent) > SENT_MAX:
+                        self.sent.pop(next(iter(self.sent)))
+        except Exception as e:  # the library raises its own and OSError
+            self.failed += 1
+            log("radio send failed", err=repr(e)[:120])
+        finally:
+            with self.lock:
+                self.busy_since = None
+                self.waiting -= 1
 
 
 EVENT_END = b"</event>"
@@ -2522,6 +2793,7 @@ class Gateway:
         self.a = a
         self.tr = Translator(a.uid, frozenset(a.room), a.lora_format, a.pli_interval)
         self.tr.pli_spacing_s = getattr(a, "pli_spacing", 0.0)
+        self.tr.own_name = getattr(a, "node_name", None) or self.tr.own_name
         self.multicast = getattr(a, "tak", "server") == "multicast"
         if self.multicast:
             # Phones send remote contacts' direct messages here (DIRECT_PORT).
@@ -2582,7 +2854,10 @@ class Gateway:
         from meshtastic.serial_interface import SerialInterface
         from pubsub import pub
 
-        self.iface = SerialInterface(self.a.dev or glob.glob("/dev/ttyACM*")[0])
+        # Never called on the event loop (BB-121): RadioThread says why.
+        self.iface = RadioThread(
+            SerialInterface(self.a.dev or glob.glob("/dev/ttyACM*")[0])
+        )
         self.ch = select_channel(
             [
                 (c.index, c.role, c.settings.name, bytes(c.settings.psk))
@@ -2666,9 +2941,12 @@ class Gateway:
         got = self.forwarder.add(f.payload, f.node, time.monotonic())
         if got.reply is not None:
             # The sender retries up to three times without this
-            # (FountainChunkManager.sendTransfer, GenericCoTHandler).
-            self.iface.sendData(
+            # (FountainChunkManager.sendTransfer, GenericCoTHandler). It may take
+            # the reserve, but waits like everything else (BB-121).
+            self.to_radio(
+                time.monotonic(),
                 got.reply,
+                leave=0,
                 destinationId=f.node,
                 portNum=atak_forwarder.PORT,
                 channelIndex=self.ch,
@@ -2705,7 +2983,11 @@ class Gateway:
         """Whether a packet can go now, leaving some places free and not blocking.
 
         An emergency leaves none, chat and positions the reserve, and pins more.
+        Nothing goes while the radio's thread still holds a packet (BB-121).
         """
+        ready = getattr(self.iface, "ready", None)
+        if callable(ready) and not ready():
+            return False
         status = getattr(self.iface, "queueStatus", None)
         if status is None:
             return True  # not reported yet; sendData() does not wait either
@@ -2716,8 +2998,20 @@ class Gateway:
         wait = RADIO_RETRY_S if status.free > 1 else LAST_PLACE_S
         return status.free > spare and now - self.radio_sent >= wait
 
-    def to_radio(self, now: float, payload: bytes, **kw: Any) -> None:  # noqa: ANN401
-        """Send a packet, or hold it while the radio has no room."""
+    def to_radio(
+        self,
+        now: float,
+        payload: bytes,
+        leave: int = RADIO_RESERVE,
+        **kw: Any,  # noqa: ANN401
+    ) -> None:
+        """Send a packet, or hold it while the radio has no room.
+
+        ``leave`` is how many places in the radio it leaves free: the heartbeat and
+        acknowledgements may take the reserve, which is kept for them.
+        """
+        if leave != RADIO_RESERVE:
+            kw[LEAVE] = leave
         if len(self.for_radio) >= QUEUE_MAX:
             least = min(self.for_radio, key=urgency)
             self.for_radio.remove(least)
@@ -2738,12 +3032,34 @@ class Gateway:
             self.stats["expired"] += gone
             log("lora dropped (held too long)", count=gone, limit_s=QUEUE_AGE_S)
         self.for_radio = kept
-        while self.for_radio and self.radio_room(now):
-            first = max(self.for_radio, key=urgency)  # the oldest of the most urgent
+        again = getattr(self.iface, "take_refused", None)
+        for payload, kw, tries in again() if callable(again) else ():
+            # The most urgent may take the reserve, as when it first went.
+            urgent = int(kw.get("priority", PRIORITY_ANSWER)) >= PRIORITY_ANSWER
+            held = {**kw, TRIES: tries} | ({LEAVE: 0} if urgent else {})
+            self.for_radio.append((now, payload, held))
+            log("lora sent again (radio full)", tries=tries)
+        while True:
+            # The oldest of the most urgent that has room: the heartbeat and
+            # acknowledgements may take the reserve, so they pass a chat that waits.
+            first = next(
+                (
+                    h
+                    for h in sorted(self.for_radio, key=urgency, reverse=True)
+                    if self.radio_room(now, h[2].get(LEAVE, RADIO_RESERVE))
+                ),
+                None,
+            )
+            if first is None:
+                return
             self.for_radio.remove(first)
-            _, payload, kw = first
             self.radio_sent = now
-            self.iface.sendData(payload, **kw)
+            kw = {k: v for k, v in first[2].items() if k not in (LEAVE, TRIES)}
+            tries = first[2].get(TRIES)
+            if tries is None:
+                self.iface.sendData(first[1], **kw)
+            else:
+                self.iface.sendData(first[1], tries=tries, **kw)
 
     async def radio_send(self) -> None:
         """Keep sending held packets as the radio makes room."""
@@ -3350,11 +3666,40 @@ class Gateway:
         os.replace(tmp, path)
 
     async def watchdog(self) -> None:
-        """Tell systemd the event loop still runs; a hang stops the pings."""
+        """Tell systemd the event loop still runs; a hang stops the pings.
+
+        Each ping also puts off faulthandler's dump of every thread's stack, so
+        an event loop that stands writes where it stands to the journal before
+        systemd ends it (BB-121). Quoted from the Python 3.13 documentation,
+        faulthandler.dump_traceback_later: "If the function is called twice, the
+        new call replaces previous parameters and resets the timeout." and "This
+        function is implemented using a watchdog thread."
+        """
+        ping, dump = watchdog_times(os.environ)
         sd_notify("READY=1")
         while True:
+            self.check_radio(time.monotonic())
             sd_notify("WATCHDOG=1")
-            await asyncio.sleep(WATCHDOG_PING_S)
+            if dump is not None:
+                faulthandler.dump_traceback_later(dump)
+            await asyncio.sleep(ping)
+
+    def check_radio(self, now: float) -> None:
+        """End the gateway, naming where, when a radio call has not returned."""
+        stuck = getattr(getattr(self, "iface", None), "stuck_s", None)
+        if not callable(stuck):
+            return
+        waited = stuck(now)
+        if waited < RADIO_STUCK_S:
+            return
+        log(
+            "radio stuck",
+            waited_s=round(waited),
+            where=self.iface.where()[-6:],
+            exit=RADIO_STUCK_EXIT,
+        )
+        sys.stdout.flush()
+        getattr(self, "exit", os._exit)(RADIO_STUCK_EXIT)
 
     async def report(self) -> None:
         """Log counters and refresh the heard list every 60 s."""
@@ -3545,7 +3890,8 @@ class Gateway:
         """Put one host heartbeat on the nodes' channel, if there is one."""
         if getattr(self, "nodes_ch", None) is None:
             return
-        self.iface.sendData(
+        self.to_radio(
+            time.monotonic(),
             heartbeat_payload(
                 self.own_epoch(),
                 state,
@@ -3554,6 +3900,7 @@ class Gateway:
                 self.next_heartbeat_seq(),
                 blocked_digest(getattr(self.a, "blocked_map", None)),
             ),
+            leave=0,
             destinationId="^all",
             portNum=HEARTBEAT_PORT,
             channelIndex=self.nodes_ch,
@@ -3603,6 +3950,12 @@ class Gateway:
 
     async def run(self) -> None:
         """Run until killed, reconnecting across authority swaps."""
+        # Quoted from the Python 3.13 documentation, faulthandler.enable: "install
+        # handlers for the SIGSEGV, SIGFPE, SIGABRT, SIGBUS and SIGILL signals to
+        # dump the Python traceback. If all_threads is True, produce tracebacks
+        # for every running thread." systemd's watchdog sends SIGABRT, so the
+        # journal names the line every thread was on (BB-121).
+        faulthandler.enable(all_threads=True)
         loop, inbox = asyncio.get_running_loop(), asyncio.Queue()
         self.radio_up(loop, inbox)
         tasks = [
@@ -3675,6 +4028,10 @@ def main() -> None:
     )
     p.add_argument("--dev", default=None)
     p.add_argument("--callsign", default="FML-GW")
+    p.add_argument(
+        "--node-name",
+        help='this node\'s name, as its answer to an emergency gives it ("mule-1")',
+    )
     p.add_argument("--uid", default="fml-bench-gw")
     p.add_argument(
         "--room",
@@ -3753,7 +4110,16 @@ def main() -> None:
     p.add_argument("--handover-file", help="if it exists, send handover heartbeats")
     p.add_argument("--gate-failed-file", help="send no heartbeat while this exists")
     p.add_argument("--address-lost-file", help="send no heartbeat while this exists")
+    p.add_argument(
+        "--note-stop",
+        metavar="FILE",
+        help="record in FILE why systemd stopped the gateway, then exit "
+        "(the unit's ExecStopPost)",
+    )
     a = p.parse_args()
+    if a.note_stop:
+        note_stop(a.note_stop, dict(os.environ), time.time())
+        return
     a.room = a.room or [ALL_CHAT]
     if a.tak == "server" and not (a.cert and a.key and a.ca):
         p.error("server mode needs --cert, --key and --ca")

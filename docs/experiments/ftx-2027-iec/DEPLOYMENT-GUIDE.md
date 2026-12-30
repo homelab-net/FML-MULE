@@ -754,6 +754,21 @@ Settings, TAK Server:
   the MULE by cable (Map settings, Import MBTiles) and shows radio positions on it; TAK users
   relayed from the server show in iTAK, not in the Meshtastic app.
 
+**The answer to an emergency from LoRa** (*simulated only*). When someone off the
+Wi-Fi raises an emergency and it reaches a node by LoRa, the node that relays it sends
+that person one direct message, "mule-1 received your emergency. This is not a promise
+of help.", with its own name. Ending it gets "mule-1 received the end of your
+emergency." Each is sent once, however often the emergency is heard, behind emergencies
+and ahead of chat. A person on another node's Wi-Fi gets it there as a direct message.
+It says only that a node heard it; nobody may have read it yet. **No answer in 30
+seconds: send it again, and use your voice radio.** iTAK sends an emergency once and
+does not repeat it; on 2026-12-30 one of four was lost.
+
+| App | Answer shown |
+| --- | --- |
+| ATAK, iTAK, WinTAK, TAK Aware, TAKX | Untested on a phone. `SIMULATED` for the gateway's side only |
+| Browser map | Not sent: someone on the browser map is on the Wi-Fi, not LoRa |
+
 **Emergencies over LoRa** (*simulated only*). When someone raises an emergency in TAK,
 the gateway sends it at once, ahead of the chats, pins and positions that wait, and
 again after 15 seconds and after a minute. The other nodes show it once. Ending it goes
@@ -1458,8 +1473,14 @@ met hardware.
   another on the same driver, is plugged back in (`SIMULATED`: a container with
   systemd and udev, no radio). A supplicant that crashes is still restarted
   after 5 seconds, and one stopped by hand stays stopped.
-- **The gateway hangs:** it stops telling systemd it is alive, and systemd
-  restarts it within 3 minutes.
+- **The gateway hangs** (BB-121): it starts again by itself in about 45 seconds,
+  and nothing crosses LoRa meanwhile. Its radio works on a thread of its own, so a
+  radio that stops answering no longer stops the rest. The log line `radio stuck`
+  names the line it waited on, and if the gateway itself stood still, the journal
+  holds every thread's stack: `journalctl -u ftx-lora-gw`. The status page shows
+  **LoRa gateway kept running in the last hour** in red for an hour after each,
+  with when and why. Twice on 2026-12-30 it stood for three minutes; the cause is
+  not proven yet (`BENCH-BUGS-2026-12-21.md`, BB-121). *Simulated only.*
 - **The TAK server hangs but keeps running:** the host checks its connection
   and web ports every 30 seconds and restarts the stuck process after about 90
   seconds of silence. The status page shows "No TAK restarts in the last hour"

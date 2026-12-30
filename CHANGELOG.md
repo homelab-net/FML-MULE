@@ -16,6 +16,17 @@ this program needs them visible:
 
 ### Emergencies over LoRa
 
+- The LoRa gateway no longer waits for its radio: the radio works on a thread of its own,
+  and the heartbeat and acknowledgements wait for a free place like everything else. A radio
+  that stops answering is named in the log with the line it waited on, and the gateway starts
+  again in about 45 seconds, not 3 minutes. The status page says when it last happened. The
+  cause of the two stops of 2026-12-30 is not proven yet (BB-121, `SIMULATED`).
+- A packet the gateway's radio refused because it was full was lost without a word. It is
+  now sent again: emergencies, their answers and the heartbeat up to 60 times (BB-122,
+  `SIMULATED`).
+- Someone who raises an emergency over LoRa gets one answer from the node that relays it,
+  "mule-1 received your emergency. This is not a promise of help.", and one for its end
+  (B-80, `SIMULATED`; untested in every TAK app).
 - An iPhone's cancel of an emergency now crosses LoRa. iTAK gives it the same time as the
   emergency, and the gateway took it for a repeat (BB-120, unit test and a two-radio trial).
 - The last build sprint before the exercise is planned in

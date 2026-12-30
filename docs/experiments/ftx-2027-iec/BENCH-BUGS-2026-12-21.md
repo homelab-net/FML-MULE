@@ -60,6 +60,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-119 | Serious | Ticked places did not count in the order of the sharper pictures |
 | [x] | BB-120 | Blocker | An iPhone could raise an emergency over LoRa but not end it |
 | [ ] | BB-121 | Blocker | The LoRa gateway stopped for three minutes, twice in one day |
+| [ ] | BB-122 | Serious | A packet the gateway's radio refused was lost without a word |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1034,6 +1035,46 @@ and "7 h ago" beside their names.
   included, and no page says so.
 - **Evidence:** one node, 2026-12-30, at 11:06 with the installed program and at 13:47:51 with
   the newer one. Both times systemd's watchdog started it again after 180 s.
-- **Cause:** open. The suspect and what speaks for it are in
-  [the handoff](FINAL-SPRINT-HANDOFF.md#the-freeze-in-detail).
-- **Fix:** open, part 1 of [the final sprint](FINAL-SPRINT.md).
+- **Cause:** not proven; two suspects, both read from the code that runs and both
+  reproduced against stand-ins (`SIMULATED`). Every call to the radio was made on the
+  gateway's main loop, and two places below it can hold a call without limit:
+  - meshtastic 2.7.11, `MeshInterface._sendToRadio`, waits in `time.sleep(0.5)` for as
+    long as the radio reports no free place. Firmware 2.7.26 reports a place again only
+    once one is free (`MeshService::loop`), so a radio that cannot get on the air holds
+    the caller. The heartbeat and the acknowledgements were sent with no check of the
+    radio's room at all. Shown with the real library and a stand-in that answers as the
+    firmware's source does (`test_lora_freeze.py`).
+  - pyserial 3.5, `Serial.write`, retries for as long as the USB line takes nothing,
+    because the library opens it with `write_timeout=0`. Shown with the real library on
+    a serial line that nobody reads.
+  - The handoff's third idea, a TAK client that does not read, cannot stop the main
+    loop: that write waits with `await`, and the watchdog kept pinging through it.
+  - Not the cause, though first suspected here: the library does not send old packets
+    again with each new one. Its code keeps a packet only until the call that sent it
+    ends, and a test written for that idea failed.
+- **Fix:** the radio's calls run on a thread of their own, so the main loop never waits
+  for the radio. Every packet, the heartbeat and acknowledgements included, waits its
+  turn and for a free place. A call that has not returned after 35 s writes
+  `radio stuck` to the log with the line it waits on, and the gateway starts again
+  10 s later. The watchdog is 45 s, not 180 s; before it ends the gateway, every
+  thread's stack goes to the journal. The status page says when it last happened and
+  why.
+- **Retest:** `SIMULATED`. `test_the_gateway_never_waits_for_the_radio` fails without
+  the fix. An hour in simulated time with a full radio, which for 50 s in every 10
+  minutes gets nothing on the air: no stall, and each of 20 emergencies and 20 ends
+  answered once. Open: the overnight run on both nodes, and the next stop's log line.
+
+## BB-122: A packet the gateway's radio refused was lost without a word
+
+- **What the person would see:** an emergency, an answer or a chat sometimes does not
+  go out on LoRa, and nothing says so.
+- **Evidence:** found while building BB-121's test, from the firmware's source: a full
+  queue drops a packet of the radio's own of lower priority to make room, but never one
+  it relays for others (`MeshPacketQueue::replaceLowerPriorityPacket`). On a busy
+  channel the queue fills with others' packets the gateway is never told of. The
+  library then drops the refused packet (`if queueStatus.res: return`).
+- **Fix:** the gateway reads the radio's refusals and puts each refused packet back in
+  its own queue: an emergency, its answer, the heartbeat and acknowledgements up to 60
+  times, anything else 3 times.
+- **Retest:** `SIMULATED`, in the same simulated hour: with three tries for all, the
+  answer to the first emergency was lost.

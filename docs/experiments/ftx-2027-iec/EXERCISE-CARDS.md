@@ -88,6 +88,9 @@ Only if the administrator turned it on. One person shares at a time.
 - Out of Wi-Fi range, positions and chat still reach the team over the radio,
   at most one position every two minutes. The first can take three minutes
   after you leave the Wi-Fi.
+- **Emergency over the radio:** a node that hears it sends you "mule-1 received
+  your emergency. This is not a promise of help." **No answer in 30 seconds:
+  send it again, and use your voice radio.** Ending it gets an answer too.
 
 ### When something goes wrong
 
