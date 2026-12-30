@@ -109,6 +109,9 @@ PROBE_HOSTS = (
 
 #: A map id becomes a URL path segment and a Martin source id.
 MAP_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+#: A map that only sharpens another (ftx_sharper.py). It is served and copied to
+#: the other nodes like any map, and left out of every list a person sees.
+ADDON_PATTERN = re.compile(r"^aor-\d{6}-\d{4}-close[1-9]$")
 
 #: Where the LoRa gateway opens its radio. ftx_radio.py ensure (RADIO_LINK
 #: there) points it at the plugged-in radio before each start (backlog B-22).
@@ -614,6 +617,11 @@ def resolve_maps(deployment: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def to_look_at(maps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the maps a person can choose: all but the add-ons."""
+    return [m for m in maps if not ADDON_PATTERN.fullmatch(str(m["id"]))]
+
+
 def check_map_stores(maps: list[dict[str, Any]], maps_dir: Path) -> None:
     """Refuse a map whose MBTiles disagrees with what the deployment says.
 
@@ -1036,7 +1044,7 @@ def values_for(
             f"(zoom {m['min_zoom']}-{m['max_zoom']}): "
             f'<a href="/sources/{m["id"]}.xml">live map for ATAK and iTAK</a>'
             f"<br><small>{html.escape(str(m['attribution']))}</small></li>"
-            for m in maps
+            for m in to_look_at(maps)
         )
         or "<li>No maps are loaded on this node yet.</li>"
     )
@@ -1145,8 +1153,8 @@ def values_for(
         "dns_servers": dns,
         "martin_sources": martin_sources or "{}",
         "map_rows": map_rows,
-        "map_steps_iphone": map_steps(maps, "iphone"),
-        "map_steps_android": map_steps(maps, "android"),
+        "map_steps_iphone": map_steps(to_look_at(maps), "iphone"),
+        "map_steps_android": map_steps(to_look_at(maps), "android"),
         "deployment_name": deployment.get("name", "exercise"),
         "style": ftx_look.STYLE,
         "brand": ftx_look.BRAND,
@@ -1325,7 +1333,7 @@ def render(
         p.write_text(secrets[NODES_SECRET] + "\n", "utf-8")
         p.chmod(0o600)
         written.append(p)
-    for m in maps:
+    for m in to_look_at(maps):
         p = out / "var/lib/fml-ftx/www/sources" / f"{m['id']}.xml"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(map_source_xml(m, deployment["domain"]), "utf-8")
@@ -1358,7 +1366,7 @@ def render(
                 "authority": str(n.authority),
                 "network": str(n.network),
                 "domain": deployment["domain"],
-                "maps": [m["id"] for m in maps],
+                "maps": [m["id"] for m in to_look_at(maps)],
                 "lora": bool(n.lora_device),
                 # The interfaces install.sh starts wpa_supplicant@ on (B-13).
                 "mesh_links": [x["interface"] for x in links],

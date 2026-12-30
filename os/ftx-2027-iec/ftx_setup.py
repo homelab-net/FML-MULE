@@ -1416,8 +1416,12 @@ def publish_manifest(maps_dir: Path, entries: list[dict[str, Any]]) -> None:
                 **({"pull": recipe} if recipe else {}),
             }
         )
+    # The browser map lists "sources" when there are any (patch-ots-map.mjs): every
+    # map but the add-ons, which nobody chooses. Other nodes copy all of "maps".
+    shown = [m for m in files if not ftx_sharper.ADDON.fullmatch(str(m["id"]))]
+    listed = {"maps": files} | ({"sources": shown} if shown != files else {})
     tmp = maps_dir / "manifest.json.new"
-    tmp.write_text(json.dumps({"maps": files}, indent=1))
+    tmp.write_text(json.dumps(listed, indent=1))
     os.replace(tmp, maps_dir / "manifest.json")
 
 
@@ -1734,6 +1738,8 @@ import ftx_person  # noqa: E402
 import ftx_places  # noqa: E402
 import ftx_points  # noqa: E402
 import ftx_radio  # noqa: E402
+import ftx_sharper  # noqa: E402
+import ftx_sharper_page  # noqa: E402
 import ftx_start_page  # noqa: E402
 from ftx_ap import (  # noqa: E402
     AP_OPEN,
@@ -3106,6 +3112,14 @@ class Wizard:
         #: on Start cannot both pass the check (finding setup-3).
         self.pull_lock = threading.Lock()
         self.plan: dict[str, Any] | None = None
+        self.sharper = ftx_sharper_page.SharperPage(
+            staging,
+            maps_dir,
+            places,
+            self.request,
+            lambda: request_waiting(staging),
+            online,
+        )
         self.added: list[str] = []
         self.links = ftx_person.Links()
         self.sign_up = ftx_join.SignUp(staging.parent / "signup.json")
@@ -3897,6 +3911,8 @@ class Wizard:
         )
         if self.pull:
             parts.append(card(self._pull_html(csrf)))
+        if sharper := self.sharper.status(csrf):
+            parts.append(card(sharper))
         if places := self._places_html():
             parts.append(card(places))
         parts.append(card(self.start_page.summary()))
@@ -4548,6 +4564,29 @@ class Wizard:
             )
         return f"<h2>Places</h2>{out}" if out else ""
 
+    def start_maps(self, form: dict[str, str]) -> str:
+        """Start the maps, the places and then the sharper pictures, as ticked."""
+        only_places = form.get("only") == "places"
+        plan, sharper = self.plan, "sharper" in form and not only_places
+        typed, limit = form.get("matter", ""), form.get("sharper_gb", "")
+        if sharper:
+            ftx_sharper_page.checked(typed, limit)  # refused before any download
+        notes = [] if only_places else [self.start()]
+        notes.append(self.start_places(form))
+        if not only_places and plan and self.pull and self.pull.maps is plan["maps"]:
+            self.sharper.halt()  # it was for the area before
+            if sharper:
+                here = next(m["id"] for m in plan["maps"] if "imagery" in m["id"])
+                self.sharper.after(here, plan["bbox"], typed, limit, self._downloading)
+        # One reason, such as no internet, is said once.
+        return " ".join(dict.fromkeys(notes))
+
+    def _downloading(self) -> bool:
+        """Whether the maps or the places are still on their way."""
+        return any(
+            job and job.state["running"] for job in (self.pull, self.places_fetch)
+        )
+
     def _kinds_html(self) -> str:
         """Return the kinds to tick, by tier. Those here now start ticked."""
         listed = ftx_places.read_set(self.places)
@@ -4612,7 +4651,7 @@ class Wizard:
                 "Department of Transportation, the Department of Education, "
                 "All the Places, Overture Maps and OpenStreetMap's public "
                 "servers.</p>"
-                f"{self._kinds_html()}"
+                f"{self._kinds_html()}{self.sharper.choice()}"
                 "<button class=primary>Start the map pull, with these places</button> "
                 "<button name=only value=places>Get only the places</button></form>"
             )
@@ -5137,11 +5176,14 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "plan":
                     return self._send(wiz.make_plan(form, csrf))
                 if action == "start":
-                    notes = [] if form.get("only") == "places" else [wiz.start()]
-                    notes.append(wiz.start_places(form))
-                    # One reason, such as no internet, is said once.
-                    note = " ".join(dict.fromkeys(notes))
+                    note = wiz.start_maps(form)
                     return self._host(wiz.home(csrf, html.escape(note)))
+                if action == "sharper":
+                    note = wiz.sharper.from_form(form)
+                    return self._host(wiz.home(csrf, html.escape(note)))
+                if action == "sharper-stop":
+                    wiz.sharper.halt()
+                    return self._redirect()
                 if action == "stop" and wiz.pull:
                     wiz.pull.stop()
                     return self._redirect()
@@ -5528,6 +5570,8 @@ def main(argv: list[str]) -> int:
         conf=a.conf,
         places=a.places,
     )
+    if wiz.sharper.resume():
+        print("going on with the sharper pictures", flush=True)
     host, _, port = a.listen.rpartition(":")
     server = http.server.ThreadingHTTPServer((host, int(port)), make_handler(wiz))
     print(f"setup wizard on {a.listen}", flush=True)

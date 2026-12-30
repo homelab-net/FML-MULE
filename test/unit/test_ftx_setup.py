@@ -783,6 +783,54 @@ def test_two_taps_on_start_run_one_pull(
     assert sorted(answers) == ["A pull is already running.", "Map pull started."]
 
 
+def test_the_sharper_pictures_follow_the_maps_the_same_tap_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(su.Pull, "start", lambda self: None)
+    asked: list[tuple[Any, ...]] = []
+    internet: list[bool] = []  # none yet, or the page samples real tiles
+    wiz = su.Wizard(
+        su.Gate(lambda pw: pw == "right"),
+        mb,
+        tmp_path / "st",
+        tmp_path / "maps",
+        admin_password=lambda: "right",
+        api=FakeUserApi,
+        online=lambda: bool(internet),
+        request=[].append,
+    )
+    monkeypatch.setattr(wiz.sharper, "after", lambda *a: asked.append(a))
+    page = wiz.make_plan({"position": "39.2, -98.4"}, "c").decode()
+    assert "Get sharper satellite pictures after the maps" in page
+    internet.append(True)
+    form = {"sharper": "1", "matter": "39.2, -98.4", "sharper_gb": "5"}
+    with pytest.raises(ValueError, match="Line 1"):
+        wiz.start_maps(form | {"matter": "nowhere"})
+    assert wiz.pull is None
+    wiz.start_maps(form | {"only": "places"})
+    assert not asked
+    wiz.start_maps(form)
+    assert asked[0][0].endswith("-imagery") and asked[0][2:4] == ("39.2, -98.4", "5")
+    wiz.start_maps({})
+    assert len(asked) == 1
+
+
+def test_the_browser_map_lists_no_add_on_and_other_nodes_copy_them(
+    tmp_path: Path,
+) -> None:
+    entries = []
+    for name in ("aor-270123-1200-imagery", "aor-270123-1200-close1"):
+        with sqlite3.connect(tmp_path / f"{name}.mbtiles") as db:
+            db.execute("CREATE TABLE metadata (name TEXT, value TEXT)")
+        entries.append({"id": name, "title": name})
+    su.publish_manifest(tmp_path, entries)
+    listed = json.loads((tmp_path / "manifest.json").read_text())
+    assert [m["id"] for m in listed["maps"]] == [e["id"] for e in entries]
+    assert [m["id"] for m in listed["sources"]] == ["aor-270123-1200-imagery"]
+    su.publish_manifest(tmp_path, entries[:1])
+    assert "sources" not in json.loads((tmp_path / "manifest.json").read_text())
+
+
 # --- applying -------------------------------------------------------------------
 
 

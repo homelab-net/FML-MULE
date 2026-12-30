@@ -246,3 +246,51 @@ def test_the_deepest_zoom_comes_from_martin(monkeypatch: pytest.MonkeyPatch) -> 
             c.urllib.request, "urlopen", lambda *_a, b=body, **_k: io.BytesIO(b)
         )
         assert c.martin_deepest("map") == want
+
+
+# --- add-ons with sharper pictures (ftx_sharper.py, B-65) --------------------------
+
+SHARPENED = "aor-270123-1200-imagery"
+
+
+def one_colour(colour: tuple[int, ...]) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (256, 256), colour).save(out, "PNG")
+    return out.getvalue()
+
+
+def test_a_close_view_comes_from_the_add_on_that_has_the_square() -> None:
+    """One map on the phone: sharp where an add-on has it, enlarged elsewhere."""
+    held = {
+        (SHARPENED, 16, 100, 100): one_colour(RED),
+        (SHARPENED, 16, 101, 100): one_colour(RED),
+        ("aor-270123-1200-close2", 17, 200, 200): one_colour(GREEN),
+        ("aor-270123-1200-close2", 18, 400, 400): one_colour(BLUE),
+        ("aor-270123-1200-close4", 17, 202, 200): one_colour(WHITE),
+    }
+    ends = {
+        SHARPENED: 16,
+        "aor-270123-1200-close1": 18,
+        "aor-270123-1200-close2": 18,
+        # Not looked for past a missing one: they are installed in order.
+        "aor-270123-1200-close4": 18,
+    }
+
+    def stored(*at: object) -> tuple[bytes, str] | None:
+        tile = held.get(at)  # type: ignore[call-overload]
+        return (tile, "image/png") if tile else None
+
+    tile, deepest = c.with_addons(stored, ends.get, lambda: 0.0)
+
+    def look(z: int, x: int, y: int) -> tuple[tuple[int, ...], int]:
+        path = f"/tiles/{SHARPENED}/{z}/{x}/{y}"
+        found = c.nearest(path, 5, 21, tile, deepest)
+        assert found is not None
+        return middle(found[0]), found[2]
+
+    assert look(16, 100, 100) == (RED, 0)
+    assert look(17, 200, 200) == (GREEN, 0)
+    assert look(18, 400, 400) == (BLUE, 0)
+    assert look(20, 1600, 1600) == (BLUE, 2)
+    assert look(18, 404, 400) == (RED, 2)
+    assert deepest(SHARPENED) == 18 and deepest("other") is None

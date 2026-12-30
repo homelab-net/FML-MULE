@@ -105,7 +105,8 @@ python3 tools/ftx-mbtiles.py validate maps/usgs-imagery.mbtiles
 The box above is an arbitrary public example, not an exercise area. A build can
 be stopped and resumed; it waits between requests to be polite to USGS. For closer satellite in the
 places that matter, `tools/ftx-map-plan.py` and `tools/ftx-map-photos.py` add zooms 17
-to 19 from public domain aerial photos, up to a size you set. The file
+to 19 from public domain aerial photos, up to a size you set. The setup page does zooms
+17 and 18 by itself after its own maps (**Sharper pictures**, section 8). The file
 name before `.mbtiles` must equal the map's `id` in `deployment.yml`, and the
 installer refuses a file whose format or zoom range disagrees with the
 deployment file.
@@ -1071,6 +1072,29 @@ page, open **Choose starting points**:
   off every phone, and so may the same place in a person's own places layer.
 - If someone edits or deletes a point later, theirs is the one that stays.
 - The standby holds the list, so a takeover keeps it.
+
+**Sharper pictures (*unit-tested, and one real square; not yet run on a node*).** The
+page that confirms the area also offers **Get sharper satellite pictures after the maps**,
+ticked. The maps finish first and people can use them. Then, while the node has
+internet, the satellite map gets sharper by itself, one square of about 1.9 km after
+another:
+
+1. Places typed in **Places that matter most**.
+2. The starting points every phone gets.
+3. Squares with the places ticked below: hospitals count most, then airfields, shelters,
+   fire and police stations, and so on (`WEIGHTS` in `ftx_sharper.py`).
+4. The rest of the area, from the middle out, up to the size chosen (8 GB unless changed).
+
+The first 30 squares go into use together, then larger groups. Nobody has to do anything
+on a phone: the map stays the same one, and a square that is not sharp yet shows the
+basic picture enlarged. The setup page says how many squares are done, and **Stop** keeps
+the finished ones. A restart, or internet that comes and goes, only delays it. Other nodes
+copy each group, over the Wi-Fi mesh or a cable only. For a map that is already here, open
+**Make the map here sharper**.
+
+The photos are NAIP, public domain, cut by Microsoft's Planetary Computer, which learns
+where the area is. They cover the 48 connected states. Zoom 19 is made only on a
+computer, with `tools/ftx-map-photos.py`.
 
 **Places on the map (*simulated; packages made off the node opened in iTAK*).** The same page
 that starts a map pull lists kinds of place, such as hospitals, fuel and water
