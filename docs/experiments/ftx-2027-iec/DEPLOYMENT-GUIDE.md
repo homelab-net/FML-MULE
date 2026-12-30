@@ -572,8 +572,21 @@ has internet shares it with the phones on its own Wi-Fi:
 
 This differs from `FML-ADR-068`, which has every phone forwarded to the uplink: for this exercise
 it is a switch, off by default, with a limit (Program Owner's plan, 2026-12-28). Not included:
-sharing between MULEs. An iPhone needs the package `usbmuxd`, which a new install adds and a node
-installed earlier does not have.
+sharing between MULEs.
+
+**An iPhone by USB** (*unit tests only*; BB-135, BB-136). It needs the package `usbmuxd`.
+The standard install adds it, and running the install again, the update, adds it to a node
+installed before. The card says which MULE it is about, by name, because the two look the
+same, and what the iPhone still needs:
+
+- **The helper for iPhones** is missing: run the update on that MULE, or use an Android phone
+  or a USB Ethernet adapter.
+- **Trust This Computer** was not tapped: there is no pairing for it in `/var/lib/lockdown`.
+- **Personal Hotspot** is off: it is paired, but its link has no address.
+
+Only systemd-networkd asks the phone for an address (`20-ftx-wan.network`). On the bench,
+NetworkManager asked too. It now leaves every USB network alone by its driver, the same
+drivers that file names (`ftx_render.unmanaged_devices`).
 
 ## 7. Meshtastic radios
 
@@ -675,10 +688,14 @@ traffic; it needs no MULE and no phone. From the 2.7.26 firmware source:
   The short form is one packet of about 1 s, not 4 s. Phones draw it as a person, so
   its name begins with **TEAM**, and they drop it after 10 minutes. The marker comes
   back once the MULE has stopped. It cannot slow what other people's radios send.
-- **iTAK for everyone out there:** Meshtastic app, TAK Server, **Read-Only Mode** on
-  and **Mesh to CoT Converter** on. iTAK then receives and sends nothing; the radio's
-  own GPS gives the position, and people write in the Meshtastic app. iTAK's emergency
-  button does not work this way. Read from the app's source, not yet tried.
+- **iTAK for everyone out there** (corrected after the iPhone session of 2026-12-30,
+  BB-134): Meshtastic app, TAK Server, **Read-Only Mode off** and **Mesh to CoT Converter
+  off**, and iTAK's location **While Using the App** or **Always**. With Read-Only Mode
+  on, iTAK sent nothing, said nothing and sent nothing later, the emergency button
+  included. With the converter on, four strangers' radios became contacts in 4 minutes.
+  With location set to Never, a frozen position went on being sent as if it were fresh.
+  The gateway slows everyone down as the channel fills (above); an iPhone cannot slow
+  its own positions.
 
 ### LoRa fallback between the nodes (*simulated only*)
 
@@ -722,6 +739,11 @@ access node's file; the installer configures both gateways.
 **Someone going out of Wi-Fi range** follows `https://ots.<domain>/away.html`, linked
 from the join page, before leaving. It ends with a test beside the node.
 
+**Photos and drawings from iTAK.** Chat in iTAK has no photo button: to send a photo, put
+a pin, add the photo to it and tap **Broadcast**. Save the photo to Files first, so iTAK
+can pick it. Drawings stay on the phone until **Broadcast** is tapped too. Over LoRa
+photos do not cross at all.
+
 **A phone that was off the Wi-Fi gets the chats it missed** when its TAK app connects
 again (B-66, `ftx_chats.py`): the newest 50, oldest first, with their own times. Those
 are the messages to everyone it would have heard, and direct ones that were lost on the
@@ -732,24 +754,38 @@ phone may see its last few again.
 **Everyone who joined stays in the contact list** (B-77, `ftx_presence.py`). A TAK app
 that connects is also shown who was here in the last three days and is away now, at the
 last place and marked old, with "Away. Last here 18:05." in the remarks. ATAK draws them
-grey. A message sent to them waits and arrives when they connect. The browser map's list
+grey. A message sent to them waits and arrives when they connect. Whoever writes to them
+gets one answer from **MULE**, "BRAVO is away. They get your message when they return.",
+once for each absence, not on every message (BB-137, `ftx_presence.answer_away`, *unit tests
+only*). Not to someone writing by LoRa, whose answer would take radio time, nor to the
+browser map, whose list already says so. The browser map's list
 says "(away, last here 18:05)", and "(by LoRa)" for someone who is reached by radio.
 Blocked people are left out, and each person still sees only whom their groups allow.
-*Untested:* how iTAK, WinTAK, TAK Aware and TAKX show someone who is away.
+*Untested:* how iTAK, WinTAK, TAK Aware and TAKX show someone who is away, and the answer
+in every app: it comes from a sender named MULE with no place of its own, and whether an
+app then lists MULE as a contact is not known. The browser map no longer draws anyone at
+0, 0 (BB-138); in iTAK, opening a contact with no place moved the map to 0, 0, which is
+iTAK's own.
 
 **An iPhone with its own radio, through the Meshtastic app's TAK server**
 (*read from the app's source, versions 2.7.30 and 2.7.31; untested on a phone*). In
 Settings, TAK Server:
 
 - **Read-Only Mode off.** On, the phone's position and chat never reach the
-  mesh. The app turns it on by itself while the radio is on a default channel.
+  mesh, the emergency button included, and iTAK does not say so (the iPhone session of
+  2026-12-30). The app turns it on by itself while the radio is on a default channel,
+  so check it again after scanning the deployment's channel code.
+- **Location on for iTAK:** in the phone's Settings, iTAK, Location, **While Using the
+  App** or **Always**, with Precise Location on. Set to Never, iTAK goes on sending its
+  last position as if it were new.
 - **Do not press "Fix Channel".** It replaces the primary channel with a new
   random one named TAK and the Short Fast preset, which leaves the deployment.
   Scan the deployment's channel QR code instead.
 - **TAK Channel Index:** the deployment's channel, normally the primary (0).
   The gateway listens only there.
-- **Mesh to CoT Converter:** on to see plain trackers in iTAK; a TAK user's own
-  radio may then also show as a second marker.
+- **Mesh to CoT Converter off.** On, every radio the phone's radio hears becomes a
+  contact in iTAK: four strangers' radios did in 4 minutes on 2026-12-30. The team's
+  people reach iTAK through the gateway without it.
 - **Team and Role** apply only in the TAK device roles, which 2.7.26 must not
   use; **mTLS on port 8089** is only the link between the app and iTAK on the
   same phone, not the MULE's server.
@@ -907,6 +943,8 @@ participant is out of Wi-Fi range.
    authority. This is the one warning a participant accepts, and only after
    checking that the address is `ots.<domain>`. From `go.<domain>` they then select
    **Get your iTAK file** or **Connect ATAK**.
+   A phone whose TAK app is connected already is offered **Open the map** at
+   `go.<domain>`, with **Join, or join as someone else** below it (BB-131).
 4. They type their callsign and the exercise code, and tick that they know the
    exercise records positions and messages (CONOPS section 57). Their account is
    made and the page shows the steps for their device:
@@ -923,8 +961,47 @@ participant is out of Wi-Fi range.
    browser in to the browser map, and shows the password for another browser until
    its link ends (an hour, or ten minutes after the file is downloaded).
    A line at the top shows how far the phone has come: this Wi-Fi, TAK app, on the map.
-   Once all three are done it says **You are in**. **Are you connected?** below it says
-   what to do if one is not. On the setup page, the accounts list puts whoever has not joined first.
+   Once all three are done it says **You are in**. On the setup page, the accounts list
+   puts whoever has not joined first.
+
+   The page is one path of four steps, the person's own app first (*unit tests and a
+   simulated page only; no phone has followed it yet*):
+
+   | Step | iPhone, iTAK | Android, ATAK | WinTAK (untested) |
+   | --- | --- | --- | --- |
+   | 1. Connect | Upload Server Package | Two taps | Import Manager |
+   | 2. The node's map | Settings, Map Source, plus, Add Map Source | In the file: pick it under **Mobile** | In the file: check it |
+   | 3. Layers | Layers, plus, Add Mission Package | `places.zip`, one package for all | The same package |
+   | 4. Check | Connected, position, map, layers, a test message | Same | Same |
+
+   The MULE marks a step done when it sees it: the TAK connection, the position, the
+   app asking for the MULE's map tiles, and the layer file taken. nginx writes the last
+   two to `/var/log/nginx/ftx-seen.log`, the phone's address and `tiles` or `layers`
+   only. The person marks the rest with **Done**, or **Skip this step** on purpose.
+   The page says **All four steps are done or skipped** only then. A step with nothing
+   on the node (no map, no places) says so and counts as done. A phone on another
+   MULE's Wi-Fi takes its map there, which this MULE cannot see: the person marks it.
+   TAK Aware and TAKX have no steps of their own on the page; they and WinTAK are untested,
+   and no app has followed the path yet. The browser map needs none of the four steps.
+
+   A browser that joined and opens the join page again is shown **You joined as** and
+   its name, the same four steps and checks, and its link while the link lasts. It does
+   not get an empty form (BB-132). **Join as someone else** below gives the form. The
+   browser keeps a cookie for three days, `ftxjoined`, with the account name and the
+   link; it shows only who that browser joined as and lets nobody in.
+
+   **OpenTAKServer's own pages are the administrator's** (Program Owner, 2026-12-30;
+   BB-133). A participant's browser that opens its sign-in, its dashboard or any other
+   of its pages is sent to the join page, which shows who it joined as and signs it in
+   to the browser map; its video pages lead to the live video in the browser map, and
+   its administrator's map to the participants' map. nginx does this for an address
+   typed or reloaded (`nginx-ots.conf`), and the browser map's own links do the same
+   (`patch-ots-map.mjs`, in the next build of the browser map). The administrator opens
+   them from the setup page with **Open OpenTAKServer**, which marks that browser with
+   the cookie `ftxots` for 12 hours. The mark only chooses the page: OpenTAKServer
+   still asks for its password, and a participant who set the cookie by hand would
+   meet that sign-in. *Tested with the rendered nginx configuration on loopback
+   (`test_ftx_nginx_pages.py`); not on a node or a phone.*
 
    When everyone is in, select **Turn it off**. Accounts already made keep
    working. **Change the code** if it gets out. Check the accounts list for names

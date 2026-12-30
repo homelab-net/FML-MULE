@@ -4925,3 +4925,27 @@ def test_someone_who_fills_the_lora_channel_is_named_with_what_to_change(
     assert "&lt;i&gt;" in page and " % " not in page
     wizard.heard = lambda: [{**heard, "fills": {"packets": "x"}}]
     assert "fills the" not in wizard._heard_html("token")
+
+
+def test_only_a_signed_in_administrator_is_marked_for_opentakserver_s_pages(
+    tmp_path: Path,
+) -> None:
+    """Participants never see OpenTAKServer's own pages; the administrator keeps them.
+
+    FINAL-SPRINT.md, part 2: the link is on the host page.
+    """
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    wiz = _wizard(tmp_path, conf, lambda _r: None)
+    port = _serve(wiz)
+    status, headers, body = _req(port, "GET", su.SETUP_PREFIX + "ots")
+    assert "ftxots" not in headers.get("Set-Cookie", "") and "password" in body
+    sid = wiz.gate.login("right")
+    status, headers, _ = _req(
+        port, "GET", su.SETUP_PREFIX + "ots", None, f"ftxsetup={sid}"
+    )
+    assert status == http.client.SEE_OTHER and headers["Location"] == "/dashboard"
+    assert headers["Set-Cookie"] == su.OTS_MARK and "Secure" in su.OTS_MARK
+    # Read by the browser map's own script, so not HttpOnly; it lets nobody in.
+    assert "HttpOnly" not in su.OTS_MARK
+    assert "href=ots>Open OpenTAKServer" in wiz.home(wiz.gate.csrf(sid) or "").decode()

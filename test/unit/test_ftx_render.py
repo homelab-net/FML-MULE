@@ -1355,6 +1355,29 @@ def test_networkmanager_leaves_every_mesh_radio_alone(tmp_path: Path) -> None:
     assert "unmanaged_devices" in install
 
 
+def test_only_networkd_asks_a_usb_phone_for_an_address() -> None:
+    """BB-136: NetworkManager and networkd both asked an iPhone, on the bench."""
+    listed = r.unmanaged_devices(node()).split("=", 1)[1].split(";")
+    for driver in ("ipheth", "rndis_host", "cdc_ncm", "r8152"):
+        assert f"driver:{driver}" in listed
+    wan = (EX.parent / "templates" / "wan.network").read_text()
+    assert {f"driver:{d}" for d in r.wan_drivers()} <= set(listed)
+    assert "ipheth" in wan and "DHCP=ipv4" in wan  # networkd is the one that asks
+
+
+def test_the_update_brings_the_helper_for_iphones() -> None:
+    """BB-135: a node installed before it had no usbmuxd, and an iPhone gave nothing.
+
+    The standard install, run again, is the update (DEPLOYMENT-GUIDE.md, quick
+    start), and the offline kit carries every package install.sh names.
+    """
+    freeze = _load("ftx_freeze", EX.parent / "ftx_freeze.py")
+    install = (EX.parent / "install.sh").read_text()
+    assert "usbmuxd" in freeze.apt_packages(install)  # type: ignore[attr-defined]
+    line = install[install.index("apt-get install -y -q hostapd") :]
+    assert "usbmuxd" in line[: line.index("\n", line.index("nftables"))]
+
+
 def test_a_mesh_supplicant_is_restarted_when_it_fails(tmp_path: Path) -> None:
     """BB-7: the distribution's unit has no Restart=, so one failure was final."""
     n = {**node("mule-b"), "mesh_links": [{"interface": "wmesh0", "bearer": "wifi"}]}
@@ -1415,8 +1438,9 @@ def test_a_mistyped_address_goes_to_setup_only_in_setup_mode(tmp_path: Path) -> 
     root = web.split("    location / {")[1].split("\n    }")[0]
     assert "if (-f /etc/fml-ftx/setup-mode) { return 302 /setup/; }" in root
     assert "try_files $uri /index.html;" in root
-    # That page and the join page. The API, /setup/ and maps are untouched.
-    assert conf.count("setup-mode") == 2
+    # That page, the join page and OpenTAKServer's own pages (BB-133, which
+    # test_ftx_nginx_pages.py runs). The API, /setup/ and maps are untouched.
+    assert conf.count("setup-mode") == 5
     setup = (EX.parent / "ftx_setup.py").read_text()
     assert 'SETUP_MARKER = "setup-mode"' in setup
 
@@ -1907,9 +1931,14 @@ def test_the_check_and_the_radio_page_are_on_the_join_site(tmp_path: Path) -> No
     radio = (ROOT / "os" / "ftx-2027-iec" / "ftx_radio.py").read_text()
     firmware = re.search(r'^FIRMWARE = "([\d.]+)"', radio, re.M)
     assert firmware and firmware[1] in away
-    assert (
-        "Read-Only Mode and Mesh to CoT Converter on" in away
-        and "Never tap Fix Channel" in away
-    )
+    # The iPhone session of 2026-12-30 (BB-134): Read-Only Mode on sent nothing, the
+    # converter made strangers' radios contacts, location Never sent an old position.
+    said = " ".join(away.split())
+    assert "Turn Read-Only Mode off" in said
+    assert "Turn Mesh to CoT Converter off" in said
+    assert "While Using the App" in said and "Never tap Fix Channel" in said
+    assert "on" not in re.findall(r"Read-Only Mode (on|off)", said)
+    assert "no photo button" in said and "Save the photo to Files first" in said
+    assert "Drawings need <b>Broadcast</b>" in said
     assert "Tried on one iPhone, close by." in away
     assert "https://ots.ftx.lan/away.html" in (www / "join.html").read_text()

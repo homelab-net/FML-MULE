@@ -495,6 +495,16 @@ export function acceptPosition(previous, incoming) {
     return previous === null || (incoming !== null && incoming >= previous);
 }
 
+// A place a TAK app really reported. 0, 0 is what a phone that never knew where it
+// was sends, and a chat without a place carries; drawn, it puts the person in the
+// sea off Africa, and the map goes there (the iPhone session of 2026-12-30).
+export function knownFix(fix) {
+    return Boolean(fix) && typeof fix.latitude === "number"
+        && typeof fix.longitude === "number" && Number.isFinite(fix.latitude)
+        && Number.isFinite(fix.longitude) && Math.abs(fix.latitude) <= 90
+        && Math.abs(fix.longitude) <= 180 && !(fix.latitude === 0 && fix.longitude === 0);
+}
+
 export function chatRetryDelay(attempt) {
     return Number.isInteger(attempt) && attempt >= 0 && attempt < 5
         ? 1000 * 2 ** attempt : null;
@@ -531,6 +541,8 @@ export function patchRecovery(source) {
         + "\n" + acceptPosition.toString().replace("export ", "")
         .replace("acceptPosition(previous, incoming)",
             "acceptPosition(previous: number | null, incoming: number | null): boolean")
+        + "\n" + knownFix.toString().replace("export ", "")
+        .replace("knownFix(fix)", "knownFix(fix: any): boolean")
         + "\n" + chatRetryDelay.toString().replace("export ", "")
         .replace("chatRetryDelay(attempt)", "chatRetryDelay(attempt: number): number | null");
     const overlayHelper = overlayPlan.toString().replace("export ", "")
@@ -569,10 +581,7 @@ export function patchRecovery(source) {
         const uid = eud.uid;
         const previous = participantInfo.get(uid);
         const fix = eud.last_point;
-        const valid = fix && typeof fix.latitude === 'number'
-            && typeof fix.longitude === 'number' && Number.isFinite(fix.latitude)
-            && Number.isFinite(fix.longitude) && Math.abs(fix.latitude) <= 90
-            && Math.abs(fix.longitude) <= 180;
+        const valid = knownFix(fix);
         const stamp = positionStamp(fix?.timestamp);
         const incoming = stamp !== null && stamp <= Date.now() + 30000 ? stamp : null;
         const useFix = valid && acceptPosition(participantTimes.get(uid) ?? null, incoming);
@@ -896,10 +905,53 @@ export function patchItak(source) {
         .replace("<QRCode ", '<QRCode style={{ display: "block", maxWidth: "min(100%, 60dvh)", height: "auto", marginInline: "auto" }} '));
 }
 
+// Participants never see OpenTAKServer's own pages (Program Owner, 2026-12-30). Only
+// a browser that the setup page marked as the administrator's (ftxots,
+// ftx_setup.OTS_MARK) is sent to OpenTAKServer's sign-in; any other goes to the
+// join page, which says who this browser joined as and signs it in to the map.
+// nginx-ots.conf does the same for an address typed or reloaded; these do it for
+// the pages' own links. The mark chooses pages: OpenTAKServer still signs everyone in.
+const administrator = `
+function ftxAdministrator(): boolean {
+    return document.cookie.split('; ').includes('ftxots=1');
+}
+`;
+const toJoin = "if (!ftxAdministrator()) { window.location.replace('/join/'); return null; }";
+
+function once(source, old, next, what) {
+    if (source.split(old).length !== 2) throw new Error("Unexpected upstream " + what);
+    return source.replace(old, () => next);
+}
+
+export function patchLayout(source) {
+    const old = '        return <Navigate to="/login" />;';
+    return once(source, old, "        " + toJoin + "\n" + old, "layout sign-in")
+        + administrator;
+}
+
+export function patchPrivateRoute(source) {
+    const old = '  return loggedIn ? <Outlet /> : <Navigate to="/login" />;';
+    return once(source, old, "  if (!loggedIn) " + toJoin.replace("if (", "{ if (") + " }\n"
+        + old, "private route") + administrator;
+}
+
+// A participant signed in here, as the administrator did for them, goes to the map.
+export function patchLogin(source) {
+    return once(source, "            navigate('/dashboard');",
+        "            navigate(localStorage.getItem('administrator') === 'true'"
+        + " ? '/dashboard' : '/map?participant=1');", "sign-in page");
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     if (process.argv.length !== 3) throw new Error("usage: node patch-ots-map.mjs UPSTREAM_CHECKOUT");
     const navbar = resolve(process.argv[2], "src/components/Navbar/Navbar.tsx");
     writeFileSync(navbar, patchItak(readFileSync(navbar, "utf8")));
+    for (const [name, patch] of [["src/DefaultLayout.tsx", patchLayout],
+        ["src/PrivateRoute.tsx", patchPrivateRoute],
+        ["src/pages/Login/Login.tsx", patchLogin]]) {
+        const at = resolve(process.argv[2], name);
+        writeFileSync(at, patch(readFileSync(at, "utf8")));
+    }
     const file = resolve(process.argv[2], "src/pages/Map/Map.tsx");
     writeFileSync(file, patchRecovery(patchMap(readFileSync(file, "utf8"))));
     const css = new URL("./ftx-participant.css", import.meta.url);

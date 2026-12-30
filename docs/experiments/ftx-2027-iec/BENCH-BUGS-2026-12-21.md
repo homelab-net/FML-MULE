@@ -61,6 +61,15 @@ them. A **minor** one is an annoyance.
 | [x] | BB-120 | Blocker | An iPhone could raise an emergency over LoRa but not end it |
 | [ ] | BB-121 | Blocker | The LoRa gateway stopped for three minutes, twice in one day |
 | [ ] | BB-122 | Serious | A packet the gateway's radio refused was lost without a word |
+| [x] | BB-130 | Serious | After joining, the page gave only the server steps: no map and no layers |
+| [x] | BB-131 | Serious | A phone already on TAK was sent to the map, with no way to join |
+| [x] | BB-132 | Minor | Going back to the join page after joining offered an empty form |
+| [x] | BB-133 | Serious | A participant met OpenTAKServer's own sign-in page and could not join |
+| [x] | BB-134 | Blocker | The radio page told iPhones to turn Read-Only Mode and the converter on |
+| [x] | BB-135 | Serious | An iPhone by USB gave no internet on one node, and nothing said why |
+| [x] | BB-136 | Minor | Two programs asked an iPhone on USB for an address |
+| [x] | BB-137 | Serious | A message to someone away gave no sign that it waits |
+| [ ] | BB-138 | Minor | Opening a contact with no place moved the map to 0, 0 |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1082,3 +1091,142 @@ and "7 h ago" beside their names.
   times, anything else 3 times.
 - **Retest:** `SIMULATED`, in the same simulated hour: with three tries for all, the
   answer to the first emergency was lost.
+- **Cause:** open. The suspect and what speaks for it are in
+  [the handoff](FINAL-SPRINT-HANDOFF.md#the-freeze-in-detail).
+- **Fix:** open, part 1 of [the final sprint](FINAL-SPRINT.md).
+
+## BB-130: After joining, the page gave only the server steps: no map and no layers
+
+- **What the person would see:** the page after the join form ends once the TAK app is
+  connected. The map step is folded away on the page before the form, and the layers are
+  only on the node's own page. People left without the map or the places.
+- **Evidence:** the iPhone session of 2026-12-30
+  ([the handoff](FINAL-SPRINT-HANDOFF.md#what-the-iphone-session-of-2026-12-30-showed)).
+- **Cause:** `ftx_person.steps` had one card for connecting and one for the check.
+- **Fix:** one path of four steps, connect, the node's map, layers and check, for iTAK, ATAK
+  and WinTAK (`ftx_person.path`). The node marks a step done when it sees it, from what
+  nginx served the phone (`ftx_go.py`, `ftx-seen.log`); the person marks the rest, or skips
+  a step on purpose (`phone-check.js`). Backlog B-85.
+- **Retest:** `SIMULATED`. `test_the_page_after_joining_is_one_path_of_four_steps`,
+  `test_the_map_and_layer_steps_are_seen_once_this_node_served_them` and
+  `phone-check.test.mjs`, each failing without the fix. No phone has followed the path.
+
+## BB-131: A phone already on TAK was sent to the map, with no way to join
+
+- **What the person would see:** `go.<domain>` opens the browser map, which asks them to sign
+  in. Someone whose app was connected as another person, or who wanted their own file, could
+  not get to the join page.
+- **Evidence:** the iPhone session of 2026-12-30.
+- **Cause:** `ftx_go.py` answered a phone with a TAK connection in the last five minutes with a
+  redirect to the map.
+- **Fix:** such a phone gets one page with **Open the map** and, below it, **Join, or join as
+  someone else** (`choice_page`).
+- **Retest:** `SIMULATED`. `test_the_common_page_redirects`, which fails without the fix.
+
+## BB-132: Going back to the join page after joining offered an empty form
+
+- **What the person would see:** the form again, as if they had not joined. Joining again
+  with the same callsign is refused as taken, and the steps they had are gone.
+- **Evidence:** the iPhone session of 2026-12-30.
+- **Cause:** the join page knew nothing of the browser that asked.
+- **Fix:** the steps page sets a cookie, `ftxjoined`, with the account name and the link,
+  for https only and out of reach of scripts. The join page then shows **You joined as**,
+  the four steps and the checks, and the link while it lasts (`ftx_person.joined`). **Join
+  as someone else** shows the form.
+- **Retest:** `SIMULATED`. `test_a_browser_that_joined_is_shown_who_not_an_empty_form`,
+  which fails without the fix.
+
+## BB-133: A participant met OpenTAKServer's own sign-in page and could not join
+
+- **What the person would see:** OpenTAKServer's sign-in, which asks for a password they
+  were never told, with no way to our join page. Its dashboard and video lists show the
+  same way to anyone who opens them.
+- **Evidence:** the iPhone session of 2026-12-30.
+- **Cause:** nginx served OpenTAKServer's web pages at every address but ours, and the
+  pages' own sign-in check leads to their sign-in page.
+- **Fix:** a browser that the setup page has not marked as the administrator's (`ftxots`)
+  is sent from those pages to the join page, and from the video pages to the browser map's
+  live video (`nginx-ots.conf`, and `patch-ots-map.mjs` for the pages' own links). The join
+  page shows who the browser joined as, also while joining is off, and signs it in to the
+  map. The administrator keeps them through **Open OpenTAKServer** on the setup page.
+- **Retest:** `SIMULATED`. `test_ftx_nginx_pages.py` runs the rendered nginx configuration
+  on loopback and asks for every page of OpenTAKServer-UI at the pinned commit as a
+  participant and as the administrator; it fails without the fix.
+  `patch-ots-map.test.mjs` runs the two patched sign-in checks. The browser map with the
+  patch is not built yet.
+
+## BB-134: The radio page told iPhones to turn Read-Only Mode and the converter on
+
+- **What the person would see:** with Read-Only Mode on, iTAK sends nothing, says nothing
+  and sends nothing later, the emergency button included. With Mesh to CoT Converter on,
+  strangers' radios become contacts. With location set to Never, an old position goes
+  out as if it were new.
+- **Evidence:** the iPhone session of 2026-12-30: four strangers' radios became contacts
+  in 4 minutes with the converter on.
+- **Cause:** `away.html` and the guide's LoRa section gave advice read from the app's
+  source, never tried on a phone (B-71).
+- **Fix:** both say Read-Only Mode off, the converter off and location on, and that the
+  app may turn Read-Only Mode on by itself. They also say that chat in iTAK has no photo
+  button, so a photo goes on a pin, saved to Files first, and that drawings need
+  **Broadcast**. The cards say the same.
+- **Retest:** `SIMULATED` only as far as the words go:
+  `test_the_check_and_the_radio_page_are_on_the_join_site` checks them, and fails on the old
+  page. The settings themselves are validation part B.
+
+## BB-135: An iPhone by USB gave no internet on one node, and nothing said why
+
+- **What the person would see:** the setup page says the MULE has no internet. It does not
+  say that this MULE lacks the helper for iPhones, or that the iPhone is waiting for Trust or
+  for Personal Hotspot, or which of the two MULEs it is: they look the same.
+- **Evidence:** the iPhone session of 2026-12-30. The node with `usbmuxd` worked; the other
+  had none.
+- **Cause:** `usbmuxd` came with installs after the first one, and the card had no way to see
+  an iPhone that gave no network.
+- **Fix:** each look (`ftx_wan.py`, `iphone_needs`) reads the USB devices for an Apple one,
+  then whether `usbmuxd` is there, whether it has paired with that iPhone
+  (`/var/lib/lockdown/<UDID>.plist`, as usbmuxd's source names it) and whether its link has
+  an address. The card names the node and says which is missing. Running the standard
+  install again adds `usbmuxd`; a test keeps it in the install and the offline kit.
+- **Retest:** `SIMULATED`. `test_an_iphone_plugged_in_is_told_what_it_still_needs` and
+  `test_the_card_names_the_node_and_what_the_iphone_needs`, failing without the fix. Not on
+  a node with a real iPhone yet.
+
+## BB-136: Two programs asked an iPhone on USB for an address
+
+- **What the person would see:** nothing, or a connection that comes and goes.
+- **Evidence:** the iPhone session of 2026-12-30: NetworkManager and systemd-networkd both
+  asked.
+- **Cause:** NetworkManager was kept off the node's own interfaces by name, and a phone's
+  interface has none fixed.
+- **Fix:** NetworkManager leaves every USB network alone by its driver, the drivers that
+  `wan.network` gives to systemd-networkd (`ftx_render.unmanaged_devices`, with
+  NetworkManager's own documentation quoted).
+- **Retest:** `SIMULATED`. `test_only_networkd_asks_a_usb_phone_for_an_address`, failing
+  without the fix. Whether NetworkManager on the node drops a device it already holds when
+  told to reload is to be seen on a node.
+
+## BB-137: A message to someone away gave no sign that it waits
+
+- **What the person would see:** a direct message to someone who has left looks sent, and
+  nothing says that it waits until they are back.
+- **Evidence:** the iPhone session of 2026-12-30.
+- **Cause:** OpenTAKServer keeps such a message in its queue for the person and says nothing.
+- **Fix:** after routing a direct message, the CoT parser asks `ftx_presence.answer_away`,
+  which sends the writer one answer from **MULE**, "BRAVO is away. They get your message
+  when they return.", once for each absence. Not to a writer on LoRa or in the browser, and
+  not about someone the writer's groups would hide (`patch-ots-position.py`, `AWAY_MARKER`).
+- **Retest:** `SIMULATED`. `test_a_message_to_someone_away_is_answered_once` and
+  `test_no_answer_where_it_would_be_wrong`, failing without the fix. Not run against
+  OpenTAKServer's database or on a phone.
+
+## BB-138: Opening a contact with no place moved the map to 0, 0
+
+- **What the person would see:** the map jumps to the sea off Africa.
+- **Evidence:** the iPhone session of 2026-12-30, in iTAK.
+- **Cause:** a contact whose only place is 0, 0, from a phone that never knew where it was
+  or from a chat without a place. Opening it is iTAK's own; the people shown when someone
+  is away already leave out 0, 0 (`as_away`).
+- **Fix, partly:** the browser map no longer draws anyone at 0, 0 (`knownFix`,
+  `patch-ots-map.mjs`, in the next build). iTAK's own behaviour is not in reach: a
+  hypothesis, not confirmed by a second look.
+- **Retest:** `SIMULATED`, `patch-ots-map.test.mjs`. iTAK open, validation part B.

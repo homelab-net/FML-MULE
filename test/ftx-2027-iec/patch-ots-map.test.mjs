@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 // Exercise the source overlay without downloading the upstream build toolchain.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { patchItak, patchMap, patchRecovery, positionStamp, positionAge, positionLabel, acceptPosition,
+import { knownFix, patchItak, patchLayout, patchLogin, patchMap, patchPrivateRoute, patchRecovery, positionStamp, positionAge, positionLabel, acceptPosition,
   chatRetryDelay, overlayPlan } from "../../os/ftx-2027-iec/patch-ots-map.mjs";
 
 const source = [
@@ -467,4 +467,66 @@ test("chat and check-in stay hidden until the server allows them", () => {
   const css = readFileSync(new URL("../../os/ftx-2027-iec/ftx-participant.css", import.meta.url), "utf8");
   assert.match(css, /\.ftx-participant-map \.ftx-tool \{\s*display: none;/);
   assert.match(css, /\.ftx-can-chat \.ftx-chat/);
+});
+
+// The lines as they are in OpenTAKServer-UI at the pinned commit.
+const layout = [
+  "export function DefaultLayout() {",
+  "    const loggedIn = JSON.parse(String(localStorage.getItem('loggedIn'))) === true;",
+  "    if (!loggedIn) {",
+  '        return <Navigate to="/login" />;',
+  "    }",
+  "}",
+].join("\n");
+const privateRoute = [
+  "const PrivateRoute = () => {",
+  "  const loggedIn = JSON.parse(String(localStorage.getItem('loggedIn'))) === true;",
+  '  return loggedIn ? <Outlet /> : <Navigate to="/login" />;',
+  "};",
+].join("\n");
+const login = "        ).then(r => {\n            navigate('/dashboard');\n        });";
+
+// Run the guard as the browser would, with or without the setup page's mark.
+function guard(patched, cookie, signedIn) {
+  const body = patched.replace(/<[^>]+\/>/g, "'upstream sign-in'")
+    .replace("export function", "function");
+  const went = [];
+  const run = new vm.Script(body + "\n;[" + (patched.includes("DefaultLayout")
+    ? "DefaultLayout()" : "PrivateRoute()") + ", went]");
+  const [shown] = run.runInNewContext({
+    document: { cookie }, went,
+    window: { location: { replace: to => went.push(to) } },
+    localStorage: { getItem: () => String(signedIn) }, JSON, String,
+  });
+  return { shown, went };
+}
+
+test("a participant is sent to the join page, never OpenTAKServer's sign-in", () => {
+  for (const patched of [patchLayout(layout), patchPrivateRoute(privateRoute)]) {
+    const typeless = patched.replace("(): boolean", "()");
+    assert.deepEqual(guard(typeless, "other=1", false), { shown: null, went: ["/join/"] });
+    // The administrator, marked by the setup page, still gets OpenTAKServer's own.
+    assert.deepEqual(guard(typeless, "a=b; ftxots=1", false),
+      { shown: "upstream sign-in", went: [] });
+    // Someone signed in already is not moved.
+    assert.equal(guard(typeless, "", true).went.length, 0);
+  }
+});
+
+test("after OpenTAKServer's sign-in, only the administrator goes to its dashboard", () => {
+  const patched = patchLogin(login);
+  assert.match(patched, /administrator'\) === 'true' \? '\/dashboard' : '\/map\?participant=1'/);
+  assert.throws(() => patchLogin(login + login), /sign-in page/);
+  assert.throws(() => patchLayout(layout.replace("/login", "/signin")), /layout/);
+  assert.throws(() => patchPrivateRoute(privateRoute + privateRoute), /private route/);
+});
+
+test("a contact with no place is not drawn at 0, 0", () => {
+  assert.equal(knownFix({ latitude: 39.2, longitude: -98.4 }), true);
+  assert.equal(knownFix({ latitude: 0, longitude: 0 }), false);
+  assert.equal(knownFix({ latitude: 0, longitude: -98.4 }), true);  // the equator is real
+  assert.equal(knownFix(null), false);
+  assert.equal(knownFix({ latitude: 91, longitude: 0 }), false);
+  assert.match(patchRecovery(recoveryFixture), /const valid = knownFix\(fix\);/);
+  assert.match(patchRecovery(recoveryFixture), /function knownFix\(fix: any\): boolean/);
 });

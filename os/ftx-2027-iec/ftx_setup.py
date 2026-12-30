@@ -167,6 +167,17 @@ SETUP_PREFIX = "/setup/"
 #: The way back at the top of a page under the host page.
 SETUP_LINK = '<a href="./">Back to setup</a>'
 JOIN_PREFIX = "/join/"
+#: OpenTAKServer's own pages are the administrator's alone (Program Owner,
+#: 2026-12-30): a browser without this mark is sent to ours (nginx-ots.conf,
+#: patch-ots-map.mjs). Set only here, for a signed-in administrator. It chooses
+#: pages and lets nobody in: OpenTAKServer still asks for its own password.
+OTS_MARK = "ftxots=1; Path=/; Max-Age=43200; Secure; SameSite=Strict"
+OTS_PAGES = (
+    "<h2>OpenTAKServer's own pages</h2><p class=sub>Its dashboard, accounts and video "
+    "lists. Participants are sent to the join page and the browser map instead.</p>"
+    "<p><a class=button href=ots>Open OpenTAKServer</a></p><p class=hint>It asks for "
+    "the administrator's password again. This browser keeps them for 12 hours.</p>"
+)
 #: A person's own connection file, by a link only they are shown (ftx_person.py).
 FILE_PREFIX = SETUP_PREFIX + "file/"
 #: Where the internet check connects: the map source itself.
@@ -4201,6 +4212,7 @@ class Wizard:
                 "<button>Review starting again</button></form></details>"
             )
         )
+        parts.append(card(OTS_PAGES))
         title, sub = self._heading()
         return page(title, "".join(parts), refresh=self._running(), sub=sub)
 
@@ -5175,10 +5187,28 @@ def make_handler(wiz: Wizard) -> type:
             self, note: str = "", typed: dict[str, str] | None = None, status: int = 200
         ) -> None:
             """Show the sign-up form, filled in from the code's QR if it was used."""
-            if wiz.in_setup_mode() or wiz.sign_up.code() is None:
-                return self._join_closed()
             typed = typed or {}
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            was = ftx_person.joined_from(self.headers.get("Cookie") or "")
+            if wiz.in_setup_mode() or (
+                wiz.sign_up.code() is None and (not was or "again" in query)
+            ):
+                return self._join_closed()
+            if was and not typed and "again" not in query:
+                # BB-132: a browser that joined sees who and its checks.
+                name, token = was
+                live = wiz.links.name(token) == name
+                body = ftx_person.joined(
+                    name,
+                    FILE_PREFIX + token if live else None,
+                    self.headers.get("User-Agent", ""),
+                    wiz.service_host().removeprefix("ots."),
+                )
+                return self._send(
+                    page(f"You joined as {name}", body),
+                    csp=PAGE_CSP.replace("script-src", "script-src 'self'")
+                    + CALLS_HOME,
+                )
             code = typed.get("code") or query.get("code", [""])[0][:20]
             body = ftx_join.form(
                 secrets.token_urlsafe(16), typed.get("callsign", ""), code
@@ -5238,6 +5268,8 @@ def make_handler(wiz: Wizard) -> type:
             # This page signs the browser in to the map on the same address.
             self._send(
                 page(f"Connect as {name}", steps),
+                # Remembered, so the join page shows who this browser is (BB-132).
+                cookie=ftx_person.joined_cookie(name, token),
                 # Its check script is a file of this node's (phone-check.js).
                 csp=PAGE_CSP.replace("script-src", "script-src 'self'") + CALLS_HOME,
             )
@@ -5386,6 +5418,13 @@ def make_handler(wiz: Wizard) -> type:
                 return self._start_points(csrf, dict(query))
             if self.path == SETUP_PREFIX + "invite":
                 return self._send(wiz.invite_page())
+            if self.path == SETUP_PREFIX + "ots":
+                # Marked as the administrator's, then to OpenTAKServer's own pages.
+                self.send_response(303)
+                self.send_header("Location", "/dashboard")
+                self.send_header("Set-Cookie", OTS_MARK)
+                self.end_headers()
+                return None
             return self._host(wiz.home(csrf))
 
         def do_POST(self) -> None:

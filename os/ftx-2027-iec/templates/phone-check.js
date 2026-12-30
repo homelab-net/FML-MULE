@@ -80,13 +80,26 @@
     });
   }
 
+  // On the steps page after joining (ftx_person.py), what else the MULE served this
+  // phone. Only what it can see: on another MULE's Wi-Fi the person says instead.
+  function more(phone) {
+    if (!box.hasAttribute("data-path") || !phone || !("map" in phone)) return [];
+    return [[phone.map || null, phone.map ? "Your app has the MULE's map" :
+      "The MULE has not seen your app ask for its map yet",
+      phone.map ? "" : "Look at the map in your app. On another MULE's Wi-Fi this " +
+        "one cannot see it: then say so in step 2."],
+    [phone.layers || null, phone.layers ? "You took the layers" :
+      "The MULE has not seen you take the layers yet", ""]];
+  }
+
   function show(phone, answered) {
     trail(phone, answered);
+    path(phone);
     box.textContent = "";
-    var list = add(box, "ul"), all = rows(phone, answered);
+    var list = add(box, "ul"), all = rows(phone, answered), extra = more(phone);
     list.className = "checks";
     list.setAttribute("role", "list");
-    all.forEach(function (r) {
+    all.concat(extra).forEach(function (r) {
       var item = add(list, "li");
       item.className = r[0] ? "ok" : r[0] === null ? "" : "bad";
       add(item, "b", (r[0] ? "\u2713 " : r[0] === null ? "" : "\u2717 ") + r[1]);
@@ -103,11 +116,61 @@
       .className = "arrived";
   }
 
+  // The four steps after joining: each is done when the MULE sees it or the person
+  // says so, and the path is finished only when all are done or skipped on purpose.
+  var KEY = "ftx-path " + box.getAttribute("data-path"), steps = document.querySelectorAll(".step[data-step]");
+  function marks() {
+    try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; }
+  }
+  function keep(step, how) {
+    var all = marks();
+    all[step] = how;
+    try { localStorage.setItem(KEY, JSON.stringify(all)); } catch (e) { /* private */ }
+  }
+  var SAID = { done: "Done.", skip: "Skipped. You can come back to it.",
+    seen: "Done. The MULE saw it.", none: "Nothing to do here." };
+  function path(phone) {
+    if (!steps.length) return;
+    var kept = marks(), left = 0;
+    steps.forEach(function (step) {
+      var key = step.dataset.step, seen = step.dataset.seen, how = kept[key];
+      var on = seen === "tak" ? phone && ["on", "recent"].includes(phone.tak) :
+        seen && phone && phone[seen];
+      if (step.hasAttribute("data-none")) how = "none";
+      else if (on && how !== "done") keep(key, how = "seen");
+      step.classList.toggle("done", Boolean(how));
+      var confirm = step.querySelector(".confirm");
+      if (confirm) {
+        confirm.hidden = false;
+        confirm.querySelector("[data-said]").textContent = how ? SAID[how] : "";
+        confirm.querySelectorAll("button").forEach(function (b) {
+          b.hidden = Boolean(how) && how !== "skip";
+        });
+      }
+      if (!how) left += 1;
+    });
+    var done = document.getElementById("path-done");
+    if (!done || Boolean(done.firstChild) === (left === 0)) return;
+    done.textContent = "";
+    if (left === 0) add(done, "p", "All four steps are done or skipped. You are " +
+      "ready. Keep this Wi-Fi on until you leave.").className = "arrived";
+  }
+  steps.forEach(function (step) {
+    step.querySelectorAll("[data-mark]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        keep(step.dataset.step, button.dataset.mark);
+        path(last);
+      });
+    });
+  });
+  var last = null;
+
   function ask() {
     if (document.hidden) return;
     fetch("/phone.json", { cache: "no-store" })
       .then(function (r) { if (!r.ok) throw r.status; return r.json(); })
-      .then(show, function (why) { show(null, typeof why === "number"); });
+      .then(function (phone) { last = phone; show(phone, true); },
+        function (why) { show(null, typeof why === "number"); });
   }
   // Coming back from the TAK app asks at once.
   document.addEventListener("visibilitychange", ask);

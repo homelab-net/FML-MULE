@@ -163,6 +163,7 @@ def pages(files: dict[str, bytes]) -> dict[str, tuple[str, bytes]]:
         "welcome, kept": ("/stay", welcome(ftx_go.KEPT)),
         "not set up yet": ("/welcome", ftx_go.setup_mode_page("ots.ftx.lan").encode()),
         "joining not ready": ("/join.html", ftx_go.away_page().encode()),
+        "on TAK already": ("/", ftx_go.choice_page("ots.ftx.lan").encode()),
         "join, iPhone": ("/join.html#iphone", files["/join.html"]),
         "join, Android": ("/join.html#android", files["/join.html"]),
         "back on TAK": ("/join.html#reconnect", files["/join.html"]),
@@ -176,6 +177,13 @@ def pages(files: dict[str, bytes]) -> dict[str, tuple[str, bytes]]:
         "file, Android": ("/file/example", file_page("Android")),
         "file, computer": ("/file/example", file_page("Windows")),
         "file, unknown": ("/file/example", file_page("")),
+        "already joined": (
+            "/join/",
+            setup.page(
+                "You joined as example_name",
+                ftx_person.joined("example_name", "/setup/file/example", "iPhone"),
+            ),
+        ),
         "node page": ("/index.html", files["/index.html"]),
         "out of range": ("/away.html", files["/away.html"]),
         "browser check": ("/browser-check.html", files["/browser-check.html"]),

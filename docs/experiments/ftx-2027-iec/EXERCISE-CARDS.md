@@ -45,11 +45,20 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
    - **ATAK:** open ATAK once and accept its terms. Then in Chrome: three dots,
      Downloads. Beside the file: three dots, Share, ATAK.
    Do not send the file to anyone. Delete it once your app is connected.
-4. Check: the server shows connected and you see another participant on the
-   map.
+4. The page then has four steps: connect, the node's map, layers and a check. Do each,
+   or tap **Skip this step**. The page marks what the MULE can see by itself.
+   Lost the page? Open the join page again: it shows who you joined as, and the steps.
+5. Check: the server shows connected and you see another participant on the
+   map. Send a message to **All Chat Rooms** and wait for an answer.
 
 A teammate whose phone has lost its signal can look the same on the map as one who
 is standing still. Before you rely on where someone is, ask them.
+
+A message to someone who is away gets one answer from **MULE**: they get it when they
+return. Use your voice radio if it cannot wait.
+
+**Photos and drawings in iTAK:** chat has no photo button. Put a pin, add the photo
+(saved to Files first) and tap **Broadcast**. A drawing needs **Broadcast** too.
 
 **No TAK app?** Use the map in your browser. **Chat** talks to everyone, and
 **Share location** shows them where you are now, once. It does not follow you.
@@ -83,8 +92,10 @@ Only if the administrator turned it on. One person shares at a time.
   app. Not with the camera app.
 - If the app asks, choose **Replace**, not Add: the code also carries our own
   frequency, and a radio on another one hears nobody.
-- iPhone, Meshtastic app, Settings, TAK Server: Read-Only Mode **off**; do
-  **not** press "Fix Channel".
+- iPhone, Meshtastic app, Settings, TAK Server: Read-Only Mode **off** and Mesh to
+  CoT Converter **off**; do **not** press "Fix Channel". Check Read-Only Mode again
+  after scanning the code: the app may turn it on by itself.
+- iPhone, Settings, iTAK, Location: **While Using the App** or **Always**, never Never.
 - Out of Wi-Fi range, positions and chat still reach the team over the radio,
   at most one position every two minutes. The first can take three minutes
   after you leave the Wi-Fi.
@@ -188,6 +199,8 @@ Check a fresh position and chat. Record any repair or missing change.
   may join.
 - Read the recording notice (section 2) before the first person enrolls.
 - Callsigns: one per device, no repeats.
+- OpenTAKServer's own pages are yours alone: on the setup page, **Open OpenTAKServer**.
+  A participant who finds one is sent to the join page or the browser map.
 
 ### During
 

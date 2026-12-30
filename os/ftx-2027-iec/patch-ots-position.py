@@ -76,6 +76,22 @@ def patch_audience_model(source: str) -> str:
     return source
 
 
+#: After a direct message is routed: one answer to its writer if the person it is for
+#: is away (ftx_presence.answer_away). Never in the way of the message itself.
+AWAY_MARKER = """
+        # FTX: tell the writer once that someone away gets it later (ftx_presence.py).
+        if event.attrs.get("type") == "b-t-f" and destinations:
+            with self.context:
+                try:
+                    from opentakserver.ftx_presence import answer_away
+
+                    answer_away(self.rabbit_channel, self.db.session, str(event), uid)
+                except Exception:
+                    self.db.session.rollback()
+                    self.logger.exception("FTX could not answer for someone away")
+"""
+
+
 def patch_parser(source: str) -> str:
     """Capture audience only at the existing native routing boundary."""
     marker = "        # FTX private route-time audience capture."
@@ -129,6 +145,7 @@ def patch_parser(source: str) -> str:
                         self.logger.warning("FTX history audience persistence failed")
 """,
     )
+    route = route.rstrip("\n") + "\n" + AWAY_MARKER + "\n"
     source = source[:a] + route + source[b:]
     return source.replace(
         call, '                self.route_cot(event, uid, body.get("user_id"), cot_pk)'

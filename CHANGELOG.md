@@ -38,6 +38,25 @@ this program needs them visible:
 
 ### Joining
 
+- After the join form, one path of four steps: connect, the node's map, layers and a check, for
+  iTAK, ATAK and WinTAK. The MULE marks what it sees; the person marks the rest or skips a step
+  (BB-130, B-85, unit tests only).
+- `go.<domain>` offers a phone already on TAK the map and still the way to join. It sent it
+  straight to the map (BB-131, unit tests only).
+- A browser that joined and opens the join page again sees who it joined as and its checks,
+  not an empty form (BB-132, unit tests only).
+- Participants never see OpenTAKServer's own pages: its sign-in, dashboard and video pages
+  lead to the join page and the browser map. The administrator keeps them from the setup
+  page (BB-133, tested with the rendered nginx configuration on loopback).
+- The radio page and the guide gave iPhones wrong advice. They now say Read-Only Mode off, Mesh
+  to CoT Converter off and location on, that chat in iTAK has no photo button (use a pin),
+  and that drawings need Broadcast (BB-134).
+- Internet from an iPhone by USB: the setup page names the MULE and says what is missing, the
+  helper for iPhones, Trust This Computer or Personal Hotspot. Only systemd-networkd asks the
+  phone for an address (BB-135, BB-136, unit tests only).
+- A direct message to someone who is away gets one answer, "BRAVO is away. They get your
+  message when they return.", once for each absence. The browser map draws nobody at 0, 0
+  (BB-137, BB-138, unit tests only).
 - The join pages show one step at a time, and whether the phone's TAK app is connected
   and its position has arrived. If not, they say what to try (unit tests only).
 - The accounts list says who has not joined, is not connected now or is connected.
