@@ -169,6 +169,9 @@ SETUP_LINK = '<a href="./">Back to setup</a>'
 JOIN_PREFIX = "/join/"
 #: A person's own connection file, by a link only they are shown (ftx_person.py).
 FILE_PREFIX = SETUP_PREFIX + "file/"
+#: The administrator's own TAK package: the file and the form around it.
+OWN_PACKAGE_UPLOAD = SETUP_PREFIX + "own-package"
+OWN_PACKAGE_SLACK = 1 << 20
 #: Where the internet check connects: the map source itself.
 MAP_HOST = ("basemap.nationalmap.gov", 443)
 
@@ -1771,6 +1774,7 @@ import ftx_hardware  # noqa: E402
 import ftx_join  # noqa: E402
 import ftx_lend  # noqa: E402
 import ftx_look  # noqa: E402
+import ftx_own_package  # noqa: E402
 import ftx_parts  # noqa: E402
 import ftx_people  # noqa: E402
 import ftx_person  # noqa: E402
@@ -3144,6 +3148,8 @@ class Wizard:
     ) -> None:
         """Hold everything a request needs."""
         self.places = places
+        #: The administrator's own TAK package, beside the wizard's records.
+        self.own_package = staging.parent / "own-package"
         self.start_page = ftx_start_page.StartPage(
             places, parse_position, ftx_pick.show
         )
@@ -4069,6 +4075,7 @@ class Wizard:
         if places := self._places_html():
             parts.append(card(places))
         parts.append(card(self.start_page.summary()))
+        parts.append(card(self._own_package_html(csrf)))
         added = (
             "<p class=hint>Added since the node started: "
             + html.escape(", ".join(self.added))
@@ -4751,6 +4758,57 @@ class Wizard:
             )
         return out
 
+    def _own_package_html(self, csrf: str, note: str = "") -> str:
+        """Say what package of the administrator's is offered, and take a new one."""
+        told = ftx_own_package.about(self.own_package)
+        limit = ftx_own_package.MAX_BYTES
+        if told:
+            size = told["size"] / 1e6
+            now = (
+                f"<p>Everyone who joins is offered <b>{html.escape(told['name'])}</b> "
+                f"({size:.1f} MB) with the layers. The standby MULE keeps a copy.</p>"
+                "<form method=post action=own-package-remove>"
+                f"<input type=hidden name=csrf value={csrf}>"
+                "<button>Stop offering it</button></form>"
+            )
+        else:
+            now = (
+                "<p class=sub>None. People who join get the maps and the places. "
+                "You can add a data package of your own for them.</p>"
+            )
+        return (
+            "<h2>Your own TAK package</h2>"
+            + note
+            + now
+            + "<details><summary>Upload a package</summary>"
+            "<form method=post action=own-package enctype=multipart/form-data>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            f"<label>A data package (.zip) made in ATAK or WinTAK, "
+            f"{limit // 1_000_000} MB at most"
+            "<input type=file name=package accept='.zip,application/zip' required "
+            # Said before the upload: nginx refuses a larger one with a page
+            # browsers cannot show (ngx_http_core_module, client_max_body_size).
+            f'onchange="this.setCustomValidity(this.files[0]&&this.files[0].size>'
+            f"{limit}?'This file is larger than {limit // 1_000_000} MB. Make the "
+            "package smaller and pick it again.':'')\"></label>"
+            "<button class=primary>Upload and offer it</button>"
+            "<p class=hint>It replaces the one offered now. It is checked first: a "
+            "zip with a TAK manifest and nothing that leaves the package. Phones "
+            "import it themselves, in the layers step of joining.</p>"
+            "</form></details>"
+        )
+
+    def save_own_package(self, filename: str, data: bytes) -> str:
+        """Check and keep the administrator's package; say what happened."""
+        try:
+            told = ftx_own_package.save(data, filename, self.own_package)
+        except ftx_own_package.PackageError as e:
+            raise SetupError(f"Not uploaded. {e}") from None
+        return (
+            f"{told['name']} is offered to everyone who joins. The standby MULE "
+            "gets a copy within a few minutes."
+        )
+
     def _places_html(self) -> str:
         """Say what places are here, and how a download now running is going."""
         listed, fetch = ftx_places.read_set(self.places), self.places_fetch
@@ -5056,6 +5114,33 @@ def reset_page(csrf: str, review: str, name: str, wifi: str, note: str) -> bytes
     )
 
 
+def form_parts(content_type: str, body: bytes) -> dict[str, tuple[str, bytes]]:
+    """Return a multipart form's fields: each name's file name and bytes.
+
+    A body that is not multipart/form-data gives nothing. Python's own email
+    parser reads it (RFC 7578 forms are MIME multipart), so no package is added.
+    """
+    import email.parser
+    import email.policy
+
+    if not content_type.lower().startswith("multipart/form-data"):
+        return {}
+    head = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode()
+    message = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(head + body)
+    if not message.is_multipart():
+        return {}
+    out: dict[str, tuple[str, bytes]] = {}
+    for part in message.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        if isinstance(name, str) and name not in out:
+            data = part.get_payload(decode=True)
+            out[name] = (
+                part.get_filename() or "",
+                data if isinstance(data, bytes) else b"",
+            )
+    return out
+
+
 def make_handler(wiz: Wizard) -> type:
     """Build the request handler class bound to one Wizard."""
 
@@ -5257,6 +5342,74 @@ def make_handler(wiz: Wizard) -> type:
             self._send(page("Setup unavailable", f"<p>{message}</p>", True), 503)
             return True
 
+        def _own_package_file(self, asked: str) -> None:
+            """Hand anyone on the exercise Wi-Fi the administrator's package."""
+            path = ftx_own_package.serve(asked, wiz.own_package)
+            if path is None:
+                return self._send(
+                    page(
+                        "No such package",
+                        "<p>The administrator's package changed or was removed. "
+                        "Go back to the join page and open it again.</p>",
+                    ),
+                    404,
+                )
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(path.stat().st_size))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            # The name is ours: what the administrator called the file is not sent.
+            self.send_header(
+                "Content-Disposition", 'attachment; filename="mule-package.zip"'
+            )
+            self.end_headers()
+            with path.open("rb") as f:
+                shutil.copyfileobj(f, self.wfile)
+
+        def _own_package_upload(self) -> None:
+            """Take the administrator's package from the host page's form."""
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0 or length > ftx_own_package.MAX_BYTES + OWN_PACKAGE_SLACK:
+                # Not read: say so, and do not wait for the rest of it.
+                self.close_connection = True
+                limit = ftx_own_package.MAX_BYTES // 1_000_000
+                body = page(
+                    "Not uploaded",
+                    f"<p class=bad>The file is larger than {limit} MB.</p>"
+                    "<p>Make the package smaller and upload it again.</p>"
+                    f'<p><a href="{SETUP_PREFIX}">Back to setup</a></p>',
+                )
+                return self._send(body, http.HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            data = self.rfile.read(length)
+            with wiz.changes.one() as allowed:
+                if not allowed:
+                    return self._send(page("Not now", f"<p>{HANDING_OVER}</p>"), 503)
+                if self._configuring():
+                    return
+                csrf = wiz.gate.csrf(self._sid())
+                if csrf is None:
+                    return self._login_page()
+                fields = form_parts(self.headers.get("Content-Type", ""), data)
+                given = fields.get("csrf", ("", b""))[1]
+                if not hmac.compare_digest(given, csrf.encode()):
+                    return self._send(page("Refused", "<p>Form expired.</p>"), 403)
+                filename, package = fields.get("package", ("", b""))
+                try:
+                    note = html.escape(wiz.save_own_package(filename, package))
+                except SetupError as e:
+                    note = f"<b class=bad>{html.escape(str(e))}</b>"
+                    status = 400
+                else:
+                    self.log_message("own TAK package: %d bytes", len(package))
+                    status = 200
+                return self._send(
+                    wiz.home(csrf, note), status, csp=PAGE_CSP + CALLS_HOME
+                )
+
         def do_GET(self) -> None:
             if self.path.startswith(JOIN_PREFIX):
                 return self._join_page()
@@ -5313,6 +5466,8 @@ def make_handler(wiz: Wizard) -> type:
                 return self._send(path.read_bytes(), ctype="application/octet-stream")
             if self.path.startswith(FILE_PREFIX):
                 return self._person_file(self.path[len(FILE_PREFIX) :])
+            if self.path.startswith(ftx_own_package.HREF):
+                return self._own_package_file(self.path[len(ftx_own_package.HREF) :])
             csrf = wiz.gate.csrf(self._sid())
             if self.path == SETUP_PREFIX + "people?part":
                 if csrf is None:
@@ -5358,6 +5513,8 @@ def make_handler(wiz: Wizard) -> type:
             return self._host(wiz.home(csrf))
 
         def do_POST(self) -> None:
+            if self.path == OWN_PACKAGE_UPLOAD:
+                return self._own_package_upload()
             # Read first: a slow phone must not hold up a handover.
             form = self._form()
             if self.path == SETUP_PREFIX + "login":
@@ -5471,6 +5628,10 @@ def make_handler(wiz: Wizard) -> type:
                     return self._redirect()
                 if action == "users":
                     return self._send(wiz.users(form))
+                if action == "own-package-remove":
+                    ftx_own_package.remove(wiz.own_package)
+                    note = "The package is no longer offered."
+                    return self._host(wiz.home(csrf, note))
                 if action == "signup":
                     if form.get("set") == "on":
                         wiz.sign_up.turn_on()

@@ -1332,6 +1332,29 @@ keeps a list of blocked accounts that the node's web server refuses
 (*lab-tested*). A block made in OpenTAKServer's own page reaches 8443 the next
 time the wizard's page is opened, so block from the wizard.
 
+### Your own TAK package (*simulated only*)
+
+On the setup page, **Your own TAK package**, **Upload a package**, pick a data
+package (`.zip`) made in ATAK or WinTAK, and select **Upload and offer it**. Do this
+at setup or later. The node checks it first: it must be a zip, hold a TAK
+manifest (`MANIFEST/manifest.xml`), have no file that would land outside the
+package, and be 50 MB at most. A file that fails is not kept, and the page says
+why and what to do. One package at a time: a new one replaces the old, and
+**Stop offering it** removes it.
+
+The package is kept on the host and copied to the standby with the phones' own
+files, over any link, so it is still offered after a takeover. People who join
+are offered it with the layers. Nothing in it is opened or run on the node, and
+it is not sent to the TAK server: each person imports it in their own app.
+
+| App | How it is offered | Tested |
+| --- | --- | --- |
+| iTAK | Layers, the plus sign, Add Mission Package | No |
+| ATAK | Share the download to ATAK | No |
+| WinTAK | Import Manager | No |
+| TAK Aware, TAKX | A download only | No |
+| Browser map | Not offered: it cannot import a data package | Not applicable |
+
 ### Live video (B-51)
 
 One person at a time shows everyone what their phone's camera sees. It is off

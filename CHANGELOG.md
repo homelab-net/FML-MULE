@@ -28,6 +28,10 @@ this program needs them visible:
   network namespaces with avahi-daemon; no real phone yet). `go.ftx.lan` stays.
 - A phone that gives itself an address in the node join range is dropped on the phones'
   Wi-Fi (B-25, the same stand-in nodes).
+- The administrator can upload a TAK data package of their own on the setup page. It is
+  checked (a zip with a TAK manifest, nothing that leaves the package, 50 MB at most),
+  copied to the standby, and offered to people who join (unit tests; no TAK app has
+  imported one yet).
 
 ### Joining
 

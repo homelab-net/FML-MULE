@@ -53,6 +53,7 @@ from typing import Any, BinaryIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ftx_handover
+import ftx_own_package
 import ftx_uploads
 from ftx_durable import directory_lock, publish_record, sync_directory
 
@@ -85,6 +86,8 @@ CONF_FILES = (
 )
 #: The setup wizard's node list and exercise code, and where each node was last
 #: shown on the map, under /var/lib/fml-ftx.
+#: The administrator's own TAK package, under state (ftx_own_package.FOLDER).
+OWN_PACKAGE = "setup/own-package"
 STATE_FILES = (
     "setup/nodes.json",
     "setup/signup.json",
@@ -245,7 +248,12 @@ def export(
             if (state / name).is_file() and not (state / name).is_symlink():
                 tar.add(state / name, arcname=f"state/{name}")
     ftx_uploads.export(
-        ots_home, out, _share_with_wizard, lambda p: _share_with_wizard(p, 0o750)
+        ots_home,
+        out,
+        _share_with_wizard,
+        lambda p: _share_with_wizard(p, 0o750),
+        # The administrator's own package travels with the uploads.
+        ftx_own_package.for_standby(state / OWN_PACKAGE),
     )
     manifest = {
         "created": _next_created(out / MANIFEST, number, int(now())),
@@ -655,7 +663,9 @@ def restore(
                 os.fstat(archive.fileno()), (replica / SNAPSHOT).stat()
             ):
                 raise SystemExit("snapshot changed during unpack; retry restore")
-        missing = ftx_uploads.restore(replica, tmp / "ots" / ftx_uploads.FOLDER)
+        missing = ftx_uploads.restore(
+            replica, tmp / "ots" / ftx_uploads.FOLDER, ftx_own_package.PREFIX
+        )
         if missing:
             print(f"{missing} uploaded files had not reached this node")
         dump = tmp / "ots.dump"
@@ -721,6 +731,11 @@ def restore(
                 shutil.copyfile(src, new)
                 new.replace(state / name)  # replaces a link, never follows it
                 restored.append(state / name)
+        # Offered again by this node's setup page, now the host's (ftx_own_package).
+        if ftx_own_package.restore(
+            ftx_uploads.taken(replica, ftx_own_package.PREFIX), state / OWN_PACKAGE
+        ):
+            restored.append(state / OWN_PACKAGE / ftx_own_package.ABOUT)
     for name in ("secrets.env", "ots-admin.env"):
         if (conf / name).exists():
             (conf / name).chmod(0o600)

@@ -170,6 +170,9 @@ Changing versions does not invalidate previously issued credentials.
    up radios by USB**. Plug in the team's radios, one at a time or through a USB
    hub, tick them and press **Set up**. Unplug each when the page says **Ready**.
    Confirm delivery separately.
+7. Optional: your own TAK package. On the setup page, **Your own TAK package**,
+   **Upload a package** (a `.zip` from ATAK or WinTAK, 50 MB at most). People
+   who join are offered it with the layers. Import it on one test phone first.
 
 ### After power loss or a battery swap
 

@@ -153,6 +153,13 @@ def test_the_tak_server_takes_no_upload_over_50_mb() -> None:
     head, _, rest = text.partition("location ~ ^/video/")
     video, _, tail = rest.partition("\n    }\n")
     assert "client_max_body_size 64k;" in video
+    # The administrator's own package is a file in a form: the file itself is
+    # held to the same 50,000,000 bytes by ftx_own_package.check.
+    head, _, rest = (head + tail).partition("location = /setup/own-package {")
+    own, _, tail = rest.partition("\n    }\n")
+    assert "client_max_body_size 51m;" in own
+    own_package = Path(up.__file__).parent / "ftx_own_package.py"
+    assert "MAX_BYTES = 50_000_000" in own_package.read_text()
     lines = (head + tail).splitlines()
     limits = [x.split()[1] for x in lines if "max_body" in x]
     # nginx reads "50M" as 52,428,800 bytes, which HaLow would then never carry.

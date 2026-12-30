@@ -4903,3 +4903,105 @@ def test_a_radio_on_newer_firmware_is_pointed_out(tmp_path: Path) -> None:
     page = wizard._heard_html("token")
     assert "1 radio(s) heard use a newer TAK format" in page
     assert su.ftx_radio.FIRMWARE in page
+
+
+def _own_package_zip(name: str = "Exercise overlays") -> bytes:
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr(
+            "MANIFEST/manifest.xml",
+            '<MissionPackageManifest version="2"><Configuration>'
+            f'<Parameter name="name" value="{name}"/></Configuration>'
+            "</MissionPackageManifest>",
+        )
+        z.writestr("a.kml", "<kml/>")
+    return out.getvalue()
+
+
+def _upload(
+    port: int, cookie: str, fields: dict[str, str], file: bytes, length: int = -1
+) -> tuple[int, str]:
+    """Send the host page's upload form as a browser does (multipart/form-data)."""
+    edge = "----ftx-example-boundary"
+    head = "Content-Disposition: form-data; name="
+    parts = [
+        f'--{edge}\r\n{head}"{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items()
+    ]
+    parts.append(
+        f'--{edge}\r\nContent-Disposition: form-data; name="package"; '
+        'filename="overlays.zip"\r\nContent-Type: application/zip\r\n\r\n'.encode()
+        + file
+        + b"\r\n"
+    )
+    body = b"".join(parts) + f"--{edge}--\r\n".encode()
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c.putrequest("POST", "/setup/own-package")
+    c.putheader("Content-Type", f"multipart/form-data; boundary={edge}")
+    c.putheader("Content-Length", str(len(body) if length < 0 else length))
+    c.putheader("Cookie", cookie)
+    c.endheaders()
+    if length < 0:
+        c.send(body)
+    r = c.getresponse()
+    return r.status, r.read().decode()
+
+
+def test_the_administrator_uploads_a_tak_package_people_can_take(
+    tmp_path: Path,
+) -> None:
+    """Program Owner, 2026-12-30: checked, kept, offered (ftx_own_package)."""
+    conf = tmp_path / "conf"
+    dep, node, sec = su.host_config("Ex", "EX-WIFI", "a-long-admin-pw")
+    su.write_conf(conf, dep, node, sec)
+    wiz = _wizard(tmp_path, conf, lambda _r: None)
+    port = _serve(wiz)
+    # Nobody signed in can upload one.
+    status, body = _upload(port, "", {"csrf": "x"}, _own_package_zip())
+    assert "action=login" in body and "Your own TAK package" not in body
+    assert su.ftx_own_package.offer(wiz.own_package) is None
+    cookie, csrf = _signed_in(port)
+    home = _req(port, "GET", "/setup/", cookie=cookie)[2]
+    assert "Your own TAK package" in home and "enctype=multipart/form-data" in home
+    status, body = _upload(port, cookie, {"csrf": "stale"}, _own_package_zip())
+    assert status == 403
+    status, body = _upload(port, cookie, {"csrf": csrf}, b"not a zip")
+    assert status == 400 and "Not uploaded. That file is not a zip." in body
+    status, body = _upload(port, cookie, {"csrf": csrf}, _own_package_zip())
+    assert status == 200
+    assert "Exercise overlays is offered to everyone who joins" in body
+    offered = su.ftx_own_package.offer(wiz.own_package)
+    assert offered is not None and "Exercise overlays" in body
+    # Anyone on the Wi-Fi takes it by its address, with no sign-in.
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("GET", offered["href"])
+    r = c.getresponse()
+    assert r.status == 200 and r.read() == _own_package_zip()
+    assert (
+        r.getheader("Content-Disposition") == 'attachment; filename="mule-package.zip"'
+    )
+    assert _req(port, "GET", su.ftx_own_package.HREF + "0" * 64 + ".zip")[0] == 404
+    # Too large: refused before it is read, with what to do.
+    over = su.ftx_own_package.MAX_BYTES + su.OWN_PACKAGE_SLACK + 1
+    status, body = _upload(port, cookie, {"csrf": csrf}, b"", length=over)
+    assert status == 413 and "Make the package smaller" in body
+    _req(port, "POST", "/setup/own-package-remove", {"csrf": csrf}, cookie)
+    assert su.ftx_own_package.offer(wiz.own_package) is None
+
+
+def test_the_form_parser_reads_a_browsers_upload() -> None:
+    edge = "b"
+    body = (
+        (
+            f'--{edge}\r\nContent-Disposition: form-data; name="csrf"\r\n\r\ntok\r\n'
+            f'--{edge}\r\nContent-Disposition: form-data; name="package"; '
+            'filename="a.zip"\r\n\r\n'
+        ).encode()
+        + b"PK\x03\x04\r\n\x00\xff"
+        + f"\r\n--{edge}--\r\n".encode()
+    )
+    got = su.form_parts(f"multipart/form-data; boundary={edge}", body)
+    assert got["csrf"] == ("", b"tok")
+    assert got["package"] == ("a.zip", b"PK\x03\x04\r\n\x00\xff")
+    assert su.form_parts("application/x-www-form-urlencoded", b"csrf=x") == {}
