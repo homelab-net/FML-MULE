@@ -270,8 +270,13 @@ def test_only_a_tak_app_s_map_and_layer_fetches_are_written_down(
     nginx: Nginx,
 ) -> None:
     """The steps page's map and layer checks (ftx_go.py reads this log)."""
+    places = nginx.tmp / "www" / "points" / "current"
+    places.mkdir(parents=True)
+    (places / "1-hospitals.zip").write_bytes(b"PK")
     nginx.get("/tiles/aor-imagery/3/2/1", host="maps.ftx.lan", secure=False)
     nginx.get("/points/current/1-hospitals.zip", host="go.ftx.lan", secure=False)
+    # A layer file that is not there was not taken.
+    nginx.get("/points/current/places.zip", host="go.ftx.lan", secure=False)
     # The browser map's tiles and anything else are not.
     nginx.get("/tiles/aor-imagery/3/2/1")
     nginx.get("/points/current/", host="go.ftx.lan", secure=False)
@@ -282,4 +287,4 @@ def test_only_a_tak_app_s_map_and_layer_fetches_are_written_down(
         "127.0.0.1 layers",
     ]
     # The usual log still has every request.
-    assert len((nginx.tmp / "logs" / "access.log").read_text().splitlines()) == 5
+    assert len((nginx.tmp / "logs" / "access.log").read_text().splitlines()) == 6

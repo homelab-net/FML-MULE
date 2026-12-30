@@ -445,3 +445,54 @@ def test_the_joined_page_signs_the_browser_in_to_the_map() -> None:
     assert "did not work" in got["said"] and not got["open"] and got["stored"] == {}
     got = _sign_in(page, 502, {})
     assert "did not answer" in got["said"]
+
+
+def test_a_synthetic_phone_follows_the_path_from_the_form_to_the_layers(
+    node: SimpleNamespace, tmp_path: Path
+) -> None:
+    """Part 2's pass mark, in one process: the form, the four steps, what the MULE sees.
+
+    The real setup page makes the account and the steps; ftx_go.py, on a pretend
+    connection table and nginx's ftx-seen log, says what the phone has done.
+    """
+    spec = importlib.util.spec_from_file_location(
+        "ftx_go", ROOT / "os" / "ftx-2027-iec" / "ftx_go.py"
+    )
+    assert spec is not None and spec.loader is not None
+    go_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(go_module)
+    code = node.wiz.sign_up.turn_on()
+    link = ask(node, "POST", "/join/", {**FORM, "code": code})[1]
+    page = ask(node, "GET", link, agent="iPhone")[2]
+    steps = re.findall(r'class="card step" id=step-(\w+)', page)
+    assert steps == ["connect", "map", "layers", "check"]
+    (tmp_path / "node.json").write_text(
+        json.dumps(
+            {"role": "authority", "address": "10.77.0.1", "authority": "10.77.0.1",
+             "domain": "ftx.lan"}
+        )
+    )  # fmt: skip
+    seen = tmp_path / "ftx-seen.log"
+    seen.write_text("")
+    table = [
+        "  sl  local_address rem_address   st\n   0: 00000000:1F99 00000000:0000 0A\n"
+    ]
+    go = go_module.Go(
+        tmp_path / "node.json",
+        tmp_path / "setup-mode",
+        lambda: table[0],
+        seen_log=seen,
+        positions=tmp_path,
+    )
+    phone = "10.77.1.50"
+    told = go.phone(phone)
+    assert (told["tak"], told["map"], told["layers"]) == ("never", False, False)
+    # 1. The app connects with the file (10.77.1.50 in /proc/net/tcp's own order).
+    table[0] += "   1: 01004D0A:1F99 32014D0A:D431 01\n"
+    (tmp_path / f"{phone}{go_module.FIX}").touch()
+    # 2. and 3. It asks for the map, and the layer file is taken (nginx's lines).
+    seen.write_text(f"{phone} tiles\n{phone} layers\n")
+    told = go.phone(phone)
+    assert told["tak"] == "on" and told["position"] and told["map"] and told["layers"]
+    # 4. is the person's: the page asks them to say that someone answered.
+    assert "Someone answered" in page

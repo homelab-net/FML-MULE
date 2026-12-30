@@ -65,8 +65,11 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   names, a certificate for another name, a capitalized account, another person's
   file. Run it as root on the TAK host before asking anyone to try a phone. It
   makes two `run_` accounts and deletes them, and turns joining with a code on and
-  off again if it was off. It cannot tell how iTAK or ATAK
-  itself behaves.
+  off again if it was off. It also checks the page after the form (the four steps, in
+  order), that the same browser back on the join page is shown who joined, that
+  OpenTAKServer's sign-in, dashboard and video pages lead a participant to ours, that the
+  MULE sees a map tile asked for, and that `go.<domain>` offers a phone on TAK both the map
+  and the join. It cannot tell how iTAK or ATAK itself behaves.
 - `two_teams_run.py` walks two teams to a node from a computer on the exercise
   Wi-Fi and compares every phone's map with where people really were. It also
   checks that the node shows itself where its strongest phone was.
