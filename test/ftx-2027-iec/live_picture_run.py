@@ -282,12 +282,10 @@ def out_of_range(report: onboarding.Report, ann: Phone, cy: Phone) -> None:
     assert cy.link is not None
     port = cy.link.getsockname()[1]
     rule = "table inet cc_cut {{ chain c {{ type filter hook output priority 0; "
-    rule += "tcp sport {0} drop; tcp dport {0} drop; }} }}"
+    rule += "tcp sport {0} drop; tcp dport {0} drop; }}; }}"
     texts = [f"cut {secrets.token_hex(4)}" for _ in range(2)]
     try:
-        subprocess.run(
-            ["/usr/sbin/nft", "-f", "-"], input=rule.format(port), text=True, check=True
-        )
+        subprocess.run(["/usr/sbin/nft", rule.format(port)], check=True)  # noqa: S603
         ann.say(texts[0])
         ann.say(texts[1], to=cy)
         time.sleep(5)
