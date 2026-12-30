@@ -1285,8 +1285,10 @@ exercise, with internet.
   Check the places page of each node: a node that was off shows an older date.
 - Many places come from volunteers or business listings that nobody has checked,
   and a tap on the place says which. Some are closed, misplaced or shown twice,
-  and some real ones are missing. A drinking-water plant may be placed at the
-  utility's office. No list says which hospitals have an emergency department.
+  and some real ones are missing. A hospital that two lists name differently,
+  close together, is one pin with the fuller name (*simulated only*). A
+  drinking-water plant may be placed at the utility's office. No list says which
+  hospitals have an emergency department.
 - A big city takes longer. All kinds for a square round New York took about five
   minutes and at least 350 MB of data on a fast connection; a rural square took
   under one minute. A phone's data plan pays for that. Ticking fewer kinds uses

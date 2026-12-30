@@ -35,6 +35,8 @@ this program needs them visible:
 - Places with notes in ATAK and WinTAK: off until the administrator turns it on. Then both
   get one package of markers for each kind, as iTAK does, and a note stays on the phone
   until its author sends it (unit tests; not tried in ATAK or WinTAK).
+- One hospital on two lists under two names, such as a "Medical Center" and a "Hospital"
+  on one campus, is one pin with the fuller name (B-72, unit tests).
 
 ### Joining
 
