@@ -333,3 +333,52 @@ def test_only_the_persons_page_may_call_the_server(node: SimpleNamespace) -> Non
         c.request("GET", path)
         policy = c.getresponse().getheader("Content-Security-Policy") or ""
         assert ("connect-src 'self'" in policy) is may
+
+
+def _get(node: SimpleNamespace, path: str, cookie: str = "") -> tuple[int, str, str]:
+    """Return (status, the cookie it sets, page)."""
+    c = http.client.HTTPConnection("127.0.0.1", node.port, timeout=5)
+    c.request("GET", path, headers={"Cookie": cookie} if cookie else {})
+    r = c.getresponse()
+    return r.status, r.getheader("Set-Cookie") or "", r.read().decode()
+
+
+def test_a_browser_that_joined_is_shown_who_not_an_empty_form(
+    node: SimpleNamespace,
+) -> None:
+    """BB-132: going back to the join page offered the form again."""
+    code = node.wiz.sign_up.turn_on()
+    link = ask(node, "POST", "/join/", {**FORM, "code": code})[1]
+    _, set_cookie, _ = _get(node, link)
+    cookie = set_cookie.split(";")[0]
+    assert cookie.startswith(su.ftx_person.JOINED_COOKIE + "=rescue_12/")
+    assert all(a in set_cookie for a in ("Secure", "HttpOnly", "SameSite=Lax"))
+    status, _, page = _get(node, "/join/", cookie)
+    assert status == 200 and "You joined as rescue_12" in page
+    assert "<form" not in page and f'href="{link}"' in page
+    assert "id=phone-check" in page and 'data-path="rescue_12"' in page
+    # Someone else on this browser still can.
+    status, _, page = _get(node, "/join/?again=1", cookie)
+    assert status == 200 and "<form" in page
+    # Once the link has ended, the page says so and still shows the checks.
+    node.wiz.links.clock = lambda: 10.0**12
+    page = _get(node, "/join/", cookie)[2]
+    assert "Your link has ended" in page and link not in page
+    assert "id=phone-check" in page
+
+
+@pytest.mark.parametrize(
+    "cookie",
+    [
+        "ftxjoined=<b>x</b>/tok",
+        "ftxjoined=rescue_12",
+        "other=rescue_12/tok",
+        "ftxjoined=a/b/c",
+    ],
+)  # fmt: skip
+def test_a_cookie_not_made_here_shows_the_form(
+    node: SimpleNamespace, cookie: str
+) -> None:
+    node.wiz.sign_up.turn_on()
+    status, _, page = _get(node, "/join/", cookie)
+    assert status == 200 and "<form" in page and "You joined" not in page

@@ -5148,6 +5148,22 @@ def make_handler(wiz: Wizard) -> type:
                 return self._join_closed()
             typed = typed or {}
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            was = ftx_person.joined_from(self.headers.get("Cookie") or "")
+            if was and not typed and "again" not in query:
+                # BB-132: a browser that joined sees who and its checks.
+                name, token = was
+                live = wiz.links.name(token) == name
+                body = ftx_person.joined(
+                    name,
+                    FILE_PREFIX + token if live else None,
+                    self.headers.get("User-Agent", ""),
+                    wiz.service_host().removeprefix("ots."),
+                )
+                return self._send(
+                    page(f"You joined as {name}", body),
+                    csp=PAGE_CSP.replace("script-src", "script-src 'self'")
+                    + CALLS_HOME,
+                )
             code = typed.get("code") or query.get("code", [""])[0][:20]
             body = ftx_join.form(
                 secrets.token_urlsafe(16), typed.get("callsign", ""), code
@@ -5207,6 +5223,8 @@ def make_handler(wiz: Wizard) -> type:
             # This page signs the browser in to the map on the same address.
             self._send(
                 page(f"Connect as {name}", steps),
+                # Remembered, so the join page shows who this browser is (BB-132).
+                cookie=ftx_person.joined_cookie(name, token),
                 # Its check script is a file of this node's (phone-check.js).
                 csp=PAGE_CSP.replace("script-src", "script-src 'self'") + CALLS_HOME,
             )

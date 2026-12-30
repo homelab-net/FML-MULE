@@ -525,6 +525,70 @@ def path(
     )  # fmt: skip
 
 
+#: Kept by a browser that joined, so it is not shown an empty form again (BB-132):
+#: the account name and the person's link, which may have ended. It shows only who
+#: this browser joined as, to that browser; it lets nobody in.
+JOINED_COOKIE = "ftxjoined"
+JOINED_S = 3 * 24 * 3600
+#: An account name as the setup page takes it (ftx_setup.USERNAME_PATTERN), and a
+#: token as Links.add makes it.
+_JOINED = re.compile(r"([A-Za-z0-9_.]{1,64})/([A-Za-z0-9_-]{1,64})")
+
+
+def joined_cookie(name: str, token: str) -> str:
+    """Return the Set-Cookie value that remembers this browser joined.
+
+    For https only, out of reach of scripts, sent on a link from go.<domain>
+    (SameSite=Lax, not Strict: that page is http, another site to the browser).
+    """
+    return (
+        f"{JOINED_COOKIE}={name}/{token}; Path=/; Max-Age={JOINED_S}; Secure; "
+        "HttpOnly; SameSite=Lax"
+    )
+
+
+def joined_from(header: str) -> tuple[str, str] | None:
+    """Return (name, token) from a Cookie header, or None if this browser has not."""
+    for part in header.split(";"):
+        key, _, value = part.strip().partition("=")
+        if key == JOINED_COOKIE and (m := _JOINED.fullmatch(value)):
+            return m[1], m[2]
+    return None
+
+
+def joined(
+    name: str,
+    link: str | None,
+    agent: str = "",
+    domain: str = "ftx.lan",
+    maps: list[tuple[str, str]] | None = None,
+    layers: bool | None = None,
+) -> str:
+    """Return the page for a browser that joined already: who, and its checks.
+
+    link is the path of the person's own steps while it lasts, else None.
+    """
+    who = html.escape(name)
+    if link:
+        connect = (
+            f'<p class=next><a class=button href="{html.escape(link)}">Your '
+            "connection steps</a></p><p class=hint>They hold your file until the link "
+            "ends, an hour after you joined.</p>"
+        )
+    else:
+        connect = (
+            "<p>Your link has ended. If your TAK app is not connected, ask the "
+            "administrator for a new phone file.</p>"
+        )
+    return (
+        f"<p class=arrived>You joined as {who}.</p>"
+        + ftx_look.trail("done", "now", "")
+        + path(connect, name, device(agent), domain, maps, layers)
+        + '<script src="/phone-check.js"></script>'
+        + '<a class=go href="/join/?again=1">Join as someone else</a>'
+    )
+
+
 def steps(
     token: str,
     name: str,

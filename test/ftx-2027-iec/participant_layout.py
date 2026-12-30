@@ -177,6 +177,13 @@ def pages(files: dict[str, bytes]) -> dict[str, tuple[str, bytes]]:
         "file, Android": ("/file/example", file_page("Android")),
         "file, computer": ("/file/example", file_page("Windows")),
         "file, unknown": ("/file/example", file_page("")),
+        "already joined": (
+            "/join/",
+            setup.page(
+                "You joined as example_name",
+                ftx_person.joined("example_name", "/setup/file/example", "iPhone"),
+            ),
+        ),
         "node page": ("/index.html", files["/index.html"]),
         "out of range": ("/away.html", files["/away.html"]),
         "browser check": ("/browser-check.html", files["/browser-check.html"]),

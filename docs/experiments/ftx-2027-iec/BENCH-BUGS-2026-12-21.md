@@ -62,6 +62,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-121 | Blocker | The LoRa gateway stopped for three minutes, twice in one day |
 | [x] | BB-130 | Serious | After joining, the page gave only the server steps: no map and no layers |
 | [x] | BB-131 | Serious | A phone already on TAK was sent to the map, with no way to join |
+| [x] | BB-132 | Minor | Going back to the join page after joining offered an empty form |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1067,3 +1068,16 @@ and "7 h ago" beside their names.
 - **Fix:** such a phone gets one page with **Open the map** and, below it, **Join, or join as
   someone else** (`choice_page`).
 - **Retest:** `SIMULATED`. `test_the_common_page_redirects`, which fails without the fix.
+
+## BB-132: Going back to the join page after joining offered an empty form
+
+- **What the person would see:** the form again, as if they had not joined. Joining again
+  with the same callsign is refused as taken, and the steps they had are gone.
+- **Evidence:** the iPhone session of 2026-12-30.
+- **Cause:** the join page knew nothing of the browser that asked.
+- **Fix:** the steps page sets a cookie, `ftxjoined`, with the account name and the link,
+  for https only and out of reach of scripts. The join page then shows **You joined as**,
+  the four steps and the checks, and the link while it lasts (`ftx_person.joined`). **Join
+  as someone else** shows the form.
+- **Retest:** `SIMULATED`. `test_a_browser_that_joined_is_shown_who_not_an_empty_form`,
+  which fails without the fix.

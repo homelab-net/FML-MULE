@@ -47,6 +47,7 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
    Do not send the file to anyone. Delete it once your app is connected.
 4. The page then has four steps: connect, the node's map, layers and a check. Do each,
    or tap **Skip this step**. The page marks what the MULE can see by itself.
+   Lost the page? Open the join page again: it shows who you joined as, and the steps.
 5. Check: the server shows connected and you see another participant on the
    map. Send a message to **All Chat Rooms** and wait for an answer.
 

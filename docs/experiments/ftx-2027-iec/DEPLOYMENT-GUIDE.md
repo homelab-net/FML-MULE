@@ -917,6 +917,12 @@ participant is out of Wi-Fi range.
    on the node (no map, no places) says so and counts as done. A phone on another
    MULE's Wi-Fi takes its map there, which this MULE cannot see: the person marks it.
 
+   A browser that joined and opens the join page again is shown **You joined as** and
+   its name, the same four steps and checks, and its link while the link lasts. It does
+   not get an empty form (BB-132). **Join as someone else** below gives the form. The
+   browser keeps a cookie for three days, `ftxjoined`, with the account name and the
+   link; it shows only who that browser joined as and lets nobody in.
+
    When everyone is in, select **Turn it off**. Accounts already made keep
    working. **Change the code** if it gets out. Check the accounts list for names
    you do not know, and block them.
