@@ -7,6 +7,12 @@ Description=Send each device to its next step
 DynamicUser=yes
 StateDirectory=ftx-go
 StateDirectoryMode=0700
+# Reads /var/log/nginx/ftx-seen.log, which logrotate makes "create 0640 www-data
+# adm" (the nginx package's /etc/logrotate.d/nginx, read in Ubuntu 24.04's copy of
+# Debian's packaging; to be checked on a node). systemd.exec(5): "SupplementaryGroups=
+# Sets the supplementary Unix groups the processes are executed as." Without it the
+# steps page cannot see a map or layer fetched, and asks the person instead.
+SupplementaryGroups=adm
 ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_go.py
 ProtectSystem=strict
 ProtectHome=yes

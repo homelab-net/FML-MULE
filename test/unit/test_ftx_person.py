@@ -354,3 +354,73 @@ def test_the_steps_page_checks_the_connection_live() -> None:
     assert "Local Network" in page
     # Without JavaScript the page still says how to tell.
     assert "your own position shows on the map" in page.replace("\n", " ")
+
+
+MAPS = [("aor-topo", "Topographic"), ("aor-imagery", "Satellite")]
+AGENTS = {
+    "iphone": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)",
+    "android": "Mozilla/5.0 (Linux; Android 16)",
+    "computer": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    "": "Mozilla/5.0 (X11; Linux x86_64)",
+}
+
+
+def _sections(page: str) -> list[str]:
+    return [p.split(">", 1)[0] for p in page.split('<section class="card step"')[1:]]
+
+
+@pytest.mark.parametrize("kind", AGENTS)
+def test_the_page_after_joining_is_one_path_of_four_steps(kind: str) -> None:
+    """Part 2: connect, the node's map, layers, check, on every device, in order."""
+    page = person.steps("tok", "ann", AGENTS[kind], maps=MAPS, layers=True)
+    found = _sections(page)
+    assert [s.split("data-step=")[1].split()[0] for s in found] == [
+        "connect",
+        "map",
+        "layers",
+        "check",
+    ]
+    # The node marks what it can see; the person marks the rest, or skips it.
+    assert "data-seen=tak" in found[0] and "data-seen=map" in found[1]
+    assert "data-seen=layers" in found[2] and "data-seen" not in found[3]
+    assert page.count("data-mark=skip") == 4
+    assert "id=path-done" in page and 'src="/phone-check.js"' in page
+    assert 'data-path="ann"' in page
+
+
+def test_each_app_is_shown_its_own_map_and_layer_steps() -> None:
+    iphone = person.steps("tok", "ann", AGENTS["iphone"], maps=MAPS, layers=True)
+    # Satellite first, a file for each map, and iTAK's own menu names.
+    assert iphone.index("Get Satellite") < iphone.index("Get Topographic")
+    assert 'href="/sources/aor-imagery.xml"' in iphone and "Add Map Source" in iphone
+    assert "Add Mission Package" in iphone
+    assert 'href="http://go.ftx.lan/points/current/"' in iphone
+    android = person.steps("tok", "ann", AGENTS["android"], maps=MAPS, layers=True)
+    assert "Mobile" in android and "/sources/" not in android
+    assert 'href="http://go.ftx.lan/points/current/places.zip"' in android
+    computer = person.steps("tok", "ann", AGENTS["computer"], maps=MAPS, layers=True)
+    assert computer.count("Not yet tried on WinTAK") == 2
+    assert "places.zip" in computer
+    other = person.steps("tok", "ann", AGENTS[""], maps=MAPS, layers=True)
+    assert all(app in other for app in ("<h3>iPhone</h3>", "<h3>WinTAK</h3>"))
+
+
+def test_a_node_with_no_map_or_layers_says_there_is_nothing_to_do() -> None:
+    page = person.steps("tok", "ann", AGENTS["iphone"], maps=[], layers=False)
+    found = _sections(page)
+    assert "data-none" in found[1] and "data-none" in found[2]
+    assert "no map yet" in page and "no layers yet" in page
+    assert "data-none" not in found[0] and "data-none" not in found[3]
+
+
+def test_the_maps_are_read_from_the_node_by_their_titles(tmp_path: Path) -> None:
+    folder = tmp_path / "sources"
+    folder.mkdir()
+    (folder / "aor-topo.xml").write_text(
+        "<customMapSource><name>Topographic</name></customMapSource>"
+    )
+    (folder / "aor-imagery.xml").write_text("not xml")
+    assert person.map_titles(person.map_sources(folder)) == [
+        ("aor-imagery", "aor-imagery"),  # unreadable: still offered, by its id
+        ("aor-topo", "Topographic"),
+    ]

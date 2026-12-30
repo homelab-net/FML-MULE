@@ -56,6 +56,10 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   and `EventReader`; keep one reader per stream across observation windows.
   `matching_chat` matches message IDs and retains duplicate deliveries.
   These helpers are for synthetic lab participants, not a live exercise.
+- `phone-check.test.mjs` runs `templates/phone-check.js` on a stand-in for the page after
+  the join form, in Node: the four steps are marked done when the MULE says it saw them, or
+  when the person taps **Done** or **Skip this step**, and the path is finished only then.
+  The stand-in is built by hand, so it shows the script's logic, not the page's layout.
 - `onboarding_run.py` goes through joining as a new person with a phone would,
   using only what the instructions say, and fails where a phone would: missing
   names, a certificate for another name, a capitalized account, another person's

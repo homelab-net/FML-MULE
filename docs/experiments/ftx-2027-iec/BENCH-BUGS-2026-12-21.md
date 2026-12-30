@@ -60,6 +60,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-119 | Serious | Ticked places did not count in the order of the sharper pictures |
 | [x] | BB-120 | Blocker | An iPhone could raise an emergency over LoRa but not end it |
 | [ ] | BB-121 | Blocker | The LoRa gateway stopped for three minutes, twice in one day |
+| [x] | BB-130 | Serious | After joining, the page gave only the server steps: no map and no layers |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1037,3 +1038,19 @@ and "7 h ago" beside their names.
 - **Cause:** open. The suspect and what speaks for it are in
   [the handoff](FINAL-SPRINT-HANDOFF.md#the-freeze-in-detail).
 - **Fix:** open, part 1 of [the final sprint](FINAL-SPRINT.md).
+
+## BB-130: After joining, the page gave only the server steps: no map and no layers
+
+- **What the person would see:** the page after the join form ends once the TAK app is
+  connected. The map step is folded away on the page before the form, and the layers are
+  only on the node's own page. People left without the map or the places.
+- **Evidence:** the iPhone session of 2026-12-30
+  ([the handoff](FINAL-SPRINT-HANDOFF.md#what-the-iphone-session-of-2026-12-30-showed)).
+- **Cause:** `ftx_person.steps` had one card for connecting and one for the check.
+- **Fix:** one path of four steps, connect, the node's map, layers and check, for iTAK, ATAK
+  and WinTAK (`ftx_person.path`). The node marks a step done when it sees it, from what
+  nginx served the phone (`ftx_go.py`, `ftx-seen.log`); the person marks the rest, or skips
+  a step on purpose (`phone-check.js`). Backlog B-85.
+- **Retest:** `SIMULATED`. `test_the_page_after_joining_is_one_path_of_four_steps`,
+  `test_the_map_and_layer_steps_are_seen_once_this_node_served_them` and
+  `phone-check.test.mjs`, each failing without the fix. No phone has followed the path.

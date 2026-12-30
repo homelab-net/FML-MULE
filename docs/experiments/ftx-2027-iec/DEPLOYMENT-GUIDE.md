@@ -894,8 +894,26 @@ participant is out of Wi-Fi range.
    browser in to the browser map, and shows the password for another browser until
    its link ends (an hour, or ten minutes after the file is downloaded).
    A line at the top shows how far the phone has come: this Wi-Fi, TAK app, on the map.
-   Once all three are done it says **You are in**. **Are you connected?** below it says
-   what to do if one is not. On the setup page, the accounts list puts whoever has not joined first.
+   Once all three are done it says **You are in**. On the setup page, the accounts list
+   puts whoever has not joined first.
+
+   The page is one path of four steps, the person's own app first (*unit tests and a
+   simulated page only; no phone has followed it yet*):
+
+   | Step | iPhone, iTAK | Android, ATAK | WinTAK (untested) |
+   | --- | --- | --- | --- |
+   | 1. Connect | Upload Server Package | Two taps | Import Manager |
+   | 2. The node's map | Settings, Map Source, plus, Add Map Source | In the file: pick it under **Mobile** | In the file: check it |
+   | 3. Layers | Layers, plus, Add Mission Package | `places.zip`, one package for all | The same package |
+   | 4. Check | Connected, position, map, layers, a test message | Same | Same |
+
+   The MULE marks a step done when it sees it: the TAK connection, the position, the
+   app asking for the MULE's map tiles, and the layer file taken. nginx writes the last
+   two to `/var/log/nginx/ftx-seen.log`, the phone's address and `tiles` or `layers`
+   only. The person marks the rest with **Done**, or **Skip this step** on purpose.
+   The page says **All four steps are done or skipped** only then. A step with nothing
+   on the node (no map, no places) says so and counts as done. A phone on another
+   MULE's Wi-Fi takes its map there, which this MULE cannot see: the person marks it.
 
    When everyone is in, select **Turn it off**. Accounts already made keep
    working. **Change the code** if it gets out. Check the accounts list for names

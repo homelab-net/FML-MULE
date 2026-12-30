@@ -318,10 +318,6 @@ COMPUTER = """<h2>Computer with WinTAK</h2>
 <li>In the same menu, choose <b>Settings</b>, <b>My Preferences</b>,
 <b>My Callsign</b>, and type <b>{name}</b>.</li>
 <li>If the map says <b>NO GPS</b>, click it and set where you are.</li></ol>"""
-CHECK = """<section class=card><h2>Are you connected?</h2>
-<p class=hint>Your account is made.</p>
-<div id=phone-check><p>You are when your own position shows on the map in your TAK
-app.</p></div></section><script src="/phone-check.js"></script>"""
 WARNING = """<p class=note>This page and its file are your identity on TAK. Do not send
 them to anyone. Delete the file, if you have one, once your app is connected.</p>"""
 #: Starts the iPhone's download once; coming back to the page does not repeat it.
@@ -368,10 +364,180 @@ say('This browser is signed in as '+n+'.');q('map-open').hidden=false;
 </script>"""
 
 
-def steps(
-    token: str, name: str, agent: str = "", password: str = "", domain: str = "ftx.lan"
+#: One step of the path after joining (FINAL-SPRINT.md, part 2): done when the node
+#: sees it (data-seen, from /phone.json) or the person says so. phone-check.js
+#: shows the buttons; without JavaScript every step still reads in order.
+STEP = """<section class="card step" id=step-{key} data-step={key}{seen}{none}>
+<h2>{n}. {title}</h2>{inner}<div class=confirm hidden><p class=hint data-said
+role=status></p><button type=button data-mark=done>{done}</button><button
+type=button data-mark=skip>Skip this step</button></div></section>"""
+#: Said once all four are done or skipped on purpose.
+PATH_DONE = "<div id=path-done role=status></div>"
+#: The fourth step: what the node sees, then the test message only the person can.
+CHECK = """<p class=hint>The MULE checks what it can see: your connection, your
+position, the map and the layers.</p><div id=phone-check data-path="{who}"><p>You are
+connected when your own position shows on the map in your TAK app.</p></div>
+<p>Then send a message to <b>All Chat Rooms</b> and ask someone to answer.</p>"""
+#: The map step for each app. ATAK and WinTAK have the maps from the file already.
+MAP_HOW = {
+    "iphone": "Open iTAK. Go to Settings, Map Source, the plus sign, then <b>Add "
+    "Map Source</b>, and pick the file from Downloads.",
+    "android": "The file you joined with already holds the maps. In ATAK, tap the "
+    "map icon at the top, then <b>Mobile</b>, and tap the map's name.",
+    "computer": "The file you imported holds the maps. In WinTAK, open the map "
+    "list and check the map's name. Not yet tried on WinTAK.",
+}
+#: The places page and the one package for ATAK (ftx_places.py), by plain HTTP on
+#: the node the phone is on (nginx-portal.conf, /points/).
+PLACES = "http://go.{domain}/points/current/"
+
+
+def device(agent: str) -> str:
+    """Return which steps this browser is shown first: iphone, android or computer."""
+    if "iPhone" in agent or "iPad" in agent:
+        return "iphone"
+    if "Android" in agent:
+        return "android"
+    return "computer" if "Windows" in agent else ""
+
+
+def map_titles(sources: dict[str, bytes]) -> list[tuple[str, str]]:
+    """Return (map id, title) for each source, in the order given."""
+    found = []
+    for ident, data in sources.items():
+        try:
+            title = ET.fromstring(data).findtext("name") or ident  # noqa: S314 (ours)
+        except ET.ParseError:
+            title = ident
+        found.append((ident, title))
+    return found
+
+
+def map_step(kind: str, maps: list[tuple[str, str]]) -> str:
+    """Return step 2, the node's map in the app."""
+    if not maps:
+        return STEP.format(
+            n=2, key="map", seen="", none=" data-none", title="The node's map",
+            inner="<p>This MULE has no map yet. Nothing to do here.</p>", done="",
+        )  # fmt: skip
+    # Satellite is the main map, so it comes first (ftx_render.map_steps).
+    maps = sorted(maps, key=lambda m: "imagery" not in m[0])
+    names = ", ".join(f"<b>{html.escape(t)}</b>" for _, t in maps)
+    get = "".join(
+        f'<p class=next><a class=button href="/sources/{html.escape(i)}.xml">'
+        f"Get {html.escape(t)}</a></p>"
+        for i, t in maps
+    )
+    again = " Do this once for each map." if len(maps) > 1 else ""
+
+    def how(app: str) -> str:
+        first = get if app == "iphone" else ""
+        return f"{first}<p>{MAP_HOW[app]}{again if app == 'iphone' else ''}</p>"
+
+    if kind:
+        inner = how(kind)
+    else:
+        inner = (
+            f"<h3>iPhone</h3>{how('iphone')}<h3>Android</h3>{how('android')}"
+            f"<h3>WinTAK</h3>{how('computer')}"
+        )
+    inner = (
+        f"<p>The exercise area without internet: {names}.</p>{inner}"
+        "<p class=hint>Select it in the app's list of maps and look at the map once "
+        "here, so it is kept for later.</p>"
+    )
+    return STEP.format(
+        n=2, key="map", seen=" data-seen=map", none="", title="The node's map",
+        inner=inner, done="The map shows",
+    )  # fmt: skip
+
+
+def layer_step(kind: str, layers: bool, domain: str) -> str:
+    """Return step 3, the places as layers in the app."""
+    if not layers:
+        return STEP.format(
+            n=3, key="layers", seen="", none=" data-none", title="Layers",
+            inner="<p>This MULE has no layers yet. Nothing to do here.</p>", done="",
+        )  # fmt: skip
+    at = html.escape(PLACES.format(domain=domain))
+    how = {
+        "iphone": f'<p class=next><a class=button href="{at}">Open the places'
+        "</a></p><ol><li>Tap each kind you need. It saves to Files, Downloads.</li>"
+        "<li>In iTAK open <b>Layers</b>, the plus sign, <b>Add Mission Package</b>, "
+        "<b>Local Device</b>, and pick the file.</li></ol>",
+        "android": f'<p class=next><a class=button href="{at}places.zip">Download '
+        "all places</a></p><p>One package for all. In Chrome, tap the three dots, "
+        "<b>Downloads</b>, then beside <b>places.zip</b> the three dots, "
+        "<b>Share</b> and <b>ATAK</b>.</p>",
+        "computer": f'<p class=next><a class=button href="{at}places.zip">Download '
+        "all places</a></p><p>The same package as ATAK. In WinTAK, <b>Import "
+        "Manager</b>, <b>Import Files</b>, and pick <b>places.zip</b>. Not yet tried "
+        "on WinTAK.</p>",
+    }
+    if kind:
+        inner = how[kind]
+    else:
+        inner = (
+            f"<h3>iPhone</h3>{how['iphone']}<h3>Android</h3>{how['android']}"
+            f"<h3>WinTAK</h3>{how['computer']}"
+        )
+    inner = (
+        "<p>Hospitals, water, fuel and more, from public lists. Any may be closed or "
+        f"wrong.</p>{inner}"
+    )
+    return STEP.format(
+        n=3, key="layers", seen=" data-seen=layers", none="", title="Layers",
+        inner=inner, done="The layers show",
+    )  # fmt: skip
+
+
+def has_layers() -> bool:
+    """Whether this node holds places a phone can take."""
+    import ftx_places  # only here: it brings the places' own modules
+
+    listed = ftx_places.read_set()
+    return bool(listed) and any("file" in e for e in listed["layers"])
+
+
+def path(
+    connect: str,
+    who: str,
+    kind: str,
+    domain: str,
+    maps: list[tuple[str, str]] | None,
+    layers: bool | None,
 ) -> str:
-    """Return the steps for this device, with the other kinds' folded away."""
+    """Return the four steps after joining: connect, the map, layers, check."""
+    maps = map_titles(map_sources()) if maps is None else maps
+    layers = has_layers() if layers is None else layers
+    return (
+        STEP.format(
+            n=1, key="connect", seen=" data-seen=tak", none="",
+            title="Connect your app", inner=connect, done="My app is connected",
+        )
+        + map_step(kind, maps)
+        + layer_step(kind, layers, domain)
+        + STEP.format(
+            n=4, key="check", seen="", none="", title="Check",
+            inner=CHECK.format(who=html.escape(who)), done="Someone answered",
+        )
+        + PATH_DONE
+    )  # fmt: skip
+
+
+def steps(
+    token: str,
+    name: str,
+    agent: str = "",
+    password: str = "",
+    domain: str = "ftx.lan",
+    maps: list[tuple[str, str]] | None = None,
+    layers: bool | None = None,
+) -> str:
+    """Return the path after the join form, this device's way first.
+
+    maps and layers are what the node holds; None reads them from the node.
+    """
     safe = html.escape(token)
     host = f"ots.{domain}"
     links = {
@@ -392,16 +558,19 @@ def steps(
     def other(*kinds: str) -> str:
         return f"<details><summary>Another device</summary>{''.join(kinds)}</details>"
 
-    if "iPhone" in agent:
+    kind = device(agent)
+    if kind == "iphone":
         body = iphone(FETCHED) + START.format(token=safe) + other(android, computer)
-    elif "Android" in agent:
+    elif kind == "android":
         body = android + other(iphone(FETCH), computer)
-    elif "Windows" in agent:
+    elif kind == "computer":
         body = computer + other(iphone(FETCH), android)
     else:
         body = iphone(FETCH) + android + other(computer)
-    body = f"{ftx_look.trail('done', 'now', '')}<section class=card>{body}</section>"
-    body += CHECK
+    body = ftx_look.trail("done", "now", "") + path(
+        body, name, kind, domain, maps, layers
+    )
+    body += '<script src="/phone-check.js"></script>'
     if password:
         body += BROWSER.format(name=html.escape(name), password=html.escape(password))
     return body + WARNING

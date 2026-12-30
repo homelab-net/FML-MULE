@@ -45,8 +45,10 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
    - **ATAK:** open ATAK once and accept its terms. Then in Chrome: three dots,
      Downloads. Beside the file: three dots, Share, ATAK.
    Do not send the file to anyone. Delete it once your app is connected.
-4. Check: the server shows connected and you see another participant on the
-   map.
+4. The page then has four steps: connect, the node's map, layers and a check. Do each,
+   or tap **Skip this step**. The page marks what the MULE can see by itself.
+5. Check: the server shows connected and you see another participant on the
+   map. Send a message to **All Chat Rooms** and wait for an answer.
 
 A teammate whose phone has lost its signal can look the same on the map as one who
 is standing still. Before you rely on where someone is, ask them.
