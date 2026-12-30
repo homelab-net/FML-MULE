@@ -33,6 +33,7 @@ HOSPITAL, FUEL, START, TYPED = (
     (39.28, -98.48),
     (39.12, -98.32),
 )
+SQUARE_GB = sh.SQUARE_BYTES / 1e9
 MAP = "aor-270123-1200-imagery"
 ONE = "aor-270123-1200-close1"
 
@@ -92,7 +93,7 @@ def test_typed_places_are_read_with_or_without_a_comma() -> None:
 
 
 def test_the_first_group_is_small_and_the_limit_holds() -> None:
-    plan = sh.make_plan(MAP, BOX, {"hospitals": [HOSPITAL]}, limit_gb=0.09)
+    plan = sh.make_plan(MAP, BOX, {"hospitals": [HOSPITAL]}, limit_gb=100 * SQUARE_GB)
     assert plan["squares"] == 100 == sum(len(a["squares"]) for a in plan["addons"])
     assert [len(a["squares"]) for a in plan["addons"]] == [30, 70]
     assert plan["addons"][0]["id"] == ONE
@@ -100,7 +101,7 @@ def test_the_first_group_is_small_and_the_limit_holds() -> None:
 
 
 def test_a_later_choice_adds_to_what_is_there() -> None:
-    first = sh.make_plan(MAP, BOX, {}, limit_gb=0.027)
+    first = sh.make_plan(MAP, BOX, {}, limit_gb=30 * SQUARE_GB)
     done = frozenset(tuple(c) for c in first["addons"][0]["squares"])
     more = sh.make_plan(MAP, BOX, {}, typed=[TYPED], done=done, addons=1)
     assert more["addons"][0]["id"].endswith("close2")
@@ -213,6 +214,32 @@ def tiles_of(cell: tuple[int, int]) -> list[sh.Tile]:
     return [(17, cell[0] * 8, cell[1] * 8, b"\xff\xd8\xff" + str(cell).encode())]
 
 
+def test_a_square_is_counted_as_what_it_takes() -> None:
+    """A square was taken for a quarter of its tiles, so 8 GB would have been 30."""
+    tiles = sum(4 ** (zoom - sh.CELL_ZOOM) for zoom in range(sh.FIRST, sh.DEEPEST + 1))
+    assert tiles == 320
+    assert 10_000 * tiles < sh.SQUARE_BYTES < 20_000 * tiles
+
+
+def test_large_pictures_stop_at_the_limit_and_what_is_there_is_used(
+    tmp_path: Path,
+) -> None:
+    root = Root(tmp_path)
+
+    def large(cell: tuple[int, int]) -> list[sh.Tile]:
+        return [(17, cell[0] * 8, cell[1] * 8, bytes(2 * sh.SQUARE_BYTES))]
+
+    plan = sh.make_plan(MAP, BOX, {}, limit_gb=5 * SQUARE_GB)
+    s = job(root, plan, make=large)
+    s.run()
+    assert s.state["finished"] and s.state["done"] == 2 and root.asked == [ONE]
+    held = sh.already(root.maps, MAP)
+    assert held[2] <= 5 * sh.SQUARE_BYTES
+    # The same limit again leaves nothing to do; a larger one goes on.
+    assert not sh.make_plan(MAP, BOX, {}, (), (), 5 * SQUARE_GB, *held)["addons"]
+    assert sh.make_plan(MAP, BOX, {}, (), (), 9 * SQUARE_GB, *held)["squares"] == 4
+
+
 def job(root: Root, plan: dict[str, Any], **changes: Any) -> sh.Sharpen:  # noqa: ANN401
     kept = {"make": tiles_of, "free_bytes": lambda: 10**12, "sleep": lambda _s: None}
     root.staging.mkdir(exist_ok=True)
@@ -223,7 +250,7 @@ def job(root: Root, plan: dict[str, Any], **changes: Any) -> sh.Sharpen:  # noqa
 
 def test_each_group_is_installed_when_it_is_finished(tmp_path: Path) -> None:
     root = Root(tmp_path)
-    plan = sh.make_plan(MAP, BOX, {"hospitals": [HOSPITAL]}, limit_gb=0.09)
+    plan = sh.make_plan(MAP, BOX, {"hospitals": [HOSPITAL]}, limit_gb=100 * SQUARE_GB)
     s = job(root, plan)
     s.run()
     assert s.state["finished"] and not s.state["error"] and s.state["done"] == 100
@@ -247,7 +274,7 @@ def test_each_group_is_installed_when_it_is_finished(tmp_path: Path) -> None:
 
 def test_a_restart_goes_on_and_downloads_no_square_twice(tmp_path: Path) -> None:
     root = Root(tmp_path)
-    plan = sh.make_plan(MAP, BOX, {}, limit_gb=0.027)
+    plan = sh.make_plan(MAP, BOX, {}, limit_gb=30 * SQUARE_GB)
     made: list[Any] = []
 
     def cut_off(cell: tuple[int, int]) -> list[sh.Tile]:
@@ -289,7 +316,7 @@ def test_stop_installs_what_is_finished(tmp_path: Path) -> None:
 
 def test_no_internet_waits_and_one_bad_square_does_not(tmp_path: Path) -> None:
     root = Root(tmp_path)
-    plan = sh.make_plan(MAP, BOX, {}, limit_gb=0.0045)
+    plan = sh.make_plan(MAP, BOX, {}, limit_gb=5 * SQUARE_GB)
     slept: list[float] = []
     away = iter([urllib.error.URLError("away")] * 20)
     bad = tuple(plan["addons"][0]["squares"][1])

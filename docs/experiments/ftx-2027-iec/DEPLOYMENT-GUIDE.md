@@ -1181,7 +1181,7 @@ page, open **Choose starting points**:
 - If someone edits or deletes a point later, theirs is the one that stays.
 - The standby holds the list, so a takeover keeps it.
 
-**Sharper pictures (*unit-tested, and one real square; not yet run on a node*).** The
+**Sharper pictures (*run on a virtual node; not yet on a Pi or a phone*).** The
 page that confirms the area also offers **Get sharper satellite pictures after the maps**,
 ticked. The maps finish first and people can use them. Then, while the node has
 internet, the satellite map gets sharper by itself, one square of about 1.9 km after
@@ -1192,6 +1192,11 @@ another:
 3. Squares with the places ticked below: hospitals count most, then airfields, shelters,
    fire and police stations, and so on (`WEIGHTS` in `ftx_sharper.py`).
 4. The rest of the area, from the middle out, up to the size chosen (8 GB unless changed).
+
+A square took 22 to 26 s on a virtual node with a fast connection (2026-12-29), so the
+squares that matter are done first, in minutes to hours, and a whole 50 by 50 mile area,
+about 1,800 squares, in about half a day. Each needs 3 to 5 MB, so 8 GB holds 1,500 or
+more. A Pi or a slow connection takes longer.
 
 The first 30 squares go into use together, then larger groups. Nobody has to do anything
 on a phone: the map stays the same one, and a square that is not sharp yet shows the
