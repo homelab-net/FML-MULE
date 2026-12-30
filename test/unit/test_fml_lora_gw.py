@@ -2621,6 +2621,40 @@ def test_the_last_person_to_walk_away_does_not_take_a_node_along() -> None:
     assert got["x"]["point"] == [1.5, 2.5, 0.0]
 
 
+def test_a_phone_far_from_everyone_does_not_take_a_node_along() -> None:
+    """B-68: a test phone with a made-up position put a node in another state."""
+    here = {
+        "A": ("ALPHA", (39.2, -98.4, 0.0), 90.0),
+        "B": ("BRAVO", (39.3, -98.3, 0.0), 90.0),
+    }
+    first = gw.place_nodes({}, [_node("x", ("A", -40))], here, 100.0, 1000.0)
+    fixes = here | {"C": ("CHARLIE", (39.24, -123.15, 0.0), 95.0)}
+    got = gw.place_nodes(first, [_node("x", ("C", -30))], fixes, 100.0, 1001.0)
+    assert got["x"]["point"] == [39.2, -98.4, 0.0] and not got["x"]["live"]
+    # The next strongest phone still counts, on a node that had no place too.
+    got = gw.place_nodes({}, [_node("x", ("C", -30), ("B", -60))], fixes, 100.0, 1001.0)
+    assert got["x"]["phone"] == "BRAVO" and got["x"]["live"]
+    # Without a place at all, nothing is made up.
+    got = gw.place_nodes({}, [_node("x", ("C", -30))], fixes, 100.0, 1001.0)
+    assert "point" not in got["x"]
+
+
+def test_a_far_phone_is_believed_when_there_is_too_little_to_compare() -> None:
+    fixes = {
+        "A": ("ALPHA", (39.2, -98.4, 0.0), 90.0),
+        "C": ("CHARLIE", (39.24, -123.15, 0.0), 95.0),
+    }
+    got = gw.place_nodes({}, [_node("x", ("C", -30))], fixes, 100.0, 1001.0)
+    assert got["x"]["phone"] == "CHARLIE"
+    # A team of two at the far edge has each other.
+    fixes |= {
+        "D": ("DELTA", (39.25, -123.1, 0.0), 95.0),
+        "E": ("ECHO", (39.2, -98.41, 0.0), 95.0),
+    }
+    got = gw.place_nodes({}, [_node("x", ("C", -30))], fixes, 100.0, 1001.0)
+    assert got["x"]["phone"] == "CHARLIE"
+
+
 def test_a_lost_host_keeps_its_own_place_after_a_takeover() -> None:
     fixes = {
         "A": ("ALPHA", (1.0, 2.0, 0.0), 90.0),

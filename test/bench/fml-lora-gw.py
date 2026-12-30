@@ -2095,6 +2095,26 @@ def phone_fix(xml: bytes) -> tuple[str, str, tuple[float, float, float]] | None:
     return *who, (lat, lon, hae if abs(hae) < 9_999_999 else 0.0)
 
 
+#: A phone farther than this from everyone else does not place a node. A phone with
+#: a made-up position once put a node 1,500 km away (B-68). An exercise area of 50 by
+#: 50 miles is 80 km across, so a team may be at one edge and the rest in the middle.
+FAR_M = 50_000.0
+
+
+def is_astray(
+    point: tuple[float, float, float], others: list[tuple[float, float]]
+) -> bool:
+    """Whether a position is far from everyone else's, with enough to compare.
+
+    Against one other, nothing says which of the two is wrong.
+    """
+    if len(others) < 2:
+        return False
+    return all(
+        metres_between(point[0], point[1], lat, lon) > FAR_M for lat, lon in others
+    )
+
+
 def place_nodes(
     places: dict[str, dict[str, Any]],
     near: list[dict[str, Any]],
@@ -2106,8 +2126,14 @@ def place_nodes(
 
     Program Owner, 2026-12-21. The strongest phone with a recent position is
     used, and a node with no phone keeps its place. Nodes are told apart by the
-    box, not the name: a node that takes over as TAK host takes the name too.
+    box, not the name: a node that takes over as TAK host takes the name too. A
+    phone that is_astray() places nothing, and the next strongest is asked.
     """
+    recent = {
+        uid: (point[0], point[1])
+        for uid, (_name, point, when) in fixes.items()
+        if mono - when <= PLACE_FIX_S
+    }
     new = {
         box: {**place, "live": False, "here": False} for box, place in places.items()
     }
@@ -2118,6 +2144,14 @@ def place_nodes(
         for uid, dbm in node["phones"]:
             callsign, point, when = fixes.get(uid, ("", (0.0, 0.0, 0.0), -math.inf))
             if mono - when > PLACE_FIX_S:
+                continue
+            others = [at for other, at in recent.items() if other != uid]
+            others += [
+                (place["point"][0], place["point"][1])
+                for other, place in places.items()
+                if other != box and "point" in place
+            ]
+            if is_astray(point, others):
                 continue
             if dbm >= FAINT_DBM or "point" not in old:
                 new[box] |= {

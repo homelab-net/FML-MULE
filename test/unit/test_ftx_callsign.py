@@ -62,8 +62,10 @@ HANDLER += (
     + """
     def on_message(self, unused_channel, basic_deliver, properties, body):
         try:
-            self.request.send(body)
-        except BaseException as e:
+            if True:
+"""
+    + patch.WRITTEN
+    + """        except BaseException as e:
 """
     + patch.WRITE_FAILED
     + """
@@ -154,7 +156,7 @@ def test_a_failed_write_does_not_end_the_session_on_the_brokers_thread(
     handler.request, handler.callsign = Dead(), "BRAVO-1"
     handler.logger = logging.getLogger("test")
     handler.close_connection = lambda: pytest.fail("ended on the broker's thread")
-    handler.on_message(None, None, None, b"<event/>")  # raises nothing
+    handler.on_message(None, None, None, {"cot": "<event/>"})  # raises nothing
 
 
 def test_a_clash_is_recorded_newest_first_and_kept_short(tmp_path: Path) -> None:

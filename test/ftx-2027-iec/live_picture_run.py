@@ -8,7 +8,9 @@ they send and hear crosses the link between the nodes twice. Start it there with
 
 The phones are strict in two ways a person would notice: a late phone must see
 who is already there without anyone moving, and a phone that leaves must be
-reported as gone. Positions are in the sea at 0, 0; all accounts are deleted.
+reported as gone. One that was away must get each chat it missed exactly once. With
+--cut a phone also goes out of range without a word, by a temporary firewall table on
+this machine. Positions are in the sea at 0, 0; all accounts are deleted.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import contextlib
 import secrets
 import selectors
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -243,8 +246,9 @@ def live(
         step = f"the person on {where[reader.uid]} is told someone left"
         check(step, reader, gone(cy), now)
 
-    waiting = f"away {secrets.token_hex(4)}"
+    waiting, missed = f"away {secrets.token_hex(4)}", f"all {secrets.token_hex(4)}"
     ann.say(waiting, to=cy)
+    ann.say(missed)
     time.sleep(1)
     now = time.monotonic()
     cy.join(far)
@@ -252,6 +256,52 @@ def live(
     check("a person who comes back is seen again", ann, position(cy, 0.07), now)
     check("and sees the others again", cy, position(ann), now)
     check("and gets the message sent to them meanwhile", cy, said(waiting), now)
+    check("and the one sent to everyone", cy, said(missed), now)
+    once(report, cy, waiting, missed)
+    cy.be_at(0.07, 0.02)
+    time.sleep(1)
+    cy.leave()
+    time.sleep(2)
+    cy.join(far)
+    cy.be_at(0.07, 0.02)
+    time.sleep(WAIT_S)
+    again = sum(said(text)(got) for text in (waiting, missed) for _, got in cy.heard)
+    report.add("coming back again repeats nothing", not again)
+
+
+def once(report: onboarding.Report, reader: Phone, *texts: str) -> None:
+    """Check that each message came once."""
+    time.sleep(WAIT_S)
+    for text in texts:
+        times = sum(said(text)(got) for _, got in list(reader.heard))
+        report.add("each comes once", times == 1, f"{times} times")
+
+
+def out_of_range(report: onboarding.Report, ann: Phone, cy: Phone) -> None:
+    """Cut a phone off without a word, talk, and let it come back."""
+    assert cy.link is not None
+    port = cy.link.getsockname()[1]
+    rule = "table inet cc_cut {{ chain c {{ type filter hook output priority 0; "
+    rule += "tcp sport {0} drop; tcp dport {0} drop; }} }}"
+    texts = [f"cut {secrets.token_hex(4)}" for _ in range(2)]
+    try:
+        subprocess.run(
+            ["/usr/sbin/nft", "-f", "-"], input=rule.format(port), text=True, check=True
+        )
+        ann.say(texts[0])
+        ann.say(texts[1], to=cy)
+        time.sleep(5)
+        cy.leave()
+        time.sleep(1)
+        cy.join(None)
+        cy.be_at(0.08, 0.02)
+        # The server gives the old link up a minute later. That must repeat nothing.
+        time.sleep(60)
+        once(report, cy, *texts)
+    finally:
+        subprocess.run(
+            ["/usr/sbin/nft", "delete", "table", "inet", "cc_cut"], check=False
+        )
 
 
 def run(a: argparse.Namespace) -> int:
@@ -269,6 +319,8 @@ def run(a: argparse.Namespace) -> int:
                 _, file = onboarding.join_with_code(base, link, prefix + name, code)
                 phones.append(Phone(file, Path(folder), prefix + name))
             live(report, phones, (a.far, a.far_port) if a.far else None)
+            if a.cut:
+                out_of_range(report, phones[0], phones[2])
     finally:
         for phone in phones:
             phone.leave()
@@ -291,6 +343,7 @@ def main() -> int:
     p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     p.add_argument("--domain", default="ftx.lan")
     p.add_argument("--far", help="address of the relay on another node")
+    p.add_argument("--cut", action="store_true", help="also cut a phone off")
     p.add_argument("--far-port", type=int, default=18089)
     p.add_argument(
         "--password-file", type=Path, default=Path("/etc/fml-ftx/ots-admin.env")

@@ -10,7 +10,8 @@ out of range, about 15 minutes, and what it sends meanwhile is lost (BB-60).
 
 A point someone shared while a phone was away was lost to it too. It is now sent
 the latest version of each one it missed (TBR-DATA-01, asked for 2026-12-22), and
-the administrator's starting points (ftx_start_points.py).
+the administrator's starting points (ftx_start_points.py). The chats it missed come
+from ftx_chats.py.
 """
 
 from __future__ import annotations
@@ -297,6 +298,31 @@ def show_points(handler: Any, session: Any) -> int:  # noqa: ANN401
     return len(start) + len(points[-MOST_POINTS:])
 
 
+def show_chats(handler: Any, session: Any) -> int:  # noqa: ANN401
+    """Queue the chats this phone missed; return how many.
+
+    Not for the LoRa gateway, which would send them all over LoRa again.
+    """
+    from opentakserver import ftx_chats
+
+    if _is_gateway(session, handler.uid):
+        return 0
+    reader = _groups(session, handler.user.id if handler.user else None, "OUT")
+    chats = ftx_chats.missed(
+        session,
+        (handler.uid, handler.callsign),
+        _last_seen(session, handler.uid),
+        lambda user: may_see(reader, _groups(session, user, "IN")),
+    )
+    for sender, xml in chats:
+        handler.rabbit_channel.basic_publish(
+            exchange="",
+            routing_key=handler.uid,
+            body=json.dumps({"uid": sender, "cot": xml}),
+        )
+    return len(chats)
+
+
 def arrived(handler: Any, db: Any) -> None:  # noqa: ANN401
     """Run these for a phone that has just said who it is; never break its link."""
     try:
@@ -309,6 +335,7 @@ def arrived(handler: Any, db: Any) -> None:  # noqa: ANN401
             try:
                 show_others(handler, db.session)
                 show_points(handler, db.session)
+                show_chats(handler, db.session)
             finally:
                 db.session.close()
                 db.engine.dispose()

@@ -391,6 +391,21 @@ FIX_MARKER = """        # FTX: note the phone's first real position (ftx_presenc
 
             self.ftx_fixed = note_fix(self, event)
 """
+#: After FIX_MARKER, for every event: the phone is there, so ask what it has had.
+CHATS_MARKER = """        # FTX: keep which chats the phone has had (ftx_chats.py).
+        if self.__dict__.get("ftx_handed"):
+            from opentakserver.ftx_chats import confirm
+
+            confirm(self)
+"""
+#: EudHandler.on_message, where an event is written to the phone.
+WRITTEN = """                self.request.send(body["cot"].encode())
+"""
+WRITTEN_NOTED = """                # FTX: a chat it misses comes again (ftx_chats.py).
+                from opentakserver.ftx_chats import deliver
+
+                deliver(self, body["cot"])
+"""
 #: EudHandler.on_message, when a phone cannot be written to.
 WRITE_FAILED = """            self.logger.error(f"{self.callsign}: {e}, closing socket")
             self.close_connection()
@@ -411,6 +426,7 @@ REPLACEMENTS = (
     (CONSUME.format(queue="uid"), CONSUME_NEWEST.format(queue="uid")),
     (END, END_SESSION),
     (WRITE_FAILED, WRITE_FAILED_HANG_UP),
+    (WRITTEN, WRITTEN_NOTED),
 )
 
 
@@ -441,6 +457,8 @@ def patch_eud_handler(source: str) -> str:
         source = source.replace(ARRIVED_ANCHOR, ARRIVED_ANCHOR + ARRIVED_MARKER, 1)
     if FIX_MARKER not in source:
         source = source.replace(ARRIVED_MARKER, ARRIVED_MARKER + FIX_MARKER, 1)
+    if CHATS_MARKER not in source:
+        source = source.replace(FIX_MARKER, FIX_MARKER + CHATS_MARKER, 1)
     return source
 
 

@@ -695,6 +695,13 @@ access node's file; the installer configures both gateways.
 **Someone going out of Wi-Fi range** follows `https://ots.<domain>/away.html`, linked
 from the join page, before leaving. It ends with a test beside the node.
 
+**A phone that was off the Wi-Fi gets the chats it missed** when its TAK app connects
+again (B-66, `ftx_chats.py`): the newest 50, oldest first, with their own times. Those
+are the messages to everyone it would have heard, and direct ones that were lost on the
+way. Each comes once, unless the phone read it by its own radio meanwhile. A phone that
+connects for the first time gets none. After a takeover or a restart of the node, a
+phone may see its last few again.
+
 **An iPhone with its own radio, through the Meshtastic app's TAK server**
 (*read from the app's source, versions 2.7.30 and 2.7.31; untested on a phone*). In
 Settings, TAK Server:
@@ -1761,10 +1768,13 @@ of the last known / connected phone"). Nobody has to do anything.
 - The last person to walk away does not take the marker along: a phone the node
   hears only faintly (`FAINT_DBM` in the gateway) does not move it. That limit
   is a guess until it is tried outdoors.
+- A phone more than 50 km from everyone else does not move it (`FAR_M`). That needs
+  two others to compare with, people or nodes; with fewer, the phone is believed.
 - After a takeover, the lost host stays on the map as "(lost)", where it was last.
 - They go to TAK over Wi-Fi. A short form of each also goes over LoRa once an
   hour, and within 10 minutes when it has moved 100 m or someone new is heard, for
-  people on radio only (B-68; not yet tried on a radio).
+  people on radio only (B-68). Tried 2026-12-29: two went between two mules' radios,
+  and iTAK on an iPhone off the Wi-Fi showed both.
 
 ## 12. Troubleshooting
 
