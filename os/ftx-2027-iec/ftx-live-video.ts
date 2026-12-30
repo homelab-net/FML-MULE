@@ -1,6 +1,8 @@
 // Live video on the browser map (B-51). patch-ots-map.mjs puts this in Map.tsx, beside
 // the other tools. ftx_video.py on the TAK host has the rules: one camera at a time,
-// 15 minutes, no sound, nothing recorded. This page only asks, sends and shows.
+// 15 minutes, no sound, and recorded only while the administrator has recordings on
+// (ftx_recordings.py). This page only asks, sends and shows, and says before a person
+// starts whether they will be recorded.
 type LiveState = {
     on: boolean;
     slow: string;
@@ -10,6 +12,10 @@ type LiveState = {
     left: number;
     watching: number;
     ended: string;
+    // Mine: whether my turn is recorded now. Anyone else: whether one would be.
+    recorded?: boolean;
+    // Why recording stopped during my turn.
+    unrecorded?: string;
 };
 
 const LIVE_ICE_MS = 3000;
@@ -21,7 +27,16 @@ function liveStateValid(value: unknown): value is LiveState {
     const v = value as Record<string, unknown>;
     return ['on', 'live', 'mine'].every(k => typeof v[k] === 'boolean')
         && ['slow', 'who', 'ended'].every(k => typeof v[k] === 'string')
-        && ['left', 'watching'].every(k => Number.isFinite(v[k]));
+        && ['left', 'watching'].every(k => Number.isFinite(v[k]))
+        && (v.recorded === undefined || typeof v.recorded === 'boolean')
+        && (v.unrecorded === undefined || typeof v.unrecorded === 'string');
+}
+
+// What the person is told before they start, and while they share.
+function liveRecordNote(recorded: boolean): string {
+    return recorded
+        ? 'This is recorded. The MULE keeps it 30 days as the exercise record. No sound is sent.'
+        : 'No sound is sent, and the MULE records nothing. People who watch could record it.';
 }
 
 function liveWatching(count: number): string {
@@ -121,13 +136,16 @@ function LiveVideo() {
             const other = Boolean(state?.live && !state.mine);
             const asking = mode === 'sharing' && Boolean(state?.mine) && state!.left < LIVE_ASK_S;
             say.textContent = busy || problem || (
-                mode === 'sharing' ? 'You are live. ' + liveWatching(state?.watching ?? 0)
+                mode === 'sharing' ? (state?.mine && state.recorded ? 'You are live and recorded. '
+                    : 'You are live. ') + liveWatching(state?.watching ?? 0)
                 : mode === 'watching' ? (state?.who || 'Someone') + '\u2019s camera'
                 : mode === 'preview' ? 'This is what others will see. Nothing is sent yet.'
                 : state?.slow || state?.ended
                 || (other ? state!.who + ' is sharing a camera.' : 'Nobody is sharing a camera now.'));
             note.textContent = mode === 'preview'
-                ? 'No sound is sent, and the MULE records nothing. People who watch could record it.'
+                ? liveRecordNote(Boolean(state?.recorded))
+                : mode === 'sharing' && state?.unrecorded
+                ? 'Recording stopped. ' + state.unrecorded + ' Live video goes on.'
                 : asking ? 'Your turn ends in less than ' + Math.max(1, Math.ceil(state!.left / 60))
                     + ' min.'
                 : mode === 'sharing' ? 'Keep this page open. Locking the phone or changing apps stops the picture.'
@@ -243,7 +261,10 @@ function LiveVideo() {
             // Hold the size: a browser starts small and grows, and a TAK app that
             // opened the small picture may not follow.
             track.contentHint = 'detail';
-            await run('Starting', 'sharing', 'share', link => {
+            // Says what the person was shown; the MULE refuses a turn that is recorded
+            // when the page said it was not, and the page then shows the note.
+            const told = state?.recorded ? 'share?recorded=1' : 'share';
+            await run('Starting', 'sharing', told, link => {
                 const sender = link.addTransceiver(track,
                     {direction: 'sendonly', sendEncodings: [{maxBitrate: 500000}]});
                 // TAK apps play H.264. A browser may offer another format first.

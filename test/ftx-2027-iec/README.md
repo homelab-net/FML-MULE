@@ -76,6 +76,12 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   as root on the TAK host with `onboarding_run.py` beside it. With `--far` and its
   relay on another node, two of its three phones are reached across the link
   between the nodes. It makes three `run_` accounts and deletes them.
+- `recording_run.py` records the live camera with the real, pinned MediaMTX on a
+  computer, ffmpeg standing in for the phone, and checks that two turns give two
+  recordings that play, that killing MediaMTX mid-recording leaves a file that
+  plays, and that running out of room stops recording while the live video goes
+  on (FINAL-SPRINT.md part 3). `--cost` compares MediaMTX's processor time with
+  recording off and on. Its result is `SIMULATED`: a kill is not a power cut.
 - `atak_run.py` puts real ATAK on two Android emulators, imports each person's file
   as the card says, and checks that both appear by callsign, get the maps and read
   each other's messages. It drives the screen, so another ATAK version or screen

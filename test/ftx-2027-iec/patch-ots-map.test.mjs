@@ -468,3 +468,20 @@ test("chat and check-in stay hidden until the server allows them", () => {
   assert.match(css, /\.ftx-participant-map \.ftx-tool \{\s*display: none;/);
   assert.match(css, /\.ftx-can-chat \.ftx-chat/);
 });
+
+test("the live camera says before a person starts whether they will be recorded", () => {
+  const live = readFileSync(new URL("../../os/ftx-2027-iec/ftx-live-video.ts", import.meta.url), "utf8");
+  const {valid, note} = vm.runInNewContext(
+    stripTypeScriptTypes(live) + "\n({valid: liveStateValid, note: liveRecordNote})", {});
+  const state = {on: true, live: false, mine: false, slow: "", who: "", ended: "", left: 0, watching: 0};
+  assert.equal(valid(state), true);
+  assert.equal(valid({...state, recorded: true, unrecorded: ""}), true);
+  assert.equal(valid({...state, recorded: "yes"}), false);
+  assert.equal(valid({...state, unrecorded: 1}), false);
+  assert.match(note(true), /This is recorded\. The MULE keeps it 30 days/);
+  assert.match(note(false), /records nothing/);
+  // The preview shows the note, and Start says which note was shown.
+  assert.match(live, /mode === 'preview'\n\s+\? liveRecordNote\(Boolean\(state\?\.recorded\)\)/);
+  assert.match(live, /const told = state\?\.recorded \? 'share\?recorded=1' : 'share';/);
+  assert.match(live, /await run\('Starting', 'sharing', told,/);
+});

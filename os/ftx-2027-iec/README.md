@@ -34,7 +34,8 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_freeze.py` | At the freeze, makes the offline rebuild kit (pinned packages, release files, Debian packages, a repository bundle) and each node's CycloneDX package list. |
 | `requirements-ots.in`, `requirements-ots.txt`, `requirements-ots-build.txt` | The TAK host's Python packages, and the tools to build its four source-only ones, pinned by version and hash; generated, not hand-edited. |
 | `ftx_go.py` | On every node, the common page `http://go.ftx.lan`: sends each device to its next step (setup, status, join, or the browser map), and answers a phone's internet check so a page that says where to go opens by itself (B-34). |
-| `ftx_video.py` | On the TAK host, live video from one phone at a time (B-51): who may share, for how long, who may watch, and the switch on the setup page. Runs MediaMTX only while video is on. |
+| `ftx_video.py` | On the TAK host, live video from one phone at a time (B-51): who may share, for how long, who may watch, and the switch on the setup page. Runs MediaMTX only while video is on, and tells it when to record. |
+| `ftx_recordings.py` | Recordings of the live camera, off until the administrator turns them on: one for each turn, kept 30 days on the MULE that made them, 2 GB at most and never the last 3 GB of the card, and the administrator's page to play, download or delete them. |
 | `patch-ots-video.py` | Lists **Live camera** in the TAK apps' video lists while video is on. |
 | `ftx-map-tools.ts`, `ftx-live-video.ts`, `ftx-participant.css` | The browser map's chat, sharing a location, live video, and look. `patch-ots-map.mjs` builds them in. |
 | `ftx_closeup.py` | On every node, map tiles closer than the stored ones, enlarged from the deepest stored tile, so a map goes soft up close and not blank (BB-87). A satellite map's add-ons are looked in first. |

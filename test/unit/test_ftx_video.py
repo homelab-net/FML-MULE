@@ -21,6 +21,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 FTX = ROOT / "os" / "ftx-2027-iec"
 sys.path.insert(0, str(FTX))
+import ftx_recordings as rec  # noqa: E402
 import ftx_replica  # noqa: E402
 import ftx_video as v  # noqa: E402
 import ftx_where as w  # noqa: E402
@@ -60,6 +61,9 @@ class Media:
         self.alive = True
         self.sessions = 0
         self.headers: dict[str, str] = {}
+        #: What each change to the path's settings asked (ftx_recordings.py).
+        self.bodies: list[bytes] = []
+        self.patch_status = 200
 
     def __call__(
         self, port: int, method: str, path: str, body: bytes = b"", **headers: str
@@ -67,6 +71,9 @@ class Media:
         """Answer as MediaMTX does."""
         self.calls.append((port, method, path))
         self.headers = headers
+        if port == v.API and method == "PATCH":
+            self.bodies.append(body)
+            return self.patch_status, b"{}", ""
         if port == v.API:
             return (
                 200,
@@ -114,7 +121,13 @@ def video(tmp_path: Path, media: Media, slow: set[str]) -> v.Video:
     (tmp_path / "node.json").write_text('{"role": "authority"}')
     v.write(tmp_path, True)
     out = v.Video(
-        tmp_path, tmp_path / "run", media, lambda a: a not in slow, media.start
+        tmp_path,
+        tmp_path / "run",
+        media,
+        lambda a: a not in slow,
+        media.start,
+        rec.Store(tmp_path / "store"),
+        free=lambda _p: 10**12,
     )
     out.stage.clock = Clock()
     out.tick()
@@ -306,15 +319,23 @@ def test_a_refused_offer_leaves_the_place_free(video: v.Video, media: Media) -> 
     assert video.stage.turn is None
 
 
-def test_mediamtx_listens_here_only_and_records_nothing(tmp_path: Path) -> None:
-    config = json.loads(v.media_config("s3cret"))
+def test_mediamtx_listens_here_only_and_records_nothing_at_first(
+    tmp_path: Path,
+) -> None:
+    config = json.loads(v.media_config("s3cret", tmp_path))
     listens = {k: a for k, a in config.items() if k.endswith("Address")}
     assert {k for k, a in listens.items() if not a.startswith("127.0.0.1:")} == {
         "webrtcLocalUDPAddress"
     }
     assert not any(config[k] for k in ("rtsp", "rtmp", "srt", "moq"))
-    assert "record" not in json.dumps(config)
-    assert config["paths"]["live"]["overridePublisher"] is False
+    live = config["paths"]["live"]
+    assert live["overridePublisher"] is False
+    # Recording is turned on for one turn at a time, never by the file.
+    assert live["record"] is False and "pathDefaults" not in config
+    # MediaMTX deletes after 1d unless told; the exercise record is kept 30 days.
+    assert live["recordDeleteAfter"] == "0s"
+    assert live["recordPath"] == f"{tmp_path}/%path/%s-%f"
+    assert live["recordFormat"] == "fmp4" and live["recordPartDuration"] == "1s"
 
 
 def test_the_settings_file_is_private(video: v.Video) -> None:

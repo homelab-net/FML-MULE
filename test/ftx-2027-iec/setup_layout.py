@@ -35,6 +35,7 @@ import ftx_again  # noqa: E402
 import ftx_callsign  # noqa: E402
 import ftx_places  # noqa: E402
 import ftx_points  # noqa: E402
+import ftx_recordings  # noqa: E402
 import ftx_setup as setup  # noqa: E402
 import participant_layout  # noqa: E402
 
@@ -217,6 +218,37 @@ def again(w: setup.Wizard) -> dict[str, bytes]:
     return out
 
 
+def recordings() -> dict[str, bytes]:
+    """Return the recordings page, full and after a takeover, and its question."""
+    item = {
+        "id": "1800714720-000000",
+        "who": "alpha_team_lead",
+        "began": 1800714720.0,
+        "seconds": 3 * 3600,
+        "state": "recorded",
+        "stopped": "full",
+        "files": [f"18007{n}4721-000000.mp4" for n in range(3)],
+    }
+    found = {"room": "card", "list": [item, {**item, "state": "recording"}]}
+    return {
+        "recordings": setup.page(
+            "Recordings",
+            ftx_recordings.page_body(
+                found, took=True, note="The recording was deleted."
+            ),
+            sub="Live camera turns recorded on this MULE",
+            link="<a href=./>Back</a>",
+        ),
+        "delete a recording": setup.page(
+            "Delete a recording",
+            ftx_recordings.confirm_body(found, item["id"], "example") or "",
+        ),
+        "recordings switch": setup.page(
+            "Radios", ftx_recordings.card(Path("/nonexistent"), "example", found)
+        ),
+    }
+
+
 def pages(root: Path) -> dict[str, bytes]:
     """Every setup page, rendered from the real code with synthetic inputs."""
     w = wizard(root / "pages", setup.Gate(lambda _: False))
@@ -237,6 +269,7 @@ def pages(root: Path) -> dict[str, bytes]:
         "disconnect review": setup.disconnect_page("example", "example-review"),
         "map plan": w.make_plan({"position": "38.03390, -98.02140"}, "example"),
         **again(w),
+        **recordings(),
         # The node's page, not the wizard's: every kind, with a large count.
         "places": ftx_places.page(
             {

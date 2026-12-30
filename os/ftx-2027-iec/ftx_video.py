@@ -3,7 +3,9 @@
 EXPERIMENTAL TRACK (``docs/experiments/ftx-2027-iec/``). Off until the administrator
 turns it on. A person signed in to the browser map shares their phone's camera; the
 others watch it there, or as "Live camera" in ATAK, iTAK or WinTAK. First come, first
-served (Program Owner, 2026-12-29). No sound is sent and nothing is recorded.
+served (Program Owner, 2026-12-29). No sound is sent. Nothing is recorded unless the
+administrator turns recordings on too (ftx_recordings.py, Program Owner, 2026-12-30);
+then each turn is one recording, and the person is told before they start.
 
 MediaMTX carries the video and runs only on the TAK host, only while video is on. It
 listens on this node alone, except for the UDP port a browser sends its video to.
@@ -31,8 +33,10 @@ from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ftx_recordings as rec
 from ftx_durable import publish_record
 
 CONF = Path("/etc/fml-ftx")
@@ -65,6 +69,10 @@ OFFER_LIMIT = 64 * 1024
 WHO = re.compile(r"[A-Za-z0-9_]{1,64}")
 PIECE = re.compile(r"[A-Za-z0-9_-]{1,80}\.(?:m3u8|ts)")
 ADMIN = "/admin/"
+#: How often old recordings are looked for.
+PRUNE_S = 60
+#: A recording read out to the administrator's page, a piece at a time.
+CHUNK = 256 * 1024
 
 #: Why a person's turn ended, in words for that person.
 ENDED = {
@@ -79,6 +87,8 @@ SLOW = "The link between the MULEs is too slow for video now. Everything else wo
 FULL = f"{WATCH_MAX} people are watching, which is the most at once. Try again soon."
 NOBODY = "Nobody is sharing a camera now."
 FAILED = "The MULE did not take the video. Try again."
+#: Recordings were turned on after the page said they were off.
+TELL = "This camera is now recorded. Read the note, then tap Start again."
 
 
 class RefusedError(Exception):
@@ -95,6 +105,10 @@ class Turn:
     until: float
     moved: float
     received: int = 0
+    #: The recording's name while this turn is recorded (ftx_recordings.py).
+    note: str = ""
+    #: Why recording stopped during this turn, a key of ftx_recordings.STOPPED.
+    unrecorded: str = ""
 
 
 @dataclass
@@ -114,11 +128,11 @@ class Stage:
                 f"{self.turn.who} is sharing now. You can share when they stop."
             )
 
-    def take(self, who: str, address: str, session: str) -> None:
+    def take(self, who: str, address: str, session: str, note: str = "") -> None:
         """Give the place to who. Their own earlier turn is replaced."""
         self.check_free(who)
         now = self.clock()
-        self.turn = Turn(who, address, session, now + TURN_S, now)
+        self.turn = Turn(who, address, session, now + TURN_S, now, note=note)
         self.ended = {k: v for k, v in self.ended.items() if k != who}
 
     def keep(self, who: str) -> None:
@@ -178,6 +192,7 @@ class Stage:
             "left": max(0, round(turn.until - self.clock())) if turn and mine else 0,
             "watching": self.watching(),
             "ended": self.ended.get(who, ""),
+            "unrecorded": rec.STOPPED.get(turn.unrecorded, "") if turn and mine else "",
         }
 
 
@@ -199,7 +214,7 @@ def fast(address: str, path: Path = LINKS, now: float | None = None) -> bool:
         return False
 
 
-def media_config(secret: str) -> str:
+def media_config(secret: str, store: Path = rec.STORE) -> str:
     """Return MediaMTX's settings. YAML 1.2 takes JSON as it is.
 
     mediamtx.yml, v1.23.0: overridePublisher, "Allow another client to disconnect
@@ -207,6 +222,22 @@ def media_config(secret: str) -> str:
     hlsCDNSecret: "Secret to identify requests coming from a CDN", here this
     program, which counts the people itself. hlsVariant defaults to lowLatency,
     which needs HTTPS; iTAK 2.12.3 played mpegts over HTTP (2026-12-29).
+
+    Recording, the same file. record, "Record streams to disk", is false when left
+    out and stays false here: Video.set_record turns it on for one turn at a time,
+    through the API, and MediaMTX's own source (internal/core/path_manager.go,
+    pathConfCanBeUpdated) changes the record settings of a path without closing its
+    publisher. recordPath, "Available variables are %path (path name) ... %f
+    (microseconds) ... %s (unix epoch)", defaults to
+    ./recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z; MediaMTX refuses one without %path.
+    recordFormat, "fmp4 (fragmented MP4)", is the default. recordPartDuration:
+    "When a system failure occurs, the last part gets lost. Therefore, the part
+    duration is equal to the RPO", 1s when left out. recordSegmentDuration,
+    "Minimum duration of each segment", 1h when left out; a longer turn makes a
+    second file. recordDeleteAfter, "Delete segments after this timespan. Set to 0s
+    to disable automatic deletion", is 1d when left out, which would delete the
+    exercise record after one day: ftx_recordings.py keeps it 30 days instead.
+    recordMaxPartSize is left at its 50M (ftx_recordings.PIECE_BYTES).
     """
     here = "127.0.0.1"
     return json.dumps(
@@ -229,7 +260,17 @@ def media_config(secret: str) -> str:
             "webrtcAddress": f"{here}:{WHIP}",
             "webrtcLocalUDPAddress": f":{MEDIA_UDP}",
             "webrtcIPsFromInterfacesList": ["br0"],
-            "paths": {STREAM: {"overridePublisher": False}},
+            "paths": {
+                STREAM: {
+                    "overridePublisher": False,
+                    "record": False,
+                    "recordPath": f"{store}/%path/%s-%f",
+                    "recordFormat": "fmp4",
+                    "recordPartDuration": "1s",
+                    "recordSegmentDuration": "1h",
+                    "recordDeleteAfter": "0s",
+                }
+            },
         },
         indent=1,
     )
@@ -265,14 +306,22 @@ class Video:
         ask: Callable[..., tuple[int, bytes, str]] = ask,
         fast: Callable[[str], bool] = fast,
         start: Callable[..., Any] = subprocess.Popen,
+        store: rec.Store | None = None,
+        wall: Callable[[], float] = time.time,
+        free: Callable[[Path], int] | None = None,
     ) -> None:
         """Start with video off; tick() reads the administrator's choice."""
         self.conf, self.run, self.ask, self.fast = conf, run, ask, fast
         self.start = start
+        self.store = store or rec.Store()
+        self.wall, self.free = wall, free
         self.stage = Stage()
         self.secret = secrets.token_hex(16)
         self.media: Any = None
         self.lock = threading.RLock()
+        #: Whether MediaMTX records now. It starts with record false.
+        self.recording = False
+        self.pruned = float("-inf")
 
     def wanted(self) -> bool:
         """Say whether video is on, and installed, on the TAK host."""
@@ -283,8 +332,9 @@ class Video:
         return node.get("role") == "authority" and is_on(self.conf) and installed()
 
     def tick(self) -> None:
-        """Start or stop MediaMTX, and end a turn that is over."""
+        """Start or stop MediaMTX, end a turn that is over, and keep recordings."""
         with self.lock:
+            self.prune()
             if not self.wanted():
                 self.finish("off")
                 self.quit()
@@ -303,14 +353,69 @@ class Video:
                 why = "slow"
             if why:
                 self.finish(why)
+            else:
+                self.keep_recording()
+
+    def room(self) -> str:
+        """Return why nothing more can be recorded, a key of rec.STOPPED, or nothing."""
+        return "off" if not rec.is_on(self.conf) else self.store.room(self.free)
+
+    def keep_recording(self) -> None:
+        """Stop recording a turn when there is no room, or recordings went off.
+
+        Live video goes on. A turn that began unrecorded is never recorded later:
+        the person was told it was not.
+        """
+        turn = self.stage.turn
+        why = self.room() if turn and turn.note else ""
+        if not why or turn is None:
+            return
+        if not self.set_record(False):
+            return  # asked again at the next tick
+        self.store.close(turn.note, self.wall(), why)
+        self.stage.turn = replace(turn, note="", unrecorded=why)
+        print(f"video: recording stopped: {why}", file=sys.stderr)
+
+    def set_record(self, on: bool) -> bool:
+        """Have MediaMTX record, or stop, and say whether it did."""
+        if on == self.recording:
+            return True
+        body = json.dumps({"record": on}).encode()
+        try:
+            status, _, _ = self.ask(
+                API,
+                "PATCH",
+                f"/v3/config/paths/patch/{STREAM}",
+                body,
+                Content_Type="application/json",
+            )
+        except OSError as e:
+            print(f"video: recording not changed: {e}", file=sys.stderr)
+            return False
+        if status != 200:
+            print(f"video: recording not changed: {status}", file=sys.stderr)
+            return False
+        self.recording = on
+        return True
+
+    def prune(self) -> None:
+        """Delete recordings older than 30 days, once a minute."""
+        now = self.stage.clock()
+        if now - self.pruned < PRUNE_S:
+            return
+        self.pruned = now
+        live = self.stage.turn.note if self.stage.turn else ""
+        for name in self.store.prune(self.wall(), live):
+            print(f"video: recording {name} was 30 days old and is deleted")
 
     def launch(self) -> None:
         """Start MediaMTX with settings only this program can read."""
         self.run.mkdir(parents=True, exist_ok=True)
         settings = self.run / "mediamtx.yml"
         settings.touch(mode=0o600)
-        settings.write_text(media_config(self.secret), "utf-8")
+        settings.write_text(media_config(self.secret, self.store.root), "utf-8")
         self.media = self.start([MEDIAMTX, str(settings)])
+        self.recording = False
 
     def quit(self) -> None:
         """Stop MediaMTX."""
@@ -338,7 +443,10 @@ class Video:
     def finish(self, why: str = "") -> None:
         """End the turn, if there is one, and hang up on the sender."""
         with self.lock:
+            turn = self.stage.turn
             session = self.stage.end(why)
+            if turn and turn.note:
+                self.store.close(turn.note, self.wall())
         if session:
             try:
                 self.ask(WHIP, "DELETE", session)
@@ -352,14 +460,32 @@ class Video:
         if not self.fast(address):
             raise RefusedError(SLOW)
 
-    def share(self, who: str, address: str, offer: bytes) -> bytes:
-        """Give who the place and return MediaMTX's answer to their browser."""
+    def share(self, who: str, address: str, offer: bytes, told: bool = False) -> bytes:
+        """Give who the place and return MediaMTX's answer to their browser.
+
+        told says the person's page showed that this turn is recorded. Without it a
+        turn that would be recorded is refused: nobody is recorded unawares.
+        """
         with self.lock:
             self.ready(address)
             self.stage.check_free(who)
             self.finish()
-            answer, session = self.offer("whip", offer)
-            self.stage.take(who, address, session)
+            record = not self.room()
+            if record and not told:
+                raise RefusedError(TELL)
+            # The note comes first, so that no recorded file begins before it.
+            note = self.store.begin(who, self.wall()) if record else ""
+            if not self.set_record(record) and record:
+                self.store.delete(note, "")
+                note = ""
+            try:
+                answer, session = self.offer("whip", offer)
+            except RefusedError:
+                if note:
+                    self.store.close(note, self.wall())
+                    self.store.delete(note, "")
+                raise
+            self.stage.take(who, address, session, note)
             return answer
 
     def watch(self, address: str, offer: bytes) -> bytes:
@@ -409,12 +535,32 @@ class Video:
         """Return everything one person's page shows."""
         with self.lock:
             on = self.media is not None
+            turn = self.stage.turn
+            mine = bool(turn and turn.who == who)
             return {
                 "on": on,
                 "slow": SLOW if on and not self.fast(address) else "",
                 "most": WATCH_MAX,
+                # Mine: whether it is recorded now. Anyone else: whether it would be.
+                "recorded": bool(turn.note) if turn and mine else not self.room(),
                 **self.stage.state(who),
             }
+
+    def recordings(self) -> dict[str, Any]:
+        """Return the recordings and whether there is room, for the administrator."""
+        with self.lock:
+            live = self.stage.turn.note if self.stage.turn else ""
+            return {
+                "on": rec.is_on(self.conf),
+                "room": self.store.room(self.free),
+                "list": [r.as_dict(live) for r in self.store.listing()],
+            }
+
+    def delete(self, name: str) -> bool:
+        """Delete one recording the administrator confirmed."""
+        with self.lock:
+            live = self.stage.turn.note if self.stage.turn else ""
+            return self.store.delete(name, live)
 
 
 def make_handler(video: Video) -> type[BaseHTTPRequestHandler]:
@@ -446,6 +592,10 @@ def make_handler(video: Video) -> type[BaseHTTPRequestHandler]:
             path = self.path.partition("?")[0]
             if path == ADMIN + "state":
                 return self.say(200, video.page("", ""))
+            if path == ADMIN + "recordings":
+                return self.say(200, video.recordings())
+            if path.startswith(ADMIN + "recordings/"):
+                return self.recording(path.removeprefix(ADMIN + "recordings/"))
             if path.startswith(f"/{STREAM}/"):
                 return self.piece(path.removeprefix(f"/{STREAM}/"))
             if path == "/video/state" and self.who():
@@ -462,6 +612,41 @@ def make_handler(video: Video) -> type[BaseHTTPRequestHandler]:
             kind = "application/vnd.apple.mpegurl" if name[-1] == "8" else "video/mp2t"
             return self.reply(200, body, kind)
 
+        def recording(self, name: str) -> None:
+            """Send one recorded file, or the part of it a player asks for."""
+            path = video.store.path(name)
+            if path is None:
+                return self.say(404, {})
+            with path.open("rb") as file:
+                size = os.fstat(file.fileno()).st_size
+                first, last = byte_range(self.headers.get("Range", ""), size)
+                if first > last and size:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return None
+                part = self.headers.get("Range") is not None and (first, last) != (
+                    0,
+                    size - 1,
+                )
+                self.send_response(206 if part else 200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(last - first + 1))
+                if part:
+                    self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+                self.end_headers()
+                file.seek(first)
+                left = last - first + 1
+                while left > 0:
+                    chunk = file.read(min(CHUNK, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+            return None
+
         def do_POST(self) -> None:
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -473,6 +658,13 @@ def make_handler(video: Video) -> type[BaseHTTPRequestHandler]:
             if self.path == ADMIN + "stop":
                 video.finish("admin")
                 return self.say(200, {})
+            if self.path == ADMIN + "recordings/delete":
+                try:
+                    name = json.loads(body)["id"]
+                except (ValueError, KeyError, TypeError):
+                    return self.say(400, {})
+                done = isinstance(name, str) and video.delete(name)
+                return self.say(200 if done else 409, {})
             who = self.who()
             # A page elsewhere must not start a camera in a signed-in browser.
             if not who or self.headers.get("Sec-Fetch-Site") != "same-origin":
@@ -483,8 +675,10 @@ def make_handler(video: Video) -> type[BaseHTTPRequestHandler]:
                 return self.say(409, {"why": str(e)})
 
         def act(self, who: str, body: bytes) -> None:
-            if self.path == "/video/share":
-                answer = video.share(who, self.address(), body)
+            path, _, query = self.path.partition("?")
+            if path == "/video/share":
+                told = parse_qs(query).get("recorded") == ["1"]
+                answer = video.share(who, self.address(), body, told)
                 return self.reply(201, answer, "application/sdp")
             if self.path == "/video/watch":
                 answer = video.watch(self.address(), body)
@@ -501,6 +695,22 @@ def make_handler(video: Video) -> type[BaseHTTPRequestHandler]:
             return self.say(200, video.page(who, self.address()))
 
     return Handler
+
+
+def byte_range(asked: str, size: int) -> tuple[int, int]:
+    """Return the first and last byte of one range a player asks for.
+
+    RFC 9110, 14.1.2: "bytes=" then first-last, first- or -suffix. Anything else,
+    or several ranges, is the whole file. A first byte past the end is first > last.
+    """
+    found = re.fullmatch(r"bytes=(\d*)-(\d*)", asked.strip())
+    if not found or found[1] == found[2] == "":
+        return 0, size - 1
+    if found[1] == "":
+        return max(0, size - int(found[2])), size - 1
+    first = int(found[1])
+    last = min(int(found[2]), size - 1) if found[2] else size - 1
+    return (first, last) if first < size else (size, size - 1)
 
 
 # --- the setup page's switch ---------------------------------------------------
@@ -545,6 +755,47 @@ def stop_now() -> str:
     return "The camera was stopped."
 
 
+def recordings_state() -> dict[str, Any] | None:
+    """Return the recordings for the setup page, or nothing if this program is down."""
+    try:
+        status, body, _ = ask(PORT, "GET", ADMIN + "recordings")
+        found = json.loads(body) if status == 200 else None
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def delete_recording(name: str) -> str:
+    """Delete one recording, and return what to tell the administrator."""
+    body = json.dumps({"id": name}).encode()
+    try:
+        status, _, _ = ask(PORT, "POST", ADMIN + "recordings/delete", body)
+    except OSError:
+        return "The recording was not deleted: the video program did not answer."
+    if status != 200:
+        return "The recording was not deleted. It is being recorded now, or is gone."
+    return "The recording was deleted."
+
+
+def open_recording(name: str, asked: str) -> http.client.HTTPResponse | None:
+    """Open one recorded file, or the range a player asks for, for the setup page."""
+    if not rec.FILE_NAME.fullmatch(name):
+        return None
+    link = http.client.HTTPConnection("127.0.0.1", PORT, timeout=UPSTREAM_S)
+    try:
+        link.request(
+            "GET", ADMIN + "recordings/" + name, None, {"Range": asked} if asked else {}
+        )
+        reply = link.getresponse()
+    except (OSError, http.client.HTTPException):
+        link.close()
+        return None
+    if reply.status not in (200, 206, 416):
+        link.close()
+        return None
+    return reply
+
+
 def card(conf: Path, csrf: str, live: Callable[[], str] = now_live) -> str:
     """Return the administrator page's switch."""
     if not installed():
@@ -568,7 +819,8 @@ def card(conf: Path, csrf: str, live: Callable[[], str] = now_live) -> str:
         "<p>One person at a time shares their phone's camera from the map in their "
         f"browser. Up to {WATCH_MAX} people watch, there or in their TAK app's video "
         f"list as <b>{TITLE}</b>.</p>"
-        "<p class=hint>There is no sound, and the MULE records nothing. Someone who "
+        "<p class=hint>There is no sound. The MULE records only while "
+        "<b>Recordings</b> below is on. Someone who "
         "watches can still record their own screen. Anyone on this Wi-Fi can watch, "
         "so tell people before you turn it on. It works over the fast link between "
         "MULEs, not over HaLow or LoRa.</p>"

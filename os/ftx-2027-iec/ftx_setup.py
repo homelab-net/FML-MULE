@@ -144,6 +144,8 @@ PAGE_CSP = (
     "script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; "
     "base-uri 'none'"
 )
+#: The recordings page plays them from this server (ftx_recordings.py).
+RECORDING_CSP = "; media-src 'self'"
 #: The host page's people, loaded after the page: the TAK server takes 7 to 10 s to
 #: list them on a busy host (Pi 4, 2026-12-27). Without scripts the link works.
 PEOPLE_LINK = "<div id=people><p><a href=people>Show everyone's accounts</a></p></div>"
@@ -1778,6 +1780,7 @@ import ftx_pick  # noqa: E402
 import ftx_places  # noqa: E402
 import ftx_points  # noqa: E402
 import ftx_radio  # noqa: E402
+import ftx_recordings  # noqa: E402
 import ftx_sharper  # noqa: E402
 import ftx_sharper_page  # noqa: E402
 import ftx_start_page  # noqa: E402
@@ -4229,8 +4232,46 @@ class Wizard:
         out.append(self._pins_for_html(csrf))
         out.append(ftx_team.card(self.conf, csrf) if self.conf else "")
         out.append(ftx_video.card(self.conf, csrf) if self.conf else "")
+        out.append(self._recordings_card(csrf))
         out.append('<a class=go href="radios">Set up radios by USB</a>')
         return "".join(out)
+
+    def _recordings_card(self, csrf: str) -> str:
+        """Return the switch for recordings, where the video program is installed."""
+        if not self.conf or not ftx_video.installed():
+            return ""
+        return ftx_recordings.card(self.conf, csrf, ftx_video.recordings_state())
+
+    def recordings_page(self, csrf: str, note: str = "") -> bytes:
+        """Show the recordings on this MULE, to play, download or delete."""
+        body = ftx_recordings.page_body(
+            ftx_video.recordings_state(), ftx_recordings.took_over(), note
+        )
+        return page(
+            "Recordings",
+            body,
+            sub="Live camera turns recorded on this MULE",
+            link="<a href=./>Back</a>",
+        )
+
+    def recording_delete_page(self, csrf: str, name: str) -> bytes:
+        """Ask before one recording is deleted."""
+        body = ftx_recordings.confirm_body(ftx_video.recordings_state(), name, csrf)
+        if body is None:
+            return self.recordings_page(
+                csrf, "That recording is gone, or is being recorded now."
+            )
+        return page("Delete a recording", body, link="<a href=recordings>Back</a>")
+
+    def recordings(self, form: dict[str, str]) -> str:
+        """Turn recordings on or off by the root step."""
+        what = form.get("recordings", "")
+        if what not in ("on", "off"):
+            return "Recordings were not changed. Use the buttons on this page."
+        self.request({"recordings": what == "on"})
+        if what == "off":
+            return "Recordings are off. A camera being recorded stops within seconds."
+        return "Recordings are on, from the next person who starts sharing."
 
     def radios_part(self, csrf: str) -> str:
         """Return the part of the radios page that changes as radios come and go."""
@@ -5211,6 +5252,44 @@ def make_handler(wiz: Wizard) -> type:
                 csp=PAGE_CSP.replace("script-src", "script-src 'self'") + CALLS_HOME,
             )
 
+        def _recording_file(self, name: str, download: bool) -> None:
+            """Pass one recorded file on from the video program, as a player asks."""
+            reply = ftx_video.open_recording(name, self.headers.get("Range", ""))
+            if reply is None:
+                return self._send(
+                    page(
+                        "Recording not found",
+                        "<p>It was deleted, or the video program did not answer. "
+                        '<a href="recordings">See the recordings</a>.</p>',
+                    ),
+                    404,
+                )
+            try:
+                self.send_response(reply.status)
+                for header in (
+                    "Content-Type",
+                    "Content-Length",
+                    "Content-Range",
+                    "Accept-Ranges",
+                ):
+                    if value := reply.getheader(header):
+                        self.send_header(header, value)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                if download:
+                    self.send_header(
+                        "Content-Disposition",
+                        f'attachment; filename="recording-{name}"',
+                    )
+                self.end_headers()
+                while chunk := reply.read(ftx_video.CHUNK):
+                    self.wfile.write(chunk)
+            except OSError:
+                pass  # the player went away
+            finally:
+                reply.close()
+            return None
+
         def _form(self) -> dict[str, str]:
             # A negative length would read until the client closes, and text
             # would raise before any answer (security review, 2026-12-18).
@@ -5347,6 +5426,17 @@ def make_handler(wiz: Wizard) -> type:
                 wiz.tiles.put((z, x, y), data)
                 return self._send(data, ctype="image/jpeg")
             asked = urllib.parse.urlsplit(self.path)
+            if asked.path == SETUP_PREFIX + "recordings":
+                query = dict(urllib.parse.parse_qsl(asked.query))
+                body = (
+                    wiz.recording_delete_page(csrf, query["delete"])
+                    if "delete" in query
+                    else wiz.recordings_page(csrf)
+                )
+                return self._send(body, csp=PAGE_CSP + RECORDING_CSP)
+            if asked.path.startswith(SETUP_PREFIX + "recordings/"):
+                name = asked.path.removeprefix(SETUP_PREFIX + "recordings/")
+                return self._recording_file(name, "download=1" in asked.query)
             if asked.path == SETUP_PREFIX + "find":
                 words = urllib.parse.parse_qs(asked.query).get("q", [""])[0]
                 return self._json(200, wiz.finder.find(words))
@@ -5537,6 +5627,20 @@ def make_handler(wiz: Wizard) -> type:
                     return self._host(wiz.home(csrf, note))
                 if action == "video":
                     return self._host(wiz.home(csrf, html.escape(wiz.video(form))))
+                if action == "recordings":
+                    note = html.escape(wiz.recordings(form))
+                    return self._host(wiz.home(csrf, note))
+                if action == "recording-delete":
+                    name = form.get("id", "")
+                    note = (
+                        ftx_video.delete_recording(name)
+                        if form.get("decision") == "confirm"
+                        and ftx_recordings.NAME.fullmatch(name)
+                        else "Nothing was deleted."
+                    )
+                    return self._send(
+                        wiz.recordings_page(csrf, note), csp=PAGE_CSP + RECORDING_CSP
+                    )
                 if action == "start-points":
                     try:
                         note = html.escape(wiz.start_page.act(form))
@@ -5754,6 +5858,14 @@ def main(argv: list[str]) -> int:
                 ftx_video.write(a.conf, body["video"])
             except ValueError as e:
                 print(f"live video refused: {e}", file=sys.stderr)
+                return 1
+            return 0
+        if "recordings" in body:
+            req.unlink()
+            try:
+                ftx_recordings.write(a.conf, body["recordings"])
+            except ValueError as e:
+                print(f"recordings refused: {e}", file=sys.stderr)
                 return 1
             return 0
         if "refuse_radios" in body:

@@ -81,6 +81,8 @@ CONF_FILES = (
     "pins-iphone-only",
     "team-marker.json",
     "video.json",
+    # Whether recordings are on. The recordings themselves stay where they were made.
+    "recordings.json",
     "meshtastic-url.txt",
 )
 #: The setup wizard's node list and exercise code, and where each node was last
