@@ -570,9 +570,9 @@ has internet shares it with the phones on its own Wi-Fi:
 - A phone that walks to another MULE loses it until its address is renewed.
 - It uses the data plan of whoever lent it.
 
-This differs from `FML-ADR-068`, which has every phone forwarded to the uplink: for this
-exercise it is a switch, off by default, with a limit (Program Owner's plan,
-2026-12-28). Not included: sharing between MULEs. An iPhone needs the package `usbmuxd`, which a new install adds and a node
+This differs from `FML-ADR-068`, which has every phone forwarded to the uplink: for this exercise
+it is a switch, off by default, with a limit (Program Owner's plan, 2026-12-28). Not included:
+sharing between MULEs. An iPhone needs the package `usbmuxd`, which a new install adds and a node
 installed earlier does not have.
 
 ## 7. Meshtastic radios
