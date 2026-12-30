@@ -882,6 +882,10 @@ What each open row still needs (2026-12-27):
 - **Result (`SIMULATED`):** the same cut again, and the node was the host by itself after
   543 s. Two more cuts in the installer, one in a takeover and one in a step back,
   also ended with one host and one standby, after 155 and 157 s.
+- **Again (`SIMULATED`), 2026-12-29:** seven more cuts on two virtual nodes, two while the
+  standby was updated (2 and 15 s in), two of both nodes while they started, two in a
+  takeover (3 and 25 s in) and one of both at once. Each ended with one host and one
+  standby by itself, 24 to 157 s after the power was back.
 - **Left:** files that packages install, and a card that is itself damaged by the cut. Do
   not unplug a node that is updating or changing roles.
 - **Retest:** with the cuts of BB-67 and BB-70, on a Pi.
