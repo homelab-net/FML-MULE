@@ -534,8 +534,25 @@ The status page shows a clock warning while the time is before December 2026.
 
 ### Internet through a MULE (*simulated only*)
 
+A MULE needs internet to download its maps and places. After that the exercise needs none.
+Three ways, all on the setup page under **Internet**:
+
+- **Connect by Wi-Fi:** type the network's name and password. The MULE lends that network
+  the adapter it links to other MULEs with, so do this while setting up, not during the
+  exercise. Phones stay connected. It gives the adapter back when you press **Disconnect**,
+  when the network is gone for a minute, 20 minutes after the last download, or when the
+  MULE restarts. The password is then forgotten. A wrong password or name is said on the
+  page within about a minute. Networks with a sign-in page or a user name do not work.
+- **Connect by network cable:** unplug any cable to another MULE, press **Use the network
+  port**, and only then plug in the cable from the router. Unplug it when the downloads are
+  done; the port then links MULEs again. Never plug a router in without pressing the button:
+  the port would send mesh traffic to it.
+- **Connect by USB**, below.
+
+Nothing comes in from the lender's network but answers and SSH with the node's own login.
+
 Plug a phone with USB tethering, or a USB Ethernet adapter, into the MULE's USB port.
-Not its own network port: that one is for another MULE. The setup page says what is
+The setup page says what is
 connected, under **Internet**, within about 15 seconds. The MULE then has internet for
 itself, for map pulls.
 
@@ -550,8 +567,7 @@ has internet shares it with the phones on its own Wi-Fi:
 
 This differs from `FML-ADR-068`, which has every phone forwarded to the uplink: for this
 exercise it is a switch, off by default, with a limit (Program Owner's plan,
-2026-12-28). Not included: a phone's hotspot, Starlink over Wi-Fi, sharing between
-MULEs. An iPhone needs the package `usbmuxd`, which a new install adds and a node
+2026-12-28). Not included: sharing between MULEs. An iPhone needs the package `usbmuxd`, which a new install adds and a node
 installed earlier does not have.
 
 ## 7. Meshtastic radios
@@ -1160,8 +1176,8 @@ enter a known position instead. The map scales with the available width.
 **Internet for a map pull (*untested on a Pi*).** Plug a phone into the node
 by USB with USB tethering on, or a USB Ethernet adapter cabled to a router.
 The node takes an address by DHCP on that link for itself only; nothing is
-forwarded to the exercise Wi-Fi. Do not plug a router into the node's own
-Ethernet port (`eth0`): it is part of the exercise network. On Raspberry Pi OS,
+forwarded to the exercise Wi-Fi. The node's own Ethernet port (`eth0`) is part
+of the exercise network until **Use the network port** is pressed (section 6). On Raspberry Pi OS,
 NetworkManager may also try to manage the tethered link; owner test B-17
 checks the wizard shows "Internet for a map pull: yes".
 

@@ -17,7 +17,7 @@ The order is a proposal, not a decision.
 | Gap | CONOPS | Decided in | Today |
 | --- | --- | --- | --- |
 | G-1 Internet for phones on a node | 42 | `FML-ADR-068` | `templates/wan.network` gives the node itself internet over USB; nothing is forwarded. Owner test B-17 is open |
-| G-2 Joining a hotspot or Starlink by Wi-Fi | 42 | none | Not built. Likely needs another Wi-Fi adapter |
+| G-2 Joining a hotspot or Starlink by Wi-Fi | 42 | `ftx_lend.py` | Built 2026-12-29 for setting up only: the node lends its mesh Wi-Fi adapter, so its fast link to other nodes is off meanwhile. Not for use during the exercise |
 | G-3 One node's internet shared across the mesh | 42 | `FML-ADR-069`; `TBR-NET-04` open | `SIMULATED` on the bench only |
 | G-4 Encrypted storage | 69 | `FML-ADR-043` | Not built |
 | G-5 One Wi-Fi credential per person | 13 | `FML-ADR-038` | One shared passphrase; a TAK account each |

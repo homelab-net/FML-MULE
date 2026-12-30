@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import ftx_first
+import ftx_lend
 
 # FML-ADR-053 and FML-ADR-056. Preserve the existing BATMAN_IV device,
 # its address and its bridge membership when a hard interface stops.
@@ -277,6 +278,8 @@ def reconcile(
     configured = list(node.get("mesh_links", []))
     if node.get("uplink_interface"):
         configured.append(node["uplink_interface"])
+    # A link lent for internet stays out of the mesh until it is given back.
+    configured = [name for name in configured if name != ftx_lend.lent()]
     links = read()
     if not any(x.get("ifname") == ANCHOR and x.get("master") == MESH for x in links):
         return []

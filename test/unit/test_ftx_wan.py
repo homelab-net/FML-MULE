@@ -171,7 +171,7 @@ def test_name_servers_come_from_the_lease(tmp_path: Path) -> None:
 
 def test_the_card_says_what_is_so_and_forgets_an_old_reading(tmp_path: Path) -> None:
     state = tmp_path / "state"
-    assert "Nothing is plugged" in wan.card_html(tmp_path, "t", state)
+    assert "no internet connection" in wan.card_html(tmp_path, "t", state)
     state.write_text(json.dumps({"plugged": True, "by": "a phone", "why": "<x>"}))
     page = wan.card_html(tmp_path, "t", state)
     assert "through a phone, for this MULE only" in page and "&lt;x&gt;" in page
@@ -181,7 +181,7 @@ def test_the_card_says_what_is_so_and_forgets_an_old_reading(tmp_path: Path) -> 
     import os
 
     os.utime(state, (1, 1))
-    assert "Nothing is plugged" in wan.card_html(tmp_path, "t", state)
+    assert "no internet connection" in wan.card_html(tmp_path, "t", state)
 
 
 def test_the_drivers_are_the_ones_networkd_gives_an_address() -> None:

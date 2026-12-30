@@ -1156,8 +1156,13 @@ ROOT_STEPS = {
     "wifi-password": "The Wi-Fi password was not changed",
     "disconnect": "The phones were not disconnected",
     "places": "The places were not installed",
+    "internet": "The MULE was not connected to the internet",
     "reset": "Starting again after a lost mule",
 }
+NO_INTERNET = (
+    "This MULE has no internet. Connect it under Internet on the setup page, then "
+    "start again."
+)
 #: What anyone who joins or changes something here is told meanwhile.
 HANDING_OVER = (
     "Another MULE is taking over as the main one. Try again in 5 minutes, on the same "
@@ -1764,6 +1769,7 @@ import ftx_again  # noqa: E402
 import ftx_handover  # noqa: E402
 import ftx_hardware  # noqa: E402
 import ftx_join  # noqa: E402
+import ftx_lend  # noqa: E402
 import ftx_look  # noqa: E402
 import ftx_parts  # noqa: E402
 import ftx_people  # noqa: E402
@@ -4120,7 +4126,11 @@ class Wizard:
             card(
                 "<h2>Maps</h2><p class=sub>"
                 + html.escape(maps_line)
-                + ("<br>Internet for a map pull: yes" if online else "")
+                + (
+                    "<br>Internet for a map pull: yes"
+                    if online
+                    else "<br>Internet for a map pull: no. Connect it below"
+                )
                 + "</p><details><summary>Add a map area</summary>"
                 "<p class=hint>Area of operations: a square "
                 f"{AOR_SIDE_MILES:g} miles a side. Maps already here stay; the "
@@ -4369,6 +4379,25 @@ class Wizard:
         only = form.get("iphone") == "1"
         self.request({"pins_iphone_only": only})
         return f"Pins over LoRa go to {'iPhones only' if only else 'both'}."
+
+    def lend(self, form: dict[str, str]) -> str:
+        """Ask the root step for internet by Wi-Fi or cable, or to end it."""
+        how = form.get("how", "")
+        if how not in ("wifi", "cable", "off"):
+            return "Nothing was changed. Use the buttons on this page."
+        ask = {"how": how}
+        if how == "wifi":
+            ask |= {k: form.get(k, "") for k in ("ssid", "password")}
+            try:
+                ftx_lend.check_wifi(ask["ssid"], ask["password"])
+            except ftx_lend.LendError as e:
+                return f"Not connected: {e}."
+        self.request({"lend": ask})
+        return {
+            "wifi": "Connecting. Open this page again in a minute to see if it worked.",
+            "cable": "Plug in the cable now. Open this page again in a minute.",
+            "off": "Disconnecting. The link to other MULEs is back in a minute.",
+        }[how]
 
     def share_internet(self, form: dict[str, str]) -> str:
         """Ask the root step to share this exercise's USB internet, or to stop."""
@@ -4874,8 +4903,8 @@ class Wizard:
         """Size and time from sampled tiles, or why there is none yet."""
         if not self.online():
             return (
-                "<p>No internet now, so no size estimate. It shows here once the "
-                "node has internet.</p>"
+                "<p>No internet now, so no size estimate. Connect this MULE under "
+                "<b>Internet</b> on the setup page, then come back.</p>"
             )
         e = estimate_pull(self.mb, maps, bbox, self.mb.fetch_http)
         if not e["bytes"]:
@@ -4906,7 +4935,7 @@ class Wizard:
             if not plan:
                 return "Pick the area first."
             if not self.online():
-                return "This MULE has no internet. Connect it, then start again."
+                return NO_INTERNET
             self.pull = Pull(
                 self.mb,
                 self.staging,
@@ -4933,7 +4962,7 @@ class Wizard:
             if not kinds and not ftx_places.read_set(self.places):
                 return "No places ticked."
             if kinds and not self.online():
-                return "This MULE has no internet. Connect it, then start again."
+                return NO_INTERNET
             self.places_fetch = ftx_places.Fetch(
                 kinds,
                 region_bbox(self.plan["bbox"]),
@@ -5514,6 +5543,8 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "remove-node":
                     note = html.escape(wiz.remove_node(form))
                     return self._host(wiz.home(csrf, note))
+                if action == "lend":
+                    return self._host(wiz.home(csrf, html.escape(wiz.lend(form))))
                 if action == "internet":
                     note = html.escape(wiz.share_internet(form))
                     return self._host(wiz.home(csrf, note))
@@ -5713,6 +5744,15 @@ def main(argv: list[str]) -> int:
         if "pins_iphone_only" in body:
             req.unlink()
             write_pins_for(a.conf, body["pins_iphone_only"] is True)
+            return 0
+        if "lend" in body:
+            req.unlink()  # it holds the password of the lender's network
+            try:
+                ftx_lend.asked(body["lend"])
+            except ftx_lend.LendError as e:
+                report_step(staging, "internet", str(e))
+                return 1
+            report_step(staging, "internet", None)
             return 0
         if "share_internet" in body:
             req.unlink()

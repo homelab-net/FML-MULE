@@ -915,6 +915,8 @@ def plan(
         # Internet by USB, and sharing it with phones (FML-ADR-068).
         "etc/systemd/system/ftx-wan.service": "units/ftx-wan.service",
         "etc/systemd/system/ftx-wan.timer": "units/ftx-wan.timer",
+        # Internet by Wi-Fi or the network port, while setting up.
+        "etc/systemd/system/ftx-lend.service": "units/ftx-lend.service",
         # Starting again after a mule is lost (ftx_reset.py).
         "etc/systemd/system/fml-reset.service": "units/fml-reset.service",
         # A hung board reboots itself (backlog B-22).

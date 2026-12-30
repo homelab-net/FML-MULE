@@ -33,6 +33,7 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import ftx_lend  # noqa: E402
 from ftx_durable import publish_record  # noqa: E402
 
 CONF = Path("/etc/fml-ftx")
@@ -57,6 +58,8 @@ DRIVERS = {
     "ax88179_178a": "a USB Ethernet adapter",
     "asix": "a USB Ethernet adapter",
 }
+#: A mesh link lent for internet (ftx_lend.py).
+LENT_BY = "Wi-Fi or the network cable"
 BRIDGE, MESH = "br0", "bat0"
 TABLE = "ftx_wan"
 #: 2 Mbit/s for all phones together, both ways (sprint plan, 2026-12-28).
@@ -108,10 +111,11 @@ def driver(name: str, sys_net: Path = SYS_NET) -> str:
 
 
 def uplink(run: Run = command, find: Callable[[str], str] = driver) -> str | None:
-    """Return the USB interface the default route leaves by, or None."""
+    """Return the USB or lent interface the default route leaves by, or None."""
+    lent = ftx_lend.lent()
     for route in rows(run(["ip", "-j", "-4", "route", "show", "default"])):
         name = str(route.get("dev", ""))
-        if INTERFACE.fullmatch(name) and find(name) in DRIVERS:
+        if INTERFACE.fullmatch(name) and (name == lent or find(name) in DRIVERS):
             return name
     return None
 
@@ -307,7 +311,7 @@ class Wan:
             self.stop()
             self.run(["nft", "delete", "table", "ip", TABLE])
             return said
-        said["by"] = DRIVERS[self.find(name)]
+        said["by"] = DRIVERS.get(self.find(name), LENT_BY)
         follow(self.conf, node["role"], self.ask)
         network = ipaddress.IPv4Network(node["network"])
         servers = self.servers(name)
@@ -342,7 +346,7 @@ def card_html(conf: Path | None, csrf: str, state: Path = STATE) -> str:
         said = {}
     on = (conf / SHARE).exists()
     if not said.get("plugged"):
-        now = "Nothing is plugged into this MULE's USB for internet."
+        now = "This MULE has no internet connection."
     elif said.get("sharing"):
         now = f"Connected through {said.get('by', 'USB')}, and shared with phones."
     else:
@@ -352,10 +356,10 @@ def card_html(conf: Path | None, csrf: str, state: Path = STATE) -> str:
     verb = "Stop sharing with phones" if on else "Share with phones"
     return (
         f"<h2>Internet</h2><p>{html.escape(now)}</p>{bad}"
-        "<details><summary>Connect to internet</summary><ol>"
+        f"{ftx_lend.card_html(conf, csrf)}"
+        "<details><summary>Connect by USB</summary><ol>"
         "<li>Plug a phone into the MULE with a data cable, or plug in a USB Ethernet "
-        "adapter. <b>Not the MULE's own network port</b>: that one is for another "
-        "MULE.</li>"
+        "adapter.</li>"
         "<li>On an Android phone, turn on <b>USB tethering</b>. On an iPhone, turn on "
         "<b>Personal Hotspot</b> and tap <b>Trust</b>.</li>"
         "<li>Wait 20 seconds, then open this page again.</li></ol></details>"
