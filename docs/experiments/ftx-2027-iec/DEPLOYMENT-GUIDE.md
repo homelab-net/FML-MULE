@@ -726,6 +726,20 @@ it, so everyone on the TAK server receives that number, with or without LoRa. Pe
 with only a Meshtastic radio do not see it. This does not make TAK an emergency service:
 keep the exercise's normal emergency means.
 
+**Medevac requests over LoRa** (*simulated only*). When someone sends ATAK's **CASEVAC**
+form, the gateway puts it on the air once, behind emergencies and ahead of chat: a short
+message in All Chat with the place and the lines that are filled in, and the marker
+itself. A changed form goes again, 30 seconds later at the earliest. A LoRa message is
+short, so it says when something did not fit:
+
+- **MORE ON THE PIN:** the marker has the rest. Open it.
+- **NOT ALL FITTED: ASK:** part of it did not cross at all. Ask the sender. The sender
+  gets a chat that names what is missing.
+
+It has no acknowledgement: the sender does not know that anybody saw it until somebody
+answers. People with only a Meshtastic radio and no TAK app do not see it. It does not
+replace the exercise's normal emergency means: call for help on those first.
+
 **Map pins over LoRa, both ways** (*simulated only*: two simulated radios
 and the gateway's code; no phone app yet, owner test O-20). A pin, marker,
 route point or drawing that someone off the Wi-Fi drops in iTAK (through the

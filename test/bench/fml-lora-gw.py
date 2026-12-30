@@ -126,6 +126,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atak_forwarder
 import lora_load
+import medevac
 import remote_users
 import tak_alerts
 import team_marker
@@ -329,6 +330,13 @@ TEAMS_READ_S = 5.0
 #: MeshPacket.Priority.ALERT (mesh.proto): the radio sends these before what already
 #: waits in its queue. sendData() gives everything else RELIABLE, 70.
 ALERT_PRIORITY = 110
+#: A medevac request: behind an emergency, ahead of chat (medevac.py). The firmware
+#: sorts by the number, so one between two of its own names is in order.
+PRIORITY_MEDEVAC = 105
+#: Per kind of port 257 packet, by its rank in the queue: what the radio is told, and
+#: the places that stay free for what is more urgent.
+RANK_PRIORITY = (ALERT_PRIORITY, PRIORITY_MEDEVAC, PRIORITY_PIN)
+RANK_LEAVES = (0, RADIO_RESERVE, PIN_LEAVES)
 #: One server session per EUD behind a remote MULE (see Gateway.proxy). Up to
 #: eight EUDs sit behind a MULE; the totals bound what one gateway will hold open.
 PROXY_PER_NODE = 8
@@ -876,6 +884,12 @@ class LoraOut:
     cot: bytes = b""  # kind "cot": the CoT event for port 257
     apps: tuple[str, ...] = atak_forwarder.BOTH_APPS  # kind "cot": whose form
     urgent: bool = False  # kind "cot": an emergency, ahead of everything waiting
+    medevac: bool = False  # next after an emergency, whatever its kind
+
+    @property
+    def rank(self) -> int:
+        """Return the place in the queue for port 257: the lowest goes first."""
+        return 0 if self.urgent else 1 if self.medevac else 2
 
 
 @dataclass(frozen=True)
@@ -968,6 +982,7 @@ class Translator:
     alerts: tak_alerts.Alerts[LoraOut] = field(
         default_factory=lambda: tak_alerts.Alerts(cot_packets)
     )
+    medevacs: medevac.Medevacs[LoraOut] = field(default_factory=medevac.Medevacs)
     # One marker for the people on one node's Wi-Fi (B-48). Off unless chosen.
     teams: team_marker.Teams = field(default_factory=team_marker.Teams)
     # uid, or a radio's node uid -> when this person was last heard on LoRa.
@@ -1252,9 +1267,62 @@ class Translator:
             return self._pli(ev, det, uid, now)
         if tak_alerts.is_alert(typ):
             return self._alert(ev, uid, now)
+        if medevac.is_medevac(typ):
+            return self._medevac(ev, uid, now)
         if is_pin(typ, det):
             return self._pin(ev, uid, now)
         return []
+
+    # Medevac requests, both ways (medevac.py) ---------------------------------
+
+    def _medevac(self, ev: ET.Element, uid: str, now: float) -> list[Action]:
+        if not UID_PATTERN.fullmatch(uid):
+            return [Refused("a medevac request without a usable uid")]
+        if self._pin_repeat(ev, uid, now, from_lora=False):
+            return []
+        link, contact = ev.find("detail/link"), ev.find("detail/contact")
+        sender_uid = link.get("uid", "") if link is not None else ""
+        name = contact.get("callsign", "") if contact is not None else ""
+        sender = (link.get("parent_callsign") if link is not None else "") or name
+        if not UID_PATTERN.fullmatch(sender_uid):
+            sender_uid = ""
+
+        def small_enough(pin: ET.Element) -> bool:
+            return len(zlib.compress(ET.tostring(pin))) <= PIN_MAX_ZLIB
+
+        def chat(text: str) -> list[Action]:
+            return self._lora_chat("^all", sender, self.text_room, text, sender_uid)
+
+        pin, lost = medevac.slim(ev, small_enough)
+        if self.lora_format == "text" or not small_enough(pin):
+            pin, lost = None, ["the pin"]
+        text, cut = medevac.message(
+            ev, lambda t: isinstance(chat(t)[0], LoraOut), on_pin=not lost
+        )
+        outs = [replace(a, medevac=True) for a in chat(text) if isinstance(a, LoraOut)]
+        if pin is not None:
+            body = ET.tostring(pin)
+            outs.append(
+                LoraOut(
+                    "cot",
+                    "^all",
+                    name or uid,
+                    uid=uid,
+                    cot=body,
+                    apps=self.pin_apps,
+                    medevac=True,
+                )
+            )
+        packets = sum(cot_packets(o) if o.kind == "cot" else 1 for o in outs)
+        self.medevacs.add(uid, tuple(outs), packets)
+        told: list[Action] = []
+        if lost and sender_uid:
+            text = medevac.TOO_LONG.format(", ".join(dict.fromkeys(lost + cut)))
+            xml = build_geochat(
+                self.own_callsign, self.own_uid, sender, sender_uid, text
+            )
+            told = [TakOut(xml, to_uid=sender_uid)]
+        return [*self.medevacs.ready(now), *told]
 
     # Emergencies, both ways (tak_alerts.py) -----------------------------------
 
@@ -1297,7 +1365,9 @@ class Translator:
         if ev.tag != "event" or not UID_PATTERN.fullmatch(uid):
             return [Refused("port 257 CoT without a usable uid")]
         urgent = tak_alerts.is_alert(typ)  # never a person, even with an address
-        if not (urgent or is_pin(typ, det) or self._app_marker(typ, uid, det)):
+        help_asked = medevac.is_medevac(typ)
+        known = urgent or help_asked or is_pin(typ, det)
+        if not (known or self._app_marker(typ, uid, det)):
             return [Refused(f"port 257 CoT type {typ!r} is not relayed")]
         if ev.find("point") is None:
             return [Refused("port 257 CoT without a point")]
@@ -1311,7 +1381,8 @@ class Translator:
         self.pin_waiting.pop(uid, None)  # an older version waiting to go out
         body = ET.tostring(ev)
         strip_pin(ev)
-        if len(zlib.compress(kept := ET.tostring(ev))) <= PIN_MAX_ZLIB:
+        kept = ET.tostring(ev)
+        if not help_asked and len(zlib.compress(kept)) <= PIN_MAX_ZLIB:
             pin = LoraOut("cot", "^all", uid, uid=uid, cot=kept, apps=self.pin_apps)
             self.catch_up.note(uid, pin, now)
         return [TakOut(body, "", m.callsign)]
@@ -1816,7 +1887,7 @@ def read_takpacket(payload: bytes) -> LoraIn | None:
 def priority_of(out: LoraOut) -> int:
     """Return the rank of a chat or position on the air."""
     if out.kind != "pli":
-        return PRIORITY_CHAT
+        return PRIORITY_MEDEVAC if out.medevac else PRIORITY_CHAT
     is_mule = out.uid.startswith(PLACE_PREFIX)
     return PRIORITY_MULE if is_mule else PRIORITY_POSITION
 
@@ -2579,7 +2650,7 @@ class Gateway:
         """Send queued port 257 packets, spaced for airtime."""
         while True:
             item = await self.forwarder_out.get()
-            while not self.radio_room(time.monotonic(), PIN_LEAVES if item[0] else 0):
+            while not self.radio_room(time.monotonic(), RANK_LEAVES[item[0]]):
                 await asyncio.sleep(RADIO_POLL_S)
                 # An emergency may have come in behind the pin that waits here.
                 self.forwarder_out.put_nowait(item)
@@ -2592,7 +2663,7 @@ class Gateway:
                 portNum=atak_forwarder.PORT,
                 channelIndex=self.ch,
                 wantAck=False,
-                priority=PRIORITY_PIN if rank else ALERT_PRIORITY,
+                priority=RANK_PRIORITY[rank],
             )
             await asyncio.sleep(FORWARDER_GAP_S)
 
@@ -2623,7 +2694,11 @@ class Gateway:
 
     def send_held(self, now: float) -> None:
         """Send what the radio has room for, chat first; drop what is too old."""
-        kept = [h for h in self.for_radio if now - h[0] < QUEUE_AGE_S]
+        kept = [
+            h
+            for h in self.for_radio
+            if now - h[0] < QUEUE_AGE_S or urgency(h) >= PRIORITY_MEDEVAC
+        ]
         gone = len(self.for_radio) - len(kept)
         if gone:
             self.stats["expired"] += gone
@@ -2645,6 +2720,8 @@ class Gateway:
             if self.relaying():
                 for alert in self.tr.alerts.ready(now):
                     self.lora_send(alert)
+                for request in self.tr.medevacs.ready(now):
+                    self.lora_send(request)
                 for pin in self.tr.waiting_pins(now):
                     self.lora_send(pin)
 
@@ -2658,10 +2735,10 @@ class Gateway:
                 self.drop_older_alert(out.uid)
                 self.alert_packets[out.uid] = set(packets)
             for packet in packets:
-                place = (0 if out.urgent else 1, next(self.forwarder_count))
+                place = (out.rank, next(self.forwarder_count))
                 self.forwarder_out.put_nowait((*place, packet))
             self.stats["to_lora"] += 1
-            kind = "emergency" if out.urgent else "cot"
+            kind = ("emergency", "medevac", "cot")[out.rank]
             log("tak->lora", kind=kind, uid=out.uid, packets=len(packets))
             return
         payload, port = encode(out, self.a.uid)

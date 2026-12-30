@@ -1930,8 +1930,9 @@ def test_pins_leave_places_in_the_radio_for_the_rest(
 
     async def pins() -> None:
         g.forwarder_out = asyncio.PriorityQueue()
+        pin = gw.LoraOut("cot", "^all", "Pin")
         for i in range(20):
-            g.forwarder_out.put_nowait((1, i, b"pin %d" % i))
+            g.forwarder_out.put_nowait((pin.rank, i, b"pin %d" % i))
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(g.forwarder_send(), 0.2)
 

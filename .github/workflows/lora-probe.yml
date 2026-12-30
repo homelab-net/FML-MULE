@@ -53,6 +53,7 @@ on:
       - "test/ftx-2027-iec/**"
       - "test/bench/fml-lora-gw.py"
       - "test/bench/tak_alerts.py"
+      - "test/bench/medevac.py"
       - "test/unit/test_fml_lora_gw.py"
       - "test/unit/test_ftx_radio.py"
       - "tools/requirements-lora.txt"

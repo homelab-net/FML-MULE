@@ -23,6 +23,8 @@ driven by the shell procedure beside it, and `capture-telemetry.py`,
 to send one marker for a node's team.
 `tak_alerts.py` is not run: `fml-lora-gw.py` imports it
 to send emergencies at once and show each one once.
+`medevac.py` is not run: `fml-lora-gw.py` imports it
+to send a medevac request as one short message and its pin.
 `atak_forwarder.py` is not run either: `fml-lora-gw.py` imports it to carry map pins on Meshtastic's
 ATAK_FORWARDER port in the forms the ATAK plugin and the iOS app use (FTX backlog B-20).
 Two of the procedures emit
