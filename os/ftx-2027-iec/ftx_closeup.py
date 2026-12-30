@@ -59,6 +59,9 @@ KEEP_OPEN = 8
 #: How long a phone keeps a tile before it asks again, in seconds. nginx asks every
 #: KEEP_S; both are told "the same" without the tile being made again.
 PHONE_KEEPS_S = 3600
+#: The same for a tile enlarged from a picture further out: a sharper one can come at
+#: any time, and a phone that kept the blurred one showed both side by side (BB-117).
+ENLARGED_KEEPS_S = 60
 
 #: The add-ons of a satellite map, by its id (ftx_sharper.py), and their first zoom.
 SHARPENED = re.compile(r"(aor-\d{6}-\d{4})-imagery")
@@ -276,7 +279,8 @@ def handler(
                 return
             self.send_response(304 if same else 200)
             self.send_header("ETag", tag)
-            self.send_header("Cache-Control", f"public, max-age={PHONE_KEEPS_S}")
+            keeps = ENLARGED_KEEPS_S if steps else PHONE_KEEPS_S
+            self.send_header("Cache-Control", f"public, max-age={keeps}")
             self.send_header("X-Accel-Expires", str(int(KEEP_S)))
             if same:
                 self.end_headers()

@@ -55,6 +55,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-108 | Blocker | A power cut during an install or a takeover can leave a node that never starts again |
 | [ ] | BB-109 | Serious | The browser map has no map behind the people when there is no internet |
 | [ ] | BB-110 | Serious | The browser map shows nobody until each phone next reports |
+| [ ] | BB-117 | Minor | A phone shows the old blurred map beside the new sharp one |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -957,3 +958,18 @@ and "7 h ago" beside their names.
 - **Left:** 40 phones that lose the Wi-Fi together, with the fourth fix; clearing at the start,
   on a virtual node. B-50 limits such a
   queue to 2,000 messages.
+
+## BB-117: A phone shows the old blurred map beside the new sharp one
+
+- **What the person would see:** a straight edge on the map, blurred on one side and sharp
+  on the other, after a map was replaced or got sharper.
+- **Evidence:** iPhone with iTAK, 2026-12-29, two Pi 4B, of which only the standby had the
+  sharper map. The phone loaded a hospital from the host, then moved to the standby's
+  Wi-Fi. In the log it asked the standby for none of the tiles it had from the host.
+- **Cause:** iTAK keeps tiles, and the address of a tile is the same in both maps. That
+  version said nothing about how long to keep one. The next version said an hour, for
+  enlarged tiles too.
+- **Fix:** an enlarged tile may be kept for a minute, a stored one for an hour.
+- **Not covered:** tiles a phone kept before the change. Whether iTAK, ATAK, WinTAK, TAK
+  Aware and TAKX follow the time they are given is not tested.
+- **Retest:** on an iPhone, with both nodes on the new version.
