@@ -355,7 +355,7 @@ def test_a_browser_that_joined_is_shown_who_not_an_empty_form(
     assert all(a in set_cookie for a in ("Secure", "HttpOnly", "SameSite=Lax"))
     status, _, page = _get(node, "/join/", cookie)
     assert status == 200 and "You joined as rescue_12" in page
-    assert "<form" not in page and f'href="{link}"' in page
+    assert "action=/join/" not in page and f'href="{link}"' in page
     assert "id=phone-check" in page and 'data-path="rescue_12"' in page
     # Someone else on this browser still can.
     status, _, page = _get(node, "/join/?again=1", cookie)
@@ -382,3 +382,66 @@ def test_a_cookie_not_made_here_shows_the_form(
     node.wiz.sign_up.turn_on()
     status, _, page = _get(node, "/join/", cookie)
     assert status == 200 and "<form" in page and "You joined" not in page
+
+
+def test_a_browser_that_joined_is_shown_who_while_joining_is_off(
+    node: SimpleNamespace,
+) -> None:
+    """OpenTAKServer's sign-in leads here (nginx-ots.conf), joining on or off."""
+    code = node.wiz.sign_up.turn_on()
+    link = ask(node, "POST", "/join/", {**FORM, "code": code})[1]
+    cookie = _get(node, link)[1].split(";")[0]
+    node.wiz.sign_up.turn_off()
+    status, _, page = _get(node, "/join/", cookie)
+    assert status == 200 and "You joined as rescue_12" in page
+    assert "Sign in to the map" in page and 'value="rescue_12"' in page
+    assert _get(node, "/join/?again=1", cookie)[0] == 410
+    assert _get(node, "/join/")[0] == 410
+
+
+def _sign_in(page: str, status: int, stored: dict[str, str]) -> dict[str, Any]:
+    """Run the joined page's map sign-in against a stand-in for the TAK server."""
+    script = re.findall(r"<script>(.*?)</script>", page, re.S)[-1]
+    program = """
+const [script, status, stored] = JSON.parse(process.argv[1]);
+const els = {}, calls = [], handlers = {};
+const el = (i) => (els[i] ??= {value: i === "map-user" ? "rescue_12" : "pw",
+  hidden: i === "map-open", textContent: "",
+  addEventListener: (k, f) => { handlers[k] = f; }});
+globalThis.document = {getElementById: el};
+globalThis.localStorage = {getItem: (k) => (k in stored ? stored[k] : null),
+  setItem: (k, v) => { stored[k] = String(v); }};
+globalThis.fetch = async (path, o) => { calls.push(path + " " + o.body);
+  return {ok: status < 300, status}; };
+(0, eval)(script);
+(async () => { if (handlers.submit) await handlers.submit({preventDefault() {}});
+  console.log(JSON.stringify({calls, stored, said: el("map-state").textContent,
+    open: !el("map-open").hidden, form: !el("map-sign-in").hidden})); })();
+"""
+    out = subprocess.run(  # noqa: S603 (our own page)
+        [
+            str(shutil.which("node")),
+            "-e",
+            program,
+            json.dumps([script, status, stored]),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr
+    return dict(json.loads(out.stdout))
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_joined_page_signs_the_browser_in_to_the_map() -> None:
+    page = su.ftx_person.joined("rescue_12", None)
+    got = _sign_in(page, 200, {})
+    sent = json.loads(got["calls"][0].removeprefix("/api/login "))
+    assert sent["password"] == "pw"  # noqa: S105 (the stand-in's typed text)
+    assert got["stored"] == {"loggedIn": "true", "username": "rescue_12"}
+    assert got["open"] and not got["form"]
+    got = _sign_in(page, 400, {})
+    assert "did not work" in got["said"] and not got["open"] and got["stored"] == {}
+    got = _sign_in(page, 502, {})
+    assert "did not answer" in got["said"]

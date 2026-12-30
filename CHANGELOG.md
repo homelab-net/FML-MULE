@@ -30,6 +30,9 @@ this program needs them visible:
   straight to the map (BB-131, unit tests only).
 - A browser that joined and opens the join page again sees who it joined as and its checks,
   not an empty form (BB-132, unit tests only).
+- Participants never see OpenTAKServer's own pages: its sign-in, dashboard and video pages
+  lead to the join page and the browser map. The administrator keeps them from the setup
+  page (BB-133, tested with the rendered nginx configuration on loopback).
 - The join pages show one step at a time, and whether the phone's TAK app is connected
   and its position has arrived. If not, they say what to try (unit tests only).
 - The accounts list says who has not joined, is not connected now or is connected.

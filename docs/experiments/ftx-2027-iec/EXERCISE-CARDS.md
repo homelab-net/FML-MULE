@@ -188,6 +188,8 @@ Check a fresh position and chat. Record any repair or missing change.
   may join.
 - Read the recording notice (section 2) before the first person enrolls.
 - Callsigns: one per device, no repeats.
+- OpenTAKServer's own pages are yours alone: on the setup page, **Open OpenTAKServer**.
+  A participant who finds one is sent to the join page or the browser map.
 
 ### During
 

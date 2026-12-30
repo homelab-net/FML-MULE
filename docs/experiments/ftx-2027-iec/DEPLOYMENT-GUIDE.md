@@ -923,6 +923,19 @@ participant is out of Wi-Fi range.
    browser keeps a cookie for three days, `ftxjoined`, with the account name and the
    link; it shows only who that browser joined as and lets nobody in.
 
+   **OpenTAKServer's own pages are the administrator's** (Program Owner, 2026-12-30;
+   BB-133). A participant's browser that opens its sign-in, its dashboard or any other
+   of its pages is sent to the join page, which shows who it joined as and signs it in
+   to the browser map; its video pages lead to the live video in the browser map, and
+   its administrator's map to the participants' map. nginx does this for an address
+   typed or reloaded (`nginx-ots.conf`), and the browser map's own links do the same
+   (`patch-ots-map.mjs`, in the next build of the browser map). The administrator opens
+   them from the setup page with **Open OpenTAKServer**, which marks that browser with
+   the cookie `ftxots` for 12 hours. The mark only chooses the page: OpenTAKServer
+   still asks for its password, and a participant who set the cookie by hand would
+   meet that sign-in. *Tested with the rendered nginx configuration on loopback
+   (`test_ftx_nginx_pages.py`); not on a node or a phone.*
+
    When everyone is in, select **Turn it off**. Accounts already made keep
    working. **Change the code** if it gets out. Check the accounts list for names
    you do not know, and block them.

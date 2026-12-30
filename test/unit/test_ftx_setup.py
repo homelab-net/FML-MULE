@@ -4903,3 +4903,27 @@ def test_a_radio_on_newer_firmware_is_pointed_out(tmp_path: Path) -> None:
     page = wizard._heard_html("token")
     assert "1 radio(s) heard use a newer TAK format" in page
     assert su.ftx_radio.FIRMWARE in page
+
+
+def test_only_a_signed_in_administrator_is_marked_for_opentakserver_s_pages(
+    tmp_path: Path,
+) -> None:
+    """Participants never see OpenTAKServer's own pages; the administrator keeps them.
+
+    FINAL-SPRINT.md, part 2: the link is on the host page.
+    """
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    wiz = _wizard(tmp_path, conf, lambda _r: None)
+    port = _serve(wiz)
+    status, headers, body = _req(port, "GET", su.SETUP_PREFIX + "ots")
+    assert "ftxots" not in headers.get("Set-Cookie", "") and "password" in body
+    sid = wiz.gate.login("right")
+    status, headers, _ = _req(
+        port, "GET", su.SETUP_PREFIX + "ots", None, f"ftxsetup={sid}"
+    )
+    assert status == http.client.SEE_OTHER and headers["Location"] == "/dashboard"
+    assert headers["Set-Cookie"] == su.OTS_MARK and "Secure" in su.OTS_MARK
+    # Read by the browser map's own script, so not HttpOnly; it lets nobody in.
+    assert "HttpOnly" not in su.OTS_MARK
+    assert "href=ots>Open OpenTAKServer" in wiz.home(wiz.gate.csrf(sid) or "").decode()

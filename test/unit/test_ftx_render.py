@@ -1410,8 +1410,9 @@ def test_a_mistyped_address_goes_to_setup_only_in_setup_mode(tmp_path: Path) -> 
     root = web.split("    location / {")[1].split("\n    }")[0]
     assert "if (-f /etc/fml-ftx/setup-mode) { return 302 /setup/; }" in root
     assert "try_files $uri /index.html;" in root
-    # That page and the join page. The API, /setup/ and maps are untouched.
-    assert conf.count("setup-mode") == 2
+    # That page, the join page and OpenTAKServer's own pages (BB-133, which
+    # test_ftx_nginx_pages.py runs). The API, /setup/ and maps are untouched.
+    assert conf.count("setup-mode") == 5
     setup = (EX.parent / "ftx_setup.py").read_text()
     assert 'SETUP_MARKER = "setup-mode"' in setup
 

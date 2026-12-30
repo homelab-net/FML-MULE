@@ -63,6 +63,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-130 | Serious | After joining, the page gave only the server steps: no map and no layers |
 | [x] | BB-131 | Serious | A phone already on TAK was sent to the map, with no way to join |
 | [x] | BB-132 | Minor | Going back to the join page after joining offered an empty form |
+| [x] | BB-133 | Serious | A participant met OpenTAKServer's own sign-in page and could not join |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1081,3 +1082,22 @@ and "7 h ago" beside their names.
   as someone else** shows the form.
 - **Retest:** `SIMULATED`. `test_a_browser_that_joined_is_shown_who_not_an_empty_form`,
   which fails without the fix.
+
+## BB-133: A participant met OpenTAKServer's own sign-in page and could not join
+
+- **What the person would see:** OpenTAKServer's sign-in, which asks for a password they
+  were never told, with no way to our join page. Its dashboard and video lists show the
+  same way to anyone who opens them.
+- **Evidence:** the iPhone session of 2026-12-30.
+- **Cause:** nginx served OpenTAKServer's web pages at every address but ours, and the
+  pages' own sign-in check leads to their sign-in page.
+- **Fix:** a browser that the setup page has not marked as the administrator's (`ftxots`)
+  is sent from those pages to the join page, and from the video pages to the browser map's
+  live video (`nginx-ots.conf`, and `patch-ots-map.mjs` for the pages' own links). The join
+  page shows who the browser joined as, also while joining is off, and signs it in to the
+  map. The administrator keeps them through **Open OpenTAKServer** on the setup page.
+- **Retest:** `SIMULATED`. `test_ftx_nginx_pages.py` runs the rendered nginx configuration
+  on loopback and asks for every page of OpenTAKServer-UI at the pinned commit as a
+  participant and as the administrator; it fails without the fix.
+  `patch-ots-map.test.mjs` runs the two patched sign-in checks. The browser map with the
+  patch is not built yet.

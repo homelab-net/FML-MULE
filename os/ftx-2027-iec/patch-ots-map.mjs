@@ -896,10 +896,53 @@ export function patchItak(source) {
         .replace("<QRCode ", '<QRCode style={{ display: "block", maxWidth: "min(100%, 60dvh)", height: "auto", marginInline: "auto" }} '));
 }
 
+// Participants never see OpenTAKServer's own pages (Program Owner, 2026-12-30). Only
+// a browser that the setup page marked as the administrator's (ftxots,
+// ftx_setup.OTS_MARK) is sent to OpenTAKServer's sign-in; any other goes to the
+// join page, which says who this browser joined as and signs it in to the map.
+// nginx-ots.conf does the same for an address typed or reloaded; these do it for
+// the pages' own links. The mark chooses pages: OpenTAKServer still signs everyone in.
+const administrator = `
+function ftxAdministrator(): boolean {
+    return document.cookie.split('; ').includes('ftxots=1');
+}
+`;
+const toJoin = "if (!ftxAdministrator()) { window.location.replace('/join/'); return null; }";
+
+function once(source, old, next, what) {
+    if (source.split(old).length !== 2) throw new Error("Unexpected upstream " + what);
+    return source.replace(old, () => next);
+}
+
+export function patchLayout(source) {
+    const old = '        return <Navigate to="/login" />;';
+    return once(source, old, "        " + toJoin + "\n" + old, "layout sign-in")
+        + administrator;
+}
+
+export function patchPrivateRoute(source) {
+    const old = '  return loggedIn ? <Outlet /> : <Navigate to="/login" />;';
+    return once(source, old, "  if (!loggedIn) " + toJoin.replace("if (", "{ if (") + " }\n"
+        + old, "private route") + administrator;
+}
+
+// A participant signed in here, as the administrator did for them, goes to the map.
+export function patchLogin(source) {
+    return once(source, "            navigate('/dashboard');",
+        "            navigate(localStorage.getItem('administrator') === 'true'"
+        + " ? '/dashboard' : '/map?participant=1');", "sign-in page");
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     if (process.argv.length !== 3) throw new Error("usage: node patch-ots-map.mjs UPSTREAM_CHECKOUT");
     const navbar = resolve(process.argv[2], "src/components/Navbar/Navbar.tsx");
     writeFileSync(navbar, patchItak(readFileSync(navbar, "utf8")));
+    for (const [name, patch] of [["src/DefaultLayout.tsx", patchLayout],
+        ["src/PrivateRoute.tsx", patchPrivateRoute],
+        ["src/pages/Login/Login.tsx", patchLogin]]) {
+        const at = resolve(process.argv[2], name);
+        writeFileSync(at, patch(readFileSync(at, "utf8")));
+    }
     const file = resolve(process.argv[2], "src/pages/Map/Map.tsx");
     writeFileSync(file, patchRecovery(patchMap(readFileSync(file, "utf8"))));
     const css = new URL("./ftx-participant.css", import.meta.url);

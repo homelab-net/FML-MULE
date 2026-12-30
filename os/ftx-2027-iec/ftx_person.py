@@ -556,6 +556,36 @@ def joined_from(header: str) -> tuple[str, str] | None:
     return None
 
 
+#: The browser map's sign-in for someone who joined: participants never see
+#: OpenTAKServer's own (nginx-ots.conf sends its sign-in page here). It signs in as
+#: OpenTAKServer's page does, POST /api/login, and sets the two entries its pages read.
+MAP_SIGN_IN = """<section class=card><h2>Browser map</h2>
+<p id=map-state class=hint>Use this if you have no TAK app.</p>
+<p id=map-open hidden><a class=button href="/map?participant=1">Open the browser
+map</a></p><form id=map-sign-in><input type=hidden id=map-user value="{name}">
+<label>Your map password<input id=map-password type=password required
+autocomplete=current-password></label><button class=primary>Sign in to the map</button>
+<p class=hint>It was on your connection page. Lost it? Ask the administrator.</p>
+</form></section><script>
+(function(){{var q=function(i){{return document.getElementById(i)}},
+n=q('map-user').value,f=q('map-sign-in'),say=function(t){{q('map-state').textContent=t}},
+ready=function(){{f.hidden=true;q('map-open').hidden=false;
+say('This browser is signed in as '+n+'.')}};
+if(localStorage.getItem('loggedIn')==='true'&&localStorage.getItem('username')===n)
+ready();
+f.addEventListener('submit',async function(e){{e.preventDefault();
+try{{var r=await fetch('/api/login',{{method:'POST',
+headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{username:n,
+password:q('map-password').value,remember:true}})}});
+if(!r.ok)return say(r.status===400||r.status===401?'That password did not work. '+
+'Check it and try again, or ask the administrator.':'The map did not answer. Wait a '+
+'minute and try again.');
+localStorage.setItem('loggedIn','true');localStorage.setItem('username',n);ready();
+}}catch(x){{say('This page cannot reach the MULE. Check that you are on the exercise '+
+'Wi-Fi, then try again.')}}}});}})();
+</script>"""
+
+
 def joined(
     name: str,
     link: str | None,
@@ -585,6 +615,7 @@ def joined(
         + ftx_look.trail("done", "now", "")
         + path(connect, name, device(agent), domain, maps, layers)
         + '<script src="/phone-check.js"></script>'
+        + MAP_SIGN_IN.format(name=who)
         + '<a class=go href="/join/?again=1">Join as someone else</a>'
     )
 
