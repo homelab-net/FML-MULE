@@ -21,6 +21,7 @@ first member it keeps the originator address fixed whichever radio drops.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -360,6 +361,18 @@ def publish_route(
     os.replace(tmp, path)
 
 
+def node_network(node: dict[str, Any]) -> str:
+    """Return the first 256 addresses, which only nodes have; "" when not known.
+
+    The same range as ftx_render.py's node_addresses.
+    """
+    try:
+        network = ipaddress.IPv4Network(node["network"])
+    except (KeyError, ValueError):
+        return ""
+    return f"{network.network_address}/24"
+
+
 if __name__ == "__main__":
     MANIFEST = Path(sys.argv[1] if len(sys.argv) > 1 else "/etc/fml-ftx/node.json")
     for radio in stuck(
@@ -372,7 +385,8 @@ if __name__ == "__main__":
     PENALTIES = radio_penalties(json.loads(MANIFEST.read_text()))
     for radio in prefer_faster(PENALTIES, inventory()):
         print(f"{radio}: hop penalty not set, a faster link may not be preferred")
-    for name in ftx_first.mark(inventory()):
+    NODES = node_network(json.loads(MANIFEST.read_text()))
+    for name in ftx_first.mark(inventory(), nodes=NODES):
         print(f"{name}: chat is not sent ahead of downloads here", file=sys.stderr)
     try:
         publish_route(json.loads(MANIFEST.read_text()))
