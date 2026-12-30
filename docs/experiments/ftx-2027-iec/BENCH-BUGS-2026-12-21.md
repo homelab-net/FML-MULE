@@ -56,6 +56,7 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-109 | Serious | The browser map has no map behind the people when there is no internet |
 | [ ] | BB-110 | Serious | The browser map shows nobody until each phone next reports |
 | [ ] | BB-117 | Minor | A phone shows the old blurred map beside the new sharp one |
+| [x] | BB-118 | Minor | A direct message sent to someone away came twice |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -986,3 +987,14 @@ and "7 h ago" beside their names.
 - **For the exercise:** load the map on every node before anyone joins. A map made for a new
   area has a new address, so no phone has old tiles for it.
 - **Retest:** on an iPhone, with both nodes on the new version.
+
+## BB-118: A direct message sent to someone away came twice
+
+- **What the person would see:** at worst, the same private message twice after coming back.
+  An app that knows the message's ID may show it once.
+- **Evidence:** virtual node, 2026-12-29, `live_picture_run.py`, three runs of three.
+- **Cause:** the broker hands over a waiting direct message as soon as the phone connects.
+  `ftx_chats.py` (B-66) then found it noted as not confirmed yet, took it for one lost with
+  an old connection, and sent it again.
+- **Fix:** what was written to the phone since it came back is left out.
+- **Retest:** `SIMULATED`, each message once, in two runs of two.

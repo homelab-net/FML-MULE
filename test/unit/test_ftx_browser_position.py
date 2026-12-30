@@ -441,3 +441,19 @@ def test_everyones_chat_is_history_for_everyone_but_never_a_private_one() -> Non
     assert not allows(grant, "in-a-group", "s", {"g"}, {"__ANON__"}, "browser")
     private = grant | {"kind": "direct", "audience": [everyone | {"target": "browser"}]}
     assert not allows(private, "anyone", "s", {"__ANON__"}, {"__ANON__"}, "browser")
+
+
+@pytest.mark.parametrize(
+    ("platform", "connected", "last", "shown"),
+    [
+        ("iTAK", True, "18:05", "BRAVO"),
+        ("FML-LORA-GW", True, "18:05", "BRAVO (by LoRa)"),
+        ("iTAK", False, "18:05", "BRAVO (away, last here 18:05)"),
+        ("FML-LORA-GW", False, None, "BRAVO (away)"),
+        ("FML Browser", False, None, "BRAVO"),
+    ],
+)
+def test_the_list_says_how_to_reach_someone(
+    platform: str, connected: bool, last: str | None, shown: str
+) -> None:
+    assert position.contact_label("BRAVO", platform, connected, last) == shown

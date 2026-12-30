@@ -723,6 +723,14 @@ way. Each comes once, unless the phone read it by its own radio meanwhile. A pho
 connects for the first time gets none. After a takeover or a restart of the node, a
 phone may see its last few again.
 
+**Everyone who joined stays in the contact list** (B-77, `ftx_presence.py`). A TAK app
+that connects is also shown who was here in the last three days and is away now, at the
+last place and marked old, with "Away. Last here 18:05." in the remarks. ATAK draws them
+grey. A message sent to them waits and arrives when they connect. The browser map's list
+says "(away, last here 18:05)", and "(by LoRa)" for someone who is reached by radio.
+Blocked people are left out, and each person still sees only whom their groups allow.
+*Untested:* how iTAK, WinTAK, TAK Aware and TAKX show someone who is away.
+
 **An iPhone with its own radio, through the Meshtastic app's TAK server**
 (*read from the app's source, versions 2.7.30 and 2.7.31; untested on a phone*). In
 Settings, TAK Server:

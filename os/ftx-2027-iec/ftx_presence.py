@@ -12,16 +12,22 @@ A point someone shared while a phone was away was lost to it too. It is now sent
 the latest version of each one it missed (TBR-DATA-01, asked for 2026-12-22), and
 the administrator's starting points (ftx_start_points.py). The chats it missed come
 from ftx_chats.py.
+
+Someone who is away is shown too, at the last place and marked old: "everyone who
+joined stays listed when away" (Program Owner, 2026-12-29). A message to them waits
+until they are back.
 """
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import logging
 import socket
 import threading
 from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -40,6 +46,16 @@ GATEWAY = "FML-LORA-GW"
 LAST_MINUTES = 10
 #: How far back to look, in events, so that a long day does not slow a join down.
 LAST_EVENTS = 20_000
+#: How long ago someone away may have been here, and the most of them shown. Long
+#: enough for a weekend; people of an earlier exercise are not listed.
+AWAY_DAYS = 3
+MOST_AWAY = 100
+#: Seconds an away person's position is good for. ATAK 5.5.1 greys a contact when
+#: "stale" less "start" has passed since it arrived, however old both are (emulator,
+#: 2026-12-29): with a phone's own few minutes, they looked present that long.
+AWAY_STALE_S = 1
+#: ftx_browser_position.py: a browser's chat name. Its person is here or away by phone.
+BROWSER = "fml-web-"
 #: Seconds without an answer before a phone counts as gone. Moving from one node
 #: to another takes a few seconds and must not count.
 GONE_S = 60
@@ -134,6 +150,7 @@ def _last_positions(session: Any, reader: str) -> list[tuple[str, int | None, st
             CoT.id > newest - LAST_EVENTS,
             CoT.type.like("a-f-%"),
             CoT.start > func.now() - text(f"interval '{LAST_MINUTES} minutes'"),
+            CoT.xml.not_like("%<dest %"),
         )
         .group_by(CoT.uid)
     )
@@ -143,6 +160,110 @@ def _last_positions(session: Any, reader: str) -> list[tuple[str, int | None, st
         .where(CoT.id.in_(last), EUD.last_status == "Connected", EUD.uid != reader)
     )
     return [(uid, user_id, xml) for uid, user_id, xml in rows]
+
+
+def _away(
+    session: Any,  # noqa: ANN401
+    reader: str,
+    here: Iterable[str],
+) -> list[tuple[str, int | None, str]]:
+    """Return (phone, user, event) for each person who was here and is not now."""
+    from opentakserver.models.CoT import CoT
+    from opentakserver.models.EUD import EUD
+    from opentakserver.models.user import User
+    from sqlalchemy import func, select, text
+
+    last = (
+        select(func.max(CoT.id))
+        .where(
+            CoT.uid == EUD.uid,
+            CoT.type.like("a-f-%"),
+            CoT.start > func.now() - text(f"interval '{AWAY_DAYS} days'"),
+            # The LoRa gateway's own, which is for the server only.
+            CoT.xml.not_like("%<dest %"),
+        )
+        .correlate(EUD)
+        .scalar_subquery()
+    )
+    rows = session.execute(
+        select(EUD.uid, EUD.user_id, CoT.xml)
+        .join(User, User.id == EUD.user_id)
+        .join(CoT, CoT.id == last)
+        .where(
+            User.active.is_(True),
+            EUD.uid.not_in([reader, *here]),
+            EUD.uid.not_like(f"{BROWSER}%"),
+        )
+        .order_by(CoT.id.desc())
+        .limit(MOST_AWAY)
+    )
+    return [(uid, user_id, xml) for uid, user_id, xml in rows]
+
+
+def last_here(start: str, now: datetime | None = None) -> str:
+    """Return an event's time as a person reads it, with the day if not today."""
+    seen = datetime.fromisoformat(start)
+    seen = (seen if seen.tzinfo else seen.replace(tzinfo=UTC)).astimezone()
+    today = (now or datetime.now(UTC)).astimezone().date()
+    day = "" if seen.date() == today else f"{seen:%b} {seen.day}, "
+    return f"{day}{seen:%H:%M}"
+
+
+def last_times(session: Any, reader: str) -> dict[str, str]:  # noqa: ANN401
+    """Return when each person last said where they were, for the browser's list."""
+    times = {}
+    for uid, _, xml in _away(session, reader, ()):
+        with contextlib.suppress(ET.ParseError, KeyError, ValueError):
+            start = ET.fromstring(xml).attrib["start"]  # noqa: S314
+            times[uid] = last_here(start)
+    return times
+
+
+def as_away(xml: str, now: datetime | None = None) -> str | None:
+    """Return someone's last position, already old and saying when it was.
+
+    Nothing for a phone that never knew where it was: it would stand at 0, 0.
+    """
+    try:
+        event = ET.fromstring(xml)  # noqa: S314 (parsed by the server already)
+        start = datetime.fromisoformat(event.attrib["start"])
+        point = event.find("point")
+        at = (float(point.attrib["lat"]), float(point.attrib["lon"]))
+    except (ET.ParseError, KeyError, ValueError, AttributeError):
+        return None
+    detail = event.find("detail")
+    if detail is None or at == (0.0, 0.0):
+        return None
+    start = start if start.tzinfo else start.replace(tzinfo=UTC)
+    stale = (start + timedelta(seconds=AWAY_STALE_S)).astimezone(UTC)
+    event.set("stale", stale.strftime("%Y-%m-%dT%H:%M:%S.%fZ"))
+    when = last_here(event.attrib["start"], now)
+    for old in detail.findall("remarks"):
+        detail.remove(old)
+    ET.SubElement(detail, "remarks").text = f"Away. Last here {when}."
+    return ET.tostring(event, encoding="unicode")
+
+
+def show_away(handler: Any, session: Any) -> int:  # noqa: ANN401
+    """Queue the last place of each person who is away; return how many.
+
+    Not for the LoRa gateway, which would put old places on the air.
+    """
+    if _is_gateway(session, handler.uid):
+        return 0
+    reader = _groups(session, handler.user.id if handler.user else None, "OUT")
+    here = [uid for uid, _, _ in _last_positions(session, handler.uid)]
+    shown = 0
+    for uid, user_id, xml in _away(session, handler.uid, here):
+        cot = as_away(xml)
+        if cot and may_see(reader, _groups(session, user_id, "IN")):
+            handler.rabbit_channel.basic_publish(
+                exchange="",
+                routing_key=handler.uid,
+                body=json.dumps({"uid": uid, "cot": cot}),
+            )
+            shown += 1
+    return shown
 
 
 def show_others(handler: Any, session: Any) -> int:  # noqa: ANN401
@@ -313,6 +434,7 @@ def show_chats(handler: Any, session: Any) -> int:  # noqa: ANN401
         (handler.uid, handler.callsign),
         _last_seen(session, handler.uid),
         lambda user: may_see(reader, _groups(session, user, "IN")),
+        given=lambda: list(handler.__dict__.get("ftx_handed", [])),
     )
     for sender, xml in chats:
         handler.rabbit_channel.basic_publish(
@@ -333,6 +455,13 @@ def arrived(handler: Any, db: Any) -> None:  # noqa: ANN401
         notice_drop(handler.request)
         with handler.app.app_context():
             try:
+                # First: anyone who comes back meanwhile is then shown as here.
+                try:
+                    show_away(handler, db.session)
+                except Exception:
+                    # Those who are here, and what was missed, matter more.
+                    db.session.rollback()
+                    log.exception("could not show %s who is away", handler.uid)
                 show_others(handler, db.session)
                 show_points(handler, db.session)
                 show_chats(handler, db.session)

@@ -178,20 +178,27 @@ def missed(
     since: int,
     hears: Callable[[int | None], bool],
     folder: Path = FOLDER,
+    given: Callable[[], list[str]] = list,
 ) -> list[tuple[str, str]]:
     """Return (sender, event) for each chat this phone has not had, oldest first.
 
     A phone that was never here has missed nothing. ``hears`` says whether it would
-    have heard a user live.
+    have heard a user live. ``given`` returns the chats written to it since it came
+    back: the broker hands over a waiting direct message at once, often before this
+    looks, and it then came twice (virtual node, 2026-12-29).
     """
     uid, callsign = phone
     with _kept(uid, folder) as kept:
         # From here on the broker keeps what is sent to this phone alone.
-        new, had, lost = kept["new"], kept["had"][:], kept["open"][:]
+        new, lost = kept["new"], kept["open"][:]
     if not since:
         return []
     chats: dict[str, tuple[str, str]] = {}
-    for chat, sender, user, xml in _stored(session, uid, since, lost):
+    stored = _stored(session, uid, since, lost)
+    with _kept(uid, folder) as kept:
+        # After the search, which takes a moment. The lock is the one of handed().
+        had = [*kept["had"], *given()]
+    for chat, sender, user, xml in stored:
         mine = to_me(xml, uid, callsign)
         # One to this phone alone waits in the broker, unless it was lost on the way
         # or the broker was started again.
