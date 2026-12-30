@@ -1231,6 +1231,7 @@ and "7 h ago" beside their names.
   `patch-ots-map.mjs`, in the next build). iTAK's own behaviour is not in reach: a
   hypothesis, not confirmed by a second look.
 - **Retest:** `SIMULATED`, `patch-ots-map.test.mjs`. iTAK open, validation part B.
+
 ## BB-140: Old test clips stood in the TAK video list and looked live
 
 - **What the person would see:** iTAK's list from the server held test clips beside
