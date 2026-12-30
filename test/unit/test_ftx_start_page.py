@@ -53,8 +53,9 @@ def step(tmp_path: Path) -> Any:  # noqa: ANN401
     pl.install(req | {"files": {KIND.ident: kml}}, tmp_path / "places")
     list_path = tmp_path / "start" / "points.json"
     list_path.parent.mkdir()
-    page = "var z=4,cx=3,cy=6;"
-    return sp.StartPage(tmp_path / "places", _position, page, list_path)
+    return sp.StartPage(
+        tmp_path / "places", _position, lambda *at: f"map at {at}", list_path
+    )
 
 
 def _ticks(html: str) -> list[str]:
@@ -129,5 +130,4 @@ def test_bad_input_is_refused_and_changes_nothing(step: Any) -> None:  # noqa: A
 
 
 def test_the_map_opens_at_the_places(step: Any) -> None:  # noqa: ANN401
-    # Longitude -98 and latitude 38 at zoom 9.
-    assert "var z=9,cx=116,cy=197;" in step.body("t", {})
+    assert "map at (38.0, -98.0, 9)" in step.body("t", {})
