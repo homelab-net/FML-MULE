@@ -40,6 +40,9 @@ this program needs them visible:
 - An administrator locked out of the setup page by wrong passwords gets in by cable: a
   laptop on the host's network port, at `https://169.254.77.N/setup/`, is held only to
   its own limit (B-39, unit tests; not on a real node yet).
+- A map's TileJSON names the node's own map address, not Martin's (B-8).
+- The tests that draw map pictures run on GitHub: Pillow is in the pinned toolchain, and a
+  test fails if a development dependency is missing from it again (B-79).
 
 ### Joining
 

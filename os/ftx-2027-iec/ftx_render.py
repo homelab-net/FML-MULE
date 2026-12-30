@@ -1090,6 +1090,16 @@ def values_for(
     martin_sources = "\n    ".join(
         f"{m['id']}: /var/lib/fml-ftx/maps/{m['id']}.mbtiles" for m in maps
     )
+    # Each map's TileJSON through nginx, by name (nginx-map-service.conf, B-8).
+    # Exact names: Martin's catalog and health pages are not among them.
+    tilejson = "\n".join(
+        f"location = /tiles/{m['id']} {{\n"
+        f"    proxy_pass http://127.0.0.1:3000/{m['id']};\n"
+        "    proxy_set_header Host $host;\n"
+        "    proxy_set_header X-Forwarded-Proto $scheme;\n"
+        "}"
+        for m in maps
+    )
     map_rows = (
         "\n".join(
             f"<li><b>{html.escape(str(m['title']))}</b> "
@@ -1207,6 +1217,7 @@ def values_for(
         "probe_hosts": " ".join(PROBE_HOSTS),
         "dns_servers": dns,
         "martin_sources": martin_sources or "{}",
+        "tilejson_locations": tilejson or "# No maps yet: no TileJSON.",
         "map_rows": map_rows,
         "map_steps_iphone": map_steps(to_look_at(maps), "iphone"),
         "map_steps_android": map_steps(to_look_at(maps), "android"),

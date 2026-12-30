@@ -1048,7 +1048,10 @@ The HTTP map portal and the authority HTTPS ingress share a single
 `/tiles/<source>/z/x/y` contract and `/map-manifest.json` endpoint.
 The shared nginx snippet currently forwards to local Martin. It does not
 expose the Martin catalog or administration. Map imagery is already
-public within the local access network.
+public within the local access network. A map client that reads TileJSON gets it
+at `/tiles/<source>`, and it names the node's own address, such as
+`http://maps.<domain>/tiles/<source>/{z}/{x}/{y}`, not Martin's (B-8, *simulated
+with the pinned Martin and nginx on a laptop*). ATAK and iTAK do not need it.
 
 The browser reads its map origin at runtime from `/ftx-map-config.json`.
 The default is the authority's HTTPS origin, an experimental fallback.

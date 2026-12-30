@@ -1066,7 +1066,9 @@ def test_map_service_has_stable_tile_contract(tmp_path: Path, name: str) -> None
     assert "alias /var/lib/fml-ftx/maps/manifest.json;" in snippet
     assert "proxy_pass http://127.0.0.1:3000/$1;" in snippet
     assert '})$" {' in snippet
-    assert snippet.count(chr(36)) == 7
+    # Seven, and two in each map's TileJSON location (B-8).
+    maps = yaml.safe_load((tmp_path / "etc/fml-ftx/martin.yaml").read_text())
+    assert snippet.count(chr(36)) == 7 + 2 * len(maps["mbtiles"]["sources"])
     assert "location /tiles/ { return 404; }" in snippet
     config = json.loads(
         (tmp_path / "var/lib/fml-ftx/www/ftx-map-config.json").read_text()
@@ -1972,3 +1974,24 @@ def test_install_runs_the_bridge_rules_and_mule_local() -> None:
     assert "avahi-daemon" in packages and "nftables" in packages
     assert 'units="$units ftx-bridge-filter"' in install
     assert 'units="$units avahi-daemon"' in install
+
+
+def test_a_maps_tilejson_names_the_address_phones_use(tmp_path: Path) -> None:
+    """B-8: Martin's TileJSON said 127.0.0.1; it says the node's own address now."""
+    out = tmp_path / "a"
+    r.render(dep(), node("mule-a"), r.read_secrets(secrets_file(tmp_path)), out)
+    martin = yaml.safe_load((out / "etc/fml-ftx/martin.yaml").read_text())
+    snippet = (out / "etc/nginx/snippets/ftx-map-service.conf").read_text()
+    # The path Martin puts before each map is the path nginx serves tiles under.
+    assert martin["base_path"] == "/tiles"
+    assert '"^/tiles/([a-z0-9][a-z0-9-]{0,40}/' in snippet
+    for mid in martin["mbtiles"]["sources"]:
+        block = snippet.split(f"location = /tiles/{mid} {{")[1].split("}")[0]
+        assert f"proxy_pass http://127.0.0.1:3000/{mid};" in block
+        assert "proxy_set_header Host $host;" in block
+        assert "proxy_set_header X-Forwarded-Proto $scheme;" in block
+    # Only each map by its name: Martin's catalog and health stay internal.
+    assert "location = /tiles/catalog" not in snippet
+    assert not re.search(
+        r"location ~ \"\^/tiles/\(\[a-z0-9\]\[a-z0-9-\]\{0,40\}\)\$", snippet
+    )
