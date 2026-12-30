@@ -39,6 +39,9 @@ this program needs them visible:
 - Internet from an iPhone by USB: the setup page names the MULE and says what is missing, the
   helper for iPhones, Trust This Computer or Personal Hotspot. Only systemd-networkd asks the
   phone for an address (BB-135, BB-136, unit tests only).
+- A direct message to someone who is away gets one answer, "BRAVO is away. They get your
+  message when they return.", once for each absence. The browser map draws nobody at 0, 0
+  (BB-137, BB-138, unit tests only).
 - The join pages show one step at a time, and whether the phone's TAK app is connected
   and its position has arrived. If not, they say what to try (unit tests only).
 - The accounts list says who has not joined, is not connected now or is connected.

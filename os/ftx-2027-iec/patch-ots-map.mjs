@@ -495,6 +495,16 @@ export function acceptPosition(previous, incoming) {
     return previous === null || (incoming !== null && incoming >= previous);
 }
 
+// A place a TAK app really reported. 0, 0 is what a phone that never knew where it
+// was sends, and a chat without a place carries; drawn, it puts the person in the
+// sea off Africa, and the map goes there (the iPhone session of 2026-12-30).
+export function knownFix(fix) {
+    return Boolean(fix) && typeof fix.latitude === "number"
+        && typeof fix.longitude === "number" && Number.isFinite(fix.latitude)
+        && Number.isFinite(fix.longitude) && Math.abs(fix.latitude) <= 90
+        && Math.abs(fix.longitude) <= 180 && !(fix.latitude === 0 && fix.longitude === 0);
+}
+
 export function chatRetryDelay(attempt) {
     return Number.isInteger(attempt) && attempt >= 0 && attempt < 5
         ? 1000 * 2 ** attempt : null;
@@ -531,6 +541,8 @@ export function patchRecovery(source) {
         + "\n" + acceptPosition.toString().replace("export ", "")
         .replace("acceptPosition(previous, incoming)",
             "acceptPosition(previous: number | null, incoming: number | null): boolean")
+        + "\n" + knownFix.toString().replace("export ", "")
+        .replace("knownFix(fix)", "knownFix(fix: any): boolean")
         + "\n" + chatRetryDelay.toString().replace("export ", "")
         .replace("chatRetryDelay(attempt)", "chatRetryDelay(attempt: number): number | null");
     const overlayHelper = overlayPlan.toString().replace("export ", "")
@@ -569,10 +581,7 @@ export function patchRecovery(source) {
         const uid = eud.uid;
         const previous = participantInfo.get(uid);
         const fix = eud.last_point;
-        const valid = fix && typeof fix.latitude === 'number'
-            && typeof fix.longitude === 'number' && Number.isFinite(fix.latitude)
-            && Number.isFinite(fix.longitude) && Math.abs(fix.latitude) <= 90
-            && Math.abs(fix.longitude) <= 180;
+        const valid = knownFix(fix);
         const stamp = positionStamp(fix?.timestamp);
         const incoming = stamp !== null && stamp <= Date.now() + 30000 ? stamp : null;
         const useFix = valid && acceptPosition(participantTimes.get(uid) ?? null, incoming);

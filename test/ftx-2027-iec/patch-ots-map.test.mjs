@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 // Exercise the source overlay without downloading the upstream build toolchain.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { patchItak, patchLayout, patchLogin, patchMap, patchPrivateRoute, patchRecovery, positionStamp, positionAge, positionLabel, acceptPosition,
+import { knownFix, patchItak, patchLayout, patchLogin, patchMap, patchPrivateRoute, patchRecovery, positionStamp, positionAge, positionLabel, acceptPosition,
   chatRetryDelay, overlayPlan } from "../../os/ftx-2027-iec/patch-ots-map.mjs";
 
 const source = [
@@ -519,4 +519,14 @@ test("after OpenTAKServer's sign-in, only the administrator goes to its dashboar
   assert.throws(() => patchLogin(login + login), /sign-in page/);
   assert.throws(() => patchLayout(layout.replace("/login", "/signin")), /layout/);
   assert.throws(() => patchPrivateRoute(privateRoute + privateRoute), /private route/);
+});
+
+test("a contact with no place is not drawn at 0, 0", () => {
+  assert.equal(knownFix({ latitude: 39.2, longitude: -98.4 }), true);
+  assert.equal(knownFix({ latitude: 0, longitude: 0 }), false);
+  assert.equal(knownFix({ latitude: 0, longitude: -98.4 }), true);  // the equator is real
+  assert.equal(knownFix(null), false);
+  assert.equal(knownFix({ latitude: 91, longitude: 0 }), false);
+  assert.match(patchRecovery(recoveryFixture), /const valid = knownFix\(fix\);/);
+  assert.match(patchRecovery(recoveryFixture), /function knownFix\(fix: any\): boolean/);
 });

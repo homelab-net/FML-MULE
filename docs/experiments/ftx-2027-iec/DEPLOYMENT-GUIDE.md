@@ -748,10 +748,18 @@ phone may see its last few again.
 **Everyone who joined stays in the contact list** (B-77, `ftx_presence.py`). A TAK app
 that connects is also shown who was here in the last three days and is away now, at the
 last place and marked old, with "Away. Last here 18:05." in the remarks. ATAK draws them
-grey. A message sent to them waits and arrives when they connect. The browser map's list
+grey. A message sent to them waits and arrives when they connect. Whoever writes to them
+gets one answer from **MULE**, "BRAVO is away. They get your message when they return.",
+once for each absence, not on every message (BB-137, `ftx_presence.answer_away`, *unit tests
+only*). Not to someone writing by LoRa, whose answer would take radio time, nor to the
+browser map, whose list already says so. The browser map's list
 says "(away, last here 18:05)", and "(by LoRa)" for someone who is reached by radio.
 Blocked people are left out, and each person still sees only whom their groups allow.
-*Untested:* how iTAK, WinTAK, TAK Aware and TAKX show someone who is away.
+*Untested:* how iTAK, WinTAK, TAK Aware and TAKX show someone who is away, and the answer
+in every app: it comes from a sender named MULE with no place of its own, and whether an
+app then lists MULE as a contact is not known. The browser map no longer draws anyone at
+0, 0 (BB-138); in iTAK, opening a contact with no place moved the map to 0, 0, which is
+iTAK's own.
 
 **An iPhone with its own radio, through the Meshtastic app's TAK server**
 (*read from the app's source, versions 2.7.30 and 2.7.31; untested on a phone*). In
@@ -944,6 +952,8 @@ participant is out of Wi-Fi range.
    The page says **All four steps are done or skipped** only then. A step with nothing
    on the node (no map, no places) says so and counts as done. A phone on another
    MULE's Wi-Fi takes its map there, which this MULE cannot see: the person marks it.
+   TAK Aware and TAKX have no steps of their own on the page; they and WinTAK are untested,
+   and no app has followed the path yet. The browser map needs none of the four steps.
 
    A browser that joined and opens the join page again is shown **You joined as** and
    its name, the same four steps and checks, and its link while the link lasts. It does

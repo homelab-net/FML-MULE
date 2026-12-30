@@ -54,6 +54,9 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
 A teammate whose phone has lost its signal can look the same on the map as one who
 is standing still. Before you rely on where someone is, ask them.
 
+A message to someone who is away gets one answer from **MULE**: they get it when they
+return. Use your voice radio if it cannot wait.
+
 **Photos and drawings in iTAK:** chat has no photo button. Put a pin, add the photo
 (saved to Files first) and tap **Broadcast**. A drawing needs **Broadcast** too.
 

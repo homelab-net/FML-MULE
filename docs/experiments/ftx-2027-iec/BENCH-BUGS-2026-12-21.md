@@ -67,6 +67,8 @@ them. A **minor** one is an annoyance.
 | [x] | BB-134 | Blocker | The radio page told iPhones to turn Read-Only Mode and the converter on |
 | [x] | BB-135 | Serious | An iPhone by USB gave no internet on one node, and nothing said why |
 | [x] | BB-136 | Minor | Two programs asked an iPhone on USB for an address |
+| [x] | BB-137 | Serious | A message to someone away gave no sign that it waits |
+| [ ] | BB-138 | Minor | Opening a contact with no place moved the map to 0, 0 |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1154,3 +1156,29 @@ and "7 h ago" beside their names.
 - **Retest:** `SIMULATED`. `test_only_networkd_asks_a_usb_phone_for_an_address`, failing
   without the fix. Whether NetworkManager on the node drops a device it already holds when
   told to reload is to be seen on a node.
+
+## BB-137: A message to someone away gave no sign that it waits
+
+- **What the person would see:** a direct message to someone who has left looks sent, and
+  nothing says that it waits until they are back.
+- **Evidence:** the iPhone session of 2026-12-30.
+- **Cause:** OpenTAKServer keeps such a message in its queue for the person and says nothing.
+- **Fix:** after routing a direct message, the CoT parser asks `ftx_presence.answer_away`,
+  which sends the writer one answer from **MULE**, "BRAVO is away. They get your message
+  when they return.", once for each absence. Not to a writer on LoRa or in the browser, and
+  not about someone the writer's groups would hide (`patch-ots-position.py`, `AWAY_MARKER`).
+- **Retest:** `SIMULATED`. `test_a_message_to_someone_away_is_answered_once` and
+  `test_no_answer_where_it_would_be_wrong`, failing without the fix. Not run against
+  OpenTAKServer's database or on a phone.
+
+## BB-138: Opening a contact with no place moved the map to 0, 0
+
+- **What the person would see:** the map jumps to the sea off Africa.
+- **Evidence:** the iPhone session of 2026-12-30, in iTAK.
+- **Cause:** a contact whose only place is 0, 0, from a phone that never knew where it was
+  or from a chat without a place. Opening it is iTAK's own; the people shown when someone
+  is away already leave out 0, 0 (`as_away`).
+- **Fix, partly:** the browser map no longer draws anyone at 0, 0 (`knownFix`,
+  `patch-ots-map.mjs`, in the next build). iTAK's own behaviour is not in reach: a
+  hypothesis, not confirmed by a second look.
+- **Retest:** `SIMULATED`, `patch-ots-map.test.mjs`. iTAK open, validation part B.
