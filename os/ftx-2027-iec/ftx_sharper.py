@@ -127,9 +127,12 @@ SQUARE_BYTES = 5_300_000
 #: The same at zoom 19 alone: 3.33 times the zoom 18 part, measured on 40 squares by
 #: tools/ftx-map-photos.py.
 FINE_BYTES = 15_000_000
-#: The limit when none is chosen, and what must stay free on the card.
-DEFAULT_LIMIT_GB = 8.0
-KEEP_FREE_BYTES = 4 * 1024**3
+#: The most for all maps together when nothing else is chosen, and what must stay free
+#: on the card. The Program Owner, 2026-12-29: 20 GB of maps, on a 32 GB card that also
+#: holds the software and "a little extra space for files and other things". Without
+#: its maps a node used about 7 GB that day.
+DEFAULT_LIMIT_GB = 20.0
+KEEP_FREE_BYTES = 3 * 1024**3
 #: Squares that fail in a row before it waits for the internet to come back.
 FAILS_IN_A_ROW = 5
 WAIT_S = 120.0
@@ -370,6 +373,17 @@ def already(maps_dir: Path, map_id: str) -> tuple[frozenset[Cell], int, int]:
             p.stat().st_size for p in maps_dir.glob(f"{found[1]}-fine?.mbtiles")
         )
     return frozenset(done), count, used
+
+
+def room_for(maps_dir: Path, map_id: str, limit_gb: float, free: int) -> float:
+    """Return the GB a map's add-ons may take, under a limit for all maps together.
+
+    Never more than leaves KEEP_FREE_BYTES, so a small card ends early, not in an error.
+    """
+    used = already(maps_dir, map_id)[2]
+    everything = sum(p.stat().st_size for p in maps_dir.glob("*.mbtiles"))
+    others = everything - used
+    return min(limit_gb * 1e9 - others, used + free - KEEP_FREE_BYTES) / 1e9
 
 
 def box_of(path: Path) -> Box:

@@ -90,20 +90,27 @@ class SharperPage:
             if self.running():
                 return "Sharper pictures are already downloading."
             done, addons, used = ftx_sharper.already(self.maps_dir, map_id)
+            room = ftx_sharper.room_for(self.maps_dir, map_id, limit_gb, self.free())
+            if room * 1e9 < used + ftx_sharper.SQUARE_BYTES:
+                return (
+                    f"No room for sharper pictures. All maps may take {limit_gb:g} GB "
+                    f"together, and {ftx_sharper.KEEP_FREE_BYTES / 1024**3:.0f} GB "
+                    "stays free on the card. Choose more space, or use a larger card."
+                )
             plan = ftx_sharper.make_plan(
                 map_id,
                 box,
                 ftx_sharper.chosen_places(self.places / ftx_places.CURRENT),
                 self._starting(),
                 spots,
-                limit_gb,
+                room,
                 done,
                 addons,
                 used,
                 ftx_sharper.already_fine(self.maps_dir, map_id),
             )
             if not plan["addons"]:
-                return "Every square of this map within the limit is sharp already."
+                return "Every square of this map that fits is sharp already."
             self._run(plan)
         return "Sharper pictures are downloading. People can use the map meanwhile."
 
@@ -194,7 +201,7 @@ class SharperPage:
             "<label>Places that matter most, one on each line, like 39.20000, "
             "-98.40000 (optional)<textarea name=matter rows=3 maxlength=1000>"
             "</textarea></label>"
-            "<label>Most space for sharper pictures, in GB<input name=sharper_gb "
+            "<label>Most space for all maps together, in GB<input name=sharper_gb "
             f"type=number min=1 max=100 value={ftx_sharper.DEFAULT_LIMIT_GB:g}></label>"
         )
 

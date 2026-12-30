@@ -341,6 +341,32 @@ def test_the_closest_pictures_are_installed_and_a_batch_without_any_is_not(
     assert not squares and not addons and used > 0
 
 
+def test_all_maps_share_one_limit_and_the_card_keeps_some_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert sh.DEFAULT_LIMIT_GB == 20
+    root = Root(tmp_path)
+    (root.maps / "other.mbtiles").write_bytes(bytes(3_000_000))
+    (root.maps / f"{ONE}.mbtiles").write_bytes(b"")
+    monkeypatch.setattr(sh, "already", lambda *_: (frozenset(), 1, 0))
+    others = sum(p.stat().st_size for p in root.maps.glob("*.mbtiles"))
+    much = sh.room_for(root.maps, MAP, 20, 10**12)
+    assert much == pytest.approx(20 - others / 1e9)
+    # A small card: what is free, less what must stay so.
+    small = sh.room_for(root.maps, MAP, 20, sh.KEEP_FREE_BYTES + 10**9)
+    assert small == pytest.approx(1)
+
+
+def test_no_room_is_said_with_what_to_do(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = desk(Root(tmp_path), monkeypatch)
+    monkeypatch.setattr(pg.SharperPage, "free", lambda _s: 0)
+    said = page.from_form({})
+    assert "All maps may take 20 GB" in said and "larger card" in said
+    assert page.job is None
+
+
 def test_the_page_says_when_places_get_closer_still(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
