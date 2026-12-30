@@ -1097,6 +1097,11 @@ the finished ones. A restart, or internet that comes and goes, only delays it. O
 copy each group, over the Wi-Fi mesh or a cable only. For a map that is already here, open
 **Make the map here sharper**.
 
+**Let it finish before people join, if you can.** iTAK keeps the pictures it has shown,
+also after it is closed. A place somebody looked at while it was still blurred may stay
+blurred on that phone (seen 2026-12-29, BB-117). Other TAK apps are not tested. So start
+the day before, and give people their setup when the page says that all squares are done.
+
 The photos are NAIP, public domain, cut by Microsoft's Planetary Computer, which learns
 where the area is. They cover the 48 connected states. Zoom 19 is made only on a
 computer, with `tools/ftx-map-photos.py`.
