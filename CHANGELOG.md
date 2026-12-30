@@ -26,6 +26,8 @@ this program needs them visible:
 - After the join form, one path of four steps: connect, the node's map, layers and a check, for
   iTAK, ATAK and WinTAK. The MULE marks what it sees; the person marks the rest or skips a step
   (BB-130, B-85, unit tests only).
+- `go.<domain>` offers a phone already on TAK the map and still the way to join. It sent it
+  straight to the map (BB-131, unit tests only).
 - The join pages show one step at a time, and whether the phone's TAK app is connected
   and its position has arrived. If not, they say what to try (unit tests only).
 - The accounts list says who has not joined, is not connected now or is connected.

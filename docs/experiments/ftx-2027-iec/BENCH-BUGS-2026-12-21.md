@@ -61,6 +61,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-120 | Blocker | An iPhone could raise an emergency over LoRa but not end it |
 | [ ] | BB-121 | Blocker | The LoRa gateway stopped for three minutes, twice in one day |
 | [x] | BB-130 | Serious | After joining, the page gave only the server steps: no map and no layers |
+| [x] | BB-131 | Serious | A phone already on TAK was sent to the map, with no way to join |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1054,3 +1055,15 @@ and "7 h ago" beside their names.
 - **Retest:** `SIMULATED`. `test_the_page_after_joining_is_one_path_of_four_steps`,
   `test_the_map_and_layer_steps_are_seen_once_this_node_served_them` and
   `phone-check.test.mjs`, each failing without the fix. No phone has followed the path.
+
+## BB-131: A phone already on TAK was sent to the map, with no way to join
+
+- **What the person would see:** `go.<domain>` opens the browser map, which asks them to sign
+  in. Someone whose app was connected as another person, or who wanted their own file, could
+  not get to the join page.
+- **Evidence:** the iPhone session of 2026-12-30.
+- **Cause:** `ftx_go.py` answered a phone with a TAK connection in the last five minutes with a
+  redirect to the map.
+- **Fix:** such a phone gets one page with **Open the map** and, below it, **Join, or join as
+  someone else** (`choice_page`).
+- **Retest:** `SIMULATED`. `test_the_common_page_redirects`, which fails without the fix.

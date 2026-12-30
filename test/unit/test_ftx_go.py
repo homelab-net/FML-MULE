@@ -200,7 +200,10 @@ def test_setup_mode_tells_the_address_and_lets_the_phone_through(
 def test_the_common_page_redirects(ask: Ask, bench: Bench) -> None:
     assert ask("/", IPHONE)[:2] == (302, JOIN)
     bench.table += CONNECTED
-    assert ask("/", IPHONE)[:2] == (302, MAP)
+    # BB-131: on TAK, the map is offered, and joining is still one tap away.
+    status, _, body = ask("/", IPHONE)
+    assert status == 200 and f'href="{MAP}"'.encode() in body
+    assert f'href="{JOIN}"'.encode() in body
 
 
 def test_the_old_join_address_leads_to_the_secure_one(ask: Ask, bench: Bench) -> None:

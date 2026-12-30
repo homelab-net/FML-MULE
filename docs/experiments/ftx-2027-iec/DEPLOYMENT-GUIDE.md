@@ -878,6 +878,8 @@ participant is out of Wi-Fi range.
    authority. This is the one warning a participant accepts, and only after
    checking that the address is `ots.<domain>`. From `go.<domain>` they then select
    **Get your iTAK file** or **Connect ATAK**.
+   A phone whose TAK app is connected already is offered **Open the map** at
+   `go.<domain>`, with **Join, or join as someone else** below it (BB-131).
 4. They type their callsign and the exercise code, and tick that they know the
    exercise records positions and messages (CONOPS section 57). Their account is
    made and the page shows the steps for their device:

@@ -10,7 +10,8 @@ another node asks it (BB-62).
 
 The order of the steps: a node nobody has set up goes to setup; a node that
 cannot reach the TAK host, or whose TAK server is down, shows its status; a phone
-with a TAK connection goes to the browser map; every other phone goes to the join
+with a TAK connection is offered the browser map and still the way to join
+(BB-131); every other phone goes to the join
 page, on the host's https address (Program Owner, 2026-12-21). The window a phone
 opens by itself cannot show an https page with this network's own certificate, so
 it gets one short page that says what to open. An address is not an identity: it
@@ -64,6 +65,9 @@ SEEN_KINDS = ("tiles", "layers")
 #: The most read from that log at one sample. Older lines are skipped: what a phone
 #: fetched ten seconds ago is what the page asks about.
 SEEN_READ = 1 << 20
+
+#: The browser map, for a participant.
+MAP_PATH = "/map?participant=1"
 
 APPLE_HOST = "captive.apple.com"
 #: What the iPhone expects when there is internet.
@@ -331,7 +335,7 @@ class Go:
         if at is None:
             return join
         if self.clock() - at < RECENT_S:
-            return f"https://{ots}/map?participant=1"
+            return f"https://{ots}{MAP_PATH}"
         return f"{join}#reconnect"
 
 
@@ -389,6 +393,27 @@ def away_page() -> str:
         "<p class=hint>Give it five minutes. If it still does not work, tell the "
         "administrator.</p></section>"
         '<a class=go href="/index.html">This MULE\'s status</a>',
+    )
+
+
+def choice_page(ots: str) -> str:
+    """Offer the map to a phone already on TAK, and still the way to join.
+
+    A phone on TAK went straight to the map, and someone on a borrowed or shared
+    phone, or whose app was connected as someone else, could not join (the iPhone
+    session of 2026-12-30, BB-131).
+    """
+    at = html.escape(ots)
+    return ftx_look.document(
+        "Open the map or join",
+        "<h1>This phone is on TAK</h1>"
+        f"{ftx_look.trail('done', 'done', '')}"
+        "<section class=card><p>Your TAK app has been connected from this phone.</p>"
+        f'<div class=next><a class=button href="https://{at}{MAP_PATH}">'
+        "Open the map</a></div>"
+        "<p class=hint>The map in this browser. It asks you to sign in if this browser "
+        "has not joined.</p></section>"
+        f'<a class=go href="https://{at}/join.html">Join, or join as someone else</a>',
     )
 
 
@@ -475,7 +500,11 @@ def handler(go: Go) -> type[BaseHTTPRequestHandler]:
                 else:
                     self._reply(302, location=where)
             else:
-                self._reply(302, location=go.target(address))
+                where = go.target(address)
+                if where == f"https://ots.{domain}{MAP_PATH}":
+                    self._reply(200, choice_page(f"ots.{domain}").encode())
+                else:
+                    self._reply(302, location=where)
 
         do_HEAD = do_GET
 
