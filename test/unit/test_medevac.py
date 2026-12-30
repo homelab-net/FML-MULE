@@ -126,6 +126,7 @@ def test_it_is_sent_once_and_a_change_goes_after_a_pause() -> None:
 
 
 def test_a_long_message_says_that_the_rest_is_on_the_pin() -> None:
+    pytest.importorskip("meshtastic")  # it counts real packets
     note = "Two hikers fell by the east gully, one with a broken leg. " * 2
     chats, pins, told = split(translator().from_tak(request(note=note), 0))
     assert chats[0].text.endswith(mv.ON_THE_PIN)
@@ -200,6 +201,7 @@ def gateway(on_air: list, free: int) -> object:
 
 
 def test_it_goes_ahead_of_chat_and_pins_and_behind_an_emergency() -> None:
+    pytest.importorskip("meshtastic")  # it counts real packets
     on_air: list = []
     g = gateway(on_air, free=0)
     chats, pins, _ = split(g.tr.from_tak(request(), 0))
@@ -218,6 +220,7 @@ def test_it_goes_ahead_of_chat_and_pins_and_behind_an_emergency() -> None:
 
 
 def test_a_full_radio_never_makes_it_too_old_or_pushes_it_out() -> None:
+    pytest.importorskip("meshtastic")  # it counts real packets
     on_air: list = []
     g = gateway(on_air, free=0)
     g.lora_send(split(g.tr.from_tak(request(), 0))[0][0])
