@@ -270,7 +270,7 @@ COT_DEPTH_MAX = 32
 # with Type=notify and WatchdogSec= (templates/units/ftx-lora-gw.service). Quoted
 # from sd_watchdog_enabled(3), systemd 257: "It is recommended that a daemon sends a
 # keep-alive notification message to the service manager every half of the time
-# returned here." 5 s is well inside half of the unit's 45 s.
+# returned here." 5 s is well inside half of the unit's 35 s.
 WATCHDOG_PING_S = 5.0
 #: A radio call that has not returned after this long is stuck (BB-121): the
 #: gateway names the line it waits on and exits, and systemd starts it again

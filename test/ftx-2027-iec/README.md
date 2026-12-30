@@ -86,6 +86,10 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   the team marker, at each distance the setup page offers.
 - `alert-twin.py` raises and ends a TAK emergency between two simulated radios while
   positions wait: each must cross within 15 seconds, once, with its name and place.
+- `radio-full-twin.py` fills one simulated radio with 40 packets at once, first
+  through the library as the gateway used to, then through the gateway's radio thread
+  (BB-121). It fails unless the library held the caller and the gateway was not held.
+  On 2026-12-30 the library held it 54.5 s in all and 7 s at once.
 - `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway
   stops, then plugs a second radio in its place and checks it is set up and the
   gateway comes back on it (backlog B-22). The radio swap tests in

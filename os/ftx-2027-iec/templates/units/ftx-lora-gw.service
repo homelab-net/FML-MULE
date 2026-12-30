@@ -23,12 +23,19 @@
 #   WatchdogSec=: "If the time between two such calls is larger than the
 #     configured time, then the service is placed in a failed state" ... "it
 #     will be terminated with SIGABRT". "Defaults to 0, which disables this
-#     feature." 45 s, not 180 s: the gateway stood still for 180 s twice on
-#     2026-12-30 (BB-121). It pings every 5 s (WATCHDOG_PING_S), and its radio
-#     runs on a thread of its own, so the radio can no longer stop the pings: a
-#     radio call that has not returned after 35 s (RADIO_STUCK_S) logs the line
-#     it waits on and exits 74, and RestartSec= starts it again 10 s later. On
-#     SIGABRT, faulthandler writes every thread's stack to the journal first.
+#     feature." 35 s, not 180 s: the gateway stood still for 180 s twice on
+#     2026-12-30 (BB-121). With RestartSec= it is running again about 45 s after
+#     it stopped. It pings every 5 s (WATCHDOG_PING_S), and its radio runs on a
+#     thread of its own, so the radio can no longer stop the pings: a radio call
+#     that has not returned after 35 s (RADIO_STUCK_S) logs the line it waits on
+#     and exits 74, also about 45 s in all. On SIGABRT, faulthandler writes every
+#     thread's stack to the journal first.
+#   TimeoutAbortSec=: "This option configures the time to wait for the service
+#     to terminate when it was aborted due to a watchdog timeout" ... "Upon
+#     expiration the service will be forcibly terminated by SIGKILL". It
+#     "Defaults to DefaultTimeoutAbortSec=", 90 s unless changed, which a
+#     gateway that does not end on SIGABRT would add to the stop. The stack
+#     dump takes well under a second.
 #   ExecStopPost=: "Additional commands that are executed after the service is
 #     stopped. This includes cases where ... the service exited unexpectedly."
 #     systemd.exec(5): $$SERVICE_RESULT "watchdog: Watchdog keep-alive ping was
@@ -46,7 +53,8 @@ Wants=network-online.target
 
 [Service]
 Type=notify
-WatchdogSec=45s
+WatchdogSec=35s
+TimeoutAbortSec=10s
 TimeoutStartSec=5min
 User=ftx-gw
 # The certificate directory is open to the ftx-gw group only, so that has to be

@@ -322,7 +322,9 @@ def test_the_unit_restarts_a_stuck_gateway_in_about_45_seconds() -> None:
     )
     watchdog = float(values["WatchdogSec"].removesuffix("s"))
     restart = float(values["RestartSec"].removesuffix("s"))
-    assert gw.RADIO_STUCK_S + restart == watchdog == 45
+    # A stuck radio, or a gateway that stands still: started again in about 45 s.
+    assert gw.RADIO_STUCK_S + restart == watchdog + restart == 45
+    assert float(values["TimeoutAbortSec"].removesuffix("s")) <= restart
     ping, dump = gw.watchdog_times({"WATCHDOG_USEC": str(int(watchdog * 1e6))})
     assert ping <= watchdog / 2 and dump is not None and dump < watchdog
     assert gw.watchdog_times({}) == (gw.WATCHDOG_PING_S, None)

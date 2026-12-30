@@ -1056,13 +1056,17 @@ and "7 h ago" beside their names.
   for the radio. Every packet, the heartbeat and acknowledgements included, waits its
   turn and for a free place. A call that has not returned after 35 s writes
   `radio stuck` to the log with the line it waits on, and the gateway starts again
-  10 s later. The watchdog is 45 s, not 180 s; before it ends the gateway, every
+  10 s later. The watchdog is 35 s, not 180 s, so a gateway that stands still starts
+  again in about 45 s too; before the watchdog ends it, every
   thread's stack goes to the journal. The status page says when it last happened and
   why.
 - **Retest:** `SIMULATED`. `test_the_gateway_never_waits_for_the_radio` fails without
   the fix. An hour in simulated time with a full radio, which for 50 s in every 10
   minutes gets nothing on the air: no stall, and each of 20 emergencies and 20 ends
-  answered once. Open: the overnight run on both nodes, and the next stop's log line.
+  answered once. On a simulated meshtasticd 2.7.26 radio (`radio-full-twin.py`), 40
+  packets at once held the library's caller 50 to 55 s in all and 6 to 7 s at once;
+  through the radio's thread the gateway was held under a millisecond. Open: the
+  overnight run on both nodes, and the next stop's log line.
 
 ## BB-122: A packet the gateway's radio refused was lost without a word
 
