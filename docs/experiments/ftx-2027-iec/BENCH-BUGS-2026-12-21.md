@@ -974,6 +974,11 @@ and "7 h ago" beside their names.
   version said nothing about how long to keep one. The next version said an hour, for
   enlarged tiles too.
 - **Fix:** an enlarged tile may be kept for a minute, a stored one for an hour.
+- **Closing iTAK does not help:** opened again on the standby's Wi-Fi, it still showed the
+  old tiles and asked for none of them. They are kept on the phone.
 - **Not covered:** tiles a phone kept before the change. Whether iTAK, ATAK, WinTAK, TAK
-  Aware and TAKX follow the time they are given is not tested.
+  Aware and TAKX follow the time they are given is not tested. If one does not, places a
+  person has already looked at stay blurred there while the map gets sharper.
+- **For the exercise:** load the map on every node before anyone joins. A map made for a new
+  area has a new address, so no phone has old tiles for it.
 - **Retest:** on an iPhone, with both nodes on the new version.
