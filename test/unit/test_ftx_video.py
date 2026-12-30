@@ -21,6 +21,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 FTX = ROOT / "os" / "ftx-2027-iec"
 sys.path.insert(0, str(FTX))
+import ftx_recordings as rec  # noqa: E402
 import ftx_replica  # noqa: E402
 import ftx_video as v  # noqa: E402
 import ftx_where as w  # noqa: E402
@@ -60,6 +61,9 @@ class Media:
         self.alive = True
         self.sessions = 0
         self.headers: dict[str, str] = {}
+        #: What each change to the path's settings asked (ftx_recordings.py).
+        self.bodies: list[bytes] = []
+        self.patch_status = 200
 
     def __call__(
         self, port: int, method: str, path: str, body: bytes = b"", **headers: str
@@ -67,6 +71,9 @@ class Media:
         """Answer as MediaMTX does."""
         self.calls.append((port, method, path))
         self.headers = headers
+        if port == v.API and method == "PATCH":
+            self.bodies.append(body)
+            return self.patch_status, b"{}", ""
         if port == v.API:
             return (
                 200,
@@ -114,7 +121,13 @@ def video(tmp_path: Path, media: Media, slow: set[str]) -> v.Video:
     (tmp_path / "node.json").write_text('{"role": "authority"}')
     v.write(tmp_path, True)
     out = v.Video(
-        tmp_path, tmp_path / "run", media, lambda a: a not in slow, media.start
+        tmp_path,
+        tmp_path / "run",
+        media,
+        lambda a: a not in slow,
+        media.start,
+        rec.Store(tmp_path / "store"),
+        free=lambda _p: 10**12,
     )
     out.stage.clock = Clock()
     out.tick()
@@ -306,15 +319,23 @@ def test_a_refused_offer_leaves_the_place_free(video: v.Video, media: Media) -> 
     assert video.stage.turn is None
 
 
-def test_mediamtx_listens_here_only_and_records_nothing(tmp_path: Path) -> None:
-    config = json.loads(v.media_config("s3cret"))
+def test_mediamtx_listens_here_only_and_records_nothing_at_first(
+    tmp_path: Path,
+) -> None:
+    config = json.loads(v.media_config("s3cret", tmp_path))
     listens = {k: a for k, a in config.items() if k.endswith("Address")}
     assert {k for k, a in listens.items() if not a.startswith("127.0.0.1:")} == {
         "webrtcLocalUDPAddress"
     }
     assert not any(config[k] for k in ("rtsp", "rtmp", "srt", "moq"))
-    assert "record" not in json.dumps(config)
-    assert config["paths"]["live"]["overridePublisher"] is False
+    live = config["paths"]["live"]
+    assert live["overridePublisher"] is False
+    # Recording is turned on for one turn at a time, never by the file.
+    assert live["record"] is False and "pathDefaults" not in config
+    # MediaMTX deletes after 1d unless told; the exercise record is kept 30 days.
+    assert live["recordDeleteAfter"] == "0s"
+    assert live["recordPath"] == f"{tmp_path}/%path/%s-%f"
+    assert live["recordFormat"] == "fmp4" and live["recordPartDuration"] == "1s"
 
 
 def test_the_settings_file_is_private(video: v.Video) -> None:
@@ -490,7 +511,7 @@ def test_tak_apps_list_the_camera_only_while_it_is_on(tmp_path: Path) -> None:
         "\ndef video():\n" + listing.OLD + "\ndef get_videos():\n" + listing.OLD_JSON
     )
     out = listing.patch(source)
-    assert listing.patch(out) == out and out.count("*ftx_live_camera()") == 2
+    assert listing.patch(out) == out and out.count("videos = ftx_live_camera()") == 2
     asked = SimpleNamespace(url_root="https://ots.example.lan:8443/")
     space: dict[str, Any] = {"json": json, "urlparse": urlparse, "request": asked}
     exec(listing.MARKER, space)  # noqa: S102
@@ -511,3 +532,37 @@ def test_tak_apps_list_the_camera_only_while_it_is_on(tmp_path: Path) -> None:
     assert shown["feeds"][0]["url"] == url
     with pytest.raises(ValueError, match="differs"):
         listing.patch("import json\n")
+
+
+def test_tak_apps_list_live_cameras_only_never_old_clips(tmp_path: Path) -> None:
+    """2026-12-30: test clips stood in iTAK's video list beside the live camera."""
+    head = "import json\nfrom urllib.parse import urlparse\nimport types as request\n"
+    pinned = (
+        f"{head}\ndef video():\n    if True:\n        if True:\n{listing.OLD}"
+        "                return list(videos)\n"
+        f"\ndef get_videos():\n{listing.OLD_JSON}    return list(videos)\n"
+    )
+    clip = SimpleNamespace(xml="<feed><alias>test clip</alias></feed>")
+    database = SimpleNamespace(
+        session=SimpleNamespace(
+            execute=lambda _q: SimpleNamespace(scalars=lambda: iter([clip]))
+        ),
+        select=lambda _model: None,
+    )
+    v.write(tmp_path, True)
+    setting = str(tmp_path / "video.json")
+    earlier = pinned.replace(listing.OLD, listing.EARLIER).replace(
+        listing.OLD_JSON, listing.EARLIER_JSON
+    )
+    earlier = earlier.rstrip() + "\n" + listing.MARKER
+    for source in (pinned, earlier):
+        out = listing.patch(source)
+        assert listing.patch(out) == out
+        space: dict[str, Any] = {"db": database, "VideoStream": None, "Element": str}
+        exec(out.replace('="/etc/fml-ftx/video.json"', f'="{setting}"'), space)  # noqa: S102
+        space["request"] = SimpleNamespace(url_root="https://ots.example.lan/")
+        for listed in (space["video"](), space["get_videos"]()):
+            assert clip not in listed
+            assert [entry.to_marti_json(None)["alias"] for entry in listed] == [v.TITLE]
+    v.write(tmp_path, False)
+    assert space["video"]() == [] and space["get_videos"]() == []

@@ -66,6 +66,10 @@ def node_tree(tmp: Path) -> dict[str, Path]:
     (root / "ftx-uploads.tar").write_bytes(b"tar")
     (root / ".bashrc").write_text("skeleton")
     (root / "notes.txt").write_text("not the exercise record")
+    video = tmp / "video"
+    (video / "live").mkdir(parents=True)
+    (video / "live" / "1800714721-000000.mp4").write_bytes(b"synthetic")
+    (video / "turns").mkdir()
     return {
         "conf": conf,
         "state": state,
@@ -73,6 +77,7 @@ def node_tree(tmp: Path) -> dict[str, Path]:
         "leases": leases,
         "nginx_logs": nginx,
         "records": root,
+        "video_state": video,
     }
 
 
@@ -113,12 +118,14 @@ def test_plan_deletes_the_exercise_record_and_nothing_else_in_root(
     assert "root/ftx-record-20270123-1800" in deleted
     assert "root/ftx-record.dump" in deleted
     assert "root/ftx-uploads.tar" in deleted
+    # The live camera's recordings are part of the same record (ftx_recordings.py).
+    assert {"video/live", "video/turns"} <= deleted and "video" not in deleted
     assert "root/.bashrc" not in deleted
     assert "root/notes.txt" not in deleted
 
 
 def test_plan_on_a_node_never_set_up(tmp_path: Path) -> None:
-    p = td.plan(*(tmp_path / n for n in ("c", "s", "o", "l", "n", "r")))
+    p = td.plan(*(tmp_path / n for n in ("c", "s", "o", "l", "n", "r", "v")))
     assert p.delete == () and p.truncate == ()
 
 

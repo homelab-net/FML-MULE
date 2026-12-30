@@ -1453,8 +1453,58 @@ administrator can stop it from the setup page.
 WinTAK opens every video in its list to draw small pictures, so an open list
 counts as one person watching.
 
-There is no sound and the node records nothing, but someone who watches can
-record their own screen. Anyone on the exercise Wi-Fi can watch.
+There is no sound. The node records nothing unless **Recordings** is on (below).
+Someone who watches can record their own screen. Anyone on the exercise Wi-Fi can
+watch.
+
+The TAK apps' video list holds the live camera and nothing else. Clips that a test
+or an app once added to OpenTAKServer, and recordings, never appear there: on
+2026-12-30 old test clips stood beside the live camera in iTAK and looked live
+(`SIMULATED` with OpenTAKServer 1.8.4's own code; untested in ATAK, iTAK, WinTAK,
+TAK Aware and TAKX since the change).
+
+### Recordings of the live camera (*simulated only*)
+
+Off until the administrator turns them on: setup page, **Radios**,
+**Recordings**, **Turn recordings on**. Then each turn with the camera is one
+recording, from **Start** to the end of the turn. A new turn is always a new
+recording; none is overwritten.
+
+- **The person is told first.** Before **Start**, the page says "This is recorded.
+  The MULE keeps it 30 days as the exercise record." If recordings were turned on
+  after the page said they were off, **Start** is refused once, the note changes,
+  and the person taps **Start** again. While sharing, the page says **You are live
+  and recorded**.
+- **Room.** At most 2 GB, and never the last 3 GB of the card. When either is
+  reached, recording stops, the live video goes on, the person is told, and the
+  setup page shows **Recordings: on, stopped: no room**. Delete some to record
+  again from the next turn. A turn that began unrecorded is never recorded later.
+- **The recordings page.** **See the recordings** lists each one as, for example,
+  "ALPHA, Sat Jan 23, 14:32, 12 minutes, recorded", newest first, in the node's own
+  time. Each plays on the page or downloads. A turn longer than an hour is in parts.
+  Only the administrator signed in to the setup page sees it.
+- **Kept 30 days,** as the exercise record, then deleted by the node. A node whose
+  clock was never set deletes nothing. **Delete** asks first, and the one being
+  recorded cannot be deleted. The host's teardown deletes them all with the rest of
+  the record.
+- **Where they are.** On the node that made them, in
+  `/var/lib/private/ftx-video/`, readable by the video program alone. They are
+  never copied to the other node. After a takeover the new host's page says that
+  the earlier recordings stay on the other node; they are kept and deleted there
+  on the same 30 days.
+
+| Shown in | Tested |
+| --- | --- |
+| The browser map, the person who shares | The note and the refusal, `SIMULATED` (unit and Node tests) |
+| The setup page, play and download | `SIMULATED` with synthetic files; no browser has played a real recording from it |
+| ATAK, iTAK, WinTAK, TAK Aware, TAKX | Never: recordings are not in their video list |
+
+`test/ftx-2027-iec/recording_run.py` records with the real MediaMTX 1.23.0 and
+ffmpeg as the phone: two turns gave two files that play, a MediaMTX killed in the
+middle left a file that plays with the last second lost, and no room stopped the
+recording while the live video went on (`SIMULATED` on an x86 computer, 2026-12-30).
+A real power cut on a Pi, a phone's own camera and 20 phones chatting while it
+records are not tested.
 
 A new install brings the video program. `install.sh --configure` downloads
 nothing, so a node updated that way shows **Live video: not installed**. To add

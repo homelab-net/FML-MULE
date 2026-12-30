@@ -1,6 +1,7 @@
 # FTX 2027 experimental node ${node_name}: one live camera at a time, off until the
 # administrator turns it on (os/ftx-2027-iec/ftx_video.py, B-51), behind nginx. It
-# starts MediaMTX itself, and only on the TAK host.
+# starts MediaMTX itself, and only on the TAK host. It keeps the recordings this node
+# made, and deletes them after 30 days, also while this node is not the host.
 [Unit]
 Description=One live camera for the map (FTX experimental)
 After=network-online.target
@@ -9,6 +10,14 @@ After=network-online.target
 DynamicUser=yes
 RuntimeDirectory=ftx-video
 RuntimeDirectoryMode=0700
+# Recordings, while the administrator has them on (ftx_recordings.py). systemd.exec(5),
+# v257: "If DynamicUser= is used ... the directories are created below
+# /var/cache/private, /var/log/private and /var/lib/private, respectively, which are
+# host directories made inaccessible to unprivileged users", and they "are not removed
+# when the unit is stopped". Without it, ProtectSystem=strict leaves nowhere to write
+# and nothing is recorded. The teardown deletes them (ftx_teardown.py).
+StateDirectory=ftx-video
+StateDirectoryMode=0700
 ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_video.py serve
 # Video gives way to the TAK server. systemd.resource-control(5), CPUWeight=:
 # "The allowed range is 1 to 10000", 100 when left out. MemoryMax=: "absolute

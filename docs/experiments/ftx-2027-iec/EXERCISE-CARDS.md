@@ -74,6 +74,8 @@ Only if the administrator turned it on. One person shares at a time.
   **Live camera**, **OK**, then tap it.
 - **Watch in iTAK:** **Video Streams**, plus sign, **Download from Server**.
 - Everyone on this Wi-Fi can watch. Do not film anyone who has not agreed.
+- If the administrator turned recordings on, the page says "This is recorded"
+  before you tap **Start**. Your turn is then kept 30 days as the exercise record.
 
 ### Maps
 
@@ -132,8 +134,10 @@ Read this out, or hand it over, before anyone enrolls (CONOPS sections 55 to
 > network and hardware addresses and the pages and maps it asked for, and the
 > radio gateway logs the callsigns and radio numbers of messages it relays,
 > not their text. If live video is on, everyone on this Wi-Fi can watch the
-> camera someone shares. The network does not keep the video, but a person
-> watching can record their own screen.
+> camera someone shares, and a person watching can record their own screen.
+> The network keeps that video only if the administrators turned recordings on:
+> then the page says so before you share, and each turn is kept on the node that
+> recorded it.
 > Nothing is sent to the internet. The exercise administrators
 > can see all of it. The exercise record stays on the TAK host for 30 days
 > after the exercise ends, then it is deleted; the backup node's copy is
@@ -147,7 +151,8 @@ Sources: OpenTAKServer 1.8.4's database models (`euds`, `eud_stats`,
 True` in its `defaultconfig.py`); `ftx_replica.py` (the copy, every 5
 minutes); nginx's access log, dnsmasq's leases and the system journal (hostapd
 and dnsmasq); the LoRa gateway's `log()` lines in `test/bench/fml-lora-gw.py`,
-which name sender, recipient and kind but never message text. If the
+which name sender, recipient and kind but never message text;
+`ftx_recordings.py` (the live camera, only while recordings are on). If the
 Program Owner, 2026-12-18: "Keep alive / stored on primary host for 30 days
 after endex", so the record for the 2027-01-23 exercise is kept on the host
 until 2027-02-22. This build does not delete it by itself: run the teardown
@@ -237,6 +242,9 @@ Check a fresh position and chat. Record any repair or missing change.
    record stays on the TAK host for 30 days after the exercise (Program
    Owner, 2026-12-18). Run teardown on the backup node now and on the host
    on day 30 (`DEPLOYMENT-GUIDE.md` section 13).
+   Recordings of the live camera stay on the node that made them and are deleted
+   there after 30 days. After a takeover some are on the backup node: its
+   teardown deletes them, so download the ones the record needs first.
 2. Preview and run teardown on each node when its day comes (section 13). Keep a node out
    of service if cleanup fails. Confirm the new setup network and check
    that the previous credentials fail before reuse.

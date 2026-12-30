@@ -14,6 +14,16 @@ this program needs them visible:
 
 ## Unreleased
 
+### Live video
+
+- Recordings of the live camera, off until the administrator turns them on (B-90). Each
+  turn is one recording, the person is told before they start, at most 2 GB and never the
+  last 3 GB of the card, kept 30 days on the node that made them. A page on the setup site
+  plays, downloads and deletes them. `SIMULATED`: unit tests, and the real MediaMTX
+  1.23.0 with ffmpeg as the phone (`test/ftx-2027-iec/recording_run.py`).
+- The TAK apps' video list holds the live camera only. Old test clips no longer stand
+  beside it looking live (BB-140, unit test on OpenTAKServer 1.8.4's own code).
+
 ### Emergencies over LoRa
 
 - The LoRa gateway no longer waits for its radio: the radio works on a thread of its own,
