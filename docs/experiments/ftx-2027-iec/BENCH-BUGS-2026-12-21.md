@@ -65,6 +65,8 @@ them. A **minor** one is an annoyance.
 | [x] | BB-132 | Minor | Going back to the join page after joining offered an empty form |
 | [x] | BB-133 | Serious | A participant met OpenTAKServer's own sign-in page and could not join |
 | [x] | BB-134 | Blocker | The radio page told iPhones to turn Read-Only Mode and the converter on |
+| [x] | BB-135 | Serious | An iPhone by USB gave no internet on one node, and nothing said why |
+| [x] | BB-136 | Minor | Two programs asked an iPhone on USB for an address |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1120,3 +1122,35 @@ and "7 h ago" beside their names.
 - **Retest:** `SIMULATED` only as far as the words go:
   `test_the_check_and_the_radio_page_are_on_the_join_site` checks them, and fails on the old
   page. The settings themselves are validation part B.
+
+## BB-135: An iPhone by USB gave no internet on one node, and nothing said why
+
+- **What the person would see:** the setup page says the MULE has no internet. It does not
+  say that this MULE lacks the helper for iPhones, or that the iPhone is waiting for Trust or
+  for Personal Hotspot, or which of the two MULEs it is: they look the same.
+- **Evidence:** the iPhone session of 2026-12-30. The node with `usbmuxd` worked; the other
+  had none.
+- **Cause:** `usbmuxd` came with installs after the first one, and the card had no way to see
+  an iPhone that gave no network.
+- **Fix:** each look (`ftx_wan.py`, `iphone_needs`) reads the USB devices for an Apple one,
+  then whether `usbmuxd` is there, whether it has paired with that iPhone
+  (`/var/lib/lockdown/<UDID>.plist`, as usbmuxd's source names it) and whether its link has
+  an address. The card names the node and says which is missing. Running the standard
+  install again adds `usbmuxd`; a test keeps it in the install and the offline kit.
+- **Retest:** `SIMULATED`. `test_an_iphone_plugged_in_is_told_what_it_still_needs` and
+  `test_the_card_names_the_node_and_what_the_iphone_needs`, failing without the fix. Not on
+  a node with a real iPhone yet.
+
+## BB-136: Two programs asked an iPhone on USB for an address
+
+- **What the person would see:** nothing, or a connection that comes and goes.
+- **Evidence:** the iPhone session of 2026-12-30: NetworkManager and systemd-networkd both
+  asked.
+- **Cause:** NetworkManager was kept off the node's own interfaces by name, and a phone's
+  interface has none fixed.
+- **Fix:** NetworkManager leaves every USB network alone by its driver, the drivers that
+  `wan.network` gives to systemd-networkd (`ftx_render.unmanaged_devices`, with
+  NetworkManager's own documentation quoted).
+- **Retest:** `SIMULATED`. `test_only_networkd_asks_a_usb_phone_for_an_address`, failing
+  without the fix. Whether NetworkManager on the node drops a device it already holds when
+  told to reload is to be seen on a node.

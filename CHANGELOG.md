@@ -36,6 +36,9 @@ this program needs them visible:
 - The radio page and the guide gave iPhones wrong advice. They now say Read-Only Mode off, Mesh
   to CoT Converter off and location on, that chat in iTAK has no photo button (use a pin),
   and that drawings need Broadcast (BB-134).
+- Internet from an iPhone by USB: the setup page names the MULE and says what is missing, the
+  helper for iPhones, Trust This Computer or Personal Hotspot. Only systemd-networkd asks the
+  phone for an address (BB-135, BB-136, unit tests only).
 - The join pages show one step at a time, and whether the phone's TAK app is connected
   and its position has arrived. If not, they say what to try (unit tests only).
 - The accounts list says who has not joined, is not connected now or is connected.

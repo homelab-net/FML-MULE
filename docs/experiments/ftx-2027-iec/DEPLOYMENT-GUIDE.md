@@ -572,8 +572,21 @@ has internet shares it with the phones on its own Wi-Fi:
 
 This differs from `FML-ADR-068`, which has every phone forwarded to the uplink: for this exercise
 it is a switch, off by default, with a limit (Program Owner's plan, 2026-12-28). Not included:
-sharing between MULEs. An iPhone needs the package `usbmuxd`, which a new install adds and a node
-installed earlier does not have.
+sharing between MULEs.
+
+**An iPhone by USB** (*unit tests only*; BB-135, BB-136). It needs the package `usbmuxd`.
+The standard install adds it, and running the install again, the update, adds it to a node
+installed before. The card says which MULE it is about, by name, because the two look the
+same, and what the iPhone still needs:
+
+- **The helper for iPhones** is missing: run the update on that MULE, or use an Android phone
+  or a USB Ethernet adapter.
+- **Trust This Computer** was not tapped: there is no pairing for it in `/var/lib/lockdown`.
+- **Personal Hotspot** is off: it is paired, but its link has no address.
+
+Only systemd-networkd asks the phone for an address (`20-ftx-wan.network`). On the bench,
+NetworkManager asked too. It now leaves every USB network alone by its driver, the same
+drivers that file names (`ftx_render.unmanaged_devices`).
 
 ## 7. Meshtastic radios
 

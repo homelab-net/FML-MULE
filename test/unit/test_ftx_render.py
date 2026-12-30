@@ -1350,6 +1350,29 @@ def test_networkmanager_leaves_every_mesh_radio_alone(tmp_path: Path) -> None:
     assert "unmanaged_devices" in install
 
 
+def test_only_networkd_asks_a_usb_phone_for_an_address() -> None:
+    """BB-136: NetworkManager and networkd both asked an iPhone, on the bench."""
+    listed = r.unmanaged_devices(node()).split("=", 1)[1].split(";")
+    for driver in ("ipheth", "rndis_host", "cdc_ncm", "r8152"):
+        assert f"driver:{driver}" in listed
+    wan = (EX.parent / "templates" / "wan.network").read_text()
+    assert {f"driver:{d}" for d in r.wan_drivers()} <= set(listed)
+    assert "ipheth" in wan and "DHCP=ipv4" in wan  # networkd is the one that asks
+
+
+def test_the_update_brings_the_helper_for_iphones() -> None:
+    """BB-135: a node installed before it had no usbmuxd, and an iPhone gave nothing.
+
+    The standard install, run again, is the update (DEPLOYMENT-GUIDE.md, quick
+    start), and the offline kit carries every package install.sh names.
+    """
+    freeze = _load("ftx_freeze", EX.parent / "ftx_freeze.py")
+    install = (EX.parent / "install.sh").read_text()
+    assert "usbmuxd" in freeze.apt_packages(install)  # type: ignore[attr-defined]
+    line = install[install.index("apt-get install -y -q hostapd") :]
+    assert "usbmuxd" in line[: line.index("\n", line.index("nftables"))]
+
+
 def test_a_mesh_supplicant_is_restarted_when_it_fails(tmp_path: Path) -> None:
     """BB-7: the distribution's unit has no Restart=, so one failure was final."""
     n = {**node("mule-b"), "mesh_links": [{"interface": "wmesh0", "bearer": "wifi"}]}

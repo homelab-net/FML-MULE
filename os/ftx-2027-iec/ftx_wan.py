@@ -72,6 +72,20 @@ PRIVATE = (
     *("169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.168.0.0/16"),
     *("198.18.0.0/15", "224.0.0.0/3"),
 )
+#: A plugged-in USB device's vendor and serial number, one file each (Linux,
+#: drivers/usb/core/sysfs.c: usb_descriptor_attr_le16(idVendor, "%04x\n") and
+#: usb_string_attr(serial)). Nothing there means nothing plugged in.
+USB_DEVICES = Path("/sys/bus/usb/devices")
+#: Apple's USB vendor ID (the USB ID Repository, usb.ids: "05ac  Apple, Inc.").
+APPLE = "05ac"
+#: An iPhone gives a computer internet only through usbmuxd, Debian's package of the
+#: same name, which pairs with it once Trust This Computer is tapped (BB-135).
+USBMUXD = Path("/usr/sbin/usbmuxd")
+#: Where usbmuxd keeps each pairing, as <UDID>.plist (usbmuxd, src/conf.c:
+#: base_config_dir = strdup("/var/lib"), CONFIG_DIR "lockdown", CONFIG_EXT ".plist").
+LOCKDOWN = Path("/var/lib/lockdown")
+#: What an iPhone plugged in still needs, in the order a person fixes it.
+HELPER, TRUST, HOTSPOT = "helper", "trust", "hotspot"
 COMMAND_TIMEOUT_S = 10.0
 FETCH_TIMEOUT_S = 5.0
 INTERFACE = re.compile(r"[A-Za-z0-9_.-]{1,15}")
@@ -108,6 +122,62 @@ def driver(name: str, sys_net: Path = SYS_NET) -> str:
     """Return the driver bound to an interface, or nothing."""
     link = sys_net / name / "device" / "driver"
     return link.resolve().name if link.exists() else ""
+
+
+def udid(serial: str) -> str:
+    """Return an iPhone's UDID from its USB serial number, as usbmuxd names its pairing.
+
+    usbmuxd, src/usb.c: "new style UDID: add hyphen between first 8 and following
+    16 digits" when the serial has 24 characters.
+    """
+    return f"{serial[:8]}-{serial[8:]}" if len(serial) == 24 else serial
+
+
+def iphones(usb: Path = USB_DEVICES) -> list[str]:
+    """Return the USB serial number of each iPhone plugged in."""
+    found = []
+    try:
+        devices = sorted(usb.iterdir())
+    except OSError:
+        return []
+    for device in devices:
+        try:
+            if (device / "idVendor").read_text().strip() != APPLE:
+                continue
+            serial = (device / "serial").read_text().strip()
+        except OSError:
+            continue  # a hub, or unplugged meanwhile
+        if serial.replace("-", "").isalnum():
+            found.append(serial)
+    return found
+
+
+def iphone_needs(
+    run: Run = command,
+    find: Callable[[str], str] = driver,
+    usb: Path = USB_DEVICES,
+    helper: Path = USBMUXD,
+    lockdown: Path = LOCKDOWN,
+) -> str | None:
+    """Return what an iPhone plugged in still needs, or None if none or nothing.
+
+    helper: this node lacks usbmuxd. trust: no pairing yet, so Trust This Computer
+    was not tapped. hotspot: paired, but its link has no address, so Personal
+    Hotspot is off. The iPhone session of 2026-12-30: one node had no usbmuxd and
+    the page said nothing (BB-135).
+    """
+    plugged = iphones(usb)
+    if not plugged:
+        return None
+    if not helper.exists():
+        return HELPER
+    if not any((lockdown / f"{udid(s)}.plist").exists() for s in plugged):
+        return TRUST
+    for link in rows(run(["ip", "-j", "-4", "addr", "show"])):
+        name = str(link.get("ifname", ""))
+        if find(name) == "ipheth" and link.get("addr_info"):
+            return None
+    return HOTSPOT
 
 
 def uplink(run: Run = command, find: Callable[[str], str] = driver) -> str | None:
@@ -290,10 +360,11 @@ class Wan:
         servers: Callable[[str], list[str]] = name_servers,
         paths: tuple[Path, Path, Path] = (FORWARD, RESOLV, STATE),
         ask: Callable[[Path], bool] = ask_host,
+        iphone: Callable[..., str | None] = iphone_needs,
     ) -> None:
         """Set up; step() does the work."""
         self.conf, self.run, self.find = conf, run, find
-        self.servers, self.ask = servers, ask
+        self.servers, self.ask, self.iphone = servers, ask, iphone
         self.forward, self.resolv, self.state = paths
 
     def stop(self) -> None:
@@ -307,6 +378,7 @@ class Wan:
         node = json.loads((self.conf / "node.json").read_text())
         name = uplink(self.run, self.find)
         said: dict[str, Any] = {"plugged": bool(name), "sharing": False, "why": ""}
+        said["iphone"] = self.iphone(self.run, self.find)
         if name is None:
             self.stop()
             self.run(["nft", "delete", "table", "ip", TABLE])
@@ -334,6 +406,20 @@ class Wan:
         return said
 
 
+#: What the card says an iPhone still needs, naming the node: two look the same.
+IPHONE_SAYS = {
+    HELPER: "An iPhone is plugged into {node}, which lacks the helper for iPhones "
+    "(usbmuxd). Run the update on {node}, or use an Android phone or a USB Ethernet "
+    "adapter.",
+    TRUST: "An iPhone is plugged into {node}. On the iPhone, tap <b>Trust This "
+    "Computer</b> and type its passcode. If it did not ask, unplug it and plug it in "
+    "again.",
+    HOTSPOT: "An iPhone is plugged into {node} and trusts it, but gives no internet. "
+    "On the iPhone, turn on <b>Personal Hotspot</b>: Settings, Personal Hotspot, "
+    "<b>Allow Others to Join</b>.",
+}
+
+
 def card_html(conf: Path | None, csrf: str, state: Path = STATE) -> str:
     """Return the administrator's internet card, or nothing without a node."""
     if conf is None:
@@ -345,6 +431,12 @@ def card_html(conf: Path | None, csrf: str, state: Path = STATE) -> str:
     except (OSError, ValueError):
         said = {}
     on = (conf / SHARE).exists()
+    try:
+        node = str(json.loads((conf / "node.json").read_text())["node"])
+    except (OSError, ValueError, KeyError, TypeError):
+        node = "This MULE"
+    told = IPHONE_SAYS.get(str(said.get("iphone")), "")
+    iphone = f"<p class=bad>{told.format(node=html.escape(node))}</p>" if told else ""
     if not said.get("plugged"):
         now = "This MULE has no internet connection."
     elif said.get("sharing"):
@@ -355,13 +447,14 @@ def card_html(conf: Path | None, csrf: str, state: Path = STATE) -> str:
     bad = f"<p class=bad>Not shared: {html.escape(why)}.</p>" if why else ""
     verb = "Stop sharing with phones" if on else "Share with phones"
     return (
-        f"<h2>Internet</h2><p>{html.escape(now)}</p>{bad}"
+        f"<h2>Internet</h2><p class=sub>On {html.escape(node)}</p>"
+        f"<p>{html.escape(now)}</p>{iphone}{bad}"
         f"{ftx_lend.card_html(conf, csrf)}"
         "<details><summary>Connect by USB</summary><ol>"
         "<li>Plug a phone into the MULE with a data cable, or plug in a USB Ethernet "
         "adapter.</li>"
-        "<li>On an Android phone, turn on <b>USB tethering</b>. On an iPhone, turn on "
-        "<b>Personal Hotspot</b> and tap <b>Trust</b>.</li>"
+        "<li>On an Android phone, turn on <b>USB tethering</b>. On an iPhone, tap "
+        "<b>Trust This Computer</b>, then turn on <b>Personal Hotspot</b>.</li>"
         "<li>Wait 20 seconds, then open this page again.</li></ol></details>"
         f"<details><summary>Phones: {'shared' if on else 'not shared'}</summary>"
         "<p class=hint>Each MULE that has internet shares it with the phones on its "

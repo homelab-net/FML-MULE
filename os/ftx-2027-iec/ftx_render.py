@@ -415,12 +415,28 @@ def pin_mesh_links(node: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def wan_drivers() -> list[str]:
+    """Return the USB network drivers templates/wan.network gives to networkd."""
+    text = (TEMPLATES / "wan.network").read_text("utf-8")
+    line = next(x for x in text.splitlines() if x.startswith("Driver="))
+    return line.removeprefix("Driver=").split()
+
+
 def unmanaged_devices(node: dict[str, Any]) -> str:
     """Return NetworkManager's unmanaged-devices= line for this node.
 
     Every interface networkd or wpa_supplicant@ owns, and the mesh radios under
-    their fixed names even before one is configured.
+    their fixed names even before one is configured. Also every USB network by its
+    driver, as wan.network matches it: a phone's interface has no fixed name, and
+    NetworkManager and networkd both asked an iPhone for an address (the iPhone
+    session of 2026-12-30, BB-136). NetworkManager.conf(5), Device List Format:
+    "driver:DRIVER Match the device driver as reported by "nmcli -f
+    GENERAL.DRIVER,GENERAL.DRIVER-VERSION device show". "DRIVER" must match the
+    driver name exactly and does not support globbing." (NetworkManager's
+    man/NetworkManager.conf.xml at 3f17e8ad.) Without them NetworkManager takes
+    every new USB network as its own, which is its default.
     """
+    drivers = [f"driver:{d}" for d in wan_drivers()]
     names = [
         "br0",
         str(node.get("ap_interface", "wlan0")),
@@ -429,7 +445,9 @@ def unmanaged_devices(node: dict[str, Any]) -> str:
         *MESH_NAMES.values(),
     ]
     unique = dict.fromkeys(names)
-    return "unmanaged-devices=" + ";".join(f"interface-name:{n}" for n in unique)
+    return "unmanaged-devices=" + ";".join(
+        [*(f"interface-name:{n}" for n in unique), *drivers]
+    )
 
 
 def service_names(domain: str, n: Node) -> dict[str, str]:
