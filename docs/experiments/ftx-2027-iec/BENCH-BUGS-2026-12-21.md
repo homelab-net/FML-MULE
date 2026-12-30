@@ -1010,4 +1010,5 @@ and "7 h ago" beside their names.
 - **Cause:** the files are installed as `1-hospitals.kml`, by tier; `ftx_sharper.py` looked
   for `hospitals.kml`. The unit test made its file with the same wrong name.
 - **Fix:** both use the installer's own name for a kind (`ftx_points.file_name`).
-- **Retest:** `SIMULATED`, the same area on the virtual node: see B-65.
+- **Retest:** `SIMULATED`, the same area on the virtual node, through the setup page: 62 squares
+  that matter most, 2 of them done before the fix.
