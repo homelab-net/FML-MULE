@@ -89,7 +89,7 @@ class SharperPage:
         with self.lock:
             if self.running():
                 return "Sharper pictures are already downloading."
-            done, addons = ftx_sharper.already(self.maps_dir, map_id)
+            done, addons, used = ftx_sharper.already(self.maps_dir, map_id)
             plan = ftx_sharper.make_plan(
                 map_id,
                 box,
@@ -99,6 +99,7 @@ class SharperPage:
                 limit_gb,
                 done,
                 addons,
+                used,
             )
             if not plan["addons"]:
                 return "Every square of this map within the limit is sharp already."
@@ -175,10 +176,11 @@ class SharperPage:
             "<label><input type=checkbox name=sharper value=1 checked> "
             "Get sharper satellite pictures after the maps</label>"
             "<p class=hint>People can use the map as soon as it is here. The pictures "
-            "then get sharper while the MULE has internet, for some hours: first the "
-            "places typed below, then your starting points, then the places ticked "
-            "above, then the rest. The photos come from Microsoft's public photo "
-            "service, which learns where the area is.</p>" + self._fields()
+            "then get sharper while the MULE has internet, about two squares of 2 km a "
+            "minute: first the places typed below, then your starting points, then "
+            "the places ticked above, then the rest. A whole area takes about half a "
+            "day, so leave it on overnight. The photos come from Microsoft's public "
+            "photo service, which learns where the area is.</p>" + self._fields()
         )
 
     @staticmethod

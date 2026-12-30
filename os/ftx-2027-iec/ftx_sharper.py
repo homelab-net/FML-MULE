@@ -112,8 +112,10 @@ JPEG_QUALITY = 75
 WORKERS = 3
 TIMEOUT_S = 40.0
 TRIES = 3
-#: A square is 80 tiles at zooms 17 and 18, about 11 KB each (ftx-map-plan.py).
-SQUARE_BYTES = 900_000
+#: A square is 64 tiles at zoom 17 and 256 at zoom 18. Measured: 10 KB each in
+#: Kansas farmland, 16.5 KB in the Colorado Springs map; the larger, so that a plan
+#: seldom ends early. What is stored is measured too, and never passes the limit.
+SQUARE_BYTES = 5_300_000
 #: The limit when none is chosen, and what must stay free on the card.
 DEFAULT_LIMIT_GB = 8.0
 KEEP_FREE_BYTES = 4 * 1024**3
@@ -266,18 +268,20 @@ def make_plan(
     limit_gb: float = DEFAULT_LIMIT_GB,
     done: frozenset[Cell] = frozenset(),
     addons: int = 0,
+    used: int = 0,
 ) -> dict[str, Any]:
     """Return what to make for one map: its add-ons and each one's squares.
 
-    done are the squares the map's add-ons already hold, and addons how many of
-    those there are, so a later choice adds to them.
+    done are the squares the map's add-ons already hold, addons how many of those
+    there are and used their bytes, so a later choice adds to them.
     """
     found = BASE.fullmatch(map_id)
     if not found:
         raise SharperError(f"{map_id} is not a satellite map this page made")
     ranked, matter = order(box, places, starting, typed)
     important = set(ranked[:matter]) - done
-    most = max(0, int(limit_gb * 1e9 // SQUARE_BYTES) - len(done))
+    limit = int(limit_gb * 1e9)
+    most = max(0, (limit - used) // SQUARE_BYTES)
     taken = [cell for cell in ranked if cell not in done][:most]
     parts = batches(taken, addons)
     taken = [cell for part in parts for cell in part]
@@ -287,6 +291,7 @@ def make_plan(
         "matter": len(important.intersection(taken)),
         "squares": len(taken),
         "area_squares": len(ranked),
+        "limit": limit,
         "addons": [
             {"id": f"{found[1]}-close{i}", "squares": [list(c) for c in part]}
             for i, part in enumerate(parts, addons + 1)
@@ -294,11 +299,11 @@ def make_plan(
     }
 
 
-def already(maps_dir: Path, map_id: str) -> tuple[frozenset[Cell], int]:
-    """Return the squares a map's add-ons hold, and how many add-ons there are."""
+def already(maps_dir: Path, map_id: str) -> tuple[frozenset[Cell], int, int]:
+    """Return the squares a map's add-ons hold, how many add-ons, and their bytes."""
     found = BASE.fullmatch(map_id)
     done: set[Cell] = set()
-    count = 0
+    count = used = 0
     while found and count < len(BATCHES):
         path = maps_dir / f"{found[1]}-close{count + 1}.mbtiles"
         if not path.exists():
@@ -308,7 +313,8 @@ def already(maps_dir: Path, map_id: str) -> tuple[frozenset[Cell], int]:
         ) as db:
             done.update((x, y) for x, y in db.execute("SELECT x, y FROM ftx_done"))
         count += 1
-    return frozenset(done), count
+        used += path.stat().st_size
+    return frozenset(done), count, used
 
 
 def box_of(path: Path) -> Box:
@@ -517,6 +523,7 @@ class Sharpen:
         self.request, self.waiting, self.free_bytes = request, waiting, free_bytes
         self.make = make
         self._stop = threading.Event()
+        self.full = False  # the pictures have reached the plan's limit
         self.sleep = sleep or (lambda s: self._stop.wait(s) and None)
         self.pause = sleep or time.sleep  # one that Stop does not cut short
         self.state: dict[str, Any] = {
@@ -555,6 +562,8 @@ class Sharpen:
                     continue
                 if not self._addon(addon):
                     return
+                if self.full:
+                    break
             self.state["finished"] = True
             (self.staging / PLAN).unlink(missing_ok=True)
         except Exception as e:
@@ -564,6 +573,7 @@ class Sharpen:
 
     def _addon(self, addon: dict[str, Any]) -> bool:
         path = self.staging / f"{addon['id']}.mbtiles"
+        room = self.plan["limit"] - already(self.maps_dir, self.plan["map"])[2]
         db = opened(path)
         try:
             have = {(x, y) for x, y in db.execute("SELECT x, y FROM ftx_done")}
@@ -571,6 +581,9 @@ class Sharpen:
             for x, y in addon["squares"]:
                 if (x, y) in have:
                     continue
+                if path.stat().st_size + SQUARE_BYTES > room:
+                    self.full = True
+                    break
                 if self.free_bytes() < KEEP_FREE_BYTES:
                     raise SharperError("the card is nearly full")
                 tiles = self._patiently((x, y))
