@@ -17,6 +17,10 @@ a map goes instead of for one zoom after another. That is a few megabytes: a nod
 have 4 GB of memory or less. The tiles already made are kept on the card by nginx
 (templates/nginx-map-service.conf), up to a limit.
 
+The setup page's satellite map can have add-ons with sharper pictures of chosen
+squares (ftx_sharper.py). For a close tile of that map they are asked first, so a
+phone keeps its one map and sees each square get sharper.
+
 Only this node reaches it, through nginx. The stored tiles come from Martin, so
 this opens no map file. Pillow comes with python3-qrcode (install.sh).
 """
@@ -56,6 +60,13 @@ KEEP_OPEN = 8
 #: KEEP_S; both are told "the same" without the tile being made again.
 PHONE_KEEPS_S = 3600
 
+#: The add-ons of a satellite map, by its id (ftx_sharper.py), and their first zoom.
+SHARPENED = re.compile(r"(aor-\d{6}-\d{4})-imagery")
+MOST_ADDONS = 9
+ADDON_FIRST = 17
+#: Which add-on has a square is kept for this many squares, a few bytes each.
+KEEP_SQUARES = 4096
+
 T = TypeVar("T")
 #: A stored tile and its media type, or None where the map has none.
 Stored = Callable[[str, int, int, int], tuple[bytes, str] | None]
@@ -87,6 +98,54 @@ def martin_deepest(name: str) -> int | None:
     except (OSError, ValueError, AttributeError):  # the tile itself says more
         return None
     return deepest if type(deepest) is int else None
+
+
+def with_addons(
+    stored: Stored, map_deepest: Deepest, clock: Callable[[], float]
+) -> tuple[Stored, Deepest]:
+    """Return both, with a map's add-ons looked in as if they were part of it.
+
+    An add-on has a square whole, or parts of it where no photo covers the rest, so
+    one zoom 17 tile does not say which add-on has it: each part is asked for.
+    """
+
+    def addons(name: str) -> list[str]:
+        found = SHARPENED.fullmatch(name)
+        if not found:
+            return []
+        names = (f"{found[1]}-close{i}" for i in range(1, MOST_ADDONS + 1))
+        out = []
+        for addon in names:
+            if map_deepest(addon) is None:
+                break  # they are installed in order
+            out.append(addon)
+        return out
+
+    def holder(name: str, x: int, y: int) -> str | None:
+        """Return the add-on that has a zoom 17 tile."""
+        for addon in addons(name):
+            if stored(addon, ADDON_FIRST, x, y):
+                return addon
+        return None
+
+    holder = keep(holder, KEEP_SQUARES, KEEP_S, clock)
+
+    def tile(name: str, z: int, x: int, y: int) -> tuple[bytes, str] | None:
+        up = z - ADDON_FIRST
+        if up >= 0 and SHARPENED.fullmatch(name):
+            addon = holder(name, x >> up, y >> up)
+            found = stored(addon, z, x, y) if addon else None
+            if found:
+                return found
+        return stored(name, z, x, y)
+
+    def deepest(name: str) -> int | None:
+        own = map_deepest(name)
+        if own is None:
+            return None
+        return max([own, *(map_deepest(a) or 0 for a in addons(name))])
+
+    return tile, deepest
 
 
 def keep(
@@ -188,8 +247,11 @@ def handler(
     clock: Callable[[], float] = time.monotonic,
 ) -> type[BaseHTTPRequestHandler]:
     """Return a request handler for these limits."""
-    stored = keep(stored, KEEP_TILES, KEEP_S, clock)
-    map_deepest = keep(map_deepest, KEEP_TILES, KEEP_S, clock)
+    stored, map_deepest = with_addons(
+        keep(stored, KEEP_TILES, KEEP_S, clock),
+        keep(map_deepest, KEEP_TILES, KEEP_S, clock),
+        clock,
+    )
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
