@@ -552,6 +552,10 @@ What each open row still needs (2026-12-27):
   with no phone: both ran about 375 s slow. One ATAK 5.5.1.8 then connected. The host was
   corrected 87 s after ATAK opened, and logged "set from one phone". The other node
   followed at 146 s, and was 1.0 s off. `SIMULATED` phone, on an Android 15 emulator.
+- **Again (`SIMULATED`), 2026-12-29:** two virtual nodes with no clock battery and no
+  internet ran 249 s slow. One simulated phone brought the host within 1 s after 80 s, and
+  the other node followed by 129 s. They have no radio, so the LoRa program's own clock
+  code (`note_clock`) ran beside its stand-in.
 - **Still true:** until a phone connects, the clocks stay as far behind as the restart
   left them. The setup page's Clock check sets the host from the administrator's phone.
 
