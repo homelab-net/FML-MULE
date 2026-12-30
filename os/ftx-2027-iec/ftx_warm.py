@@ -49,7 +49,7 @@ NOBODY = "-"
 
 def _first_uses(app: Any, session: Any) -> list[Callable[[], Any]]:  # noqa: ANN401
     """Return what each phone's process does first, as reads that find nothing."""
-    from opentakserver import ftx_presence, ftx_start_points
+    from opentakserver import ftx_chats, ftx_presence, ftx_start_points
     from opentakserver.models.Chatrooms import Chatroom
     from opentakserver.models.EUD import EUD
     from opentakserver.models.Team import Team
@@ -63,6 +63,7 @@ def _first_uses(app: Any, session: Any) -> list[Callable[[], Any]]:  # noqa: ANN
         lambda: ftx_presence._last_positions(session, NOBODY),
         lambda: ftx_presence._last_seen(session, NOBODY),
         lambda: ftx_presence._missed_points(session, NOBODY, AFTER_ALL),
+        lambda: ftx_chats._stored(session, NOBODY, AFTER_ALL, []),
         lambda: ftx_start_points.waiting(session, AFTER_ALL, ftx_presence.removed),
     ]
 

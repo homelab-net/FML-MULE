@@ -21,6 +21,7 @@ change any production decision. Every place it departs from one is listed in
 | `queue-limit.sh` | Keeps at most 2,000 messages waiting for each phone, and drops the oldest first (B-50); run by `install.sh` and by `ftx_teardown.py` |
 | `ftx_warm.py` | Installed into OpenTAKServer on the TAK host: loads modules and prepares database queries once, before the first phone, so each phone's process starts ready (B-49) |
 | `ftx_team_points.py` | Installed into OpenTAKServer on the TAK host: when someone edits a place in the mission "Team points", passes the new version to everyone without a Send, and leaves every other note private (BB-82). Nothing changes while there is no such mission. |
+| `ftx_chats.py` | Gives a phone that was away the chats it missed, newest 50, oldest first, each once: those to everyone it would have heard, and its own direct ones that were lost on the way. It keeps which chats each phone acknowledged. None of it goes over LoRa. |
 | `ftx_start_points.py` | The administrator's starting points, at most 50: keeps the list, gives new and changed ones to connected phones (`ftx-start-points.service`) and the rest to each phone as it arrives. Somebody's later edit or removal wins, the standby has the list, and none of it goes over LoRa. |
 | `ftx_start_page.py` | The setup page's Starting points step: search and tick places, drop points on the map, then share. For `ftx_setup.py`. |
 | `patch-ots-position.py` | Patches the pinned OpenTAKServer 1.8.4 at install: map positions, GeoChat audience, the callsign report hook, and a new TAK connection waiting for its RabbitMQ channel so a phone's first position cannot leave it receiving nothing. Each patch refuses a source that differs from 1.8.4. |
@@ -97,7 +98,7 @@ change any production decision. Every place it departs from one is listed in
 `test_ftx_clock.py`, `test_ftx_heat.py`, `test_ftx_freeze.py`, `test_ftx_callsign.py`, `test_ftx_channel.py`,
 `test_ftx_warm.py`, `test_ftx_hardware.py`, `test_ftx_parts.py`,
 `test_ftx_team_points.py`, `test_ftx_start_points.py`, `test_ftx_start_page.py`,
-`test_ftx_collect.py`, `test_ftx_halow_hat.py`, `test_ftx_ap.py`,
+`test_ftx_chats.py`, `test_ftx_collect.py`, `test_ftx_halow_hat.py`, `test_ftx_ap.py`,
 `test_ftx_usb_power.py`, `test_ftx_points.py`, `test_ftx_tiles.py`, `test_ftx_places.py` and
 the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`;
 `ftx_browser_tls.bats` and `ftx_install_db.bats` with `bats test/unit`. The end
