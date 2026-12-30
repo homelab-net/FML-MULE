@@ -1159,6 +1159,7 @@ ROOT_STEPS = {
     "wifi-password": "The Wi-Fi password was not changed",
     "disconnect": "The phones were not disconnected",
     "places": "The places were not installed",
+    "places_notes": "Places with notes were not changed",
     "internet": "The MULE was not connected to the internet",
     "reset": "Starting again after a lost mule",
 }
@@ -4072,7 +4073,7 @@ class Wizard:
             parts.append(card(self._pull_html(csrf)))
         if sharper := self.sharper.status(csrf):
             parts.append(card(sharper))
-        if places := self._places_html():
+        if places := self._places_html(csrf):
             parts.append(card(places))
         parts.append(card(self.start_page.summary()))
         parts.append(card(self._own_package_html(csrf)))
@@ -4809,7 +4810,7 @@ class Wizard:
             "gets a copy within a few minutes."
         )
 
-    def _places_html(self) -> str:
+    def _places_html(self, csrf: str = "") -> str:
         """Say what places are here, and how a download now running is going."""
         listed, fetch = ftx_places.read_set(self.places), self.places_fetch
         out = ""
@@ -4836,7 +4837,30 @@ class Wizard:
                 "<p class=hint>People take them from this MULE's page, under "
                 "Places. To change them, add a map area again.</p>"
             )
+            if csrf:
+                out += self._places_notes_html(listed, csrf)
         return f"<h2>Places</h2>{out}" if out else ""
+
+    @staticmethod
+    def _places_notes_html(listed: dict[str, Any], csrf: str) -> str:
+        """Show the switch for places with notes in ATAK and WinTAK (off at first)."""
+        on = listed.get("notes") is True
+        return (
+            "<form method=post action=places-notes>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            f"<input type=hidden name=set value={'off' if on else 'on'}>"
+            "<p>Places with notes in ATAK and WinTAK: "
+            f"<b>{'on' if on else 'off'}</b>. "
+            + (
+                "They take one package for each kind, as iTAK does."
+                if on
+                else "They take all places in one file, as map layers."
+            )
+            + "</p><p class=hint>With it on, each place is a point a person can "
+            "add a note to. A note stays on their own phone until they send it. "
+            "Not yet tried in ATAK or WinTAK.</p>"
+            f"<button>{'Turn it off' if on else 'Turn it on'}</button></form>"
+        )
 
     def start_maps(self, form: dict[str, str]) -> str:
         """Start the maps, the places and then the sharper pictures, as ticked."""
@@ -5628,6 +5652,14 @@ def make_handler(wiz: Wizard) -> type:
                     return self._redirect()
                 if action == "users":
                     return self._send(wiz.users(form))
+                if action == "places-notes":
+                    wiz.request({"places_notes": form.get("set") == "on"})
+                    note = (
+                        "Places with notes in ATAK and WinTAK are being turned "
+                        + ("on" if form.get("set") == "on" else "off")
+                        + ". The other MULEs follow within a few minutes."
+                    )
+                    return self._host(wiz.home(csrf, note))
                 if action == "own-package-remove":
                     ftx_own_package.remove(wiz.own_package)
                     note = "The package is no longer offered."
@@ -6003,6 +6035,17 @@ def main(argv: list[str]) -> int:
                 raise
             report_step(staging, "disconnect", None)
             print("CoT service restarted. Check client reconnection.")
+            return 0
+        if "places_notes" in body:
+            req.unlink(missing_ok=True)
+            try:
+                listed = ftx_places.set_notes(body["places_notes"] is True, a.places)
+            except (OSError, ValueError) as e:
+                print(f"places with notes not changed: {e}", file=sys.stderr)
+                report_step(staging, "places_notes", str(e))
+                return 1
+            report_step(staging, "places_notes", None)
+            print("places with notes:", "on" if listed["notes"] else "off")
             return 0
         if "places" in body:
             req.unlink(missing_ok=True)

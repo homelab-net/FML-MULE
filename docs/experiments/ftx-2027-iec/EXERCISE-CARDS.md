@@ -173,6 +173,9 @@ Changing versions does not invalidate previously issued credentials.
 7. Optional: your own TAK package. On the setup page, **Your own TAK package**,
    **Upload a package** (a `.zip` from ATAK or WinTAK, 50 MB at most). People
    who join are offered it with the layers. Import it on one test phone first.
+8. Optional: places with notes in ATAK and WinTAK, under **Places** on the setup
+   page. Off until you turn it on. Then each kind is its own package, as on iTAK,
+   and a note stays on the phone until its author sends it. Try one phone first.
 
 ### After power loss or a battery swap
 

@@ -1293,6 +1293,13 @@ exercise, with internet.
   less.
 - "(may not be a station)" after a police or fire entry marks a training site, a
   special unit or an office. Help may not be found there.
+- **Places with notes in ATAK and WinTAK** (*simulated only*) is off until you turn
+  it on, under Places on the host page. Off, ATAK takes every kind in one file, as
+  map layers, which cannot take a note. On, ATAK and WinTAK take the same packages
+  of markers iTAK does, one for each kind, so a person can add a note to a place.
+  The other nodes follow within a few minutes. No ATAK or WinTAK has imported them
+  yet, nor TAK Aware or TAKX; the browser map shows no places. Try one phone
+  first, and turn it off again if the markers do not show.
 - Keep the files within the exercise teams. They mix sources with different
   licences.
 - The sources the page names learn roughly where the area is.
@@ -1442,7 +1449,8 @@ offers it, and the person sharing taps **Start** again.
 - **Places (*on Android, seen only on an emulator*, O-24).** On the node's page open
   **Places**.
   - ATAK: **Download all places** (tap **Keep** if Chrome warns), then share
-    `places.zip` from Chrome's Downloads list to ATAK.
+    `places.zip` from Chrome's Downloads list to ATAK. With places with notes on,
+    each kind instead, as for iTAK; WinTAK then takes each kind by Import Manager.
   - iTAK: download each kind, then Layers, the plus sign, Add Mission Package,
     Local Device, and pick the file. One at a time. Show or hide each under
     Layers, Packages.

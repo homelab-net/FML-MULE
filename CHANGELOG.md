@@ -32,6 +32,9 @@ this program needs them visible:
   checked (a zip with a TAK manifest, nothing that leaves the package, 50 MB at most),
   copied to the standby, and offered to people who join (unit tests; no TAK app has
   imported one yet).
+- Places with notes in ATAK and WinTAK: off until the administrator turns it on. Then both
+  get one package of markers for each kind, as iTAK does, and a note stays on the phone
+  until its author sends it (unit tests; not tried in ATAK or WinTAK).
 
 ### Joining
 
