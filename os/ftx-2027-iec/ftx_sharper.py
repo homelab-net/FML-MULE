@@ -418,14 +418,18 @@ def square(
     get: Callable[..., bytes] = _get,
     sleep: Callable[[float], None] = time.sleep,
     workers: int = WORKERS,
+    stopped: Callable[[], bool] = lambda: False,
 ) -> list[Tile]:
     """Return every tile of one square; empty where there is no photo.
 
-    Raises OSError or ValueError once TRIES are used up.
+    Raises OSError or ValueError once TRIES are used up, or when stopped, which is
+    asked before each request: a slow service can take minutes for one square.
     """
 
     def tried(ask: Callable[[], Any]) -> Any:  # noqa: ANN401
         for left in range(TRIES - 1, -1, -1):
+            if stopped():
+                raise InterruptedError("stopped")  # an OSError
             try:
                 return ask()
             except (OSError, ValueError, KeyError):
@@ -515,14 +519,14 @@ class Sharpen:
         request: Callable[[dict[str, Any]], None],
         waiting: Callable[[], bool],
         free_bytes: Callable[[], int],
-        make: Callable[[Cell], list[Tile]] = square,
+        make: Callable[[Cell], list[Tile]] | None = None,
         sleep: Callable[[float], None] | None = None,
     ) -> None:
         """Set up; start() runs it. waiting() is whether a root step is queued."""
         self.plan, self.staging, self.maps_dir = plan, staging, maps_dir
         self.request, self.waiting, self.free_bytes = request, waiting, free_bytes
-        self.make = make
         self._stop = threading.Event()
+        self.make = make or (lambda c: square(c, stopped=self._stop.is_set))
         self.full = False  # the pictures have reached the plan's limit
         self.sleep = sleep or (lambda s: self._stop.wait(s) and None)
         self.pause = sleep or time.sleep  # one that Stop does not cut short
@@ -546,8 +550,12 @@ class Sharpen:
         self.state["running"] = True
         threading.Thread(target=self.run, daemon=True).start()
 
+    def stopping(self) -> bool:
+        """Whether Stop was pressed and the last request is still being answered."""
+        return bool(self.state["running"]) and self._stop.is_set()
+
     def stop(self) -> None:
-        """Stop after this square, for good: a restart does not go on."""
+        """Stop with this request, for good: a restart does not go on."""
         self._stop.set()
         (self.staging / PLAN).unlink(missing_ok=True)
 
@@ -608,6 +616,8 @@ class Sharpen:
             try:
                 tiles = self.make(cell)
             except (OSError, ValueError, KeyError) as e:
+                if self._stop.is_set():
+                    break
                 fails += 1
                 # HTTPError is an OSError too, but the service did answer.
                 away = isinstance(e, OSError) and not isinstance(

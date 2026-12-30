@@ -197,7 +197,9 @@ class SharperPage:
         """Say how it is going, with one button for what can be done now."""
         hidden = f"<input type=hidden name=csrf value={csrf}>"
         job = self.job
-        if job and job.state["running"]:
+        if job and job.stopping():
+            out = "<p>Stopping. This can take a minute. Finished pictures are kept.</p>"
+        elif job and job.state["running"]:
             s = job.state
             done, matter = s["done"], s["matter"]
             first = (
