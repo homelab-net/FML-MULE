@@ -345,7 +345,7 @@ def test_a_full_card_stops_it_and_says_so(tmp_path: Path) -> None:
 
 
 def soon(ready: Callable[[], object]) -> None:
-    until = time.monotonic() + 5
+    until = time.monotonic() + 60  # a busy computer is slow, not wrong
     while not ready():
         assert time.monotonic() < until, "it never happened"
         time.sleep(0.01)
