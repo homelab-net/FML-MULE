@@ -1350,6 +1350,12 @@ counts as one person watching.
 There is no sound and the node records nothing, but someone who watches can
 record their own screen. Anyone on the exercise Wi-Fi can watch.
 
+The TAK apps' video list holds the live camera and nothing else. Clips that a test
+or an app once added to OpenTAKServer never appear there: on 2026-12-30 old test
+clips stood beside the live camera in iTAK and looked live (`SIMULATED` with
+OpenTAKServer 1.8.4's own code; untested in ATAK, iTAK, WinTAK, TAK Aware and TAKX
+since the change).
+
 A new install brings the video program. `install.sh --configure` downloads
 nothing, so a node updated that way shows **Live video: not installed**. To add
 it, download the file `ftx_freeze.py` names for this node (`mediamtx_v...`), check

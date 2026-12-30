@@ -490,7 +490,7 @@ def test_tak_apps_list_the_camera_only_while_it_is_on(tmp_path: Path) -> None:
         "\ndef video():\n" + listing.OLD + "\ndef get_videos():\n" + listing.OLD_JSON
     )
     out = listing.patch(source)
-    assert listing.patch(out) == out and out.count("*ftx_live_camera()") == 2
+    assert listing.patch(out) == out and out.count("videos = ftx_live_camera()") == 2
     asked = SimpleNamespace(url_root="https://ots.example.lan:8443/")
     space: dict[str, Any] = {"json": json, "urlparse": urlparse, "request": asked}
     exec(listing.MARKER, space)  # noqa: S102
@@ -511,3 +511,37 @@ def test_tak_apps_list_the_camera_only_while_it_is_on(tmp_path: Path) -> None:
     assert shown["feeds"][0]["url"] == url
     with pytest.raises(ValueError, match="differs"):
         listing.patch("import json\n")
+
+
+def test_tak_apps_list_live_cameras_only_never_old_clips(tmp_path: Path) -> None:
+    """2026-12-30: test clips stood in iTAK's video list beside the live camera."""
+    head = "import json\nfrom urllib.parse import urlparse\nimport types as request\n"
+    pinned = (
+        f"{head}\ndef video():\n    if True:\n        if True:\n{listing.OLD}"
+        "                return list(videos)\n"
+        f"\ndef get_videos():\n{listing.OLD_JSON}    return list(videos)\n"
+    )
+    clip = SimpleNamespace(xml="<feed><alias>test clip</alias></feed>")
+    database = SimpleNamespace(
+        session=SimpleNamespace(
+            execute=lambda _q: SimpleNamespace(scalars=lambda: iter([clip]))
+        ),
+        select=lambda _model: None,
+    )
+    v.write(tmp_path, True)
+    setting = str(tmp_path / "video.json")
+    earlier = pinned.replace(listing.OLD, listing.EARLIER).replace(
+        listing.OLD_JSON, listing.EARLIER_JSON
+    )
+    earlier = earlier.rstrip() + "\n" + listing.MARKER
+    for source in (pinned, earlier):
+        out = listing.patch(source)
+        assert listing.patch(out) == out
+        space: dict[str, Any] = {"db": database, "VideoStream": None, "Element": str}
+        exec(out.replace('="/etc/fml-ftx/video.json"', f'="{setting}"'), space)  # noqa: S102
+        space["request"] = SimpleNamespace(url_root="https://ots.example.lan/")
+        for listed in (space["video"](), space["get_videos"]()):
+            assert clip not in listed
+            assert [entry.to_marti_json(None)["alias"] for entry in listed] == [v.TITLE]
+    v.write(tmp_path, False)
+    assert space["video"]() == [] and space["get_videos"]() == []

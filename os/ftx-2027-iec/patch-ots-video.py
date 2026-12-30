@@ -5,6 +5,12 @@ those: it is there while the administrator has video on (ftx_video.py), and a ho
 that takes over must list it too. So it is added as the list is made. The app gets the
 name it used for this server, and plays HLS from the portal: iTAK 2.12.3 (a real
 iPhone), WinTAK 5.8.0.147 and ATAK 5.5.1.8 (an emulator) did so on 2026-12-29.
+
+The list holds the live camera and nothing else (Program Owner, 2026-12-30: "The TAK
+video list holds live cameras only"). On 2026-12-30 test clips stood in iTAK's list
+beside the live camera, and looked live. The database's entries are whatever a TAK app
+or a test once added, and nothing says whether one is live, so none is listed.
+Recordings are never in the database (ftx_recordings.py).
 """
 
 from __future__ import annotations
@@ -17,7 +23,12 @@ NAME = "blueprints/marti_api/video_marti_api.py"
 OLD = """                videos = db.session.execute(db.select(VideoStream)).scalars()
                 videoconnections = Element("videoConnections")
 """
-NEW = """                videos = [
+NEW = """                # FTX: the live camera only. Old clips never look live.
+                videos = ftx_live_camera()
+                videoconnections = Element("videoConnections")
+"""
+#: What the patch of 2026-12-29 put there. An update finds it and changes it.
+EARLIER = """                videos = [
                     *db.session.execute(db.select(VideoStream)).scalars(),
                     *ftx_live_camera(),
                 ]
@@ -29,7 +40,12 @@ OLD_JSON = """    videos = db.session.execute(db.select(VideoStream)).scalars()
 
     video_connections = {"videoConnections": []}
 """
-NEW_JSON = """    videos = [
+NEW_JSON = """    # FTX: the live camera only. Old clips never look live.
+    videos = ftx_live_camera()
+
+    video_connections = {"videoConnections": []}
+"""
+EARLIER_JSON = """    videos = [
         *db.session.execute(db.select(VideoStream)).scalars(),
         *ftx_live_camera(),
     ]
@@ -78,6 +94,10 @@ def ftx_live_camera(setting="/etc/fml-ftx/video.json"):
 def patch(source: str) -> str:
     """Add the entry once; refuse a file that is not the pinned one."""
     if MARKER in source:
+        # Patched before: by this patch, or by the one that also kept the database's.
+        source = source.replace(EARLIER, NEW).replace(EARLIER_JSON, NEW_JSON)
+        if source.count(NEW) != 1 or source.count(NEW_JSON) != 1:
+            raise ValueError("patched OTS video source differs")
         return source
     needs = "\nimport json\n", "\nfrom urllib.parse import urlparse\n", " request\n"
     if (

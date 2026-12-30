@@ -60,6 +60,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-119 | Serious | Ticked places did not count in the order of the sharper pictures |
 | [x] | BB-120 | Blocker | An iPhone could raise an emergency over LoRa but not end it |
 | [ ] | BB-121 | Blocker | The LoRa gateway stopped for three minutes, twice in one day |
+| [x] | BB-140 | Serious | Old test clips stood in the TAK video list and looked live |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1037,3 +1038,19 @@ and "7 h ago" beside their names.
 - **Cause:** open. The suspect and what speaks for it are in
   [the handoff](FINAL-SPRINT-HANDOFF.md#the-freeze-in-detail).
 - **Fix:** open, part 1 of [the final sprint](FINAL-SPRINT.md).
+
+## BB-140: Old test clips stood in the TAK video list and looked live
+
+- **What the person would see:** iTAK's list from the server held test clips beside
+  **Live camera**. Someone could open an old clip and take it for what is happening now.
+- **Evidence:** the Program Owner's iPhone, iTAK 2.12.3, 2026-12-30
+  ([the handoff](FINAL-SPRINT-HANDOFF.md#what-the-iphone-session-of-2026-12-30-showed)).
+- **Cause:** `patch-ots-video.py` added the live camera to OpenTAKServer's own list, which
+  holds every video a test or a TAK app ever added to its database. Nothing there says
+  whether one is live.
+- **Fix:** both lists, `/Marti/vcm` and `/Marti/api/video`, hold the live camera and nothing
+  else (Program Owner, 2026-12-30: "The TAK video list holds live cameras only"). A node
+  patched before is changed on its next install.
+- **Retest:** `test_tak_apps_list_live_cameras_only_never_old_clips`, which fails without the
+  fix, runs both lists with a clip in a fake database, on the pinned source and on a source
+  patched the old way. Not retested in ATAK, iTAK, WinTAK, TAK Aware or TAKX.

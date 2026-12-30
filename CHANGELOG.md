@@ -14,6 +14,11 @@ this program needs them visible:
 
 ## Unreleased
 
+### Live video
+
+- The TAK apps' video list holds the live camera only. Old test clips no longer stand
+  beside it looking live (BB-140, unit test on OpenTAKServer 1.8.4's own code).
+
 ### Emergencies over LoRa
 
 - An iPhone's cancel of an emergency now crosses LoRa. iTAK gives it the same time as the
