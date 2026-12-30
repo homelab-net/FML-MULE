@@ -21,6 +21,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "os" / "ftx-2027-iec"))
+import ftx_places  # noqa: E402
 import ftx_points  # noqa: E402
 import ftx_sharper as sh  # noqa: E402
 import ftx_sharper_page as pg  # noqa: E402
@@ -72,10 +73,13 @@ def test_every_kind_on_the_setup_page_has_a_say() -> None:
 def test_the_ticked_places_are_read_from_the_installed_lists(tmp_path: Path) -> None:
     kind = ftx_points.BY_ID["hospitals"]
     place = ftx_points.Place("1", "Test", *HOSPITAL, "x")
-    (tmp_path / "hospitals.kml").write_text(
+    # The name ftx_places.py installs it by, "1-hospitals.kml". This test once made up
+    # its own, and no ticked place counted (virtual node, 2026-12-29, BB-119).
+    named = ftx_places._named(kind, b"")["file"]
+    (tmp_path / named).write_text(
         ftx_points.kml(kind, [place], "2027-01-01", "here"), "utf-8"
     )
-    (tmp_path / "fuel.kml").write_text("damaged")
+    (tmp_path / ftx_points.file_name(ftx_points.BY_ID["fuel"])).write_text("damaged")
     assert sh.chosen_places(tmp_path) == {"hospitals": [HOSPITAL]}
 
 

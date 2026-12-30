@@ -45,6 +45,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import ftx_points
+
 Cell = tuple[int, int]
 Box = tuple[float, float, float, float]
 Spot = tuple[float, float]
@@ -226,7 +228,8 @@ def chosen_places(folder: Path) -> dict[str, list[Spot]]:
     out = {}
     for kind in WEIGHTS:
         try:
-            out[kind] = kml_spots((folder / f"{kind}.kml").read_text("utf-8"))
+            name = ftx_points.file_name(ftx_points.BY_ID[kind])
+            out[kind] = kml_spots((folder / name).read_text("utf-8"))
         except (OSError, ValueError, ET.ParseError):
             continue
     return out
