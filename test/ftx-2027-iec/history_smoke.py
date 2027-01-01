@@ -196,8 +196,10 @@ def main() -> int:
     author, sender = join("sender")
     recipient, receiver = join("receiver")
     member, peer = join("peer")
+    # The TAK-style map's switch is off in the lab, and access always says so (B-111).
     if request(receiver, CHAT + "access") != {
-        "actions": ["check-in", "send", "receive", "history"]
+        "actions": ["check-in", "send", "receive", "history"],
+        "tak_map": False,
     }:
         raise RuntimeError("unexpected access projection")
     contacts = request(sender, CHAT + "chat/contacts")["contacts"]

@@ -80,6 +80,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-186 | Minor | A teardown test read the real voice folder and failed when not root |
 | [x] | BB-187 | Minor | The compiled browser check asked its anonymous question with a client that does not trust the node |
 | [x] | BB-188 | Minor | A white team would be drawn black on the TAK-style browser map |
+| [x] | BB-189 | Minor | Two checks of the TAK-style map broke on GitHub: a page script and the history smoke |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1418,3 +1419,16 @@ and "7 h ago" beside their names.
   name it does not know. The arrows of the map with the switch off are as before.
   `people are circles in their team colour with ATAK's role letter` fails without it.
 - **Retest:** V-77, with one phone on the team White.
+
+## BB-189: Two checks of the TAK-style map broke on GitHub
+
+- **What the person would see:** nothing; GitHub's page job and offline history job failed on
+  `85d527e0`.
+- **Cause:** the page check's own script declared `const top` at the top of a page. In a
+  browser `window.top` cannot be declared again, so the whole script stopped and the check
+  reported the switches' empty box as a TAK-style part on the map that had the switch off.
+  Node, where the script was tried, has no `window.top`. Separately, `history_smoke.py`
+  compared the browser access reply exactly, and the reply now always says `tak_map`.
+- **Fix:** the script's name is `topLeft`; the smoke expects `"tak_map": false`, the
+  switch's default. Only test files changed.
+- **Retest:** GitHub's jobs on the next push.

@@ -307,7 +307,8 @@ LEAFLET = """body{margin:0}.leaflet-container{position:relative;overflow:hidden}
 #: Builds the parts with the map's own functions (patch-ots-map.mjs) and made-up people.
 TAK_SCRIPT = """
 const state = document.body.dataset.state;
-const top = document.querySelector('.leaflet-top.leaflet-left');
+// Not "top": a page's global const may not reuse window.top, which is not configurable.
+const topLeft = document.querySelector('.leaflet-top.leaflet-left');
 const bottom = document.querySelector('.leaflet-bottom.leaflet-left');
 const now = Date.now();
 function control(tag, classes, parent) {
@@ -326,13 +327,13 @@ function tool(name, label, open) {
   details.open = open;
   return panel;
 }
-const link = control('div', 'ftx-connection', top);
+const link = control('div', 'ftx-connection', topLeft);
 link.dataset.connected = 'true';
 link.textContent = 'Connected';
 tool('chat', 'Chat', false);
 tool('location', 'Share location', false);
 if (state !== 'off') {
-  const north = control('div', 'ftx-north', top);
+  const north = control('div', 'ftx-north', topLeft);
   north.setAttribute('role', 'img');
   north.setAttribute('aria-label', 'North is up');
   north.textContent = 'N';
