@@ -158,8 +158,14 @@ def group_chat_xml(
     message: str,
     now: datetime,
     recipient: tuple[str, str] | None = None,
+    point: tuple[str, str] | None = None,
 ) -> str:
-    """Encode a server-authored broadcast or direct GeoChat without location."""
+    """Encode a server-authored broadcast or direct GeoChat.
+
+    Without a location unless point (latitude, longitude) is given: a TAK app makes
+    the sender a contact at this point, and iTAK moves the map there when it is
+    opened (BB-138).
+    """
     room, room_label = recipient or ("All Chat Rooms", "All Chat Rooms")
     message_id = str(uuid4())
     timestamp = now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -180,7 +186,8 @@ def group_chat_xml(
             "stale": stale,
         },
     )
-    SubElement(event, "point", lat="0", lon="0", hae="0", ce="9999999", le="9999999")
+    lat, lon = point or ("0", "0")
+    SubElement(event, "point", lat=lat, lon=lon, hae="0", ce="9999999", le="9999999")
     detail = SubElement(event, "detail")
     chat = SubElement(
         detail,

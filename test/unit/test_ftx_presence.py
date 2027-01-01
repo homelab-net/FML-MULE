@@ -441,3 +441,22 @@ def test_the_parser_answers_after_the_message_is_routed() -> None:
     compile(result, "synthetic-parser.py", "exec")
     route = result[: result.index("    def on_message")]
     assert route.rindex("answer_away") > route.rindex("publish(exchange='groups')")
+
+
+def test_the_answer_stands_where_the_writer_is_never_at_0_0(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """iTAK moves the map to a contact's point when it is opened (BB-138).
+
+    The answer's sender is a contact in iTAK too, so it carries the point of the
+    message it answers. A writer whose app does not know where it is gets none.
+    """
+    monkeypatch.setattr(pr, "_answered", {})
+    (sent,) = _answers(monkeypatch, People())
+    answer = ET.fromstring(json.loads(sent["body"])["cot"])  # noqa: S314 (ours)
+    point = answer.find("point")
+    assert (point.get("lat"), point.get("lon")) == ("39.2", "-98.4")
+    for nowhere in ('lat="0" lon="0"', 'lat="0.0" lon="-0.0"', 'lat="91" lon="0"'):
+        monkeypatch.setattr(pr, "_answered", {})
+        xml = TO_UID.replace('lat="39.2" lon="-98.4"', nowhere)
+        assert _answers(monkeypatch, People(), xml) == []

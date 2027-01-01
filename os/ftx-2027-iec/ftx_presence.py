@@ -258,6 +258,22 @@ _answered_lock = threading.Lock()
 MOST_ANSWERED = 2000
 
 
+def known_point(xml: str) -> tuple[str, str] | None:
+    """Return a message's latitude and longitude as sent, or None for none known.
+
+    A phone that does not know where it is sends 0, 0.
+    """
+    try:
+        point = ET.fromstring(xml).find("point")  # noqa: S314 (parsed by the server)
+        lat, lon = point.attrib["lat"], point.attrib["lon"]
+        at = (float(lat), float(lon))
+    except (ET.ParseError, AttributeError, KeyError, ValueError):
+        return None
+    if not (abs(at[0]) <= 90 and abs(at[1]) <= 180) or at == (0.0, 0.0):
+        return None
+    return lat, lon
+
+
 def dests(xml: str) -> tuple[str, str, list[tuple[str, str]]]:
     """Return (writer's callsign, chat id, [(uid, callsign)]) of a direct chat."""
     try:
@@ -310,10 +326,16 @@ def answer_away(
 
     Once for each absence, not on every message. Not to the LoRa gateway's people,
     whose answer would take radio time, nor to a browser, whose list already says
-    "(away)", nor about someone the writer's groups would not let them see.
+    "(away)", nor about someone the writer's groups would not let them see. It stands
+    where the message was written, and there is none for a message at no place:
+    the answer's sender is a contact in the TAK app, which iTAK would show at 0, 0
+    and move the map to (BB-138).
     """
     callsign, _, to = dests(xml)
     if not to or not writer or writer.startswith((BROWSER, GATEWAY)):
+        return 0
+    at = known_point(xml)
+    if at is None:
         return 0
     if build is None:
         from opentakserver.ftx_browser_position import group_chat_xml as build
@@ -341,6 +363,7 @@ def answer_away(
             AWAY_ANSWER.format(callsign=name),
             now or datetime.now(UTC),
             (writer, callsign or me[1]),
+            at,
         )
         channel.basic_publish(
             exchange="",

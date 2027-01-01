@@ -768,11 +768,14 @@ grey. A message sent to them waits and arrives when they connect. Whoever writes
 gets one answer from **MULE**, "BRAVO is away. They get your message when they return.",
 once for each absence, not on every message (BB-137, `ftx_presence.answer_away`, *unit tests
 only*). Not to someone writing by LoRa, whose answer would take radio time, nor to the
-browser map, whose list already says so. The browser map's list
+browser map, whose list already says so, nor to a message sent from no place (BB-184):
+the answer stands where the writer's message was written, since a TAK app may list MULE as
+a contact at that point and iTAK moves the map there when it is opened. The browser map's
+list
 says "(away, last here 18:05)", and "(by LoRa)" for someone who is reached by radio.
 Blocked people are left out, and each person still sees only whom their groups allow.
 *Untested:* how iTAK, WinTAK, TAK Aware and TAKX show someone who is away, and the answer
-in every app: it comes from a sender named MULE with no place of its own, and whether an
+in every app: it comes from a sender named MULE, at the writer's own place, and whether an
 app then lists MULE as a contact is not known. The browser map no longer draws anyone at
 0, 0 (BB-138); in iTAK, opening a contact with no place moved the map to 0, 0, which is
 iTAK's own.

@@ -59,6 +59,9 @@ this program needs them visible:
 
 ### Small items of the final sprint
 
+- The answer "BRAVO is away" stands where the writer's message was written, never at 0, 0,
+  where iTAK would move the map when it is opened; a message at no place gets none (BB-184,
+  `SIMULATED`; untested in every TAK app).
 - The administrator's own TAK package is offered in step 3, **Layers**, of the join page
   and the connection page, also on a node with no places (B-96, `SIMULATED`; untested in
   every TAK app).

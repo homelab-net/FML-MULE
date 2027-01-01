@@ -1228,8 +1228,10 @@ and "7 h ago" beside their names.
   or from a chat without a place. Opening it is iTAK's own; the people shown when someone
   is away already leave out 0, 0 (`as_away`).
 - **Fix, partly:** the browser map no longer draws anyone at 0, 0 (`knownFix`,
-  `patch-ots-map.mjs`, in the next build). iTAK's own behaviour is not in reach: a
-  hypothesis, not confirmed by a second look.
+  `patch-ots-map.mjs`, in the next build). iTAK's own behaviour is not in reach, but
+  what the node sends it is: the "is away" answer stands where the writer's message was
+  written, and none goes for a message at no place (BB-184). A chat from the browser map
+  by someone who shared no place, and a chat from LoRa, still stand at 0, 0 (B-110).
 - **Retest:** `SIMULATED`, `patch-ots-map.test.mjs`. iTAK open, validation part B.
 
 ## BB-140: Old test clips stood in the TAK video list and looked live
@@ -1313,3 +1315,17 @@ and "7 h ago" beside their names.
 - **Retest:** `SIMULATED`, in part. Two unit tests of the new parts of the check fail
   without them. The check itself needs the rebuilt browser map (`patchLogin`) and runs in
   GitHub's job; it was not run here, since Chromium is not on this machine.
+
+## BB-184: The "is away" answer stood at 0, 0
+
+- **What the person would see:** in iTAK, opening **MULE**, the sender of "BRAVO is away",
+  moves the map to the sea off Africa (as BB-138).
+- **Evidence:** part 2's report: the answer is a chat built without a place. Not seen on a
+  phone yet.
+- **Cause:** `group_chat_xml` puts every chat the server writes at 0, 0, and a TAK app makes
+  its sender a contact at that point.
+- **Fix:** the answer carries the point of the message it answers, the writer's own. A
+  message at no place (0, 0, or off the globe) gets no answer; the person away is still
+  shown as away. `ftx_presence.known_point`, `group_chat_xml(point=...)`.
+- **Retest:** `SIMULATED`. `test_the_answer_stands_where_the_writer_is_never_at_0_0` fails
+  without the fix. Not tried in ATAK, iTAK, WinTAK, TAK Aware or TAKX.
