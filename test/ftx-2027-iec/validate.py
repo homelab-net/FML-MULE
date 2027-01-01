@@ -737,8 +737,11 @@ def check_mule(run: Runner, voice_here: bool | None = None) -> list[Finding]:
     if not facts:
         return [Finding("node.json", FAIL, "not readable: is this a MULE? try --sudo")]
     out = [Finding("node", PASS, f"{facts['node']}, role {facts['role']}")]
-    rc, rev = run(["git", "-C", REPO, "rev-parse", "--short=10", "HEAD"])
-    out.append(Finding("version", PASS if not rc else NOT_RUN, rev.strip() or "no git"))
+    # install.sh copies the version without its .git and writes the commit here.
+    rc, rev = run(["cat", f"{REPO}/COMMIT"])
+    known = not rc and re.fullmatch(r"[0-9a-f]{40}", rev.strip())
+    version_row = Finding("version", PASS, rev.strip()[:10])
+    out.append(version_row if known else Finding("version", FAIL, "no COMMIT file"))
     units = installed_units()
     role = "authority" if facts["role"] == "authority" else "client"
     names = [*units["all"], *units[role], *SPRINT_UNITS]
