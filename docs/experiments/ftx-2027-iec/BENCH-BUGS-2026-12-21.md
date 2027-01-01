@@ -1262,3 +1262,18 @@ and "7 h ago" beside their names.
   `tools/validate-docs.sh` check 28 fails any test file that skips without the client and is
   not in that job. The check was seen to fail with the two files missing.
 - **Retest:** `SIMULATED`. All three files pass with the client (60 tests, none skipped).
+
+## BB-181: The failover twin stopped at its first heartbeat
+
+- **What the person would see:** nothing on a node. GitHub's LoRa job failed, so the check
+  that the standby hears the host and takes over did not run.
+- **Evidence:** the LoRa job on 7acc9d1e: `'Gateway' object has no attribute 'for_radio'`.
+  Seen again here against two simulated radios before the fix.
+- **Cause:** `failover-twin.py` and `dm-twin.py` made their gateways without `__init__`
+  and set a few parts by hand. Part 1 sends every packet through the radio's queue, which
+  `__init__` makes, so the twin's gateway had none. The node's own gateway always has it.
+- **Fix:** both twins build their gateways as the node does. A unit test fails if any twin
+  makes a gateway without `__init__`; it was seen to fail on both twins first.
+- **Retest:** `SIMULATED`. The unit test passes. Here, the twin now sends the heartbeat to
+  the radio; the two simulated radios on this machine did not hear each other, so the full
+  twin is left to GitHub's LoRa job.

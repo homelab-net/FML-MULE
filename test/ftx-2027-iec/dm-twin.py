@@ -235,10 +235,12 @@ async def run(gw: Any, tcp: Any, pub: Any) -> int:  # noqa: ANN401
     g.tr.own_endpoint = f"127.0.0.1:{gw_port}:tcp"
 
     # Node A's side, sending as its gateway would.
-    a_args = SimpleNamespace(uid="twin-gw-a", room=["All Chat Rooms"])
-    ga = gw.Gateway.__new__(gw.Gateway)
-    ga.a, ga.iface, ga.ch, ga.stats = a_args, ra, 0, {"to_lora": 0, "refused": 0}
-    ga.for_radio, ga.radio_sent = [], float("-inf")
+    # Built as the node builds it (BB-181), not with hand-picked parts.
+    a_args = SimpleNamespace(
+        uid="twin-gw-a", room=["All Chat Rooms"], lora_format="tak", pli_interval=60.0
+    )
+    ga = gw.Gateway(a_args)
+    ga.iface, ga.ch = ra, 0
 
     # The phone: a direct port of its own, and its SA naming it.
     phone_got: list[bytes] = []
