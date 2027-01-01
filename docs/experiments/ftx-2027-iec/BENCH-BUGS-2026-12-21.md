@@ -1247,3 +1247,18 @@ and "7 h ago" beside their names.
 - **Retest:** `test_tak_apps_list_live_cameras_only_never_old_clips`, which fails without the
   fix, runs both lists with a clip in a fake database, on the pinned source and on a source
   patched the old way. Not retested in ATAK, iTAK, WinTAK, TAK Aware or TAKX.
+
+## BB-180: Three radio tests ran nowhere
+
+- **What the person would see:** nothing. The tests of the emergency answer's priority, the
+  LoRa load and remote users skip without the Meshtastic client, and the only job that has
+  the client did not run them, so a break in them would not have been noticed.
+- **Evidence:** GitHub's Python job on 7acc9d1e failed
+  `test_the_answer_goes_behind_emergencies_and_ahead_of_chat` for want of the client.
+- **Cause:** `test_tak_alerts.py` needed the client without asking for it, and
+  `test_tak_alerts.py`, `test_lora_load.py` and `test_remote_users.py` were not in the LoRa
+  job's list of radio tests, which fails on any skip (BB-100).
+- **Fix:** the test skips without the client, the three files are in the LoRa job, and
+  `tools/validate-docs.sh` check 28 fails any test file that skips without the client and is
+  not in that job. The check was seen to fail with the two files missing.
+- **Retest:** `SIMULATED`. All three files pass with the client (60 tests, none skipped).

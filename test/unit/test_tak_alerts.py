@@ -341,6 +341,7 @@ def test_an_emergency_from_tak_gets_no_answer_on_lora() -> None:
 
 
 def test_the_answer_goes_behind_emergencies_and_ahead_of_chat() -> None:
+    pytest.importorskip("meshtastic")  # encode() needs the client's protobufs
     assert gw.ALERT_PRIORITY > gw.PRIORITY_ANSWER > gw.PRIORITY_MEDEVAC
     assert gw.PRIORITY_MEDEVAC > gw.PRIORITY_CHAT
     g = gw.Gateway(NS(uid=GW_UID, room=[ROOM], lora_format="tak", pli_interval=60.0))
