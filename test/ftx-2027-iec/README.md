@@ -40,6 +40,14 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   is lost, or if a service stops when no fault is running. Memory, database
   and log sizes are sampled each minute and projected to a 12-hour day. Its
   own CI scenario; `test_ftx_soak.py` tests what it decides.
+- `validate.py` goes with the validation test, `docs/experiments/ftx-2027-iec/VALIDATION-TEST.md`
+  (final sprint, part 7). `sim` runs part A, the unit and script tests of each part, and says
+  PASS, FAIL or NOT RUN for each with its counts; a skipped test is never counted as passed.
+  `mule` is a read-only check of a real node over SSH; every command passes `read_only` first.
+  `watch V-NN` watches one step while a person does it. `record` notes a step done by hand, and
+  `report` makes one page with the version and the date. It takes passwords and positions out
+  of all it prints. Only V-32 writes: two test accounts, removed again. `test_validate.py` tests
+  it against a fake node that refuses anything but a read.
 - `range_log.py` is for the outdoor range walk (O-26), not CI. One of our radios stays put and
   records how strongly it hears another of ours being carried around it. It then estimates where
   the one that stayed is, and how far off that was. It records only the radios named, never
