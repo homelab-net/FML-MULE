@@ -14,6 +14,21 @@ this program needs them visible:
 
 ## Unreleased
 
+### The standby takes the browser map of an update
+
+- `install.sh --configure` installs the map given with `--browser-ui` on a standby too. Before,
+  a takeover served the old map (BB-190). `SIMULATED`: two virtual nodes.
+
+### The validation test names the version a node runs
+
+- `validate.py mule` reads the `COMMIT` file, because an installed node has no `.git`
+  (BB-191). `SIMULATED`: a virtual node.
+
+### A switch on the setup page shows its new state
+
+- TAK-style map, live video, recordings and voice: the page that follows the button waits for
+  the change, at most 4 seconds, so its card no longer shows the old state (BB-192).
+
 ### The onboarding test reads a refusal again
 
 - `onboarding_run.py` reads the join page's reason with its `role=alert` (BB-193).

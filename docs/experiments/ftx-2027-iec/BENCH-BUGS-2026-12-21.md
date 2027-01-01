@@ -81,6 +81,9 @@ them. A **minor** one is an annoyance.
 | [x] | BB-187 | Minor | The compiled browser check asked its anonymous question with a client that does not trust the node |
 | [x] | BB-188 | Minor | A white team would be drawn black on the TAK-style browser map |
 | [x] | BB-189 | Minor | Two checks of the TAK-style map broke on GitHub: a page script and the history smoke |
+| [x] | BB-190 | Serious | An update gave the new browser map to the host only, so a takeover brought the old one back |
+| [x] | BB-191 | Minor | The validation test could not tell which version a node runs |
+| [x] | BB-192 | Minor | A switch on the setup page still showed its old state after it was pressed |
 | [x] | BB-193 | Minor | The onboarding test called two correct refusals faults |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
@@ -1435,6 +1438,43 @@ and "7 h ago" beside their names.
 - **Fix:** the script runs inside a function, and `top` is `topLeft`; the smoke expects
   `"tak_map": false`, the switch's default. Only test files changed.
 - **Retest:** GitHub's jobs on the next push.
+
+## BB-190: An update gave the new browser map to the host only
+
+- **What the person would see:** after a takeover, the older browser map: no voice, no
+  TAK-style map and the old menus, with nothing saying why.
+- **Evidence:** two virtual nodes updated from `aea2b1538` to `f041f7980` with
+  `--browser-ui`, 2027-01-01. The host had `ftx-browser-map-3`, the standby still had
+  `ftx-browser-map-2`.
+- **Cause:** `install.sh --configure` installs the map in the host's part of the script. A
+  standby skips that part, and the archive it was given, without a word. The takeover runs
+  with no internet and keeps the pages it finds.
+- **Fix:** a standby installs the archive it is given.
+- **Retest:** `test_a_standby_takes_the_map_it_is_given`, which fails without the fix.
+
+## BB-191: The validation test could not tell which version a node runs
+
+- **What the person would see:** `version: NOT RUN, no git` on every node, so a report would
+  not say what was tested. The guide also sent people to a folder without the program.
+- **Evidence:** `validate.py mule --local` on a virtual node, 2027-01-01.
+- **Cause:** the program asked git. `install.sh` copies the version to `/opt/fml-ftx/repo`
+  without its `.git` and without `test/ftx-2027-iec`, and writes the commit to `COMMIT`. The
+  test's fake node answered git, which no real node does.
+- **Fix:** the program reads `COMMIT`, and a missing one is a FAIL. The guide names
+  `/opt/fml-ftx/src`.
+- **Retest:** `test_a_healthy_node_passes_and_every_command_only_reads`, which fails without the
+  fix. `SIMULATED`, on the same virtual node.
+
+## BB-192: A switch on the setup page still showed its old state after it was pressed
+
+- **What the person would see:** "The TAK-style map is on" above a card that said "TAK-style
+  map: off", with a button to turn it on. They would press it again.
+- **Evidence:** a browser on a virtual node, 2027-01-01.
+- **Cause:** the page was made at once, and root writes the switch a moment later. Live video,
+  recordings and voice work the same way.
+- **Fix:** the page waits for the new state, at most 4 seconds (`Wizard.wait_switch`).
+- **Retest:** `test_a_switch_shows_its_new_state_on_the_next_page`, which fails without the fix.
+  `SIMULATED`.
 
 ## BB-193: The onboarding test called two correct refusals faults
 
