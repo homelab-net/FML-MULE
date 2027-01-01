@@ -71,6 +71,11 @@ them. A **minor** one is an annoyance.
 | [x] | BB-137 | Serious | A message to someone away gave no sign that it waits |
 | [ ] | BB-138 | Minor | Opening a contact with no place moved the map to 0, 0 |
 | [x] | BB-140 | Serious | Old test clips stood in the TAK video list and looked live |
+| [x] | BB-180 | Serious | Three radio tests ran nowhere |
+| [x] | BB-181 | Serious | The failover twin stopped at its first heartbeat |
+| [x] | BB-182 | Minor | The pinned Pillow had no wheel the arm64 check accepts |
+| [ ] | BB-183 | Serious | The browser check still signed a participant in on OpenTAKServer's page |
+| [x] | BB-184 | Minor | The "is away" answer stood at 0, 0 |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1299,7 +1304,8 @@ and "7 h ago" beside their names.
 - **What the person would see:** nothing on a node. GitHub's WAN-independent data flow job
   failed at stage `itak-anonymous` on every screen size, and then at "halow stopped
   recovery failed".
-- **Evidence:** that job on 7acc9d1e. Both stages passed on 2de9a746, before part 2.
+- **Evidence:** that job on 7acc9d1e; the coordinating session reports it green on 2de9a746,
+  before part 2.
 - **Cause:** `browser_ui_smoke.py` opened OpenTAKServer's sign-in as a participant. Part 2
   sends a browser without the administrator's mark from there to the join page (BB-133),
   as the Program Owner decided, and the join page's policy lets it fetch nothing, so the
