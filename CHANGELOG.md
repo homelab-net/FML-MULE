@@ -14,6 +14,11 @@ this program needs them visible:
 
 ## Unreleased
 
+### The standby takes the browser map of an update
+
+- `install.sh --configure` installs the map given with `--browser-ui` on a standby too. Before,
+  a takeover served the old map (BB-190). `SIMULATED`: two virtual nodes.
+
 ### The validation test names the version a node runs
 
 - `validate.py mule` reads the `COMMIT` file, because an installed node has no `.git`
