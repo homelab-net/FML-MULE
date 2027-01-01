@@ -452,12 +452,53 @@ def map_step(kind: str, maps: list[tuple[str, str]]) -> str:
     )  # fmt: skip
 
 
-def layer_step(kind: str, layers: bool, domain: str) -> str:
-    """Return step 3, the places as layers in the app."""
-    if not layers:
+def own_package(kind: str, own: dict[str, Any]) -> str:
+    """Return the administrator's own TAK package, as step 3 offers it.
+
+    own is ftx_own_package.offer(): its name, its address on this site, its size.
+    """
+    name = html.escape(own["name"])
+    at = html.escape(own["href"])
+    size = f"{own['size_mb']:g} MB"
+    how = {
+        "iphone": "<li>It saves to Files, Downloads.</li><li>In iTAK open "
+        "<b>Layers</b>, the plus sign, <b>Add Mission Package</b>, <b>Local "
+        "Device</b>, and pick the file.</li>",
+        "android": "<li>In Chrome, tap the three dots, <b>Downloads</b>, then beside "
+        "the file the three dots, <b>Share</b> and <b>ATAK</b>.</li>",
+        "computer": "<li>In WinTAK, <b>Import Manager</b>, <b>Import Files</b>, and "
+        "pick the file.</li>",
+    }
+    steps = how.get(kind) or (
+        f"<li>iPhone:</li>{how['iphone']}<li>Android:</li>{how['android']}"
+        f"<li>WinTAK:</li>{how['computer']}"
+    )
+    return (
+        f"<h3>From the administrator</h3><p><b>{name}</b>, {size}.</p>"
+        f'<p class=next><a class=button href="{at}" download>Download the '
+        f"administrator's package</a></p><ol>{steps}</ol><p class=hint>Not yet "
+        "tried in ATAK, iTAK or WinTAK. TAK Aware and TAKX: a download only. The "
+        "browser map cannot import it.</p>"
+    )
+
+
+def layer_step(
+    kind: str, layers: bool, domain: str, own: dict[str, Any] | None = None
+) -> str:
+    """Return step 3: the places as layers in the app, and the administrator's own.
+
+    own is the administrator's own TAK package (ftx_own_package.offer()), or None.
+    """
+    mine = own_package(kind, own) if own else ""
+    if not layers and not mine:
         return STEP.format(
             n=3, key="layers", seen="", none=" data-none", title="Layers",
             inner="<p>This MULE has no layers yet. Nothing to do here.</p>", done="",
+        )  # fmt: skip
+    if not layers:
+        return STEP.format(
+            n=3, key="layers", seen=" data-seen=layers", none="", title="Layers",
+            inner=mine, done="The layers show",
         )  # fmt: skip
     at = html.escape(PLACES.format(domain=domain))
     how = {
@@ -483,7 +524,7 @@ def layer_step(kind: str, layers: bool, domain: str) -> str:
         )
     inner = (
         "<p>Hospitals, water, fuel and more, from public lists. Any may be closed or "
-        f"wrong.</p>{inner}"
+        f"wrong.</p>{inner}{mine}"
     )
     return STEP.format(
         n=3, key="layers", seen=" data-seen=layers", none="", title="Layers",
@@ -506,8 +547,12 @@ def path(
     domain: str,
     maps: list[tuple[str, str]] | None,
     layers: bool | None,
+    own: dict[str, Any] | None = None,
 ) -> str:
-    """Return the four steps after joining: connect, the map, layers, check."""
+    """Return the four steps after joining: connect, the map, layers, check.
+
+    own is the administrator's own TAK package (ftx_own_package.offer()), or None.
+    """
     maps = map_titles(map_sources()) if maps is None else maps
     layers = has_layers() if layers is None else layers
     return (
@@ -516,7 +561,7 @@ def path(
             title="Connect your app", inner=connect, done="My app is connected",
         )
         + map_step(kind, maps)
-        + layer_step(kind, layers, domain)
+        + layer_step(kind, layers, domain, own)
         + STEP.format(
             n=4, key="check", seen="", none="", title="Check",
             inner=CHECK.format(who=html.escape(who)), done="Someone answered",
@@ -593,10 +638,12 @@ def joined(
     domain: str = "ftx.lan",
     maps: list[tuple[str, str]] | None = None,
     layers: bool | None = None,
+    own: dict[str, Any] | None = None,
 ) -> str:
     """Return the page for a browser that joined already: who, and its checks.
 
-    link is the path of the person's own steps while it lasts, else None.
+    link is the path of the person's own steps while it lasts, else None. own is
+    the administrator's own TAK package (ftx_own_package.offer()), or None.
     """
     who = html.escape(name)
     if link:
@@ -613,7 +660,7 @@ def joined(
     return (
         f"<p class=arrived>You joined as {who}.</p>"
         + ftx_look.trail("done", "now", "")
-        + path(connect, name, device(agent), domain, maps, layers)
+        + path(connect, name, device(agent), domain, maps, layers, own)
         + '<script src="/phone-check.js"></script>'
         + MAP_SIGN_IN.format(name=who)
         + '<a class=go href="/join/?again=1">Join as someone else</a>'
@@ -628,10 +675,12 @@ def steps(
     domain: str = "ftx.lan",
     maps: list[tuple[str, str]] | None = None,
     layers: bool | None = None,
+    own: dict[str, Any] | None = None,
 ) -> str:
     """Return the path after the join form, this device's way first.
 
-    maps and layers are what the node holds; None reads them from the node.
+    maps and layers are what the node holds; None reads them from the node. own is
+    the administrator's own TAK package (ftx_own_package.offer()), or None.
     """
     safe = html.escape(token)
     host = f"ots.{domain}"
@@ -663,7 +712,7 @@ def steps(
     else:
         body = iphone(FETCH) + android + other(computer)
     body = ftx_look.trail("done", "now", "") + path(
-        body, name, kind, domain, maps, layers
+        body, name, kind, domain, maps, layers, own
     )
     body += '<script src="/phone-check.js"></script>'
     if password:

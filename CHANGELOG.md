@@ -59,6 +59,9 @@ this program needs them visible:
 
 ### Small items of the final sprint
 
+- The administrator's own TAK package is offered in step 3, **Layers**, of the join page
+  and the connection page, also on a node with no places (B-96, `SIMULATED`; untested in
+  every TAK app).
 - `http://mule.local` opens the start page. Each node answers it for the phones on its own
   Wi-Fi only, so two nodes never clash over the name (unit tests and two stand-in nodes in
   network namespaces with avahi-daemon; no real phone yet). `go.ftx.lan` stays.

@@ -424,3 +424,39 @@ def test_the_maps_are_read_from_the_node_by_their_titles(tmp_path: Path) -> None
         ("aor-imagery", "aor-imagery"),  # unreadable: still offered, by its id
         ("aor-topo", "Topographic"),
     ]
+
+
+def _step_bodies(page: str) -> list[str]:
+    """Each step's whole section, its tag and what it holds."""
+    parts = page.split('<section class="card step"')[1:]
+    return [p.split("</section>", 1)[0] for p in parts]
+
+
+OWN = {
+    "name": "Exercise <overlays>",
+    "href": "/setup/own-package/ab.zip",
+    "size_mb": 1.5,
+}
+
+
+@pytest.mark.parametrize("kind", ["iphone", "android", "computer", ""])
+def test_step_3_offers_the_administrators_own_package(kind: str) -> None:
+    """The administrator's package is in step 3, Layers, for every app (Part 4 hook)."""
+    page = person.steps("tok", "ann", AGENTS[kind], maps=MAPS, layers=True, own=OWN)
+    layers = _step_bodies(page)[2]
+    assert "Exercise &lt;overlays&gt;" in layers and "1.5 MB" in layers
+    assert 'href="/setup/own-package/ab.zip"' in layers
+    assert "Exercise" not in "".join(_step_bodies(page)[i] for i in (0, 1, 3))
+    # Only the package: step 3 is still a step, not "nothing to do".
+    alone = _step_bodies(person.steps("tok", "ann", AGENTS[kind], maps=[], own=OWN,
+                                   layers=False))[2]  # fmt: skip
+    assert "data-none" not in alone and "no layers yet" not in alone
+    assert 'href="/setup/own-package/ab.zip"' in alone
+
+
+def test_the_join_page_offers_the_administrators_own_package() -> None:
+    page = person.joined("ann", None, AGENTS["android"], maps=MAPS, layers=False,
+                         own=OWN)  # fmt: skip
+    assert 'href="/setup/own-package/ab.zip"' in _step_bodies(page)[2]
+    none = person.joined("ann", None, AGENTS["android"], maps=MAPS, layers=False)
+    assert "data-none" in _step_bodies(none)[2]

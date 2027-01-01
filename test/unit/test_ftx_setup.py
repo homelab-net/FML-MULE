@@ -5074,8 +5074,19 @@ def test_the_administrator_uploads_a_tak_package_people_can_take(
     over = su.ftx_own_package.MAX_BYTES + su.OWN_PACKAGE_SLACK + 1
     status, body = _upload(port, cookie, {"csrf": csrf}, b"", length=over)
     assert status == 413 and "Make the package smaller" in body
+    # Step 3, Layers, offers it on the join page and the person's own steps.
+    (conf / "node.json").write_text('{"domain": "ftx.lan"}')
+    token = wiz.links.add("alpha", {"iphone": b"x"})
+    joined = _req(port, "GET", "/join/", cookie=f"ftxjoined=alpha/{token}")[2]
+    steps = _req(port, "GET", f"{su.FILE_PREFIX}{token}")[2]
+    for shown in (joined, steps):
+        layers = shown.split("id=step-layers", 1)[1].split("</section>", 1)[0]
+        assert "data-none" not in layers and "Exercise overlays" in layers
+        assert f'href="{offered["href"]}"' in layers
     _req(port, "POST", "/setup/own-package-remove", {"csrf": csrf}, cookie)
     assert su.ftx_own_package.offer(wiz.own_package) is None
+    joined = _req(port, "GET", "/join/", cookie=f"ftxjoined=alpha/{token}")[2]
+    assert "Exercise overlays" not in joined
 
 
 def test_the_form_parser_reads_a_browsers_upload() -> None:

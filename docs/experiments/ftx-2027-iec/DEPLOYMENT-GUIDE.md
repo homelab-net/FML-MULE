@@ -1472,8 +1472,11 @@ why and what to do. One package at a time: a new one replaces the old, and
 
 The package is kept on the host and copied to the standby with the phones' own
 files, over any link, so it is still offered after a takeover. People who join
-are offered it with the layers. Nothing in it is opened or run on the node, and
-it is not sent to the TAK server: each person imports it in their own app.
+are offered it in step 3, **Layers**, of their connection page and the join page:
+its name, its size, **Download the administrator's package** and how to import it
+in their app. Step 3 shows it even on a node with no places. Nothing in it is
+opened or run on the node, and it is not sent to the TAK server: each person
+imports it in their own app.
 
 | App | How it is offered | Tested |
 | --- | --- | --- |

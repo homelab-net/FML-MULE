@@ -5384,6 +5384,7 @@ def make_handler(wiz: Wizard) -> type:
                     FILE_PREFIX + token if live else None,
                     self.headers.get("User-Agent", ""),
                     wiz.service_host().removeprefix("ots."),
+                    own=ftx_own_package.offer(wiz.own_package),
                 )
                 return self._send(
                     page(f"You joined as {name}", body),
@@ -5445,6 +5446,7 @@ def make_handler(wiz: Wizard) -> type:
                 self.headers.get("User-Agent", ""),
                 wiz.links.note(token),
                 wiz.service_host().removeprefix("ots."),
+                own=ftx_own_package.offer(wiz.own_package),
             )
             # This page signs the browser in to the map on the same address.
             self._send(
