@@ -76,6 +76,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-182 | Minor | The pinned Pillow had no wheel the arm64 check accepts |
 | [ ] | BB-183 | Serious | The browser check still signed a participant in on OpenTAKServer's page |
 | [x] | BB-184 | Minor | The "is away" answer stood at 0, 0 |
+| [x] | BB-185 | Serious | Two builds of the browser map from one source made two archives |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1338,6 +1339,9 @@ and "7 h ago" beside their names.
 
 ## BB-170: A gateway test failed, not skipped, without the Meshtastic client
 
+- **Note:** the same fault as BB-180, found and fixed the same way on another branch of the
+  sprint. The merged test carries one `importorskip`; both numbers stay, none is reused.
+
 - **What the person would see:** `pytest` on a computer without `.venv-lora` reports one failure
   in `test_tak_alerts.py`, though the handoff says the gateway's tests are skipped there.
 - **Evidence:** found 2027-01-01 by `validate.py sim` run with the plain environment:
@@ -1360,3 +1364,21 @@ and "7 h ago" beside their names.
   The answer's words are still not logged.
 - **Retest:** `SIMULATED`. `test_the_log_marks_an_answer_so_the_validation_can_count_it`, which
   fails without the fix. On a node: V-17.
+
+## BB-185: Two builds of the browser map from one source made two archives
+
+- **What the person would see:** nothing on a phone. The archive the local session builds to
+  publish would not match the SHA-256 in `install.sh`, so the install would refuse it, and
+  nobody could show that a published archive came from this source.
+- **Evidence:** found 2027-01-01 while building `ftx-browser-map-3`: two builds of one tree gave
+  `9bb2992e...` and `107f4053...`. The only difference was one line, `versionDate`, in the
+  chunk that carries `src/_versions.ts`, and the chunk names that hash it.
+- **Cause:** OpenTAKServer-UI's `build` script runs `ts-appversion`, whose source writes
+  `versionDate: '${new Date().toISOString()}'`, the time of the build. The handoff's "the
+  same source always makes the same archive" held only for the archive step.
+- **Fix:** `tools/build-ftx-ui.sh` runs the script's three steps itself and sets
+  `versionDate` to the pinned commit's own date, in UTC.
+- **Retest:** `SIMULATED` on the cloud machine. Two builds from fresh folders both gave
+  `84c64efba8445d0389f97748e2a22f229866fe73c223b9f940afcbc0a22ea532`, the value now in
+  `install.sh`. `test_the_browser_map_build_writes_no_time_of_its_own` fails without the fix.
+  The local session builds it a third time before it publishes.

@@ -38,7 +38,25 @@ fi
 node "$ftx/patch-ots-map.mjs" "$src"
 cd "$src"
 node .yarn/releases/yarn-4.12.0.cjs install --immutable
-node .yarn/releases/yarn-4.12.0.cjs build
+# The steps of the pages' own "build" script (package.json: "ts-appversion --git=. &&
+# tsc && vite build"), run one by one. ts-appversion writes
+# "versionDate: '${new Date().toISOString()}'" into src/_versions.ts, the time of the
+# build, so two builds of one source made two archives (BB-185). The date is set to the
+# pinned commit's own, which is the same on every machine.
+node .yarn/releases/yarn-4.12.0.cjs ts-appversion --git=.
+when=$(TZ=UTC git log -1 --date=iso-strict-local --format=%cd HEAD | sed 's/+00:00$/.000Z/')
+sed "s/versionDate: '[^']*'/versionDate: '$when'/" src/_versions.ts >src/_versions.ts.new
+mv src/_versions.ts.new src/_versions.ts
+grep -q "versionDate: '$when'" src/_versions.ts
+# git log(1): "--date=iso-strict-local" shows the date "in strict ISO 8601 format" in the
+# local time zone, here UTC, so it ends in +00:00, made Z like new Date().toISOString().
+case $when in [0-9][0-9][0-9][0-9]-*T*Z) ;; *)
+  echo "unexpected commit date: $when" >&2
+  exit 1
+  ;;
+esac
+node .yarn/releases/yarn-4.12.0.cjs tsc
+node .yarn/releases/yarn-4.12.0.cjs vite build
 cp LICENSE dist/LICENSE.txt
 printf '%s\n' "$commit" >dist/.fml-local-maps
 cat >dist/SOURCE.txt <<EOF

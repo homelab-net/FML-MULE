@@ -24,6 +24,9 @@ this program needs them visible:
 - The compiled browser check follows the decided paths: participants are sent from
   OpenTAKServer's pages to ours, and the administrator's stages carry the setup page's mark
   (BB-183). It needs the rebuilt browser map.
+- The browser map is `ftx-browser-map-3`, built from this source and not yet published. Two
+  builds of one source now make one archive: the build's own date is set from the pinned
+  commit (BB-185).
 
 ### Push-to-talk voice
 

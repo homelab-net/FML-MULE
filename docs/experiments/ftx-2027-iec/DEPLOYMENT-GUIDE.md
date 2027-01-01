@@ -1146,7 +1146,7 @@ such a node the archive by hand, on **both** nodes:
 
 ```sh
 sudo os/ftx-2027-iec/install.sh --configure \
-  --browser-ui "$PWD/ftx-browser-map-2.zip" \
+  --browser-ui "$PWD/ftx-browser-map-3.zip" \
   --browser-ui-sha256 "$(sed -n 's/^FTX_UI_SHA256=//p' os/ftx-2027-iec/install.sh)"
 ```
 
