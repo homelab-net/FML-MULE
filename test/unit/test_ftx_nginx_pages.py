@@ -254,6 +254,27 @@ def test_a_participant_is_sent_from_every_opentakserver_page_to_ours(
     assert nginx.get("/join.html")[::2] == (200, b"ours: join")
 
 
+#: OpenTAKServer-UI's router matches a path whatever its case, with more after it or
+#: a slash (react-router: caseSensitive is false unless a route sets it), and any
+#: other path is its not-found page. None is a file, so each came to location /.
+OTHER_WAYS_IN = ("/Dashboard", "/USERS", "/dashboard/x", "/map/", "/Map", "/no-page")
+
+
+def test_a_participant_gets_no_opentakserver_page_another_way(nginx: Nginx) -> None:
+    """A participant signed in to the map could type any of these.
+
+    location / hands them to /index.html, an internal redirect that the pages'
+    location then sends to the join page.
+    """
+    for page in OTHER_WAYS_IN:
+        status, where, body = nginx.get(page)
+        assert (status, where) == (302, "https://ots.ftx.lan/join/"), page
+        assert UI not in body, page
+        assert nginx.get(page, ADMIN)[::2] == (200, UI), page
+    # The map's own files are still files, for everyone.
+    assert nginx.get("/assets/app.js")[::2] == (200, b"// the built map")
+
+
 def test_the_administrator_keeps_every_opentakserver_page(nginx: Nginx) -> None:
     for page in (*OTS_PAGES, *VIDEO_PAGES, "/map", "/map?participant=1"):
         status, _, body = nginx.get(page, ADMIN)
