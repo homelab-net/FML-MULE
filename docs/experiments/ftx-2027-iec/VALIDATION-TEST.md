@@ -394,7 +394,7 @@ one fault at a time. Host loss, which changes which node is host, goes last but 
 - **Do:** move the nodes apart in the building, as far as the bench allows. Record the
   configuration first.
 - **Expect:** each link's loss and what the apps do, recorded; no threshold inferred.
-- **Pass:** recorded with its configuration. The range itself is V-77.
+- **Pass:** recorded with its configuration. The range itself is V-78.
 - **Result:** (date, recorded or not, note)
 
 ### V-39. D7: each link restored
@@ -735,40 +735,54 @@ About 1 hour, with the host. Each app joins by its own steps on the join page.
 - **Pass:** each item seen.
 - **Result:** (date, PASS or FAIL, note)
 
+### V-77. The browser map, TAK-style
+
+- **Do:** on the setup page, **Radios**, **TAK-style map**, **Turn the TAK-style map
+  on**. On a phone and a PC, reload the map, with the phone set to light. Check: dark,
+  the N badge, your own box with your name, **Find me** and the blue arrowhead, the
+  centre in decimal degrees, people as team-colour circles with a role letter, a tap on
+  a person (card, **Chat**, **Centre**), **People**, and the three switches under the
+  layers. Then turn it off and reload.
+- **Expect:** all as in the deployment guide (B-111 to B-114); **Chat** chooses that
+  person in **To**; nothing is sent by **Find me**; off, the map is as in V-76.
+- **Pass:** each item seen on both, and a chat and a shared location arrive as fast
+  as with the switch off.
+- **Result:** (date, PASS or FAIL, note)
+
 ## Part F. Outdoors
 
 A day outside with both nodes. Record the configuration of every reading first, as
 `docs/evidence/README.md` asks.
 
-### V-77. Range
+### V-78. Range
 
 - **Do:** O-26, with `range_log.py`.
 - **Expect:** each link's throughput, loss and signal at each distance, with its configuration.
 - **Pass:** recorded.
 - **Result:** (date, recorded or not, note)
 
-### V-78. A relay radio
+### V-79. A relay radio
 
 - **Do:** O-13.
 - **Expect:** O-13's pass condition.
 - **Pass:** positions and chat cross in both roles.
 - **Result:** (date, PASS or FAIL, note)
 
-### V-79. A tracker
+### V-80. A tracker
 
 - **Do:** O-9.
 - **Expect:** its marker within a few metres of where it is.
 - **Pass:** as O-9 says.
 - **Result:** (date, PASS or FAIL, note)
 
-### V-80. Cold
+### V-81. Cold
 
 - **Do:** O-12, at the exercise temperature.
 - **Expect:** links and services stay up.
 - **Pass:** for the planned period, with the status page green.
 - **Result:** (date, PASS or FAIL, temperature, note)
 
-### V-81. Gloves and the dark
+### V-82. Gloves and the dark
 
 - **Do:** join, chat, raise an emergency and read a card with gloves on, at night.
 - **Expect:** each can be done.
@@ -777,14 +791,14 @@ A day outside with both nodes. Record the configuration of every reading first, 
 
 ## Part G. People
 
-### V-82. Two first-time users
+### V-83. Two first-time users
 
 - **Do:** two people who have not used TAK join from the card alone, with nobody helping.
 - **Expect:** both join and send a chat (B-60, B-36).
 - **Pass:** both, and the time each took.
 - **Result:** (date, PASS or FAIL, minutes, note)
 
-### V-83. About twenty people on real Wi-Fi
+### V-84. About twenty people on real Wi-Fi
 
 - **Do:** about 20 people on the nodes' Wi-Fi for an hour: positions, chat, pins, one
   emergency.
@@ -815,7 +829,7 @@ checks that every item has a row and that every file, test and step named here e
 | Gap: Old clips looked live | `os/ftx-2027-iec/patch-ots-video.py` | `test/unit/test_ftx_video.py` | V-3, V-23 |
 | B-1 Owner tests O-1, O-15, O-3 to O-5 | None: owner tests on the nodes | None: owner tests | V-27, V-35, V-65 |
 | B-3 Simulated radios as a lab stage | None: not built | None: not built | None: not in this sprint |
-| B-4 Owner tests O-6 to O-10, O-13, O-14 | None: owner tests | None: owner tests | V-27, V-28, V-30, V-78, V-79 |
+| B-4 Owner tests O-6 to O-10, O-13, O-14 | None: owner tests | None: owner tests | V-27, V-28, V-30, V-79, V-80 |
 | B-7 Maps in ATAK's connection file | `os/ftx-2027-iec/ftx_person.py::for_atak` | `test/unit/test_ftx_person.py` | V-71 |
 | B-10 A third node | `test/ftx-2027-iec/mesh-hwsim.sh` | None: a VM test, not in CI | None: not in this sprint, two nodes exist |
 | B-11 MeshCore | None: not started | None: not started | None: not in this sprint |
@@ -830,7 +844,7 @@ checks that every item has a row and that every file, test and step named here e
 | B-20 Pins over LoRa | `test/bench/atak_forwarder.py` | `test/unit/test_atak_forwarder.py` | V-9, V-30, V-71 |
 | B-22 Self-repair | `os/ftx-2027-iec/ftx_ap_health.py`, `os/ftx-2027-iec/ftx_heal.py`, `os/ftx-2027-iec/templates/system-watchdog.conf` | `test/unit/test_ftx_ap_health.py`, `test/unit/test_ftx_heal.py` | V-6, V-43, V-45, V-48, V-49 |
 | B-23 The one-line install | `os/ftx-2027-iec/bootstrap.sh` | `test/unit/test_ftx_freeze.py` | V-65 |
-| B-24 The ALFA link | `os/ftx-2027-iec/ftx_mesh.py` | `test/unit/test_ftx_mesh.py` | V-34, V-77 |
+| B-24 The ALFA link | `os/ftx-2027-iec/ftx_mesh.py` | `test/unit/test_ftx_mesh.py` | V-34, V-78 |
 | B-26 Automatic takeover | `os/ftx-2027-iec/ftx_failover.py`, `os/ftx-2027-iec/ftx_replica.py`, `os/ftx-2027-iec/ftx_handover.py` | `test/unit/test_ftx_failover.py`, `test/unit/test_ftx_handover.py` | V-7, V-51 |
 | B-27 Any node as host | None: not built | None: not built | None: not in this sprint |
 | B-28 Bring your own Pi | `os/ftx-2027-iec/ftx_hardware.py` | `test/unit/test_ftx_hardware.py` | V-37 |
@@ -840,7 +854,7 @@ checks that every item has a row and that every file, test and step named here e
 | B-32 The clock without a clock module | `os/ftx-2027-iec/ftx_clock.py` | `test/unit/test_ftx_clock.py` | V-52 |
 | B-33 The freeze kit | `os/ftx-2027-iec/ftx_freeze.py` | `test/unit/test_ftx_freeze.py` | V-70 |
 | B-34 Each person to the page they need | `os/ftx-2027-iec/ftx_go.py` | `test/unit/test_ftx_go.py` | V-13 |
-| B-36 Adding a person ends connected | `os/ftx-2027-iec/ftx_people.py` | `test/unit/test_ftx_people.py` | V-11, V-82 |
+| B-36 Adding a person ends connected | `os/ftx-2027-iec/ftx_people.py` | `test/unit/test_ftx_people.py` | V-11, V-83 |
 | B-38 The mesh radio's name by address | `os/ftx-2027-iec/templates/mesh-radio.link` | `test/unit/test_ftx_render.py` | V-37 |
 | B-40 A key for each node | None: not built | None: not built | None: not in this sprint |
 | B-41 A radio that hears nothing | `os/ftx-2027-iec/ftx_status.py::radio_hears` | `test/unit/test_ftx_status.py` | V-1, V-50 |
@@ -858,7 +872,7 @@ checks that every item has a row and that every file, test and step named here e
 | B-57 Start over after a lost MULE | `os/ftx-2027-iec/ftx_reset.py` | `test/unit/test_ftx_reset.py` | V-68 |
 | B-58 Emergencies over LoRa | `test/bench/tak_alerts.py` | `test/unit/test_tak_alerts.py` | V-9, V-16, V-71 |
 | B-59 The label and the one-page report | `os/ftx-2027-iec/ftx_report.py`, `os/ftx-2027-iec/ftx_look.py` | `test/unit/test_ftx_report.py`, `test/unit/test_ftx_marking.py` | V-60 |
-| B-60 Setup that anyone can finish | `os/ftx-2027-iec/ftx_again.py` | `test/unit/test_ftx_setup.py` | V-65, V-82 |
+| B-60 Setup that anyone can finish | `os/ftx-2027-iec/ftx_again.py` | `test/unit/test_ftx_setup.py` | V-65, V-83 |
 | B-61 OpenTAKServer's faults | `os/ftx-2027-iec/patch-ots-files.py`, `os/ftx-2027-iec/ots_config.py` | `test/unit/test_ftx_files.py` | V-21 |
 | B-62 Medevac over LoRa | `test/bench/medevac.py` | `test/unit/test_medevac.py` | V-71 |
 | B-63 Faster maps | `os/ftx-2027-iec/ftx_closeup.py` | `test/unit/test_ftx_closeup.py` | V-27 |
@@ -867,7 +881,7 @@ checks that every item has a row and that every file, test and step named here e
 | B-66 Chats missed while away | `os/ftx-2027-iec/ftx_chats.py` | `test/unit/test_ftx_chats.py` | V-19 |
 | B-67 The browser map's menu and chat | `os/ftx-2027-iec/patch-ots-map.mjs` | `test/ftx-2027-iec/patch-ots-map.test.mjs` | V-76 |
 | B-68 Mule pins for someone on radio only | `test/bench/fml-lora-gw.py` | `test/unit/test_fml_lora_gw.py` | V-30 |
-| B-70 A radio left alone | `os/ftx-2027-iec/ftx_radio.py` | `test/unit/test_ftx_radio.py` | V-30, V-79 |
+| B-70 A radio left alone | `os/ftx-2027-iec/ftx_radio.py` | `test/unit/test_ftx_radio.py` | V-30, V-80 |
 | B-71 One phone can fill the channel | `test/bench/lora_load.py` | `test/unit/test_lora_load.py` | V-18 |
 | B-73 What gives way when a link is busy | `os/ftx-2027-iec/ftx_first.py`, `os/ftx-2027-iec/templates/nginx-portal.conf` | `test/unit/test_ftx_first.py` | V-58 |
 | B-74 Internet for setup by Wi-Fi or port | `os/ftx-2027-iec/ftx_lend.py` | `test/unit/test_ftx_lend.py` | V-53, V-54 |
@@ -886,3 +900,7 @@ checks that every item has a row and that every file, test and step named here e
 | B-105 The validation test | `test/ftx-2027-iec/validate.py` | `test/unit/test_validate.py` | V-8, V-10, V-31, V-65 |
 | B-106 A `radio stuck` line on purpose | None: not built | None: not built | V-46, V-47 |
 | B-110 Chats at 0, 0 from the browser map and LoRa | `os/ftx-2027-iec/ftx_presence.py` | `test/unit/test_ftx_presence.py` | V-20 |
+| B-111 The TAK-style map: its switch, own box, dark, north and centre | `os/ftx-2027-iec/ftx_setup.py::write_tak_map`, `os/ftx-2027-iec/ftx_browser_position.py::access_reply`, `os/ftx-2027-iec/patch-ots-map.mjs` | `test/unit/test_ftx_tak_map.py`, `test/ftx-2027-iec/patch-ots-map.test.mjs`, `test/ftx-2027-iec/participant_layout.py` | V-77 |
+| B-112 A person's card and the People list | `os/ftx-2027-iec/patch-ots-map.mjs`, `os/ftx-2027-iec/ftx-map-tools.ts` | `test/ftx-2027-iec/patch-ots-map.test.mjs`, `test/ftx-2027-iec/participant_layout.py` | V-77 |
+| B-113 People as team-colour circles | `os/ftx-2027-iec/patch-ots-map.mjs`, `os/ftx-2027-iec/ftx-map-tools.ts` | `test/ftx-2027-iec/patch-ots-map.test.mjs` | V-77 |
+| B-114 Switches for people, points and lines | `os/ftx-2027-iec/ftx-map-tools.ts` | `test/ftx-2027-iec/patch-ots-map.test.mjs`, `test/ftx-2027-iec/participant_layout.py` | V-77 |

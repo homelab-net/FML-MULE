@@ -14,6 +14,22 @@ this program needs them visible:
 
 ## Unreleased
 
+### The TAK-style browser map
+
+- A switch on the setup page, **TAK-style map**, off by default (Program Owner, 2027-01-01:
+  "Build the ones that fit"). When on, the map in a browser is always dark, has a north
+  badge, a box with the person's own name and, after **Find me**, their place and a blue
+  arrowhead, the centre in decimal degrees, people as circles in their team colour with
+  ATAK's role letter, a short card on a tap with **Chat** and **Centre**, a **People** list,
+  and switches for people, points and lines (B-111 to B-114). The node adds one field to
+  the browser's access answer, the person's own name, only while the switch is on. A white
+  team is drawn white, not black as OpenTAKServer 1.8.4 gives it (BB-188). Only the browser
+  map changes; ATAK, iTAK, WinTAK, TAK Aware and TAKX do not. Off, the map is as it was.
+  `SIMULATED`: unit and Node tests, OpenTAKServer-UI's own strict TypeScript check on the
+  patched source, and page checks in Chromium on GitHub. It needs the rebuilt browser map.
+  The validation test has 84 steps now: V-77 is this map, and the steps after it moved up
+  by one.
+
 ### GitHub checks after parts 1 to 4
 
 - The nginx page test moves every listener to loopback, so it runs on a runner that is not

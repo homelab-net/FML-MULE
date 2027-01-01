@@ -79,6 +79,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-185 | Serious | Two builds of the browser map from one source made two archives |
 | [x] | BB-186 | Minor | A teardown test read the real voice folder and failed when not root |
 | [x] | BB-187 | Minor | The compiled browser check asked its anonymous question with a client that does not trust the node |
+| [x] | BB-188 | Minor | A white team would be drawn black on the TAK-style browser map |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1405,3 +1406,14 @@ and "7 h ago" beside their names.
   signed in, and asks from that page, as it did before part 2. The mark only chooses the page.
   `test_anonymous_itak_settings_are_asked_on_opentakservers_own_sign_in` fails without it.
 - **Retest:** GitHub's job on the next push.
+
+## BB-188: A white team would be drawn black on the TAK-style browser map
+
+- **What the person would see:** found 2027-01-01 while building B-113, before anyone saw
+  it. OpenTAKServer 1.8.4 gives the team White the colour `#000000` (`models/Team.py`), so
+  a circle filled with the server's colour would be black where ATAK draws white.
+- **Fix:** the TAK-style map takes a team's colour from its name, as ATAK's 14 team colours
+  are named (`takColour` in `patch-ots-map.mjs`), and uses the server's colour only for a
+  name it does not know. The arrows of the map with the switch off are as before.
+  `people are circles in their team colour with ATAK's role letter` fails without it.
+- **Retest:** V-77, with one phone on the team White.

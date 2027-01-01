@@ -8,6 +8,7 @@ import math
 import re
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from threading import Lock
 from time import monotonic
 from urllib.parse import urlsplit
@@ -34,6 +35,34 @@ CHAT_RATE_CAPACITY = 1024
 #: The table has no index by device and only grows (108,000 rows after six days on
 #: a bench node, 2026-12-27), so a search without a limit would slow with age.
 RECENT_POSITIONS = 20000
+#: The setup page's "TAK-style map" switch (B-111), written by ftx_setup.write_tak_map
+#: and copied to a replacement host (ftx_replica.py). Only the browser map reads it.
+TAK_MAP_FILE = "tak-map.json"
+TAK_MAP = Path("/etc/fml-ftx") / TAK_MAP_FILE
+
+
+def tak_map_on(path: Path = TAK_MAP) -> bool:
+    """Say whether the administrator turned the TAK-style map on. Unset is off."""
+    try:
+        return json.loads(path.read_text("utf-8")) == {"on": True}
+    except (OSError, ValueError):
+        return False
+
+
+def own_callsign(username: str, identity: tuple[str, str] | None) -> str:
+    """Return the name everyone else sees for this browser.
+
+    Its own device's name once it has one, else the name it is given then.
+    """
+    return identity[1] if identity else username + " (web)"
+
+
+def access_reply(actions: list[str], tak_map: bool, callsign: str) -> dict[str, object]:
+    """Return the access answer. The own name goes only with the TAK-style map."""
+    reply: dict[str, object] = {"actions": actions, "tak_map": tak_map}
+    if tak_map:
+        reply["callsign"] = callsign
+    return reply
 
 
 def contact_label(
@@ -806,7 +835,14 @@ def register_position_route(blueprint: object) -> None:
             membership_names(uid, Group.OUT) if chat else [],
             history_ready,
         )
-        response = jsonify({"actions": actions})
+        # The browser's own name, for its own box, and only for itself (B-111).
+        tak_map = tak_map_on()
+        callsign = (
+            own_callsign(current_user.username, browser_identity(uid))
+            if tak_map
+            else ""
+        )
+        response = jsonify(access_reply(actions, tak_map, callsign))
         response.headers["Cache-Control"] = "no-store"
         return response, 200
 

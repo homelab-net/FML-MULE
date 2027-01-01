@@ -28,7 +28,7 @@ Written 2027-01-01 by the cloud session, for the local session and the Program O
 | 4. Small items | Done | `mule.local` for each node's own phones (B-95). The administrator's own package, checked and copied (B-96). Places with notes for ATAK and WinTAK, off until turned on (B-45). B-72, B-39, B-8, B-25, B-79 |
 | 5. Push-to-talk voice | Partly done | Step 1, browser voice, and step 2, ATAK voice through Debian's `mumble-server`, both off until turned on (B-44, B-100). Step 3, voice settings in the Android file, **left out**: Vx's setting names are not known until O-23 (B-101) |
 | 6. One version | Done, except the install on a node | One branch, the browser map rebuilt and pinned, the checks below. The install and its undo were rehearsed only by GitHub's jobs (section 3), not on a node |
-| 7. The validation test | Done | [VALIDATION-TEST.md](VALIDATION-TEST.md), 83 steps in parts A to G, with the Wi-Fi self-repair check (V-48) and the watchdog test (V-49) the Program Owner said yes to on 2026-12-30. `test/ftx-2027-iec/validate.py` (`sim`, `mule`, `watch`, `record`, `report`) and its tests (B-105) |
+| 7. The validation test | Done | [VALIDATION-TEST.md](VALIDATION-TEST.md), 84 steps in parts A to G (V-77 added with B-111), with the Wi-Fi self-repair check (V-48) and the watchdog test (V-49) the Program Owner said yes to on 2026-12-30. `test/ftx-2027-iec/validate.py` (`sim`, `mule`, `watch`, `record`, `report`) and its tests (B-105) |
 
 Nothing was left half built. Each part's bugs and backlog items are in
 [BENCH-BUGS-2026-12-21.md](BENCH-BUGS-2026-12-21.md) (BB-121 to BB-185) and the

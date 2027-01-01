@@ -588,3 +588,269 @@ test("voice says who talks, what an old browser lacks, and what an iPhone does",
   assert.match(patchMap(source), /<PushToTalk \/>/);
   assert.match(patchMap(source), /function PushToTalk\(\)/);
 });
+
+// --- The TAK-style map (B-111 to B-114) ------------------------------------------
+
+import * as tak from "../../os/ftx-2027-iec/patch-ots-map.mjs";
+
+// Just enough of a page for the builders: elements with children, text and attributes.
+class Node {
+  constructor(tag) {
+    Object.assign(this, {tagName: tag.toUpperCase(), children: [], attributes: {}, dataset: {},
+      style: {}, className: "", hidden: false, _text: ""});
+  }
+  append(...items) {
+    for (const item of items) this.children.push(typeof item === "string" ? {text: item} : item);
+  }
+  replaceChildren(...items) { this.children = []; this.append(...items); }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  focus() { Node.focused = this; }
+  set textContent(value) { this.children = []; this._text = String(value); }
+  get textContent() {
+    return this._text + this.children.map(c => c.text ?? c.textContent).join("");
+  }
+  querySelector(tag) { return this.all().find(n => n.tagName === tag.toUpperCase()) ?? null; }
+  addEventListener() {}
+  all() { return this.children.flatMap(c => c instanceof Node ? [c, ...c.all()] : []); }
+}
+const page = () => ({createElement: tag => new Node(tag)});
+const withPage = (run) => {
+  const before = globalThis.document;
+  globalThis.document = page();
+  try { return run(); } finally { globalThis.document = before; }
+};
+const NOW = Date.parse("2027-01-23T14:32:00Z");
+
+test("the TAK-style map is off unless the access answer says it is on", () => {
+  for (const data of [null, {}, {actions: []}, {tak_map: "true"}, {tak_map: 1, callsign: "ALPHA"}])
+    assert.deepEqual(tak.takAccess(data), {on: false, callsign: ""});
+  assert.deepEqual(tak.takAccess({tak_map: true, callsign: "ALPHA (web)"}),
+    {on: true, callsign: "ALPHA (web)"});
+  assert.deepEqual(tak.takAccess({tak_map: true, callsign: "x".repeat(256)}), {on: true, callsign: ""});
+  assert.deepEqual(tak.takAccess({tak_map: false, callsign: "ALPHA (web)"}), {on: false, callsign: ""});
+});
+
+test("people are circles in their team colour with ATAK's role letter", () => {
+  assert.equal(tak.takRole("Team Lead"), "TL");
+  assert.equal(tak.takRole("Medic"), "+");
+  assert.equal(tak.takRole("Team Member"), "");
+  assert.equal(tak.takRole("<b>"), "");
+  assert.equal(tak.takColour("Cyan", "#123456"), "#00FFFF");
+  // OpenTAKServer 1.8.4 sends White as black (BB-188).
+  assert.equal(tak.takColour("White", "#000000"), "#FFFFFF");
+  assert.equal(tak.takColour("Unknown", "#123456"), "#123456");
+  assert.equal(tak.takColour(null, "red; x"), "#9AA5A0");
+  assert.equal(tak.takInk("#00008B"), "#FFFFFF");
+  assert.equal(tak.takInk("#FFFF00"), "#000000");
+  const icon = tak.takIcon("#00008B", "TL");
+  assert.match(icon, /<circle[^>]+fill="#00008B"/);
+  assert.match(icon, />TL<\/text>/);
+  assert.match(icon, /fill="#FFFFFF">TL/);
+  assert.doesNotMatch(tak.takIcon("#00FFFF", ""), /<text/);
+  assert.doesNotMatch(tak.takIcon('"><script>', "<b>"), /script|<b>/);
+  assert.doesNotMatch(icon, /<path/, "not the arrow");
+});
+
+test("the own place is a blue arrowhead, turned only when the phone gives a heading", () => {
+  assert.match(tak.takSelfIcon(null), /fill="#1677D2" stroke="#FFFFFF"/);
+  assert.doesNotMatch(tak.takSelfIcon(null), /rotate/);
+  assert.doesNotMatch(tak.takSelfIcon(NaN), /rotate/);
+  assert.match(tak.takSelfIcon(45.4), /rotate\(45 12 12\)/);
+});
+
+test("the centre and the own place read in decimal degrees", () => {
+  assert.equal(tak.takLatLon(39.2, -98.4), "39.20000, -98.40000");
+  assert.equal(tak.takLatLon(39.200104, -98.401904), "39.20010, -98.40190");
+  assert.equal(tak.takLatLon(NaN, 1), "");
+  assert.equal(tak.takLatLon(undefined, 1), "");
+});
+
+test("the own box says who and where, and makes up nothing the phone did not give", () => withPage(() => {
+  const box = new Node("div");
+  tak.takOwnBox(box, "ALPHA (web)", true, undefined);
+  assert.match(box.textContent, /^ALPHA \(web\) Connected/);
+  assert.match(box.textContent, /Tap Find me/);
+  tak.takOwnBox(box, "", false, {latitude: 39.20105, longitude: -98.4019, accuracy: 8.4,
+    speed: null, heading: NaN});
+  assert.match(box.textContent, /^You Not connected/);
+  assert.match(box.textContent, /39\.20105, -98\.40190/);
+  assert.match(box.textContent, /± 8 m/);
+  assert.doesNotMatch(box.textContent, /km\/h|heading|Find me/);
+  tak.takOwnBox(box, "ALPHA (web)", true, {latitude: 39.2, longitude: -98.4, accuracy: 5,
+    speed: 1.5, heading: 5});
+  assert.match(box.textContent, /5 km\/h, heading 005°/);
+}));
+
+test("a tap on a person opens a short card, not the table of fields", () => withPage(() => {
+  const card = new Node("div");
+  const person = {uid: "ANDROID-1", callsign: "BRAVO", team: "Cyan", role: "Team Lead",
+    stamp: NOW - 6 * 60000, connected: true};
+  const {chat, centre, close} = tak.takCard(card, person, NOW, true);
+  assert.equal(card.attributes.role, "dialog");
+  assert.equal(card.attributes["aria-label"], "BRAVO");
+  assert.match(card.textContent, /^BRAVOCyan team, Team LeadLast heard 6 min ago/);
+  assert.doesNotMatch(card.textContent, /ANDROID-1|#00FFFF|uid|team_color/);
+  assert.equal(chat.textContent, "Chat");
+  assert.equal(chat.className, "ftx-main");
+  assert.equal(chat.hidden, false);
+  assert.equal(centre.textContent, "Centre");
+  assert.equal(close.textContent, "Close");
+  // Without chat the one main action is Centre.
+  const alone = tak.takCard(card, {...person, team: "", role: "", connected: false}, NOW, false);
+  assert.equal(alone.chat.hidden, true);
+  assert.equal(alone.centre.className, "ftx-main");
+  assert.match(card.textContent, /No team.*not connected now/);
+  assert.equal(tak.takAgo(null, NOW), "time unknown");
+  assert.equal(tak.takAgo(NOW - 30000, NOW), "just now");
+  assert.equal(tak.takAgo(NOW - 3 * 3600000, NOW), "3 h ago");
+}));
+
+test("the people list is by name, and each row opens that person's card", () => withPage(() => {
+  const list = new Node("ul");
+  const buttons = tak.takPeople(list, [
+    {uid: "b", callsign: "BRAVO", team: "Cyan", colour: "#00FFFF", stamp: NOW},
+    {uid: "a", callsign: "ALPHA", team: "", colour: "#9AA5A0", stamp: null},
+  ], NOW);
+  assert.deepEqual(buttons.map(b => b.dataset.uid), ["a", "b"]);
+  assert.match(buttons[0].textContent, /ALPHANo team, time unknown/);
+  assert.equal(buttons[1].querySelector("span").style.background, "#00FFFF");
+  assert.deepEqual(tak.takPeople(list, [], NOW), []);
+  assert.match(list.textContent, /Nobody is on the map yet/);
+}));
+
+test("switches for people, points and lines start on", () => withPage(() => {
+  const box = new Node("fieldset");
+  const inputs = tak.takSwitches(box, {points: false});
+  assert.deepEqual(Object.keys(inputs), ["people", "points", "lines"]);
+  assert.equal(inputs.people.type, "checkbox");
+  assert.equal(inputs.people.checked, true);
+  assert.equal(inputs.points.checked, false);
+  assert.match(box.textContent, /^Show on the map People Points and circles Lines$/);
+}));
+
+// The glue in ftx-map-tools.ts, with a pretend page and Leaflet.
+function takWorld() {
+  const events = {}, fired = [], classes = new Set();
+  const env = {
+    ...Object.fromEntries(Object.entries(tak).filter(([k]) => k.startsWith("tak"))),
+    Event: class { constructor(type) { this.type = type; } },
+    document: {
+      body: {classList: {toggle: (name, on) => on ? classes.add(name) : classes.delete(name),
+        contains: name => classes.has(name)}},
+      addEventListener: (name, act) => { events[name] = act; }, removeEventListener() {},
+      dispatchEvent: event => fired.push(event.type)
+    },
+    L: {divIcon: options => ({options})}
+  };
+  vm.createContext(env);
+  vm.runInContext(mapTools + "\n;globalThis.takMap = takMap;", env);
+  return {env, fired, classes};
+}
+
+test("with the switch off the map keeps its arrows, and the switch is read from the answer", () => {
+  const {env, fired, classes} = takWorld();
+  const eud = {team: "Cyan", team_role: "Team Lead", team_color: "#00FFFF",
+    last_point: {type: "a-f-G-U-C"}};
+  assert.equal(env.takPersonIcon(eud, "connected"), null);
+  env.takSeen("x", eud, NOW, true, {});
+  assert.equal(env.takMap.people.size, 0);
+  env.takHeard({actions: [], tak_map: false});
+  assert.deepEqual(fired, []);
+  env.takHeard({actions: [], tak_map: true, callsign: "ALPHA (web)"});
+  assert.deepEqual(fired, ["ftx-tak-map"]);
+  assert.ok(classes.has("ftx-tak-map"));
+  assert.equal(env.takMap.callsign, "ALPHA (web)");
+  const icon = env.takPersonIcon(eud, "connected");
+  assert.match(icon.options.html, /fill="#00FFFF"/);
+  assert.match(icon.options.className, /^connected ftx-tak-person$/);
+  // A camera keeps its own picture.
+  assert.equal(env.takPersonIcon({...eud, last_point: {type: "b-m-p-s-p-loc"}}, "connected"), null);
+  env.takSeen("x", eud, NOW, true, {});
+  assert.equal(env.takMap.people.get("x").callsign, "x");
+  env.takForget("x");
+  assert.equal(env.takMap.people.size, 0);
+  env.takHeard({actions: [], tak_map: true, callsign: "ALPHA (web)"});
+  assert.equal(fired.length, 1, "told again only on a change");
+  env.takHeard({actions: []});
+  assert.ok(!classes.has("ftx-tak-map"));
+});
+
+test("the map hands the TAK-style parts what they need, and nothing when off", () => {
+  const map = patchMap(source);
+  assert.match(map, /<TakMap \/>/);
+  assert.match(map, /if \(answer !== null\) takHeard\(answer\)/);
+  assert.match(map, /dispatchEvent\(new CustomEvent\('ftx-own-fix', \{detail: position\.coords\}\)\)/);
+  const recovered = patchRecovery(recoveryFixture);
+  assert.match(recovered, /takSeen\(uid, eud, participantTimes\.get\(uid\) \?\? null,/);
+  assert.match(recovered, /if \(!current \|\| takMap\.open\(uid\)\) return;/);
+  assert.match(recovered, /const circle = takPersonIcon\(data, className\);\n\s+if \(circle\) icon = circle;/);
+  assert.match(recovered, /if \(circle\) marker\.setRotationAngle\(0\);\n\s+else if \(Number\.isFinite\(fix\.azimuth\)\)/);
+  assert.match(recovered, /takForget\(uid\);/);
+  assert.match(recovered, /takForget\(null\);/);
+  assert.match(recovered, /takMap\.layers = \{people: \[eudsLayer, fovsLayer\], points: \[markersLayer\],\n\s+lines: \[rbLinesLayer\]\};/);
+  assert.match(recovered, /document\.removeEventListener\('ftx-tak-map', restyle\);/);
+  // Map.tsx is checked with types: every helper is there with its own.
+  assert.match(recovered, /function takOwnBox\(box: HTMLElement, callsign: string, connected: boolean, fix: any\): void/);
+  assert.match(tak.takBrowserSource, /^function takAccess\(data\)/);
+});
+
+test("the TAK-style map is dark whatever the phone says, in the shared dark colours", () => {
+  const css = readFileSync(new URL("../../os/ftx-2027-iec/ftx-participant.css", import.meta.url), "utf8");
+  const dark = css.match(/@media \(prefers-color-scheme: dark\) \{\s*\.ftx-participant-map \{([^}]*)\}/)[1];
+  const forced = css.match(/\.ftx-participant-map\.ftx-tak-map \{([^}]*)\}/)[1];
+  const squash = text => text.replace(/\s+/g, " ").trim();
+  assert.equal(squash(forced.replace(/color-scheme: dark;/, "")), squash(dark));
+  assert.match(forced, /color-scheme: dark;/);
+  assert.match(css, /\.ftx-participant-map\.ftx-tak-map \.ftx-people \{ display: block; \}/);
+});
+
+test("Chat on a person's card opens chat with that person chosen", async () => {
+  class Select extends Node {
+    constructor() { super("select"); this.options = []; this.chosen = ""; }
+    append(...items) { this.options.push(...items); }
+    replaceChildren(...items) { this.options = items; }
+    get value() { return this.options.some(o => o.value === this.chosen) ? this.chosen : this.options[0]?.value ?? ""; }
+    set value(v) { this.chosen = v; }
+    get selectedOptions() { return this.options.filter(o => o.value === this.value); }
+  }
+  const handlers = {};
+  const wrapper = new Node("details");
+  wrapper.open = false;
+  wrapper.querySelector = () => new Node("summary");
+  wrapper.addEventListener = (name, act) => { handlers["wrapper:" + name] = act; };
+  let recipient, input;
+  const env = {
+    AbortController, TextEncoder, participantMode: () => true, chatRetryDelay,
+    useMap: () => ({}), useEffect: effect => effect(),
+    Option: class { constructor(textContent, value) { Object.assign(this, {textContent, value}); } },
+    L: {Control: class { addTo() { this.onAdd(); } remove() {} }},
+    toolPanel: () => ({wrapper, panel: new Node("div")}),
+    performance: {now: () => 0},
+    window: {isSecureContext: false, setInterval: () => 1, clearInterval() {}},
+    axios: {get: async () => ({data: {contacts: [{uid: "ANDROID-2", callsign: "CHARLIE"}]}})},
+    document: {
+      createElement: tag => {
+        const made = tag === "select" ? new Select() : new Node(tag);
+        if (tag === "select") recipient = made;
+        if (tag === "textarea") input = made;
+        return made;
+      },
+      addEventListener: (name, act) => { handlers[name] = act; }, removeEventListener() {}
+    }
+  };
+  vm.createContext(env);
+  vm.runInContext(mapTools + "\nBrowserGroupChat()", env);
+  assert.equal(recipient.value, "");
+  for (const detail of [null, {uid: "", name: "X"}, {uid: 5, name: "X"}, {uid: "a".repeat(129), name: "X"}])
+    handlers["ftx-chat-to"]({detail});
+  assert.equal(wrapper.open, false);
+  handlers["ftx-chat-to"]({detail: {uid: "ANDROID-1", name: "BRAVO"}});
+  assert.equal(wrapper.open, true);
+  assert.equal(recipient.value, "ANDROID-1");
+  assert.equal(Node.focused, input);
+  // The list of people read when chat opens keeps the person chosen.
+  handlers["wrapper:toggle"]();
+  await settle();
+  assert.equal(recipient.value, "ANDROID-1");
+  assert.deepEqual(recipient.options.map(o => o.textContent), ["Everyone", "CHARLIE", "BRAVO"]);
+});

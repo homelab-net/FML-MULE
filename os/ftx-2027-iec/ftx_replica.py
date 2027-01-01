@@ -85,6 +85,8 @@ CONF_FILES = (
     "voice.json",
     # Whether recordings are on. The recordings themselves stay where they were made.
     "recordings.json",
+    # Whether the browser map is TAK-style (B-111, ftx_browser_position.TAK_MAP_FILE).
+    "tak-map.json",
     "meshtastic-url.txt",
 )
 #: The setup wizard's node list and exercise code, and where each node was last

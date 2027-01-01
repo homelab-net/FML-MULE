@@ -64,6 +64,11 @@ return. Use your voice radio if it cannot wait.
 **No TAK app?** Use the map in your browser. **Chat** talks to everyone, and
 **Share location** shows them where you are now, once. It does not follow you.
 
+If the administrator turned the TAK-style map on, the browser map is dark and shows
+people as circles in their team colour. Tap a person for **Chat** or **Centre**.
+**People** lists everyone. **Find me** shows your own place in the box at the lower
+right, on your screen only. It has no Alert: use your TAK app or radio.
+
 ### Live camera
 
 Only if the administrator turned it on. One person shares at a time.
@@ -210,6 +215,9 @@ Changing versions does not invalidate previously issued credentials.
 8. Optional: places with notes in ATAK and WinTAK, under **Places** on the setup
    page. Off until you turn it on. Then each kind is its own package, as on iTAK,
    and a note stays on the phone until its author sends it. Try one phone first.
+9. Optional: the TAK-style browser map, under **Radios**, **TAK-style map** on the
+   setup page. Off until you turn it on. It changes only the map in browsers, when
+   each is next opened or reloaded. Open it on one test phone first.
 
 ### After power loss or a battery swap
 

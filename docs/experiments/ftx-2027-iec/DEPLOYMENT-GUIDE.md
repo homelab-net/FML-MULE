@@ -1663,6 +1663,45 @@ who talked; neither side could cut in; a client on a link made slow was put out;
 wrong password was refused (`SIMULATED`, 2027-01-01). Broken on purpose, it said
 FAIL. Not tested: Vx, ATAK, a phone, the Wi-Fi, a Pi, Debian's own package.
 
+### The TAK-style browser map (*simulated only*, B-111 to B-114)
+
+The map in a browser can look more like a TAK app, for people who know ATAK or WinTAK
+but join without one. Off until the administrator turns it on: setup page, **Radios**,
+**TAK-style map**, **Turn the TAK-style map on**. People see it when they next open or
+reload the map. Off, the map is as it was.
+
+- **Always dark,** whatever the phone says, and the map a little dimmer.
+- **A north badge** at the upper left. The map is always north up: there is no Track
+  Up and no compass.
+- **Your own box,** above the buttons, at the right where there is room: your name as
+  everyone else sees it (for example "ALPHA (web)"), and Connected or Not connected. After
+  **Find me**, also where your phone says you are, in decimal degrees, how sure it is,
+  and its speed and heading when the phone gives them. A blue arrowhead marks you.
+  Only your own screen shows this: nothing new is sent. **Share location** works as
+  before, once, when pressed.
+- **The centre** of the map in decimal degrees, lower left. No MGRS.
+- **People as circles** in their team's colour, with ATAK's role letter (TL, HQ, S, +,
+  FO, R, K9; none for a team member), the name underneath. Someone not heard for 2
+  minutes is dimmed and says how long ago, as before. A camera keeps its own picture.
+- **Tap a person** for a short card: name, team and role, when last heard, then
+  **Chat**, **Centre** and **Close**. **Chat** opens chat with that person chosen in
+  **To**. It shows only when chat is open to this account.
+- **People,** a fifth button: everyone on the map by name, with team and when last
+  heard. A tap opens their card.
+- **Show on the map,** in the layers menu: switches for **People**, **Points and
+  circles** and **Lines**. They change only this screen.
+
+It reads one more field from the node, the person's own name, only while the switch is
+on and only for that person. The switch goes to a replacement host with the rest of
+the settings. It is a simpler map than a TAK app: it has no Alert, no radial menu, no
+drawing and no points of its own, and it does not follow your position. Use a TAK app
+or your radio for an emergency.
+
+| App | TAK-style map | Tested |
+| --- | --- | --- |
+| The browser map | The switch, the parts above | Node tests and Chromium page checks on GitHub, `SIMULATED`; no real phone or person |
+| ATAK, iTAK, WinTAK, TAK Aware, TAKX | Not changed | Not applicable |
+
 ## 9. Offline maps on phones (*untested on phones*)
 
 - **ATAK, main path: the live map.** The ATAK file a person joins with

@@ -1219,6 +1219,38 @@ def failed_steps(staging: Path) -> list[str]:
     return out
 
 
+def write_tak_map(conf: Path, on: object) -> None:
+    """As root: keep the administrator's choice of the TAK-style browser map (B-111).
+
+    The browser map reads it through /api/ftx/browser/access (ftx_browser_position).
+    """
+    if not isinstance(on, bool):
+        raise ValueError("not a TAK-style map setting")
+    publish_record(conf / TAK_MAP_FILE, json.dumps({"on": on}) + "\n", public=True)
+
+
+def tak_map_card(conf: Path, csrf: str) -> str:
+    """Return the administrator page's switch for the TAK-style browser map."""
+    try:
+        on = json.loads((conf / TAK_MAP_FILE).read_text("utf-8")) == {"on": True}
+    except (OSError, ValueError):
+        on = False
+    token = f"<input type=hidden name=csrf value={csrf}>"
+    return (
+        f"<details><summary>TAK-style map: {'on' if on else 'off'}</summary>"
+        "<p>When on, the map in people's browsers looks more like a TAK app: always "
+        "dark, a north badge, your own name and place in a box, people as circles in "
+        "their team colour, a short card when you tap someone, a list of people, and "
+        "switches to hide people, points or lines.</p>"
+        "<p class=hint>Only the browser map changes. ATAK, iTAK, WinTAK, TAK Aware and "
+        "TAKX are not changed. People see it when they next open or reload the map. "
+        "Nothing new is sent: your place shows only on your own screen.</p>"
+        f"<form method=post action=tak-map>{token}"
+        f"<button name=tak_map value={'off' if on else 'on'}>Turn the TAK-style map "
+        f"{'off' if on else 'on'}</button></form></details>"
+    )
+
+
 def request_apply(
     staging: Path,
     wait_s: float = REQUEST_WAIT_S,
@@ -1823,6 +1855,7 @@ from ftx_ap import (  # noqa: E402
 from ftx_ap import apply_request as apply_password  # noqa: E402
 from ftx_ap import read_env as read_env_file  # noqa: E402
 from ftx_ap import serve as serve_password  # noqa: E402
+from ftx_browser_position import TAK_MAP_FILE  # noqa: E402
 from ftx_durable import publish_record, sync_directory  # noqa: E402
 
 sys.path.insert(0, str(HERE.parents[1]))
@@ -4302,6 +4335,7 @@ class Wizard:
         out.append(ftx_video.card(self.conf, csrf) if self.conf else "")
         out.append(self._recordings_card(csrf))
         out.append(ftx_voice.card(self.conf, csrf) if self.conf else "")
+        out.append(tak_map_card(self.conf, csrf) if self.conf else "")
         out.append('<a class=go href="radios">Set up radios by USB</a>')
         return "".join(out)
 
@@ -4341,6 +4375,17 @@ class Wizard:
         if what == "off":
             return "Recordings are off. A camera being recorded stops within seconds."
         return "Recordings are on, from the next person who starts sharing."
+
+    def tak_map(self, form: dict[str, str]) -> str:
+        """Turn the browser map's TAK-style layout on or off by the root step."""
+        what = form.get("tak_map", "")
+        if what not in ("on", "off"):
+            return "The TAK-style map was not changed. Use the buttons on this page."
+        self.request({"tak_map": what == "on"})
+        return (
+            f"The TAK-style map is {what}. People see it when they next open or "
+            "reload the map."
+        )
 
     def radios_part(self, csrf: str) -> str:
         """Return the part of the radios page that changes as radios come and go."""
@@ -5947,6 +5992,8 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "recordings":
                     note = html.escape(wiz.recordings(form))
                     return self._host(wiz.home(csrf, note))
+                if action == "tak-map":
+                    return self._host(wiz.home(csrf, html.escape(wiz.tak_map(form))))
                 if action == "recording-delete":
                     name = form.get("id", "")
                     note = (
@@ -6191,6 +6238,14 @@ def main(argv: list[str]) -> int:
                 ftx_recordings.write(a.conf, body["recordings"])
             except ValueError as e:
                 print(f"recordings refused: {e}", file=sys.stderr)
+                return 1
+            return 0
+        if "tak_map" in body:
+            req.unlink()
+            try:
+                write_tak_map(a.conf, body["tak_map"])
+            except ValueError as e:
+                print(f"TAK-style map refused: {e}", file=sys.stderr)
                 return 1
             return 0
         if "refuse_radios" in body:
