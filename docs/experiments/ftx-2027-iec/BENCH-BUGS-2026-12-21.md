@@ -81,6 +81,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-187 | Minor | The compiled browser check asked its anonymous question with a client that does not trust the node |
 | [x] | BB-188 | Minor | A white team would be drawn black on the TAK-style browser map |
 | [x] | BB-189 | Minor | Two checks of the TAK-style map broke on GitHub: a page script and the history smoke |
+| [x] | BB-190 | Serious | An update gave the new browser map to the host only, so a takeover brought the old one back |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1434,3 +1435,16 @@ and "7 h ago" beside their names.
 - **Fix:** the script runs inside a function, and `top` is `topLeft`; the smoke expects
   `"tak_map": false`, the switch's default. Only test files changed.
 - **Retest:** GitHub's jobs on the next push.
+
+## BB-190: An update gave the new browser map to the host only
+
+- **What the person would see:** after a takeover, the older browser map: no voice, no
+  TAK-style map and the old menus, with nothing saying why.
+- **Evidence:** two virtual nodes updated from `aea2b1538` to `f041f7980` with
+  `--browser-ui`, 2027-01-01. The host had `ftx-browser-map-3`, the standby still had
+  `ftx-browser-map-2`.
+- **Cause:** `install.sh --configure` installs the map in the host's part of the script. A
+  standby skips that part, and the archive it was given, without a word. The takeover runs
+  with no internet and keeps the pages it finds.
+- **Fix:** a standby installs the archive it is given.
+- **Retest:** `test_a_standby_takes_the_map_it_is_given`, which fails without the fix.

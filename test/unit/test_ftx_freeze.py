@@ -122,6 +122,23 @@ def test_the_map_already_there_is_left_alone(tmp_path: Path) -> None:
     assert not {"CURL", "INSTALL", "DIE"} & set(out.split())
 
 
+@pytest.mark.parametrize("given", ["/m/map-9.zip", ""])
+def test_a_standby_takes_the_map_it_is_given(tmp_path: Path, given: str) -> None:
+    """BB-190: a takeover serves the standby's own pages and brings no newer ones."""
+    start = INSTALL.index('if [ "$SOFT_ROLE" = authority ]; then\n  say "OpenTAKServer')
+    end = INSTALL.index("# --- LoRa gateway ---", start)
+    # The host's own part is not run here: only what a standby does.
+    script = (
+        'set -eu\nsay() { echo "$*"; }\ninstall_ui() { echo "INSTALL $1 $2"; }\n'
+        f"SOFT_ROLE=access FTX_UI=map-9 BROWSER_UI={given} BROWSER_UI_SHA256=x\n"
+        f"{INSTALL[start:end]}"
+    )
+    run = subprocess.run(  # noqa: S603 - our own script
+        ["/bin/bash", "-c", script], capture_output=True, text=True, check=True
+    )
+    assert ("INSTALL /m/map-9.zip x" in run.stdout) == bool(given), run.stdout
+
+
 def test_packages_for_other_operating_systems_are_not_downloaded(
     tmp_path: Path,
 ) -> None:
