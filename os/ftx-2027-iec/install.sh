@@ -820,6 +820,11 @@ if [ "$SOFT_ROLE" = authority ]; then
     days=$(python3 -c 'import sys,yaml; print((yaml.safe_load(open(sys.argv[1])).get("tak") or {}).get("certificate_days", "none"))' "$DEPLOYMENT")
   fi
   python3 "$HERE/ots_config.py" "$OTS_HOME/config.yml" --certificate-days "$days"
+elif [ -n "$BROWSER_UI" ]; then
+  # The standby serves these pages from its own card after a takeover, which
+  # brings no newer ones (BB-190).
+  say "browser map $FTX_UI, for a takeover"
+  install_ui "$BROWSER_UI" "$BROWSER_UI_SHA256"
 fi
 
 # --- LoRa gateway ------------------------------------------------------------
