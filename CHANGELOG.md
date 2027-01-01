@@ -14,6 +14,11 @@ this program needs them visible:
 
 ## Unreleased
 
+### The standby takes the browser map of an update
+
+- `install.sh --configure` installs the map given with `--browser-ui` on a standby too. Before,
+  a takeover served the old map (BB-190). `SIMULATED`: two virtual nodes.
+
 ### The TAK-style browser map
 
 - A switch on the setup page, **TAK-style map**, off by default (Program Owner, 2027-01-01:
