@@ -276,8 +276,9 @@ ATAK, WinTAK, TAK Aware and TAKX are part E.
 - **Do:** on the setup page, **Recordings**, **Turn recordings on**. Share the camera from the
   iPhone's browser map twice, 1 minute each. Open the recordings page on the setup page.
 - **Expect:** the page says "This is recorded" before **Start**; two recordings, each "ALPHA,
-  date, time, 1 minute, recorded", that play in Safari and download (B-90). None in iTAK's list.
-- **Pass:** two recordings that play. Turn recordings off again.
+  date, time, 1 minute, recorded", that play in Safari on the iPhone and in Chrome on a laptop,
+  and download (B-90). None in iTAK's list.
+- **Pass:** two recordings that play in both browsers. Turn recordings off again.
 - **Result:** (date, PASS or FAIL, note)
 
 ### V-25. Browser voice on the iPhone
@@ -526,9 +527,12 @@ one fault at a time. Host loss, which changes which node is host, goes last but 
 
 ### V-52. Battery swap (O-11)
 
-- **Do:** DEPLOYMENT-GUIDE.md, "Battery swap trial", on both roles.
-- **Expect:** as that section says.
-- **Pass:** automatic boot, state kept, clock checked, one host, fresh delivery.
+- **Do:** DEPLOYMENT-GUIDE.md, "Battery swap trial", on both roles. On the host, turn
+  recordings on and share the camera first, so the power goes while it records.
+- **Expect:** as that section says; the recording cut by the power plays from the setup page
+  once the host is back (B-90, part 3 of the sprint).
+- **Pass:** automatic boot, state kept, clock checked, one host, fresh delivery, and the cut
+  recording plays. Turn recordings off again.
 - **Result:** (date, PASS or FAIL, note)
 
 ### V-53. Internet by Wi-Fi name and password

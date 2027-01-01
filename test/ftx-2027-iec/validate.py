@@ -471,18 +471,20 @@ def cmd_sim(a: argparse.Namespace) -> int:
         "lora": Path(a.lora_venv) / "bin" / "python",
     }
     chosen = [s for s in SUITES if not a.only or s.name in a.only]
-    by_step: dict[str, list[Outcome]] = {}
+    by_step: dict[str, list[tuple[str, Outcome]]] = {}
     totals = [0, 0, 0]
     for suite in chosen:
         o = run_suite(suite, pythons, a.long)
-        by_step.setdefault(suite.step, []).append(o)
+        by_step.setdefault(suite.step, []).append((suite.name, o))
         totals = [totals[0] + o.passed, totals[1] + o.failed, totals[2] + o.skipped]
         say(f"{o.status:8} {suite.step:5} {suite.name}: {o.line()}")
         for name in o.failures[:10]:
             say(f"         failed: {name}")
         record(a.results, f"sim:{suite.name}", o.status, o.line(), "sim")
-    for step, outcomes in by_step.items():
-        record(a.results, step, step_status(outcomes), "sim suites", "sim")
+    for step, named in by_step.items():
+        status = step_status([o for _, o in named])
+        detail = "; ".join(f"{name} {o.status}" for name, o in named)
+        record(a.results, step, status, detail, "sim")
     say(f"Tests: {totals[0]} passed, {totals[1]} failed, {totals[2]} skipped.")
     say("SIMULATED: fakes and recorded fixtures only, nothing about radios or power.")
     return 1 if totals[1] else 0
@@ -685,7 +687,9 @@ def unit_state(run: Runner, unit: str) -> Finding:
     p = show(run, unit, "ActiveState", "Result", "Type", "LoadState")
     state = p.get("ActiveState", "")
     name = f"unit {unit}"
-    if p.get("LoadState") == "not-found" or not p:
+    if not p:
+        return Finding(name, FAIL, "systemctl gave no answer")
+    if p.get("LoadState") == "not-found":
         return Finding(name, FAIL, "not installed")
     if state == "active":
         return Finding(name, PASS, "active")
@@ -818,7 +822,8 @@ def cmd_mule(a: argparse.Namespace) -> int:
     bad = [f for f in found if f.status == FAIL]
     status = FAIL if bad else PASS
     record(a.results, a.step, status, f"{run.where}: {len(bad)} failed", run.where)
-    say(f"{status}: {len(found) - len(bad)} of {len(found)} checks did not fail.")
+    skipped = sum(1 for f in found if f.status == NOT_RUN)
+    say(f"{status}: {len(bad)} of {len(found)} checks failed, {skipped} not run.")
     return 1 if bad else 0
 
 
