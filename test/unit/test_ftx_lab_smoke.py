@@ -547,7 +547,9 @@ def test_disposable_nginx_changes_only_the_two_native_https_certificates() -> No
         "    " + snippet + "\n" + part.split("\n", 2)[2] for part in parts[1:]
     )
     assert lab == expected
-    assert lab.count(snippet) == len(parts)
+    # The two native listeners get it; 443 and voice's 8447 had it already.
+    assert original.count(snippet) == 2
+    assert lab.count(snippet) == original.count(snippet) + len(parts) - 1
     with pytest.raises(ValueError):
         smoke.lab_https_site(original.replace("ssl_certificate ", "other "))
 

@@ -78,6 +78,20 @@ Only if the administrator turned it on. One person shares at a time.
 - If the administrator turned recordings on, the page says "This is recorded"
   before you tap **Start**. Your turn is then kept 30 days as the exercise record.
 
+### Voice
+
+Only if the administrator turned it on. An extra: use your voice radio for
+anything that matters.
+
+- **Listen:** map in your browser, **Voice**, **Listen**.
+- **Talk:** hold **Hold to talk**, speak, let go. One person at a time, 30 seconds
+  at most. The page shows who is talking.
+- **ATAK:** only if the administrator turned ATAK voice on and gave you the
+  server, port and password for the Vx plugin. Untested.
+- Nothing is recorded, and it does not reach the handheld radios.
+- On an iPhone it needs iOS 26 or later, and it may stop when another app is in
+  front or the phone is locked. Keep the page open.
+
 ### Maps
 
 - **ATAK:** the maps come with the file you joined with. Tap the map icon at the
@@ -138,7 +152,8 @@ Read this out, or hand it over, before anyone enrolls (CONOPS sections 55 to
 > camera someone shares, and a person watching can record their own screen.
 > The network keeps that video only if the administrators turned recordings on:
 > then the page says so before you share, and each turn is kept on the node that
-> recorded it.
+> recorded it. If voice is on, everyone in it hears what you say; the network
+> keeps none of it.
 > Nothing is sent to the internet. The exercise administrators
 > can see all of it. The exercise record stays on the TAK host for 30 days
 > after the exercise ends, then it is deleted; the backup node's copy is

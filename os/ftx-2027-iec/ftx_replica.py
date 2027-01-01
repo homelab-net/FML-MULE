@@ -82,6 +82,7 @@ CONF_FILES = (
     "pins-iphone-only",
     "team-marker.json",
     "video.json",
+    "voice.json",
     # Whether recordings are on. The recordings themselves stay where they were made.
     "recordings.json",
     "meshtastic-url.txt",

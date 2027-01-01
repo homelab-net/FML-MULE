@@ -961,7 +961,7 @@ fi
 say "network and services"
 [ "$OFFLINE" -eq 1 ] ||
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony \
-    wpasupplicant batctl iproute2 nftables usbmuxd avahi-daemon
+    wpasupplicant batctl iproute2 nftables usbmuxd avahi-daemon mumble-server
 no_cloud_init
 # Keep NetworkManager (Raspberry Pi OS default) off the interfaces networkd owns.
 if [ -d /etc/NetworkManager/conf.d ]; then
@@ -972,6 +972,10 @@ EOF
   systemctl reload NetworkManager || true
 fi
 systemctl disable --no-reload --now hostapd.service 2>/dev/null || true
+# ATAK voice (ftx_voice.py, B-44): ftx-voice.service runs the Mumble server itself,
+# only while the administrator has ATAK voice on. The package's own service would
+# listen on every address with its own settings.
+systemctl disable --no-reload --now mumble-server.service 2>/dev/null || true
 # network-online.target holds back DHCP and the web server. NetworkManager's
 # part of it waits 60 s for an address on a cable to another new node, where
 # nobody gives one: no address for phones in the first minute (virtual node,
@@ -987,7 +991,7 @@ if [ "$OFFLINE" -eq 0 ]; then
   systemctl daemon-reexec
   systemctl daemon-reload
 fi
-units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go ftx-video dnsmasq ftx-leases nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-wan.timer fml-reset ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
+units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go ftx-video ftx-voice dnsmasq ftx-leases nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-wan.timer fml-reset ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-start-points.path ftx-start-points ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-join-copy.path ftx-failover.timer ftx-host-gate ftx-peer"
 else

@@ -69,6 +69,8 @@ RECORD_NAMES = ("ftx-record", "ftx-uploads.tar")
 #: are in ftx-video.service's StateDirectory=, which systemd keeps here for a unit
 #: with DynamicUser= (systemd.exec(5)), and makes again when the unit next starts.
 VIDEO_STATE = Path("/var/lib/private/ftx-video")
+#: The password people type into ATAK's Vx plugin (ftx_voice.py), in the same way.
+VOICE_STATE = Path("/var/lib/private/ftx-voice")
 #: Every unit that writes what is deleted. systemctl(1): "patterns are
 #: matched against the primary names of units currently in memory", so the
 #: ftx-* pattern stops the node's own units and timers that are loaded.
@@ -115,13 +117,14 @@ def plan(
     nginx_logs: Path = NGINX_LOGS,
     records: Path = RECORDS,
     video_state: Path = VIDEO_STATE,
+    voice_state: Path = VOICE_STATE,
 ) -> Plan:
     """Return the paths a teardown deletes and the logs it empties.
 
     OpenTAKServer's home keeps its shell dot-files (the ots user's skeleton);
     everything else there is the server's data folder.
     """
-    for root in (conf, state, ots_home, nginx_logs, video_state):
+    for root in (conf, state, ots_home, nginx_logs, video_state, voice_state):
         if root.is_symlink():
             raise RuntimeError("refusing a linked cleanup directory")
     delete = [
@@ -129,6 +132,7 @@ def plan(
         *_children(state, KEEP_STATE),
         *_children(ots_home, (), hidden=False),
         *_children(video_state, ()),
+        *_children(voice_state, ()),
     ]
     # ftx_status.write publishes via a temporary file. Neither report
     # belongs to the next exercise, even when the map files are kept.

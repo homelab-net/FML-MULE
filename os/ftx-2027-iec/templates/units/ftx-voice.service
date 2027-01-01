@@ -1,0 +1,41 @@
+# FTX 2027 experimental node ${node_name}: push-to-talk voice on the browser map, off
+# until the administrator turns it on (os/ftx-2027-iec/ftx_voice.py, B-44), behind
+# nginx. It passes one talker's packets on to the others and keeps nothing of them.
+# With ATAK voice on too, it runs Debian's mumble-server for the Vx plugin, as itself.
+[Unit]
+Description=Push-to-talk voice for the map (FTX experimental)
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+# systemd.exec(5), v257: RuntimeDirectory= is "removed when the unit is stopped";
+# the Mumble server's settings and its database live there and go with it.
+RuntimeDirectory=ftx-voice
+RuntimeDirectoryMode=0700
+# The one thing kept: the password people type into Vx, so that it stays the same
+# after a restart. "If DynamicUser= is used ... the directories are created below
+# /var/lib/private". The teardown deletes it (ftx_teardown.py).
+StateDirectory=ftx-voice
+StateDirectoryMode=0700
+# The TAK server's certificate for the Mumble server, as the TAK apps already
+# trust it. systemd.service(5): a "+" prefix runs the command "with full
+# privileges", and "-" means a failure "is recorded but has no effect": a node
+# without the certificate (no TAK server yet) still has browser voice.
+# DynamicUser=: "the user name ... is derived from the unit name".
+ExecStartPre=-+/usr/bin/install -m 0400 -o ftx-voice /var/lib/ots/ca/certs/opentakserver/opentakserver.pem /run/ftx-voice/mumble.pem
+ExecStartPre=-+/usr/bin/install -m 0400 -o ftx-voice /var/lib/ots/ca/certs/opentakserver/opentakserver.nopass.key /run/ftx-voice/mumble.key
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_voice.py serve
+# Voice gives way to the TAK server. systemd.resource-control(5), CPUWeight=:
+# "The allowed range is 1 to 10000", 100 when left out. MemoryMax=: "absolute
+# limit on memory usage"; without it a fault here could take the server's memory.
+CPUWeight=20
+MemoryMax=192M
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

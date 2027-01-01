@@ -547,3 +547,44 @@ test("the live camera says before a person starts whether they will be recorded"
   assert.match(live, /const told = state\?\.recorded \? 'share\?recorded=1' : 'share';/);
   assert.match(live, /await run\('Starting', 'sharing', told,/);
 });
+
+test("voice says who talks, what an old browser lacks, and what an iPhone does", async () => {
+  const live = readFileSync(new URL("../../os/ftx-2027-iec/ftx-live-video.ts", import.meta.url), "utf8");
+  const run = (extra) => vm.runInNewContext(stripTypeScriptTypes(live)
+    + "\n({valid: voiceStateValid, line: voiceLine, resample: voiceResample, supported: voiceSupported,"
+    + " note: VOICE_NOTE, old: VOICE_OLD, config: VOICE_CONFIG})", extra);
+  const {valid, line, resample, note, old, config} = run({});
+  const state = {t: "state", on: true, people: 2, most: 10, who: "", mine: false, left: 0, ended: ""};
+  assert.equal(valid(state), true);
+  assert.equal(valid({...state, port: 8447, slow: ""}), true);
+  assert.equal(valid({...state, who: 1}), false);
+  assert.equal(valid({...state, t: "refused"}), false);
+  assert.equal(line({...state, who: "ALPHA"}, true), "ALPHA is talking.");
+  assert.equal(line({...state, who: "ALPHA", mine: true, left: 12}, true), "You are talking. 12 s left.");
+  assert.match(line(state, true), /Nobody is talking/);
+  assert.match(line({...state, ended: "Your 30 seconds are over."}, true), /30 seconds/);
+  assert.match(note, /On an iPhone, voice may stop when another app is in front or the phone is locked/);
+  assert.match(note, /Nothing is recorded/);
+  assert.deepEqual({...config}, {codec: "opus", sampleRate: 48000, numberOfChannels: 1, bitrate: 24000});
+  assert.equal(resample(new Float32Array(441), 44100).length, 480);
+  const same = new Float32Array([0.5, -0.5]);
+  assert.equal(resample(same, 48000), same);
+
+  // A browser without WebCodecs' Opus is told that voice does not work there.
+  const fake = (supported) => ({
+    window: {isSecureContext: true}, navigator: {mediaDevices: {getUserMedia() {}}},
+    AudioWorkletNode: function () {},
+    AudioEncoder: {isConfigSupported: async (c) => ({supported, config: c})},
+    AudioDecoder: {isConfigSupported: async (c) => ({supported: true, config: c})},
+  });
+  assert.equal(await run(fake(true)).supported(), "");
+  assert.equal(await run(fake(false)).supported(), old);
+  assert.equal(await run({window: {isSecureContext: true}, navigator: {}}).supported(), old);
+  assert.match(old, /iOS 26/);
+  // A browser that never connected is sent to accept the certificate of voice's port.
+  assert.match(live, /trust\.href = origin \+ '\/';/);
+  assert.match(live, /: VOICE_TRUST;/);
+  // The map carries the panel.
+  assert.match(patchMap(source), /<PushToTalk \/>/);
+  assert.match(patchMap(source), /function PushToTalk\(\)/);
+});

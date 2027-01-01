@@ -1811,6 +1811,7 @@ import ftx_sharper_page  # noqa: E402
 import ftx_start_page  # noqa: E402
 import ftx_team  # noqa: E402
 import ftx_video  # noqa: E402
+import ftx_voice  # noqa: E402
 import ftx_wan  # noqa: E402
 from ftx_ap import (  # noqa: E402
     AP_OPEN,
@@ -4300,6 +4301,7 @@ class Wizard:
         out.append(ftx_team.card(self.conf, csrf) if self.conf else "")
         out.append(ftx_video.card(self.conf, csrf) if self.conf else "")
         out.append(self._recordings_card(csrf))
+        out.append(ftx_voice.card(self.conf, csrf) if self.conf else "")
         out.append('<a class=go href="radios">Set up radios by USB</a>')
         return "".join(out)
 
@@ -4505,6 +4507,20 @@ class Wizard:
             return "Live video was not changed. Use the buttons on this page."
         self.request({"video": what == "on"})
         return f"Live video is {what}. It takes effect within a few seconds."
+
+    def voice(self, form: dict[str, str]) -> str:
+        """Turn push-to-talk voice on or off by the root step."""
+        what = form.get("voice", "")
+        chosen = {
+            "on": ({"on": True, "atak": False}, "Voice is on"),
+            "off": ({"on": False, "atak": False}, "Voice is off"),
+            "atak-on": ({"on": True, "atak": True}, "ATAK voice is on"),
+            "atak-off": ({"on": True, "atak": False}, "ATAK voice is off"),
+        }.get(what)
+        if chosen is None:
+            return "Voice was not changed. Use the buttons on this page."
+        self.request({"voice": chosen[0]})
+        return f"{chosen[1]}. It takes effect within a few seconds."
 
     def refuse(self, form: dict[str, str]) -> str:
         """Ask the root step to refuse or allow one radio at the gateway."""
@@ -5926,6 +5942,8 @@ def make_handler(wiz: Wizard) -> type:
                     return self._host(wiz.home(csrf, note))
                 if action == "video":
                     return self._host(wiz.home(csrf, html.escape(wiz.video(form))))
+                if action == "voice":
+                    return self._host(wiz.home(csrf, html.escape(wiz.voice(form))))
                 if action == "recordings":
                     note = html.escape(wiz.recordings(form))
                     return self._host(wiz.home(csrf, note))
@@ -6157,6 +6175,14 @@ def main(argv: list[str]) -> int:
                 ftx_video.write(a.conf, body["video"])
             except ValueError as e:
                 print(f"live video refused: {e}", file=sys.stderr)
+                return 1
+            return 0
+        if "voice" in body:
+            req.unlink()
+            try:
+                ftx_voice.write(a.conf, body["voice"])
+            except ValueError as e:
+                print(f"voice refused: {e}", file=sys.stderr)
                 return 1
             return 0
         if "recordings" in body:
