@@ -1585,7 +1585,8 @@ who is talking.
   page names the talker. A turn ends when the talker lets go, after 2 seconds with
   no sound arriving (a locked phone, a lost link), or after 30 seconds. After a turn
   that ran out, that person waits 5 seconds, so that someone can answer.
-- At most 10 people in voice at once; the next is told to try again soon.
+- At most 10 people in voice at once in browsers, and 10 more in ATAK voice; the next
+  is told to try again soon.
 - About 24 kbit/s of Opus to each listener, encoded by the browser itself. The node
   passes on at most 40 kbit/s from a talker, and drops the oldest sound for a
   listener more than 0.4 s behind: late speech is worse than a gap.
