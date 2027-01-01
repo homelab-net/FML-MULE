@@ -13,8 +13,14 @@ web_ui: disable
 # X-Forwarded-Proto headers (nginx-map-service.conf passes both) and this path:
 # omitted, it was http://127.0.0.1:3000/<map>/{z}/{x}/{y}; with it,
 # http://maps.<domain>/tiles/<map>/{z}/{x}/{y}. The routes Martin serves do not
-# change. Seen with the pinned 2.1.0 binary on 2026-12-30; its documentation
-# could not be read from the machine that made this change.
+# change. Seen with the pinned 2.1.0 binary on 2026-12-30. Its published
+# documentation was not reachable from the sessions that wrote this (GitHub access
+# to maplibre/martin not enabled, 2027-01-01). The binary's own check of the value:
+# "Base path must be a valid URL path, and must begin with a '/' symbol". Its
+# --help documents the other setting, which moves the routes and is not used:
+# "--route-prefix: Set URL path prefix for all API routes. When set, Martin will
+# serve all endpoints under this path prefix (e.g., /tiles/health,
+# /tiles/catalog)." Omitted, TileJSON names Martin's own address, as above.
 base_path: /tiles
 worker_processes: 2
 mbtiles:
