@@ -28,6 +28,12 @@
 # GitHub without it. Added at 13.0.0, the version the setup-pages job installs,
 # into a virtualenv built from this file; Pillow needs no other package, and
 # pip freeze then differed from this file by that one line.
+# Moved to 12.2.0 on 2027-01-01 (BB-182): 13.0.0 publishes aarch64 wheels for
+# glibc 2.28 only, and tools/check-toolchain-arm64.sh resolves for
+# manylinux2014_aarch64, so the arm64 check failed. 12.2.0 has cp312 and cp313
+# wheels for both x86_64 and aarch64 at manylinux2014; the setup-pages job and
+# the browser job install the same version (test/unit/test_dev_lock.py). The
+# tests that draw pictures passed with it in a virtualenv of their own.
 #
 # Exact versions are not hashes. See the accepted cost in FML-ADR-058: this
 # fixes the version, not the artifact, which is a weaker guarantee than the
@@ -56,7 +62,7 @@ MarkupSafe==3.0.4
 mypy_extensions==1.1.0
 packaging==26.3
 pathspec==1.1.1
-pillow==13.0.0
+pillow==12.2.0
 platformdirs==4.12.3
 pluggy==1.6.0
 pycparser==3.0

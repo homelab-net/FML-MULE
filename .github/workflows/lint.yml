@@ -87,7 +87,7 @@ jobs:
           sudo python3 -m venv /opt/ftx-browser-test
           # Match the PyYAML pin in tools/requirements-dev.txt.
           sudo /opt/ftx-browser-test/bin/pip install playwright==1.51.0 \
-            PyYAML==6.0.3 qrcode==8.3.1 zxing-cpp==3.2.2 pillow==13.0.0
+            PyYAML==6.0.3 qrcode==8.3.1 zxing-cpp==3.2.2 pillow==12.2.0
           sudo /opt/ftx-browser-test/bin/playwright install --with-deps chromium
       - name: Check every setup and participant page, the join card and the policy
         # unshare --help: "--net[=<file>] unshare network namespace"; the new one
@@ -192,7 +192,7 @@ jobs:
           # PyYAML pin in tools/requirements-dev.txt inside this venv.
           # The viewport decoder is only used on the test host.
           sudo /opt/ftx-browser-test/bin/pip install playwright==1.51.0 \
-            pillow==13.0.0 zxing-cpp==3.2.2 PyYAML==6.0.3
+            pillow==12.2.0 zxing-cpp==3.2.2 PyYAML==6.0.3
           sudo /opt/ftx-browser-test/bin/playwright install --with-deps chromium
           sudo bash -c '
             set -eu

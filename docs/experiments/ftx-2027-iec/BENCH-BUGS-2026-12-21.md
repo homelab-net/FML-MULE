@@ -1277,3 +1277,17 @@ and "7 h ago" beside their names.
 - **Retest:** `SIMULATED`. The unit test passes. Here, the twin now sends the heartbeat to
   the radio; the two simulated radios on this machine did not hear each other, so the full
   twin is left to GitHub's LoRa job.
+
+## BB-182: The pinned Pillow had no wheel the arm64 check accepts
+
+- **What the person would see:** nothing on a node. GitHub's toolchain check for arm64
+  failed, so a builder could not know the tools would install on an arm64 machine.
+- **Evidence:** the check on 7acc9d1e: `No matching distribution found for pillow==13.0.0`.
+  Seen again here with the same `pip download` before the fix.
+- **Cause:** Pillow 13.0.0 publishes aarch64 wheels for glibc 2.28 only, and
+  `tools/check-toolchain-arm64.sh` resolves the lock for `manylinux2014_aarch64`.
+- **Fix:** `pillow==12.2.0` in `tools/requirements-dev.txt` and in both page jobs. It has
+  wheels for Python 3.12 and 3.13 on x86_64 and aarch64 at manylinux2014.
+  `test_dev_lock.py` keeps the jobs and the lock on one version.
+- **Retest:** `SIMULATED`. The same `pip download` resolves; the tests that draw pictures
+  passed with Pillow 12.2.0 (110 passed, 1 skipped for numpy, as before).
