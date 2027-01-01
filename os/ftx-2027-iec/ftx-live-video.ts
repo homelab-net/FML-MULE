@@ -360,6 +360,8 @@ const VOICE_LEAD_S = 0.12;
 const VOICE_LAG_S = 0.6;
 const VOICE_OLD = 'Voice does not work in this browser. On an iPhone it needs iOS 26 or '
     + 'later. Use your voice radio, or update this browser.';
+const VOICE_TRUST = 'Voice did not connect. If this browser warned about the MULE\u2019s '
+    + 'certificate before, open the voice address, accept it the same way, then tap Listen.';
 const VOICE_NOTE = 'Nothing is recorded, and this does not reach the handheld radios. '
     + 'On an iPhone, voice may stop when another app is in front or the phone is locked.';
 // The microphone's sound, passed to this page 128 samples at a time. It sends
@@ -447,10 +449,16 @@ function PushToTalk() {
         const hold = make('Hold to talk', true);
         hold.className = 'ftx-main ftx-hold';
         const leave = make('Leave voice');
+        // Where to accept the MULE's certificate for voice's own port.
+        const trust = document.createElement('a');
+        trust.textContent = 'Open the voice address';
+        trust.target = '_blank';
+        trust.rel = 'noopener';
+        trust.hidden = true;
         const row = document.createElement('div');
         row.className = 'ftx-live-buttons';
         row.append(listen, hold, leave);
-        panel.append(say, row, note);
+        panel.append(say, trust, row, note);
 
         let state: VoiceState | undefined;
         let problem = '';
@@ -531,8 +539,9 @@ function PushToTalk() {
                 show();
             }});
             decoder.configure({codec: 'opus', sampleRate: VOICE_RATE, numberOfChannels: 1});
-            const link = new WebSocket('wss://' + location.hostname + ':'
-                + (state?.port ?? 8447) + '/voice/talk');
+            const origin = 'https://' + location.hostname + ':' + (state?.port ?? 8447);
+            trust.href = origin + '/';
+            const link = new WebSocket(origin.replace('https:', 'wss:') + '/voice/talk');
             link.binaryType = 'arraybuffer';
             ws = link;
             link.onmessage = event => {
@@ -554,11 +563,17 @@ function PushToTalk() {
                 show();
             };
             link.onopen = () => show();
+            let opened = false;
+            link.addEventListener('open', () => { opened = true; });
             link.onclose = () => {
                 if (link !== ws) return;
                 void stopTalking(false);
                 ws = undefined;
-                if (!problem) problem = 'Voice was cut off. Tap Listen to join again.';
+                // Never opened: most often a certificate this port has not been
+                // allowed yet, which a WebSocket cannot ask about.
+                trust.hidden = opened || Boolean(problem);
+                if (!problem) problem = opened ? 'Voice was cut off. Tap Listen to join again.'
+                    : VOICE_TRUST;
                 show();
                 void refresh();
             };
@@ -661,7 +676,7 @@ function PushToTalk() {
             problem = '';
         }
 
-        listen.onclick = () => void join();
+        listen.onclick = () => { trust.hidden = true; void join(); };
         leave.onclick = () => { hangUp(); show(); void refresh(); };
         // Hold by touch, mouse or pen: the button keeps the pointer until it is let go.
         hold.addEventListener('pointerdown', event => {

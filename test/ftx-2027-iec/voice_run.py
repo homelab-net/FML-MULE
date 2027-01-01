@@ -378,6 +378,17 @@ def turns(report: Report, port: int) -> None:
     )
     stranger = Client(port, "")
     report.check(stranger.status == 401, "a browser not signed in is refused")
+    context = ssl._create_unverified_context()  # noqa: S323 - a test certificate
+    with socket.create_connection(("127.0.0.1", port), 10) as raw:
+        with context.wrap_socket(raw, server_hostname=HOST) as page:
+            page.sendall(
+                f"GET / HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n".encode()
+            )
+            answer = page.recv(4096).decode("utf-8", "replace")
+    report.check(
+        answer.startswith("HTTP/1.1 200") and "Go back to the map" in answer,
+        "the voice port has a page where a browser can accept the certificate",
+    )
     wait(lambda: bool(bravo.states) and bravo.states[-1]["people"] == 2)
     packets = opus_packets(3.0)
     alpha.ask("talk")

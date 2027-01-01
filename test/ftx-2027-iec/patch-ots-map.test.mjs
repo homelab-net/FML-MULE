@@ -581,6 +581,9 @@ test("voice says who talks, what an old browser lacks, and what an iPhone does",
   assert.equal(await run(fake(false)).supported(), old);
   assert.equal(await run({window: {isSecureContext: true}, navigator: {}}).supported(), old);
   assert.match(old, /iOS 26/);
+  // A browser that never connected is sent to accept the certificate of voice's port.
+  assert.match(live, /trust\.href = origin \+ '\/';/);
+  assert.match(live, /: VOICE_TRUST;/);
   // The map carries the panel.
   assert.match(patchMap(source), /<PushToTalk \/>/);
   assert.match(patchMap(source), /function PushToTalk\(\)/);

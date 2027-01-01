@@ -684,3 +684,18 @@ def test_the_setup_card_gives_atak_its_password_only_when_running(
 def test_atak_voice_goes_behind_chat_too() -> None:
     for proto in (first.TCP, first.UDP):
         assert first.PORTS[(proto, vo.MUMBLE_PORT)] == first.VOICE
+
+
+def test_nginx_gives_voice_the_sign_in_and_a_page_to_accept_the_certificate() -> None:
+    conf = (FTX / "templates" / "nginx-ots.conf").read_text("utf-8")
+    blocks = re.findall(r"location ([^{]+)\{([^}]*:8095[^}]*)\}", conf)
+    assert {where.strip() for where, _ in blocks} == {"= /voice/state", "= /voice/talk"}
+    for _where, block in blocks:
+        # The name comes from OpenTAKServer, never from the browser.
+        assert "auth_request /ftx-who;" in block
+        assert "proxy_set_header X-FTX-Who $$ftx_who;" in block
+        assert "X-Real-IP $$remote_addr" in block
+    server = conf[conf.index(f"listen {vo.PUBLIC_PORT} ssl") :]
+    server = server[: server.index("\n}\n")]
+    assert 'proxy_set_header Connection "Upgrade";' in server
+    assert "location = / {" in server and "return 200" in server

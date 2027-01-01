@@ -1602,6 +1602,12 @@ who is talking.
 work in this browser." Safari encodes Opus from iOS 26. On an iPhone, voice may stop
 when another app is in front or the phone is locked, and the page says so.
 
+Voice uses port 8447 of the TAK host, with the same certificate as the map. A
+browser that showed a certificate warning for the map may need to accept it for
+this port too, which a voice connection cannot ask for: the panel then says
+**Voice did not connect** and offers **Open the voice address**, a page where the
+warning shows once. Firefox keeps such an exception for each port.
+
 | App | Voice | Tested |
 | --- | --- | --- |
 | The browser map | **Voice** panel | Relay and page logic `SIMULATED`; no real browser or phone has talked |
