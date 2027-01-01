@@ -70,6 +70,9 @@ def node_tree(tmp: Path) -> dict[str, Path]:
     (video / "live").mkdir(parents=True)
     (video / "live" / "1800714721-000000.mp4").write_bytes(b"synthetic")
     (video / "turns").mkdir()
+    voice = tmp / "voice"
+    voice.mkdir()
+    (voice / "mumble-password").write_text("synthetic-pass-word\n")
     return {
         "conf": conf,
         "state": state,
@@ -78,6 +81,7 @@ def node_tree(tmp: Path) -> dict[str, Path]:
         "nginx_logs": nginx,
         "records": root,
         "video_state": video,
+        "voice_state": voice,
     }
 
 
@@ -103,6 +107,7 @@ def test_plan_keeps_software_maps_and_the_database_login(tmp_path: Path) -> None
         "ots/logs",
         "dnsmasq.leases",
         "nginx/access.log.1.gz",
+        "voice/mumble-password",
     ):
         assert gone in deleted, gone
     assert [x.name for x in p.truncate] == ["access.log"]

@@ -94,7 +94,10 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   packet for packet and in turn, that a talker is cut off at 30 seconds, and how many
   packets ten people taking turns miss or get late (FINAL-SPRINT.md part 5).
   `voice_run.py node` does the last against a real TAK host, beside `load_run.py`,
-  which counts the chat that is late. Its result is `SIMULATED`.
+  which counts the chat that is late. `voice_run.py mumble` joins two browsers and a
+  plain Mumble client (pymumble 1.6.1, installed for the test only, with opuslib)
+  through ATAK's way in, with Mumble's own 1.5.735 server in Docker or the node's
+  `--server`. Its results are `SIMULATED`; with ATAK's Vx plugin it is untested.
 - `atak_run.py` puts real ATAK on two Android emulators, imports each person's file
   as the card says, and checks that both appear by callsign, get the maps and read
   each other's messages. It drives the screen, so another ATAK version or screen

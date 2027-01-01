@@ -86,6 +86,8 @@ anything that matters.
 - **Listen:** map in your browser, **Voice**, **Listen**.
 - **Talk:** hold **Hold to talk**, speak, let go. One person at a time, 30 seconds
   at most. The page shows who is talking.
+- **ATAK:** only if the administrator turned ATAK voice on and gave you the
+  server, port and password for the Vx plugin. Untested.
 - Nothing is recorded, and it does not reach the handheld radios.
 - On an iPhone it needs iOS 26 or later, and it may stop when another app is in
   front or the phone is locked. Keep the page open.

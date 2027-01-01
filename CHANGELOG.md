@@ -22,8 +22,13 @@ this program needs them visible:
   the node passes packets on and keeps nothing. Behind chat and ahead of maps on a port
   of its own, never over LoRa, refused over HaLow alone. An older browser is told that
   voice does not work there. `SIMULATED`: unit tests and `test/ftx-2027-iec/voice_run.py`
-  through the node's own nginx settings. ATAK voice (B-100) and the voice settings in
-  the Android file (B-101) are not built.
+  through the node's own nginx settings. The voice settings in the Android file (B-101)
+  are not built: they wait for O-23.
+- ATAK voice, a switch of its own, off by default (B-100, step 2): Debian's
+  `mumble-server` on the TAK host for ATAK's Vx plugin, joined to the same channel, one
+  talker at a time for the browsers, recording refused, anyone on HaLow alone put out.
+  `SIMULATED` with Mumble's own 1.5.735 server and pymumble as the phone; untested with
+  Vx.
 
 ### Live video
 

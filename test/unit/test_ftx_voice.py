@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import socket
 import struct
 import sys
@@ -275,8 +276,9 @@ def test_an_unmasked_frame_from_a_browser_is_refused() -> None:
 
 
 def test_two_browsers_hear_each_other_in_turn(
-    port: int, clock: Clock, voice: vo.Voice
+    port: int, clock: Clock, voice: vo.Voice, tmp_path: Path
 ) -> None:
+    before = sorted((p, p.stat().st_mtime_ns) for p in tmp_path.rglob("*"))
     alpha, bravo = Browser(port, "ALPHA"), Browser(port, "BRAVO")
     assert (alpha.status, bravo.status) == (101, 101)
     assert alpha.accept in alpha.head
@@ -310,6 +312,8 @@ def test_two_browsers_hear_each_other_in_turn(
     assert bravo.packets == first_turn
     alpha.close()
     bravo.close()
+    # Nothing of what was said is kept anywhere.
+    assert sorted((p, p.stat().st_mtime_ns) for p in tmp_path.rglob("*")) == before
 
 
 def test_the_relay_cuts_a_talker_off_after_30_seconds(
@@ -455,7 +459,228 @@ def test_voice_goes_behind_chat_and_ahead_of_maps() -> None:
     assert mark - 256 == 4
 
 
-def test_nothing_of_a_voice_is_kept(tmp_path: Path) -> None:
-    source = (FTX / "ftx_voice.py").read_text("utf-8")
-    for keeps in ("open(", ".write_bytes(", "write_text(", "sqlite", "recordings"):
-        assert keeps not in source
+# --- ATAK: the Mumble server for the Vx plugin ----------------------------------
+
+
+def test_mumbles_own_numbers_read_back_at_every_length() -> None:
+    # voice_data.md: 7 bits in one byte, then 10xxxxxx, 110xxxxx, 1110xxxx, 11110000.
+    for n, size in [(0, 1), (0x7F, 1), (0x80, 2), (0x3FFF, 2), (0x4000, 3)]:
+        assert len(vo.varint(n)) == size
+    for n in (0x1FFFFF, 0x200000, 0xFFFFFFF, 0x10000000, 0xFFFFFFFF):
+        assert vo.read_varint(b"x" + vo.varint(n), 1) == (n, 1 + len(vo.varint(n)))
+    assert vo.varint(0x80) == b"\x80\x80"
+
+
+def test_a_browsers_packet_goes_to_mumble_as_old_clients_send_it() -> None:
+    packet = vo.audio_out(6, b"opus", last=False)
+    # Header: type 4, Opus, target 0; then the sequence, then the length.
+    assert packet == bytes([0x80, 6, 4]) + b"opus"
+    assert vo.audio_out(8, b"", last=True) == bytes([0x80, 8]) + b"\xa0\x00"
+    # What the server sends carries who said it first.
+    heard = bytes([0x80]) + vo.varint(7) + vo.varint(42) + vo.varint(4 | vo.LAST)
+    assert vo.audio_in(heard + b"opus") == (7, b"opus", True)
+    assert vo.audio_in(bytes([0x20, 0])) is None  # a ping, not speech
+
+
+def test_protobuf_fields_read_back() -> None:
+    data = vo.pb((1, 5), (3, "ALPHA"), (14, b"\x00\xff"), (1, 300))
+    assert vo.pb_fields(data) == {1: [5, 300], 3: [b"ALPHA"], 14: [b"\x00\xff"]}
+    mapped = bytes(10) + b"\xff\xff" + bytes([10, 77, 0, 5])
+    assert vo.ipv4(mapped) == "10.77.0.5"
+    assert vo.ipv4(bytes(16)) == ""
+
+
+def test_the_mumble_server_records_nothing_and_listens_on_the_tak_host_alone(
+    tmp_path: Path,
+) -> None:
+    settings = dict(
+        line.split("=", 1)
+        for line in vo.mumble_ini(tmp_path, "10.77.0.1", "pw").splitlines()
+    )
+    assert settings["allowRecording"] == "false"
+    assert settings["host"] == "10.77.0.1"
+    assert settings["serverpassword"] == "pw"
+    assert settings["ice"] == ""
+    assert settings["database"].startswith(str(tmp_path))
+    assert int(settings["bandwidth"]) <= 48_000
+    assert int(settings["users"]) == vo.LISTEN_MAX + 2
+
+
+def test_the_vx_password_is_made_once_and_kept(tmp_path: Path) -> None:
+    first = vo.mumble_password(tmp_path)
+    assert re.fullmatch(r"[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}", first)
+    assert vo.mumble_password(tmp_path) == first
+    assert oct((tmp_path / "mumble-password").stat().st_mode & 0o777) == "0o600"
+
+
+class FakeMumble:
+    """Stands in for MumbleServer: what it was sent, and who is in it."""
+
+    def __init__(self) -> None:
+        """Nothing sent yet."""
+        self.sent: list[tuple[bytes, bool]] = []
+        self.kept = 0
+        self.stopped = 0
+        self.links = []
+        self.state = Path()
+
+    def keep(self, _voice: vo.Voice) -> None:
+        """Pretend to run."""
+        self.kept += 1
+
+    def stop(self) -> None:
+        """Pretend to stop."""
+        self.stopped += 1
+
+    def send(self, opus: bytes, last: bool = False) -> None:
+        """Keep what a browser said."""
+        self.sent.append((opus, last))
+
+    def people(self) -> list[str]:
+        """Say who is in Mumble."""
+        return ["CHARLIE"]
+
+
+def test_atak_voice_has_a_switch_of_its_own(tmp_path: Path) -> None:
+    (tmp_path / "node.json").write_text('{"role": "authority"}')
+    fake = FakeMumble()
+    voice = vo.Voice(tmp_path, lambda _a: True, Clock(), fake)  # type: ignore[arg-type]
+    vo.write(tmp_path, True)
+    voice.tick()
+    assert voice.on and fake.kept == 0
+    vo.write(tmp_path, {"on": True, "atak": True})
+    voice.tick()
+    assert fake.kept == 1
+    for bad in ({"on": False, "atak": True}, {"on": True}, {"on": 1, "atak": False}):
+        with pytest.raises(ValueError):
+            vo.write(tmp_path, bad)
+    assert vo.atak_on(tmp_path)
+    vo.write(tmp_path, False)
+    voice.tick()
+    assert not vo.atak_on(tmp_path) and fake.stopped
+
+
+def test_someone_in_mumble_takes_the_channel_as_a_browser_does(
+    port: int, clock: Clock, voice: vo.Voice
+) -> None:
+    fake = FakeMumble()
+    voice.mumble = fake  # type: ignore[assignment]
+    alpha, bravo = Browser(port, "ALPHA"), Browser(port, "BRAVO")
+    until(lambda: bravo.states and bravo.states[-1]["people"] == 3)
+    said = packets(10, 0xC1)
+    for packet in said:
+        clock.now += 0.02
+        voice.from_mumble("CHARLIE", packet, last=False)
+    until(lambda: len(alpha.packets) == 10 and len(bravo.packets) == 10)
+    assert alpha.packets == said
+    assert bravo.states[-1]["who"] == "CHARLIE"
+    bravo.ask("talk")
+    until(lambda: bravo.refused)
+    assert bravo.refused[-1] == "CHARLIE is talking. Wait until they stop."
+    voice.from_mumble("CHARLIE", b"", last=True)
+    until(lambda: bravo.states[-1]["who"] == "")
+    # Mumble hears a browser's turn, and that it ended.
+    bravo.ask("talk")
+    until(lambda: bravo.states[-1]["mine"])
+    talk(bravo, packets(3, 0xB2), clock, voice)
+    bravo.ask("stop")
+    until(lambda: bravo.states[-1]["who"] == "")
+    assert [len(p) for p, _ in fake.sent] == [PACKET] * 3 + [0]
+    assert fake.sent[-1] == (b"", True)
+    # Someone in Mumble cannot cut in on a browser either.
+    bravo.ask("talk")
+    until(lambda: bravo.states[-1]["mine"])
+    voice.from_mumble("CHARLIE", packets(1, 0xC2)[0], last=False)
+    time.sleep(0.2)
+    assert len(alpha.packets) == 10 + 3  # CHARLIE's, then BRAVO's, and no more
+    alpha.close()
+    bravo.close()
+
+
+def test_someone_in_mumble_is_cut_off_for_the_browsers_after_30_seconds(
+    voice: vo.Voice, clock: Clock
+) -> None:
+    voice.mumble = FakeMumble()  # type: ignore[assignment]
+    for _ in range(int(vo.TURN_S / 0.02) - 1):
+        clock.now += 0.02
+        voice.from_mumble("CHARLIE", b"x" * PACKET, last=False)
+    assert voice.floor.who == "CHARLIE" and voice.passed == 0
+    passed = voice.floor.tokens
+    clock.now += 1
+    voice.from_mumble("CHARLIE", b"x" * PACKET, last=False)
+    assert voice.floor.tokens == passed  # not passed on
+    voice.tick()
+    assert voice.floor.who == ""
+    voice.from_mumble("CHARLIE", b"x" * PACKET, last=False)
+    assert voice.floor.who == ""  # resting
+
+
+def test_the_mumble_server_starts_with_a_superuser_password_never_logged(
+    tmp_path: Path,
+) -> None:
+    run, state = tmp_path / "run", tmp_path / "state"
+    run.mkdir()
+    state.mkdir()
+    (tmp_path / "node.json").write_text(
+        '{"role": "authority", "authority": "10.77.0.1"}'
+    )
+    calls: list[tuple[list[str], dict[str, object]]] = []
+
+    class Process:
+        def __init__(self, command: list[str], **kw: object) -> None:
+            calls.append((command, kw))
+
+        def communicate(self, data: bytes, timeout: float) -> None:
+            calls[-1][1]["given"] = data
+
+        def poll(self) -> None:
+            return None
+
+        def terminate(self) -> None:
+            pass
+
+        def wait(self, _s: float) -> int:
+            return 0
+
+    server = vo.MumbleServer(run, state, sys.executable, Process)
+    voice = vo.Voice(tmp_path, lambda _a: True, Clock(), server)
+    server.keep(voice)
+    assert calls == []  # no certificate yet
+    for name in ("mumble.pem", "mumble.key"):
+        (run / name).write_text("synthetic")
+    server.keep(voice)
+    try:
+        (setting, first), (running, _) = calls
+        given = first["given"]
+        assert isinstance(given, bytes)
+        assert setting[-1] == "-readsupw" and len(given) >= 20
+        assert running[1] == "-fg"
+        ini = (run / "mumble-server.ini").read_text()
+        assert "host=10.77.0.1\n" in ini
+        assert given.decode() not in ini
+        assert oct((run / "mumble-server.ini").stat().st_mode & 0o777) == "0o600"
+        assert [x.name for x in server.links] == [vo.BRIDGE, vo.GUARD]
+    finally:
+        server.stop()
+
+
+def test_the_setup_card_gives_atak_its_password_only_when_running(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "node.json").write_text('{"authority": "10.77.0.1"}')
+    vo.write(tmp_path, True)
+    page = vo.card(tmp_path, "t", lambda: None)
+    assert "Turn ATAK voice on" in page and "untested" in page
+    vo.write(tmp_path, {"on": True, "atak": True})
+    up = {"mumble": {"running": True, "password": "abcd-efgh-jkmn"}}
+    page = vo.card(tmp_path, "t", lambda: up)
+    assert "abcd-efgh-jkmn" in page and "10.77.0.1" in page and "64738" in page
+    assert "Turn ATAK voice off" in page
+    assert "not running" in vo.card(tmp_path, "t", lambda: None)
+    vo.write(tmp_path, False)
+    assert "ATAK" not in vo.card(tmp_path, "t", lambda: up)
+
+
+def test_atak_voice_goes_behind_chat_too() -> None:
+    for proto in (first.TCP, first.UDP):
+        assert first.PORTS[(proto, vo.MUMBLE_PORT)] == first.VOICE

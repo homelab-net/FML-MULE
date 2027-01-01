@@ -1605,7 +1605,7 @@ when another app is in front or the phone is locked, and the page says so.
 | App | Voice | Tested |
 | --- | --- | --- |
 | The browser map | **Voice** panel | Relay and page logic `SIMULATED`; no real browser or phone has talked |
-| ATAK | Not yet: through a Mumble server and the Vx plugin (B-100) | Not built |
+| ATAK | The Vx plugin, once **ATAK voice** is on (below) | With a plain Mumble client (pymumble), `SIMULATED`; with Vx, untested |
 | iTAK, WinTAK, TAK Aware, TAKX | No. Their people can use the browser map on the same phone or PC | Not tested |
 
 `test/ftx-2027-iec/voice_run.py sim` sends ffmpeg's Opus at 24 kbit/s through the
@@ -1615,6 +1615,40 @@ people taking turns for 2 minutes lost no packet and none came later than 0.2 s
 (`SIMULATED`, loopback on an x86 computer; the relay used about 6 % of one
 processor there). Not tested: a real browser or phone, the Wi-Fi, a Pi, and chat
 on time while 10 people listen (validation part B and C).
+
+**ATAK voice** (*untested with Vx*). A switch of its own under **Voice**: **Turn
+ATAK voice on**. The node then runs Debian's `mumble-server` for ATAK's Vx plugin,
+joined to the same channel. Off, nothing listens on its port. The card then shows
+what to type in Vx's Voice Preferences: the server (the TAK host's address), port
+64738 and a password the node made once, like `abcd-efgh-jkmn`. Each Android phone
+types them by hand: the voice settings in the Android file (B-101) wait for O-23,
+which finds Vx's setting names. The phone needs the TAK server's certificate
+installed as a CA certificate first (`VOICE-BENCH.md` section 2).
+
+- The browsers show in Mumble as one person, **Browser-map**, and the node's own
+  watcher as **SuperUser**. Browser users hear whoever in Mumble talks first, by
+  name, for 30 seconds at most; while one of them talks, nobody in a browser can cut
+  in, and the other way round. Mumble itself has no turns: people in Vx hear each
+  other at any time.
+- Someone whose link to the TAK host is HaLow alone is put out of Mumble within
+  about 5 seconds, with the reason.
+- The server refuses recording (its `allowRecording=false`), has no database on
+  the card, and listens on the TAK host's address alone. Its port, 64738, goes
+  behind chat as the browsers' voice does.
+- A new install brings the package. On a node updated with `install.sh
+  --configure`, the card says **ATAK voice is on but not running**. To add it:
+  `sudo apt-get install mumble-server`, then `sudo systemctl disable --now
+  mumble-server` (the node runs it itself), then `sudo systemctl restart
+  ftx-voice`. The start of `ftx-voice` copies the TAK server's certificate. A
+  standby that had it when `ftx-voice` started runs ATAK voice after a takeover;
+  if its card says **not running**, restart `ftx-voice` there too.
+
+`voice_run.py mumble` runs the node's own code with Mumble's server 1.5.735 (the
+version Debian 13 packages, here from Mumble's own image) and pymumble 1.6.1 as the
+phone: two browsers and the Mumble client heard each other, each way, and were shown
+who talked; neither side could cut in; a client on a link made slow was put out; a
+wrong password was refused (`SIMULATED`, 2027-01-01). Broken on purpose, it said
+FAIL. Not tested: Vx, ATAK, a phone, the Wi-Fi, a Pi, Debian's own package.
 
 ## 9. Offline maps on phones (*untested on phones*)
 

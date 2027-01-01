@@ -4511,10 +4511,16 @@ class Wizard:
     def voice(self, form: dict[str, str]) -> str:
         """Turn push-to-talk voice on or off by the root step."""
         what = form.get("voice", "")
-        if what not in ("on", "off"):
+        chosen = {
+            "on": ({"on": True, "atak": False}, "Voice is on"),
+            "off": ({"on": False, "atak": False}, "Voice is off"),
+            "atak-on": ({"on": True, "atak": True}, "ATAK voice is on"),
+            "atak-off": ({"on": True, "atak": False}, "ATAK voice is off"),
+        }.get(what)
+        if chosen is None:
             return "Voice was not changed. Use the buttons on this page."
-        self.request({"voice": what == "on"})
-        return f"Voice is {what}. It takes effect within a few seconds."
+        self.request({"voice": chosen[0]})
+        return f"{chosen[1]}. It takes effect within a few seconds."
 
     def refuse(self, form: dict[str, str]) -> str:
         """Ask the root step to refuse or allow one radio at the gateway."""

@@ -54,6 +54,9 @@ PORTS = {
     (TCP, 8443): BACKGROUND,
     (UDP, 8189): BACKGROUND,
     (TCP, 8447): VOICE,
+    # ATAK's voice, the Mumble server (ftx_voice.MUMBLE_PORT), both ways it talks.
+    (TCP, 64738): VOICE,
+    (UDP, 64738): VOICE,
 }
 #: Nodes copy maps from each other over plain HTTP (ftx_setup.py sync). A phone
 #: uses this port too, so both ends must be nodes.

@@ -509,6 +509,202 @@ def load(
         person.close()
 
 
+# --- mumble: ATAK's way in, with a plain Mumble client ----------------------------
+
+#: Mumble's own server image at the version Debian 13 packages, for a computer
+#: without the package. Its program is /usr/bin/mumble-server there.
+IMAGE = "mumblevoip/mumble-server:v1.5.735"
+
+
+def mumble(a: argparse.Namespace) -> int:
+    """Join browsers and a plain Mumble client (pymumble) through the node's code."""
+    try:
+        import pymumble_py3 as pymumble  # GPLv3, a test tool only, never on a node
+        from pymumble_py3.constants import PYMUMBLE_CLBK_SOUNDRECEIVED
+    except ImportError:
+        print("NOT RUN: needs pymumble 1.6.1 and opuslib (pip), and libopus")
+        return 2
+    # pymumble 1.6.1 calls ssl.wrap_socket, which Python 3.12 removed.
+    if not hasattr(ssl, "wrap_socket"):
+
+        def wrap(sock: socket.socket, **_: object) -> ssl.SSLSocket:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+            return context.wrap_socket(sock)
+
+        ssl.wrap_socket = wrap  # type: ignore[attr-defined]
+    report = Report()
+    slow: set[str] = set()
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        run, state = folder / "run", folder / "state"
+        run.mkdir()
+        state.mkdir()
+        (folder / "node.json").write_text(
+            '{"role": "authority", "authority": "127.0.0.1"}'
+        )
+        vo.write(folder, {"on": True, "atak": True})
+        subprocess.run(  # noqa: S603
+            [
+                shutil.which("openssl") or "openssl",
+                *("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1"),
+                *("-keyout", str(run / "mumble.key"), "-out", str(run / "mumble.pem")),
+                *("-subj", f"/CN={HOST}"),
+            ],
+            capture_output=True,
+            check=True,
+        )
+        binary, start = a.server, subprocess.Popen
+        if not binary:
+            docker = shutil.which("docker") or "docker"
+            binary = docker
+
+            def start(command: list[str], **kw: object) -> subprocess.Popen[bytes]:
+                user = f"{os.getuid()}:{os.getgid()}"
+                return subprocess.Popen(  # noqa: S603
+                    [
+                        *(docker, "run", "--rm", "-i", "--network", "host"),
+                        *("--user", user, "-v", f"{run}:{run}"),
+                        *("--entrypoint", "/usr/bin/mumble-server", IMAGE),
+                        *command[1:],
+                    ],
+                    **kw,
+                )
+
+        server = vo.MumbleServer(run, state, binary, start)
+        voice = vo.Voice(folder, lambda address: address not in slow, mumble=server)
+        relay = ThreadingHTTPServer(("127.0.0.1", 0), vo.make_handler(voice))
+        relay.daemon_threads = True
+        threading.Thread(target=relay.serve_forever, daemon=True).start()
+        stop = threading.Event()
+
+        def ticks() -> None:
+            while not stop.is_set():
+                voice.tick()
+                time.sleep(vo.TICK_S)
+
+        threading.Thread(target=ticks, daemon=True).start()
+        who = who_server()
+        public = free_port()
+        conf = nginx_conf(
+            folder, who.server_address[1], relay.server_address[1], public
+        )
+        nginx = shutil.which("nginx") or "/usr/sbin/nginx"
+        web = subprocess.Popen([nginx, "-c", str(conf), "-g", "daemon off;"])  # noqa: S603
+        try:
+            wait(
+                lambda: (
+                    len(server.links) == 2 and all(x.session >= 0 for x in server.links)
+                ),
+                30,
+            )
+            password = (state / "mumble-password").read_text().strip()
+            heard: list[tuple[str, int, bytes]] = []
+            charlie = pymumble.Mumble(
+                "127.0.0.1",
+                "CHARLIE",
+                port=vo.MUMBLE_PORT,
+                password=password,
+                reconnect=False,
+            )
+            charlie.set_receive_sound(True)
+            charlie.callbacks.set_callback(
+                PYMUMBLE_CLBK_SOUNDRECEIVED,
+                lambda user, chunk: heard.append(
+                    (user["name"], len(chunk.pcm), chunk.pcm)
+                ),
+            )
+            charlie.start()
+            charlie.is_ready()
+            names = [u["name"] for u in charlie.users.values()]
+            report.check(
+                vo.BRIDGE in names, "the browsers are in Mumble", ", ".join(names)
+            )
+            alpha, bravo = Client(public, "ALPHA"), Client(public, "BRAVO")
+            wait(lambda: bool(bravo.states) and bravo.states[-1]["people"] == 3)
+            report.check(
+                bool(bravo.states) and bravo.states[-1]["people"] == 3,
+                "the browser page counts the Mumble client in",
+                str(bravo.states[-1]["people"] if bravo.states else "nothing"),
+            )
+            packets = opus_packets(3.0)
+            speak(alpha, packets)
+            time.sleep(1)
+            from_alpha = [h for h in heard if h[0] == vo.BRIDGE]
+            loud = sum(
+                max(abs(x) for x in struct.unpack(f"<{n // 2}h", pcm)) > 1000
+                for _, n, pcm in from_alpha
+            )
+            report.check(
+                len(from_alpha) >= 0.9 * len(packets) and loud >= 0.5 * len(from_alpha),
+                "the Mumble client hears a browser",
+                f"{len(from_alpha)} pieces of sound for {len(packets)} packets, "
+                f"{loud} loud",
+            )
+            tone = b"".join(
+                struct.pack("<h", int(8000 * ((i // 60) % 2 * 2 - 1)))
+                for i in range(48000 * 3)
+            )
+            before = {"ALPHA": len(alpha.arrived), "BRAVO": len(bravo.arrived)}
+            charlie.sound_output.add_sound(tone)
+            wait(lambda: bool(bravo.states) and bravo.states[-1]["who"] == "CHARLIE", 5)
+            report.check(
+                bool(bravo.states) and bravo.states[-1]["who"] == "CHARLIE",
+                "the browsers are shown who talks in Mumble",
+            )
+            bravo.ask("talk")
+            wait(lambda: bool(bravo.refused), 3)
+            report.check(
+                bravo.refused[-1:] == ["CHARLIE is talking. Wait until they stop."],
+                "a browser cannot cut in on someone in Mumble",
+                "; ".join(bravo.refused),
+            )
+            time.sleep(3.5)
+            for name, browser in (("ALPHA", alpha), ("BRAVO", bravo)):
+                got = len(browser.arrived) - before[name]
+                report.check(
+                    got >= 100,
+                    f"{name} hears the Mumble client",
+                    f"{got} packets, about {got * PACKET_S:.1f} s of its 3 s",
+                )
+            alpha.close()
+            bravo.close()
+            charlie.stop()
+            # Someone whose link is slow, HaLow alone, is put out of Mumble.
+            slow.add("127.0.0.1")
+            delta = pymumble.Mumble(
+                "127.0.0.1",
+                "DELTA",
+                port=vo.MUMBLE_PORT,
+                password=password,
+                reconnect=False,
+            )
+            delta.start()
+            delta.is_ready()
+            gone = wait(lambda: "DELTA" not in server.people(), 20)
+            report.check(gone, "someone on a slow link is put out of Mumble")
+            delta.stop()
+            wrong = pymumble.Mumble(
+                "127.0.0.1",
+                "ECHO",
+                port=vo.MUMBLE_PORT,
+                password="wrong",  # noqa: S106 - a test of a refusal
+                reconnect=False,
+            )
+            wrong.start()
+            time.sleep(3)
+            report.check("ECHO" not in server.people(), "a wrong password is refused")
+            wrong.stop()
+        finally:
+            stop.set()
+            web.terminate()
+            web.wait(10)
+            server.stop()
+            who.shutdown()
+    print("SIMULATED: pymumble stands in for ATAK's Vx plugin, which is untested.")
+    return 0 if report.ok else 1
+
+
 # --- node: a real TAK host -------------------------------------------------------
 
 
@@ -540,12 +736,14 @@ def main() -> int:
     sub = p.add_subparsers(dest="mode", required=True)
     s = sub.add_parser("sim")
     s.add_argument("--minutes", type=float, default=2)
+    m = sub.add_parser("mumble")
+    m.add_argument("--server", default="", help="mumble-server; else Docker")
     n = sub.add_parser("node")
     n.add_argument("--people-file", type=Path, required=True)
     n.add_argument("--domain", default="ftx.lan")
     n.add_argument("--minutes", type=float, default=20)
     a = p.parse_args()
-    return sim(a) if a.mode == "sim" else node(a)
+    return {"sim": sim, "mumble": mumble, "node": node}[a.mode](a)
 
 
 if __name__ == "__main__":

@@ -5104,14 +5104,16 @@ def test_the_administrator_turns_voice_on_and_the_root_step_keeps_it(
     wiz = _wizard(tmp_path, conf, asked.append)
     assert "<summary>Voice: off</summary>" in wiz.home("tok").decode()
     assert "Voice is on" in wiz.voice({"voice": "on"})
-    assert asked == [{"voice": True}]
+    assert asked == [{"voice": {"on": True, "atak": False}}]
+    assert "ATAK voice is on" in wiz.voice({"voice": "atak-on"})
+    assert asked[-1] == {"voice": {"on": True, "atak": True}}
     assert "not changed" in wiz.voice({"voice": "loud"})
-    assert len(asked) == 1
+    assert len(asked) == 2
     monkeypatch.setattr(su.subprocess, "run", lambda *a, **kw: None)
-    su.request_apply(tmp_path / "staging")({"voice": True})
+    su.request_apply(tmp_path / "staging")({"voice": {"on": True, "atak": False}})
     assert su.main(["apply", "--state", str(tmp_path), "--conf", str(conf)]) == 0
-    assert su.ftx_voice.is_on(conf)
+    assert su.ftx_voice.is_on(conf) and not su.ftx_voice.atak_on(conf)
     assert "<summary>Voice: on</summary>" in wiz.home("tok").decode()
-    su.request_apply(tmp_path / "staging")({"voice": "yes"})
+    su.request_apply(tmp_path / "staging")({"voice": {"on": False, "atak": True}})
     assert su.main(["apply", "--state", str(tmp_path), "--conf", str(conf)]) == 1
     assert su.ftx_voice.is_on(conf)
