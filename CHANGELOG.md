@@ -27,6 +27,8 @@ this program needs them visible:
 - The browser map is `ftx-browser-map-3`, built from this source and not yet published. Two
   builds of one source now make one archive: the build's own date is set from the pinned
   commit (BB-185).
+- Two more checks that went red on GitHub after the merges are fixed: a teardown test that read
+  the real voice folder (BB-186), and the compiled browser check's anonymous question (BB-187).
 
 ### Push-to-talk voice
 

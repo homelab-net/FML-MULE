@@ -130,7 +130,7 @@ def test_plan_deletes_the_exercise_record_and_nothing_else_in_root(
 
 
 def test_plan_on_a_node_never_set_up(tmp_path: Path) -> None:
-    p = td.plan(*(tmp_path / n for n in ("c", "s", "o", "l", "n", "r", "v")))
+    p = td.plan(*(tmp_path / n for n in ("c", "s", "o", "l", "n", "r", "v", "a")))
     assert p.delete == () and p.truncate == ()
 
 

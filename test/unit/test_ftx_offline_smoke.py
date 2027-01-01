@@ -120,24 +120,20 @@ def test_itak_settings_are_server_only(monkeypatch: pytest.MonkeyPatch) -> None:
         assert wrong not in str(failed.value)
 
 
-@pytest.mark.parametrize(("status", "denied"), [(401, True), (403, True), (200, False)])
-def test_anonymous_itak_settings_are_asked_outside_the_join_page(
-    monkeypatch: pytest.MonkeyPatch, status: int, denied: bool
-) -> None:
-    """The join page's policy lets it fetch nothing, so the check may not use it."""
-    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
-    check = runpy.run_path(str(ROOT / "test/ftx-2027-iec/browser_ui_smoke.py"))[
-        "check_itak_anonymous"
-    ]
-    page = Mock()
-    page.request.get.return_value.status = status
-    if denied:
-        check(page, "https://example.invalid")
-    else:
-        with pytest.raises(RuntimeError):
-            check(page, "https://example.invalid")
-    page.evaluate.assert_not_called()
-    assert page.request.get.call_args.kwargs["max_redirects"] == 0
+def test_anonymous_itak_settings_are_asked_on_opentakservers_own_sign_in() -> None:
+    """The anonymous refusal is asked from OpenTAKServer's own sign-in page.
+
+    The join page lets nothing be fetched, and Playwright's own request client
+    does not trust the node's certificate as the browser does (it threw on
+    GitHub). So the page is reached with the mark and not signed in.
+    """
+    smoke = (ROOT / "test/ftx-2027-iec/browser_ui_smoke.py").read_text()
+    mark = smoke.index("context.add_cookies([mark])")
+    asked = smoke.index('stage = "itak-anonymous"')
+    check = smoke.index("check_itak(page, base, OTS_SSL_PORT, signed_in=False)")
+    login = smoke.index('page.get_by_placeholder("Username"')
+    assert mark < asked < check < login
+    assert "page.request." not in smoke
 
 
 def test_the_smoke_marks_its_browser_as_the_setup_page_does(

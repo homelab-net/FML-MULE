@@ -77,6 +77,8 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-183 | Serious | The browser check still signed a participant in on OpenTAKServer's page |
 | [x] | BB-184 | Minor | The "is away" answer stood at 0, 0 |
 | [x] | BB-185 | Serious | Two builds of the browser map from one source made two archives |
+| [x] | BB-186 | Minor | A teardown test read the real voice folder and failed when not root |
+| [x] | BB-187 | Minor | The compiled browser check asked its anonymous question with a client that does not trust the node |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1382,3 +1384,24 @@ and "7 h ago" beside their names.
   `84c64efba8445d0389f97748e2a22f229866fe73c223b9f940afcbc0a22ea532`, the value now in
   `install.sh`. `test_the_browser_map_build_writes_no_time_of_its_own` fails without the fix.
   The local session builds it a third time before it publishes.
+
+## BB-186: A teardown test read the real voice folder and failed when not root
+
+- **What the person would see:** nothing; GitHub's Python job failed on `1a0f7d5e`.
+- **Cause:** `test_plan_on_a_node_never_set_up` gave `ftx_teardown.plan` seven folders, and
+  part 5 added an eighth, the voice folder, whose default is `/var/lib/private/ftx-voice`.
+  A user who is not root may not look there.
+- **Fix:** the test names all eight. It fails without the change when run as a user who is
+  not root, as GitHub's runner is.
+
+## BB-187: The compiled browser check asked its anonymous question with a client that does not trust the node
+
+- **What the person would see:** nothing; GitHub's WAN-independent data flow job failed at
+  stage `itak-anonymous` on `1a0f7d5e`, after BB-183.
+- **Cause:** BB-183 moved the anonymous request for the iTAK settings to Playwright's own
+  request client, because the join page lets nothing be fetched. That client does not use the
+  browser's trust of the node's certificate, and threw.
+- **Fix:** the check sets the setup page's mark first, opens OpenTAKServer's own sign-in, not
+  signed in, and asks from that page, as it did before part 2. The mark only chooses the page.
+  `test_anonymous_itak_settings_are_asked_on_opentakservers_own_sign_in` fails without it.
+- **Retest:** GitHub's job on the next push.

@@ -78,21 +78,6 @@ def ots_mark() -> tuple[str, str]:
     raise RuntimeError("ftx_setup.OTS_MARK not found")
 
 
-def check_itak_anonymous(page: Page, base: str) -> None:
-    """Without a sign-in, OpenTAKServer refuses the iTAK settings.
-
-    Asked outside the page: a participant's page here is the join page, whose
-    policy lets it fetch nothing.
-    """
-    reply = page.request.get(
-        base + "/api/itak_qr_string",
-        headers={"Accept": "application/json"},
-        max_redirects=0,
-    )
-    if reply.status not in (401, 403):
-        raise RuntimeError("Expected anonymous QR denial")
-
-
 def check_itak(page: Page, base: str, port: int, *, signed_in: bool) -> None:
     """Verify OTS 1.8.4 api.get_settings without recording a QR or user data."""
     status, payload = page.evaluate(
@@ -289,11 +274,16 @@ def main() -> int:
                     stage = "participant-sent-to-join"
                     page.goto(base + "/login")
                     expect(page).to_have_url(base + "/join/")
-                    stage = "itak-anonymous"
-                    check_itak_anonymous(page, base)
-                    stage = "login"
+                    # The mark only chooses the page: OpenTAKServer's own sign-in,
+                    # still not signed in, is where its refusal is asked, from the
+                    # page as before. Playwright's own request client does
+                    # not use the browser's trust of the node's certificate, and
+                    # threw on CI (job of 1a0f7d5e, "itak-anonymous", Error).
                     context.add_cookies([mark])
                     page.goto(base + "/login")
+                    stage = "itak-anonymous"
+                    check_itak(page, base, OTS_SSL_PORT, signed_in=False)
+                    stage = "login"
                     page.get_by_placeholder("Username", exact=True).fill(username)
                     page.get_by_placeholder("Your password", exact=True).fill(password)
                     page.get_by_role("button", name="Login", exact=True).click()
