@@ -1382,8 +1382,9 @@ and "7 h ago" beside their names.
 - **Fix:** `tools/build-ftx-ui.sh` runs the script's three steps itself and sets
   `versionDate` to the pinned commit's own date, in UTC.
 - **Retest:** `SIMULATED` on the cloud machine. Two builds from fresh folders both gave
-  `84c64efba8445d0389f97748e2a22f229866fe73c223b9f940afcbc0a22ea532`, the value now in
-  `install.sh`. `test_the_browser_map_build_writes_no_time_of_its_own` fails without the fix.
+  `84c64efba8445d0389f97748e2a22f229866fe73c223b9f940afcbc0a22ea532`, the value pinned then in
+  `install.sh`. After the TAK-style map, two more builds both gave the value pinned now.
+  `test_the_browser_map_build_writes_no_time_of_its_own` fails without the fix.
   The local session builds it a third time before it publishes.
 
 ## BB-186: A teardown test read the real voice folder and failed when not root

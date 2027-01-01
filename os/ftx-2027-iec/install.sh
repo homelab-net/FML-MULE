@@ -44,11 +44,11 @@ OTS_VERSION=1.8.4
 # tools/build-ftx-ui.sh. The published build is stock pages plus those changes.
 FTX_UI=ftx-browser-map-3
 FTX_UI_URL=https://github.com/homelab-net/FML-MULE/releases/download
-FTX_UI_SHA256=84c64efba8445d0389f97748e2a22f229866fe73c223b9f940afcbc0a22ea532
+FTX_UI_SHA256=5eec690ad7f9b8b60146cfde5537ce38977ecdf493e831bcc3412642aebcec4d
 # SHA-256 of patch-ots-map.mjs, ftx-participant.css,
 # ftx-map-tools.ts, then ftx-live-video.ts, as built.
 # shellcheck disable=SC2034 # read by test_ftx_freeze.py
-FTX_UI_INPUTS=12cc89b1e5bf8ad8ca14c5231825073142f35b63f0cf1c6579bc13f205e9738b
+FTX_UI_INPUTS=eb54bfe25de955db90f8f179c089cbd836c4b3402232881ed29d8662fbd07ff3
 FTX_UI_SOURCE=e2a9976b0494acadc777a2f94923c84348ff48a1
 MARTIN_VERSION=2.1.0
 MARTIN_SHA256_X86_64=180a590355aae41814fdac53e352a99127c5828fd6ca587089b9a3cfcf3e1744

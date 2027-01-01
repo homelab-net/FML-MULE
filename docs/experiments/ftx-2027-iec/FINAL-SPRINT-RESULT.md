@@ -7,12 +7,12 @@ Written 2027-01-01 by the cloud session, for the local session and the Program O
 ## 1. The commit and the browser map
 
 - **Branch:** `claude/ftx-final-sprint`, draft pull request #433 into `ftx-2027-iec`.
-- **Commit:** `8ce7bcc7`. Every result below is for that commit. The commit that adds this
-  file changes only this file and the directory README.
+- **Commit:** the last commit of pull request #433, which brings this version of this file.
+  GitHub's results in section 3 are for that commit; the local results are for the same tree.
 - **Browser map:** `ftx-browser-map-3`, SHA-256
-  `84c64efba8445d0389f97748e2a22f229866fe73c223b9f940afcbc0a22ea532`. Built here twice from
+  `5eec690ad7f9b8b60146cfde5537ce38977ecdf493e831bcc3412642aebcec4d`. Built here twice from
   fresh folders with the same result (BB-185). **Not published.** The inputs digest
-  (`FTX_UI_INPUTS`) is `12cc89b1e5bf8ad8ca14c5231825073142f35b63f0cf1c6579bc13f205e9738b`.
+  (`FTX_UI_INPUTS`) is `eb54bfe25de955db90f8f179c089cbd836c4b3402232881ed29d8662fbd07ff3`.
 - **Not the same on every machine yet:** GitHub's `Offline OTS UI build` job built
   `1475696243d50eefc5dc4e615da87cd6a46b030b8af4309c8d23715594b7b130` from the same source
   (Node 22.24.0 there, 22.23.5 here). Its archive could not be downloaded here to compare, so
@@ -29,6 +29,7 @@ Written 2027-01-01 by the cloud session, for the local session and the Program O
 | 5. Push-to-talk voice | Partly done | Step 1, browser voice, and step 2, ATAK voice through Debian's `mumble-server`, both off until turned on (B-44, B-100). Step 3, voice settings in the Android file, **left out**: Vx's setting names are not known until O-23 (B-101) |
 | 6. One version | Done, except the install on a node | One branch, the browser map rebuilt and pinned, the checks below. The install and its undo were rehearsed only by GitHub's jobs (section 3), not on a node |
 | 7. The validation test | Done | [VALIDATION-TEST.md](VALIDATION-TEST.md), 84 steps in parts A to G (V-77 added with B-111), with the Wi-Fi self-repair check (V-48) and the watchdog test (V-49) the Program Owner said yes to on 2026-12-30. `test/ftx-2027-iec/validate.py` (`sim`, `mule`, `watch`, `record`, `report`) and its tests (B-105) |
+| TAK-style browser map, added 2027-01-01 | Done, off by default | The Program Owner chose the changes that fit from the mockup. One setup switch, **TAK-style map**: your own callsign and position box with a self marker, a short card on tapping a person with Chat and Centre, a People list, team-colour circles with ATAK's role letters, overlay switches, a lat/lon readout, a north badge, always dark (B-111 to B-114, BB-188). Left out: continuous sharing, the emergency button, a top toolbar, pins and drawing |
 
 Nothing was left half built. Each part's bugs and backlog items are in
 [BENCH-BUGS-2026-12-21.md](BENCH-BUGS-2026-12-21.md) (BB-121 to BB-185) and the
@@ -42,11 +43,11 @@ On this cloud machine (x86_64, Docker, no Chromium, no TAK server), at the commi
 | Check | Result |
 | --- | --- |
 | `tools/lint.sh` | Exit 1. Every linter passes except `mutation-check` and `coverage-check`, which stop because the suite has the 3 failures in the next row. bats: 94 ok, 1 skipped (locale) |
-| `pytest test/unit` with `.venv` | 2685 passed, 3 failed, 32 skipped. The skips are the radio tests that need the Meshtastic client (run in the next row), `qrcode` and `numpy`. The 3 failures are in `test_ftx_setup.py` (`..._admin_password_and_a_form_token`, `..._single_use_review`, `..._does_not_wait_for_the_tak_server`). They fail the same way here on the starting commit `2de9a746` and pass on GitHub; the cause here was not found |
+| `pytest test/unit` with `.venv` | 2692 passed, 3 failed, 32 skipped. The skips are the radio tests that need the Meshtastic client (run in the next row), `qrcode` and `numpy`. The 3 failures are in `test_ftx_setup.py` (`..._admin_password_and_a_form_token`, `..._single_use_review`, `..._does_not_wait_for_the_tak_server`). They fail the same way here on the starting commit `2de9a746` and pass on GitHub; the cause here was not found |
 | The radio tests with `.venv-lora` | 307 passed, 0 failed, 0 skipped (`validate.py sim`, V-1) |
 | `validate.py sim` | 1464 passed, 3 failed (the same 3), 1 skipped. Radio twins and `recording_run.py` NOT RUN by it (need `--long`) |
-| `node --test test/ftx-2027-iec/*.test.mjs` | 42 passed |
-| `tools/build-ftx-ui.sh`, twice from fresh folders | Both `84c64efb...a22ea532` (BB-185) |
+| `node --test test/ftx-2027-iec/*.test.mjs` | 54 passed |
+| `tools/build-ftx-ui.sh`, twice from fresh folders | Both `5eec690a...aebcec4d` (BB-185) |
 | `radio-full-twin.py` on a simulated meshtasticd 2.7.26 (part 1) | PASS |
 | `recording_run.py` with MediaMTX 1.23.0 (part 3) | 3 of 3: two turns two files, a kill leaves a playable file, no room stops recording and not live video |
 | `bridge-filter.sh` in network namespaces (part 4) | 16 of 16 |
@@ -117,7 +118,7 @@ In this order. Each step names its validation step in [VALIDATION-TEST.md](VALID
    tools/build-ftx-ui.sh /tmp/ui-src /tmp/ftx-browser-map-3.zip
    ```
 
-   Build it twice from two fresh folders. If both give `84c64efb...a22ea532`, the value in
+   Build it twice from two fresh folders. If both give `5eec690a...aebcec4d`, the value in
    `install.sh`, publish the release `ftx-browser-map-3` with that archive. If both give
    another value, the build is stable on that machine but not across machines (section 1):
    put that value in `FTX_UI_SHA256`, commit it, and publish that archive. If the two differ,
@@ -165,6 +166,11 @@ changed later.
   ordinary if chat is late on the bench. At most 10 people in browsers and 10 in ATAK voice.
   Vx's password is typed by hand and shown on the setup card.
 - **Pillow** is pinned at 12.2.0 rather than loosening the arm64 check.
+- **TAK-style map:** off by default; a change reaches a browser when it next opens or reloads the
+  map. Your own place comes only from **Find me**, and nothing new is sent. No altitude (a
+  browser gives it above the ellipsoid, TAK above sea level); speed in km/h. The own box sits
+  just above the buttons so it cannot cover them at 320 px. The People list shows only people
+  drawn on the map.
 
 ## 7. Risks on real equipment
 
