@@ -1247,3 +1247,28 @@ and "7 h ago" beside their names.
 - **Retest:** `test_tak_apps_list_live_cameras_only_never_old_clips`, which fails without the
   fix, runs both lists with a clip in a fake database, on the pinned source and on a source
   patched the old way. Not retested in ATAK, iTAK, WinTAK, TAK Aware or TAKX.
+
+## BB-170: A gateway test failed, not skipped, without the Meshtastic client
+
+- **What the person would see:** `pytest` on a computer without `.venv-lora` reports one failure
+  in `test_tak_alerts.py`, though the handoff says the gateway's tests are skipped there.
+- **Evidence:** found 2027-01-01 by `validate.py sim` run with the plain environment:
+  `test_the_answer_goes_behind_emergencies_and_ahead_of_chat` failed on
+  `ModuleNotFoundError: No module named 'meshtastic'`, raised by the gateway's `encode()`.
+- **Cause:** the test reaches `encode()`, which imports the Meshtastic client, and had no
+  `pytest.importorskip("meshtastic")` as the other tests that reach it have.
+- **Fix:** the test skips without the client.
+- **Retest:** `SIMULATED`. Without the client it is skipped, and `validate.py sim` counts it as
+  skipped; with `.venv-lora` it runs and passes.
+
+## BB-171: An answer to an emergency could not be told from a chat in the gateway's log
+
+- **What the person would see:** nothing. The validation test could not count the answers of
+  B-80 from the journal: the gateway logged an answer as a chat from the node, like any other.
+- **Evidence:** found 2027-01-01 while writing `validate.py watch V-17`.
+- **Cause:** the `tak->lora` log line named kind, sender and recipient, not that it was an
+  answer.
+- **Fix:** the line carries `"answer": true` for an answer, and nothing new for anything else.
+  The answer's words are still not logged.
+- **Retest:** `SIMULATED`. `test_the_log_marks_an_answer_so_the_validation_can_count_it`, which
+  fails without the fix. On a node: V-17.

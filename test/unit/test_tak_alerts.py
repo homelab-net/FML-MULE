@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -341,6 +342,7 @@ def test_an_emergency_from_tak_gets_no_answer_on_lora() -> None:
 
 
 def test_the_answer_goes_behind_emergencies_and_ahead_of_chat() -> None:
+    pytest.importorskip("meshtastic")  # encode() needs it (BB-170)
     assert gw.ALERT_PRIORITY > gw.PRIORITY_ANSWER > gw.PRIORITY_MEDEVAC
     assert gw.PRIORITY_MEDEVAC > gw.PRIORITY_CHAT
     g = gw.Gateway(NS(uid=GW_UID, room=[ROOM], lora_format="tak", pli_interval=60.0))
@@ -370,3 +372,23 @@ def test_a_node_that_relayed_it_gives_the_answer_to_the_phone() -> None:
     )
     (chat,) = [a for a in told if isinstance(a, gw.TakOut)]
     assert chat.to_uid == "ALPHA-uid" and b"not a promise of help" in chat.xml
+
+
+def test_the_log_marks_an_answer_so_the_validation_can_count_it(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """BB-171: V-17 counts answers in the journal; a chat is not an answer."""
+    pytest.importorskip("meshtastic")
+    g = gw.Gateway(NS(uid=GW_UID, room=[ROOM], lora_format="tak", pli_interval=60.0))
+    g.iface = NS(queueStatus=NS(free=16), sendData=lambda *_a, **_k: None)
+    g.ch = 0
+    (answer,) = answers(from_radio(g.tr, ITAK_RAISE, 1))
+    capsys.readouterr()
+    g.lora_send(gw.LoraOut("chat", "^all", "BRAVO", to=ROOM, text="hello", uid="b"))
+    g.lora_send(answer)
+    sent = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if '"tak->lora"' in line
+    ]
+    assert [r.get("answer", False) for r in sent] == [False, True]

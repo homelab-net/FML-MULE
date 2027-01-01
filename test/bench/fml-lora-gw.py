@@ -3125,7 +3125,17 @@ class Gateway:
             priority=priority_of(out),
         )
         self.stats["to_lora"] += 1
-        log("tak->lora", kind=out.kind, sender=out.callsign, to=out.to, dest=out.dest)
+        # An answer to an emergency says so, for the validation test's count
+        # (VALIDATION-TEST.md V-17, BB-171): its kind and sender are a chat's.
+        marks = {"answer": True} if out.answer else {}
+        log(
+            "tak->lora",
+            kind=out.kind,
+            sender=out.callsign,
+            to=out.to,
+            dest=out.dest,
+            **marks,
+        )
 
     def drop_older_alert(self, uid: str) -> None:
         """Take what still waits of this emergency's older state off the queue."""

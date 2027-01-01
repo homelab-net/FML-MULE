@@ -14,6 +14,12 @@ this program needs them visible:
 
 ## Unreleased
 
+### The validation test
+
+- The LoRa gateway's log marks each answer to an emergency, so the validation test can count
+  them (BB-171). A gateway test failed, instead of being skipped, on a computer without the
+  Meshtastic client (BB-170).
+
 ### Live video
 
 - Recordings of the live camera, off until the administrator turns them on (B-90). Each
