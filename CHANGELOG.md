@@ -41,6 +41,25 @@ this program needs them visible:
   `SIMULATED` with Mumble's own 1.5.735 server and pymumble as the phone; untested with
   Vx.
 
+### The validation test
+
+- `docs/experiments/ftx-2027-iec/VALIDATION-TEST.md`: the test of the final sprint on real
+  equipment, in parts A to G that can be run on different days, 83 numbered steps, each with
+  what to do, what should happen, its pass mark and a place for the result. It includes the
+  Wi-Fi self-repair check (BB-42) and the hardware watchdog test, which the Program Owner
+  added to the bench tests on 2026-12-30, and the gateway's freeze drills of BB-121. Steps for
+  voice are skipped when voice is not in the version. A table links every open backlog item and
+  each gap of 2026-12-30 to its code, its test and its step. Nothing in it has been run on
+  equipment yet.
+- `test/ftx-2027-iec/validate.py`: `sim` runs part A and counts skipped tests as skipped, never
+  as passed; `mule` checks a real node and only reads; `watch` watches six steps and says PASS
+  or FAIL; `report` makes one page with the version and the date. It never prints a password
+  or a position, and removes the test accounts it makes (`SIMULATED`: `test_validate.py`
+  against a fake node that refuses anything but a read).
+- The LoRa gateway's log marks each answer to an emergency, so the validation test can count
+  them (BB-171). A gateway test failed, instead of being skipped, on a computer without the
+  Meshtastic client (BB-170).
+
 ### Live video
 
 - Recordings of the live camera, off until the administrator turns them on (B-90). Each

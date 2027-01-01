@@ -1769,7 +1769,8 @@ met hardware.
   holds every thread's stack: `journalctl -u ftx-lora-gw`. The status page shows
   **LoRa gateway kept running in the last hour** in red for an hour after each,
   with when and why. Twice on 2026-12-30 it stood for three minutes; the cause is
-  not proven yet (`BENCH-BUGS-2026-12-21.md`, BB-121). *Simulated only.*
+  not proven yet (`BENCH-BUGS-2026-12-21.md`, BB-121). *Simulated only.* Validation
+  steps V-45 to V-47 stop it on purpose and watch it overnight.
 - **The TAK server hangs but keeps running:** the host checks its connection
   and web ports every 30 seconds and restarts the stuck process after about 90
   seconds of silence. The status page shows "No TAK restarts in the last hour"
@@ -1780,7 +1781,8 @@ met hardware.
   **Wi-Fi taking phones** in red, with why and how often it was restarted.
   After three restarts in 15 minutes it stops and leaves the row red: restart
   the node or replug its radio. It cannot see a radio that reports itself up
-  but sends nothing (*simulated only*).
+  but sends nothing (*simulated only*). Validation step V-48 turns the access point
+  off on purpose and watches it come back.
 - **The whole node hangs:** the board's hardware watchdog reboots it after 15
   seconds (`RuntimeWatchdogSec=15s`, on every node since B-22). Owner test O-21
   checks the board has one. A bench test that it works, on a node with nothing
@@ -1791,7 +1793,8 @@ met hardware.
   watchdog any more. Expected: the Pi restarts by itself within about 15
   seconds of the screen or LEDs freezing, and comes back as the same node.
   Time it, and say in the result which board and which card. Not yet run on a
-  Pi.
+  Pi. Validation step V-49 watches it from another computer
+  (`test/ftx-2027-iec/validate.py watch V-49`).
 - **One mesh path drops.** The other path may keep the node reachable.
   Confirm service and path counters separately. An interface presence
   check alone cannot show a working association. Compare the separate
