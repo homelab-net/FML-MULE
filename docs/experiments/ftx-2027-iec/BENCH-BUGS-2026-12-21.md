@@ -1291,3 +1291,25 @@ and "7 h ago" beside their names.
   `test_dev_lock.py` keeps the jobs and the lock on one version.
 - **Retest:** `SIMULATED`. The same `pip download` resolves; the tests that draw pictures
   passed with Pillow 12.2.0 (110 passed, 1 skipped for numpy, as before).
+
+## BB-183: The browser check still signed a participant in on OpenTAKServer's page
+
+- **What the person would see:** nothing on a node. GitHub's WAN-independent data flow job
+  failed at stage `itak-anonymous` on every screen size, and then at "halow stopped
+  recovery failed".
+- **Evidence:** that job on 7acc9d1e. Both stages passed on 2de9a746, before part 2.
+- **Cause:** `browser_ui_smoke.py` opened OpenTAKServer's sign-in as a participant. Part 2
+  sends a browser without the administrator's mark from there to the join page (BB-133),
+  as the Program Owner decided, and the join page's policy lets it fetch nothing, so the
+  check's request failed. The check was wrong, not the node. "Recovery failed" was the same
+  failure read again: the recovery check counted every earlier result, and both of its own
+  checks had passed.
+- **Fix:** the check follows the decided paths. Without the mark, OpenTAKServer's sign-in
+  and the administrator's map lead to the join page and the participant's map; the
+  anonymous iTAK check asks outside the page. With the mark, as the setup page's **Open
+  OpenTAKServer** sets it (`ftx_setup.OTS_MARK`), it signs in, the participant's account
+  lands on its map, and the dashboard's iTAK dialog is checked. Each bearer's recovery
+  check reads its own results only.
+- **Retest:** `SIMULATED`, in part. Two unit tests of the new parts of the check fail
+  without them. The check itself needs the rebuilt browser map (`patchLogin`) and runs in
+  GitHub's job; it was not run here, since Chromium is not on this machine.

@@ -7,10 +7,12 @@ Credentials and raw browser traces are deliberately not included in evidence.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -56,6 +58,39 @@ Object.defineProperty(navigator, 'geolocation', {value: {
     watchPosition() {window.ftxGeoCalls++; throw new Error('unexpected watch');}
 }});
 """
+
+
+def ots_mark() -> tuple[str, str]:
+    """Return the administrator's mark as ftx_setup.OTS_MARK sets it.
+
+    Read from the source, not imported: the setup server's imports are the node's,
+    not this test host's browser environment.
+    """
+    source = Path(__file__).resolve().parents[2] / "os/ftx-2027-iec/ftx_setup.py"
+    for node in ast.parse(source.read_text("utf-8")).body:
+        if (
+            isinstance(node, ast.Assign)
+            and [getattr(t, "id", None) for t in node.targets] == ["OTS_MARK"]
+            and isinstance(node.value, ast.Constant)
+        ):
+            name, _, value = str(node.value.value).split(";")[0].partition("=")
+            return name, value
+    raise RuntimeError("ftx_setup.OTS_MARK not found")
+
+
+def check_itak_anonymous(page: Page, base: str) -> None:
+    """Without a sign-in, OpenTAKServer refuses the iTAK settings.
+
+    Asked outside the page: a participant's page here is the join page, whose
+    policy lets it fetch nothing.
+    """
+    reply = page.request.get(
+        base + "/api/itak_qr_string",
+        headers={"Accept": "application/json"},
+        max_redirects=0,
+    )
+    if reply.status not in (401, 403):
+        raise RuntimeError("Expected anonymous QR denial")
 
 
 def check_itak(page: Page, base: str, port: int, *, signed_in: bool) -> None:
@@ -237,19 +272,42 @@ def main() -> int:
                         codes[path] = response.status
 
                 page.on("response", record_response)
+                # The setup page's Open OpenTAKServer sets it (ftx_setup.py,
+                # tested in test_ftx_setup.py); here the test sets it as that
+                # page would, for the stages that are the administrator's.
+                mark_name, mark_value = ots_mark()
+                mark = {
+                    "name": mark_name,
+                    "value": mark_value,
+                    "url": base + "/",
+                    "secure": True,
+                    "sameSite": "Strict",
+                }
                 try:
+                    # Participants never see OpenTAKServer's own pages (Program
+                    # Owner, 2026-12-30): without the mark, its sign-in is ours.
+                    stage = "participant-sent-to-join"
                     page.goto(base + "/login")
+                    expect(page).to_have_url(base + "/join/")
                     stage = "itak-anonymous"
-                    check_itak(page, base, OTS_SSL_PORT, signed_in=False)
+                    check_itak_anonymous(page, base)
                     stage = "login"
+                    context.add_cookies([mark])
+                    page.goto(base + "/login")
                     page.get_by_placeholder("Username", exact=True).fill(username)
                     page.get_by_placeholder("Your password", exact=True).fill(password)
                     page.get_by_role("button", name="Login", exact=True).click()
-                    page.wait_for_url("**/dashboard", timeout=30000)
+                    # A participant's account signed in here goes to its map
+                    # (patch-ots-map.mjs, patchLogin); the administrator's goes
+                    # to the dashboard.
+                    page.wait_for_url("**/map?participant=1", timeout=30000)
                     stage = "itak-settings"
                     check_itak(page, base, OTS_SSL_PORT, signed_in=True)
                     stage = "itak-dialog"
+                    page.goto(base + "/dashboard")
                     check_itak_dialog(page, base, OTS_SSL_PORT)
+                    # From here as a participant's browser.
+                    context.clear_cookies(name=mark_name)
                     stage = "participant-map"
                     page.goto(base + "/map?participant=1")
                     map_view = page.locator(".ftx-map-paper .leaflet-container")
@@ -322,7 +380,14 @@ def main() -> int:
                         expect(fullscreen).to_have_attribute("aria-pressed", "true")
                         fullscreen.click()
                         expect(fullscreen).to_have_attribute("aria-pressed", "false")
+                    stage = "own-map"
+                    # A participant's browser on the administrator's map is sent
+                    # to its own (nginx-ots.conf, $ftx_own_map).
+                    page.goto(base + "/map")
+                    expect(page).to_have_url(base + "/map?participant=1")
+                    expect(page.locator("body.ftx-participant-map")).to_have_count(1)
                     stage = "standard-view"
+                    context.add_cookies([mark])
                     page.goto(base + "/map")
                     expect(page.locator("body.ftx-participant-map")).to_have_count(0)
                     expect(page.locator(".ftx-kiosk-toggle")).to_have_count(0)

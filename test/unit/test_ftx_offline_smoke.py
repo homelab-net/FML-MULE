@@ -118,3 +118,37 @@ def test_itak_settings_are_server_only(monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(RuntimeError) as failed:
             check(page, "https://" + host, port=12345, signed_in=True)
         assert wrong not in str(failed.value)
+
+
+@pytest.mark.parametrize(("status", "denied"), [(401, True), (403, True), (200, False)])
+def test_anonymous_itak_settings_are_asked_outside_the_join_page(
+    monkeypatch: pytest.MonkeyPatch, status: int, denied: bool
+) -> None:
+    """The join page's policy lets it fetch nothing, so the check may not use it."""
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    check = runpy.run_path(str(ROOT / "test/ftx-2027-iec/browser_ui_smoke.py"))[
+        "check_itak_anonymous"
+    ]
+    page = Mock()
+    page.request.get.return_value.status = status
+    if denied:
+        check(page, "https://example.invalid")
+    else:
+        with pytest.raises(RuntimeError):
+            check(page, "https://example.invalid")
+    page.evaluate.assert_not_called()
+    assert page.request.get.call_args.kwargs["max_redirects"] == 0
+
+
+def test_the_smoke_marks_its_browser_as_the_setup_page_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the mark, nginx sends OpenTAKServer's sign-in to the join page."""
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    monkeypatch.syspath_prepend(str(ROOT / "os/ftx-2027-iec"))
+    import ftx_setup
+
+    mark = runpy.run_path(str(ROOT / "test/ftx-2027-iec/browser_ui_smoke.py"))[
+        "ots_mark"
+    ]()
+    assert ftx_setup.OTS_MARK.startswith("=".join(mark) + ";")
