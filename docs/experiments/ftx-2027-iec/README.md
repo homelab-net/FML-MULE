@@ -18,6 +18,7 @@ life-safety communications.
 | [DECISIONS-AND-GAPS.md](DECISIONS-AND-GAPS.md) | The decisions still open for the Program Owner, decisions made that carry risk, the gaps that remain, and how far TAK host backup and restore is covered. |
 | [FINAL-SPRINT.md](FINAL-SPRINT.md) | The last build sprint before the exercise, approved 2026-12-30: what is built, in which order, what is left out, and the validation test. |
 | [FINAL-SPRINT-HANDOFF.md](FINAL-SPRINT-HANDOFF.md) | For the session that builds it: evidence, limits, checks, and what it hands back for hardware tests. |
+| [FINAL-SPRINT-RESULT.md](FINAL-SPRINT-RESULT.md) | What the sprint built, the checks and their results, the decisions for the Program Owner, and the steps for the local session. |
 | [VALIDATION-TEST.md](VALIDATION-TEST.md) | The validation test of the final sprint on real equipment, parts A to G, steps V-1 onwards, and what each step covers. `test/ftx-2027-iec/validate.py` runs, watches and reports it. |
 | [FULL-DESIGN-GAPS.md](FULL-DESIGN-GAPS.md) | What the full design has and this track does not, read against the CONOPS on 2026-12-28, in a proposed order of work. |
 | [BENCH-CHECKLIST.md](BENCH-CHECKLIST.md) | One page for the first real-hardware session: what to bring, the order of the tests, and what to send back after each. |
