@@ -1431,6 +1431,6 @@ and "7 h ago" beside their names.
   script was tried, ran it once. (It also named one `top`, which a browser reserves.)
   Separately, `history_smoke.py` compared the browser access reply exactly, and the reply now
   always says `tak_map`.
-- **Fix:** the script runs inside a function, and `top` is `topLeft`; the smoke expects `"tak_map": false`, the
-  switch's default. Only test files changed.
+- **Fix:** the script runs inside a function, and `top` is `topLeft`; the smoke expects
+  `"tak_map": false`, the switch's default. Only test files changed.
 - **Retest:** GitHub's jobs on the next push.
