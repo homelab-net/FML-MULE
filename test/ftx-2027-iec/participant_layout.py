@@ -306,6 +306,9 @@ LEAFLET = """body{margin:0}.leaflet-container{position:relative;overflow:hidden}
 
 #: Builds the parts with the map's own functions (patch-ots-map.mjs) and made-up people.
 TAK_SCRIPT = """
+// In a function: set_content reuses the page's window, so a second load of global
+// consts would throw "already been declared" and stop the script.
+(() => {
 const state = document.body.dataset.state;
 // Not "top": a page's global const may not reuse window.top, which is not configurable.
 const topLeft = document.querySelector('.leaflet-top.leaflet-left');
@@ -361,6 +364,7 @@ if (state !== 'off') {
 } else {
   document.querySelector('.ftx-switches').remove();
 }
+})();
 """
 
 

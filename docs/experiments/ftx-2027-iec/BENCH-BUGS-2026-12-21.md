@@ -1424,11 +1424,13 @@ and "7 h ago" beside their names.
 
 - **What the person would see:** nothing; GitHub's page job and offline history job failed on
   `85d527e0`.
-- **Cause:** the page check's own script declared `const top` at the top of a page. In a
-  browser `window.top` cannot be declared again, so the whole script stopped and the check
-  reported the switches' empty box as a TAK-style part on the map that had the switch off.
-  Node, where the script was tried, has no `window.top`. Separately, `history_smoke.py`
-  compared the browser access reply exactly, and the reply now always says `tak_map`.
-- **Fix:** the script's name is `topLeft`; the smoke expects `"tak_map": false`, the
+- **Cause:** the page check loads its test page six times into one browser window with
+  `set_content`, which keeps the window. Its script declared its names with `const` at the top
+  level, so the second load threw "already been declared" and stopped, and the check counted
+  the switches' empty box as a TAK-style part on the map with the switch off. Node, where the
+  script was tried, ran it once. (It also named one `top`, which a browser reserves.)
+  Separately, `history_smoke.py` compared the browser access reply exactly, and the reply now
+  always says `tak_map`.
+- **Fix:** the script runs inside a function, and `top` is `topLeft`; the smoke expects `"tak_map": false`, the
   switch's default. Only test files changed.
 - **Retest:** GitHub's jobs on the next push.
