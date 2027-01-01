@@ -14,6 +14,17 @@ this program needs them visible:
 
 ## Unreleased
 
+### GitHub checks after parts 1 to 4
+
+- The nginx page test moves every listener to loopback, so it runs on a runner that is not
+  root. Three radio test files skipped everywhere; the LoRa job runs them now, and
+  `tools/validate-docs.sh` check 28 fails a file left out (BB-180).
+- The failover and direct-message twins build their gateways as the node does (BB-181).
+- Pillow is pinned at 12.2.0, which has aarch64 wheels the arm64 check accepts (BB-182).
+- The compiled browser check follows the decided paths: participants are sent from
+  OpenTAKServer's pages to ours, and the administrator's stages carry the setup page's mark
+  (BB-183). It needs the rebuilt browser map.
+
 ### Live video
 
 - Recordings of the live camera, off until the administrator turns them on (B-90). Each
