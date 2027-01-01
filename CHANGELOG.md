@@ -14,6 +14,11 @@ this program needs them visible:
 
 ## Unreleased
 
+### The onboarding test reads a refusal again
+
+- `onboarding_run.py` reads the join page's reason with its `role=alert` (BB-193).
+  `SIMULATED`: a virtual node.
+
 ### The TAK-style browser map
 
 - A switch on the setup page, **TAK-style map**, off by default (Program Owner, 2027-01-01:

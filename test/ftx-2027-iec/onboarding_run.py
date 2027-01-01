@@ -423,7 +423,7 @@ def submit(
     status, url, page = phone.form(link, **fields)
     if status == 200 and phone.form(link, **fields)[1] != url:
         raise RuntimeError("a second tap on Join gave another answer")
-    note = re.search(r'class="note bad">([^<]*)<', page.decode())
+    note = re.search(r'class="note bad"[^>]*>([^<]*)<', page.decode())
     return status, url, page.decode(), html.unescape(note[1]) if note else ""
 
 

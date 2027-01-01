@@ -81,6 +81,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-187 | Minor | The compiled browser check asked its anonymous question with a client that does not trust the node |
 | [x] | BB-188 | Minor | A white team would be drawn black on the TAK-style browser map |
 | [x] | BB-189 | Minor | Two checks of the TAK-style map broke on GitHub: a page script and the history smoke |
+| [x] | BB-193 | Minor | The onboarding test called two correct refusals faults |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1434,3 +1435,15 @@ and "7 h ago" beside their names.
 - **Fix:** the script runs inside a function, and `top` is `topLeft`; the smoke expects
   `"tak_map": false`, the switch's default. Only test files changed.
 - **Retest:** GitHub's jobs on the next push.
+
+## BB-193: The onboarding test called two correct refusals faults
+
+- **What the person would see:** nothing wrong. The join page says "That exercise code is not
+  right" as it should. `onboarding_run.py` said FAIL for a wrong code and a callsign in use.
+- **Evidence:** the run against a virtual node, 2027-01-01: 34 passed, 3 failed. The third was
+  the tester's own address, which was already on TAK.
+- **Cause:** the message got `role=alert` for screen readers, and the run looked for the exact
+  old tag.
+- **Fix:** the run accepts attributes on the message.
+- **Retest:** `test_it_reads_why_the_join_form_said_no`, which uses the page's own code and
+  fails without the fix. `SIMULATED`.
