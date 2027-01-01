@@ -81,6 +81,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-187 | Minor | The compiled browser check asked its anonymous question with a client that does not trust the node |
 | [x] | BB-188 | Minor | A white team would be drawn black on the TAK-style browser map |
 | [x] | BB-189 | Minor | Two checks of the TAK-style map broke on GitHub: a page script and the history smoke |
+| [x] | BB-191 | Minor | The validation test could not tell which version a node runs |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1434,3 +1435,16 @@ and "7 h ago" beside their names.
 - **Fix:** the script runs inside a function, and `top` is `topLeft`; the smoke expects
   `"tak_map": false`, the switch's default. Only test files changed.
 - **Retest:** GitHub's jobs on the next push.
+
+## BB-191: The validation test could not tell which version a node runs
+
+- **What the person would see:** `version: NOT RUN, no git` on every node, so a report would
+  not say what was tested. The guide also sent people to a folder without the program.
+- **Evidence:** `validate.py mule --local` on a virtual node, 2027-01-01.
+- **Cause:** the program asked git. `install.sh` copies the version to `/opt/fml-ftx/repo`
+  without its `.git` and without `test/ftx-2027-iec`, and writes the commit to `COMMIT`. The
+  test's fake node answered git, which no real node does.
+- **Fix:** the program reads `COMMIT`, and a missing one is a FAIL. The guide names
+  `/opt/fml-ftx/src`.
+- **Retest:** `test_a_healthy_node_passes_and_every_command_only_reads`, which fails without the
+  fix. `SIMULATED`, on the same virtual node.
