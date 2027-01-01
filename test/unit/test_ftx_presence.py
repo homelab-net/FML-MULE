@@ -446,7 +446,7 @@ def test_the_parser_answers_after_the_message_is_routed() -> None:
 def test_the_answer_stands_where_the_writer_is_never_at_0_0(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """iTAK moves the map to a contact's point when it is opened (BB-138).
+    """Opening a contact in iTAK moves the map to its point (BB-138).
 
     The answer's sender is a contact in iTAK too, so it carries the point of the
     message it answers. A writer whose app does not know where it is gets none.
