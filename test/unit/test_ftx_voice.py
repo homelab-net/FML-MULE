@@ -699,3 +699,26 @@ def test_nginx_gives_voice_the_sign_in_and_a_page_to_accept_the_certificate() ->
     server = server[: server.index("\n}\n")]
     assert 'proxy_set_header Connection "Upgrade";' in server
     assert "location = / {" in server and "return 200" in server
+
+
+def test_a_mumble_server_that_will_not_start_is_tried_again_later(
+    tmp_path: Path,
+) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    for name in ("mumble.pem", "mumble.key"):
+        (run / name).write_text("synthetic")
+    tries: list[list[str]] = []
+
+    def refuse(command: list[str], **_kw: object) -> None:
+        tries.append(command)
+        raise OSError("port in use")
+
+    server = vo.MumbleServer(run, tmp_path, sys.executable, refuse)
+    voice = vo.Voice(tmp_path, lambda _a: True, Clock(), server)
+    server.keep(voice)  # no exception reaches the browsers' voice
+    server.keep(voice)
+    assert len(tries) == 1
+    server.tried -= vo.MUMBLE_RETRY_S
+    server.keep(voice)
+    assert len(tries) == 2

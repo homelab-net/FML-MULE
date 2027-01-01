@@ -633,6 +633,8 @@ LAST = 0x2000
 #: Each 20 ms packet is two of Mumble's 10 ms frames in its sequence numbers.
 FRAMES = 2
 GUARD_S = 5.0
+#: A Mumble server that stopped, or never started, is started again after this.
+MUMBLE_RETRY_S = 30.0
 
 
 def varint(n: int) -> bytes:
@@ -953,6 +955,7 @@ class MumbleServer:
         self.process: Any = None
         self.links: list[Link] = []
         self.host = ""
+        self.tried = float("-inf")
 
     def installed(self) -> bool:
         """Say whether the server and the TAK server's certificate are here."""
@@ -960,21 +963,35 @@ class MumbleServer:
         return os.access(self.binary, os.X_OK) and all(f.exists() for f in files)
 
     def keep(self, voice: Voice) -> None:
-        """Start the server and the links, or start them again if it stopped."""
+        """Start the server and the links, or again if it stopped, at most so often.
+
+        A server that cannot start (its port taken, a bad certificate) is tried
+        again after MUMBLE_RETRY_S, and never stops the browsers' voice.
+        """
         if self.process is not None and self.process.poll() is None:
             return
         self.stop()
-        if not self.installed():
+        now = time.monotonic()
+        if not self.installed() or now - self.tried < MUMBLE_RETRY_S:
             return
+        self.tried = now
+        try:
+            self.launch(voice)
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"voice: the Mumble server did not start: {e}", file=sys.stderr)
+            self.stop()
+
+    def launch(self, voice: Voice) -> None:
+        """Write the settings, set the SuperUser password, and start it all."""
         self.host = host_address(voice.conf)
         password = mumble_password(self.state)
         self.run.mkdir(parents=True, exist_ok=True)
         ini = self.run / "mumble-server.ini"
         ini.touch(mode=0o600)
         ini.write_text(mumble_ini(self.run, self.host, password), "utf-8")
-        # mumble-server -h: "-readsupw Reads password for server 1 from stdin." A
-        # new database logs the password it makes for SuperUser; this one is read
-        # from here and never written anywhere.
+        # mumble-server -h: "-readsupw [srv] Reads password for server srv from
+        # standard input." A new database logs the password it makes for SuperUser;
+        # this one is read from here and never written anywhere.
         guard = secrets.token_urlsafe(18)
         setting = self.start(
             [self.binary, "-ini", str(ini), "-readsupw"], stdin=subprocess.PIPE
