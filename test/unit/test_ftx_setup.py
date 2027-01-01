@@ -5093,3 +5093,25 @@ def test_the_form_parser_reads_a_browsers_upload() -> None:
     assert got["csrf"] == ("", b"tok")
     assert got["package"] == ("a.zip", b"PK\x03\x04\r\n\x00\xff")
     assert su.form_parts("application/x-www-form-urlencoded", b"csrf=x") == {}
+
+
+def test_the_administrator_turns_voice_on_and_the_root_step_keeps_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    asked: list[dict] = []
+    wiz = _wizard(tmp_path, conf, asked.append)
+    assert "<summary>Voice: off</summary>" in wiz.home("tok").decode()
+    assert "Voice is on" in wiz.voice({"voice": "on"})
+    assert asked == [{"voice": True}]
+    assert "not changed" in wiz.voice({"voice": "loud"})
+    assert len(asked) == 1
+    monkeypatch.setattr(su.subprocess, "run", lambda *a, **kw: None)
+    su.request_apply(tmp_path / "staging")({"voice": True})
+    assert su.main(["apply", "--state", str(tmp_path), "--conf", str(conf)]) == 0
+    assert su.ftx_voice.is_on(conf)
+    assert "<summary>Voice: on</summary>" in wiz.home("tok").decode()
+    su.request_apply(tmp_path / "staging")({"voice": "yes"})
+    assert su.main(["apply", "--state", str(tmp_path), "--conf", str(conf)]) == 1
+    assert su.ftx_voice.is_on(conf)

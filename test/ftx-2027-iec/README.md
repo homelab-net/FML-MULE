@@ -89,6 +89,12 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   plays, and that running out of room stops recording while the live video goes
   on (FINAL-SPRINT.md part 3). `--cost` compares MediaMTX's processor time with
   recording off and on. Its result is `SIMULATED`: a kill is not a power cut.
+- `voice_run.py sim` sends ffmpeg's Opus through push-to-talk voice behind the node's
+  own nginx settings on a computer, and checks that two browsers hear each other
+  packet for packet and in turn, that a talker is cut off at 30 seconds, and how many
+  packets ten people taking turns miss or get late (FINAL-SPRINT.md part 5).
+  `voice_run.py node` does the last against a real TAK host, beside `load_run.py`,
+  which counts the chat that is late. Its result is `SIMULATED`.
 - `atak_run.py` puts real ATAK on two Android emulators, imports each person's file
   as the card says, and checks that both appear by callsign, get the maps and read
   each other's messages. It drives the screen, so another ATAK version or screen

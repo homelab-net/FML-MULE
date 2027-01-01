@@ -963,6 +963,8 @@ def plan(
         "etc/systemd/system/ftx-go.service": "units/ftx-go.service",
         # One live camera, once the administrator turns it on (B-51).
         "etc/systemd/system/ftx-video.service": "units/ftx-video.service",
+        # Push-to-talk voice, once the administrator turns it on (B-44).
+        "etc/systemd/system/ftx-voice.service": "units/ftx-voice.service",
         # A phone has one address, whichever node it walks to (BB-83).
         "etc/systemd/system/ftx-leases.service": "units/ftx-leases.service",
         "var/lib/fml-ftx/www/browser-check.html": "browser-check.html",

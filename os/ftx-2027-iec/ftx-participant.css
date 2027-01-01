@@ -182,6 +182,7 @@
 }
 .ftx-participant-map .ftx-tool.ftx-chat { order: 1; }
 .ftx-participant-map .ftx-tool.ftx-live { order: 3; }
+.ftx-participant-map .ftx-tool.ftx-voice { order: 4; }
 .ftx-participant-map .ftx-tool summary {
     flex-direction: column;
     justify-content: center;
@@ -313,3 +314,30 @@
 .ftx-participant-map .ftx-live-buttons { display: grid; gap: 8px; }
 .ftx-participant-map .ftx-live-buttons button { min-height: 48px; font-size: 16px; }
 .ftx-participant-map .ftx-tool.ftx-live[open] .ftx-tool-panel { max-height: 70dvh; }
+
+/* Push-to-talk voice: the button shows once the administrator turned it on. A dot
+   while this browser listens. The hold button takes the whole touch: no text to
+   select, no menu on a long press, no scrolling. */
+.ftx-participant-map.ftx-can-voice .ftx-voice { display: block; }
+.ftx-participant-map .ftx-voice[data-live="true"] summary::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    left: calc(50% + 12px);
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--blaze);
+}
+.ftx-participant-map .ftx-voice p.ftx-live-note { color: var(--sub); font-size: 15px; }
+.ftx-participant-map .ftx-tool-panel button.ftx-hold {
+    min-height: 96px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+.ftx-participant-map .ftx-tool-panel button.ftx-hold[aria-pressed="true"] {
+    outline: 3px solid var(--blaze);
+    outline-offset: 2px;
+}

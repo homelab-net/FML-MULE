@@ -14,6 +14,17 @@ this program needs them visible:
 
 ## Unreleased
 
+### Push-to-talk voice
+
+- Voice on the browser map, off until the administrator turns it on (B-44, step 1 of
+  FINAL-SPRINT.md part 5): one channel, one person at a time, 30 seconds a turn, the
+  talker's name shown, at most 10 people. The browser encodes Opus at 24 kbit/s itself;
+  the node passes packets on and keeps nothing. Behind chat and ahead of maps on a port
+  of its own, never over LoRa, refused over HaLow alone. An older browser is told that
+  voice does not work there. `SIMULATED`: unit tests and `test/ftx-2027-iec/voice_run.py`
+  through the node's own nginx settings. ATAK voice (B-100) and the voice settings in
+  the Android file (B-101) are not built.
+
 ### Live video
 
 - Recordings of the live camera, off until the administrator turns them on (B-90). Each

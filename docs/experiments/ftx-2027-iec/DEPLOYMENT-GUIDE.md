@@ -1570,6 +1570,52 @@ Video runs on the TAK host over the ALFA link. When only HaLow or LoRa connects
 the nodes, it stays off and the page says why. After a takeover the new host
 offers it, and the person sharing taps **Start** again.
 
+### Push-to-talk voice (*simulated only*, B-44)
+
+One channel for everyone who has the **Voice** panel open on the map in their
+browser. Off until the administrator turns it on: setup page, **Radios**, **Voice**,
+**Turn voice on**. It is an extra, not a radio net: nothing that matters may depend
+on it, and it does not reach the handheld radios (`FML-ADR-067`).
+
+**To listen:** map in the browser, **Voice**, **Listen**. **To talk:** hold **Hold
+to talk**, or hold Space or Enter on a keyboard, and let go to stop. The page shows
+who is talking.
+
+- One person at a time. While one talks, the others' buttons are greyed out and the
+  page names the talker. A turn ends when the talker lets go, after 2 seconds with
+  no sound arriving (a locked phone, a lost link), or after 30 seconds. After a turn
+  that ran out, that person waits 5 seconds, so that someone can answer.
+- At most 10 people in voice at once; the next is told to try again soon.
+- About 24 kbit/s of Opus to each listener, encoded by the browser itself. The node
+  passes on at most 40 kbit/s from a talker, and drops the oldest sound for a
+  listener more than 0.4 s behind: late speech is worse than a gap.
+- Not recorded. The node keeps nothing of what is said.
+- Sent behind emergencies, chat and positions, and ahead of maps: its own port,
+  8447, marked like chat for the Wi-Fi's video queue (`ftx_first.py`). Never over
+  LoRa. Off over HaLow alone: someone whose link to the TAK host is only HaLow is
+  told so, until voice over HaLow is measured.
+- It runs on the TAK host. After a takeover the new host offers it, and people tap
+  **Listen** again.
+
+**Browsers.** The page asks the browser whether it can encode and decode Opus
+(WebCodecs `AudioEncoder.isConfigSupported()`). One that cannot says "Voice does not
+work in this browser." Safari encodes Opus from iOS 26. On an iPhone, voice may stop
+when another app is in front or the phone is locked, and the page says so.
+
+| App | Voice | Tested |
+| --- | --- | --- |
+| The browser map | **Voice** panel | Relay and page logic `SIMULATED`; no real browser or phone has talked |
+| ATAK | Not yet: through a Mumble server and the Vx plugin (B-100) | Not built |
+| iTAK, WinTAK, TAK Aware, TAKX | No. Their people can use the browser map on the same phone or PC | Not tested |
+
+`test/ftx-2027-iec/voice_run.py sim` sends ffmpeg's Opus at 24 kbit/s through the
+node's own nginx settings and the relay: two browsers hear each other packet for
+packet, one cannot cut in, a talker is cut off at 30 seconds and told why, and ten
+people taking turns for 2 minutes lost no packet and none came later than 0.2 s
+(`SIMULATED`, loopback on an x86 computer; the relay used about 6 % of one
+processor there). Not tested: a real browser or phone, the Wi-Fi, a Pi, and chat
+on time while 10 people listen (validation part B and C).
+
 ## 9. Offline maps on phones (*untested on phones*)
 
 - **ATAK, main path: the live map.** The ATAK file a person joins with

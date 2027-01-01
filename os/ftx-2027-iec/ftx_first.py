@@ -1,6 +1,8 @@
 """Send traffic in the Program Owner's order (2026-12-29), P0 first, P4 last.
 
 - P0 and P1, emergencies, chat and positions: one TAK connection, so one mark.
+- Push-to-talk voice (ftx_voice.py, B-44): behind those, ahead of maps (FINAL-SPRINT.md,
+  part 5).
 - P2, web pages, joining and the map to zoom 16: ordinary, no mark.
 - P3 and P4, live video from a phone, TAK's files and map copies between nodes:
   background. Map zoom 17 and closer shares P2's port, so nginx paces it instead
@@ -36,11 +38,23 @@ BRIDGE = "br0"
 #: voice queue: a crowd's chat there would take every turn from everyone else.
 URGENT = 256 + 5
 BACKGROUND = 256 + 1
+#: Voice: 802.1d priority 4, the same Wi-Fi queue as chat (AC_VI) and ahead of the
+#: ordinary one the maps use. Wi-Fi has no queue between the two: mac80211 gives each
+#: priority a queue of its own (a TID), and the access category decides who waits,
+#: so voice shares chat's category but not its queue. At most one talker's 24 kbit/s
+#: to each listener (ftx_voice.py); a load that makes chat late stops voice shipping.
+VOICE = 256 + 4
 TCP, UDP = "6", "17"
-#: The TAK connection, the TAK server's files and data packages, and a phone's
-#: live video (ftx_video.MEDIA_UDP). Web pages and maps (443) share one port with
-#: the administrator's page and stay ordinary.
-PORTS = {(TCP, 8089): URGENT, (TCP, 8443): BACKGROUND, (UDP, 8189): BACKGROUND}
+#: The TAK connection, the TAK server's files and data packages, a phone's live
+#: video (ftx_video.MEDIA_UDP) and voice (ftx_voice.PUBLIC_PORT, nginx's port for it
+#: alone). Web pages and maps (443) share one port with the administrator's page and
+#: stay ordinary.
+PORTS = {
+    (TCP, 8089): URGENT,
+    (TCP, 8443): BACKGROUND,
+    (UDP, 8189): BACKGROUND,
+    (TCP, 8447): VOICE,
+}
 #: Nodes copy maps from each other over plain HTTP (ftx_setup.py sync). A phone
 #: uses this port too, so both ends must be nodes.
 COPY_PORT = 80

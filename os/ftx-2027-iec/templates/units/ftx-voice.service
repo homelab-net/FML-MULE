@@ -1,0 +1,25 @@
+# FTX 2027 experimental node ${node_name}: push-to-talk voice on the browser map, off
+# until the administrator turns it on (os/ftx-2027-iec/ftx_voice.py, B-44), behind
+# nginx. It passes one talker's packets on to the others and keeps nothing: it has no
+# directory to write in.
+[Unit]
+Description=Push-to-talk voice for the map (FTX experimental)
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_voice.py serve
+# Voice gives way to the TAK server. systemd.resource-control(5), CPUWeight=:
+# "The allowed range is 1 to 10000", 100 when left out. MemoryMax=: "absolute
+# limit on memory usage"; without it a fault here could take the server's memory.
+CPUWeight=20
+MemoryMax=128M
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

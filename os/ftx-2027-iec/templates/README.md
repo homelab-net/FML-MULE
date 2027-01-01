@@ -19,6 +19,8 @@ join page it leads to.
 nginx keeps the ones already made on the card, up to 512 MB (B-63).
 `units/ftx-video.service` runs live video while the administrator has it on (B-51),
 and keeps its recordings while those are on too (B-90).
+`units/ftx-voice.service` runs push-to-talk voice while the administrator has it on
+(B-44); it keeps nothing.
 `units/ftx-leases.service` keeps one address record for each phone (BB-83).
 `units/ftx-peer.service` compares takeover numbers with another host (BB-68).
 `units/ftx-ap-health.service` and its timer check every node's access point every

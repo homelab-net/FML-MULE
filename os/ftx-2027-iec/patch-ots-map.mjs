@@ -8,7 +8,8 @@ export const upstreamCommit = "e2a9976b0494acadc777a2f94923c84348ff48a1";
 const localLayers = `                    <LocalBasemaps />\n                    <BrowserCheckIn />
                     <BrowserGroupChat />
                     <ParticipantTools />
-                    <LiveVideo />`;
+                    <LiveVideo />
+                    <PushToTalk />`;
 const mapTools = readFileSync(new URL("./ftx-map-tools.ts", import.meta.url), "utf8");
 const liveVideo = readFileSync(new URL("./ftx-live-video.ts", import.meta.url), "utf8");
 
@@ -217,6 +218,8 @@ function toolPanel(label: string, name: string) {
             ? 'M4 4h16v12H9l-5 4V4z M8 8h8 M8 12h6'
             : name === 'live'
             ? 'M3 6h12v12H3z M15 10l6-3v10l-6-3'
+            : name === 'voice'
+            ? 'M9 3h6v11H9z M5 11a7 7 0 0 0 14 0 M12 18v3 M8 21h8'
             : 'M12 3v4 M12 17v4 M3 12h4 M17 12h4 M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10';
         toolLabel(summary, label, icon);
     } else summary.textContent = label;
