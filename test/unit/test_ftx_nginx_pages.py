@@ -144,6 +144,13 @@ class Nginx:
         for old, new in swaps.items():
             ots, portal = ots.replace(old, new), portal.replace(old, new)
         portal = re.sub(r"listen [0-9.]+:80( default_server)?;", "", portal)
+        # The map files' listener is on every address; here, a free port on
+        # loopback, since a runner that is not root cannot bind port 80.
+        self.maps = _free_port()
+        portal = portal.replace("listen 80;", f"listen 127.0.0.1:{self.maps};")
+        assert not re.search(r"listen (\S+:)?(80|443)\b", portal + ots), (
+            "a listener the test did not move to loopback"
+        )
         # The participant portal on one port, the default server, as on a node.
         portal = portal.replace(
             "server_name go.", f"listen 127.0.0.1:{self.http} default_server;\n"
