@@ -14,6 +14,11 @@ this program needs them visible:
 
 ## Unreleased
 
+### The validation test names the version a node runs
+
+- `validate.py mule` reads the `COMMIT` file, because an installed node has no `.git`
+  (BB-191). `SIMULATED`: a virtual node.
+
 ### The TAK-style browser map
 
 - A switch on the setup page, **TAK-style map**, off by default (Program Owner, 2027-01-01:
