@@ -118,3 +118,33 @@ def test_itak_settings_are_server_only(monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(RuntimeError) as failed:
             check(page, "https://" + host, port=12345, signed_in=True)
         assert wrong not in str(failed.value)
+
+
+def test_anonymous_itak_settings_are_asked_on_opentakservers_own_sign_in() -> None:
+    """The anonymous refusal is asked from OpenTAKServer's own sign-in page.
+
+    The join page lets nothing be fetched, and Playwright's own request client
+    does not trust the node's certificate as the browser does (it threw on
+    GitHub). So the page is reached with the mark and not signed in.
+    """
+    smoke = (ROOT / "test/ftx-2027-iec/browser_ui_smoke.py").read_text()
+    mark = smoke.index("context.add_cookies([mark])")
+    asked = smoke.index('stage = "itak-anonymous"')
+    check = smoke.index("check_itak(page, base, OTS_SSL_PORT, signed_in=False)")
+    login = smoke.index('page.get_by_placeholder("Username"')
+    assert mark < asked < check < login
+    assert "page.request." not in smoke
+
+
+def test_the_smoke_marks_its_browser_as_the_setup_page_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the mark, nginx sends OpenTAKServer's sign-in to the join page."""
+    monkeypatch.syspath_prepend(str(ROOT / "test/ftx-2027-iec"))
+    monkeypatch.syspath_prepend(str(ROOT / "os/ftx-2027-iec"))
+    import ftx_setup
+
+    mark = runpy.run_path(str(ROOT / "test/ftx-2027-iec/browser_ui_smoke.py"))[
+        "ots_mark"
+    ]()
+    assert ftx_setup.OTS_MARK.startswith("=".join(mark) + ";")

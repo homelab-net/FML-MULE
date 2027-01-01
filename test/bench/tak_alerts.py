@@ -64,6 +64,26 @@ def is_cancel(ev: ET.Element) -> bool:
     return said or ev.get("type") == CANCEL_TYPE
 
 
+#: What ATAK and iTAK add to the person's callsign in an alert's contact.
+ALERT_SUFFIX = "-Alert"
+
+
+def person(ev: ET.Element) -> str:
+    """Return the callsign of the person who raised the alert, or "".
+
+    ATAK 5.5.1 and iTAK 2.12.3 both put it as the text of ``<emergency>``; the
+    contact holds it with "-Alert" and, in iTAK, the kind ("ALPHA.In
+    Contact-Alert"), so it is read only when the text is missing.
+    """
+    emergency = ev.find("detail/emergency")
+    said = (emergency.text or "").strip() if emergency is not None else ""
+    if said:
+        return said
+    contact = ev.find("detail/contact")
+    name = contact.get("callsign", "") if contact is not None else ""
+    return name.removesuffix(ALERT_SUFFIX).split(".", 1)[0].strip()
+
+
 def event_time(ev: ET.Element) -> float | None:
     """Return the event's own time, or None if it has none that can be read."""
     try:
@@ -102,8 +122,12 @@ class Alerts(Generic[Out]):
     def from_lora(self, uid: str, cancel: bool, when: float, now: float) -> bool:
         """Note an alert heard on LoRa. Return whether it is news for this side."""
         known = self._newest(uid, now)
-        if known is not None and when <= known.when:
-            return False
+        if known is not None:
+            # iTAK 2.12.3 ends an alert with the time it was raised at, not the time
+            # it ended (Program Owner's iPhone, 2026-12-30).
+            ends = cancel and not known.cancel and when == known.when
+            if when <= known.when and not ends:
+                return False
         self.known[uid] = Alert(cancel, when, now)
         return True
 

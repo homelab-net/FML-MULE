@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import http
 import json
+import shutil
+import subprocess
 import sys
 import urllib.parse
 from collections.abc import Callable
@@ -163,6 +165,7 @@ def pages(files: dict[str, bytes]) -> dict[str, tuple[str, bytes]]:
         "welcome, kept": ("/stay", welcome(ftx_go.KEPT)),
         "not set up yet": ("/welcome", ftx_go.setup_mode_page("ots.ftx.lan").encode()),
         "joining not ready": ("/join.html", ftx_go.away_page().encode()),
+        "on TAK already": ("/", ftx_go.choice_page("ots.ftx.lan").encode()),
         "join, iPhone": ("/join.html#iphone", files["/join.html"]),
         "join, Android": ("/join.html#android", files["/join.html"]),
         "back on TAK": ("/join.html#reconnect", files["/join.html"]),
@@ -176,6 +179,13 @@ def pages(files: dict[str, bytes]) -> dict[str, tuple[str, bytes]]:
         "file, Android": ("/file/example", file_page("Android")),
         "file, computer": ("/file/example", file_page("Windows")),
         "file, unknown": ("/file/example", file_page("")),
+        "already joined": (
+            "/join/",
+            setup.page(
+                "You joined as example_name",
+                ftx_person.joined("example_name", "/setup/file/example", "iPhone"),
+            ),
+        ),
         "node page": ("/index.html", files["/index.html"]),
         "out of range": ("/away.html", files["/away.html"]),
         "browser check": ("/browser-check.html", files["/browser-check.html"]),
@@ -273,3 +283,166 @@ def participant_pass(
                         check_readable(page, where)
         context.close()
         print(f"PASS  participant pages, light and dark, on {screen}")
+    tak_map_pass(browser, [*screens, PC], check_layout, shot)
+
+
+# --- The browser map's TAK-style parts (B-111 to B-114) --------------------------
+
+FTX = ROOT / "os/ftx-2027-iec"
+#: A computer's screen, beside the phones.
+PC = ("PC", {"viewport": {"width": 1440, "height": 900}})
+#: The setup page's switch is on, or off (the map as it was before B-111).
+TAK_STATES = ("people", "card", "off")
+#: What leaflet.css (1.9) does for the corners; the page check has no Leaflet.
+LEAFLET = """body{margin:0}.leaflet-container{position:relative;overflow:hidden}
+.leaflet-top,.leaflet-bottom{position:absolute;z-index:1000;pointer-events:none}
+.leaflet-top{top:0}.leaflet-right{right:0}.leaflet-bottom{bottom:0}.leaflet-left{left:0}
+.leaflet-control{position:relative;z-index:800;pointer-events:auto;float:left;clear:both}
+.leaflet-right .leaflet-control{float:right}
+.leaflet-top .leaflet-control{margin-top:10px}
+.leaflet-bottom .leaflet-control{margin-bottom:10px}
+.leaflet-left .leaflet-control{margin-left:10px}
+.leaflet-right .leaflet-control{margin-right:10px}"""
+
+#: Builds the parts with the map's own functions (patch-ots-map.mjs) and made-up people.
+TAK_SCRIPT = """
+// In a function: set_content reuses the page's window, so a second load of global
+// consts would throw "already been declared" and stop the script.
+(() => {
+const state = document.body.dataset.state;
+// Not "top": a page's global const may not reuse window.top, which is not configurable.
+const topLeft = document.querySelector('.leaflet-top.leaflet-left');
+const bottom = document.querySelector('.leaflet-bottom.leaflet-left');
+const now = Date.now();
+function control(tag, classes, parent) {
+  const el = document.createElement(tag);
+  el.className = 'leaflet-control leaflet-bar ' + classes;
+  parent.append(el);
+  return el;
+}
+function tool(name, label, open) {
+  const details = control('details', 'ftx-tool ftx-' + name, bottom);
+  const summary = document.createElement('summary');
+  summary.textContent = label;
+  const panel = document.createElement('div');
+  panel.className = 'ftx-tool-panel';
+  details.append(summary, panel);
+  details.open = open;
+  return panel;
+}
+const link = control('div', 'ftx-connection', topLeft);
+link.dataset.connected = 'true';
+link.textContent = 'Connected';
+tool('chat', 'Chat', false);
+tool('location', 'Share location', false);
+if (state !== 'off') {
+  const north = control('div', 'ftx-north', topLeft);
+  north.setAttribute('role', 'img');
+  north.setAttribute('aria-label', 'North is up');
+  north.textContent = 'N';
+  takSwitches(document.querySelector('.ftx-switches'), {});
+  const centre = control('div', 'ftx-centre', bottom);
+  centre.textContent = 'Centre ' + takLatLon(39.2001, -98.4);
+  const own = control('div', 'ftx-own', bottom);
+  own.setAttribute('role', 'group');
+  own.setAttribute('aria-label', 'You');
+  takOwnBox(own, 'ALPHA (web)', true,
+    {latitude: 39.20105, longitude: -98.4019, accuracy: 8, speed: 0, heading: 45});
+  const people = [
+    {uid: 'b', callsign: 'BRAVO', team: 'Cyan', role: 'Team Lead',
+     colour: takColour('Cyan'), stamp: now - 360000, connected: true},
+    {uid: 'c', callsign: 'CHARLIE', team: 'Dark Green', role: '',
+     colour: takColour('Dark Green'), stamp: now, connected: false},
+  ];
+  const list = document.createElement('ul');
+  list.className = 'ftx-people-list';
+  tool('people', 'People', state === 'people').append(list);
+  takPeople(list, people, now);
+  const card = control('div', 'ftx-card', bottom);
+  card.hidden = state !== 'card';
+  takCard(card, people[0], now, true);
+} else {
+  document.querySelector('.ftx-switches').remove();
+}
+})();
+"""
+
+
+def tak_source() -> str:
+    """Return the TAK-style map's functions as the browser map has them, as JS."""
+    node = shutil.which("node")
+    if node is None:
+        raise RuntimeError("the TAK-style check needs Node.js for patch-ots-map.mjs")
+    module = json.dumps((FTX / "patch-ots-map.mjs").as_uri())
+    # Node.js, found on PATH, and a fixed script naming this repository's own file.
+    return subprocess.run(  # noqa: S603
+        [node, "--input-type=module", "-e",
+         f"import {{takBrowserSource}} from {module};"
+         " process.stdout.write(takBrowserSource);"],
+        capture_output=True, text=True, check=True, timeout=60,
+    ).stdout  # fmt: skip
+
+
+def tak_page(state: str, source: str) -> str:
+    """Return the participant map's corners, with the TAK-style parts or without."""
+    css = (FTX / "ftx-participant.css").read_text("utf-8")
+    on = "" if state == "off" else " ftx-tak-map"
+    return (
+        "<!doctype html><html lang=en><head><meta charset=utf-8>"
+        '<meta name=viewport content="width=device-width, initial-scale=1">'
+        f"<title>Map</title><style>{LEAFLET}</style><style>{css}</style></head>"
+        f'<body class="ftx-participant-map ftx-can-chat ftx-can-check-in{on}"'
+        f" data-state={state}><div class=ftx-map-paper>"
+        '<div class=leaflet-container style="height:100dvh">'
+        "<div class='leaflet-top leaflet-left'></div>"
+        "<div class='leaflet-top leaflet-right'><div class='leaflet-control"
+        " leaflet-control-layers leaflet-control-layers-expanded'>"
+        "<section class=leaflet-control-layers-list><label><span>Local map"
+        "</span></label>"
+        "<fieldset class=ftx-switches></fieldset></section></div></div>"
+        "<div class='leaflet-bottom leaflet-left'></div></div></div>"
+        f"<script>{source}\n{TAK_SCRIPT}</script></body></html>"
+    )
+
+
+def tak_map_pass(
+    browser: Any,  # noqa: ANN401
+    screens: list[tuple[str, dict[str, Any]]],
+    check_layout: Callable[[Page, str], None],
+    shot: Callable[[Page, str], None] = lambda page, where: None,
+) -> None:
+    """Check the TAK-style parts on every screen, in light and in dark, on and off.
+
+    On, the map is dark whatever the phone says (B-111). Off, it follows the phone, as
+    before, and none of the parts is there.
+    """
+    source = tak_source()
+    dark = ftx_look_dark_bg()
+    for screen, options in screens:
+        context = browser.new_context(**options)
+        page = context.new_page()
+        for state in TAK_STATES:
+            for scheme in ("light", "dark"):
+                page.emulate_media(color_scheme=scheme)
+                page.set_content(tak_page(state, source))
+                where = f"browser map, TAK-style {state}, on {screen}, {scheme}"
+                parts = page.locator(".ftx-own, .ftx-north, .ftx-people, .ftx-switches")
+                if (parts.count() == 0) != (state == "off"):
+                    raise RuntimeError(f"{where}: the TAK-style parts: {parts.count()}")
+                bg = page.evaluate(
+                    "getComputedStyle(document.body).getPropertyValue('--bg').trim()"
+                )
+                if (bg == dark) != (state != "off" or scheme == "dark"):
+                    raise RuntimeError(f"{where}: the map's colours are {bg}")
+                shot(page, where)
+                check_layout(page, where)
+                check_readable(page, where)
+        context.close()
+        print(f"PASS  browser map, TAK-style on and off, light and dark, on {screen}")
+
+
+def ftx_look_dark_bg() -> str:
+    """Return the dark background the participant pages share (ftx-participant.css)."""
+    css = (FTX / "ftx-participant.css").read_text("utf-8")
+    dark = css.split("@media (prefers-color-scheme: dark)", 1)[1]
+    return dark.split("--bg:", 1)[1].split(";", 1)[0].strip()

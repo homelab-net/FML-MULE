@@ -58,6 +58,29 @@ them. A **minor** one is an annoyance.
 | [ ] | BB-117 | Minor | A phone shows the old blurred map beside the new sharp one |
 | [x] | BB-118 | Minor | A direct message sent to someone away came twice |
 | [x] | BB-119 | Serious | Ticked places did not count in the order of the sharper pictures |
+| [x] | BB-120 | Blocker | An iPhone could raise an emergency over LoRa but not end it |
+| [ ] | BB-121 | Blocker | The LoRa gateway stopped for three minutes, twice in one day |
+| [ ] | BB-122 | Serious | A packet the gateway's radio refused was lost without a word |
+| [x] | BB-130 | Serious | After joining, the page gave only the server steps: no map and no layers |
+| [x] | BB-131 | Serious | A phone already on TAK was sent to the map, with no way to join |
+| [x] | BB-132 | Minor | Going back to the join page after joining offered an empty form |
+| [x] | BB-133 | Serious | A participant met OpenTAKServer's own sign-in page and could not join |
+| [x] | BB-134 | Blocker | The radio page told iPhones to turn Read-Only Mode and the converter on |
+| [x] | BB-135 | Serious | An iPhone by USB gave no internet on one node, and nothing said why |
+| [x] | BB-136 | Minor | Two programs asked an iPhone on USB for an address |
+| [x] | BB-137 | Serious | A message to someone away gave no sign that it waits |
+| [ ] | BB-138 | Minor | Opening a contact with no place moved the map to 0, 0 |
+| [x] | BB-140 | Serious | Old test clips stood in the TAK video list and looked live |
+| [x] | BB-180 | Serious | Three radio tests ran nowhere |
+| [x] | BB-181 | Serious | The failover twin stopped at its first heartbeat |
+| [x] | BB-182 | Minor | The pinned Pillow had no wheel the arm64 check accepts |
+| [ ] | BB-183 | Serious | The browser check still signed a participant in on OpenTAKServer's page |
+| [x] | BB-184 | Minor | The "is away" answer stood at 0, 0 |
+| [x] | BB-185 | Serious | Two builds of the browser map from one source made two archives |
+| [x] | BB-186 | Minor | A teardown test read the real voice folder and failed when not root |
+| [x] | BB-187 | Minor | The compiled browser check asked its anonymous question with a client that does not trust the node |
+| [x] | BB-188 | Minor | A white team would be drawn black on the TAK-style browser map |
+| [x] | BB-189 | Minor | Two checks of the TAK-style map broke on GitHub: a page script and the history smoke |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1012,3 +1035,402 @@ and "7 h ago" beside their names.
 - **Fix:** both use the installer's own name for a kind (`ftx_points.file_name`).
 - **Retest:** `SIMULATED`, the same area on the virtual node, through the setup page: 62 squares
   that matter most, 2 of them done before the fix.
+
+## BB-120: An iPhone could raise an emergency over LoRa but not end it
+
+- **What the person would see:** iTAK shows the emergency as ended. Everyone else keeps it on
+  their map for up to six hours, and may go looking for someone who is safe.
+- **Evidence:** the Program Owner's iPhone, iTAK 2.12.3, 2026-12-30. Both nodes heard the
+  cancel and refused it as a repeat.
+- **Cause:** iTAK ends an alert with the type, `uid` and time of the raise, and only
+  `cancel="true"` is new. `tak_alerts.py` took a message that was not newer for a repeat. ATAK
+  gives its cancel a new time, so its test passed.
+- **Fix:** a cancel with the time of its raise counts once.
+- **Retest:** `test_what_itak_really_sends_crosses_and_ends`, which fails without the fix. With
+  the fix running on both nodes for a trial, two cancels sent over LoRa arrived.
+
+## BB-121: The LoRa gateway stopped for three minutes, twice in one day
+
+- **What the person would see:** nothing crosses LoRa for about three minutes, emergencies
+  included, and no page says so.
+- **Evidence:** one node, 2026-12-30, at 11:06 with the installed program and at 13:47:51 with
+  the newer one. Both times systemd's watchdog started it again after 180 s.
+- **Cause:** not proven; two suspects, both read from the code that runs and both
+  reproduced against stand-ins (`SIMULATED`). Every call to the radio was made on the
+  gateway's main loop, and two places below it can hold a call without limit:
+  - meshtastic 2.7.11, `MeshInterface._sendToRadio`, waits in `time.sleep(0.5)` for as
+    long as the radio reports no free place. Firmware 2.7.26 reports a place again only
+    once one is free (`MeshService::loop`), so a radio that cannot get on the air holds
+    the caller. The heartbeat and the acknowledgements were sent with no check of the
+    radio's room at all. Shown with the real library and a stand-in that answers as the
+    firmware's source does (`test_lora_freeze.py`).
+  - pyserial 3.5, `Serial.write`, retries for as long as the USB line takes nothing,
+    because the library opens it with `write_timeout=0`. Shown with the real library on
+    a serial line that nobody reads.
+  - The handoff's third idea, a TAK client that does not read, cannot stop the main
+    loop: that write waits with `await`, and the watchdog kept pinging through it.
+  - Not the cause, though first suspected here: the library does not send old packets
+    again with each new one. Its code keeps a packet only until the call that sent it
+    ends, and a test written for that idea failed.
+- **Fix:** the radio's calls run on a thread of their own, so the main loop never waits
+  for the radio. Every packet, the heartbeat and acknowledgements included, waits its
+  turn and for a free place. A call that has not returned after 35 s writes
+  `radio stuck` to the log with the line it waits on, and the gateway starts again
+  10 s later. The watchdog is 35 s, not 180 s, so a gateway that stands still starts
+  again in about 45 s too; before the watchdog ends it, every
+  thread's stack goes to the journal. The status page says when it last happened and
+  why.
+- **Retest:** `SIMULATED`. `test_the_gateway_never_waits_for_the_radio` fails without
+  the fix. An hour in simulated time with a full radio, which for 50 s in every 10
+  minutes gets nothing on the air: no stall, and each of 20 emergencies and 20 ends
+  answered once. On a simulated meshtasticd 2.7.26 radio (`radio-full-twin.py`), 40
+  packets at once held the library's caller 50 to 55 s in all and 6 to 7 s at once;
+  through the radio's thread the gateway was held under a millisecond. Open: the
+  overnight run on both nodes, and the next stop's log line.
+
+## BB-122: A packet the gateway's radio refused was lost without a word
+
+- **What the person would see:** an emergency, an answer or a chat sometimes does not
+  go out on LoRa, and nothing says so.
+- **Evidence:** found while building BB-121's test, from the firmware's source: a full
+  queue drops a packet of the radio's own of lower priority to make room, but never one
+  it relays for others (`MeshPacketQueue::replaceLowerPriorityPacket`). On a busy
+  channel the queue fills with others' packets the gateway is never told of. The
+  library then drops the refused packet (`if queueStatus.res: return`).
+- **Fix:** the gateway reads the radio's refusals and puts each refused packet back in
+  its own queue: an emergency, its answer, the heartbeat and acknowledgements up to 60
+  times, anything else 3 times.
+- **Retest:** `SIMULATED`, in the same simulated hour: with three tries for all, the
+  answer to the first emergency was lost.
+- **Cause:** open. The suspect and what speaks for it are in
+  [the handoff](FINAL-SPRINT-HANDOFF.md#the-freeze-in-detail).
+- **Fix:** open, part 1 of [the final sprint](FINAL-SPRINT.md).
+
+## BB-130: After joining, the page gave only the server steps: no map and no layers
+
+- **What the person would see:** the page after the join form ends once the TAK app is
+  connected. The map step is folded away on the page before the form, and the layers are
+  only on the node's own page. People left without the map or the places.
+- **Evidence:** the iPhone session of 2026-12-30
+  ([the handoff](FINAL-SPRINT-HANDOFF.md#what-the-iphone-session-of-2026-12-30-showed)).
+- **Cause:** `ftx_person.steps` had one card for connecting and one for the check.
+- **Fix:** one path of four steps, connect, the node's map, layers and check, for iTAK, ATAK
+  and WinTAK (`ftx_person.path`). The node marks a step done when it sees it, from what
+  nginx served the phone (`ftx_go.py`, `ftx-seen.log`); the person marks the rest, or skips
+  a step on purpose (`phone-check.js`). Backlog B-85.
+- **Retest:** `SIMULATED`. `test_the_page_after_joining_is_one_path_of_four_steps`,
+  `test_the_map_and_layer_steps_are_seen_once_this_node_served_them` and
+  `phone-check.test.mjs`, each failing without the fix. No phone has followed the path.
+
+## BB-131: A phone already on TAK was sent to the map, with no way to join
+
+- **What the person would see:** `go.<domain>` opens the browser map, which asks them to sign
+  in. Someone whose app was connected as another person, or who wanted their own file, could
+  not get to the join page.
+- **Evidence:** the iPhone session of 2026-12-30.
+- **Cause:** `ftx_go.py` answered a phone with a TAK connection in the last five minutes with a
+  redirect to the map.
+- **Fix:** such a phone gets one page with **Open the map** and, below it, **Join, or join as
+  someone else** (`choice_page`).
+- **Retest:** `SIMULATED`. `test_the_common_page_redirects`, which fails without the fix.
+
+## BB-132: Going back to the join page after joining offered an empty form
+
+- **What the person would see:** the form again, as if they had not joined. Joining again
+  with the same callsign is refused as taken, and the steps they had are gone.
+- **Evidence:** the iPhone session of 2026-12-30.
+- **Cause:** the join page knew nothing of the browser that asked.
+- **Fix:** the steps page sets a cookie, `ftxjoined`, with the account name and the link,
+  for https only and out of reach of scripts. The join page then shows **You joined as**,
+  the four steps and the checks, and the link while it lasts (`ftx_person.joined`). **Join
+  as someone else** shows the form.
+- **Retest:** `SIMULATED`. `test_a_browser_that_joined_is_shown_who_not_an_empty_form`,
+  which fails without the fix.
+
+## BB-133: A participant met OpenTAKServer's own sign-in page and could not join
+
+- **What the person would see:** OpenTAKServer's sign-in, which asks for a password they
+  were never told, with no way to our join page. Its dashboard and video lists show the
+  same way to anyone who opens them.
+- **Evidence:** the iPhone session of 2026-12-30.
+- **Cause:** nginx served OpenTAKServer's web pages at every address but ours, and the
+  pages' own sign-in check leads to their sign-in page.
+- **Fix:** a browser that the setup page has not marked as the administrator's (`ftxots`)
+  is sent from those pages to the join page, and from the video pages to the browser map's
+  live video (`nginx-ots.conf`, and `patch-ots-map.mjs` for the pages' own links). The join
+  page shows who the browser joined as, also while joining is off, and signs it in to the
+  map. The administrator keeps them through **Open OpenTAKServer** on the setup page.
+- **Retest:** `SIMULATED`. `test_ftx_nginx_pages.py` runs the rendered nginx configuration
+  on loopback and asks for every page of OpenTAKServer-UI at the pinned commit as a
+  participant and as the administrator; it fails without the fix.
+  `patch-ots-map.test.mjs` runs the two patched sign-in checks. The browser map with the
+  patch is not built yet.
+
+## BB-134: The radio page told iPhones to turn Read-Only Mode and the converter on
+
+- **What the person would see:** with Read-Only Mode on, iTAK sends nothing, says nothing
+  and sends nothing later, the emergency button included. With Mesh to CoT Converter on,
+  strangers' radios become contacts. With location set to Never, an old position goes
+  out as if it were new.
+- **Evidence:** the iPhone session of 2026-12-30: four strangers' radios became contacts
+  in 4 minutes with the converter on.
+- **Cause:** `away.html` and the guide's LoRa section gave advice read from the app's
+  source, never tried on a phone (B-71).
+- **Fix:** both say Read-Only Mode off, the converter off and location on, and that the
+  app may turn Read-Only Mode on by itself. They also say that chat in iTAK has no photo
+  button, so a photo goes on a pin, saved to Files first, and that drawings need
+  **Broadcast**. The cards say the same.
+- **Retest:** `SIMULATED` only as far as the words go:
+  `test_the_check_and_the_radio_page_are_on_the_join_site` checks them, and fails on the old
+  page. The settings themselves are validation part B.
+
+## BB-135: An iPhone by USB gave no internet on one node, and nothing said why
+
+- **What the person would see:** the setup page says the MULE has no internet. It does not
+  say that this MULE lacks the helper for iPhones, or that the iPhone is waiting for Trust or
+  for Personal Hotspot, or which of the two MULEs it is: they look the same.
+- **Evidence:** the iPhone session of 2026-12-30. The node with `usbmuxd` worked; the other
+  had none.
+- **Cause:** `usbmuxd` came with installs after the first one, and the card had no way to see
+  an iPhone that gave no network.
+- **Fix:** each look (`ftx_wan.py`, `iphone_needs`) reads the USB devices for an Apple one,
+  then whether `usbmuxd` is there, whether it has paired with that iPhone
+  (`/var/lib/lockdown/<UDID>.plist`, as usbmuxd's source names it) and whether its link has
+  an address. The card names the node and says which is missing. Running the standard
+  install again adds `usbmuxd`; a test keeps it in the install and the offline kit.
+- **Retest:** `SIMULATED`. `test_an_iphone_plugged_in_is_told_what_it_still_needs` and
+  `test_the_card_names_the_node_and_what_the_iphone_needs`, failing without the fix. Not on
+  a node with a real iPhone yet.
+
+## BB-136: Two programs asked an iPhone on USB for an address
+
+- **What the person would see:** nothing, or a connection that comes and goes.
+- **Evidence:** the iPhone session of 2026-12-30: NetworkManager and systemd-networkd both
+  asked.
+- **Cause:** NetworkManager was kept off the node's own interfaces by name, and a phone's
+  interface has none fixed.
+- **Fix:** NetworkManager leaves every USB network alone by its driver, the drivers that
+  `wan.network` gives to systemd-networkd (`ftx_render.unmanaged_devices`, with
+  NetworkManager's own documentation quoted).
+- **Retest:** `SIMULATED`. `test_only_networkd_asks_a_usb_phone_for_an_address`, failing
+  without the fix. Whether NetworkManager on the node drops a device it already holds when
+  told to reload is to be seen on a node.
+
+## BB-137: A message to someone away gave no sign that it waits
+
+- **What the person would see:** a direct message to someone who has left looks sent, and
+  nothing says that it waits until they are back.
+- **Evidence:** the iPhone session of 2026-12-30.
+- **Cause:** OpenTAKServer keeps such a message in its queue for the person and says nothing.
+- **Fix:** after routing a direct message, the CoT parser asks `ftx_presence.answer_away`,
+  which sends the writer one answer from **MULE**, "BRAVO is away. They get your message
+  when they return.", once for each absence. Not to a writer on LoRa or in the browser, and
+  not about someone the writer's groups would hide (`patch-ots-position.py`, `AWAY_MARKER`).
+- **Retest:** `SIMULATED`. `test_a_message_to_someone_away_is_answered_once` and
+  `test_no_answer_where_it_would_be_wrong`, failing without the fix. Not run against
+  OpenTAKServer's database or on a phone.
+
+## BB-138: Opening a contact with no place moved the map to 0, 0
+
+- **What the person would see:** the map jumps to the sea off Africa.
+- **Evidence:** the iPhone session of 2026-12-30, in iTAK.
+- **Cause:** a contact whose only place is 0, 0, from a phone that never knew where it was
+  or from a chat without a place. Opening it is iTAK's own; the people shown when someone
+  is away already leave out 0, 0 (`as_away`).
+- **Fix, partly:** the browser map no longer draws anyone at 0, 0 (`knownFix`,
+  `patch-ots-map.mjs`, in the next build). iTAK's own behaviour is not in reach, but
+  what the node sends it is: the "is away" answer stands where the writer's message was
+  written, and none goes for a message at no place (BB-184). A chat from the browser map
+  by someone who shared no place, and a chat from LoRa, still stand at 0, 0 (B-110).
+- **Retest:** `SIMULATED`, `patch-ots-map.test.mjs`. iTAK open, validation part B.
+
+## BB-140: Old test clips stood in the TAK video list and looked live
+
+- **What the person would see:** iTAK's list from the server held test clips beside
+  **Live camera**. Someone could open an old clip and take it for what is happening now.
+- **Evidence:** the Program Owner's iPhone, iTAK 2.12.3, 2026-12-30
+  ([the handoff](FINAL-SPRINT-HANDOFF.md#what-the-iphone-session-of-2026-12-30-showed)).
+- **Cause:** `patch-ots-video.py` added the live camera to OpenTAKServer's own list, which
+  holds every video a test or a TAK app ever added to its database. Nothing there says
+  whether one is live.
+- **Fix:** both lists, `/Marti/vcm` and `/Marti/api/video`, hold the live camera and nothing
+  else (Program Owner, 2026-12-30: "The TAK video list holds live cameras only"). A node
+  patched before is changed on its next install.
+- **Retest:** `test_tak_apps_list_live_cameras_only_never_old_clips`, which fails without the
+  fix, runs both lists with a clip in a fake database, on the pinned source and on a source
+  patched the old way. Not retested in ATAK, iTAK, WinTAK, TAK Aware or TAKX.
+
+## BB-180: Three radio tests ran nowhere
+
+- **What the person would see:** nothing. The tests of the emergency answer's priority, the
+  LoRa load and remote users skip without the Meshtastic client, and the only job that has
+  the client did not run them, so a break in them would not have been noticed.
+- **Evidence:** GitHub's Python job on 7acc9d1e failed
+  `test_the_answer_goes_behind_emergencies_and_ahead_of_chat` for want of the client.
+- **Cause:** `test_tak_alerts.py` needed the client without asking for it, and
+  `test_tak_alerts.py`, `test_lora_load.py` and `test_remote_users.py` were not in the LoRa
+  job's list of radio tests, which fails on any skip (BB-100).
+- **Fix:** the test skips without the client, the three files are in the LoRa job, and
+  `tools/validate-docs.sh` check 28 fails any test file that skips without the client and is
+  not in that job. The check was seen to fail with the two files missing.
+- **Retest:** `SIMULATED`. All three files pass with the client (60 tests, none skipped).
+
+## BB-181: The failover twin stopped at its first heartbeat
+
+- **What the person would see:** nothing on a node. GitHub's LoRa job failed, so the check
+  that the standby hears the host and takes over did not run.
+- **Evidence:** the LoRa job on 7acc9d1e: `'Gateway' object has no attribute 'for_radio'`.
+  Seen again here against two simulated radios before the fix.
+- **Cause:** `failover-twin.py` and `dm-twin.py` made their gateways without `__init__`
+  and set a few parts by hand. Part 1 sends every packet through the radio's queue, which
+  `__init__` makes, so the twin's gateway had none. The node's own gateway always has it.
+- **Fix:** both twins build their gateways as the node does. A unit test fails if any twin
+  makes a gateway without `__init__`; it was seen to fail on both twins first.
+- **Retest:** `SIMULATED`. The unit test passes. Here, the twin now sends the heartbeat to
+  the radio; the two simulated radios on this machine did not hear each other, so the full
+  twin is left to GitHub's LoRa job.
+
+## BB-182: The pinned Pillow had no wheel the arm64 check accepts
+
+- **What the person would see:** nothing on a node. GitHub's toolchain check for arm64
+  failed, so a builder could not know the tools would install on an arm64 machine.
+- **Evidence:** the check on 7acc9d1e: `No matching distribution found for pillow==13.0.0`.
+  Seen again here with the same `pip download` before the fix.
+- **Cause:** Pillow 13.0.0 publishes aarch64 wheels for glibc 2.28 only, and
+  `tools/check-toolchain-arm64.sh` resolves the lock for `manylinux2014_aarch64`.
+- **Fix:** `pillow==12.2.0` in `tools/requirements-dev.txt` and in both page jobs. It has
+  wheels for Python 3.12 and 3.13 on x86_64 and aarch64 at manylinux2014.
+  `test_dev_lock.py` keeps the jobs and the lock on one version.
+- **Retest:** `SIMULATED`. The same `pip download` resolves; the tests that draw pictures
+  passed with Pillow 12.2.0 (110 passed, 1 skipped for numpy, as before).
+
+## BB-183: The browser check still signed a participant in on OpenTAKServer's page
+
+- **What the person would see:** nothing on a node. GitHub's WAN-independent data flow job
+  failed at stage `itak-anonymous` on every screen size, and then at "halow stopped
+  recovery failed".
+- **Evidence:** that job on 7acc9d1e; the coordinating session reports it green on 2de9a746,
+  before part 2.
+- **Cause:** `browser_ui_smoke.py` opened OpenTAKServer's sign-in as a participant. Part 2
+  sends a browser without the administrator's mark from there to the join page (BB-133),
+  as the Program Owner decided, and the join page's policy lets it fetch nothing, so the
+  check's request failed. The check was wrong, not the node. "Recovery failed" was the same
+  failure read again: the recovery check counted every earlier result, and both of its own
+  checks had passed.
+- **Fix:** the check follows the decided paths. Without the mark, OpenTAKServer's sign-in
+  and the administrator's map lead to the join page and the participant's map; the
+  anonymous iTAK check asks outside the page. With the mark, as the setup page's **Open
+  OpenTAKServer** sets it (`ftx_setup.OTS_MARK`), it signs in, the participant's account
+  lands on its map, and the dashboard's iTAK dialog is checked. Each bearer's recovery
+  check reads its own results only.
+- **Retest:** `SIMULATED`, in part. Two unit tests of the new parts of the check fail
+  without them. The check itself needs the rebuilt browser map (`patchLogin`) and runs in
+  GitHub's job; it was not run here, since Chromium is not on this machine.
+
+## BB-184: The "is away" answer stood at 0, 0
+
+- **What the person would see:** in iTAK, opening **MULE**, the sender of "BRAVO is away",
+  moves the map to the sea off Africa (as BB-138).
+- **Evidence:** part 2's report: the answer is a chat built without a place. Not seen on a
+  phone yet.
+- **Cause:** `group_chat_xml` puts every chat the server writes at 0, 0, and a TAK app makes
+  its sender a contact at that point.
+- **Fix:** the answer carries the point of the message it answers, the writer's own. A
+  message at no place (0, 0, or off the globe) gets no answer; the person away is still
+  shown as away. `ftx_presence.known_point`, `group_chat_xml(point=...)`.
+- **Retest:** `SIMULATED`. `test_the_answer_stands_where_the_writer_is_never_at_0_0` fails
+  without the fix. Not tried in ATAK, iTAK, WinTAK, TAK Aware or TAKX.
+
+## BB-170: A gateway test failed, not skipped, without the Meshtastic client
+
+- **Note:** the same fault as BB-180, found and fixed the same way on another branch of the
+  sprint. The merged test carries one `importorskip`; both numbers stay, none is reused.
+
+- **What the person would see:** `pytest` on a computer without `.venv-lora` reports one failure
+  in `test_tak_alerts.py`, though the handoff says the gateway's tests are skipped there.
+- **Evidence:** found 2027-01-01 by `validate.py sim` run with the plain environment:
+  `test_the_answer_goes_behind_emergencies_and_ahead_of_chat` failed on
+  `ModuleNotFoundError: No module named 'meshtastic'`, raised by the gateway's `encode()`.
+- **Cause:** the test reaches `encode()`, which imports the Meshtastic client, and had no
+  `pytest.importorskip("meshtastic")` as the other tests that reach it have.
+- **Fix:** the test skips without the client.
+- **Retest:** `SIMULATED`. Without the client it is skipped, and `validate.py sim` counts it as
+  skipped; with `.venv-lora` it runs and passes.
+
+## BB-171: An answer to an emergency could not be told from a chat in the gateway's log
+
+- **What the person would see:** nothing. The validation test could not count the answers of
+  B-80 from the journal: the gateway logged an answer as a chat from the node, like any other.
+- **Evidence:** found 2027-01-01 while writing `validate.py watch V-17`.
+- **Cause:** the `tak->lora` log line named kind, sender and recipient, not that it was an
+  answer.
+- **Fix:** the line carries `"answer": true` for an answer, and nothing new for anything else.
+  The answer's words are still not logged.
+- **Retest:** `SIMULATED`. `test_the_log_marks_an_answer_so_the_validation_can_count_it`, which
+  fails without the fix. On a node: V-17.
+
+## BB-185: Two builds of the browser map from one source made two archives
+
+- **What the person would see:** nothing on a phone. The archive the local session builds to
+  publish would not match the SHA-256 in `install.sh`, so the install would refuse it, and
+  nobody could show that a published archive came from this source.
+- **Evidence:** found 2027-01-01 while building `ftx-browser-map-3`: two builds of one tree gave
+  `9bb2992e...` and `107f4053...`. The only difference was one line, `versionDate`, in the
+  chunk that carries `src/_versions.ts`, and the chunk names that hash it.
+- **Cause:** OpenTAKServer-UI's `build` script runs `ts-appversion`, whose source writes
+  `versionDate: '${new Date().toISOString()}'`, the time of the build. The handoff's "the
+  same source always makes the same archive" held only for the archive step.
+- **Fix:** `tools/build-ftx-ui.sh` runs the script's three steps itself and sets
+  `versionDate` to the pinned commit's own date, in UTC.
+- **Retest:** `SIMULATED` on the cloud machine. Two builds from fresh folders both gave
+  `84c64efba8445d0389f97748e2a22f229866fe73c223b9f940afcbc0a22ea532`, the value pinned then in
+  `install.sh`. After the TAK-style map, two more builds both gave the value pinned now.
+  `test_the_browser_map_build_writes_no_time_of_its_own` fails without the fix.
+  The local session builds it a third time before it publishes.
+
+## BB-186: A teardown test read the real voice folder and failed when not root
+
+- **What the person would see:** nothing; GitHub's Python job failed on `1a0f7d5e`.
+- **Cause:** `test_plan_on_a_node_never_set_up` gave `ftx_teardown.plan` seven folders, and
+  part 5 added an eighth, the voice folder, whose default is `/var/lib/private/ftx-voice`.
+  A user who is not root may not look there.
+- **Fix:** the test names all eight. It fails without the change when run as a user who is
+  not root, as GitHub's runner is.
+
+## BB-187: The compiled browser check asked its anonymous question with a client that does not trust the node
+
+- **What the person would see:** nothing; GitHub's WAN-independent data flow job failed at
+  stage `itak-anonymous` on `1a0f7d5e`, after BB-183.
+- **Cause:** BB-183 moved the anonymous request for the iTAK settings to Playwright's own
+  request client, because the join page lets nothing be fetched. That client does not use the
+  browser's trust of the node's certificate, and threw.
+- **Fix:** the check sets the setup page's mark first, opens OpenTAKServer's own sign-in, not
+  signed in, and asks from that page, as it did before part 2. The mark only chooses the page.
+  `test_anonymous_itak_settings_are_asked_on_opentakservers_own_sign_in` fails without it.
+- **Retest:** GitHub's job on the next push.
+
+## BB-188: A white team would be drawn black on the TAK-style browser map
+
+- **What the person would see:** found 2027-01-01 while building B-113, before anyone saw
+  it. OpenTAKServer 1.8.4 gives the team White the colour `#000000` (`models/Team.py`), so
+  a circle filled with the server's colour would be black where ATAK draws white.
+- **Fix:** the TAK-style map takes a team's colour from its name, as ATAK's 14 team colours
+  are named (`takColour` in `patch-ots-map.mjs`), and uses the server's colour only for a
+  name it does not know. The arrows of the map with the switch off are as before.
+  `people are circles in their team colour with ATAK's role letter` fails without it.
+- **Retest:** V-77, with one phone on the team White.
+
+## BB-189: Two checks of the TAK-style map broke on GitHub
+
+- **What the person would see:** nothing; GitHub's page job and offline history job failed on
+  `85d527e0`.
+- **Cause:** the page check loads its test page six times into one browser window with
+  `set_content`, which keeps the window. Its script declared its names with `const` at the top
+  level, so the second load threw "already been declared" and stopped, and the check counted
+  the switches' empty box as a TAK-style part on the map with the switch off. Node, where the
+  script was tried, ran it once. (It also named one `top`, which a browser reserves.)
+  Separately, `history_smoke.py` compared the browser access reply exactly, and the reply now
+  always says `tak_map`.
+- **Fix:** the script runs inside a function, and `top` is `topLeft`; the smoke expects
+  `"tak_map": false`, the switch's default. Only test files changed.
+- **Retest:** GitHub's jobs on the next push.

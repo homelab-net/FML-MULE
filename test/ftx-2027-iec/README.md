@@ -40,6 +40,14 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   is lost, or if a service stops when no fault is running. Memory, database
   and log sizes are sampled each minute and projected to a 12-hour day. Its
   own CI scenario; `test_ftx_soak.py` tests what it decides.
+- `validate.py` goes with the validation test, `docs/experiments/ftx-2027-iec/VALIDATION-TEST.md`
+  (final sprint, part 7). `sim` runs part A, the unit and script tests of each part, and says
+  PASS, FAIL or NOT RUN for each with its counts; a skipped test is never counted as passed.
+  `mule` is a read-only check of a real node over SSH; every command passes `read_only` first.
+  `watch V-NN` watches one step while a person does it. `record` notes a step done by hand, and
+  `report` makes one page with the version and the date. It takes passwords and positions out
+  of all it prints. Only V-32 writes: two test accounts, removed again. `test_validate.py` tests
+  it against a fake node that refuses anything but a read.
 - `range_log.py` is for the outdoor range walk (O-26), not CI. One of our radios stays put and
   records how strongly it hears another of ours being carried around it. It then estimates where
   the one that stayed is, and how far off that was. It records only the radios named, never
@@ -56,13 +64,20 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   and `EventReader`; keep one reader per stream across observation windows.
   `matching_chat` matches message IDs and retains duplicate deliveries.
   These helpers are for synthetic lab participants, not a live exercise.
+- `phone-check.test.mjs` runs `templates/phone-check.js` on a stand-in for the page after
+  the join form, in Node: the four steps are marked done when the MULE says it saw them, or
+  when the person taps **Done** or **Skip this step**, and the path is finished only then.
+  The stand-in is built by hand, so it shows the script's logic, not the page's layout.
 - `onboarding_run.py` goes through joining as a new person with a phone would,
   using only what the instructions say, and fails where a phone would: missing
   names, a certificate for another name, a capitalized account, another person's
   file. Run it as root on the TAK host before asking anyone to try a phone. It
   makes two `run_` accounts and deletes them, and turns joining with a code on and
-  off again if it was off. It cannot tell how iTAK or ATAK
-  itself behaves.
+  off again if it was off. It also checks the page after the form (the four steps, in
+  order), that the same browser back on the join page is shown who joined, that
+  OpenTAKServer's sign-in, dashboard and video pages lead a participant to ours, that the
+  MULE sees a map tile asked for, and that `go.<domain>` offers a phone on TAK both the map
+  and the join. It cannot tell how iTAK or ATAK itself behaves.
 - `two_teams_run.py` walks two teams to a node from a computer on the exercise
   Wi-Fi and compares every phone's map with where people really were. It also
   checks that the node shows itself where its strongest phone was.
@@ -76,6 +91,21 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   as root on the TAK host with `onboarding_run.py` beside it. With `--far` and its
   relay on another node, two of its three phones are reached across the link
   between the nodes. It makes three `run_` accounts and deletes them.
+- `recording_run.py` records the live camera with the real, pinned MediaMTX on a
+  computer, ffmpeg standing in for the phone, and checks that two turns give two
+  recordings that play, that killing MediaMTX mid-recording leaves a file that
+  plays, and that running out of room stops recording while the live video goes
+  on (FINAL-SPRINT.md part 3). `--cost` compares MediaMTX's processor time with
+  recording off and on. Its result is `SIMULATED`: a kill is not a power cut.
+- `voice_run.py sim` sends ffmpeg's Opus through push-to-talk voice behind the node's
+  own nginx settings on a computer, and checks that two browsers hear each other
+  packet for packet and in turn, that a talker is cut off at 30 seconds, and how many
+  packets ten people taking turns miss or get late (FINAL-SPRINT.md part 5).
+  `voice_run.py node` does the last against a real TAK host, beside `load_run.py`,
+  which counts the chat that is late. `voice_run.py mumble` joins two browsers and a
+  plain Mumble client (pymumble 1.6.1, installed for the test only, with opuslib)
+  through ATAK's way in, with Mumble's own 1.5.735 server in Docker or the node's
+  `--server`. Its results are `SIMULATED`; with ATAK's Vx plugin it is untested.
 - `atak_run.py` puts real ATAK on two Android emulators, imports each person's file
   as the card says, and checks that both appear by callsign, get the maps and read
   each other's messages. It drives the screen, so another ATAK version or screen
@@ -86,6 +116,10 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   the team marker, at each distance the setup page offers.
 - `alert-twin.py` raises and ends a TAK emergency between two simulated radios while
   positions wait: each must cross within 15 seconds, once, with its name and place.
+- `radio-full-twin.py` fills one simulated radio with 40 packets at once, first
+  through the library as the gateway used to, then through the gateway's radio thread
+  (BB-121). It fails unless the library held the caller and the gateway was not held.
+  On 2026-12-30 the library held it 54.5 s in all and 7 s at once.
 - `radio-swap-twin.py` pulls the gateway's simulated radio, checks the gateway
   stops, then plugs a second radio in its place and checks it is set up and the
   gateway comes back on it (backlog B-22). The radio swap tests in
@@ -153,6 +187,15 @@ The end to end check of an FTX node on an ordinary Linux machine, after
 - `ap-health-hwsim.sh`, on a Linux VM with `mac80211_hwsim` (not CI): the
   access point check (BB-42) against a real hostapd, with a phone stand-in
   that tries to join in each state the check judges.
+
+- `bridge-filter.sh`, as root on a Linux machine with nftables and avahi-daemon
+  (not CI, never a node): two stand-in nodes, each a bridge with its access point
+  port and its mesh port `bat0`, cabled to each other, a phone on each, and the
+  renderer's own `bridge-filter.nft` and `avahi-daemon.conf`. Without the rules
+  node B becomes `mule-2.local` and node A answers node B's phone; with them each
+  phone hears only its own node, TAK's multicast still crosses, and a phone with
+  an address in the node join range reaches nothing (B-25). `mdns_ask.py` asks
+  for the name as a phone does.
 
 Every result is `SIMULATED`. No radio, no phone, no Raspberry Pi. The recorded
 run is in `docs/experiments/ftx-2027-iec/VERIFICATION-AND-BACKLOG.md`.

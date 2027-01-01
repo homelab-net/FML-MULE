@@ -270,3 +270,20 @@ def test_every_package_the_real_scripts_name_is_a_package_name() -> None:
     named = fz.apt_packages(fz.scripts())
     assert "iw" in named
     assert all(re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", name) for name in named)
+
+
+def test_the_browser_map_build_writes_no_time_of_its_own() -> None:
+    """One source makes one archive only if the build's date is fixed (BB-185).
+
+    OpenTAKServer-UI's "build" script runs ts-appversion, which writes
+    `versionDate: '${new Date().toISOString()}'` into src/_versions.ts, so two
+    builds of one source made two archives. The script runs the steps itself and
+    sets that date from the pinned commit.
+    """
+    build = (ROOT / "tools" / "build-ftx-ui.sh").read_text()
+    assert "yarn-4.12.0.cjs build\n" not in build, (
+        "the upstream build script stamps the time of the build"
+    )
+    assert "ts-appversion --git=." in build
+    assert "versionDate" in build and "--date=iso-strict-local" in build
+    assert build.index('sed "s/versionDate') < build.index("yarn-4.12.0.cjs vite build")

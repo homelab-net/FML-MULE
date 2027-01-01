@@ -11,17 +11,29 @@
 #   python3 -m venv .venv
 #   .venv/bin/pip install --upgrade pip
 #   .venv/bin/pip install ruff pytest jsonschema pyyaml coverage \
-#     yamllint ansible-lint ansible-core license-expression
+#     yamllint ansible-lint ansible-core license-expression pillow
 #   tools/lint.sh                      # must pass, with nothing skipped
 #   .venv/bin/pip freeze --local       # capture, keeping this header
 #
 # Run lint BEFORE capturing. A set that has not been exercised is a guess with
 # version numbers on it.
 #
-# The nine packages named in that install command are the direct dependencies,
-# and they are the same nine installed through .github/workflows/lint.yml.
-# Everything else below is transitive and is pinned because pinning nine of 39
-# reproduces the drift one layer down.
+# The ten packages named in that install command are the direct dependencies,
+# and they are the same ten installed through .github/workflows/lint.yml.
+# Everything else below is transitive and is pinned because pinning ten of 38
+# reproduces the drift one layer down. test/unit/test_dev_lock.py checks that
+# every dev dependency in pyproject.toml is here.
+#
+# pillow (B-79, 2026-12-30): the tests that draw map pictures were skipped on
+# GitHub without it. Added at 13.0.0, the version the setup-pages job installs,
+# into a virtualenv built from this file; Pillow needs no other package, and
+# pip freeze then differed from this file by that one line.
+# Moved to 12.2.0 on 2027-01-01 (BB-182): 13.0.0 publishes aarch64 wheels for
+# glibc 2.28 only, and tools/check-toolchain-arm64.sh resolves for
+# manylinux2014_aarch64, so the arm64 check failed. 12.2.0 has cp312 and cp313
+# wheels for both x86_64 and aarch64 at manylinux2014; the setup-pages job and
+# the browser job install the same version (test/unit/test_dev_lock.py). The
+# tests that draw pictures passed with it in a virtualenv of their own.
 #
 # Exact versions are not hashes. See the accepted cost in FML-ADR-058: this
 # fixes the version, not the artifact, which is a weaker guarantee than the
@@ -50,6 +62,7 @@ MarkupSafe==3.0.4
 mypy_extensions==1.1.0
 packaging==26.3
 pathspec==1.1.1
+pillow==12.2.0
 platformdirs==4.12.3
 pluggy==1.6.0
 pycparser==3.0

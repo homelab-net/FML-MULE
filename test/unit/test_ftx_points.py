@@ -707,3 +707,59 @@ def test_a_busy_server_is_tried_once_more(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(fp.time, "sleep", slept.append)
     assert fp.fetch_http("https://example.invalid/") == b"answer"
     assert slept == [fp.RETRY_S]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "north", "kept"),
+    [
+        # B-72: one campus, two lists, two names: one pin, the fuller name.
+        (
+            "EXAMPLE REGIONAL MEDICAL CENTER",
+            "Example Regional Hospital",
+            0.0025,
+            ["EXAMPLE REGIONAL MEDICAL CENTER"],
+        ),
+        (
+            "Example Hospital",
+            "Saint Example Regional Health Campus",
+            0.0025,
+            ["Saint Example Regional Health Campus"],
+        ),
+        ("St. Example Hospital", "Saint Example Medical Center", 0.0025, None),
+        # Not one hospital: no word of its own in common, too far, or nothing left.
+        ("Example Regional Hospital", "Other Valley Hospital", 0.0025, ["*", "*"]),
+        ("Example Regional Hospital", "Example Medical Center", 0.0042, ["*", "*"]),
+        ("Example Regional Hospital", "Medical Center", 0.0025, ["*", "*"]),
+    ],
+)
+def test_one_hospital_on_two_lists_is_one_pin_with_the_fuller_name(
+    first: str, second: str, north: float, kept: list[str] | None
+) -> None:
+    src = Sources()
+    cms = fp.BY_ID["hospitals"].services[0]
+    src.lists[cms.url] = [row(cms, 1, INSIDE, **{cms.name: first})]
+    spot = node(1, INSIDE[0] + north, INSIDE[1], amenity="hospital", name=second)
+    src.osm = {"elements": [spot]}
+    found, failed = fp.gather(["hospitals"], BOX, src)
+    names = [p.name for p in found["hospitals"]]
+    if kept is None:  # one, whichever name: neither says more
+        assert len(names) == 1
+    elif kept == ["*", "*"]:
+        assert sorted(names) == sorted([first, second])
+    else:
+        assert names == kept
+        # The official list's entry stays, so its ID and its facts do.
+        assert [p.ident for p in found["hospitals"]] == ["cms:R1"]
+    assert not failed
+
+
+def test_other_kinds_keep_the_first_lists_name_and_their_near_names_apart() -> None:
+    """Only hospitals are compared without their kind's words, and renamed."""
+    a = fp.Place("osm:1", "Example Medical", 38.0, -98.0, "x")
+    b = fp.Place("nces:2", "Example Hospital", 38.0025, -98.0, "x")
+    assert not fp._same(a, b, "clinics") and fp._same(a, b, "hospitals")
+    shop = fp.Place("usda-snap:R1", "Example\u2019s", 38.0, -98.0, "x")
+    near = fp.Place("osm:3", "EXAMPLE'S PHARMACY #12", 38.003, -98.0, "x")
+    assert [p.name for p in fp._joined([shop], [near], "pharmacies")] == [
+        "Example\u2019s"
+    ]

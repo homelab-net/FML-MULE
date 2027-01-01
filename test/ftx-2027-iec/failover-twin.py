@@ -78,12 +78,13 @@ def pair(tmp: Path, gw: Any, fr: Any) -> tuple[dict[str, Any], dict[str, Any], b
     for name in ("host", "standby"):
         state = tmp / name
         (state / "replica").mkdir(parents=True)
-        sides[name] = SimpleNamespace(
-            state=state,
-            heard=state / "heartbeat.json",
-            gw=gw.Gateway.__new__(gw.Gateway),
-        )
-        sides[name].gw.a = SimpleNamespace(
+        # Built as the node builds it, so the twin has every part of its state
+        # (BB-181: a gateway made without __init__ lacked the radio's queue).
+        args = SimpleNamespace(
+            uid=f"twin-gw-{name}",
+            room=["All Chat Rooms"],
+            lora_format="tak",
+            pli_interval=60.0,
             heartbeat_file=str(state / "heartbeat.json"),
             epoch_file=str(state / "epoch"),
             handover_file=str(state / "handover"),
@@ -91,6 +92,9 @@ def pair(tmp: Path, gw: Any, fr: Any) -> tuple[dict[str, Any], dict[str, Any], b
             heartbeat_key_file=str(tmp / "nodes-key"),
             heartbeat_seq=str(state / "heartbeat-seq"),
             heartbeat_seen=str(state / "heartbeat-seen.json"),
+        )
+        sides[name] = SimpleNamespace(
+            state=state, heard=state / "heartbeat.json", gw=gw.Gateway(args)
         )
     radios: dict[str, Any] = {}
 

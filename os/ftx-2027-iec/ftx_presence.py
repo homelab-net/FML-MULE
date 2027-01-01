@@ -244,6 +244,136 @@ def as_away(xml: str, now: datetime | None = None) -> str | None:
     return ET.tostring(event, encoding="unicode")
 
 
+#: The one answer to a direct message for someone away (Program Owner's sprint plan,
+#: 2026-12-30). It does not promise when.
+AWAY_ANSWER = "{callsign} is away. They get your message when they return."
+#: Who says it: the TAK server, never the person who is away. iTAK sends to a uid,
+#: ATAK and WinTAK to a callsign (OpenTAKServer's route_cot).
+ANSWER_UID, ANSWER_CALLSIGN = "FML-MULE", "MULE"
+#: Writers already told, by (writer, person away, when that person was last here): a
+#: new time is a new absence, and is told again. Kept in memory, so a restart of the
+#: CoT parser may tell someone once more.
+_answered: dict[tuple[str, str, str], None] = {}
+_answered_lock = threading.Lock()
+MOST_ANSWERED = 2000
+
+
+def known_point(xml: str) -> tuple[str, str] | None:
+    """Return a message's latitude and longitude as sent, or None for none known.
+
+    A phone that does not know where it is sends 0, 0.
+    """
+    try:
+        point = ET.fromstring(xml).find("point")  # noqa: S314 (parsed by the server)
+        lat, lon = point.attrib["lat"], point.attrib["lon"]
+        at = (float(lat), float(lon))
+    except (ET.ParseError, AttributeError, KeyError, ValueError):
+        return None
+    if not (abs(at[0]) <= 90 and abs(at[1]) <= 180) or at == (0.0, 0.0):
+        return None
+    return lat, lon
+
+
+def dests(xml: str) -> tuple[str, str, list[tuple[str, str]]]:
+    """Return (writer's callsign, chat id, [(uid, callsign)]) of a direct chat."""
+    try:
+        event = ET.fromstring(xml)  # noqa: S314 (parsed by the server already)
+    except ET.ParseError:
+        return "", "", []
+    if event.get("type") != "b-t-f":
+        return "", "", []
+    chat = event.find("detail/__chat")
+    writer = chat.get("senderCallsign", "") if chat is not None else ""
+    to = [(d.get("uid", ""), d.get("callsign", "")) for d in event.iter("dest")]
+    return writer, event.get("uid", ""), [t for t in to if any(t)]
+
+
+def _recipients(
+    session: Any,  # noqa: ANN401
+    to: list[tuple[str, str]],
+) -> list[tuple[str, str, int | None, str | None, str, str]]:
+    """Return (uid, callsign, user, platform, status, last time) for each one."""
+    from opentakserver.models.EUD import EUD
+    from sqlalchemy import or_, select
+
+    uids = [u for u, _ in to if u]
+    names = [c for _, c in to if c]
+    rows = session.execute(
+        select(
+            EUD.uid,
+            EUD.callsign,
+            EUD.user_id,
+            EUD.platform,
+            EUD.last_status,
+            EUD.last_event_time,
+        ).where(or_(EUD.uid.in_(uids), EUD.callsign.in_(names)))
+    )
+    return [
+        (uid, callsign or uid, user, platform, status or "", str(last))
+        for uid, callsign, user, platform, status, last in rows
+    ]
+
+
+def answer_away(
+    channel: Any,  # noqa: ANN401
+    session: Any,  # noqa: ANN401
+    xml: str,
+    writer: str,
+    build: Any = None,  # noqa: ANN401
+    now: datetime | None = None,
+) -> int:
+    """Tell whoever writes to someone away that it waits; return how many were told.
+
+    Once for each absence, not on every message. Not to the LoRa gateway's people,
+    whose answer would take radio time, nor to a browser, whose list already says
+    "(away)", nor about someone the writer's groups would not let them see. It stands
+    where the message was written, and there is none for a message at no place:
+    the answer's sender is a contact in the TAK app, which iTAK would show at 0, 0
+    and move the map to (BB-138).
+    """
+    callsign, _, to = dests(xml)
+    if not to or not writer or writer.startswith((BROWSER, GATEWAY)):
+        return 0
+    at = known_point(xml)
+    if at is None:
+        return 0
+    if build is None:
+        from opentakserver.ftx_browser_position import group_chat_xml as build
+    mine = _recipients(session, [(writer, "")])
+    me = next((r for r in mine if r[0] == writer), None)
+    if me is None or me[3] == GATEWAY:
+        return 0
+    reader = _groups(session, me[2], "OUT")
+    told = 0
+    for uid, name, user, platform, status, last in _recipients(session, to):
+        if uid == writer or uid.startswith(BROWSER) or platform == GATEWAY:
+            continue
+        if status == "Connected" or not may_see(reader, _groups(session, user, "IN")):
+            continue
+        key = (writer, uid, last)
+        with _answered_lock:
+            if key in _answered:
+                continue
+            _answered[key] = None
+            while len(_answered) > MOST_ANSWERED:
+                del _answered[next(iter(_answered))]
+        cot = build(
+            ANSWER_UID,
+            ANSWER_CALLSIGN,
+            AWAY_ANSWER.format(callsign=name),
+            now or datetime.now(UTC),
+            (writer, callsign or me[1]),
+            at,
+        )
+        channel.basic_publish(
+            exchange="",
+            routing_key=writer,
+            body=json.dumps({"uid": ANSWER_UID, "cot": cot}),
+        )
+        told += 1
+    return told
+
+
 def show_away(handler: Any, session: Any) -> int:  # noqa: ANN401
     """Queue the last place of each person who is away; return how many.
 

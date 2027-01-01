@@ -1481,6 +1481,8 @@ def _gw_with_channels(
         handover_file=str(tmp_path / "ho"),
     )
     g.ch, g.me = 0, "!host0001"
+    # The heartbeat waits for the radio like every other packet (BB-121).
+    g.for_radio, g.radio_sent, g.stats = [], -math.inf, {"overflow": 0, "expired": 0}
     g.heartbeat_setup(channels)
     return g
 
@@ -2894,7 +2896,8 @@ def test_a_radio_with_the_newer_tak_format_is_listed(tmp_path: Path) -> None:
 
     g = gw.Gateway.__new__(gw.Gateway)
     g.a, g.newer = NS(heard=str(tmp_path / "heard.json")), {}
-    g.tr = NS(node_seen={NODE: ("Ann", "u1", time.monotonic(), False)})
+    g.tr = gw.Translator(GW_UID, frozenset({ROOM}))
+    g.tr.node_seen = {NODE: ("Ann", "u1", time.monotonic(), False)}
     g.note_newer("!0000beef", {"longName": "Eve"})
     g.note_newer(NODE, {})
     g.note_newer("", {})
@@ -3060,3 +3063,20 @@ def test_the_gateways_own_position_is_for_the_server_only() -> None:
     assert [d.attrib for d in ev.iter("dest")] == [{"uid": "GW-UID"}]
     # What makes the server take it for a client is still there.
     assert ev.find("detail/contact") is not None and ev.find("detail/takv") is not None
+
+
+def test_every_twin_builds_its_gateway_as_the_node_does() -> None:
+    """A twin's gateway made without __init__ lacks the state added since (BB-181).
+
+    failover-twin.py sent its first heartbeat into a gateway with no radio queue,
+    and failed on GitHub once the queue came in with the radio's thread.
+    """
+    twins = sorted((_TOOL.parents[1] / "ftx-2027-iec").glob("*.py"))
+    assert twins
+    bypass = [
+        f"{t.name}:{n}"
+        for t in twins
+        for n, line in enumerate(t.read_text("utf-8").splitlines(), 1)
+        if "Gateway.__new__" in line
+    ]
+    assert bypass == []

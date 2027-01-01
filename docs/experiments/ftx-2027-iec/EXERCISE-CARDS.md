@@ -34,7 +34,8 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
    connected" when it warns there is no internet. iPhone: allow ATAK or iTAK
    "Local Network" access when asked.
 2. Point the camera at the second QR code, or open Safari or Chrome and go to
-   `http://go.ftx.lan`. Your browser says **once** that the connection is not
+   `http://go.ftx.lan` (or `http://mule.local`, which some Android phones cannot
+   open). Your browser says **once** that the connection is not
    private. Check that the address is `ots.ftx.lan`, then continue. **Stop at any
    other certificate warning** and ask the administrator.
    Select **Get your iTAK file** (or ATAK). Type your callsign and the exercise
@@ -45,14 +46,28 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
    - **ATAK:** open ATAK once and accept its terms. Then in Chrome: three dots,
      Downloads. Beside the file: three dots, Share, ATAK.
    Do not send the file to anyone. Delete it once your app is connected.
-4. Check: the server shows connected and you see another participant on the
-   map.
+4. The page then has four steps: connect, the node's map, layers and a check. Do each,
+   or tap **Skip this step**. The page marks what the MULE can see by itself.
+   Lost the page? Open the join page again: it shows who you joined as, and the steps.
+5. Check: the server shows connected and you see another participant on the
+   map. Send a message to **All Chat Rooms** and wait for an answer.
 
 A teammate whose phone has lost its signal can look the same on the map as one who
 is standing still. Before you rely on where someone is, ask them.
 
+A message to someone who is away gets one answer from **MULE**: they get it when they
+return. Use your voice radio if it cannot wait.
+
+**Photos and drawings in iTAK:** chat has no photo button. Put a pin, add the photo
+(saved to Files first) and tap **Broadcast**. A drawing needs **Broadcast** too.
+
 **No TAK app?** Use the map in your browser. **Chat** talks to everyone, and
 **Share location** shows them where you are now, once. It does not follow you.
+
+If the administrator turned the TAK-style map on, the browser map is dark and shows
+people as circles in their team colour. Tap a person for **Chat** or **Centre**.
+**People** lists everyone. **Find me** shows your own place in the box at the lower
+right, on your screen only. It has no Alert: use your TAK app or radio.
 
 ### Live camera
 
@@ -65,6 +80,22 @@ Only if the administrator turned it on. One person shares at a time.
   **Live camera**, **OK**, then tap it.
 - **Watch in iTAK:** **Video Streams**, plus sign, **Download from Server**.
 - Everyone on this Wi-Fi can watch. Do not film anyone who has not agreed.
+- If the administrator turned recordings on, the page says "This is recorded"
+  before you tap **Start**. Your turn is then kept 30 days as the exercise record.
+
+### Voice
+
+Only if the administrator turned it on. An extra: use your voice radio for
+anything that matters.
+
+- **Listen:** map in your browser, **Voice**, **Listen**.
+- **Talk:** hold **Hold to talk**, speak, let go. One person at a time, 30 seconds
+  at most. The page shows who is talking.
+- **ATAK:** only if the administrator turned ATAK voice on and gave you the
+  server, port and password for the Vx plugin. Untested.
+- Nothing is recorded, and it does not reach the handheld radios.
+- On an iPhone it needs iOS 26 or later, and it may stop when another app is in
+  front or the phone is locked. Keep the page open.
 
 ### Maps
 
@@ -83,11 +114,16 @@ Only if the administrator turned it on. One person shares at a time.
   app. Not with the camera app.
 - If the app asks, choose **Replace**, not Add: the code also carries our own
   frequency, and a radio on another one hears nobody.
-- iPhone, Meshtastic app, Settings, TAK Server: Read-Only Mode **off**; do
-  **not** press "Fix Channel".
+- iPhone, Meshtastic app, Settings, TAK Server: Read-Only Mode **off** and Mesh to
+  CoT Converter **off**; do **not** press "Fix Channel". Check Read-Only Mode again
+  after scanning the code: the app may turn it on by itself.
+- iPhone, Settings, iTAK, Location: **While Using the App** or **Always**, never Never.
 - Out of Wi-Fi range, positions and chat still reach the team over the radio,
   at most one position every two minutes. The first can take three minutes
   after you leave the Wi-Fi.
+- **Emergency over the radio:** a node that hears it sends you "mule-1 received
+  your emergency. This is not a promise of help." **No answer in 30 seconds:
+  send it again, and use your voice radio.** Ending it gets an answer too.
 
 ### When something goes wrong
 
@@ -118,8 +154,11 @@ Read this out, or hand it over, before anyone enrolls (CONOPS sections 55 to
 > network and hardware addresses and the pages and maps it asked for, and the
 > radio gateway logs the callsigns and radio numbers of messages it relays,
 > not their text. If live video is on, everyone on this Wi-Fi can watch the
-> camera someone shares. The network does not keep the video, but a person
-> watching can record their own screen.
+> camera someone shares, and a person watching can record their own screen.
+> The network keeps that video only if the administrators turned recordings on:
+> then the page says so before you share, and each turn is kept on the node that
+> recorded it. If voice is on, everyone in it hears what you say; the network
+> keeps none of it.
 > Nothing is sent to the internet. The exercise administrators
 > can see all of it. The exercise record stays on the TAK host for 30 days
 > after the exercise ends, then it is deleted; the backup node's copy is
@@ -133,7 +172,8 @@ Sources: OpenTAKServer 1.8.4's database models (`euds`, `eud_stats`,
 True` in its `defaultconfig.py`); `ftx_replica.py` (the copy, every 5
 minutes); nginx's access log, dnsmasq's leases and the system journal (hostapd
 and dnsmasq); the LoRa gateway's `log()` lines in `test/bench/fml-lora-gw.py`,
-which name sender, recipient and kind but never message text. If the
+which name sender, recipient and kind but never message text;
+`ftx_recordings.py` (the live camera, only while recordings are on). If the
 Program Owner, 2026-12-18: "Keep alive / stored on primary host for 30 days
 after endex", so the record for the 2027-01-23 exercise is kept on the host
 until 2027-02-22. This build does not delete it by itself: run the teardown
@@ -169,6 +209,15 @@ Changing versions does not invalidate previously issued credentials.
    up radios by USB**. Plug in the team's radios, one at a time or through a USB
    hub, tick them and press **Set up**. Unplug each when the page says **Ready**.
    Confirm delivery separately.
+7. Optional: your own TAK package. On the setup page, **Your own TAK package**,
+   **Upload a package** (a `.zip` from ATAK or WinTAK, 50 MB at most). People
+   who join are offered it with the layers. Import it on one test phone first.
+8. Optional: places with notes in ATAK and WinTAK, under **Places** on the setup
+   page. Off until you turn it on. Then each kind is its own package, as on iTAK,
+   and a note stays on the phone until its author sends it. Try one phone first.
+9. Optional: the TAK-style browser map, under **Radios**, **TAK-style map** on the
+   setup page. Off until you turn it on. It changes only the map in browsers, when
+   each is next opened or reloaded. Open it on one test phone first.
 
 ### After power loss or a battery swap
 
@@ -185,6 +234,8 @@ Check a fresh position and chat. Record any repair or missing change.
   may join.
 - Read the recording notice (section 2) before the first person enrolls.
 - Callsigns: one per device, no repeats.
+- OpenTAKServer's own pages are yours alone: on the setup page, **Open OpenTAKServer**.
+  A participant who finds one is sent to the join page or the browser map.
 
 ### During
 
@@ -207,7 +258,16 @@ Check a fresh position and chat. Record any repair or missing change.
   minutes. On the setup page, under **MULEs**, choose **Review handover**, then
   **Hand over now**. After about 5 minutes open the page again. Switch the old host
   off when the page says the standby holds the newest copy.
+- **Setup page says "Too many attempts":** plug a laptop into the host's network
+  port and open `https://169.254.77.N/setup/` (N is the host's number). The cable
+  is not locked out by guesses from the Wi-Fi.
 - Keep the provisioning cable disconnected for radio acceptance.
+- **Backup node's status page shows "LoRa radio hears other radios" in red:** check
+  its LoRa antenna and radio now. Until it hears again it may take over from a host
+  that is still running. *Simulated only.*
+- **The setup page names someone who fills the LoRa channel** (under **Radios**).
+  Ask them to come back to the Wi-Fi, or to close iTAK and use the Meshtastic app
+  alone while away. *Simulated only.*
 
 ### After
 
@@ -215,6 +275,9 @@ Check a fresh position and chat. Record any repair or missing change.
    record stays on the TAK host for 30 days after the exercise (Program
    Owner, 2026-12-18). Run teardown on the backup node now and on the host
    on day 30 (`DEPLOYMENT-GUIDE.md` section 13).
+   Recordings of the live camera stay on the node that made them and are deleted
+   there after 30 days. After a takeover some are on the backup node: its
+   teardown deletes them, so download the ones the record needs first.
 2. Preview and run teardown on each node when its day comes (section 13). Keep a node out
    of service if cleanup fails. Confirm the new setup network and check
    that the previous credentials fail before reuse.

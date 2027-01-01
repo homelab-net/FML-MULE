@@ -17,7 +17,11 @@ someone going out of Wi-Fi range; `join.html` is the
 join page it leads to.
 `units/ftx-closeup.service` enlarges the deepest map tiles for close-up views (BB-87);
 nginx keeps the ones already made on the card, up to 512 MB (B-63).
-`units/ftx-video.service` runs live video while the administrator has it on (B-51).
+`units/ftx-video.service` runs live video while the administrator has it on (B-51),
+and keeps its recordings while those are on too (B-90).
+`units/ftx-voice.service` runs push-to-talk voice while the administrator has it on
+(B-44), and the Mumble server for ATAK while ATAK voice is on (B-100). It keeps only
+the password for ATAK's Vx plugin.
 `units/ftx-leases.service` keeps one address record for each phone (BB-83).
 `units/ftx-peer.service` compares takeover numbers with another host (BB-68).
 `units/ftx-ap-health.service` and its timer check every node's access point every
@@ -28,6 +32,11 @@ nginx keeps the ones already made on the card, up to 512 MB (B-63).
 host answers for it (BB-37); `units/ftx-host-gate.conf` keeps DHCP, the web
 server and the TAK server waiting on it. On access nodes `br0.network` holds
 the node's own address; on the host it holds none.
+`avahi-daemon.conf`, read through `units/avahi-ftx.conf`, answers `mule.local` with this
+node's address for the phones on its own access point; `bridge-filter.nft`, loaded by
+`units/ftx-bridge-filter.service`, keeps multicast DNS off the mesh port so two nodes
+never meet the name, and drops a phone that takes an address in the node join range
+(B-25).
 `wan.network` gives the node internet over a USB tether or adapter, for the
 wizard's map pull only.
 `system-watchdog.conf` turns on the board's hardware watchdog, so a node that

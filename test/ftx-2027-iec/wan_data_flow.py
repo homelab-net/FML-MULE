@@ -523,6 +523,10 @@ def main() -> int:
                 for remove in (False, True):
                     phase = bearer + (" removed" if remove else " stopped")
                     print(phase, flush=True)
+                    # This phase's own checks: an earlier failure, such as the
+                    # browser's, is in the result already and is not this
+                    # bearer's recovery (BB-183).
+                    before = len(results.rows)
                     with radio_fault(bearer, remove), netns("ftxeudb"):
                         timings[phase] = wait_for_mesh()
                         check_delivery(alpha, rb, ua, ca, results, phase)
@@ -535,7 +539,7 @@ def main() -> int:
                         check_delivery(
                             alpha, rb, ua, ca, results, phase + " then returned"
                         )
-                    if not results.ok:
+                    if not all(r["ok"] for r in results.rows[before:]):
                         raise RuntimeError(phase + " recovery failed")
             # Only now disconnect both IP bearers; LoRa is a separate plane.
             for interface in ("halow-a", "wifi-a"):

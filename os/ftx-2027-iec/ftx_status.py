@@ -372,6 +372,83 @@ def cut_off(
     ]
 
 
+#: Written by the LoRa gateway's ExecStopPost when systemd stopped it because it
+#: stood still or its radio stopped answering (BB-121; fml-lora-gw.py note_stop).
+GW_STOPPED = Path("/var/lib/fml-ftx/gw/stopped.json")
+GW_STOPPED_ROW = "LoRa gateway kept running in the last hour"
+
+
+def gateway_stops(
+    path: Path = GW_STOPPED, now: Callable[[], float] = time.time
+) -> list[dict[str, str]]:
+    """Say when the LoRa gateway last stood still and was started again."""
+    try:
+        record = json.loads(path.read_text("utf-8"))
+        at, count = float(record["at"]), int(record.get("count", 1))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    why = (
+        "its radio stopped answering"
+        if record.get("why") == "radio stuck"
+        else "it stood still"
+    )
+    when = time.strftime("%a %H:%M", time.localtime(at))
+    times = "once" if count == 1 else f"{count} times"
+    return [
+        {
+            "label": GW_STOPPED_ROW,
+            "state": "bad" if 0 <= now() - at < RESTART_WINDOW_S else "ok",
+            "note": f"last stopped {when} node time because {why}, and started "
+            f"again by itself; {times} since installed. Nothing crosses LoRa for "
+            "about a minute each time. journalctl -u ftx-lora-gw names the line",
+        }
+    ]
+
+
+#: Written by the LoRa gateway each minute (fml-lora-gw.py --radio-heard, B-41).
+RADIO_HEARD = Path("/run/fml-ftx-gw/radio-heard.json")
+RADIO_HEARD_ROW = "LoRa radio hears other radios"
+#: Silence after which a radio may be deaf. The host's heartbeat comes each minute
+#: and the gateway records only every minute, so ten minutes is many beats; a
+#: judgement.
+RADIO_DEAF_S = 600.0
+
+
+def radio_hears(
+    node: dict[str, Any],
+    path: Path = RADIO_HEARD,
+    now: Callable[[], float] = time.monotonic,
+) -> list[dict[str, str]]:
+    """Warn when this node's radio hears nothing, on a node that could take over.
+
+    A warning only: the takeover rules do not change (FINAL-SPRINT.md, part 1). The
+    TAK host is left out: nobody may be on LoRa, and it takes over from nobody.
+    """
+    if node.get("role") == "authority" or not node.get("lora"):
+        return []
+    try:
+        record = json.loads(path.read_text("utf-8"))
+        opened = float(record["opened_monotonic"])
+        heard = record.get("heard_monotonic")
+        heard = None if heard is None else float(heard)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    silent = now() - (opened if heard is None else heard)
+    if silent < RADIO_DEAF_S:
+        return [{"label": RADIO_HEARD_ROW, "state": "ok"}]
+    since = "since the gateway started" if heard is None else "lately"
+    return [
+        {
+            "label": RADIO_HEARD_ROW,
+            "state": "bad",
+            "note": f"nothing heard on LoRa {since}, for {round(silent / 60)} minutes. "
+            "Check this node's LoRa antenna and radio. While it hears nothing, it "
+            "cannot hear the host either, and may take over from a host that is still "
+            "running",
+        }
+    ]
+
+
 STANDBY_COPY = "Standby holds a copy of the host"
 MAPS_ROW = "Maps on this node"
 MAPS_DIR = Path("/var/lib/fml-ftx/maps")
@@ -712,6 +789,8 @@ def main(argv: list[str]) -> int:
     results += power_row(flags) + temperature_row(thermometer(), flags)
     links = link_checks(peers(node))
     results += cut_off(node, links) + mesh_state(node) + links
+    if node.get("lora"):
+        results += gateway_stops() + radio_hears(node)
     write(node, results, a.out)
     return 0
 

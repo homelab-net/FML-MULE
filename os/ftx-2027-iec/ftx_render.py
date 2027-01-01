@@ -100,6 +100,9 @@ SECRET_KEY_PATTERN = re.compile(r"(psk|passphrase|password|secret|token|key)$", 
 #: Hostnames the deployment publishes on its local DNS. Fixed names, because the
 #: participant guide tells people what to type; the domain is deployment data.
 SERVICE_NAMES = ("ots", "maps", "enroll", "status", "go")
+#: The start page's short name, the same on every node: mule.local (Program
+#: Owner, 2026-12-30). avahi-daemon.conf publishes it on the phones' side only.
+MDNS_NAME = "mule"
 #: What phones ask to learn whether a Wi-Fi has internet: iPhone, then Android.
 #: Each node answers for them itself, so the phone opens the join page
 #: (ftx_go.py, B-34). Plain HTTP only; nothing else of these companies is.
@@ -130,6 +133,8 @@ STANDBY_INDEX = 2
 EPOCH_FILE = "/var/lib/fml-ftx/epoch"
 HANDOVER_FILE = "/run/fml-ftx-gw/handover"
 HEARTBEAT_FILE = "/run/fml-ftx-gw/heartbeat.json"
+#: fml-lora-gw.py --radio-heard, read by ftx_status.py (B-41).
+RADIO_HEARD_FILE = "/run/fml-ftx-gw/radio-heard.json"
 #: Exists while the host's start-up gate has failed (units/ftx-host-gate.service).
 GATE_FAILED_FILE = "/run/fml-ftx-host-gate-failed"
 #: Exists while a running host cannot get its address back (ftx_failover.py, BB-104).
@@ -415,12 +420,28 @@ def pin_mesh_links(node: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def wan_drivers() -> list[str]:
+    """Return the USB network drivers templates/wan.network gives to networkd."""
+    text = (TEMPLATES / "wan.network").read_text("utf-8")
+    line = next(x for x in text.splitlines() if x.startswith("Driver="))
+    return line.removeprefix("Driver=").split()
+
+
 def unmanaged_devices(node: dict[str, Any]) -> str:
     """Return NetworkManager's unmanaged-devices= line for this node.
 
     Every interface networkd or wpa_supplicant@ owns, and the mesh radios under
-    their fixed names even before one is configured.
+    their fixed names even before one is configured. Also every USB network by its
+    driver, as wan.network matches it: a phone's interface has no fixed name, and
+    NetworkManager and networkd both asked an iPhone for an address (the iPhone
+    session of 2026-12-30, BB-136). NetworkManager.conf(5), Device List Format:
+    "driver:DRIVER Match the device driver as reported by "nmcli -f
+    GENERAL.DRIVER,GENERAL.DRIVER-VERSION device show". "DRIVER" must match the
+    driver name exactly and does not support globbing." (NetworkManager's
+    man/NetworkManager.conf.xml at 3f17e8ad.) Without them NetworkManager takes
+    every new USB network as its own, which is its default.
     """
+    drivers = [f"driver:{d}" for d in wan_drivers()]
     names = [
         "br0",
         str(node.get("ap_interface", "wlan0")),
@@ -429,7 +450,9 @@ def unmanaged_devices(node: dict[str, Any]) -> str:
         *MESH_NAMES.values(),
     ]
     unique = dict.fromkeys(names)
-    return "unmanaged-devices=" + ";".join(f"interface-name:{n}" for n in unique)
+    return "unmanaged-devices=" + ";".join(
+        [*(f"interface-name:{n}" for n in unique), *drivers]
+    )
 
 
 def service_names(domain: str, n: Node) -> dict[str, str]:
@@ -513,6 +536,15 @@ def resolve_mesh(
 
 #: The administrator's address on a node's Ethernet port: 169.254.77.<index>.
 ADMIN_PREFIX = "169.254.77."
+
+
+def join_range(network: ipaddress.IPv4Network) -> str:
+    """Return the /24 a node takes while it joins from the HaLow side (x.y.255.0/24).
+
+    The same range as ftx_setup.join_network, which accepts node join requests
+    only from it; bridge-filter.nft drops it on the phones' Wi-Fi (B-25).
+    """
+    return f"{network.network_address + (255 << 8)}/24"
 
 
 def admin_address(n: Node) -> str:
@@ -931,11 +963,21 @@ def plan(
         "etc/systemd/system/ftx-go.service": "units/ftx-go.service",
         # One live camera, once the administrator turns it on (B-51).
         "etc/systemd/system/ftx-video.service": "units/ftx-video.service",
+        # Push-to-talk voice, once the administrator turns it on (B-44).
+        "etc/systemd/system/ftx-voice.service": "units/ftx-voice.service",
         # A phone has one address, whichever node it walks to (BB-83).
         "etc/systemd/system/ftx-leases.service": "units/ftx-leases.service",
         "var/lib/fml-ftx/www/browser-check.html": "browser-check.html",
         "etc/systemd/system/ftx-maps-apply.path": "units/ftx-maps-apply.path",
         "etc/systemd/system/ftx-maps-apply.service": "units/ftx-maps-apply.service",
+        # mule.local for this node's own phones (Program Owner, 2026-12-30).
+        "etc/fml-ftx/avahi-daemon.conf": "avahi-daemon.conf",
+        "etc/systemd/system/avahi-daemon.service.d/ftx.conf": "units/avahi-ftx.conf",
+        # Keeps mule.local off the mesh, and the join range off the Wi-Fi (B-25).
+        "etc/fml-ftx/bridge-filter.nft": "bridge-filter.nft",
+        "etc/systemd/system/ftx-bridge-filter.service": (
+            "units/ftx-bridge-filter.service"
+        ),
     }
     if n.role == "authority":
         files |= {
@@ -1051,9 +1093,12 @@ def values_for(
     # local= answers a phone's other record types for the same name as "none".
     # With address= alone dnsmasq said the name did not exist, and refused them
     # for the phones' own internet checks (dnsmasq 2.90, 2026-12-19).
+    # mule.local as well, for a phone that asks the name server for it rather
+    # than the phones around it by multicast DNS (avahi-daemon.conf).
     answers = {
         **service_names(domain, n),
         **dict.fromkeys(PROBE_HOSTS, str(n.address)),
+        f"{MDNS_NAME}.local": str(n.address),
     }
     names = "\n".join(
         f"address=/{name}/{address}\nlocal=/{name}/"
@@ -1066,6 +1111,16 @@ def values_for(
     # valid YAML for yamllint.
     martin_sources = "\n    ".join(
         f"{m['id']}: /var/lib/fml-ftx/maps/{m['id']}.mbtiles" for m in maps
+    )
+    # Each map's TileJSON through nginx, by name (nginx-map-service.conf, B-8).
+    # Exact names: Martin's catalog and health pages are not among them.
+    tilejson = "\n".join(
+        f"location = /tiles/{m['id']} {{\n"
+        f"    proxy_pass http://127.0.0.1:3000/{m['id']};\n"
+        "    proxy_set_header Host $host;\n"
+        "    proxy_set_header X-Forwarded-Proto $scheme;\n"
+        "}"
+        for m in maps
     )
     map_rows = (
         "\n".join(
@@ -1091,6 +1146,8 @@ def values_for(
             f" --pli-spacing {LORA_PLI_SPACING_S}"
             " --pins-iphone-only /etc/fml-ftx/pins-iphone-only"
             " --team-marker /etc/fml-ftx/team-marker.json"
+            # When the radio last heard any other, for the status page (B-41).
+            f" --radio-heard {RADIO_HEARD_FILE}"
             + (" --relay-node-positions" if lora.get("relay_node_positions") else "")
         )
         if n.role == "authority" or n.index == STANDBY_INDEX:
@@ -1162,6 +1219,8 @@ def values_for(
         "ap_interface": n.ap_interface,
         "uplink_interface": n.uplink_interface,
         "admin_address": admin_address(n),
+        "mdns_name": MDNS_NAME,
+        "join_network": join_range(n.network),
         "ssid": deployment["wifi"]["ssid"],
         "wifi_security": wifi_security(secrets.get("WIFI_PSK", "")),
         "country": ap["country"],
@@ -1182,6 +1241,7 @@ def values_for(
         "probe_hosts": " ".join(PROBE_HOSTS),
         "dns_servers": dns,
         "martin_sources": martin_sources or "{}",
+        "tilejson_locations": tilejson or "# No maps yet: no TileJSON.",
         "map_rows": map_rows,
         "map_steps_iphone": map_steps(to_look_at(maps), "iphone"),
         "map_steps_android": map_steps(to_look_at(maps), "android"),

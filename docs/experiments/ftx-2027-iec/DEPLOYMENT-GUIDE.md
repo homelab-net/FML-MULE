@@ -199,6 +199,16 @@ USER@<node address>` also works, for anyone with the Wi-Fi password and the
 login (Program Owner, 2026-12-19: "SSH with the device credentials is
 acceptable over any means"). `SIMULATED`; not yet on a Pi.
 
+**Locked out of the setup page:** 10 wrong passwords from one phone lock that phone
+for 15 minutes, and 50 from all addresses together lock everyone. The cable is
+the way back in (B-39, *simulated only*): plug a laptop into the TAK host's
+Ethernet port as above and open `https://169.254.77.N/setup/` there. A sign-in by
+cable is held only to its own limit of 10, so guesses from the Wi-Fi cannot lock
+it out. The browser warns that the certificate is for `ots.<domain>`: this one
+time, from the cable, continue. The page says this when it locks a phone. A phone
+on the Wi-Fi cannot pass for the cable: the node's answer to such an address
+leaves by the port, and the Wi-Fi's bridge rule drops such an address.
+
 **WPA3:** the links between MULEs, Wi-Fi and HaLow, are WPA3 only. The phones' Wi-Fi
 offers WPA3 and WPA2 together, with one password, where its radio can host WPA3. A
 Raspberry Pi's own radio cannot, so there it is WPA2: use a long password. To see which
@@ -572,8 +582,21 @@ has internet shares it with the phones on its own Wi-Fi:
 
 This differs from `FML-ADR-068`, which has every phone forwarded to the uplink: for this exercise
 it is a switch, off by default, with a limit (Program Owner's plan, 2026-12-28). Not included:
-sharing between MULEs. An iPhone needs the package `usbmuxd`, which a new install adds and a node
-installed earlier does not have.
+sharing between MULEs.
+
+**An iPhone by USB** (*unit tests only*; BB-135, BB-136). It needs the package `usbmuxd`.
+The standard install adds it, and running the install again, the update, adds it to a node
+installed before. The card says which MULE it is about, by name, because the two look the
+same, and what the iPhone still needs:
+
+- **The helper for iPhones** is missing: run the update on that MULE, or use an Android phone
+  or a USB Ethernet adapter.
+- **Trust This Computer** was not tapped: there is no pairing for it in `/var/lib/lockdown`.
+- **Personal Hotspot** is off: it is paired, but its link has no address.
+
+Only systemd-networkd asks the phone for an address (`20-ftx-wan.network`). On the bench,
+NetworkManager asked too. It now leaves every USB network alone by its driver, the same
+drivers that file names (`ftx_render.unmanaged_devices`).
 
 ## 7. Meshtastic radios
 
@@ -675,10 +698,14 @@ traffic; it needs no MULE and no phone. From the 2.7.26 firmware source:
   The short form is one packet of about 1 s, not 4 s. Phones draw it as a person, so
   its name begins with **TEAM**, and they drop it after 10 minutes. The marker comes
   back once the MULE has stopped. It cannot slow what other people's radios send.
-- **iTAK for everyone out there:** Meshtastic app, TAK Server, **Read-Only Mode** on
-  and **Mesh to CoT Converter** on. iTAK then receives and sends nothing; the radio's
-  own GPS gives the position, and people write in the Meshtastic app. iTAK's emergency
-  button does not work this way. Read from the app's source, not yet tried.
+- **iTAK for everyone out there** (corrected after the iPhone session of 2026-12-30,
+  BB-134): Meshtastic app, TAK Server, **Read-Only Mode off** and **Mesh to CoT Converter
+  off**, and iTAK's location **While Using the App** or **Always**. With Read-Only Mode
+  on, iTAK sent nothing, said nothing and sent nothing later, the emergency button
+  included. With the converter on, four strangers' radios became contacts in 4 minutes.
+  With location set to Never, a frozen position went on being sent as if it were fresh.
+  The gateway slows everyone down as the channel fills (above); an iPhone cannot slow
+  its own positions.
 
 ### LoRa fallback between the nodes (*simulated only*)
 
@@ -707,6 +734,12 @@ access node's file; the installer configures both gateways.
   switch.
 - **Check it:** `journalctl -u ftx-lora-gw` on node B shows `"failover"` lines
   when it switches, and a `"stats"` line every minute.
+- **A radio that hears nothing** (B-41): node B's status page shows **LoRa radio hears
+  other radios** in red after 10 minutes in which its radio heard no other radio, not
+  even the host's heartbeat. A lost antenna does that. Fix the antenna or radio: until it
+  hears again, node B cannot tell a live host from a lost one and may take over from a
+  host that is still running. A warning only; the takeover rules are unchanged. The host
+  has no such row. *Simulated only.*
 - **Not known yet:** whether ATAK keeps mesh SA on while connected to a server,
   whether iTAK does mesh SA at all, whether a phone with its screen off
   still receives it, and whether ATAK sends a direct chat to the address the
@@ -715,6 +748,11 @@ access node's file; the installer configures both gateways.
 
 **Someone going out of Wi-Fi range** follows `https://ots.<domain>/away.html`, linked
 from the join page, before leaving. It ends with a test beside the node.
+
+**Photos and drawings from iTAK.** Chat in iTAK has no photo button: to send a photo, put
+a pin, add the photo to it and tap **Broadcast**. Save the photo to Files first, so iTAK
+can pick it. Drawings stay on the phone until **Broadcast** is tapped too. Over LoRa
+photos do not cross at all.
 
 **A phone that was off the Wi-Fi gets the chats it missed** when its TAK app connects
 again (B-66, `ftx_chats.py`): the newest 50, oldest first, with their own times. Those
@@ -726,24 +764,41 @@ phone may see its last few again.
 **Everyone who joined stays in the contact list** (B-77, `ftx_presence.py`). A TAK app
 that connects is also shown who was here in the last three days and is away now, at the
 last place and marked old, with "Away. Last here 18:05." in the remarks. ATAK draws them
-grey. A message sent to them waits and arrives when they connect. The browser map's list
+grey. A message sent to them waits and arrives when they connect. Whoever writes to them
+gets one answer from **MULE**, "BRAVO is away. They get your message when they return.",
+once for each absence, not on every message (BB-137, `ftx_presence.answer_away`, *unit tests
+only*). Not to someone writing by LoRa, whose answer would take radio time, nor to the
+browser map, whose list already says so, nor to a message sent from no place (BB-184):
+the answer stands where the writer's message was written, since a TAK app may list MULE as
+a contact at that point and iTAK moves the map there when it is opened. The browser map's
+list
 says "(away, last here 18:05)", and "(by LoRa)" for someone who is reached by radio.
 Blocked people are left out, and each person still sees only whom their groups allow.
-*Untested:* how iTAK, WinTAK, TAK Aware and TAKX show someone who is away.
+*Untested:* how iTAK, WinTAK, TAK Aware and TAKX show someone who is away, and the answer
+in every app: it comes from a sender named MULE, at the writer's own place, and whether an
+app then lists MULE as a contact is not known. The browser map no longer draws anyone at
+0, 0 (BB-138); in iTAK, opening a contact with no place moved the map to 0, 0, which is
+iTAK's own.
 
 **An iPhone with its own radio, through the Meshtastic app's TAK server**
 (*read from the app's source, versions 2.7.30 and 2.7.31; untested on a phone*). In
 Settings, TAK Server:
 
 - **Read-Only Mode off.** On, the phone's position and chat never reach the
-  mesh. The app turns it on by itself while the radio is on a default channel.
+  mesh, the emergency button included, and iTAK does not say so (the iPhone session of
+  2026-12-30). The app turns it on by itself while the radio is on a default channel,
+  so check it again after scanning the deployment's channel code.
+- **Location on for iTAK:** in the phone's Settings, iTAK, Location, **While Using the
+  App** or **Always**, with Precise Location on. Set to Never, iTAK goes on sending its
+  last position as if it were new.
 - **Do not press "Fix Channel".** It replaces the primary channel with a new
   random one named TAK and the Short Fast preset, which leaves the deployment.
   Scan the deployment's channel QR code instead.
 - **TAK Channel Index:** the deployment's channel, normally the primary (0).
   The gateway listens only there.
-- **Mesh to CoT Converter:** on to see plain trackers in iTAK; a TAK user's own
-  radio may then also show as a second marker.
+- **Mesh to CoT Converter off.** On, every radio the phone's radio hears becomes a
+  contact in iTAK: four strangers' radios did in 4 minutes on 2026-12-30. The team's
+  people reach iTAK through the gateway without it.
 - **Team and Role** apply only in the TAK device roles, which 2.7.26 must not
   use; **mTLS on port 8089** is only the link between the app and iTAK on the
   same phone, not the MULE's server.
@@ -753,6 +808,21 @@ Settings, TAK Server:
 - **Maps:** the Meshtastic app can import a whole map file, `.mbtiles`, copied from
   the MULE by cable (Map settings, Import MBTiles) and shows radio positions on it; TAK users
   relayed from the server show in iTAK, not in the Meshtastic app.
+
+**The answer to an emergency from LoRa** (*simulated only*). When someone off the
+Wi-Fi raises an emergency and it reaches a node by LoRa, the node that relays it sends
+that person one direct message, "mule-1 received your emergency. This is not a promise
+of help.", with its own name. Ending it gets "mule-1 received the end of your
+emergency." Each is sent once, however often the emergency is heard, behind emergencies
+and ahead of chat. A person on another node's Wi-Fi gets it there as a direct message.
+It says only that a node heard it; nobody may have read it yet. **No answer in 30
+seconds: send it again, and use your voice radio.** iTAK sends an emergency once and
+does not repeat it; on 2026-12-30 one of four was lost.
+
+| App | Answer shown |
+| --- | --- |
+| ATAK, iTAK, WinTAK, TAK Aware, TAKX | Untested on a phone. `SIMULATED` for the gateway's side only |
+| Browser map | Not sent: someone on the browser map is on the Wi-Fi, not LoRa |
 
 **Emergencies over LoRa** (*simulated only*). When someone raises an emergency in TAK,
 the gateway sends it at once, ahead of the chats, pins and positions that wait, and
@@ -820,6 +890,14 @@ through the host's gateway, and one shared on the server reaches their phones.
 
   Relaying by other radios adds to it. Give anyone beyond three the Meshtastic app
   alone. Whether iTAK has a slower setting is a question for the iPhone session.
+- **Someone who fills the channel is named** on the setup page, under **Radios**, by
+  the callsign their phone sends: "ALPHA fills the LoRa channel: 21 positions in 4
+  minutes, about 45 % of it", with what to ask of them. On the bench one iPhone did
+  just that (2026-12-30). The gateway counts each radio's packets over five minutes
+  and shares out the channel use its radio reports; it names a sender from about a
+  tenth of the channel and more than one packet a minute. Another MULE's radio, which
+  carries several people, is never named. **Refuse** stops the relaying, not their
+  radio. *Simulated only*; the figures are estimates, not measurements of each radio.
 - **Chat goes first.** The radio sends chat before positions, and positions before pins.
 - **Someone who has just left the Wi-Fi** is sent the pins they missed: those
   changed since they were last on it, the newest ten of the last two hours. New
@@ -878,6 +956,17 @@ participant is out of Wi-Fi range.
    authority. This is the one warning a participant accepts, and only after
    checking that the address is `ots.<domain>`. From `go.<domain>` they then select
    **Get your iTAK file** or **Connect ATAK**.
+   A phone whose TAK app is connected already is offered **Open the map** at
+   `go.<domain>`, with **Join, or join as someone else** below it (BB-131).
+
+   `http://mule.local` opens the same start page (*simulated only*). Each node
+   answers it for the phones on its own Wi-Fi, so a phone always reaches the node
+   it is on, and the two nodes never meet the name across the mesh. `go.<domain>`
+   stays, and is the one to print: some Android phones do not look up names that
+   end in `.local`. The secure pages behind it still show their one-time
+   certificate warning. After the install a node no longer answers to its own
+   name ending in `.local` on other networks; reach it by its address or by the
+   administration cable.
 4. They type their callsign and the exercise code, and tick that they know the
    exercise records positions and messages (CONOPS section 57). Their account is
    made and the page shows the steps for their device:
@@ -894,8 +983,47 @@ participant is out of Wi-Fi range.
    browser in to the browser map, and shows the password for another browser until
    its link ends (an hour, or ten minutes after the file is downloaded).
    A line at the top shows how far the phone has come: this Wi-Fi, TAK app, on the map.
-   Once all three are done it says **You are in**. **Are you connected?** below it says
-   what to do if one is not. On the setup page, the accounts list puts whoever has not joined first.
+   Once all three are done it says **You are in**. On the setup page, the accounts list
+   puts whoever has not joined first.
+
+   The page is one path of four steps, the person's own app first (*unit tests and a
+   simulated page only; no phone has followed it yet*):
+
+   | Step | iPhone, iTAK | Android, ATAK | WinTAK (untested) |
+   | --- | --- | --- | --- |
+   | 1. Connect | Upload Server Package | Two taps | Import Manager |
+   | 2. The node's map | Settings, Map Source, plus, Add Map Source | In the file: pick it under **Mobile** | In the file: check it |
+   | 3. Layers | Layers, plus, Add Mission Package | `places.zip`, one package for all | The same package |
+   | 4. Check | Connected, position, map, layers, a test message | Same | Same |
+
+   The MULE marks a step done when it sees it: the TAK connection, the position, the
+   app asking for the MULE's map tiles, and the layer file taken. nginx writes the last
+   two to `/var/log/nginx/ftx-seen.log`, the phone's address and `tiles` or `layers`
+   only. The person marks the rest with **Done**, or **Skip this step** on purpose.
+   The page says **All four steps are done or skipped** only then. A step with nothing
+   on the node (no map, no places) says so and counts as done. A phone on another
+   MULE's Wi-Fi takes its map there, which this MULE cannot see: the person marks it.
+   TAK Aware and TAKX have no steps of their own on the page; they and WinTAK are untested,
+   and no app has followed the path yet. The browser map needs none of the four steps.
+
+   A browser that joined and opens the join page again is shown **You joined as** and
+   its name, the same four steps and checks, and its link while the link lasts. It does
+   not get an empty form (BB-132). **Join as someone else** below gives the form. The
+   browser keeps a cookie for three days, `ftxjoined`, with the account name and the
+   link; it shows only who that browser joined as and lets nobody in.
+
+   **OpenTAKServer's own pages are the administrator's** (Program Owner, 2026-12-30;
+   BB-133). A participant's browser that opens its sign-in, its dashboard or any other
+   of its pages is sent to the join page, which shows who it joined as and signs it in
+   to the browser map; its video pages lead to the live video in the browser map, and
+   its administrator's map to the participants' map. nginx does this for an address
+   typed or reloaded (`nginx-ots.conf`), and the browser map's own links do the same
+   (`patch-ots-map.mjs`, in the next build of the browser map). The administrator opens
+   them from the setup page with **Open OpenTAKServer**, which marks that browser with
+   the cookie `ftxots` for 12 hours. The mark only chooses the page: OpenTAKServer
+   still asks for its password, and a participant who set the cookie by hand would
+   meet that sign-in. *Tested with the rendered nginx configuration on loopback
+   (`test_ftx_nginx_pages.py`); not on a node or a phone.*
 
    When everyone is in, select **Turn it off**. Accounts already made keep
    working. **Change the code** if it gets out. Check the accounts list for names
@@ -1018,7 +1146,7 @@ such a node the archive by hand, on **both** nodes:
 
 ```sh
 sudo os/ftx-2027-iec/install.sh --configure \
-  --browser-ui "$PWD/ftx-browser-map-2.zip" \
+  --browser-ui "$PWD/ftx-browser-map-3.zip" \
   --browser-ui-sha256 "$(sed -n 's/^FTX_UI_SHA256=//p' os/ftx-2027-iec/install.sh)"
 ```
 
@@ -1029,7 +1157,10 @@ The HTTP map portal and the authority HTTPS ingress share a single
 `/tiles/<source>/z/x/y` contract and `/map-manifest.json` endpoint.
 The shared nginx snippet currently forwards to local Martin. It does not
 expose the Martin catalog or administration. Map imagery is already
-public within the local access network.
+public within the local access network. A map client that reads TileJSON gets it
+at `/tiles/<source>`, and it names the node's own address, such as
+`http://maps.<domain>/tiles/<source>/{z}/{x}/{y}`, not Martin's (B-8, *simulated
+with the pinned Martin and nginx on a laptop*). ATAK and iTAK do not need it.
 
 The browser reads its map origin at runtime from `/ftx-map-config.json`.
 The default is the authority's HTTPS origin, an experimental fallback.
@@ -1276,14 +1407,23 @@ exercise, with internet.
   Check the places page of each node: a node that was off shows an older date.
 - Many places come from volunteers or business listings that nobody has checked,
   and a tap on the place says which. Some are closed, misplaced or shown twice,
-  and some real ones are missing. A drinking-water plant may be placed at the
-  utility's office. No list says which hospitals have an emergency department.
+  and some real ones are missing. A hospital that two lists name differently,
+  close together, is one pin with the fuller name (*simulated only*). A
+  drinking-water plant may be placed at the utility's office. No list says which
+  hospitals have an emergency department.
 - A big city takes longer. All kinds for a square round New York took about five
   minutes and at least 350 MB of data on a fast connection; a rural square took
   under one minute. A phone's data plan pays for that. Ticking fewer kinds uses
   less.
 - "(may not be a station)" after a police or fire entry marks a training site, a
   special unit or an office. Help may not be found there.
+- **Places with notes in ATAK and WinTAK** (*simulated only*) is off until you turn
+  it on, under Places on the host page. Off, ATAK takes every kind in one file, as
+  map layers, which cannot take a note. On, ATAK and WinTAK take the same packages
+  of markers iTAK does, one for each kind, so a person can add a note to a place.
+  The other nodes follow within a few minutes. No ATAK or WinTAK has imported them
+  yet, nor TAK Aware or TAKX; the browser map shows no places. Try one phone
+  first, and turn it off again if the markers do not show.
 - Keep the files within the exercise teams. They mix sources with different
   licences.
 - The sources the page names learn roughly where the area is.
@@ -1323,6 +1463,32 @@ keeps a list of blocked accounts that the node's web server refuses
 (*lab-tested*). A block made in OpenTAKServer's own page reaches 8443 the next
 time the wizard's page is opened, so block from the wizard.
 
+### Your own TAK package (*simulated only*)
+
+On the setup page, **Your own TAK package**, **Upload a package**, pick a data
+package (`.zip`) made in ATAK or WinTAK, and select **Upload and offer it**. Do this
+at setup or later. The node checks it first: it must be a zip, hold a TAK
+manifest (`MANIFEST/manifest.xml`), have no file that would land outside the
+package, and be 50 MB at most. A file that fails is not kept, and the page says
+why and what to do. One package at a time: a new one replaces the old, and
+**Stop offering it** removes it.
+
+The package is kept on the host and copied to the standby with the phones' own
+files, over any link, so it is still offered after a takeover. People who join
+are offered it in step 3, **Layers**, of their connection page and the join page:
+its name, its size, **Download the administrator's package** and how to import it
+in their app. Step 3 shows it even on a node with no places. Nothing in it is
+opened or run on the node, and it is not sent to the TAK server: each person
+imports it in their own app.
+
+| App | How it is offered | Tested |
+| --- | --- | --- |
+| iTAK | Layers, the plus sign, Add Mission Package | No |
+| ATAK | Share the download to ATAK | No |
+| WinTAK | Import Manager | No |
+| TAK Aware, TAKX | A download only | No |
+| Browser map | Not offered: it cannot import a data package | Not applicable |
+
 ### Live video (B-51)
 
 One person at a time shows everyone what their phone's camera sees. It is off
@@ -1347,8 +1513,58 @@ administrator can stop it from the setup page.
 WinTAK opens every video in its list to draw small pictures, so an open list
 counts as one person watching.
 
-There is no sound and the node records nothing, but someone who watches can
-record their own screen. Anyone on the exercise Wi-Fi can watch.
+There is no sound. The node records nothing unless **Recordings** is on (below).
+Someone who watches can record their own screen. Anyone on the exercise Wi-Fi can
+watch.
+
+The TAK apps' video list holds the live camera and nothing else. Clips that a test
+or an app once added to OpenTAKServer, and recordings, never appear there: on
+2026-12-30 old test clips stood beside the live camera in iTAK and looked live
+(`SIMULATED` with OpenTAKServer 1.8.4's own code; untested in ATAK, iTAK, WinTAK,
+TAK Aware and TAKX since the change).
+
+### Recordings of the live camera (*simulated only*)
+
+Off until the administrator turns them on: setup page, **Radios**,
+**Recordings**, **Turn recordings on**. Then each turn with the camera is one
+recording, from **Start** to the end of the turn. A new turn is always a new
+recording; none is overwritten.
+
+- **The person is told first.** Before **Start**, the page says "This is recorded.
+  The MULE keeps it 30 days as the exercise record." If recordings were turned on
+  after the page said they were off, **Start** is refused once, the note changes,
+  and the person taps **Start** again. While sharing, the page says **You are live
+  and recorded**.
+- **Room.** At most 2 GB, and never the last 3 GB of the card. When either is
+  reached, recording stops, the live video goes on, the person is told, and the
+  setup page shows **Recordings: on, stopped: no room**. Delete some to record
+  again from the next turn. A turn that began unrecorded is never recorded later.
+- **The recordings page.** **See the recordings** lists each one as, for example,
+  "ALPHA, Sat Jan 23, 14:32, 12 minutes, recorded", newest first, in the node's own
+  time. Each plays on the page or downloads. A turn longer than an hour is in parts.
+  Only the administrator signed in to the setup page sees it.
+- **Kept 30 days,** as the exercise record, then deleted by the node. A node whose
+  clock was never set deletes nothing. **Delete** asks first, and the one being
+  recorded cannot be deleted. The host's teardown deletes them all with the rest of
+  the record.
+- **Where they are.** On the node that made them, in
+  `/var/lib/private/ftx-video/`, readable by the video program alone. They are
+  never copied to the other node. After a takeover the new host's page says that
+  the earlier recordings stay on the other node; they are kept and deleted there
+  on the same 30 days.
+
+| Shown in | Tested |
+| --- | --- |
+| The browser map, the person who shares | The note and the refusal, `SIMULATED` (unit and Node tests) |
+| The setup page, play and download | `SIMULATED` with synthetic files; no browser has played a real recording from it |
+| ATAK, iTAK, WinTAK, TAK Aware, TAKX | Never: recordings are not in their video list |
+
+`test/ftx-2027-iec/recording_run.py` records with the real MediaMTX 1.23.0 and
+ffmpeg as the phone: two turns gave two files that play, a MediaMTX killed in the
+middle left a file that plays with the last second lost, and no room stopped the
+recording while the live video went on (`SIMULATED` on an x86 computer, 2026-12-30).
+A real power cut on a Pi, a phone's own camera and 20 phones chatting while it
+records are not tested.
 
 A new install brings the video program. `install.sh --configure` downloads
 nothing, so a node updated that way shows **Live video: not installed**. To add
@@ -1359,6 +1575,132 @@ it against the SHA-256 in `install.sh`, unpack it and copy `mediamtx` to
 Video runs on the TAK host over the ALFA link. When only HaLow or LoRa connects
 the nodes, it stays off and the page says why. After a takeover the new host
 offers it, and the person sharing taps **Start** again.
+
+### Push-to-talk voice (*simulated only*, B-44)
+
+One channel for everyone who has the **Voice** panel open on the map in their
+browser. Off until the administrator turns it on: setup page, **Radios**, **Voice**,
+**Turn voice on**. It is an extra, not a radio net: nothing that matters may depend
+on it, and it does not reach the handheld radios (`FML-ADR-067`).
+
+**To listen:** map in the browser, **Voice**, **Listen**. **To talk:** hold **Hold
+to talk**, or hold Space or Enter on a keyboard, and let go to stop. The page shows
+who is talking.
+
+- One person at a time. While one talks, the others' buttons are greyed out and the
+  page names the talker. A turn ends when the talker lets go, after 2 seconds with
+  no sound arriving (a locked phone, a lost link), or after 30 seconds. After a turn
+  that ran out, that person waits 5 seconds, so that someone can answer.
+- At most 10 people in voice at once in browsers, and 10 more in ATAK voice; the next
+  is told to try again soon.
+- About 24 kbit/s of Opus to each listener, encoded by the browser itself. The node
+  passes on at most 40 kbit/s from a talker, and drops the oldest sound for a
+  listener more than 0.4 s behind: late speech is worse than a gap.
+- Not recorded. The node keeps nothing of what is said.
+- Sent behind emergencies, chat and positions, and ahead of maps: its own port,
+  8447, marked like chat for the Wi-Fi's video queue (`ftx_first.py`). Never over
+  LoRa. Off over HaLow alone: someone whose link to the TAK host is only HaLow is
+  told so, until voice over HaLow is measured.
+- It runs on the TAK host. After a takeover the new host offers it, and people tap
+  **Listen** again.
+
+**Browsers.** The page asks the browser whether it can encode and decode Opus
+(WebCodecs `AudioEncoder.isConfigSupported()`). One that cannot says "Voice does not
+work in this browser." Safari encodes Opus from iOS 26. On an iPhone, voice may stop
+when another app is in front or the phone is locked, and the page says so.
+
+Voice uses port 8447 of the TAK host, with the same certificate as the map. A
+browser that showed a certificate warning for the map may need to accept it for
+this port too, which a voice connection cannot ask for: the panel then says
+**Voice did not connect** and offers **Open the voice address**, a page where the
+warning shows once. Firefox keeps such an exception for each port.
+
+| App | Voice | Tested |
+| --- | --- | --- |
+| The browser map | **Voice** panel | Relay and page logic `SIMULATED`; no real browser or phone has talked |
+| ATAK | The Vx plugin, once **ATAK voice** is on (below) | With a plain Mumble client (pymumble), `SIMULATED`; with Vx, untested |
+| iTAK, WinTAK, TAK Aware, TAKX | No. Their people can use the browser map on the same phone or PC | Not tested |
+
+`test/ftx-2027-iec/voice_run.py sim` sends ffmpeg's Opus at 24 kbit/s through the
+node's own nginx settings and the relay: two browsers hear each other packet for
+packet, one cannot cut in, a talker is cut off at 30 seconds and told why, and ten
+people taking turns for 2 minutes lost no packet and none came later than 0.2 s
+(`SIMULATED`, loopback on an x86 computer; the relay used about 6 % of one
+processor there). Not tested: a real browser or phone, the Wi-Fi, a Pi, and chat
+on time while 10 people listen (validation part B and C).
+
+**ATAK voice** (*untested with Vx*). A switch of its own under **Voice**: **Turn
+ATAK voice on**. The node then runs Debian's `mumble-server` for ATAK's Vx plugin,
+joined to the same channel. Off, nothing listens on its port. The card then shows
+what to type in Vx's Voice Preferences: the server (the TAK host's address), port
+64738 and a password the node made once, like `abcd-efgh-jkmn`. Each Android phone
+types them by hand: the voice settings in the Android file (B-101) wait for O-23,
+which finds Vx's setting names. The phone needs the TAK server's certificate
+installed as a CA certificate first (`VOICE-BENCH.md` section 2).
+
+- The browsers show in Mumble as one person, **Browser-map**, and the node's own
+  watcher as **SuperUser**. Browser users hear whoever in Mumble talks first, by
+  name, for 30 seconds at most; while one of them talks, nobody in a browser can cut
+  in, and the other way round. Mumble itself has no turns: people in Vx hear each
+  other at any time.
+- Someone whose link to the TAK host is HaLow alone is put out of Mumble within
+  about 5 seconds, with the reason.
+- The server refuses recording (its `allowRecording=false`), has no database on
+  the card, and listens on the TAK host's address alone. Its port, 64738, goes
+  behind chat as the browsers' voice does.
+- A new install brings the package. On a node updated with `install.sh
+  --configure`, the card says **ATAK voice is on but not running**. To add it:
+  `sudo apt-get install mumble-server`, then `sudo systemctl disable --now
+  mumble-server` (the node runs it itself), then `sudo systemctl restart
+  ftx-voice`. The start of `ftx-voice` copies the TAK server's certificate. A
+  standby that had it when `ftx-voice` started runs ATAK voice after a takeover;
+  if its card says **not running**, restart `ftx-voice` there too.
+
+`voice_run.py mumble` runs the node's own code with Mumble's server 1.5.735 (the
+version Debian 13 packages, here from Mumble's own image) and pymumble 1.6.1 as the
+phone: two browsers and the Mumble client heard each other, each way, and were shown
+who talked; neither side could cut in; a client on a link made slow was put out; a
+wrong password was refused (`SIMULATED`, 2027-01-01). Broken on purpose, it said
+FAIL. Not tested: Vx, ATAK, a phone, the Wi-Fi, a Pi, Debian's own package.
+
+### The TAK-style browser map (*simulated only*, B-111 to B-114)
+
+The map in a browser can look more like a TAK app, for people who know ATAK or WinTAK
+but join without one. Off until the administrator turns it on: setup page, **Radios**,
+**TAK-style map**, **Turn the TAK-style map on**. People see it when they next open or
+reload the map. Off, the map is as it was.
+
+- **Always dark,** whatever the phone says, and the map a little dimmer.
+- **A north badge** at the upper left. The map is always north up: there is no Track
+  Up and no compass.
+- **Your own box,** above the buttons, at the right where there is room: your name as
+  everyone else sees it (for example "ALPHA (web)"), and Connected or Not connected. After
+  **Find me**, also where your phone says you are, in decimal degrees, how sure it is,
+  and its speed and heading when the phone gives them. A blue arrowhead marks you.
+  Only your own screen shows this: nothing new is sent. **Share location** works as
+  before, once, when pressed.
+- **The centre** of the map in decimal degrees, lower left. No MGRS.
+- **People as circles** in their team's colour, with ATAK's role letter (TL, HQ, S, +,
+  FO, R, K9; none for a team member), the name underneath. Someone not heard for 2
+  minutes is dimmed and says how long ago, as before. A camera keeps its own picture.
+- **Tap a person** for a short card: name, team and role, when last heard, then
+  **Chat**, **Centre** and **Close**. **Chat** opens chat with that person chosen in
+  **To**. It shows only when chat is open to this account.
+- **People,** a fifth button: everyone on the map by name, with team and when last
+  heard. A tap opens their card.
+- **Show on the map,** in the layers menu: switches for **People**, **Points and
+  circles** and **Lines**. They change only this screen.
+
+It reads one more field from the node, the person's own name, only while the switch is
+on and only for that person. The switch goes to a replacement host with the rest of
+the settings. It is a simpler map than a TAK app: it has no Alert, no radial menu, no
+drawing and no points of its own, and it does not follow your position. Use a TAK app
+or your radio for an emergency.
+
+| App | TAK-style map | Tested |
+| --- | --- | --- |
+| The browser map | The switch, the parts above | Node tests and Chromium page checks on GitHub, `SIMULATED`; no real phone or person |
+| ATAK, iTAK, WinTAK, TAK Aware, TAKX | Not changed | Not applicable |
 
 ## 9. Offline maps on phones (*untested on phones*)
 
@@ -1410,7 +1752,8 @@ offers it, and the person sharing taps **Start** again.
 - **Places (*on Android, seen only on an emulator*, O-24).** On the node's page open
   **Places**.
   - ATAK: **Download all places** (tap **Keep** if Chrome warns), then share
-    `places.zip` from Chrome's Downloads list to ATAK.
+    `places.zip` from Chrome's Downloads list to ATAK. With places with notes on,
+    each kind instead, as for iTAK; WinTAK then takes each kind by Import Manager.
   - iTAK: download each kind, then Layers, the plus sign, Add Mission Package,
     Local Device, and pick the file. One at a time. Show or hide each under
     Layers, Packages.
@@ -1458,8 +1801,15 @@ met hardware.
   another on the same driver, is plugged back in (`SIMULATED`: a container with
   systemd and udev, no radio). A supplicant that crashes is still restarted
   after 5 seconds, and one stopped by hand stays stopped.
-- **The gateway hangs:** it stops telling systemd it is alive, and systemd
-  restarts it within 3 minutes.
+- **The gateway hangs** (BB-121): it starts again by itself in about 45 seconds,
+  and nothing crosses LoRa meanwhile. Its radio works on a thread of its own, so a
+  radio that stops answering no longer stops the rest. The log line `radio stuck`
+  names the line it waited on, and if the gateway itself stood still, the journal
+  holds every thread's stack: `journalctl -u ftx-lora-gw`. The status page shows
+  **LoRa gateway kept running in the last hour** in red for an hour after each,
+  with when and why. Twice on 2026-12-30 it stood for three minutes; the cause is
+  not proven yet (`BENCH-BUGS-2026-12-21.md`, BB-121). *Simulated only.* Validation
+  steps V-45 to V-47 stop it on purpose and watch it overnight.
 - **The TAK server hangs but keeps running:** the host checks its connection
   and web ports every 30 seconds and restarts the stuck process after about 90
   seconds of silence. The status page shows "No TAK restarts in the last hour"
@@ -1470,7 +1820,8 @@ met hardware.
   **Wi-Fi taking phones** in red, with why and how often it was restarted.
   After three restarts in 15 minutes it stops and leaves the row red: restart
   the node or replug its radio. It cannot see a radio that reports itself up
-  but sends nothing (*simulated only*).
+  but sends nothing (*simulated only*). Validation step V-48 turns the access point
+  off on purpose and watches it come back.
 - **The whole node hangs:** the board's hardware watchdog reboots it after 15
   seconds (`RuntimeWatchdogSec=15s`, on every node since B-22). Owner test O-21
   checks the board has one. A bench test that it works, on a node with nothing
@@ -1481,7 +1832,8 @@ met hardware.
   watchdog any more. Expected: the Pi restarts by itself within about 15
   seconds of the screen or LEDs freezing, and comes back as the same node.
   Time it, and say in the result which board and which card. Not yet run on a
-  Pi.
+  Pi. Validation step V-49 watches it from another computer
+  (`test/ftx-2027-iec/validate.py watch V-49`).
 - **One mesh path drops.** The other path may keep the node reachable.
   Confirm service and path counters separately. An interface presence
   check alone cannot show a working association. Compare the separate

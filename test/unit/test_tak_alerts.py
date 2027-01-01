@@ -61,6 +61,18 @@ ATAK_CANCEL = (
 ).encode()
 
 
+ITAK_HEAD = (
+    b'<event version="2.0" uid="D5-9-1-1" type="b-a-o-opn" how="m-g"'
+    b' time="2026-12-30T19:47:22Z" start="2026-12-30T19:47:22Z"'
+    b' stale="2026-12-31T01:49:22Z"><point lat="39.2" lon="-98.4" hae="0.0"'
+    b' ce="0.0" le="0.0"/><detail><contact callsign="ALPHA.In Contact-Alert"/>'
+)
+ITAK_RAISE = ITAK_HEAD + (
+    b'<emergency type="In Contact">ALPHA</emergency></detail></event>'
+)
+ITAK_CANCEL = ITAK_HEAD + b'<emergency cancel="true">ALPHA</emergency></detail></event>'
+
+
 def translator() -> object:
     """Return a gateway's decisions."""
     return gw.Translator(own_uid=GW_UID, rooms=frozenset({ROOM}))
@@ -100,6 +112,21 @@ def test_what_atak_really_sends_crosses_and_ends() -> None:
     (stop,) = sent(here, ATAK_CANCEL, 55)
     (end,) = heard(there, stop.cot, 61)
     assert ta.is_cancel(gw.parse_cot(end.xml))
+
+
+def test_what_itak_really_sends_crosses_and_ends() -> None:
+    # iTAK 2.12.3, 2026-12-30: the end keeps the type and the TIME of the raise.
+    here, there = translator(), translator()
+    raised = sent(here, ITAK_RAISE, 0) + here.alerts.ready(15)
+    ended = sent(here, ITAK_CANCEL, 20) + here.alerts.ready(35)
+    assert len(raised) == len(ended) == 2
+    shown = [heard(there, out.cot, 21 + n) for n, out in enumerate(raised + ended)]
+    assert [len(x) for x in shown] == [1, 0, 1, 0]
+    assert b'cancel="true"' in shown[2][0].xml
+    # A raise that comes late does not open it again; the next emergency does.
+    assert heard(there, raised[0].cot, 40) == []
+    again = ITAK_RAISE.replace(b"19:47:22", b"19:49:54")
+    assert len(heard(there, again, 50)) == 1
 
 
 def test_each_state_is_sent_three_times_and_shown_once() -> None:
@@ -260,3 +287,87 @@ def test_the_radio_sends_an_emergency_then_chat_then_positions_then_pins() -> No
     assert list(order) == sorted(set(order), reverse=True)
     # And each leaves more of the radio's places to those ahead of it.
     assert 0 < gw.RADIO_RESERVE < gw.PIN_LEAVES
+
+
+# The answer to an emergency from LoRa (FINAL-SPRINT.md, part 1) ----------------
+
+
+def answers(actions: list) -> list:
+    """Return the answers among what a gateway does with one message."""
+    return [a for a in actions if isinstance(a, gw.LoraOut) and a.answer]
+
+
+def from_radio(t: object, xml: bytes, now: float) -> list:
+    """Give a gateway what an iPhone's own radio sends; return all it does."""
+    return t.from_lora(gw.LoraIn("cot", NODE, "ALPHA radio", cot=xml), now)
+
+
+def test_itaks_emergency_and_its_end_are_each_answered_once() -> None:
+    t = translator()
+    t.own_name = "mule-1"
+    raised = from_radio(t, ITAK_RAISE, 1)
+    (answer,) = answers(raised)
+    assert len([a for a in raised if isinstance(a, gw.TakOut)]) == 1  # it is raised
+    assert (answer.kind, answer.dest, answer.to) == ("chat", NODE, "ALPHA")
+    assert (
+        answer.text == "mule-1 received your emergency. This is not a promise of help."
+    )
+    assert gw.priority_of(answer) == gw.PRIORITY_ANSWER
+    assert answers(from_radio(t, ITAK_RAISE, 2)) == []  # heard again: no second
+    ended = from_radio(t, ITAK_CANCEL, 30)
+    assert ta.is_cancel(gw.parse_cot(ended[0].xml))  # it is ended
+    (end,) = answers(ended)
+    assert (
+        end.text == "mule-1 received the end of your emergency." and end.to == "ALPHA"
+    )
+    assert answers(from_radio(t, ITAK_CANCEL, 31)) == []
+    # The next emergency from the same phone is answered again.
+    again = ITAK_RAISE.replace(b"19:47:22", b"19:49:54")
+    assert len(answers(from_radio(t, again, 60))) == 1
+
+
+def test_atak_emergency_is_answered_by_the_persons_callsign() -> None:
+    t = translator()
+    (answer,) = answers(from_radio(t, ATAK_RAISE, 1))
+    assert answer.to == "rescue1" and answer.text.startswith(t.own_name)
+    assert ta.person(gw.parse_cot(ITAK_RAISE)) == "ALPHA"
+    bare = gw.parse_cot(ITAK_RAISE)
+    bare.find("detail/emergency").text = None
+    assert ta.person(bare) == "ALPHA"  # from "ALPHA.In Contact-Alert"
+
+
+def test_an_emergency_from_tak_gets_no_answer_on_lora() -> None:
+    assert answers(translator().from_tak(ITAK_RAISE, 0)) == []
+
+
+def test_the_answer_goes_behind_emergencies_and_ahead_of_chat() -> None:
+    pytest.importorskip("meshtastic")  # encode() needs the client's protobufs
+    assert gw.ALERT_PRIORITY > gw.PRIORITY_ANSWER > gw.PRIORITY_MEDEVAC
+    assert gw.PRIORITY_MEDEVAC > gw.PRIORITY_CHAT
+    g = gw.Gateway(NS(uid=GW_UID, room=[ROOM], lora_format="tak", pli_interval=60.0))
+    asked: list[int] = []
+    status = NS(free=0)
+    g.iface = NS(
+        queueStatus=status, sendData=lambda _p, priority, **_: asked.append(priority)
+    )
+    g.ch = 0
+    g.lora_send(gw.LoraOut("chat", "^all", "BRAVO", to=ROOM, text="hello", uid="b"))
+    (answer,) = answers(from_radio(g.tr, ITAK_RAISE, 1))
+    g.lora_send(answer)
+    status.free = 16
+    g.send_held(g.for_radio[0][0])
+    assert asked == [gw.PRIORITY_ANSWER, gw.PRIORITY_CHAT]
+    assert len(gw.encode(answer, GW_UID)[0]) <= gw.USABLE_BYTES
+
+
+def test_a_node_that_relayed_it_gives_the_answer_to_the_phone() -> None:
+    """The emergency came from a phone on the other node's Wi-Fi, by its radio."""
+    there = translator()
+    there.from_tak(gw.build_pli("ALPHA", "ALPHA-uid", (39.2, -98.4, 0.0)), 0)
+    (answer,) = answers(from_radio(translator(), ITAK_RAISE, 1))
+    told = there.from_lora(
+        gw.LoraIn("chat", "!0000beef", answer.callsign, to=answer.to, text=answer.text),
+        2,
+    )
+    (chat,) = [a for a in told if isinstance(a, gw.TakOut)]
+    assert chat.to_uid == "ALPHA-uid" and b"not a promise of help" in chat.xml

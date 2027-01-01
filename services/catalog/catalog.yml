@@ -78,7 +78,9 @@ services:
     # Contract only. The 2027 field exercise runs it outside the catalog's
     # containers, as a recorded departure (INITIAL-CAPABILITY.md section 3).
     unit: TBD
-    purpose: "Passes one phone's live camera to the people watching. Records nothing."
+    purpose: >-
+      Passes one phone's live camera to the people watching, and records it only
+      while the administrator has recordings on.
     # The exercise uses the 1.23.0 release binary. No image is selected.
     image: TBD
     upstream:
@@ -89,7 +91,8 @@ services:
     # Not measured on the target hardware. TBR-COMP-01.
     resource_envelope: TBD
     exposed_to: [eud_ap, mesh]
-    # A live picture is never kept, so there is nothing to survive node loss.
+    # Recordings stay on the node that made them, by the Program Owner's choice of
+    # 2026-12-30, and are not copied: nothing has to survive the loss of a node.
     durable_state: false
     # Automatic recovery policy remains TBR-HA-01.
     recovery: TBD

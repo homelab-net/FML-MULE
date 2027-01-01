@@ -34,9 +34,11 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_freeze.py` | At the freeze, makes the offline rebuild kit (pinned packages, release files, Debian packages, a repository bundle) and each node's CycloneDX package list. |
 | `requirements-ots.in`, `requirements-ots.txt`, `requirements-ots-build.txt` | The TAK host's Python packages, and the tools to build its four source-only ones, pinned by version and hash; generated, not hand-edited. |
 | `ftx_go.py` | On every node, the common page `http://go.ftx.lan`: sends each device to its next step (setup, status, join, or the browser map), and answers a phone's internet check so a page that says where to go opens by itself (B-34). |
-| `ftx_video.py` | On the TAK host, live video from one phone at a time (B-51): who may share, for how long, who may watch, and the switch on the setup page. Runs MediaMTX only while video is on. |
+| `ftx_video.py` | On the TAK host, live video from one phone at a time (B-51): who may share, for how long, who may watch, and the switch on the setup page. Runs MediaMTX only while video is on, and tells it when to record. |
+| `ftx_voice.py` | On the TAK host, push-to-talk voice on the browser map (B-44): one talker at a time for 30 seconds, who may listen, and the switch on the setup page. Passes each talker's Opus packets on and keeps nothing of them. With ATAK voice on, runs Debian's Mumble server for ATAK's Vx plugin and joins it to the same channel (B-100). |
+| `ftx_recordings.py` | Recordings of the live camera, off until the administrator turns them on: one for each turn, kept 30 days on the MULE that made them, 2 GB at most and never the last 3 GB of the card, and the administrator's page to play, download or delete them. |
 | `patch-ots-video.py` | Lists **Live camera** in the TAK apps' video lists while video is on. |
-| `ftx-map-tools.ts`, `ftx-live-video.ts`, `ftx-participant.css` | The browser map's chat, sharing a location, live video, and look. `patch-ots-map.mjs` builds them in. |
+| `ftx-map-tools.ts`, `ftx-live-video.ts`, `ftx-participant.css` | The browser map's chat, sharing a location, live video, voice, and look. `patch-ots-map.mjs` builds them in. |
 | `ftx_closeup.py` | On every node, map tiles closer than the stored ones, enlarged from the deepest stored tile, so a map goes soft up close and not blank (BB-87). A satellite map's add-ons are looked in first. |
 | `ftx_sharper.py`, `ftx_sharper_page.py` | On the host, after the setup page's maps are in use: downloads sharper satellite pictures (zooms 17 and 18) square by square, in the order of what matters there, into add-on maps the other nodes copy (B-65). The second is its part of the setup page. |
 | `ftx_leases.py` | On every node, compares phones' address records with the other nodes and drops this node's older one, so a phone keeps its address when it walks between nodes (BB-83). |
@@ -62,6 +64,7 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_durable.py` | Serializes radio selection and role updates to node.yml. Publishes each rendered networkd definition through a synced replacement. Flushes setup inputs and recovery records, the private node registry, public account map, gateway radio selection in node.yml, radio refusal list and takeover number before reporting a completed replacement. See O-11 for power-loss checks. |
 | `ftx_replica.py` | Keeps a standby copy of the TAK host on node 2 (accounts, the CA, settings, uploads and refused radios), finishes interrupted transfers under the promotion lock, reconciles radio refusals before a standby gateway restart after interruption and checks the standby role and interruption marker before manual or automatic restore. Flushes restored files and reconciles interrupted role changes before service startup (backlog B-26). |
 | `ftx_uploads.py` | Copies the files phones upload from the host to its standby one by one, after the accounts and points, and keeps those over 50 MB off HaLow (`FML-ADR-092`). |
+| `ftx_own_package.py` | The administrator's own TAK data package: checked when it is uploaded on the setup page, 50 MB at most, copied to the standby with the uploads, and offered when people join (`offer()`). |
 | `ftx_failover.py` | Times IP and LoRa silence on this boot’s monotonic clock, requires a matching standby takeover number for automatic promotion, counts LoRa silence only while the standby's own gateway has run without a break, and decides when a returning old host steps down (backlog B-26). At start the host takes its address only once no other host answers for it over the mesh (`gate`, BB-37). |
 | `ftx_again.py` | The setup pages for doing one thing after another from the same phone: **Set up radios** by USB, **Set up another MULE**, and the way back to setup |
 | `ftx_handover.py` | Hands the TAK host over to the standby when the administrator asks: a fresh copy, proof that the standby holds it, then the takeover, or the reason it did not happen |
@@ -101,7 +104,7 @@ change any production decision. Every place it departs from one is listed in
 `test_ftx_team_points.py`, `test_ftx_start_points.py`, `test_ftx_start_page.py`,
 `test_ftx_chats.py`, `test_ftx_collect.py`, `test_ftx_halow_hat.py`, `test_ftx_ap.py`,
 `test_ftx_usb_power.py`, `test_ftx_points.py`, `test_ftx_tiles.py`, `test_ftx_places.py`,
-`test_ftx_sharper.py` and
+`test_ftx_sharper.py`, `test_ftx_own_package.py` and
 the FTX section of `test_fml_lora_gw.py` run with the rest of `pytest`;
 `ftx_browser_tls.bats` and `ftx_install_db.bats` with `bats test/unit`. The end
 to end laboratory run is `test/ftx-2027-iec/`.

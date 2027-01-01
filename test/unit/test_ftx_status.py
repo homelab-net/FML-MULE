@@ -472,3 +472,44 @@ def test_a_cut_off_node_says_to_move(tmp_path: Path) -> None:
     assert st.cut_off(node, up, beat, now=lambda: 160.0) == []
     host = {"role": "authority"}
     assert st.cut_off(host, down, beat, now=lambda: 160.0) == []
+
+
+def test_the_page_says_when_the_lora_gateway_last_stood_still(tmp_path: Path) -> None:
+    """BB-121: it stood for three minutes twice in a day, and no page said so."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_fml_lora_gw import gw
+
+    path = tmp_path / "stopped.json"
+    assert st.gateway_stops(path) == []  # it never stopped
+    env = {"SERVICE_RESULT": "exit-code", "EXIT_CODE": "exited"}
+    at = datetime(2027, 1, 23, 14, 32, tzinfo=UTC).timestamp()
+    gw.note_stop(str(path), {**env, "EXIT_STATUS": str(gw.RADIO_STUCK_EXIT)}, at)
+    (row,) = st.gateway_stops(path, now=lambda: at + 60)
+    assert row["state"] == "bad" and row["label"] == st.GW_STOPPED_ROW
+    assert "radio stopped answering" in row["note"] and "once" in row["note"]
+    gw.note_stop(str(path), {"SERVICE_RESULT": "watchdog"}, at)
+    (row,) = st.gateway_stops(path, now=lambda: at + st.RESTART_WINDOW_S)
+    assert row["state"] == "ok"  # an hour on, it is history
+    assert "stood still" in row["note"] and "2 times" in row["note"]
+    path.write_text("not json")
+    assert st.gateway_stops(path) == []
+
+
+def test_a_node_whose_radio_hears_nothing_is_warned(tmp_path: Path) -> None:
+    """B-41: a standby with a lost antenna hears no heartbeat and could take over."""
+    path = tmp_path / "radio-heard.json"
+    standby = {"role": "access", "lora": True}
+    assert st.radio_hears(standby, path) == []  # no gateway running
+    path.write_text(json.dumps({"opened_monotonic": 100.0, "heard_monotonic": None}))
+    (row,) = st.radio_hears(standby, path, now=lambda: 100.0 + st.RADIO_DEAF_S - 1)
+    assert row["state"] == "ok"
+    (row,) = st.radio_hears(standby, path, now=lambda: 100.0 + 14 * 60)
+    assert row["state"] == "bad" and row["label"] == st.RADIO_HEARD_ROW
+    assert "since the gateway started, for 14 minutes" in row["note"]
+    assert "antenna" in row["note"] and "take over" in row["note"]
+    path.write_text(json.dumps({"opened_monotonic": 100.0, "heard_monotonic": 800.0}))
+    (row,) = st.radio_hears(standby, path, now=lambda: 900.0)
+    assert row["state"] == "ok"
+    # The host takes over from nobody, and may hear nobody on LoRa.
+    assert st.radio_hears({"role": "authority", "lora": True}, path) == []
+    assert st.radio_hears({"role": "access", "lora": False}, path) == []

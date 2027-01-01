@@ -14,8 +14,155 @@ this program needs them visible:
 
 ## Unreleased
 
+### The TAK-style browser map
+
+- A switch on the setup page, **TAK-style map**, off by default (Program Owner, 2027-01-01:
+  "Build the ones that fit"). When on, the map in a browser is always dark, has a north
+  badge, a box with the person's own name and, after **Find me**, their place and a blue
+  arrowhead, the centre in decimal degrees, people as circles in their team colour with
+  ATAK's role letter, a short card on a tap with **Chat** and **Centre**, a **People** list,
+  and switches for people, points and lines (B-111 to B-114). The node adds one field to
+  the browser's access answer, the person's own name, only while the switch is on. A white
+  team is drawn white, not black as OpenTAKServer 1.8.4 gives it (BB-188). Only the browser
+  map changes; ATAK, iTAK, WinTAK, TAK Aware and TAKX do not. Off, the map is as it was.
+  `SIMULATED`: unit and Node tests, OpenTAKServer-UI's own strict TypeScript check on the
+  patched source, and page checks in Chromium on GitHub. It needs the rebuilt browser map.
+  The validation test has 84 steps now: V-77 is this map, and the steps after it moved up
+  by one.
+
+### GitHub checks after parts 1 to 4
+
+- The nginx page test moves every listener to loopback, so it runs on a runner that is not
+  root. Three radio test files skipped everywhere; the LoRa job runs them now, and
+  `tools/validate-docs.sh` check 28 fails a file left out (BB-180).
+- The failover and direct-message twins build their gateways as the node does (BB-181).
+- Pillow is pinned at 12.2.0, which has aarch64 wheels the arm64 check accepts (BB-182).
+- The compiled browser check follows the decided paths: participants are sent from
+  OpenTAKServer's pages to ours, and the administrator's stages carry the setup page's mark
+  (BB-183). It needs the rebuilt browser map.
+- The browser map is `ftx-browser-map-3`, built from this source and not yet published. Two
+  builds of one source now make one archive: the build's own date is set from the pinned
+  commit (BB-185).
+- Two more checks that went red on GitHub after the merges are fixed: a teardown test that read
+  the real voice folder (BB-186), and the compiled browser check's anonymous question (BB-187).
+
+### Push-to-talk voice
+
+- Voice on the browser map, off until the administrator turns it on (B-44, step 1 of
+  FINAL-SPRINT.md part 5): one channel, one person at a time, 30 seconds a turn, the
+  talker's name shown, at most 10 people. The browser encodes Opus at 24 kbit/s itself;
+  the node passes packets on and keeps nothing. Behind chat and ahead of maps on a port
+  of its own, never over LoRa, refused over HaLow alone. An older browser is told that
+  voice does not work there. `SIMULATED`: unit tests and `test/ftx-2027-iec/voice_run.py`
+  through the node's own nginx settings. The voice settings in the Android file (B-101)
+  are not built: they wait for O-23.
+- ATAK voice, a switch of its own, off by default (B-100, step 2): Debian's
+  `mumble-server` on the TAK host for ATAK's Vx plugin, joined to the same channel, one
+  talker at a time for the browsers, recording refused, anyone on HaLow alone put out.
+  `SIMULATED` with Mumble's own 1.5.735 server and pymumble as the phone; untested with
+  Vx.
+
+### The validation test
+
+- `docs/experiments/ftx-2027-iec/VALIDATION-TEST.md`: the test of the final sprint on real
+  equipment, in parts A to G that can be run on different days, 83 numbered steps, each with
+  what to do, what should happen, its pass mark and a place for the result. It includes the
+  Wi-Fi self-repair check (BB-42) and the hardware watchdog test, which the Program Owner
+  added to the bench tests on 2026-12-30, and the gateway's freeze drills of BB-121. Steps for
+  voice are skipped when voice is not in the version. A table links every open backlog item and
+  each gap of 2026-12-30 to its code, its test and its step. Nothing in it has been run on
+  equipment yet.
+- `test/ftx-2027-iec/validate.py`: `sim` runs part A and counts skipped tests as skipped, never
+  as passed; `mule` checks a real node and only reads; `watch` watches six steps and says PASS
+  or FAIL; `report` makes one page with the version and the date. It never prints a password
+  or a position, and removes the test accounts it makes (`SIMULATED`: `test_validate.py`
+  against a fake node that refuses anything but a read).
+- The LoRa gateway's log marks each answer to an emergency, so the validation test can count
+  them (BB-171). A gateway test failed, instead of being skipped, on a computer without the
+  Meshtastic client (BB-170).
+
+### Live video
+
+- Recordings of the live camera, off until the administrator turns them on (B-90). Each
+  turn is one recording, the person is told before they start, at most 2 GB and never the
+  last 3 GB of the card, kept 30 days on the node that made them. A page on the setup site
+  plays, downloads and deletes them. `SIMULATED`: unit tests, and the real MediaMTX
+  1.23.0 with ffmpeg as the phone (`test/ftx-2027-iec/recording_run.py`).
+- The TAK apps' video list holds the live camera only. Old test clips no longer stand
+  beside it looking live (BB-140, unit test on OpenTAKServer 1.8.4's own code).
+
+### Emergencies over LoRa
+
+- The LoRa gateway no longer waits for its radio: the radio works on a thread of its own,
+  and the heartbeat and acknowledgements wait for a free place like everything else. A radio
+  that stops answering is named in the log with the line it waited on, and the gateway starts
+  again in about 45 seconds, not 3 minutes. The status page says when it last happened. The
+  cause of the two stops of 2026-12-30 is not proven yet (BB-121, `SIMULATED`).
+- A packet the gateway's radio refused because it was full was lost without a word. It is
+  now sent again: emergencies, their answers and the heartbeat up to 60 times (BB-122,
+  `SIMULATED`).
+- Someone who raises an emergency over LoRa gets one answer from the node that relays it,
+  "mule-1 received your emergency. This is not a promise of help.", and one for its end
+  (B-80, `SIMULATED`; untested in every TAK app).
+- The setup page names someone whose radio fills the LoRa channel, by the callsign their
+  phone sends, with what to ask of them (B-81, `SIMULATED`).
+- The status page of a node that could take over warns when its LoRa radio has heard no
+  other radio for 10 minutes, as with a lost antenna. A warning only (B-41, `SIMULATED`).
+- An iPhone's cancel of an emergency now crosses LoRa. iTAK gives it the same time as the
+  emergency, and the gateway took it for a repeat (BB-120, unit test and a two-radio trial).
+- The last build sprint before the exercise is planned in
+  `docs/experiments/ftx-2027-iec/FINAL-SPRINT.md`.
+
+### Small items of the final sprint
+
+- The answer "BRAVO is away" stands where the writer's message was written, never at 0, 0,
+  where iTAK would move the map when it is opened; a message at no place gets none (BB-184,
+  `SIMULATED`; untested in every TAK app).
+- The administrator's own TAK package is offered in step 3, **Layers**, of the join page
+  and the connection page, also on a node with no places (B-96, `SIMULATED`; untested in
+  every TAK app).
+- `http://mule.local` opens the start page. Each node answers it for the phones on its own
+  Wi-Fi only, so two nodes never clash over the name (unit tests and two stand-in nodes in
+  network namespaces with avahi-daemon; no real phone yet). `go.ftx.lan` stays.
+- A phone that gives itself an address in the node join range is dropped on the phones'
+  Wi-Fi (B-25, the same stand-in nodes).
+- The administrator can upload a TAK data package of their own on the setup page. It is
+  checked (a zip with a TAK manifest, nothing that leaves the package, 50 MB at most),
+  copied to the standby, and offered to people who join (unit tests; no TAK app has
+  imported one yet).
+- Places with notes in ATAK and WinTAK: off until the administrator turns it on. Then both
+  get one package of markers for each kind, as iTAK does, and a note stays on the phone
+  until its author sends it (unit tests; not tried in ATAK or WinTAK).
+- One hospital on two lists under two names, such as a "Medical Center" and a "Hospital"
+  on one campus, is one pin with the fuller name (B-72, unit tests).
+- An administrator locked out of the setup page by wrong passwords gets in by cable: a
+  laptop on the host's network port, at `https://169.254.77.N/setup/`, is held only to
+  its own limit (B-39, unit tests; not on a real node yet).
+- A map's TileJSON names the node's own map address, not Martin's (B-8).
+- The tests that draw map pictures run on GitHub: Pillow is in the pinned toolchain, and a
+  test fails if a development dependency is missing from it again (B-79).
+
 ### Joining
 
+- After the join form, one path of four steps: connect, the node's map, layers and a check, for
+  iTAK, ATAK and WinTAK. The MULE marks what it sees; the person marks the rest or skips a step
+  (BB-130, B-85, unit tests only).
+- `go.<domain>` offers a phone already on TAK the map and still the way to join. It sent it
+  straight to the map (BB-131, unit tests only).
+- A browser that joined and opens the join page again sees who it joined as and its checks,
+  not an empty form (BB-132, unit tests only).
+- Participants never see OpenTAKServer's own pages: its sign-in, dashboard and video pages
+  lead to the join page and the browser map. The administrator keeps them from the setup
+  page (BB-133, tested with the rendered nginx configuration on loopback).
+- The radio page and the guide gave iPhones wrong advice. They now say Read-Only Mode off, Mesh
+  to CoT Converter off and location on, that chat in iTAK has no photo button (use a pin),
+  and that drawings need Broadcast (BB-134).
+- Internet from an iPhone by USB: the setup page names the MULE and says what is missing, the
+  helper for iPhones, Trust This Computer or Personal Hotspot. Only systemd-networkd asks the
+  phone for an address (BB-135, BB-136, unit tests only).
+- A direct message to someone who is away gets one answer, "BRAVO is away. They get your
+  message when they return.", once for each absence. The browser map draws nobody at 0, 0
+  (BB-137, BB-138, unit tests only).
 - The join pages show one step at a time, and whether the phone's TAK app is connected
   and its position has arrived. If not, they say what to try (unit tests only).
 - The accounts list says who has not joined, is not connected now or is connected.

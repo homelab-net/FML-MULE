@@ -333,3 +333,130 @@ def test_away_people_are_shown_to_whom_they_may_be(
     if not gateway:
         assert asked == [["PHONE-5"]]
         assert json.loads(sent[0]["body"])["uid"] == "PHONE-2"
+
+
+#: A direct message from iTAK (to a uid) and from ATAK (to a callsign), made up.
+TO_UID = (
+    '<event version="2.0" uid="GeoChat.PHONE-1.PHONE-2.1" type="b-t-f" how="h-g-i-g-o">'
+    '<point lat="39.2" lon="-98.4" hae="0" ce="9" le="9"/><detail>'
+    '<__chat chatroom="bravo" id="PHONE-2" senderCallsign="alpha"/>'
+    '<dest uid="PHONE-2"/><remarks>Where are you?</remarks></detail></event>'
+)
+TO_CALLSIGN = TO_UID.replace('<dest uid="PHONE-2"/>', '<dest callsign="bravo"/>')
+EVERYONE = TO_UID.replace('<dest uid="PHONE-2"/>', "")
+
+
+class People:
+    """The EUD table and groups, as answer_away asks them."""
+
+    def __init__(self) -> None:
+        """ALPHA writes; BRAVO left at 18:05."""
+        self.rows = {
+            "PHONE-1": ["PHONE-1", "alpha", 1, "iTAK", "Connected", "18:10"],
+            "PHONE-2": ["PHONE-2", "bravo", 2, "ATAK-CIV", "Disconnected", "18:05"],
+        }
+        self.groups: dict[tuple[int | None, str], set[str]] = {}
+
+    def recipients(self, _session: object, to: list[tuple[str, str]]) -> list[tuple]:
+        """Return the rows a uid or a callsign names, as the query does."""
+        uids, names = {u for u, _ in to if u}, {c for _, c in to if c}
+        return [tuple(r) for r in self.rows.values() if r[0] in uids or r[1] in names]
+
+
+def _answers(
+    monkeypatch: pytest.MonkeyPatch, people: People, xml: str = TO_UID
+) -> list[dict[str, Any]]:
+    sent: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        pr, "_recipients", lambda s, to: list(dict.fromkeys(people.recipients(s, to)))
+    )
+    monkeypatch.setattr(
+        pr, "_groups", lambda _s, user, way: people.groups.get((user, way), set())
+    )
+    channel = types.SimpleNamespace(basic_publish=lambda **kw: sent.append(kw))
+    build = _load(
+        "ftx_browser_position", ROOT / "ftx_browser_position.py"
+    ).group_chat_xml
+    pr.answer_away(
+        channel, None, xml, "PHONE-1", build, datetime(2027, 1, 23, tzinfo=UTC)
+    )
+    return sent
+
+
+def test_a_message_to_someone_away_is_answered_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Part 2: "BRAVO is away. They get your message when they return.", once."""
+    monkeypatch.setattr(pr, "_answered", {})
+    people = People()
+    sent = _answers(monkeypatch, people)
+    assert len(sent) == 1 and sent[0]["routing_key"] == "PHONE-1"
+    answer = ET.fromstring(json.loads(sent[0]["body"])["cot"])  # noqa: S314 (ours)
+    said = answer.findtext("detail/remarks")
+    assert said == "bravo is away. They get your message when they return."
+    assert answer.find("detail/dest").get("uid") == "PHONE-1"
+    assert answer.find("detail/__chat").get("senderCallsign") == pr.ANSWER_CALLSIGN
+    # Not on every message, from iTAK or ATAK.
+    assert _answers(monkeypatch, people) == []
+    assert _answers(monkeypatch, people, TO_CALLSIGN) == []
+    # Back, then away again: a new absence is told once more.
+    people.rows["PHONE-2"][4] = "Connected"
+    assert _answers(monkeypatch, people) == []
+    people.rows["PHONE-2"][4:] = ["Disconnected", "19:40"]
+    assert len(_answers(monkeypatch, people, TO_CALLSIGN)) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["everyone", "writer by LoRa", "away by LoRa", "other group", "unknown"],
+)
+def test_no_answer_where_it_would_be_wrong(
+    monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    monkeypatch.setattr(pr, "_answered", {})
+    people, xml = People(), TO_UID
+    if change == "everyone":
+        xml = EVERYONE
+    elif change == "writer by LoRa":
+        people.rows["PHONE-1"][3] = pr.GATEWAY  # its answer would take radio time
+    elif change == "away by LoRa":
+        people.rows["PHONE-2"][3:5] = [pr.GATEWAY, "Disconnected"]
+    elif change == "other group":
+        people.groups = {(1, "OUT"): {"Red"}, (2, "IN"): {"Blue"}}
+    else:
+        del people.rows["PHONE-2"]
+    assert _answers(monkeypatch, people, xml) == []
+
+
+def test_the_parser_answers_after_the_message_is_routed() -> None:
+    source = (
+        "class CoTController:\n"
+        "    def route_cot(self, event, uid: str, user_id: int):\n"
+        + "        self.rabbit_channel.basic_publish(exchange='groups')\n"
+        * 5
+        + "    def on_message(self):\n"
+        '                self.route_cot(event, uid, body.get("user_id"))\n'
+    )
+    result = patch.patch_parser(source)
+    compile(result, "synthetic-parser.py", "exec")
+    route = result[: result.index("    def on_message")]
+    assert route.rindex("answer_away") > route.rindex("publish(exchange='groups')")
+
+
+def test_the_answer_stands_where_the_writer_is_never_at_0_0(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Opening a contact in iTAK moves the map to its point (BB-138).
+
+    The answer's sender is a contact in iTAK too, so it carries the point of the
+    message it answers. A writer whose app does not know where it is gets none.
+    """
+    monkeypatch.setattr(pr, "_answered", {})
+    (sent,) = _answers(monkeypatch, People())
+    answer = ET.fromstring(json.loads(sent["body"])["cot"])  # noqa: S314 (ours)
+    point = answer.find("point")
+    assert (point.get("lat"), point.get("lon")) == ("39.2", "-98.4")
+    for nowhere in ('lat="0" lon="0"', 'lat="0.0" lon="-0.0"', 'lat="91" lon="0"'):
+        monkeypatch.setattr(pr, "_answered", {})
+        xml = TO_UID.replace('lat="39.2" lon="-98.4"', nowhere)
+        assert _answers(monkeypatch, People(), xml) == []

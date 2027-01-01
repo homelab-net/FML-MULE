@@ -42,13 +42,13 @@ OTS_VERSION=1.8.4
 # The TAK server's web pages, with this node's own maps in place of internet ones:
 # OpenTAKServer-UI at FTX_UI_SOURCE, changed by patch-ots-map.mjs and built by
 # tools/build-ftx-ui.sh. The published build is stock pages plus those changes.
-FTX_UI=ftx-browser-map-2
+FTX_UI=ftx-browser-map-3
 FTX_UI_URL=https://github.com/homelab-net/FML-MULE/releases/download
-FTX_UI_SHA256=d034c514b1b2aeea322aababb0b55534057c6a932d06262885cbcbca4c302733
+FTX_UI_SHA256=5eec690ad7f9b8b60146cfde5537ce38977ecdf493e831bcc3412642aebcec4d
 # SHA-256 of patch-ots-map.mjs, ftx-participant.css,
 # ftx-map-tools.ts, then ftx-live-video.ts, as built.
 # shellcheck disable=SC2034 # read by test_ftx_freeze.py
-FTX_UI_INPUTS=11306a3b0f6d5e05f2c3078863695c929e9e664f5376d11b6d27682709cafaa4
+FTX_UI_INPUTS=eb54bfe25de955db90f8f179c089cbd836c4b3402232881ed29d8662fbd07ff3
 FTX_UI_SOURCE=e2a9976b0494acadc777a2f94923c84348ff48a1
 MARTIN_VERSION=2.1.0
 MARTIN_SHA256_X86_64=180a590355aae41814fdac53e352a99127c5828fd6ca587089b9a3cfcf3e1744
@@ -961,7 +961,7 @@ fi
 say "network and services"
 [ "$OFFLINE" -eq 1 ] ||
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony \
-    wpasupplicant batctl iproute2 nftables usbmuxd
+    wpasupplicant batctl iproute2 nftables usbmuxd avahi-daemon mumble-server
 no_cloud_init
 # Keep NetworkManager (Raspberry Pi OS default) off the interfaces networkd owns.
 if [ -d /etc/NetworkManager/conf.d ]; then
@@ -972,6 +972,10 @@ EOF
   systemctl reload NetworkManager || true
 fi
 systemctl disable --no-reload --now hostapd.service 2>/dev/null || true
+# ATAK voice (ftx_voice.py, B-44): ftx-voice.service runs the Mumble server itself,
+# only while the administrator has ATAK voice on. The package's own service would
+# listen on every address with its own settings.
+systemctl disable --no-reload --now mumble-server.service 2>/dev/null || true
 # network-online.target holds back DHCP and the web server. NetworkManager's
 # part of it waits 60 s for an address on a cable to another new node, where
 # nobody gives one: no address for phones in the first minute (virtual node,
@@ -987,7 +991,7 @@ if [ "$OFFLINE" -eq 0 ]; then
   systemctl daemon-reexec
   systemctl daemon-reload
 fi
-units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go ftx-video dnsmasq ftx-leases nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-wan.timer fml-reset ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
+units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go ftx-video ftx-voice dnsmasq ftx-leases nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-wan.timer fml-reset ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-start-points.path ftx-start-points ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-join-copy.path ftx-failover.timer ftx-host-gate ftx-peer"
 else
@@ -1007,6 +1011,17 @@ if [ "$ROLE" = authority ]; then
   units_off ftx-ap-sync.timer
 fi
 [ -n "$LORA" ] && units="$units ftx-lora-gw"
+# The bridge rules for the phones' Wi-Fi (templates/bridge-filter.nft, B-25), and
+# mule.local for this node's own phones (templates/avahi-daemon.conf). A node set
+# up from the offline kit before avahi-daemon was in it has no mule.local until
+# the next install with the internet; it says so rather than failing.
+units="$units ftx-bridge-filter"
+if [ -e /usr/lib/systemd/system/avahi-daemon.service ] ||
+  [ -e /lib/systemd/system/avahi-daemon.service ]; then
+  units="$units avahi-daemon"
+else
+  say "avahi-daemon is not installed: mule.local does not open the start page on this node"
+fi
 # Each radio mesh link's association, by the distribution's own template unit
 # (os/config/systemd-units.template); ftx_mesh.py adds the link to bat0 once it
 # has joined (B-13).

@@ -1,0 +1,61 @@
+#!/usr/sbin/nft -f
+# FTX 2027 experimental node ${node_name}: two kinds of rule on br0, the bridge that holds
+# this node's access point (${ap_interface}) and the mesh port bat0.
+# Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
+# Loaded by ftx-bridge-filter.service; test/ftx-2027-iec/bridge-filter.sh runs it
+# on a stand-in bridge.
+#
+# nft(8), BRIDGE ADDRESS FAMILY: "The bridge address family handles Ethernet
+# packets traversing bridge devices. The list of supported hooks is identical to
+# IPv4/IPv6/Inet address families above": "All packets entering the system are
+# processed by the prerouting hook" and "All packets leaving the system are
+# processed by the postrouting hook", the node's own included. iifname and
+# oifname are names ("Input interface name"); nft(8) advises them "In case of
+# dynamically created interfaces", so the rules load before the access point or
+# the mesh come up.
+
+# Replaces this table whole, and nothing else. nft(8), TABLES: "The only
+# difference between add and create is that the former will not return an error
+# if the specified table already exists", and delete: "Delete the specified
+# table." So the file loads again cleanly on a node that has it.
+add table bridge ftx_bridge
+delete table bridge ftx_bridge
+
+table bridge ftx_bridge {
+    chain prerouting {
+        type filter hook prerouting priority filter; policy accept;
+
+        # B-25: the node join range (${join_network}) is for a node joining
+        # from the HaLow side, never for a phone. A phone that gives itself such
+        # an address on this node's Wi-Fi is dropped here, before it can ask to
+        # join. A new node's request comes in on bat0 and is untouched.
+        iifname "${ap_interface}" ip saddr ${join_network} drop
+        iifname "${ap_interface}" arp saddr ip ${join_network} drop
+
+        # B-39: 169.254.0.0/16 is the administration cable's (ftx_setup
+        # ADMIN_CABLE), where a sign-in is never locked out by guesses from the
+        # Wi-Fi. A phone that takes such an address here is dropped. Without a
+        # DHCP answer it reaches nothing on the node anyway.
+        iifname "${ap_interface}" ip saddr 169.254.0.0/16 drop
+        iifname "${ap_interface}" arp saddr ip 169.254.0.0/16 drop
+
+        # mule.local (avahi-daemon.conf): no multicast DNS from another node.
+        # Each node answers its own phones, under the same name, so the name
+        # never meets itself and is never renamed mule-2.local. nft(8): "Meta
+        # l4proto is useful to match a particular transport protocol that is
+        # part of either an IPv4 or IPv6 packet", and th is the "Transport
+        # Header", which "like the raw expression notation" checks nothing
+        # itself, hence the l4proto first. 5353 is the multicast DNS port.
+        iifname "bat0" meta l4proto udp th dport 5353 drop
+        iifname "bat0" meta l4proto udp th sport 5353 drop
+    }
+
+    chain postrouting {
+        type filter hook postrouting priority filter; policy accept;
+
+        # And none to another node: not this node's own answers, nor a phone's
+        # questions on their way across the mesh.
+        oifname "bat0" meta l4proto udp th dport 5353 drop
+        oifname "bat0" meta l4proto udp th sport 5353 drop
+    }
+}

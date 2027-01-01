@@ -10,7 +10,8 @@ another node asks it (BB-62).
 
 The order of the steps: a node nobody has set up goes to setup; a node that
 cannot reach the TAK host, or whose TAK server is down, shows its status; a phone
-with a TAK connection goes to the browser map; every other phone goes to the join
+with a TAK connection is offered the browser map and still the way to join
+(BB-131); every other phone goes to the join
 page, on the host's https address (Program Owner, 2026-12-21). The window a phone
 opens by itself cannot show an https page with this network's own certificate, so
 it gets one short page that says what to open. An address is not an identity: it
@@ -56,6 +57,17 @@ ESTABLISHED, LISTEN = "01", "0A"
 POSITIONS = Path("/run/fml-ftx-phones")
 #: Beside a phone's file there once it has sent a position (ftx_presence.FIX).
 FIX = ".fix"
+#: What a TAK app fetched from this node by plain HTTP, one line each: the address
+#: and "tiles" or "layers" (templates/nginx-portal.conf, log_format ftx_seen). The
+#: steps page shows it as the map and layer steps done (FINAL-SPRINT.md, part 2).
+SEEN = Path("/var/log/nginx/ftx-seen.log")
+SEEN_KINDS = ("tiles", "layers")
+#: The most read from that log at one sample. Older lines are skipped: what a phone
+#: fetched ten seconds ago is what the page asks about.
+SEEN_READ = 1 << 20
+
+#: The browser map, for a participant.
+MAP_PATH = "/map?participant=1"
 
 APPLE_HOST = "captive.apple.com"
 #: What the iPhone expects when there is internet.
@@ -111,6 +123,7 @@ class Go:
         memory: Path | None = None,
         ask_host: Callable[[str, str], bool] = host_let_through,
         positions: Path = POSITIONS,
+        seen_log: Path = SEEN,
     ) -> None:
         """Set up; sample() is called on a timer by serve()."""
         self.node_path, self.setup_mode = node, setup_mode
@@ -121,7 +134,13 @@ class Go:
         self.listening = False
         self.memory, self.ask_host = memory, ask_host
         self.positions = positions
-        self._lock = threading.Lock()
+        self.seen_log = seen_log
+        #: Address, then kind, then when this node last served it.
+        self.fetched: dict[str, dict[str, float]] = {}
+        #: Where the log was read to: (inode, offset). None until the first sample,
+        #: which starts at its end: a phone is asked about what it does from now.
+        self._read_to: tuple[int, int] | None = None
+        self._lock, self._log_lock = threading.Lock(), threading.Lock()
         self._recall()
 
     def _recall(self) -> None:
@@ -133,6 +152,10 @@ class Go:
             now = self.clock()
             self.seen = {a: now - float(s) for a, s in kept["seen"].items()}
             self.passed = {a: now - float(s) for a, s in kept["passed"].items()}
+            self.fetched = {
+                a: {k: now - float(s) for k, s in kinds.items() if k in SEEN_KINDS}
+                for a, kinds in kept.get("fetched", {}).items()
+            }
         except FileNotFoundError:
             return
         except (OSError, ValueError, KeyError, AttributeError, TypeError) as e:
@@ -146,6 +169,10 @@ class Go:
         ages = {
             "seen": {a: round(now - t) for a, t in self.seen.items()},
             "passed": {a: round(now - t) for a, t in self.passed.items()},
+            "fetched": {
+                a: {k: round(now - t) for k, t in kinds.items()}
+                for a, kinds in self.fetched.items()
+            },
         }
         new = self.memory.with_suffix(".new")
         try:
@@ -178,16 +205,60 @@ class Go:
         return data
 
     def sample(self) -> None:
-        """Note which addresses have a TAK connection."""
+        """Note which addresses have a TAK connection, and what they fetched."""
         listening, peers = connections(self.read_table())
+        with self._log_lock:
+            lines = self._new_seen()
         now = self.clock()
         with self._lock:
             before = set(self.seen)
             kept = {a: t for a, t in self.seen.items() if now - t < KNOWN_S}
             self.seen = {**kept, **dict.fromkeys(peers, now)}
             self.listening, self.peers = listening, set(peers)
-            if set(self.seen) != before:
+            had = {a: set(k) for a, k in self.fetched.items()}
+            self.fetched = {
+                a: {k: t for k, t in kinds.items() if now - t < KNOWN_S}
+                for a, kinds in self.fetched.items()
+            }
+            for address, kind in lines:
+                self.fetched.setdefault(address, {})[kind] = now
+            self.fetched = {a: k for a, k in self.fetched.items() if k}
+            fetched = {a: set(k) for a, k in self.fetched.items()}
+            if set(self.seen) != before or fetched != had:
                 self._remember()
+
+    def _new_seen(self) -> list[tuple[str, str]]:
+        """Return (address, kind) for each line nginx wrote since the last sample.
+
+        A log rotated away (logrotate's nginx rule takes /var/log/nginx/*.log) has
+        another inode, and one cut short is read again from its start. A missing
+        or unreadable log is no news: the person confirms the step instead.
+        """
+        try:
+            with self.seen_log.open("rb") as f:
+                inode = os.fstat(f.fileno()).st_ino
+                end = f.seek(0, os.SEEK_END)
+                at = self._read_to
+                if at is None:
+                    self._read_to = (inode, end)
+                    return []
+                start = at[1] if at[0] == inode and at[1] <= end else 0
+                start = max(start, end - SEEN_READ)
+                f.seek(start)
+                data = f.read(end - start)
+        except OSError:
+            if self._read_to is None:
+                self._read_to = (-1, 0)  # a log made later is read from its start
+            return []
+        # Only whole lines; the rest is read next time.
+        whole = data.rfind(b"\n") + 1
+        self._read_to = (inode, start + whole)
+        found = []
+        for line in data[:whole].decode("ascii", "replace").splitlines():
+            parts = line.split()
+            if len(parts) == 2 and valid(parts[0]) and parts[1] in SEEN_KINDS:
+                found.append((parts[0], parts[1]))
+        return found
 
     def let_through(self, address: str) -> None:
         """Answer this phone's internet check as passed from now on."""
@@ -226,10 +297,16 @@ class Go:
         else:
             tak = "recent" if self.clock() - at < RECENT_S else "before"
         sent = valid(address) and (self.positions / f"{address}{FIX}").exists()
+        with self._lock:
+            fetched = set(self.fetched.get(address, {}))
         return {
             "server": self.listening,
             "tak": tak,
             "position": tak in ("on", "recent") and sent,
+            # Only what this node served: a phone on another node's Wi-Fi takes
+            # its maps there, and the person confirms the step instead.
+            "map": "tiles" in fetched,
+            "layers": "layers" in fetched,
         }
 
     def target(self, address: str, page: str = "") -> str:
@@ -258,7 +335,7 @@ class Go:
         if at is None:
             return join
         if self.clock() - at < RECENT_S:
-            return f"https://{ots}/map?participant=1"
+            return f"https://{ots}{MAP_PATH}"
         return f"{join}#reconnect"
 
 
@@ -316,6 +393,27 @@ def away_page() -> str:
         "<p class=hint>Give it five minutes. If it still does not work, tell the "
         "administrator.</p></section>"
         '<a class=go href="/index.html">This MULE\'s status</a>',
+    )
+
+
+def choice_page(ots: str) -> str:
+    """Offer the map to a phone already on TAK, and still the way to join.
+
+    A phone on TAK went straight to the map, and someone on a borrowed or shared
+    phone, or whose app was connected as someone else, could not join (the iPhone
+    session of 2026-12-30, BB-131).
+    """
+    at = html.escape(ots)
+    return ftx_look.document(
+        "Open the map or join",
+        "<h1>This phone is on TAK</h1>"
+        f"{ftx_look.trail('done', 'done', '')}"
+        "<section class=card><p>Your TAK app has been connected from this phone.</p>"
+        f'<div class=next><a class=button href="https://{at}{MAP_PATH}">'
+        "Open the map</a></div>"
+        "<p class=hint>The map in this browser. It asks you to sign in if this browser "
+        "has not joined.</p></section>"
+        f'<a class=go href="https://{at}/join.html">Join, or join as someone else</a>',
     )
 
 
@@ -402,7 +500,11 @@ def handler(go: Go) -> type[BaseHTTPRequestHandler]:
                 else:
                     self._reply(302, location=where)
             else:
-                self._reply(302, location=go.target(address))
+                where = go.target(address)
+                if where == f"https://ots.{domain}{MAP_PATH}":
+                    self._reply(200, choice_page(f"ots.{domain}").encode())
+                else:
+                    self._reply(302, location=where)
 
         do_HEAD = do_GET
 

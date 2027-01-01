@@ -209,6 +209,10 @@ STYLE = (
     ".get{display:flex;gap:.7rem;align-items:center;min-height:52px;padding:.4rem 0;"
     "border-top:1px solid var(--line);color:inherit}.get span{flex:1}"
     ".get i{width:18px;height:18px;border-radius:50%;border:1px solid #8888}"
+    # The four steps after joining (ftx_person.py): done when the MULE sees it or the
+    # person says so (phone-check.js).
+    ".confirm{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:.8rem}"
+    ".confirm p{flex-basis:100%;margin:0}.step.done{border:2px solid var(--ok)}"
 )
 
 #: What each state of a stop on the signal line is called aloud.

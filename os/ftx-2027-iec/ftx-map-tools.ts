@@ -388,6 +388,18 @@ function BrowserGroupChat() {
         // Only accounts that may read chat are connected (ParticipantTools).
         const offered = () => reception.start();
         document.addEventListener('ftx-chat-offered', offered);
+        // Chat on a person's card (the TAK-style map) opens chat with them chosen.
+        const chatTo = (event: Event) => {
+            const {uid, name} = (event as CustomEvent).detail ?? {};
+            if (typeof uid !== 'string' || !uid || uid.length > 128
+                || typeof name !== 'string' || name.length > 255) return;
+            if (![...recipient.options].some(option => option.value === uid))
+                recipient.append(new Option(name, uid));
+            recipient.value = uid;
+            wrapper.open = true;
+            input.focus();
+        };
+        document.addEventListener('ftx-chat-to', chatTo);
         const control = new L.Control({position: 'bottomleft'});
         control.onAdd = () => wrapper;
         control.addTo(map);
@@ -395,6 +407,7 @@ function BrowserGroupChat() {
         show();
         return () => {
             document.removeEventListener('ftx-chat-offered', offered);
+            document.removeEventListener('ftx-chat-to', chatTo);
             controller.abort();
             control.remove();
         };
@@ -402,3 +415,250 @@ function BrowserGroupChat() {
     return null;
 }
 
+
+// The TAK-style map (B-111 to B-114), only while the administrator's switch on the
+// setup page is on; the access answer carries it (takHeard). Only this browser's
+// screen changes: nothing here sends anything, and ATAK, iTAK, WinTAK, TAK Aware and
+// TAKX are untouched. The builders (takOwnBox, takCard, ...) are in patch-ots-map.mjs.
+type TakPerson = {
+    uid: string; callsign: string; team: string; role: string; colour: string;
+    stamp: number | null; connected: boolean; marker: L.Marker;
+};
+type TakLayers = {people: L.Layer[]; points: L.Layer[]; lines: L.Layer[]};
+
+const takMap = {
+    on: false,
+    callsign: '',
+    people: new globalThis.Map<string, TakPerson>(),
+    layers: undefined as TakLayers | undefined,
+    // Set while the TAK-style parts are on the map (takBuild).
+    open: (_uid: string): boolean => false,
+    redraw: () => {},
+};
+
+// What the access answer says; the parts are built or taken down when it changes.
+function takHeard(data: unknown) {
+    const next = takAccess(data);
+    if (next.on === takMap.on && next.callsign === takMap.callsign) return;
+    takMap.on = next.on;
+    takMap.callsign = next.callsign;
+    document.body.classList.toggle('ftx-tak-map', next.on);
+    document.dispatchEvent(new Event('ftx-tak-map'));
+}
+
+// Map.tsx tells these who is drawn, and who is gone.
+function takSeen(uid: string, eud: any, stamp: number | null, connected: boolean, marker: L.Marker) {
+    if (!takMap.on) return;
+    takMap.people.set(uid, {
+        uid, callsign: eud.callsign || uid,
+        team: typeof eud.team === 'string' ? eud.team : '',
+        role: typeof eud.team_role === 'string' ? eud.team_role : '',
+        colour: takColour(eud.team, eud.team_color), stamp, connected, marker,
+    });
+    takMap.redraw();
+}
+
+function takForget(uid: string | null) {
+    if (uid === null) takMap.people.clear();
+    else takMap.people.delete(uid);
+    takMap.redraw();
+}
+
+// A person's circle while the TAK-style map is on; otherwise Map.tsx's own arrow.
+function takPersonIcon(eud: any, className: string): L.DivIcon | null {
+    if (!takMap.on || eud?.last_point?.type === 'b-m-p-s-p-loc') return null;
+    return L.divIcon({
+        html: takIcon(takColour(eud.team, eud.team_color), takRole(eud.team_role)),
+        // The label sits under the circle, as under the arrow.
+        iconSize: [28, 28], iconAnchor: [14, 14], tooltipAnchor: [-12, -19],
+        className: className + ' ftx-tak-person',
+    });
+}
+
+function takBuild(map: L.Map): () => void {
+    const parts: L.Control[] = [];
+    const place = (position: L.ControlPosition, element: HTMLElement) => {
+        const control = new L.Control({position});
+        control.onAdd = () => element;
+        control.addTo(map);
+        parts.push(control);
+    };
+    // North is always up here: a badge, not a compass (no Track Up).
+    const north = L.DomUtil.create('div', 'leaflet-bar ftx-north');
+    north.setAttribute('role', 'img');
+    north.setAttribute('aria-label', 'North is up');
+    north.textContent = 'N';
+    place('topleft', north);
+
+    // Where the middle of the map is, in decimal degrees.
+    const centre = L.DomUtil.create('div', 'leaflet-bar ftx-centre');
+    const showCentre = () => {
+        const at = map.getCenter();
+        centre.textContent = 'Centre ' + takLatLon(at.lat, at.lng);
+    };
+    showCentre();
+    map.on('move', showCentre);
+    place('bottomleft', centre);
+
+    // The own box, and the own place once Find me is pressed. Nothing is sent.
+    const own = L.DomUtil.create('div', 'leaflet-bar ftx-own');
+    own.setAttribute('role', 'group');
+    own.setAttribute('aria-label', 'You');
+    let fix: GeolocationCoordinates | undefined;
+    let self: L.Marker | undefined;
+    const showOwn = () => takOwnBox(own, takMap.callsign, socket.connected, fix);
+    showOwn();
+    const ownFix = (event: Event) => {
+        const coords = (event as CustomEvent).detail as GeolocationCoordinates | undefined;
+        if (!coords || !Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude)) return;
+        fix = coords;
+        const icon = L.divIcon({html: takSelfIcon(coords.heading), iconSize: [32, 32],
+            iconAnchor: [16, 16], className: 'ftx-self'});
+        self?.remove();
+        self = L.marker([coords.latitude, coords.longitude], {icon, interactive: false,
+            keyboard: false}).addTo(map);
+        showOwn();
+    };
+    document.addEventListener('ftx-own-fix', ownFix);
+    socket.on('connect', showOwn);
+    socket.on('disconnect', showOwn);
+    place('bottomleft', own);
+
+    // The card for one person, and the list of everyone on the map.
+    const card = L.DomUtil.create('div', 'leaflet-bar ftx-card');
+    card.hidden = true;
+    L.DomEvent.disableClickPropagation(card);
+    L.DomEvent.disableScrollPropagation(card);
+    let shown = '';
+    const closeCard = () => {
+        card.hidden = true;
+        shown = '';
+    };
+    const showCard = (uid: string): boolean => {
+        const person = takMap.people.get(uid);
+        if (!person) return false;
+        document.querySelectorAll<HTMLDetailsElement>('.ftx-tool[open]')
+            .forEach(tool => { tool.open = false; });
+        const canChat = document.body.classList.contains('ftx-can-chat');
+        const {chat, centre: middle, close} = takCard(card, person, Date.now(), canChat);
+        chat.onclick = () => {
+            closeCard();
+            document.dispatchEvent(new CustomEvent('ftx-chat-to',
+                {detail: {uid: person.uid, name: person.callsign}}));
+        };
+        middle.onclick = () => {
+            closeCard();
+            map.setView(person.marker.getLatLng(), Math.max(map.getZoom(), 15));
+        };
+        close.onclick = closeCard;
+        card.hidden = false;
+        shown = uid;
+        (canChat ? chat : middle).focus();
+        return true;
+    };
+    card.addEventListener('keydown', event => {
+        if (event.key === 'Escape') closeCard();
+    });
+    place('bottomleft', card);
+
+    const {wrapper, panel} = toolPanel('People', 'people');
+    const list = document.createElement('ul');
+    list.className = 'ftx-people-list';
+    list.setAttribute('aria-label', 'People on the map');
+    panel.append(list);
+    // Drawn again only when what it says changes, so a row is not replaced under a finger.
+    let listed = '';
+    const drawList = (again = true) => {
+        const now = Date.now();
+        const people = [...takMap.people.values()];
+        const words = people.map(p => [p.uid, p.callsign, p.team, takAgo(p.stamp, now)].join('|'))
+            .sort().join('\n');
+        if (!again && words === listed) return;
+        listed = words;
+        const buttons = takPeople(list, people, now);
+        for (const button of buttons) button.onclick = () => {
+            const uid = button.dataset.uid ?? '';
+            wrapper.open = false;
+            showCard(uid);
+        };
+    };
+    wrapper.addEventListener('toggle', () => {
+        if (wrapper.open) {
+            closeCard();
+            drawList();
+        }
+    });
+    place('bottomleft', wrapper);
+    // A tool opened elsewhere closes the card (toggle does not bubble: capture it).
+    const toolOpened = (event: Event) => {
+        const tool = event.target as HTMLDetailsElement;
+        if (tool.classList?.contains('ftx-tool') && tool.open) closeCard();
+    };
+    document.addEventListener('toggle', toolOpened, true);
+
+    // At most one redraw a frame, however many people moved.
+    let frame = 0;
+    takMap.redraw = () => {
+        if (frame) return;
+        frame = window.requestAnimationFrame(() => {
+            frame = 0;
+            if (wrapper.open) drawList(false);
+            // A card stays as it was opened, unless that person is gone.
+            if (shown && !takMap.people.has(shown)) closeCard();
+        });
+    };
+    takMap.open = showCard;
+
+    // Switches for what the map draws, in the Layers menu with the base maps.
+    const switches = document.createElement('fieldset');
+    switches.className = 'ftx-switches';
+    const inputs = takSwitches(switches, {});
+    for (const key of ['people', 'points', 'lines'] as const) {
+        const input = inputs[key] as HTMLInputElement;
+        input.onchange = () => {
+            for (const layer of takMap.layers?.[key] ?? [])
+                if (input.checked) map.addLayer(layer);
+                else map.removeLayer(layer);
+        };
+    }
+    const menu = window.requestAnimationFrame(() => {
+        document.querySelector('.leaflet-control-layers-list')?.append(switches);
+    });
+    return () => {
+        window.cancelAnimationFrame(menu);
+        window.cancelAnimationFrame(frame);
+        frame = 0;
+        map.off('move', showCentre);
+        document.removeEventListener('ftx-own-fix', ownFix);
+        document.removeEventListener('toggle', toolOpened, true);
+        socket.off('connect', showOwn);
+        socket.off('disconnect', showOwn);
+        self?.remove();
+        switches.remove();
+        // Whatever was hidden shows again.
+        for (const layer of Object.values(takMap.layers ?? {}).flat()) map.addLayer(layer);
+        for (const part of parts) part.remove();
+        takMap.open = () => false;
+        takMap.redraw = () => {};
+        takMap.people.clear();
+    };
+}
+
+function TakMap() {
+    const map = useMap();
+    useEffect(() => {
+        if (!participantMode()) return;
+        let dispose: (() => void) | undefined;
+        const apply = () => {
+            dispose?.();
+            dispose = takMap.on ? takBuild(map) : undefined;
+        };
+        apply();
+        document.addEventListener('ftx-tak-map', apply);
+        return () => {
+            document.removeEventListener('ftx-tak-map', apply);
+            dispose?.();
+        };
+    }, [map]);
+    return null;
+}

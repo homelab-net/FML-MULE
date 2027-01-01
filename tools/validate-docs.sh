@@ -1112,6 +1112,22 @@ if ! python3 tools/validate-identifiers.py "$ROOT"; then
   fail "committed evidence carries an equipment identifier; scrub it with tools/scrub-telemetry.py"
 fi
 
+# --- 28: every test that needs the Meshtastic client runs where it is -------
+#
+# Only the LoRa probe job installs the client, and its radio-test step fails on
+# any skip (BB-100). A test file that skips without the client and is not named
+# in that step skips everywhere and is never run: test_tak_alerts.py,
+# test_lora_load.py and test_remote_users.py were in that state (BB-180).
+printf 'Tests that need the Meshtastic client run in the LoRa job\n'
+probe="$ROOT/.github/workflows/lora-probe.yml"
+for t in "$ROOT"/test/unit/*.py; do
+  grep -q 'importorskip("meshtastic")' "$t" || continue
+  name="test/unit/$(basename "$t")"
+  if ! grep -q "$name" "$probe"; then
+    fail "$name skips without the Meshtastic client and is not run by the radio-test step of .github/workflows/lora-probe.yml"
+  fi
+done
+
 # --- result -----------------------------------------------------------------
 printf '\n'
 if [ "$fail_count" -gt 0 ]; then

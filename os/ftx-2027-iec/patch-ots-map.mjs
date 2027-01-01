@@ -8,7 +8,9 @@ export const upstreamCommit = "e2a9976b0494acadc777a2f94923c84348ff48a1";
 const localLayers = `                    <LocalBasemaps />\n                    <BrowserCheckIn />
                     <BrowserGroupChat />
                     <ParticipantTools />
-                    <LiveVideo />`;
+                    <LiveVideo />
+                    <PushToTalk />
+                    <TakMap />`;
 const mapTools = readFileSync(new URL("./ftx-map-tools.ts", import.meta.url), "utf8");
 const liveVideo = readFileSync(new URL("./ftx-live-video.ts", import.meta.url), "utf8");
 
@@ -217,6 +219,10 @@ function toolPanel(label: string, name: string) {
             ? 'M4 4h16v12H9l-5 4V4z M8 8h8 M8 12h6'
             : name === 'live'
             ? 'M3 6h12v12H3z M15 10l6-3v10l-6-3'
+            : name === 'voice'
+            ? 'M9 3h6v11H9z M5 11a7 7 0 0 0 14 0 M12 18v3 M8 21h8'
+            : name === 'people'
+            ? 'M12 12a4 4 0 1 0 0-8a4 4 0 1 0 0 8 M4 21a8 8 0 0 1 16 0'
             : 'M12 3v4 M12 17v4 M3 12h4 M17 12h4 M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10';
         toolLabel(summary, label, icon);
     } else summary.textContent = label;
@@ -248,14 +254,19 @@ const browserTasks = new globalThis.Map<string, string>([
     ['history', 'Chat · Refresh recent authorized history']
 ]);
 
-async function browserActions(signal: AbortSignal): Promise<string[]> {
+// The caller's own permissions, and the whole answer (it carries the TAK-style map).
+async function browserAccess(signal: AbortSignal): Promise<{actions: string[]; data: unknown}> {
     const {data} = await axios.get('/api/ftx/browser/access', {
         withCredentials: true, signal, timeout: 10000
     });
     if (!Array.isArray(data?.actions) ||
         !data.actions.every((key: unknown) => typeof key === 'string' && browserTasks.has(key)))
         throw new Error('Unknown actions');
-    return data.actions;
+    return {actions: data.actions, data};
+}
+
+async function browserActions(signal: AbortSignal): Promise<string[]> {
+    return (await browserAccess(signal)).actions;
 }
 
 function accessPanel() {
@@ -330,12 +341,15 @@ function ParticipantTools() {
         const asked = new AbortController();
         const offer = async () => {
             let actions: string[] = [];
+            let answer: unknown = null;
             try {
-                actions = await browserActions(asked.signal);
+                ({actions, data: answer} = await browserAccess(asked.signal));
             } catch {
                 // Unknown is treated as not allowed; asked again on reconnect.
             }
             if (asked.signal.aborted) return;
+            // The TAK-style map stays as it was when the MULE did not answer.
+            if (answer !== null) takHeard(answer);
             const chat = ['send', 'receive', 'history'].some(key => actions.includes(key));
             document.body.classList.toggle('ftx-can-check-in', actions.includes('check-in'));
             document.body.classList.toggle('ftx-can-chat', chat);
@@ -374,6 +388,8 @@ function ParticipantTools() {
                     localFix = L.circle(point, {radius: accuracy, color: '#1677d2',
                         fillOpacity: 0.15}).addTo(map);
                     map.setView(point, Math.max(map.getZoom(), 14));
+                    // For the TAK-style map's own box and marker; nothing is sent.
+                    document.dispatchEvent(new CustomEvent('ftx-own-fix', {detail: position.coords}));
                     note.textContent = 'Only you can see this';
                     note.hidden = false;
                     center.disabled = false;
@@ -495,6 +511,16 @@ export function acceptPosition(previous, incoming) {
     return previous === null || (incoming !== null && incoming >= previous);
 }
 
+// A place a TAK app really reported. 0, 0 is what a phone that never knew where it
+// was sends, and a chat without a place carries; drawn, it puts the person in the
+// sea off Africa, and the map goes there (the iPhone session of 2026-12-30).
+export function knownFix(fix) {
+    return Boolean(fix) && typeof fix.latitude === "number"
+        && typeof fix.longitude === "number" && Number.isFinite(fix.latitude)
+        && Number.isFinite(fix.longitude) && Math.abs(fix.latitude) <= 90
+        && Math.abs(fix.longitude) <= 180 && !(fix.latitude === 0 && fix.longitude === 0);
+}
+
 export function chatRetryDelay(attempt) {
     return Number.isInteger(attempt) && attempt >= 0 && attempt < 5
         ? 1000 * 2 ** attempt : null;
@@ -507,6 +533,231 @@ export function overlayPlan(known, touched, incoming, started) {
         update: [...present].filter(key => (touched.get(key) ?? 0) <= started),
         remove: [...known].filter(key => !present.has(key) && (touched.get(key) ?? 0) <= started),
     };
+}
+
+// --- The TAK-style map (B-111 to B-114) ----------------------------------------
+// Only while the setup page's "TAK-style map" switch is on, which the access answer
+// carries (ftx_browser_position.access_reply). Only the browser map changes: ATAK,
+// iTAK, WinTAK, TAK Aware and TAKX are untouched. Nothing here sends anything.
+
+// The switch and this browser's own name, from /api/ftx/browser/access. Anything
+// else is off.
+export function takAccess(data) {
+    const on = Boolean(data) && data.tak_map === true;
+    const name = on && typeof data.callsign === "string" && data.callsign.length <= 255
+        ? data.callsign : "";
+    return {on, callsign: name};
+}
+
+// ATAK's role letters on a person's circle (ATAK 4.5 user manual, p. 8: "TL, HQ, S,
+// +, FO, R, K9"). A team member, or a role the map does not know, has none.
+export function takRole(role) {
+    const letters = new globalThis.Map([["Team Lead", "TL"], ["HQ", "HQ"], ["Sniper", "S"],
+        ["Medic", "+"], ["Forward Observer", "FO"], ["RTO", "R"], ["K9", "K9"]]);
+    return typeof role === "string" ? letters.get(role) ?? "" : "";
+}
+
+// A team's colour by its name, as ATAK draws it. OpenTAKServer 1.8.4 gives White as
+// #000000 (models/Team.py), which drew a white team black (BB-188).
+export function takColour(team, given) {
+    const colours = new globalThis.Map([["Cyan", "#00FFFF"], ["White", "#FFFFFF"],
+        ["Yellow", "#FFFF00"], ["Orange", "#FFA500"], ["Magenta", "#FF00FF"], ["Red", "#FF0000"],
+        ["Maroon", "#800000"], ["Purple", "#800080"], ["Dark Blue", "#00008B"],
+        ["Blue", "#0000FF"], ["Teal", "#008080"], ["Green", "#00FF00"],
+        ["Dark Green", "#228B22"], ["Brown", "#964B00"], ["Gray", "#808080"]]);
+    const known = typeof team === "string" ? colours.get(team) : undefined;
+    if (known) return known;
+    return typeof given === "string" && /^#[0-9a-fA-F]{6}$/.test(given) ? given : "#9AA5A0";
+}
+
+// Black or white, whichever stands out more on a colour (WCAG 2.2 relative luminance).
+export function takInk(colour) {
+    const [r, g, b] = [1, 3, 5].map(at => {
+        const v = parseInt(colour.slice(at, at + 2), 16) / 255;
+        return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return (light + 0.05) / 0.05 >= 1.05 / (light + 0.05) ? "#000000" : "#FFFFFF";
+}
+
+// A person as TAK draws one: a circle in the team colour, with the role letter.
+export function takIcon(colour, letter) {
+    const fill = /^#[0-9a-fA-F]{6}$/.test(colour) ? colour : "#9AA5A0";
+    const text = /^(TL|HQ|S|\+|FO|R|K9)$/.test(letter) ? letter : "";
+    const size = text.length > 1 ? 9 : 12;
+    return '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">'
+        + '<circle cx="12" cy="12" r="10" fill="' + fill + '" stroke="#000000" stroke-width="1.5"/>'
+        + (text ? '<text x="12" y="' + (12 + size * 0.36).toFixed(1) + '" text-anchor="middle" font-size="'
+            + size + '" font-weight="700" font-family="system-ui, sans-serif" fill="'
+            + takInk(fill) + '">' + text + "</text>" : "") + "</svg>";
+}
+
+// This browser's own place: a blue arrowhead with a white outline, as ATAK's self
+// marker, turned to the heading when the phone gives one.
+export function takSelfIcon(heading) {
+    const turn = typeof heading === "number" && Number.isFinite(heading)
+        ? ' transform="rotate(' + Math.round(heading) + ' 12 12)"' : "";
+    return '<svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><path' + turn
+        + ' d="M12 2 L20 21 L12 16.5 L4 21 Z" fill="#1677D2" stroke="#FFFFFF"'
+        + ' stroke-width="2" stroke-linejoin="round"/></svg>';
+}
+
+// Decimal degrees, five places (about a metre). No MGRS in this version.
+export function takLatLon(lat, lon) {
+    return typeof lat === "number" && typeof lon === "number" && Number.isFinite(lat)
+        && Number.isFinite(lon) ? lat.toFixed(5) + ", " + lon.toFixed(5) : "";
+}
+
+// How long ago a person was last heard, in words.
+export function takAgo(stamp, now) {
+    if (typeof stamp !== "number" || !Number.isFinite(stamp) || stamp > now + 30000)
+        return "time unknown";
+    const minutes = Math.max(0, Math.floor((now - stamp) / 60000));
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return minutes + " min ago";
+    const hours = Math.floor(minutes / 60);
+    return hours < 48 ? hours + " h ago" : Math.floor(hours / 24) + " days ago";
+}
+
+// The own box: name, connection and, once the person pressed Find me, where this
+// phone says it is. Only this screen shows it.
+export function takOwnBox(box, callsign, connected, fix) {
+    const top = document.createElement("p");
+    const name = document.createElement("b");
+    name.textContent = callsign || "You";
+    const link = document.createElement("span");
+    link.className = connected ? "ftx-on" : "ftx-off";
+    link.textContent = connected ? "Connected" : "Not connected";
+    top.append(name, " ", link);
+    const lines = [top];
+    const place = fix ? takLatLon(fix.latitude, fix.longitude) : "";
+    const more = document.createElement("p");
+    if (place) {
+        const where = document.createElement("p");
+        where.textContent = place;
+        lines.push(where);
+        const bits = [];
+        if (typeof fix.accuracy === "number" && Number.isFinite(fix.accuracy))
+            bits.push("\u00b1 " + Math.round(fix.accuracy) + " m");
+        if (typeof fix.speed === "number" && Number.isFinite(fix.speed))
+            bits.push(Math.round(fix.speed * 3.6) + " km/h");
+        if (typeof fix.heading === "number" && Number.isFinite(fix.heading))
+            bits.push("heading " + String(Math.round(fix.heading) % 360).padStart(3, "0") + "\u00b0");
+        more.textContent = bits.join(", ");
+    } else more.textContent = "Tap Find me to see where you are.";
+    if (more.textContent) lines.push(more);
+    box.replaceChildren(...lines);
+}
+
+// The short card for a person: name, team, when last heard, then Chat and Centre.
+export function takCard(card, person, now, canChat) {
+    const name = document.createElement("b");
+    name.className = "ftx-card-name";
+    name.textContent = person.callsign;
+    const team = document.createElement("p");
+    team.textContent = (person.team ? person.team + " team" : "No team")
+        + (person.role ? ", " + person.role : "");
+    const heard = document.createElement("p");
+    heard.textContent = "Last heard " + takAgo(person.stamp, now)
+        + (person.connected ? "" : ", not connected now");
+    const chat = document.createElement("button");
+    chat.type = "button";
+    chat.className = "ftx-main";
+    chat.textContent = "Chat";
+    chat.hidden = !canChat;
+    const centre = document.createElement("button");
+    centre.type = "button";
+    centre.className = canChat ? "" : "ftx-main";
+    centre.textContent = "Centre";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Close";
+    const buttons = document.createElement("div");
+    buttons.className = "ftx-card-buttons";
+    buttons.append(chat, centre, close);
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-label", person.callsign);
+    card.replaceChildren(name, team, heard, buttons);
+    return {chat, centre, close};
+}
+
+// The people on the map, by name. A tap opens the person's card.
+export function takPeople(list, people, now) {
+    const sorted = [...people].sort((a, b) => a.callsign.localeCompare(b.callsign));
+    const rows = sorted.map(person => {
+        const row = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.uid = person.uid;
+        const swatch = document.createElement("span");
+        swatch.className = "ftx-swatch";
+        swatch.style.background = person.colour;
+        const name = document.createElement("b");
+        name.textContent = person.callsign;
+        const about = document.createElement("small");
+        about.textContent = (person.team || "No team") + ", " + takAgo(person.stamp, now);
+        button.append(swatch, name, about);
+        row.append(button);
+        return row;
+    });
+    if (!rows.length) {
+        const empty = document.createElement("li");
+        empty.className = "ftx-empty";
+        empty.textContent = "Nobody is on the map yet.";
+        rows.push(empty);
+    }
+    list.replaceChildren(...rows);
+    return rows.map(row => row.querySelector("button")).filter(button => button !== null);
+}
+
+// Switches for what the map already draws: people (with their cameras' view),
+// points and circles, and range and bearing lines. Only this screen changes.
+export function takSwitches(box, shown) {
+    const legend = document.createElement("legend");
+    legend.textContent = "Show on the map";
+    const inputs = Object.create(null);
+    const rows = [["people", "People"], ["points", "Points and circles"], ["lines", "Lines"]]
+        .map(([key, words]) => {
+            const label = document.createElement("label");
+            const input = document.createElement("input");
+            input.type = "checkbox";
+            input.checked = shown[key] !== false;
+            input.dataset.layer = key;
+            inputs[key] = input;
+            label.append(input, " " + words);
+            return label;
+        });
+    box.replaceChildren(legend, ...rows);
+    return inputs;
+}
+
+// The TAK-style map's functions with the types Map.tsx is checked with (tsc --strict).
+const takTyped = [
+    [takAccess, "takAccess(data)", "takAccess(data: any): {on: boolean; callsign: string}"],
+    [takRole, "takRole(role)", "takRole(role: unknown): string"],
+    [takColour, "takColour(team, given)", "takColour(team: unknown, given: unknown): string"],
+    [takInk, "takInk(colour)", "takInk(colour: string): string"],
+    [takIcon, "takIcon(colour, letter)", "takIcon(colour: string, letter: string): string"],
+    [takSelfIcon, "takSelfIcon(heading)", "takSelfIcon(heading: number | null): string"],
+    [takLatLon, "takLatLon(lat, lon)", "takLatLon(lat: unknown, lon: unknown): string"],
+    [takAgo, "takAgo(stamp, now)", "takAgo(stamp: number | null, now: number): string"],
+    [takOwnBox, "takOwnBox(box, callsign, connected, fix)",
+        "takOwnBox(box: HTMLElement, callsign: string, connected: boolean, fix: any): void"],
+    [takCard, "takCard(card, person, now, canChat)",
+        "takCard(card: HTMLElement, person: any, now: number, canChat: boolean)"],
+    [takPeople, "takPeople(list, people, now)", "takPeople(list: HTMLElement, people: any[], now: number)"],
+    [takSwitches, "takSwitches(box, shown)", "takSwitches(box: HTMLElement, shown: any)"],
+];
+
+// The same functions as plain JavaScript, for the page check (participant_layout.py).
+export const takBrowserSource = takTyped.map(([f]) => f.toString()).join("\n");
+
+function takHelpers() {
+    return takTyped.map(([f, plain, typed]) => {
+        const text = f.toString();
+        if (!text.includes(plain)) throw new Error("TAK-style map helper changed: " + plain);
+        return text.replace(plain, typed);
+    }).join("\n");
 }
 
 export function patchRecovery(source) {
@@ -531,8 +782,11 @@ export function patchRecovery(source) {
         + "\n" + acceptPosition.toString().replace("export ", "")
         .replace("acceptPosition(previous, incoming)",
             "acceptPosition(previous: number | null, incoming: number | null): boolean")
+        + "\n" + knownFix.toString().replace("export ", "")
+        .replace("knownFix(fix)", "knownFix(fix: any): boolean")
         + "\n" + chatRetryDelay.toString().replace("export ", "")
-        .replace("chatRetryDelay(attempt)", "chatRetryDelay(attempt: number): number | null");
+        .replace("chatRetryDelay(attempt)", "chatRetryDelay(attempt: number): number | null")
+        + "\n" + takHelpers();
     const overlayHelper = overlayPlan.toString().replace("export ", "")
         .replace("overlayPlan(known, touched, incoming, started)",
             "overlayPlan(known: Iterable<string>, touched: globalThis.Map<string, number>, incoming: string[], started: number)");
@@ -562,6 +816,8 @@ export function patchRecovery(source) {
             fovsLayer.removeLayer(fovs[uid]);
             delete fovs[uid];
         }
+        takSeen(uid, eud, participantTimes.get(uid) ?? null,
+            socket.connected && eud.last_status !== 'Disconnected', marker);
     }
 
     function addEud(eud:any) {
@@ -569,10 +825,7 @@ export function patchRecovery(source) {
         const uid = eud.uid;
         const previous = participantInfo.get(uid);
         const fix = eud.last_point;
-        const valid = fix && typeof fix.latitude === 'number'
-            && typeof fix.longitude === 'number' && Number.isFinite(fix.latitude)
-            && Number.isFinite(fix.longitude) && Math.abs(fix.latitude) <= 90
-            && Math.abs(fix.longitude) <= 180;
+        const valid = knownFix(fix);
         const stamp = positionStamp(fix?.timestamp);
         const incoming = stamp !== null && stamp <= Date.now() + 30000 ? stamp : null;
         const useFix = valid && acceptPosition(participantTimes.get(uid) ?? null, incoming);
@@ -590,6 +843,8 @@ export function patchRecovery(source) {
                 iconAnchor: [12, 24], popupAnchor: [7, -20],
                 tooltipAnchor: [-4, -20], className});
         }
+        const circle = takPersonIcon(data, className);
+        if (circle) icon = circle;
         let marker = participantMarkers.get(uid);
         if (!marker) {
             marker = L.marker([data.last_point.latitude, data.last_point.longitude],
@@ -599,7 +854,7 @@ export function patchRecovery(source) {
             });
             marker.on('click', () => {
                 const current = participantInfo.get(uid);
-                if (!current) return;
+                if (!current || takMap.open(uid)) return;
                 setDrawerTitle(current.callsign || uid);
                 formatDrawer(current, null);
                 open();
@@ -612,7 +867,8 @@ export function patchRecovery(source) {
         if (useFix) {
             participantTimes.set(uid, incoming);
             marker.setLatLng([fix.latitude, fix.longitude]);
-            if (Number.isFinite(fix.azimuth)) marker.setRotationAngle(fix.azimuth - 90);
+            if (circle) marker.setRotationAngle(0);
+            else if (Number.isFinite(fix.azimuth)) marker.setRotationAngle(fix.azimuth - 90);
             else if (Number.isFinite(fix.course)) marker.setRotationAngle(fix.course);
             if (data.last_status === 'Connected' && fix.fov != null
                 && Number.isFinite(fix.azimuth) && Number.isFinite(fix.fov))
@@ -736,6 +992,7 @@ export function patchRecovery(source) {
                         participantInfo.delete(uid);
                         participantTimes.delete(uid);
                         touched.delete(uid);
+                        takForget(uid);
                         if (Object.hasOwn(fovs, uid)) {
                             fovsLayer.removeLayer(fovs[uid]);
                             delete fovs[uid];
@@ -771,6 +1028,7 @@ export function patchRecovery(source) {
                         participantInfo.clear();
                         participantTimes.clear();
                         touched.clear();
+                        takForget(null);
                         eudsLayer.clearLayers();
                         rbLinesLayer.clearLayers();
                         markersLayer.clearLayers();
@@ -819,6 +1077,11 @@ export function patchRecovery(source) {
             socket.on('connect', connected);
             socket.on('disconnect', disconnected);
             document.addEventListener('visibilitychange', visible);
+            // The TAK-style map's switches and circles (B-113, B-114).
+            takMap.layers = {people: [eudsLayer, fovsLayer], points: [markersLayer],
+                lines: [rbLinesLayer]};
+            const restyle = () => participantInfo.forEach(eud => addEud(eud));
+            document.addEventListener('ftx-tak-map', restyle);
             const refreshTimer = window.setInterval(refreshSnapshot, 30000);
             const ageTimer = window.setInterval(ageAll, 5000);
             if (socket.connected) {
@@ -835,6 +1098,8 @@ export function patchRecovery(source) {
                 socket.off('connect', connected);
                 socket.off('disconnect', disconnected);
                 document.removeEventListener('visibilitychange', visible);
+                document.removeEventListener('ftx-tak-map', restyle);
+                takMap.layers = undefined;
                 for (const layer of [eudsLayer, rbLinesLayer, markersLayer, fovsLayer])
                     map.removeLayer(layer);
                 socket.off('point', onPointEvent);
@@ -896,10 +1161,53 @@ export function patchItak(source) {
         .replace("<QRCode ", '<QRCode style={{ display: "block", maxWidth: "min(100%, 60dvh)", height: "auto", marginInline: "auto" }} '));
 }
 
+// Participants never see OpenTAKServer's own pages (Program Owner, 2026-12-30). Only
+// a browser that the setup page marked as the administrator's (ftxots,
+// ftx_setup.OTS_MARK) is sent to OpenTAKServer's sign-in; any other goes to the
+// join page, which says who this browser joined as and signs it in to the map.
+// nginx-ots.conf does the same for an address typed or reloaded; these do it for
+// the pages' own links. The mark chooses pages: OpenTAKServer still signs everyone in.
+const administrator = `
+function ftxAdministrator(): boolean {
+    return document.cookie.split('; ').includes('ftxots=1');
+}
+`;
+const toJoin = "if (!ftxAdministrator()) { window.location.replace('/join/'); return null; }";
+
+function once(source, old, next, what) {
+    if (source.split(old).length !== 2) throw new Error("Unexpected upstream " + what);
+    return source.replace(old, () => next);
+}
+
+export function patchLayout(source) {
+    const old = '        return <Navigate to="/login" />;';
+    return once(source, old, "        " + toJoin + "\n" + old, "layout sign-in")
+        + administrator;
+}
+
+export function patchPrivateRoute(source) {
+    const old = '  return loggedIn ? <Outlet /> : <Navigate to="/login" />;';
+    return once(source, old, "  if (!loggedIn) " + toJoin.replace("if (", "{ if (") + " }\n"
+        + old, "private route") + administrator;
+}
+
+// A participant signed in here, as the administrator did for them, goes to the map.
+export function patchLogin(source) {
+    return once(source, "            navigate('/dashboard');",
+        "            navigate(localStorage.getItem('administrator') === 'true'"
+        + " ? '/dashboard' : '/map?participant=1');", "sign-in page");
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     if (process.argv.length !== 3) throw new Error("usage: node patch-ots-map.mjs UPSTREAM_CHECKOUT");
     const navbar = resolve(process.argv[2], "src/components/Navbar/Navbar.tsx");
     writeFileSync(navbar, patchItak(readFileSync(navbar, "utf8")));
+    for (const [name, patch] of [["src/DefaultLayout.tsx", patchLayout],
+        ["src/PrivateRoute.tsx", patchPrivateRoute],
+        ["src/pages/Login/Login.tsx", patchLogin]]) {
+        const at = resolve(process.argv[2], name);
+        writeFileSync(at, patch(readFileSync(at, "utf8")));
+    }
     const file = resolve(process.argv[2], "src/pages/Map/Map.tsx");
     writeFileSync(file, patchRecovery(patchMap(readFileSync(file, "utf8"))));
     const css = new URL("./ftx-participant.css", import.meta.url);

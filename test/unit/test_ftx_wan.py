@@ -36,6 +36,7 @@ class Node:
         self.rules: str | None = None
         self.at_load = ""
         self.ask: Callable[[Path], bool] = lambda _conf: False
+        self.iphone: str | None = None
 
     def run(self, args: list[str], text: str | None = None) -> str | None:
         """Answer as ip, bridge and nft do."""
@@ -69,6 +70,7 @@ class Node:
             lambda _name: self.servers,
             paths,
             lambda conf: self.ask(conf),
+            lambda *_: self.iphone,
         ).step()
 
 
@@ -188,3 +190,67 @@ def test_the_drivers_are_the_ones_networkd_gives_an_address() -> None:
     text = (TRACK / "templates" / "wan.network").read_text()
     line = next(x for x in text.splitlines() if x.startswith("Driver="))
     assert set(line.removeprefix("Driver=").split()) == set(wan.DRIVERS)
+
+
+#: A made-up new-style iPhone serial: 24 characters, as USB reports it.
+SERIAL = "00008030001A2B3C4D5E6F70"
+
+
+def _usb(tmp: Path, vendor: str = "05ac") -> Path:
+    usb = tmp / "usb"
+    (usb / "1-1").mkdir(parents=True)
+    (usb / "1-1" / "idVendor").write_text(vendor + "\n")
+    (usb / "1-1" / "serial").write_text(SERIAL + "\n")
+    (usb / "1-0:1.0").mkdir()  # an interface of it, with no vendor of its own
+    return usb
+
+
+def test_an_iphone_plugged_in_is_told_what_it_still_needs(tmp_path: Path) -> None:
+    """BB-135: one node had no usbmuxd, and nothing said so."""
+    usb, helper, lockdown = _usb(tmp_path), tmp_path / "usbmuxd", tmp_path / "lockdown"
+    links: list[dict[str, object]] = [{"ifname": "eth1", "addr_info": []}]
+
+    def run(args: list[str], _text: str | None = None) -> str:
+        assert args[:4] == ["ip", "-j", "-4", "addr"]
+        return json.dumps(links)
+
+    def needs() -> str | None:
+        return wan.iphone_needs(
+            run, lambda n: "ipheth" if n == "eth1" else "", usb, helper, lockdown
+        )
+
+    assert needs() == wan.HELPER
+    helper.touch()
+    assert needs() == wan.TRUST
+    lockdown.mkdir()
+    (lockdown / f"{SERIAL}.plist").touch()  # usbmuxd puts a hyphen in
+    assert needs() == wan.TRUST
+    (lockdown / "00008030-001A2B3C4D5E6F70.plist").touch()
+    assert needs() == wan.HOTSPOT
+    links[0]["addr_info"] = [{"local": "172.20.10.2", "prefixlen": 28}]
+    assert needs() is None
+    # No iPhone, nothing to say; an older iPhone's 40-character UDID is kept whole.
+    assert wan.iphone_needs(run, lambda _n: "", _usb(tmp_path / "x", "18d1")) is None
+    assert wan.udid("a" * 40) == "a" * 40
+
+
+def test_the_card_names_the_node_and_what_the_iphone_needs(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    (tmp_path / "node.json").write_text(json.dumps({"node": "mule-b"}))
+    for need, words in (
+        (wan.HELPER, "lacks the helper for iPhones (usbmuxd)"),
+        (wan.TRUST, "Trust This Computer"),
+        (wan.HOTSPOT, "Personal Hotspot"),
+    ):
+        state.write_text(json.dumps({"plugged": False, "iphone": need}))
+        page = wan.card_html(tmp_path, "t", state)
+        assert words in page and "plugged into mule-b" in page
+        assert "On mule-b" in page
+    state.write_text(json.dumps({"plugged": False, "iphone": None}))
+    assert "An iPhone" not in wan.card_html(tmp_path, "t", state)
+
+
+def test_each_look_says_what_the_iphone_needs(tmp_path: Path) -> None:
+    node = Node(tmp_path)
+    node.usb, node.iphone = "", wan.TRUST
+    assert node.step()["iphone"] == wan.TRUST

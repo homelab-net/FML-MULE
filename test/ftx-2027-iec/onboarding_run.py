@@ -410,9 +410,11 @@ def map_file(base: str, go: str) -> str:
     return ""
 
 
-def submit(base: str, link: str, callsign: str, code: str) -> tuple[int, str, str, str]:
+def submit(
+    base: str, link: str, callsign: str, code: str, phone: Browser | None = None
+) -> tuple[int, str, str, str]:
     """Fill in the form and tap Join twice: (status, address, page, problem)."""
-    phone = Browser(base)
+    phone = phone or Browser(base)
     status, _, page = phone.ask(link)
     once = re.search(r'name=once value="([\w-]+)"', page.decode())
     if status != 200 or not once:
@@ -425,11 +427,20 @@ def submit(base: str, link: str, callsign: str, code: str) -> tuple[int, str, st
     return status, url, page.decode(), html.unescape(note[1]) if note else ""
 
 
-def join_with_code(base: str, link: str, callsign: str, code: str) -> tuple[str, bytes]:
+#: The four steps after the join form (ftx_person.path), in their order.
+PATH_STEPS = ("connect", "map", "layers", "check")
+
+
+def join_with_code(
+    base: str, link: str, callsign: str, code: str, phone: Browser | None = None
+) -> tuple[str, bytes]:
     """Join with the code as a new person: (browser map password, iPhone file)."""
-    status, url, page, problem = submit(base, link, callsign, code)
+    status, url, page, problem = submit(base, link, callsign, code, phone)
     if status != 200:
         raise RuntimeError(f"HTTP {status}: {problem}")
+    found = tuple(re.findall(r'class="card step" id=step-(\w+)', page))
+    if found != PATH_STEPS:
+        raise RuntimeError(f"the page after the form has the steps {found}")
     file = re.search(r'href="([^"]+/iphone\.zip)"', page)
     secret = re.search(r"id=map-password>([^<]+)<", page)
     if not file or not secret:
@@ -438,6 +449,43 @@ def join_with_code(base: str, link: str, callsign: str, code: str) -> tuple[str,
     if status != 200:
         raise RuntimeError(f"the file: HTTP {status}")
     return html.unescape(secret[1]), data
+
+
+def joined_again(phone: Browser, link: str, name: str) -> str:
+    """Check that the same browser, back on the join page, is shown who joined."""
+    status, _, page = phone.ask(link)
+    text = page.decode()
+    if status != 200 or f"You joined as {name}" not in text or "name=once" in text:
+        raise RuntimeError(f"HTTP {status}, not the page for someone who joined")
+    return ""
+
+
+def ots_pages_lead_to_ours(base: str) -> str:
+    """Check that OpenTAKServer's own pages send a participant's browser to ours."""
+    for page, ours in (("/login", "/join/"), ("/dashboard", "/join/"),
+                       ("/video_streams", "/map?participant=1")):  # fmt: skip
+        status, url, _ = Browser(base).ask(page)
+        if not url.endswith(ours):
+            raise RuntimeError(f"{page} opened {url} (HTTP {status})")
+    return ""
+
+
+def map_seen(base: str, go: str, domain: str) -> str:
+    """Ask for a tile as a TAK app does, then wait for the MULE to have seen it."""
+    _, _, page = Browser(base).ask(go + "join.html")
+    found = re.search(r'href="/sources/([a-z0-9-]+)\.xml"', page.decode())
+    if not found:
+        return "no maps on this node"
+    with contextlib.suppress(urllib.error.URLError):
+        urllib.request.urlopen(
+            f"http://maps.{domain}/tiles/{found[1]}/1/0/0", timeout=10
+        ).close()
+    for _ in range(12):  # nginx writes it within 5 s; ftx_go reads every 10 s
+        told = json.loads(Browser(base).ask("/phone.json")[2])
+        if told.get("map"):
+            return ""
+        time.sleep(2.5)
+    raise RuntimeError("the MULE did not see the map tile asked for")
 
 
 def refused(base: str, link: str, callsign: str, code: str, why: str) -> str:
@@ -527,6 +575,13 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
 
         return run
 
+    def offers_map() -> str:
+        # BB-131: a phone on TAK gets both, not a redirect to the map alone.
+        _, url, page = Browser(base).ask(go)
+        if b"/map?participant=1" not in page or b"join.html" not in page:
+            raise RuntimeError(f"opened {url} without both ways")
+        return url
+
     if on_tak_already():
         # Its radio gateway is a TAK client, so the page rightly opens the map.
         report.note("new phone to the join steps: not checked, this node is on TAK")
@@ -557,6 +612,7 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
 
     try:
         people, files, phones = {}, {}, {}
+        browsers: dict[str, Browser] = {}
         report.attempt(
             "a wrong code is refused",
             lambda: refused(base, link, typed[0], "AAAA-AAAA", "not right"),
@@ -567,8 +623,9 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
             def sign_up(name: str = name) -> str:
                 # As a person types: a capital, a space for "_", a lower-case code.
                 spoken = name.capitalize().replace("_", " ")
+                browsers[name] = Browser(base)
                 made[name], files[name] = join_with_code(
-                    base, link, spoken, code.lower()
+                    base, link, spoken, code.lower(), browsers[name]
                 )
                 return ""
 
@@ -579,9 +636,21 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
 
             if report.attempt(f"{short} joins with the code and gets a file", sign_up):
                 report.attempt(f"{short} can sign in to the browser map", sign_in)
+                report.attempt(
+                    f"{short}'s browser, back on the join page, is shown who joined",
+                    lambda name=name: joined_again(browsers[name], link, name),
+                )
         report.attempt(
             "a callsign in use is refused",
             lambda: refused(base, link, typed[0], code, "taken"),
+        )
+        report.attempt(
+            "OpenTAKServer's own pages lead a participant to ours",
+            lambda: ots_pages_lead_to_ours(base),
+        )
+        report.attempt(
+            "the MULE sees the map asked for, for the steps page",
+            lambda: map_seen(base, go, domain),
         )
         if len(people) < 2:
             return
@@ -648,7 +717,8 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
                 "a message typed before the first position arrives",
                 reader.hears(text, 12),
             )
-            report.attempt("the common page now opens the web map", page_is("/map"))
+            report.attempt("the common page now offers the map and still the join",
+                           offers_map)  # fmt: skip
         for phone in live:
             if phone.link:
                 phone.link.close()

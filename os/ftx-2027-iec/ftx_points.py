@@ -799,6 +799,15 @@ TIERS = {
 }
 BY_ID = {layer.ident: layer for layer in LAYERS}
 
+#: Words one list puts in a hospital's name and another leaves out: on an iPhone,
+#: 2026-12-29, one campus had a pin as a "Medical Center" and another as a
+#: "Hospital" (B-72). Compared without them, near names make one pin.
+_HOSPITAL_WORDS = frozenset(
+    "hospital hospitals medical health healthcare campus system".split()
+)
+#: The kinds whose names are compared that way, and the words left out.
+NEARLY_SAME = {"hospitals": _HOSPITAL_WORDS}
+
 
 @dataclass(frozen=True)
 class Place:
@@ -1221,10 +1230,17 @@ def from_overture(asked: Iterable[Layer], box: Box, fetch: Fetch) -> Found:
 
 
 @functools.cache
-def _words(name: str) -> frozenset[str]:
-    """Return what in a name tells it from others of its kind."""
+def _words(name: str, also: frozenset[str] = frozenset()) -> frozenset[str]:
+    """Return what in a name tells it from others of its kind.
+
+    With ``also``, those words are left out too, and "St" is read as "Saint", as
+    a hospital's name is written either way (NEARLY_SAME).
+    """
     plain = name.casefold().replace("'", "").replace("\u2019", "")
-    return frozenset(w for w in re.findall(r"[^\W\d_]+", plain) if w not in _COMMON)
+    words = re.findall(r"[^\W\d_]+", plain)
+    if also:
+        words = ["saint" if w == "st" else w for w in words]
+    return frozenset(w for w in words if w not in _COMMON and w not in also)
 
 
 def _metres(a: Place, b: Place) -> float:
@@ -1232,8 +1248,8 @@ def _metres(a: Place, b: Place) -> float:
     return math.hypot(a.lat - b.lat, east) * METRES_PER_DEGREE
 
 
-def _same(a: Place, b: Place) -> bool:
-    """Say whether two lists mean one place."""
+def _same(a: Place, b: Place, kind: str = "") -> bool:
+    """Say whether two lists mean one place of a kind."""
     source, other = (p.ident.split(":")[0] for p in (a, b))
     if source == other != "overture":
         return a.ident == b.ident  # a list knows its own entries apart
@@ -1243,11 +1259,29 @@ def _same(a: Place, b: Place) -> bool:
     one, two = _words(a.name), _words(b.name)
     if not one or not two:
         return apart <= SAME_UNNAMED_M
-    return one <= two or two <= one
+    if one <= two or two <= one:
+        return True
+    also = NEARLY_SAME.get(kind)
+    if not also:
+        return False
+    # B-72: the same hospital under two names, so long as each keeps a word of
+    # its own: "Medical Center" alone names no hospital.
+    one, two = _words(a.name, also), _words(b.name, also)
+    return bool(one and two) and (one <= two or two <= one)
 
 
-def _joined(first: list[Place], second: list[Place]) -> list[Place]:
-    """Add to one list what a second has that is not on it already."""
+def _fuller(name: str, than: str) -> bool:
+    """Whether a name says more than another: more words, or else more letters."""
+    words = len(re.findall(r"[^\W_]+", name)), len(re.findall(r"[^\W_]+", than))
+    return words[0] > words[1] or (words[0] == words[1] and len(name) > len(than))
+
+
+def _joined(first: list[Place], second: list[Place], kind: str = "") -> list[Place]:
+    """Add to one list what a second has that is not on it already.
+
+    A place on both keeps the first list's ID, credit and details. For a kind
+    in NEARLY_SAME it takes the fuller of the two names (B-72).
+    """
     out = list(first)
     cells: dict[tuple[int, int], list[int]] = {}
 
@@ -1260,13 +1294,16 @@ def _joined(first: list[Place], second: list[Place]) -> list[Place]:
         y, x = cell(p)
         near = (i for a in (-1, 0, 1) for b in (-1, 0, 1)
                 for i in cells.get((y + a, x + b), ()))  # fmt: skip
-        i = next((i for i in near if _same(p, out[i])), None)
+        i = next((i for i in near if _same(p, out[i], kind)), None)
         if i is None:
             cells.setdefault((y, x), []).append(len(out))
             out.append(p)
-        elif NOT_FOR_DRINKING in p.details and NOT_FOR_DRINKING not in out[i].details:
+            continue
+        if NOT_FOR_DRINKING in p.details and NOT_FOR_DRINKING not in out[i].details:
             details = (*out[i].details, NOT_FOR_DRINKING)
             out[i] = dataclasses.replace(out[i], details=details)
+        if kind in NEARLY_SAME and _fuller(p.name, out[i].name):
+            out[i] = dataclasses.replace(out[i], name=p.name)
     return out
 
 
@@ -1280,8 +1317,9 @@ def gather(
     """Return each kind's places in the box, and why for each that failed.
 
     Every list a kind has is asked, and a place on several shows once, as the
-    first of them has it. A kind in both answers is second best: a list of its
-    failed, so it may be incomplete.
+    first of them has it, but for a hospital's name: the fullest (B-72). A kind
+    in both answers is second best: a list of its failed, so it may be
+    incomplete.
     """
     asked, done = set(wanted), 0
     layers = [layer for layer in LAYERS if layer.ident in asked]
@@ -1310,7 +1348,7 @@ def gather(
         except BAD_ANSWER as e:
             lost(ident, e)
             return False
-        found[ident] = _joined(found[ident], places) if found[ident] else places
+        found[ident] = _joined(found[ident], places, ident) if found[ident] else places
         return True
 
     def fall_back(layer: Layer) -> None:
@@ -1346,7 +1384,7 @@ def gather(
                 lost(ident, e, f"{title}: ")
             continue
         for ident, places in answer.items():
-            found[ident] = _joined(found[ident], places)
+            found[ident] = _joined(found[ident], places, ident)
     for layer in layers:
         # A kind with no federal list has not tried its backup.
         if layer.ident in failed and not found[layer.ident] and not layer.services:

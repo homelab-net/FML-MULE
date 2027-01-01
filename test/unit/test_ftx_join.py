@@ -333,3 +333,166 @@ def test_only_the_persons_page_may_call_the_server(node: SimpleNamespace) -> Non
         c.request("GET", path)
         policy = c.getresponse().getheader("Content-Security-Policy") or ""
         assert ("connect-src 'self'" in policy) is may
+
+
+def _get(node: SimpleNamespace, path: str, cookie: str = "") -> tuple[int, str, str]:
+    """Return (status, the cookie it sets, page)."""
+    c = http.client.HTTPConnection("127.0.0.1", node.port, timeout=5)
+    c.request("GET", path, headers={"Cookie": cookie} if cookie else {})
+    r = c.getresponse()
+    return r.status, r.getheader("Set-Cookie") or "", r.read().decode()
+
+
+def test_a_browser_that_joined_is_shown_who_not_an_empty_form(
+    node: SimpleNamespace,
+) -> None:
+    """BB-132: going back to the join page offered the form again."""
+    code = node.wiz.sign_up.turn_on()
+    link = ask(node, "POST", "/join/", {**FORM, "code": code})[1]
+    _, set_cookie, _ = _get(node, link)
+    cookie = set_cookie.split(";")[0]
+    assert cookie.startswith(su.ftx_person.JOINED_COOKIE + "=rescue_12/")
+    assert all(a in set_cookie for a in ("Secure", "HttpOnly", "SameSite=Lax"))
+    status, _, page = _get(node, "/join/", cookie)
+    assert status == 200 and "You joined as rescue_12" in page
+    assert "action=/join/" not in page and f'href="{link}"' in page
+    assert "id=phone-check" in page and 'data-path="rescue_12"' in page
+    # Someone else on this browser still can.
+    status, _, page = _get(node, "/join/?again=1", cookie)
+    assert status == 200 and "<form" in page
+    # Once the link has ended, the page says so and still shows the checks.
+    node.wiz.links.clock = lambda: 10.0**12
+    page = _get(node, "/join/", cookie)[2]
+    assert "Your link has ended" in page and link not in page
+    assert "id=phone-check" in page
+
+
+@pytest.mark.parametrize(
+    "cookie",
+    [
+        "ftxjoined=<b>x</b>/tok",
+        "ftxjoined=rescue_12",
+        "other=rescue_12/tok",
+        "ftxjoined=a/b/c",
+    ],
+)  # fmt: skip
+def test_a_cookie_not_made_here_shows_the_form(
+    node: SimpleNamespace, cookie: str
+) -> None:
+    node.wiz.sign_up.turn_on()
+    status, _, page = _get(node, "/join/", cookie)
+    assert status == 200 and "<form" in page and "You joined" not in page
+
+
+def test_a_browser_that_joined_is_shown_who_while_joining_is_off(
+    node: SimpleNamespace,
+) -> None:
+    """OpenTAKServer's sign-in leads here (nginx-ots.conf), joining on or off."""
+    code = node.wiz.sign_up.turn_on()
+    link = ask(node, "POST", "/join/", {**FORM, "code": code})[1]
+    cookie = _get(node, link)[1].split(";")[0]
+    node.wiz.sign_up.turn_off()
+    status, _, page = _get(node, "/join/", cookie)
+    assert status == 200 and "You joined as rescue_12" in page
+    assert "Sign in to the map" in page and 'value="rescue_12"' in page
+    assert _get(node, "/join/?again=1", cookie)[0] == 410
+    assert _get(node, "/join/")[0] == 410
+
+
+def _sign_in(page: str, status: int, stored: dict[str, str]) -> dict[str, Any]:
+    """Run the joined page's map sign-in against a stand-in for the TAK server."""
+    script = re.findall(r"<script>(.*?)</script>", page, re.S)[-1]
+    program = """
+const [script, status, stored] = JSON.parse(process.argv[1]);
+const els = {}, calls = [], handlers = {};
+const el = (i) => (els[i] ??= {value: i === "map-user" ? "rescue_12" : "pw",
+  hidden: i === "map-open", textContent: "",
+  addEventListener: (k, f) => { handlers[k] = f; }});
+globalThis.document = {getElementById: el};
+globalThis.localStorage = {getItem: (k) => (k in stored ? stored[k] : null),
+  setItem: (k, v) => { stored[k] = String(v); }};
+globalThis.fetch = async (path, o) => { calls.push(path + " " + o.body);
+  return {ok: status < 300, status}; };
+(0, eval)(script);
+(async () => { if (handlers.submit) await handlers.submit({preventDefault() {}});
+  console.log(JSON.stringify({calls, stored, said: el("map-state").textContent,
+    open: !el("map-open").hidden, form: !el("map-sign-in").hidden})); })();
+"""
+    out = subprocess.run(  # noqa: S603 (our own page)
+        [
+            str(shutil.which("node")),
+            "-e",
+            program,
+            json.dumps([script, status, stored]),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr
+    return dict(json.loads(out.stdout))
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_joined_page_signs_the_browser_in_to_the_map() -> None:
+    page = su.ftx_person.joined("rescue_12", None)
+    got = _sign_in(page, 200, {})
+    sent = json.loads(got["calls"][0].removeprefix("/api/login "))
+    assert sent["password"] == "pw"  # noqa: S105 (the stand-in's typed text)
+    assert got["stored"] == {"loggedIn": "true", "username": "rescue_12"}
+    assert got["open"] and not got["form"]
+    got = _sign_in(page, 400, {})
+    assert "did not work" in got["said"] and not got["open"] and got["stored"] == {}
+    got = _sign_in(page, 502, {})
+    assert "did not answer" in got["said"]
+
+
+def test_a_synthetic_phone_follows_the_path_from_the_form_to_the_layers(
+    node: SimpleNamespace, tmp_path: Path
+) -> None:
+    """Part 2's pass mark, in one process: the form, the four steps, what the MULE sees.
+
+    The real setup page makes the account and the steps; ftx_go.py, on a pretend
+    connection table and nginx's ftx-seen log, says what the phone has done.
+    """
+    spec = importlib.util.spec_from_file_location(
+        "ftx_go", ROOT / "os" / "ftx-2027-iec" / "ftx_go.py"
+    )
+    assert spec is not None and spec.loader is not None
+    go_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(go_module)
+    code = node.wiz.sign_up.turn_on()
+    link = ask(node, "POST", "/join/", {**FORM, "code": code})[1]
+    page = ask(node, "GET", link, agent="iPhone")[2]
+    steps = re.findall(r'class="card step" id=step-(\w+)', page)
+    assert steps == ["connect", "map", "layers", "check"]
+    (tmp_path / "node.json").write_text(
+        json.dumps(
+            {"role": "authority", "address": "10.77.0.1", "authority": "10.77.0.1",
+             "domain": "ftx.lan"}
+        )
+    )  # fmt: skip
+    seen = tmp_path / "ftx-seen.log"
+    seen.write_text("")
+    table = [
+        "  sl  local_address rem_address   st\n   0: 00000000:1F99 00000000:0000 0A\n"
+    ]
+    go = go_module.Go(
+        tmp_path / "node.json",
+        tmp_path / "setup-mode",
+        lambda: table[0],
+        seen_log=seen,
+        positions=tmp_path,
+    )
+    phone = "10.77.1.50"
+    told = go.phone(phone)
+    assert (told["tak"], told["map"], told["layers"]) == ("never", False, False)
+    # 1. The app connects with the file (10.77.1.50 in /proc/net/tcp's own order).
+    table[0] += "   1: 01004D0A:1F99 32014D0A:D431 01\n"
+    (tmp_path / f"{phone}{go_module.FIX}").touch()
+    # 2. and 3. It asks for the map, and the layer file is taken (nginx's lines).
+    seen.write_text(f"{phone} tiles\n{phone} layers\n")
+    told = go.phone(phone)
+    assert told["tak"] == "on" and told["position"] and told["map"] and told["layers"]
+    # 4. is the person's: the page asks them to say that someone answered.
+    assert "Someone answered" in page

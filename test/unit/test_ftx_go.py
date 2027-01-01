@@ -62,6 +62,7 @@ class Bench:
             lambda: self.now,
             tmp / "phones.json",
             lambda _host, phone: phone in self.host_list,
+            seen_log=tmp / "ftx-seen.log",
         )
 
 
@@ -199,7 +200,10 @@ def test_setup_mode_tells_the_address_and_lets_the_phone_through(
 def test_the_common_page_redirects(ask: Ask, bench: Bench) -> None:
     assert ask("/", IPHONE)[:2] == (302, JOIN)
     bench.table += CONNECTED
-    assert ask("/", IPHONE)[:2] == (302, MAP)
+    # BB-131: on TAK, the map is offered, and joining is still one tap away.
+    status, _, body = ask("/", IPHONE)
+    assert status == 200 and f'href="{MAP}"'.encode() in body
+    assert f'href="{JOIN}"'.encode() in body
 
 
 def test_the_old_join_address_leads_to_the_secure_one(ask: Ask, bench: Bench) -> None:
@@ -225,13 +229,14 @@ def test_a_phone_is_told_how_far_it_has_come(
 
     bench.go.positions = tmp_path / "phones"
     bench.go.positions.mkdir()
-    assert told() == {"server": True, "tak": "never", "position": False}
+    nothing = {"map": False, "layers": False}
+    assert told() == {"server": True, "tak": "never", "position": False} | nothing
     bench.table += CONNECTED
-    assert told() == {"server": True, "tak": "on", "position": False}
+    assert told() == {"server": True, "tak": "on", "position": False} | nothing
     (bench.go.positions / PHONE).write_text("uid-1")
     assert told()["position"] is False  # known, but it has not said where it is
     (bench.go.positions / f"{PHONE}{g.FIX}").touch()
-    assert told() == {"server": True, "tak": "on", "position": True}
+    assert told() == {"server": True, "tak": "on", "position": True} | nothing
     # Another phone learns nothing about this one.
     assert told("10.77.1.51")["tak"] == "never"
     # A made-up address must not become a path.
@@ -239,8 +244,63 @@ def test_a_phone_is_told_how_far_it_has_come(
     bench.table = HEAD + LISTENING
     bench.now += g.RECENT_S - 1
     # Perhaps only paused behind the browser: not "connected", nor lost.
-    assert told() == {"server": True, "tak": "recent", "position": True}
+    assert told() == {"server": True, "tak": "recent", "position": True} | nothing
     bench.now += 2
-    assert told() == {"server": True, "tak": "before", "position": False}
+    assert told() == {"server": True, "tak": "before", "position": False} | nothing
     bench.table = HEAD
     assert told()["server"] is False
+
+
+def test_the_map_and_layer_steps_are_seen_once_this_node_served_them(
+    tmp_path: Path,
+) -> None:
+    """Part 2: the node checks what it can see, from nginx's ftx-seen log."""
+    log = tmp_path / "ftx-seen.log"
+    log.write_text(f"{PHONE} tiles\n")  # before this program started: not news
+    bench = Bench(tmp_path)
+
+    def phone(address: str = PHONE) -> tuple[object, object]:
+        told = bench.go.phone(address)
+        return told["map"], told["layers"]
+
+    assert phone() == (False, False)
+    with log.open("a") as f:
+        f.write(f"{PHONE} tiles\n10.77.1.51 layers\nnot-an-address tiles\n")
+        f.write(f"{PHONE} secrets\n{PHONE} lay")  # a line nginx is still writing
+    assert phone() == (True, False)
+    assert phone("10.77.1.51") == (False, True)
+    assert phone("not-an-address") == (False, False)
+    with log.open("a") as f:
+        f.write("ers\n")
+    assert phone() == (True, True)
+    # A day later it is forgotten, as a connection is.
+    bench.now += g.KNOWN_S + 1
+    assert phone() == (False, False)
+
+
+def test_a_rotated_seen_log_is_read_from_its_start(tmp_path: Path) -> None:
+    log = tmp_path / "ftx-seen.log"
+    log.write_text("10.77.1.9 tiles\n" * 50)
+    bench = Bench(tmp_path)
+    bench.go.sample()
+    log.rename(tmp_path / "ftx-seen.log.1")  # logrotate, then nginx opens a new one
+    log.write_text(f"{PHONE} layers\n")
+    assert bench.go.phone(PHONE)["layers"] is True
+    # A log that was missing at the start is read whole once it is there.
+    later = tmp_path / "later"
+    later.mkdir()
+    other = Bench(later)
+    other.go.sample()
+    (later / "ftx-seen.log").write_text(f"{PHONE} tiles\n")
+    assert other.go.phone(PHONE)["map"] is True
+
+
+def test_what_a_phone_fetched_is_kept_over_a_restart(tmp_path: Path) -> None:
+    log = tmp_path / "ftx-seen.log"
+    log.write_text("")
+    bench = Bench(tmp_path)
+    bench.go.sample()
+    log.write_text(f"{PHONE} tiles\n")
+    assert bench.go.phone(PHONE)["map"] is True
+    again = Bench(tmp_path)
+    assert again.go.phone(PHONE)["map"] is True

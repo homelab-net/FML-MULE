@@ -19,7 +19,7 @@ import os
 import re
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
@@ -101,11 +101,14 @@ def export(
     out: Path,
     share: Callable[[Path], None],
     share_folder: Callable[[Path], None],
+    extra: Iterable[tuple[str, Path]] = (),
 ) -> list[dict[str, Any]]:
     """List the host's uploads and keep a copy of each for the wizard to serve.
 
     A file whose size and time have not changed is not read again. Links are
-    not followed, as in the snapshot's archive.
+    not followed, as in the snapshot's archive. ``extra`` adds other files the
+    standby copies the same way, each under the path given, such as the
+    administrator's own package (ftx_own_package.for_standby).
     """
     source, folder = ots_home / FOLDER, out / FOLDER
     folder.mkdir(parents=True, exist_ok=True)
@@ -114,11 +117,15 @@ def export(
         (e["path"], e["size"], e.get("mtime_ns")): e["sha256"]
         for e in _entries(out / LIST)
     }
+    found = [
+        (path.relative_to(source).as_posix(), path)
+        for path in (sorted(source.rglob("*")) if source.is_dir() else [])
+    ]
     listed = []
-    for path in sorted(source.rglob("*")) if source.is_dir() else []:
+    for name, path in [*found, *extra]:
         if path.is_symlink() or not path.is_file():
             continue
-        name, stat = path.relative_to(source).as_posix(), path.stat()
+        stat = path.stat()
         digest = known.get((name, stat.st_size, stat.st_mtime_ns))
         if digest is None or not (folder / digest).is_file():
             new = folder / "copying"
@@ -232,17 +239,20 @@ def _fetch(
         pending.unlink(missing_ok=True)
 
 
-def restore(replica: Path, target: Path) -> int | None:
+def restore(replica: Path, target: Path, skip: str = "") -> int | None:
     """Build the host's uploads folder in target from what was copied.
 
     Returns how many listed files are missing or damaged, or None if this copy
     has no list: it came from a host whose snapshot still holds the uploads.
+    Paths that start with ``skip`` are another folder's (taken()).
     """
     if not (replica / LIST).exists():
         return None
     missing = 0
     target.mkdir(parents=True, exist_ok=True)
     for entry in _entries(replica / LIST):
+        if skip and entry["path"].startswith(skip):
+            continue
         source = replica / FOLDER / entry["sha256"]
         if not source.is_file() or _digest(source) != entry["sha256"]:
             missing += 1
@@ -251,3 +261,20 @@ def restore(replica: Path, target: Path) -> int | None:
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, path)
     return missing
+
+
+def taken(replica: Path, prefix: str) -> dict[str, Path]:
+    """Return the standby's whole copies of the listed files under ``prefix``.
+
+    Keyed by the path the host listed. A missing or damaged copy is left out.
+    """
+    out = {}
+    for entry in _entries(replica / LIST):
+        source = replica / FOLDER / entry["sha256"]
+        if (
+            entry["path"].startswith(prefix)
+            and source.is_file()
+            and _digest(source) == entry["sha256"]
+        ):
+            out[entry["path"]] = source
+    return out

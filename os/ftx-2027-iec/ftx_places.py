@@ -242,9 +242,42 @@ def install(
         "asked": str(req.get("asked", "")),
         "area": area,
         "layers": [entry for entry, _ in entries],
+        "notes": _notes(req, old),
     }
     _publish(listed, entries, folder)
     return listed
+
+
+def _notes(req: dict[str, Any], old: dict[str, Any] | None) -> bool:
+    """Whether ATAK and WinTAK get places with notes (set_notes).
+
+    A set from the host, or the administrator's switch, says so itself; a new
+    download keeps what was chosen. Anything but true is off.
+    """
+    if "notes" in req or "made" in req:
+        return req.get("notes") is True
+    return bool(old and old.get("notes") is True)
+
+
+def set_notes(
+    on: bool, folder: Path = FOLDER, clock: Callable[[], float] = time.time
+) -> dict[str, Any]:
+    """As root: offer ATAK and WinTAK one package of markers for each kind, or not.
+
+    Places with notes are off until the administrator turns them on (Program
+    Owner, 2026-12-30). The set is written again as a newer one, so the other
+    nodes copy the choice with it (sync). Its files do not change.
+    """
+    old = read_set(folder)
+    if old is None:
+        raise PlacesError("there are no places on this MULE yet")
+    files = {}
+    for e in old["layers"]:
+        if "file" in e:
+            text = (folder / CURRENT / e["file"]).read_text("utf-8")
+            files[e["id"]] = text
+    req = {key: old[key] for key in ("asked", "area", "layers")}
+    return install(req | {"files": files, "notes": on is True}, folder, clock)
 
 
 def _older(
@@ -405,6 +438,41 @@ def line(entry: dict[str, Any]) -> str:
     return "did not download; none here"
 
 
+def _all_in_one() -> str:
+    """Say how ATAK takes every kind in one file, as KML layers (the default)."""
+    return (
+        "<details><summary>Android, ATAK</summary><ol>"
+        f'<li><a href="{PACKAGE}">Download all places</a>, one file. '
+        "If Chrome says it cannot be downloaded securely, tap <b>Keep</b>.</li>"
+        "<li>In Chrome, tap the three dots, then <b>Downloads</b>. Beside "
+        f"<b>{PACKAGE}</b>, tap the three dots, <b>Share</b>, then <b>ATAK</b>.</li>"
+        "<li>Show or hide each kind in the overlay list.</li></ol></details>"
+    )
+
+
+def _with_notes(takes: str) -> str:
+    """Say how ATAK and WinTAK take one package of markers for each kind.
+
+    The same packages as iTAK's (markers()), so a place is a point a person can
+    add a note to. Only once the administrator turns places with notes on.
+    """
+    return (
+        "<details><summary>Android, ATAK</summary><ol>"
+        "<li>Tap a kind below. If Chrome says it cannot be downloaded securely, "
+        "tap <b>Keep</b>.</li>"
+        "<li>In Chrome, tap the three dots, then <b>Downloads</b>. Beside the "
+        "file, tap the three dots, <b>Share</b>, then <b>ATAK</b>.</li>"
+        "<li>Repeat for each kind you need. Each kind is a package of its own.</li>"
+        f"</ol>{takes}</details>"
+        "<details><summary>Windows, WinTAK</summary><ol>"
+        "<li>Download a kind below.</li>"
+        "<li>In WinTAK open the menu, <b>Import Manager</b>, <b>Import Files</b>, "
+        "and pick the file.</li>"
+        "<li>Repeat for each kind you need. Each kind is a package of its own.</li>"
+        f"</ol>{takes}</details>"
+    )
+
+
 def page(listed: dict[str, Any]) -> str:
     """Return the page a phone takes the places from: how first, then what."""
     by_id, takes, about = ftx_points.BY_ID, "", ""
@@ -436,13 +504,8 @@ def page(listed: dict[str, Any]) -> str:
         "<li>Repeat for each kind you need. Each is one import, so take a few.</li>"
         "<li>Show or hide each under <b>Layers</b>, <b>Packages</b>.</li></ol>"
         f"{takes}</details>"
-        "<details><summary>Android, ATAK</summary><ol>"
-        f'<li><a href="{PACKAGE}">Download all places</a>, one file. '
-        "If Chrome says it cannot be downloaded securely, tap <b>Keep</b>.</li>"
-        "<li>In Chrome, tap the three dots, then <b>Downloads</b>. Beside "
-        f"<b>{PACKAGE}</b>, tap the three dots, <b>Share</b>, then <b>ATAK</b>.</li>"
-        "<li>Show or hide each kind in the overlay list.</li></ol></details>"
-        "<details><summary>Good to know</summary><ul>"
+        + (_with_notes(takes) if listed.get("notes") is True else _all_in_one())
+        + "<details><summary>Good to know</summary><ul>"
         "<li>On an iPhone a green circle with a number is several places close "
         "together. Tap it to list them, or zoom in.</li>"
         "<li>Tap a place for its address and where it was listed.</li>"

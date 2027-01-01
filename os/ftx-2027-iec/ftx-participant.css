@@ -11,6 +11,12 @@
         --line: #33453c; --acc: #7cd0a9; --chip: #23332b; --blaze: #ff7a2e;
     }
 }
+/* The TAK-style map (B-111): dark always, as TAK apps are, whatever the phone says. */
+.ftx-participant-map.ftx-tak-map {
+    --bg: #101a15; --card: #192620; --ink: #e9f0eb; --sub: #aabab1;
+    --line: #33453c; --acc: #7cd0a9; --chip: #23332b; --blaze: #ff7a2e;
+    color-scheme: dark;
+}
 
 /* Panels as the administrator's map shows them. */
 .ftx-tool { background: white; color: #202124; max-width: min(78vw, 300px); }
@@ -84,6 +90,7 @@
 @media (prefers-color-scheme: dark) {
     .ftx-participant-map .leaflet-control-layers-toggle { filter: invert(.85); }
 }
+.ftx-participant-map.ftx-tak-map .leaflet-control-layers-toggle { filter: invert(.85); }
 .ftx-participant-map .leaflet-control-layers-expanded { padding: 6px 14px; }
 .ftx-participant-map .leaflet-control-layers label {
     display: flex;
@@ -182,6 +189,7 @@
 }
 .ftx-participant-map .ftx-tool.ftx-chat { order: 1; }
 .ftx-participant-map .ftx-tool.ftx-live { order: 3; }
+.ftx-participant-map .ftx-tool.ftx-voice { order: 4; }
 .ftx-participant-map .ftx-tool summary {
     flex-direction: column;
     justify-content: center;
@@ -313,3 +321,140 @@
 .ftx-participant-map .ftx-live-buttons { display: grid; gap: 8px; }
 .ftx-participant-map .ftx-live-buttons button { min-height: 48px; font-size: 16px; }
 .ftx-participant-map .ftx-tool.ftx-live[open] .ftx-tool-panel { max-height: 70dvh; }
+
+/* Push-to-talk voice: the button shows once the administrator turned it on. A dot
+   while this browser listens. The hold button takes the whole touch: no text to
+   select, no menu on a long press, no scrolling. */
+.ftx-participant-map.ftx-can-voice .ftx-voice { display: block; }
+.ftx-participant-map .ftx-voice[data-live="true"] summary::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    left: calc(50% + 12px);
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--blaze);
+}
+.ftx-participant-map .ftx-voice p.ftx-live-note { color: var(--sub); font-size: 15px; }
+.ftx-participant-map .ftx-tool-panel button.ftx-hold {
+    min-height: 96px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+.ftx-participant-map .ftx-tool-panel button.ftx-hold[aria-pressed="true"] {
+    outline: 3px solid var(--blaze);
+    outline-offset: 2px;
+}
+
+/* The TAK-style map (B-111 to B-114), shown only while the setup page's switch is on.
+   The map itself is dimmed a little, so the people and the boxes stand out. */
+.ftx-participant-map.ftx-tak-map .leaflet-tile-pane { filter: brightness(.8); }
+.ftx-participant-map .ftx-north {
+    width: 44px;
+    height: 44px;
+    box-sizing: border-box;
+    padding-top: 18px;
+    font: 700 15px/20px system-ui, sans-serif;
+    text-align: center;
+    position: relative;
+}
+/* The red point of a compass needle above the N. */
+.ftx-participant-map .ftx-north::before {
+    content: "";
+    position: absolute;
+    top: 5px;
+    left: 50%;
+    margin-left: -6px;
+    border: 6px solid transparent;
+    border-top: 0;
+    border-bottom: 11px solid var(--blaze);
+}
+.ftx-participant-map .leaflet-bottom.leaflet-left .leaflet-control.ftx-centre {
+    flex: 1 1 140px;
+    padding: 8px 12px;
+    font: 14px/1.35 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+.ftx-participant-map .leaflet-bottom.leaflet-left .leaflet-control.ftx-own {
+    flex: 1 1 170px;
+    padding: 8px 12px;
+    font: 14px/1.35 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    border-left: 5px solid #1677d2;
+}
+.ftx-participant-map .ftx-own p { margin: 0; }
+.ftx-participant-map .ftx-own b { font-size: 16px; }
+.ftx-participant-map .ftx-own .ftx-on { color: var(--acc); }
+.ftx-participant-map .ftx-own .ftx-off { color: var(--blaze); }
+.ftx-participant-map .ftx-tool.ftx-people { order: 5; }
+.ftx-participant-map.ftx-tak-map .ftx-people { display: block; }
+.ftx-participant-map .ftx-people-list { margin: 0; padding: 0; list-style: none; }
+.ftx-participant-map .ftx-people-list li.ftx-empty { padding: 6px 0; color: var(--sub); }
+.ftx-participant-map .ftx-tool-panel .ftx-people-list button {
+    display: grid;
+    grid-template-columns: 20px 1fr;
+    column-gap: 10px;
+    align-items: center;
+    width: 100%;
+    margin-bottom: 6px;
+    text-align: left;
+    color: var(--ink);
+}
+.ftx-participant-map .ftx-people-list small { grid-column: 2; color: var(--sub); font: 14px system-ui, sans-serif; }
+.ftx-participant-map .ftx-swatch {
+    grid-row: span 2;
+    width: 18px;
+    height: 18px;
+    border: 1px solid #000;
+    border-radius: 50%;
+}
+.ftx-participant-map .leaflet-bottom.leaflet-left .leaflet-control.ftx-card[hidden] { display: none; }
+.ftx-participant-map .leaflet-bottom.leaflet-left .leaflet-control.ftx-card {
+    position: fixed;
+    bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+    left: max(12px, env(safe-area-inset-left));
+    z-index: 1001;
+    width: min(320px, calc(100vw - 24px));
+    box-sizing: border-box;
+    margin: 0;
+    padding: 12px;
+    font: 16px/1.45 system-ui, sans-serif;
+    box-shadow: 0 3px 16px #0004;
+    border-radius: 18px;
+}
+.ftx-participant-map .ftx-card p { margin: 4px 0; }
+.ftx-participant-map .ftx-card-name { font-size: 18px; }
+.ftx-participant-map .ftx-card-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.ftx-participant-map .ftx-card-buttons button {
+    min-height: 44px;
+    padding: 8px 12px;
+    color: var(--acc);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    font: 600 16px system-ui, sans-serif;
+}
+.ftx-participant-map .ftx-card-buttons button.ftx-main {
+    grid-column: 1 / -1;
+    min-height: 48px;
+    color: var(--card);
+    background: var(--acc);
+    border-color: var(--acc);
+}
+.ftx-participant-map .ftx-card-buttons [hidden] { display: none; }
+.ftx-participant-map .ftx-card :focus-visible { outline: 3px solid var(--blaze); outline-offset: 2px; }
+.ftx-participant-map .ftx-switches {
+    margin: 0;
+    padding: 4px 0 0;
+    border: 0;
+    border-top: 1px solid var(--line);
+}
+.ftx-participant-map .ftx-switches legend { padding: 6px 0 0; font: 600 14px system-ui, sans-serif; color: var(--sub); }
+/* The base maps' own choices too, so each can be tapped (WCAG 2.2, 2.5.8). */
+.ftx-participant-map.ftx-tak-map .leaflet-control-layers input,
+.ftx-participant-map .ftx-switches input { width: 24px; height: 24px; margin: 0 8px 0 0; accent-color: var(--acc); }
+.ftx-participant-map .ftx-tak-person { background: none; border: 0; }
+.ftx-participant-map .ftx-self { background: none; border: 0; }
