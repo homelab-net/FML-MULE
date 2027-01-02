@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 import socket
+import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -524,3 +526,20 @@ def test_the_host_says_which_extras_are_on_and_an_access_node_does_not(
     for role, said in (("authority", True), ("access", False)):
         out = st.write({"node": "x", "role": role}, [], tmp_path / role)
         assert ("extras" in json.loads(out.read_text())) is said
+
+
+@pytest.mark.parametrize("role", ["authority", "access"])
+def test_it_runs_where_install_sh_puts_it(tmp_path: Path, role: str) -> None:
+    """Found on a virtual node, 2027-01-01: alone there, it could not import."""
+    (tmp_path / "repo").symlink_to(ROOT)
+    shutil.copy(ROOT / "os/ftx-2027-iec/ftx_status.py", tmp_path)
+    code = (
+        "import ftx_status as s; from pathlib import Path; s.PULL_TIMER = Path('/');"
+        f"node = {{'node': 'x', 'role': '{role}', 'lora': True}};"
+        "s.write(node, s.standby_rows(node, []), Path('out'))"
+    )
+    command = [sys.executable, "-c", code]
+    subprocess.run(command, cwd=tmp_path, check=True)  # noqa: S603 - our own code
+    found = json.loads((tmp_path / "out/status.json").read_text())
+    assert ("extras" in found) is (role == "authority")
+    assert bool(found["checks"]) is (role == "access")

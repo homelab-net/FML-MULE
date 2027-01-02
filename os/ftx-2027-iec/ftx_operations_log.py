@@ -124,7 +124,7 @@ def changes(
         text = (
             "TAK data can be read again. What happened since it stopped may be missing"
             if new["database"]
-            else "TAK data can't be read: people, emergencies and messages aren't logged"
+            else "TAK data can't be read: people and messages aren't logged"
         )
         found.append({"kind": "log", "text": text})
     return found

@@ -36,6 +36,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "repo" if (HERE / "repo").is_dir() else HERE.parents[1]))
 from mule.sysfs import NETWORK_ROOT, network_modules  # noqa: E402
 
+# install.sh puts this file alone in /opt/fml-ftx; the others stay in the repo there.
+OTHERS = HERE / "repo/os/ftx-2027-iec"
+sys.path.insert(1, str(OTHERS if OTHERS.is_dir() else HERE))
+
 #: The OpenTAKServer SSL CoT port participants connect to (OTS default,
 #: OTS_SSL_STREAMING_PORT in opentakserver/defaultconfig.py at 1.8.4).
 OTS_SSL_PORT = 8089
