@@ -298,6 +298,21 @@ ots_patch() {
   mv "$sums.new" "$sums"
 }
 
+# Debian updates itself just after its first start, and apt stops at once while it does
+# (BB-196). apt-get(8) can wait for dpkg's lock, but "update" does not wait for its own.
+apt_update() {
+  tries=0
+  until said=$(LC_ALL=C apt-get update -q 2>&1); do
+    printf '%s' "$said" | grep -q "Could not get lock" || break
+    [ "$tries" -lt 60 ] || break
+    [ "$tries" -gt 0 ] || echo "Debian is updating itself. Waiting for it, up to 10 minutes."
+    tries=$((tries + 1))
+    sleep "${APT_WAIT:-10}"
+  done
+  printf '%s\n' "$said"
+  ! printf '%s' "$said" | grep -q "^E: "
+}
+
 # download FILE ADDRESS [SECONDS]. On a weak internet link one connection can slow to
 # almost nothing and stay there, while a new one is fast: below 30 kB/s for 10 s, go on
 # from there on a new one (BB-195). With no progress three times, or after 30 minutes,
@@ -396,6 +411,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ "$(id -u)" -eq 0 ] || die "run as root"
+# For every apt-get below: wait for dpkg's lock, 10 minutes at most (BB-196).
+echo 'DPkg::Lock::Timeout "600";' >/etc/apt/apt.conf.d/90fml-ftx
 if [ -n "$HALOW" ]; then
   # Wrong files stop the install here, before it changes anything.
   [ "$LAB$OFFLINE" = 00 ] || die "FML_FTX_HALOW does not go with --lab or --configure"
@@ -415,7 +432,7 @@ if [ "$STANDARD" -eq 1 ]; then
   # ftx_hardware.py asks iw which adapter can make the setup Wi-Fi. A kit has
   # installed it already; with no network it goes by the parts it knows.
   if [ -z "$KIT" ] && ! command -v iw >/dev/null 2>&1; then
-    apt-get update -q || true
+    apt_update || true
     # One package list a line: ftx_freeze.py reads the names from here for the kit.
     DEBIAN_FRONTEND=noninteractive apt-get install -y -q iw ||
       printf 'iw could not be installed: going by the parts already known\n' >&2
@@ -457,7 +474,7 @@ esac
 if [ "$OFFLINE" -eq 0 ]; then
   # With a kit, the packages were installed from its debs/ and apt has no
   # network to update from; installing what is installed needs none.
-  [ -n "$KIT" ] || apt-get update -q
+  [ -n "$KIT" ] || apt_update
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3 python3-yaml \
     python3-venv python3-qrcode python3-pil curl ca-certificates openssl unzip nginx
 fi
