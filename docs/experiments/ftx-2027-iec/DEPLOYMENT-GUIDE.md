@@ -127,7 +127,7 @@ letters or digits.
 The Wi-Fi appears about a minute before the page opens. If the page does not
 open at once, wait a minute and try again.
 **That Wi-Fi is open** (Program Owner, 2026-12-18). Join it from a phone or
-laptop, open `https://ots.ftx.lan/setup/`, accept the certificate warning, and
+laptop, open `https://mule.local/setup/`, accept the certificate warning, and
 set the Wi-Fi password (12 to 63 characters). The page offers nothing else until
 that is done. The Wi-Fi restarts locked: join again with the password and open
 the page again. Do this at once, with the node in front of you: until then
@@ -163,7 +163,7 @@ join code (step 3). The pages say **main MULE** for the TAK host and
    Without it, the standby cannot refresh its copy.
    Choose **Join by cable** on each client once it can reach the host
    (section 5): the page shows a six-digit code. On the host's setup page
-   (`https://ots.<domain>/setup/`, signed in), the waiting nodes are listed by
+   (`https://mule.local/setup/`, signed in), the waiting nodes are listed by
    address with no code under **Needs you**; type the code from the new node's
    screen and press **Approve**. The new node then fetches the deployment and its secrets from
    the host, configures itself and restarts on the same Wi-Fi. The host takes
@@ -607,7 +607,7 @@ simulated 2.7.26 radio exposed as a USB serial port; no real radio yet):
 - **Each node's own radio:** plugged in by USB before the setup button is
   pressed, it is found, set up and used as that node's gateway radio.
 - **Radios people carry, and relays:** on the administrator setup page, open
-  **Set up radios by USB** (`https://ots.ftx.lan/setup/radios`). Plug one radio in
+  **Set up radios by USB** (`https://mule.local/setup/radios`). Plug one radio in
   with a data cable, or several through a USB hub. The page finds them by itself
   and never offers the MULE's own radio. Tick the team's radios and press
   **Set up**: this replaces each one's main channel, region and radio settings.
@@ -746,7 +746,7 @@ access node's file; the installer configures both gateways.
   gateway gives (it does in ATAK's own source; not seen on a phone). Owner
   tests O-16 to O-19 settle these before anyone relies on it.
 
-**Someone going out of Wi-Fi range** follows `https://ots.<domain>/away.html`, linked
+**Someone going out of Wi-Fi range** follows `https://mule.local/away.html`, linked
 from the join page, before leaving. It ends with a test beside the node.
 
 **Photos and drawings from iTAK.** Chat in iTAK has no photo button: to send a photo, put
@@ -939,7 +939,7 @@ participant is out of Wi-Fi range.
 ## 8. Enroll participants (*lab-tested with synthetic clients*)
 
 1. Verify the laptop clock, service name and trust chain using the local
-   CA procedure below before opening `https://ots.<domain>/setup/`. With the CA
+   CA procedure below before opening `https://mule.local/setup/`. With the CA
    installed this laptop shows no warning, so stop at any. If trust cannot be verified, keep
    web sign-in off and resolve the problem with the administrator.
 2. Sign in as administrator. Under People, select **Turn on joining with a
@@ -951,20 +951,29 @@ participant is out of Wi-Fi range.
    A small window may open by itself. It only says what to do next: on Android,
    select **Keep this Wi-Fi**; then close it. They scan the second QR code,
    which opens the sign-up form with the code filled in, or open
-   `http://go.<domain>` in Safari or Chrome. Their browser warns that the
+   `mule.local` in Safari or Chrome. Their browser warns that the
    connection is not private, because the exercise has its own certificate
    authority. This is the one warning a participant accepts, and only after
-   checking that the address is `ots.<domain>`. From `go.<domain>` they then select
-   **Get your iTAK file** or **Connect ATAK**.
+   checking that the address is `mule.local`. They then select **Join with this
+   phone**, and **Get your iTAK file** or **Connect ATAK**.
    A phone whose TAK app is connected already is offered **Open the map** at
    `go.<domain>`, with **Join, or join as someone else** below it (BB-131).
 
-   `http://mule.local` opens the same start page (*simulated only*). Each node
-   answers it for the phones on its own Wi-Fi, so a phone always reaches the node
-   it is on, and the two nodes never meet the name across the mesh. `go.<domain>`
-   stays, and is the one to print: some Android phones do not look up names that
-   end in `.local`. The secure pages behind it still show their one-time
-   certificate warning. After the install a node no longer answers to its own
+   **`mule.local` is the one address for people** (Program Owner, 2027-01-01;
+   *simulated only*): joining, the browser map, live video and `/setup/`. It is the
+   TAK host's address on every node, so it opens from either Wi-Fi and moves with the
+   host at a takeover. While the host is away, the node whose Wi-Fi the phone is on
+   answers for the name after about 20 seconds, with a page that says what is
+   happening (`ftx_web_name.py`). Its start page sends nobody on by itself. Every page, the
+   browser map included, has a **Menu** with the same places, for when a page did not
+   send someone on. Two other addresses stay:
+   - `http://go.<domain>`, for a phone that does not open names ending in `.local`,
+     or while the host is out of reach: the node whose Wi-Fi the phone is on answers.
+     It leads to `https://ots.<domain>`, with the same pages.
+   - `ots.<domain>`, which TAK apps and the other nodes connect to. Nobody who joined
+     before has to join again. A browser signs in once more, because a sign-in belongs
+     to one address, and shows its certificate warning once for each of the two. After
+     the install a node no longer answers to its own
    name ending in `.local` on other networks; reach it by its address or by the
    administration cable.
 4. They type their callsign and the exercise code, and tick that they know the
@@ -1288,7 +1297,7 @@ For an expired or intentionally replaced leaf, archive the existing
 leaf, then reconfigure and verify. No internet issuance, renewal, public
 domain or new CA is required. Do not remove or replace the OTS CA itself.
 
-**The setup wizard (*lab-tested; in progress*).** `https://ots.<domain>/setup/`,
+**The setup wizard (*lab-tested; in progress*).** `https://mule.local/setup/`,
 signed in with the administrator's password, picks the area of operations (map
 click, latitude and longitude, or MGRS), pulls its maps when the node has
 internet, and makes accounts for others. Before a pull it estimates the size
@@ -1774,7 +1783,8 @@ or your radio for an emergency.
 
 ## 10. Day-of checks
 
-- `http://status.<domain>/` on each node: every line green, clock plausible.
+- `http://status.<domain>/` on each node: every line green, once a TAK phone is
+  connected and every node is on.
 - Two phones on different nodes see each other's positions and exchange a chat
   in All Chat Rooms.
 - A message typed in a phone's Meshtastic app on the deployment channel appears
@@ -2045,9 +2055,9 @@ with synthetic accounts and use the independent communications plan.
 
 ### Starting both nodes after a takeover
 
-Start the node that was host last, on its own. Wait until its status page is
-green, then power the other node. It finds the running host and becomes the
-standby.
+Start the node that was host last, on its own. Wait until its status page
+shows **TAK server reachable** in green, then power the other node. It finds the
+running host and becomes the standby.
 
 This is a precaution. The nodes now tell each other their takeover numbers
 during the start-up check, and the one with the newer records becomes the host

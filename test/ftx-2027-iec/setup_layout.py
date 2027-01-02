@@ -180,7 +180,7 @@ def card_pass(browser: Any, card: bytes) -> None:  # noqa: ANN401
     # A person holds the phone closer than this: twice the printed size.
     picture = Image.open(io.BytesIO(page.screenshot(full_page=True)))
     read = sorted(code.text for code in zxingcpp.read_barcodes(picture))
-    if [text[:20] for text in read] != ["WIFI:T:WPA;S:WWWWWWW", "https://ots.ftx.lan/"]:
+    if [text[:20] for text in read] != ["WIFI:T:WPA;S:WWWWWWW", "https://mule.local/j"]:
         raise RuntimeError(f"the join card's codes read as {read}")
     page.close()
     print("PASS  the join card prints on one page and both codes read back")

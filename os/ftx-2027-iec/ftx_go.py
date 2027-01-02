@@ -339,32 +339,38 @@ class Go:
         return f"{join}#reconnect"
 
 
-def setup_mode_page(ots: str) -> str:
-    """Say where the administrator sets this node up."""
+def setup_mode_page(ots: str, other: str) -> str:
+    """Say where the administrator sets this node up; other is the second way in."""
     return ftx_look.document(
         "Set up this MULE",
         "<h1>This MULE is not set up yet</h1>"
         "<section class=card><h2>You are the administrator</h2>"
         "<p>Open your browser (Safari or Chrome) and go to:</p>"
-        f"<p class='address long'><b>https://{html.escape(ots)}/setup/</b></p></section>"
+        f"<p class='address long'><b>https://{html.escape(ots)}/setup/</b></p>"
+        "<p class=hint>It does not open? Go to "
+        f"<b>https://{html.escape(other)}/setup/</b> instead.</p></section>"
         "<p class=note>If you are a participant, wait for the administrator.</p>",
+        with_menu=False,
     )
 
 
 def welcome_page(domain: str, first: str) -> str:
     """Return the window a phone opens by itself on joining the Wi-Fi."""
-    at = html.escape(domain)
+    other = html.escape(f"go.{domain}")
     return ftx_look.document(
         "Join the exercise",
         "<h1>You are on the exercise Wi-Fi</h1>"
         "<p class=safety>This is an exercise system. It does <b>not</b> replace your "
         f"radio or 911.</p>{ftx_look.trail('done', 'now', '')}{first}"
         "<section class=card><h2>Then open Safari or Chrome</h2><p>Go to:</p>"
-        f"<p class=address><b>go.{at}</b></p>"
+        f"<p class=address><b>{ftx_look.WEB}</b></p>"
         "<p class=hint>Your browser warns <b>once</b> that the connection is not "
         "private, because this network has its own certificate. Check that the "
-        f"address is <b>ots.{at}</b>, then continue. Stop at any other warning and "
-        "ask the administrator.</p></section>",
+        f"address is <b>{ftx_look.WEB}</b>, then continue. Stop at any other warning "
+        "and ask the administrator.</p>"
+        f"<p class=hint>It does not open? Go to <b>{other}</b> instead. The address is "
+        f"then <b>{html.escape(f'ots.{domain}')}</b>.</p></section>",
+        with_menu=False,
     )
 
 
@@ -414,6 +420,55 @@ def choice_page(ots: str) -> str:
         "<p class=hint>The map in this browser. It asks you to sign in if this browser "
         "has not joined.</p></section>"
         f'<a class=go href="https://{at}/join.html">Join, or join as someone else</a>',
+    )
+
+
+def home_page(*, server: bool, tak: str) -> str:
+    """Return the start page at mule.local: the next step, then every page there is.
+
+    server and tak are what Go.phone() knows: whether the TAK server takes
+    connections, and whether this phone's TAK app has one. It sends nobody on by
+    itself, so someone who wants another page can always choose it.
+    """
+    joined = tak != "never"
+    if not server:
+        first = (
+            "<section class=card><h2>TAK is not answering</h2><p>The main MULE may "
+            "be starting, or another one may be taking over. Allow about 6 minutes. "
+            "<b>Use your voice radio until then.</b></p><p>Your TAK app connects "
+            "again by itself.</p>"
+            '<div class=next><a class=button href="/">Try again</a></div></section>'
+        )
+    elif joined:
+        again = (
+            ""
+            if tak in ("on", "recent")
+            else "<p>This phone was on TAK earlier. Open your TAK app: it connects "
+            "again by itself within a minute.</p>"
+        )
+        first = (
+            f"<section class=card><h2>This phone is on TAK</h2>{again}"
+            '<div class=next><a class=button href="/map?participant=1">Open the map'
+            '</a></div><p><a href="/join.html">Join again, or as someone else</a></p>'
+            "</section>"
+        )
+        if again:
+            first = first.replace("is on TAK", "has joined")
+    else:
+        first = (
+            "<section class=card><h2>New here?</h2>"
+            '<div class=next><a class=button href="/join.html">Join with this phone</a>'
+            "</div><p class=hint>Have iTAK or ATAK installed, your callsign and the "
+            "exercise code.</p></section>"
+        )
+    states = ("done", "stop" if not server else "done" if joined else "now", "")
+    return ftx_look.document(
+        "Start page",
+        "<h1>Start here</h1><p class=safety>This is an exercise system. It does "
+        f"<b>not</b> replace your radio or 911.</p>{ftx_look.trail(*states)}{first}"
+        "<section class=card><h2>Everything on this MULE</h2>"
+        f"<nav class=places aria-label='Every page'>{ftx_look.places()}</nav>"
+        "</section>",
     )
 
 
@@ -478,7 +533,7 @@ def handler(go: Go) -> type[BaseHTTPRequestHandler]:
                     go.let_through(address)
                 if go.setup_mode.exists():
                     go.let_through(address)
-                    page = setup_mode_page(f"ots.{domain}")
+                    page = setup_mode_page(ftx_look.WEB, f"ots.{domain}")
                     self._reply(200, page.encode())
                 else:
                     self._welcome(domain, CLOSE if iphone else STAY)
@@ -486,6 +541,12 @@ def handler(go: Go) -> type[BaseHTTPRequestHandler]:
                 # Only about the phone that asks, by the address nginx saw.
                 told = json.dumps(go.phone(address)).encode()
                 self._reply(200, told, kind="application/json")
+            elif path == "/home":
+                # mule.local itself (nginx-ots.conf).
+                now = go.phone(address)
+                self._reply(
+                    200, home_page(server=now["server"], tak=now["tak"]).encode()
+                )
             elif path == "/stay":
                 go.let_through(address)
                 self._welcome(domain, KEPT)

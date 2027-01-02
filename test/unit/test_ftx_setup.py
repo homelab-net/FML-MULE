@@ -2187,7 +2187,7 @@ def test_one_setup_page_makes_a_host_and_a_client_joins_it(tmp_path: Path) -> No
     assert client_asked[0] == {"uplink": True}
     code = body.split("<p class=code>")[1][:6]
     assert "Waiting for approval" in body
-    assert "Back to the main MULE" in body and "https://ots.ftx.lan/setup/" in body
+    assert "Back to the main MULE" in body and "https://mule.local/setup/" in body
     # Nothing is handed over before approval.
     token = client.joining["token"]
     assert call("/setup/node/status", token=token)[0] == 202

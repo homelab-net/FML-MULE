@@ -1,0 +1,7 @@
+# FTX 2027 experimental node ${node_name}: the address behind ${web}, the one name
+# people are given (Program Owner, 2027-01-01). It is the TAK host's address on every
+# node, so setup, the browser map and video open from either Wi-Fi, and it moves with
+# the host at a takeover. While the host is away ftx_web_name.py writes this
+# node's own address here. Laid over /etc/avahi/hosts by units/avahi-ftx.conf.
+# Rendered by os/ftx-2027-iec/ftx_render.py; do not edit on the node.
+${authority} ${web}

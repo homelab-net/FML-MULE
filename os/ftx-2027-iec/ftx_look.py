@@ -17,6 +17,28 @@ from pathlib import Path
 #: The name on every page's masthead.
 PRODUCT = "FERAL MULE"
 
+#: The one address people are given (Program Owner, 2027-01-01): the join page, the
+#: browser map, live video and the setup page, all on the main MULE, whichever MULE's
+#: Wi-Fi the phone is on. ots.<domain> opens the same pages and stays: TAK apps and the
+#: other MULEs use it, and it is the way in for a phone that cannot look up ".local".
+WEB = "mule.local"
+
+#: Where the menu leads, by hand, when a page did not send someone on by itself. The
+#: paths are on the address the person came by, so a sign-in there still counts.
+#: nginx-ots.conf and nginx-portal.conf answer every one of them.
+MENU = (
+    ("/", "Start page"),
+    ("/join.html", "Join with a TAK app"),
+    ("/map?participant=1", "Map in the browser"),
+    ("/map?participant=1#live", "Live video"),
+    ("/places", "Places and layers"),
+    ("/away.html", "Your Meshtastic radio"),
+    ("/health", "Is the MULE working?"),
+    ("/setup/", "Setup, for the administrator"),
+)
+#: There until the node has a role (ftx_setup.py). Every address leads to setup then.
+SETUP_MODE = Path("/etc/fml-ftx/setup-mode")
+
 #: Two mule's ears that are also two antennas.
 MARK = (
     '<svg class=mark viewBox="0 0 32 32" aria-hidden=true fill=none '
@@ -47,6 +69,20 @@ STYLE = (
     "max-width:36rem;margin:0 auto;padding:12px 16px;min-height:60px}"
     ".brand{display:flex;align-items:center;gap:8px;font-weight:700;"
     "letter-spacing:.02em;color:var(--acc)}.mark{width:26px;height:26px;flex:none}"
+    # The menu: a list over the page, opened by hand. No script, so it always works.
+    ".menu{position:relative;border:0;margin-left:auto;order:2}.menu[open]{padding:0}"
+    ".menu summary{min-height:44px;padding:0 .9rem;gap:8px;border:1.5px solid "
+    "var(--line);border-radius:12px;background:var(--card)}.menu summary::after,"
+    ".menu[open] summary::after{display:none}.menu summary::before{content:'';"
+    "width:18px;height:12px;border:solid currentColor;border-width:2px 0;"
+    "background:linear-gradient(currentColor,currentColor) center/100% 2px no-repeat}"
+    ".menu nav{position:absolute;z-index:5;top:50px;right:0;width:min(19rem,88vw);"
+    "padding:4px 16px;background:var(--card);border:1.5px solid var(--line);"
+    "border-radius:16px;box-shadow:0 8px 28px #0004}"
+    ".top .menu nav a,.places a{display:flex;align-items:center;min-height:48px;"
+    "color:var(--ink);font-size:1rem;font-weight:600;text-decoration:none;"
+    "border-top:1px solid var(--line)}"
+    ".top .menu nav a:first-child,.places a:first-child{border-top:0}"
     ".top a{display:inline-flex;align-items:center;min-height:44px;"
     "color:var(--sub);font-size:.9rem}"
     "h1{font-size:1.9rem;line-height:1.15;letter-spacing:-.02em;font-weight:700;"
@@ -245,9 +281,25 @@ def band(label: str) -> str:
     return f"<p class=marking>{html.escape(label)}</p>" if label else ""
 
 
-def masthead(link: str = "") -> str:
-    """Return the top of a page: the mark, the name, and a link if there is one."""
-    return f"<header class=top>{BRAND}{link}</header>"
+def places() -> str:
+    """Return a link to each place in the menu."""
+    return "".join(f'<a href="{to}">{name}</a>' for to, name in MENU)
+
+
+def menu(*, set_up: bool = True) -> str:
+    """Return the menu in a page's top corner; none until the MULE is set up."""
+    if not set_up:
+        return ""
+    return (
+        "<details class='menu noprint'><summary>Menu</summary>"
+        f"<nav aria-label=Menu>{places()}</nav></details>"
+    )
+
+
+def masthead(link: str = "", *, with_menu: bool = True) -> str:
+    """Return the top of a page: the mark, the name, a link if any, and the menu."""
+    shown = menu(set_up=with_menu and not SETUP_MODE.exists())
+    return f"<header class=top>{BRAND}{link}{shown}</header>"
 
 
 def trail(*states: str) -> str:
@@ -262,11 +314,18 @@ def trail(*states: str) -> str:
     )
 
 
-def document(title: str, body: str, *, head: str = "", link: str = "") -> str:
-    """Return a whole page. The title is escaped here; the rest is HTML already."""
+def document(
+    title: str, body: str, *, head: str = "", link: str = "", with_menu: bool = True
+) -> str:
+    """Return a whole page. The title is escaped here; the rest is HTML already.
+
+    with_menu is off in the window a phone opens by itself on joining the Wi-Fi: it
+    cannot open an https page with this network's own certificate.
+    """
     return (
         "<!DOCTYPE html><html lang=en><head><meta charset=utf-8>"
         '<meta name=viewport content="width=device-width, initial-scale=1">'
         f"{head}<title>{html.escape(title)}</title><style>{STYLE}</style></head>"
-        f"<body>{band(marking())}{masthead(link)}<main>{body}</main></body></html>"
+        f"<body>{band(marking())}{masthead(link, with_menu=with_menu)}"
+        f"<main>{body}</main></body></html>"
     )

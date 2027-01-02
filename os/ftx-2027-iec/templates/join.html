@@ -7,7 +7,7 @@
 <style>${style}</style>
 </head>
 <body>
-${marking}<header class="top">${brand}<a href="https://ots.${domain}/setup/">Administrator</a></header>
+${marking}<header class="top">${brand}${menu}</header>
 <main>
 <h1>Join ${deployment_name}</h1>
 <p class="safety">This is an exercise system. It does <b>not</b> replace your radio or 911.</p>
@@ -25,11 +25,11 @@ href="#android" data-tab="android">Android</a></nav>
 <p>Have ready: <b>iTAK</b> already installed (there is no app store here), your
 <b>callsign</b>, and the <b>exercise code</b> from the administrator.</p>
 <p class="note act">Turn off any VPN on this phone first.</p>
-<div class="next"><a class="button" href="https://ots.${domain}/join/">Get your iTAK file</a></div>
+<div class="next"><a class="button" href="/join/">Get your iTAK file</a></div>
 <p class="hint">You type your callsign and the code, and your file downloads. The next
 page takes you through the rest.</p>
 <details><summary>If the browser asks about the certificate</summary>
-<p>You already accepted this network's certificate for <code>ots.${domain}</code>. If
+<p>You already accepted this network's certificate for <code>${web}</code>. If
 Safari asks again, check that address, then select Show Details and visit the website. Stop at any
 other warning.</p></details>
 <details><summary>I have my file already</summary>
@@ -46,10 +46,10 @@ ${map_steps_iphone}
 <p>Have ready: <b>ATAK</b> already installed (there is no app store here), your
 <b>callsign</b>, and the <b>exercise code</b> from the administrator.</p>
 <p class="note act">Turn off any VPN on this phone first.</p>
-<div class="next"><a class="button" href="https://ots.${domain}/join/">Connect ATAK</a></div>
+<div class="next"><a class="button" href="/join/">Connect ATAK</a></div>
 <p class="hint">You type your callsign and the code. The next page opens ATAK for you.</p>
 <details><summary>If the browser asks about the certificate</summary>
-<p>You already accepted this network's certificate for <code>ots.${domain}</code>. If
+<p>You already accepted this network's certificate for <code>${web}</code>. If
 the browser asks again, check that address, then select Advanced and continue. Stop at any
 other warning.</p></details>
 <details><summary>I have my file already</summary>
@@ -67,7 +67,7 @@ ${map_steps_android}
 <li>Your own position appears on the map in your TAK app.</li>
 <li>Send a message to <b>All Chat Rooms</b> and ask someone to answer.</li>
 </ol></div>
-<p class="hint">Once your app is connected, <b>http://go.${domain}</b> offers the
+<p class="hint">Once your app is connected, <b>${web}</b> offers the
 browser map, and still the way to join.</p>
 </section>
 
@@ -75,8 +75,8 @@ browser map, and still the way to join.</p>
 your TAK app shows a certificate warning. This page never asks for a password.</p>
 
 <nav aria-label="More">
-<a class="go" href="https://ots.${domain}/away.html">I have a Meshtastic radio</a>
-<a class="go" href="https://ots.${domain}/join/">Joining with a computer</a>
+<a class="go" href="/away.html">I have a Meshtastic radio</a>
+<a class="go" href="/join/">Joining with a computer</a>
 <a class="go" href="http://status.${domain}/index.html">Maps, privacy and service status</a>
 </nav>
 </main>

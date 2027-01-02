@@ -14,6 +14,14 @@ this program needs them visible:
 
 ## Unreleased
 
+### One address for people, and a menu
+
+- `mule.local` opens setup, joining, the browser map and live video on the TAK host, from either
+  node's Wi-Fi. `ots.<domain>` and `go.<domain>` still work (B-115). While the
+  TAK host is away, each node answers for the name itself and says what is happening.
+  `status.<domain>` opens the node's status page again, not the join page. `SIMULATED`.
+- Every page and the browser map have a menu, for when a page does not lead someone on.
+
 ### A LoRa radio left at low power is set right
 
 - The radio setup names a transmit power below 22 dBm in the US and sets it to the region's

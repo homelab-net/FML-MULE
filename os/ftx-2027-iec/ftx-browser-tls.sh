@@ -19,6 +19,10 @@ case "$host" in ots.*) ;; *) usage ;; esac
 [ "${#host}" -le 253 ] || usage
 printf '%s\n' "$host" | grep -Eq '^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$' || usage
 pair="$ca/ftx-browser"
+# The address people type (ftx_look.WEB). Every new leaf names it beside $host, and
+# renew replaces a leaf that does not. select takes one without it, so that a standby
+# which takes over with an older copy still serves $host.
+web=mule.local
 # A short, locally renewable exercise leaf; not a production lifetime.
 LEAF_DAYS=90
 RENEW_DAYS=30
@@ -41,7 +45,7 @@ make_leaf() {
   mkdir "$out"
   printf '%s\n' 'basicConstraints=critical,CA:FALSE' \
     'keyUsage=critical,digitalSignature,keyEncipherment' \
-    'extendedKeyUsage=serverAuth' "subjectAltName=DNS:$host" >"$out/extensions"
+    'extendedKeyUsage=serverAuth' "subjectAltName=DNS:$host,DNS:$web" >"$out/extensions"
   openssl req -new -newkey rsa:2048 -noenc -sha256 -subj "/CN=$host" \
     -keyout "$out/server.key" -out "$out/server.csr"
   openssl x509 -req -sha256 -days "$LEAF_DAYS" -in "$out/server.csr" \
@@ -68,6 +72,7 @@ case "$mode" in
     # Nothing reissued the leaf before 2026-12-21, so a host set up more than
     # 90 days before the exercise served an expired certificate on 443.
     if [ -e "$pair" ] && valid_pair "$pair" 2>/dev/null &&
+      openssl verify -CAfile "$ca/ca.pem" -verify_hostname "$web" "$pair/server.pem" >/dev/null 2>&1 &&
       openssl x509 -in "$pair/server.pem" -noout -checkend $((RENEW_DAYS * 86400)) >/dev/null; then
       echo 'Browser leaf has time left.' >&2
       exit 0

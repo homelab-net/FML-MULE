@@ -100,9 +100,10 @@ SECRET_KEY_PATTERN = re.compile(r"(psk|passphrase|password|secret|token|key)$", 
 #: Hostnames the deployment publishes on its local DNS. Fixed names, because the
 #: participant guide tells people what to type; the domain is deployment data.
 SERVICE_NAMES = ("ots", "maps", "enroll", "status", "go")
-#: The start page's short name, the same on every node: mule.local (Program
-#: Owner, 2026-12-30). avahi-daemon.conf publishes it on the phones' side only.
-MDNS_NAME = "mule"
+#: What avahi-daemon calls a node for itself. It is not published; the name people
+#: type, ftx_look.WEB, is in avahi-hosts and leads to the TAK host (Program Owner,
+#: 2027-01-01: one address for setup, the browser map and video).
+MDNS_NAME = "ftx-node"
 #: What phones ask to learn whether a Wi-Fi has internet: iPhone, then Android.
 #: Each node answers for them itself, so the phone opens the join page
 #: (ftx_go.py, B-34). Plain HTTP only; nothing else of these companies is.
@@ -845,7 +846,15 @@ def read_secrets(path: Path) -> dict[str, str]:
 
 #: Values that are HTML already, built and escaped in values_for.
 HTML_VALUES = frozenset(
-    {"map_rows", "map_steps_iphone", "map_steps_android", "style", "brand", "trail"}
+    {
+        "map_rows",
+        "map_steps_iphone",
+        "map_steps_android",
+        "style",
+        "brand",
+        "menu",
+        "trail",
+    }
 )
 
 
@@ -960,6 +969,7 @@ def plan(
         "var/lib/fml-ftx/www/join.html": "join.html",
         "var/lib/fml-ftx/www/away.html": "away.html",
         "var/lib/fml-ftx/www/phone-check.js": "phone-check.js",
+        "var/lib/fml-ftx/www/map-menu.js": "map-menu.js",
         "etc/systemd/system/ftx-go.service": "units/ftx-go.service",
         # One live camera, once the administrator turns it on (B-51).
         "etc/systemd/system/ftx-video.service": "units/ftx-video.service",
@@ -967,11 +977,14 @@ def plan(
         "etc/systemd/system/ftx-voice.service": "units/ftx-voice.service",
         # A phone has one address, whichever node it walks to (BB-83).
         "etc/systemd/system/ftx-leases.service": "units/ftx-leases.service",
+        # mule.local while the TAK host is away (ftx_web_name.py, B-115).
+        "etc/systemd/system/ftx-web-name.service": "units/ftx-web-name.service",
         "var/lib/fml-ftx/www/browser-check.html": "browser-check.html",
         "etc/systemd/system/ftx-maps-apply.path": "units/ftx-maps-apply.path",
         "etc/systemd/system/ftx-maps-apply.service": "units/ftx-maps-apply.service",
         # mule.local for this node's own phones (Program Owner, 2026-12-30).
         "etc/fml-ftx/avahi-daemon.conf": "avahi-daemon.conf",
+        "etc/fml-ftx/avahi-hosts": "avahi-hosts",
         "etc/systemd/system/avahi-daemon.service.d/ftx.conf": "units/avahi-ftx.conf",
         # Keeps mule.local off the mesh, and the join range off the Wi-Fi (B-25).
         "etc/fml-ftx/bridge-filter.nft": "bridge-filter.nft",
@@ -1093,12 +1106,12 @@ def values_for(
     # local= answers a phone's other record types for the same name as "none".
     # With address= alone dnsmasq said the name did not exist, and refused them
     # for the phones' own internet checks (dnsmasq 2.90, 2026-12-19).
-    # mule.local as well, for a phone that asks the name server for it rather
-    # than the phones around it by multicast DNS (avahi-daemon.conf).
+    # mule.local is not here: dnsmasq reads avahi-hosts for it, for a phone that
+    # asks the name server rather than by multicast DNS, and ftx_web_name.py
+    # changes that one file for both.
     answers = {
         **service_names(domain, n),
         **dict.fromkeys(PROBE_HOSTS, str(n.address)),
-        f"{MDNS_NAME}.local": str(n.address),
     }
     names = "\n".join(
         f"address=/{name}/{address}\nlocal=/{name}/"
@@ -1248,6 +1261,9 @@ def values_for(
         "deployment_name": deployment.get("name", "exercise"),
         "style": ftx_look.STYLE,
         "brand": ftx_look.BRAND,
+        "menu": ftx_look.menu(),
+        "web": ftx_look.WEB,
+        "menu_places": json.dumps(ftx_look.MENU),
         "marking": ftx_look.band(deployment.get("marking", "")),
         "trail": ftx_look.trail("done", "now", ""),
         "gw_args": gw_args,

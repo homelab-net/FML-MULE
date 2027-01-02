@@ -996,7 +996,7 @@ if [ "$OFFLINE" -eq 0 ]; then
   systemctl daemon-reexec
   systemctl daemon-reload
 fi
-units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go ftx-video ftx-voice dnsmasq ftx-leases nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-wan.timer fml-reset ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
+units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go ftx-video ftx-voice dnsmasq ftx-leases ftx-web-name nginx chrony ftx-martin ftx-closeup ftx-status.timer ftx-clock-save.timer ftx-heat.timer ftx-wan.timer fml-reset ftx-mesh.timer ftx-where.timer ftx-maps-apply.path"
 if [ "$ROLE" = authority ]; then
   units="$units opentakserver cot_parser eud_handler_ssl ftx-ots-bootstrap ftx-start-points.path ftx-start-points ftx-setup ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-join-copy.path ftx-failover.timer ftx-host-gate ftx-peer"
 else
@@ -1025,7 +1025,7 @@ if [ -e /usr/lib/systemd/system/avahi-daemon.service ] ||
   [ -e /lib/systemd/system/avahi-daemon.service ]; then
   units="$units avahi-daemon"
 else
-  say "avahi-daemon is not installed: mule.local does not open the start page on this node"
+  say "avahi-daemon is not installed: phones that look mule.local up by multicast DNS cannot open it on this node"
 fi
 # Each radio mesh link's association, by the distribution's own template unit
 # (os/config/systemd-units.template); ftx_mesh.py adds the link to bat0 once it
@@ -1092,7 +1092,7 @@ if [ "$STANDARD" -eq 1 ] && [ -s "$CONF/no-setup-wifi.txt" ]; then
   printf '  From a computer on the same network: ssh -L 9443:10.78.0.1:443 USER@THIS-NODE\n'
   printf '  and open https://localhost:9443/setup/ there.\n'
 elif [ "$STANDARD" -eq 1 ]; then
-  printf 'After a reboot, join the Wi-Fi below and open https://ots.ftx.lan/setup/\n'
+  printf 'After a reboot, join the Wi-Fi below and open https://mule.local/setup/\n'
   [ ! -e "$CONF/ap-open" ] ||
     printf 'It is OPEN until you set its password there: do that first, at once.\n'
   sed -n 's/^SETUP_/  /p' "$CONF/setup-wifi.txt"

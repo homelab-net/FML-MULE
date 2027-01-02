@@ -970,7 +970,7 @@ def test_browser_check_uses_existing_tls_listener(tmp_path: Path) -> None:
     portal = (www / "index.html").read_text()
     page = (www / "browser-check.html").read_text()
     nginx = (tmp_path / "etc/nginx/sites-available/ftx-ots").read_text()
-    assert 'href="https://ots.ftx.lan/browser-check.html"' in portal
+    assert 'href="https://mule.local/browser-check.html"' in portal
     browser_tls = (tmp_path / "etc/nginx/snippets/ftx-browser-tls.conf").read_text()
     assert "include /etc/nginx/snippets/ftx-browser-tls.conf;" in nginx
     assert "opentakserver.pem;" in browser_tls
@@ -1009,7 +1009,8 @@ def test_portal_lists_all_participant_paths(tmp_path: Path) -> None:
         assert f'id="{client}"' in portal
     assert "/join/" not in portal
     assert 'id="radio"' in portal and 'href="/away.html"' in portal
-    assert 'href="https://ots.ftx.lan/map?participant=1"' in portal
+    # The browser map is https only; this page's own address sends it on.
+    assert 'href="/map?participant=1"' in portal
     # B-60: a participant reads this, so no administrator's terms.
     for term in ("CA", "SSL", "8089", "OTS", "WAN", "authority", "standby"):
         assert not re.search(rf"\b{term}\b", portal), term
@@ -1442,7 +1443,7 @@ def test_a_mistyped_address_goes_to_setup_only_in_setup_mode(tmp_path: Path) -> 
     assert "try_files $uri /index.html;" in root
     # That page, the join page and OpenTAKServer's own pages (BB-133, which
     # test_ftx_nginx_pages.py runs). The API, /setup/ and maps are untouched.
-    assert conf.count("setup-mode") == 5
+    assert conf.count("setup-mode") == 6
     setup = (EX.parent / "ftx_setup.py").read_text()
     assert 'SETUP_MARKER = "setup-mode"' in setup
 
@@ -1612,7 +1613,13 @@ def test_the_join_page_passes_the_code_on_only_over_https(tmp_path: Path) -> Non
     page = next((tmp_path / "a").rglob("join.html")).read_text()
     assert "/[#&]code=([A-Z0-9]{8})$/.exec(location.hash)" in page
     links = re.findall(r'href="([^"]*/join/)"', page)
-    assert links and all(link.startswith("https://") for link in links)
+    # Relative, so they stay on the address the person came by: the page itself is
+    # served over https alone, and plain http sends /join.html there.
+    assert links and set(links) == {"/join/"}
+    plain = next((tmp_path / "a").rglob("ftx-portal")).read_text()
+    assert "/join/" not in plain
+    sent = plain.split("location = /join.html {")[1].split("\n    }")[0]
+    assert "return 302 https://mule.local/join.html;" in sent
 
 
 def test_the_first_page_is_https_and_not_the_web_ui(tmp_path: Path) -> None:
@@ -1631,7 +1638,7 @@ def test_the_first_page_is_https_and_not_the_web_ui(tmp_path: Path) -> None:
     assert "try_files $uri =404;" in maps and "attachment" in maps
     stay = secure.split("location = /stay {")[1].split("\n    }")[0]
     assert "8092/stay/join" in stay
-    assert "error_page 502 504 https://ots.ftx.lan/join.html;" in stay  # still a page
+    assert "error_page 502 504 https://$host/join.html;" in stay  # still a page
     portal = (sites / "ftx-portal").read_text()
     old = portal.split("location = /join.html {")[1].split("\n    }")[0]
     assert "error_page 502 504 https://ots.ftx.lan/join.html;" in old
@@ -1699,7 +1706,7 @@ def test_every_node_runs_the_access_point_check(tmp_path: Path) -> None:
         assert manifest["ap_interface"] == node(name).get("ap_interface", "wlan0")
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
     assert 'units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go ' in install
-    assert " dnsmasq ftx-leases nginx " in install
+    assert " dnsmasq ftx-leases ftx-web-name nginx " in install
 
 
 def test_a_phone_s_internet_check_reaches_the_common_page(tmp_path: Path) -> None:
@@ -1725,8 +1732,8 @@ def test_a_phone_s_internet_check_reaches_the_common_page(tmp_path: Path) -> Non
         unit = (out / "etc/systemd/system/ftx-leases.service").read_text()
         assert "ftx_leases.py" in unit
         join = (out / "var/lib/fml-ftx/www/join.html").read_text()
-        assert 'href="https://ots.ftx.lan/setup/">Administrator</a>' in join
-        assert "<code>ots.ftx.lan</code>" in join and "<form" not in join
+        assert 'href="/setup/">Setup, for the administrator</a>' in join
+        assert "<code>mule.local</code>" in join and "<form" not in join
 
 
 def test_the_finished_join_page_has_map_buttons_not_their_code(tmp_path: Path) -> None:
@@ -1927,7 +1934,7 @@ def test_the_check_and_the_radio_page_are_on_the_join_site(tmp_path: Path) -> No
     assert "listen 443" in site or ":443 ssl" in site
     told = site.split("location = /phone.json {")[1].split("\n    }")[0]
     assert "X-Real-IP $remote_addr" in told
-    assert r"location ~ ^/(away\.html|phone-check\.js)$ {" in site
+    assert r"location ~ ^/(away\.html|phone-check\.js|map-menu\.js)$ {" in site
     assert (www / "phone-check.js").exists()
     away = (www / "away.html").read_text()
     radio = (ROOT / "os" / "ftx-2027-iec" / "ftx_radio.py").read_text()
@@ -1943,7 +1950,7 @@ def test_the_check_and_the_radio_page_are_on_the_join_site(tmp_path: Path) -> No
     assert "no photo button" in said and "Save the photo to Files first" in said
     assert "Drawings need <b>Broadcast</b>" in said
     assert "Tried on one iPhone, close by." in away
-    assert "https://ots.ftx.lan/away.html" in (www / "join.html").read_text()
+    assert 'href="/away.html"' in (www / "join.html").read_text()
 
 
 def _setup_module() -> object:
@@ -1954,18 +1961,27 @@ def _setup_module() -> object:
 def test_every_node_answers_mule_local_on_its_phones_side_only(
     tmp_path: Path, name: str
 ) -> None:
-    """mule.local (Program Owner, 2026-12-30): one name, kept off the mesh."""
+    """mule.local: one name for everything, on the host, and kept off the mesh.
+
+    Program Owner, 2026-12-30 (the name) and 2027-01-01 (everything is behind it).
+    """
     out = tmp_path / name
     r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
     conf = (out / "etc/fml-ftx/avahi-daemon.conf").read_text().splitlines()
     assert f"host-name={r.MDNS_NAME}" in conf
     assert "allow-interfaces=br0" in conf
+    # Only the static name is published, and it is the TAK host's address on both
+    # nodes. Were the daemon's own name mule.local too, it would have two owners.
+    assert "publish-addresses=no" in conf and r.MDNS_NAME != "mule"
+    hosts = (out / "etc/fml-ftx/avahi-hosts").read_text().splitlines()
+    assert [h for h in hosts if not h.startswith("#")] == ["10.77.0.1 mule.local"]
     # The pages listen on IPv4 only, so an IPv6 answer would lead nowhere.
     assert "use-ipv6=no" in conf and "publish-aaaa-on-ipv4=no" in conf
     assert "enable-reflector=no" in conf
     unit = (out / "etc/systemd/system/avahi-daemon.service.d/ftx.conf").read_text()
     assert "ExecStart=\n" in unit
     assert "-f /etc/fml-ftx/avahi-daemon.conf" in unit
+    assert "BindReadOnlyPaths=/etc/fml-ftx/avahi-hosts:/etc/avahi/hosts" in unit
     # Multicast DNS never crosses bat0, either way: the two nodes never meet.
     nft = (out / "etc/fml-ftx/bridge-filter.nft").read_text()
     pre, post = nft.split("chain postrouting")
@@ -1976,9 +1992,14 @@ def test_every_node_answers_mule_local_on_its_phones_side_only(
     assert "ExecStart=/usr/sbin/nft -f /etc/fml-ftx/bridge-filter.nft" in filt
     assert "Before=network-pre.target avahi-daemon.service" in filt
     # And a phone that asks the node's name server is answered too.
-    own = r.resolve_node(dep(), node(name)).address
     dns = (out / "etc/dnsmasq.d/ftx.conf").read_text()
-    assert f"address=/{r.MDNS_NAME}.local/{own}" in dns
+    assert "addn-hosts=/etc/fml-ftx/avahi-hosts\nlocal=/mule.local/" in dns
+    # A fixed answer too would stay the host's while it is away (ftx_web_name.py).
+    assert "address=/mule.local/" not in dns
+    service = (out / "etc/systemd/system/ftx-web-name.service").read_text()
+    assert "ftx_web_name.py" in service
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert " ftx-web-name " in install
 
 
 def test_the_bridge_rule_keeps_phones_out_of_the_node_join_range(
