@@ -1141,6 +1141,8 @@ REQUEST = "request.json"
 WORKING = "request.working"
 #: How long a second request waits for the root step to take the first.
 REQUEST_WAIT_S = 5.0
+#: How long the page waits to show a switch as it was just set (BB-192).
+SWITCH_WAIT_S = 4.0
 #: Held by every process putting a request in place (the wizard, the map
 #: sync), so nothing but the root step's claim comes between the blocklist
 #: merge's check and its replace (finding setup-5).
@@ -4387,6 +4389,35 @@ class Wizard:
             "reload the map."
         )
 
+    def wait_switch(self, name: str, form: dict[str, str]) -> None:
+        """Wait, not long, until the root step wrote the switch just pressed.
+
+        The page shows its card next, and it must not still say the old state
+        (BB-192). Root writes within a second or so; after that, show what is there.
+        """
+        what, conf = form.get(name, ""), self.conf
+        if conf is None or what not in ("on", "off", "atak-on", "atak-off"):
+            return
+
+        def now() -> bool:
+            if name == "voice":
+                want = {"on": what != "off", "atak": what == "atak-on"}
+                return ftx_voice.setting(conf) == want
+            file = {
+                "video": ftx_video.FILE,
+                "recordings": ftx_recordings.FILE,
+                "tak_map": TAK_MAP_FILE,
+            }[name]
+            try:
+                found = json.loads((conf / file).read_text("utf-8"))
+            except (OSError, ValueError):
+                return False
+            return bool(found == {"on": what == "on"})
+
+        until = time.monotonic() + SWITCH_WAIT_S
+        while not now() and time.monotonic() < until:
+            time.sleep(0.1)
+
     def radios_part(self, csrf: str) -> str:
         """Return the part of the radios page that changes as radios come and go."""
         gateway = gateway_radio(self.conf)
@@ -5986,14 +6017,21 @@ def make_handler(wiz: Wizard) -> type:
                     note = html.escape(wiz.team_marker(form))
                     return self._host(wiz.home(csrf, note))
                 if action == "video":
-                    return self._host(wiz.home(csrf, html.escape(wiz.video(form))))
+                    note = html.escape(wiz.video(form))
+                    wiz.wait_switch("video", form)
+                    return self._host(wiz.home(csrf, note))
                 if action == "voice":
-                    return self._host(wiz.home(csrf, html.escape(wiz.voice(form))))
+                    note = html.escape(wiz.voice(form))
+                    wiz.wait_switch("voice", form)
+                    return self._host(wiz.home(csrf, note))
                 if action == "recordings":
                     note = html.escape(wiz.recordings(form))
+                    wiz.wait_switch("recordings", form)
                     return self._host(wiz.home(csrf, note))
                 if action == "tak-map":
-                    return self._host(wiz.home(csrf, html.escape(wiz.tak_map(form))))
+                    note = html.escape(wiz.tak_map(form))
+                    wiz.wait_switch("tak_map", form)
+                    return self._host(wiz.home(csrf, note))
                 if action == "recording-delete":
                     name = form.get("id", "")
                     note = (

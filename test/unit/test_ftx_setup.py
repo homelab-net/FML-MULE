@@ -3347,6 +3347,54 @@ def test_a_handover_needs_its_own_review(tmp_path: Path) -> None:
     assert asked == [{"handover": True}]
 
 
+@pytest.mark.parametrize(
+    ("action", "form", "before", "after"),
+    [
+        ("tak-map", {"tak_map": "on"}, "TAK-style map: off", "TAK-style map: on"),
+        ("voice", {"voice": "on"}, "Voice: off", "Voice: on"),
+    ],
+)
+def test_a_switch_shows_its_new_state_on_the_next_page(
+    tmp_path: Path, action: str, form: dict[str, str], before: str, after: str
+) -> None:
+    # BB-192: root writes the switch a moment later, and the page that said "is on"
+    # still showed "off" and a button to turn it on.
+    conf = tmp_path / "conf"
+    conf.mkdir()
+
+    def root_step(req: dict) -> None:
+        def write() -> None:
+            if "voice" in req:
+                su.ftx_voice.write(conf, req["voice"])
+            else:
+                su.write_tak_map(conf, req["tak_map"])
+
+        threading.Timer(0.3, write).start()
+
+    port = _serve(_wizard(tmp_path, conf, root_step))
+    login = {"password": "right"}
+    cookie = _req(port, "POST", "/setup/login", login)[1]["Set-Cookie"].split(";")[0]
+    home = _req(port, "GET", "/setup/", cookie=cookie)[2]
+    csrf = home.split("name=csrf value=")[1].split(">")[0]
+    assert before in home
+    body = _req(port, "POST", f"/setup/{action}", {**form, "csrf": csrf}, cookie)[2]
+    assert after in body and before not in body
+
+
+def test_a_switch_root_never_writes_does_not_hold_the_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(su, "SWITCH_WAIT_S", 0.2)
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    wiz = _wizard(tmp_path, conf, lambda _req: None)
+    began = time.monotonic()
+    for name in ("video", "voice", "recordings", "tak_map"):
+        wiz.wait_switch(name, {name: "on"})
+    wiz.wait_switch("video", {"video": "stop"})  # not a switch: no wait
+    assert time.monotonic() - began < 2
+
+
 def test_starting_again_needs_a_review_and_the_password_on_paper(
     tmp_path: Path,
 ) -> None:

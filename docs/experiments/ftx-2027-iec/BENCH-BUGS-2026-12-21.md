@@ -83,6 +83,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-189 | Minor | Two checks of the TAK-style map broke on GitHub: a page script and the history smoke |
 | [x] | BB-190 | Serious | An update gave the new browser map to the host only, so a takeover brought the old one back |
 | [x] | BB-191 | Minor | The validation test could not tell which version a node runs |
+| [x] | BB-192 | Minor | A switch on the setup page still showed its old state after it was pressed |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1462,3 +1463,14 @@ and "7 h ago" beside their names.
   `/opt/fml-ftx/src`.
 - **Retest:** `test_a_healthy_node_passes_and_every_command_only_reads`, which fails without the
   fix. `SIMULATED`, on the same virtual node.
+
+## BB-192: A switch on the setup page still showed its old state after it was pressed
+
+- **What the person would see:** "The TAK-style map is on" above a card that said "TAK-style
+  map: off", with a button to turn it on. They would press it again.
+- **Evidence:** a browser on a virtual node, 2027-01-01.
+- **Cause:** the page was made at once, and root writes the switch a moment later. Live video,
+  recordings and voice work the same way.
+- **Fix:** the page waits for the new state, at most 4 seconds (`Wizard.wait_switch`).
+- **Retest:** `test_a_switch_shows_its_new_state_on_the_next_page`, which fails without the fix.
+  `SIMULATED`.
