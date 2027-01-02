@@ -98,7 +98,10 @@ OSM_CREDIT = "(c) OpenStreetMap contributors, ODbL (openstreetmap.org/copyright)
 #: Overture Maps: business listings from Meta, Microsoft and others, monthly. Its
 #: catalog names the release in force; its tiles hold every place at full zoom.
 OVERTURE_CATALOG = "https://stac.overturemaps.org/catalog.json"
-OVERTURE_TILES = "https://tiles.overturemaps.org/{}/places.pmtiles"
+#: tiles.overturemaps.org answers 410 Gone since some time in 2026 (BB-197).
+OVERTURE_TILES = (
+    "https://overturemaps-extras-us-west-2.s3.amazonaws.com/tiles/{}/places.pmtiles"
+)
 OVERTURE_CREDIT = "Overture Maps Foundation, overturemaps.org (CDLA-Permissive-2.0)"
 #: Overture scores each place from 0 to 1 for whether it exists. Lower than this
 #: is more likely wrong than right by its own estimate.
