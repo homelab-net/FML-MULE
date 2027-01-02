@@ -376,7 +376,7 @@ def test_three_in_a_row_have_no_direct_link_and_no_alarm() -> None:
         got = links.judge(host(GOOD[0]), at, NOW + at)
     direct = next(x for x in got if x["b"] == "mule-3" and x["kind"] == "wifi")
     assert direct["state"] == "none"
-    assert words.link_line(direct) == "No direct Wi-Fi link between mule-1 and mule-3."
+    assert "since mule-1 started" in words.link_line(direct)
     links.judge(host(radio("wifi", A)), 70.0, NOW)
     got = links.judge(host(radio("wifi", A)), 80.0, NOW)
     assert got[0]["b"] == "mule-2" and got[0]["state"] == "lost"  # that one worked
@@ -550,8 +550,49 @@ def test_a_recorder_that_stopped_is_not_no_emergency() -> None:
     assert words.no_emergency_line(s) == (
         "New emergencies may not be recorded. Use voice radio."
     )
-    assert fault["label"] == ops.ftx_status.PARSER_ROW in ops.RECORDING
+    assert fault["label"] == ops.ftx_status.PARSER_ROW in words.RECORDING
     assert words.headline(s) != words.CLEAR
+
+
+def test_when_nothing_is_recorded_that_comes_before_who_is_quiet() -> None:
+    """Review B: after ten minutes the top line was "20 people quiet. Call them"."""
+    fault = {"mule": "mule-1", "label": "Storage", "note": ""}
+    people = [person(f"P{i}", 900.0) for i in range(20)]
+    bad: dict[str, Any] = {"recording": False, "faults": [fault]}
+    s = words.aged(summary(people=people, **bad), 1001.0)
+    assert words.headline(s).startswith("mule-1: its storage")
+    assert words.needs(s)[1].endswith("Last-heard times may be wrong.")
+    s = words.aged(summary(emergencies=[raised(60.0)], **bad), 1001.0)
+    assert "New messages may not be kept" in words.headline(s)
+    assert "No cancel recorded" in words.emergency_line(s["emergencies"][0], s)
+
+
+def test_an_old_emergency_hides_no_other_warning() -> None:
+    there = {"id": "2", "name": "mule-2", "here": False, "age": 90.0}
+    left = [raised(2e5, "OLD")]
+    got = words.no_emergency_line(
+        words.aged(summary(emergencies=left, mules=[there], takeover_age=60.0), 1001.0)
+    )
+    for part in ("No new emergency", "near mule-2", "Never canceled: OLD", "took over"):
+        assert part in got
+
+
+def test_a_link_known_from_one_end_only_is_not_all_clear() -> None:
+    """This node cannot read its own radios; the other still hears it."""
+    blind = host(*({**r, "read": False, "peers": []} for r in GOOD))
+    links = met().judge(blind, 5.0, NOW)
+    assert states(links)["wifi"] == "ok"
+    assert words.headline(words.aged(summary(links=links), 1001.0)).startswith("Some")
+
+
+def test_after_a_restart_a_dead_link_is_not_said_to_have_never_worked() -> None:
+    links = net.Links({})
+    links.heard_from(PEER, [far(radio("wifi", B))], 0.0)
+    for at in (0.0, 10.0):
+        got = links.judge(host(radio("wifi", A)), at, NOW + at)
+    assert words.link_line(got[0]) == (
+        "Wi-Fi link down. Not heard since mule-1 started. Check both mules."
+    )
 
 
 def test_after_a_takeover_it_says_what_may_be_missing() -> None:

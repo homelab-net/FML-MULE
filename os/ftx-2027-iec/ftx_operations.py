@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import ftx_operations_links
+import ftx_operations_words as words
 import ftx_radios
 import ftx_status
 import ftx_where
@@ -52,8 +53,6 @@ CLOCK_JUMP_S = 5.0
 #: The most rows read at once; the rest come in the next passes.
 MOST_ROWS = 5000
 QUERY_TIMEOUT_S = 15
-#: With one of these failed, a new message may not reach the database at all.
-RECORDING = ("Storage", ftx_status.PARSER_ROW, "TAK server process")
 #: Printed between the answers of one query(): no row of JSON looks like it.
 NEXT = "--next--"
 
@@ -540,7 +539,7 @@ class Collector:
             ],
             "links": links,
             "recording": not any(
-                f["mule"] == node["node"] and f["label"] in RECORDING for f in bad
+                f["mule"] == node["node"] and f["label"] in words.RECORDING for f in bad
             ),
             "takeover_age": took_over(now),
             "faults": bad,

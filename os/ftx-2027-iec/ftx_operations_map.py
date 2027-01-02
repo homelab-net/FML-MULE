@@ -35,7 +35,9 @@ WORTH_ZOOMS = 2
 MOST_OUT = 1 / 3
 #: Dots nearer than this, in pixels, are drawn as one.
 TOGETHER = 20.0
-CHAR_W, LINE_H = 7.4, 15
+CHAR_W, LINE_H = 9.0, 15
+#: The age of a position is written by its name from here on.
+OLD_S = 300
 SIZES = (280, 1000)
 
 INK, HALO, GREEN, ORANGE, RED = "#14211b", "#fff", "#0f5a3e", "#b84300", "#b3261e"
@@ -157,12 +159,23 @@ class Labels:
         self.v = v
         self.taken = [(x - 7, y - 7, x + 7, y + 7) for x, y in dots]
 
-    def put(self, at: Point, lines: list[str], color: str, gap: float = 11) -> str:
-        """Write a name by its dot; beside it if there is room, else farther off."""
+    def put(
+        self,
+        at: Point,
+        lines: list[str],
+        color: str,
+        gap: float = 11,
+        reach: int = 56,
+    ) -> str:
+        """Write a name by its dot; beside it if there is room, else farther off.
+
+        With no room within ``reach`` the dot stays without a name: it has one again
+        as soon as someone zooms in.
+        """
         wide = max(len(t) for t in lines) * CHAR_W
         tall = len(lines) * LINE_H
         x, y = at
-        for more in (0, 16, 34, 54):
+        for more in range(0, reach + 1, 14):
             g = gap + more
             for left, top in (
                 (x + g, y - tall / 2),
@@ -202,7 +215,9 @@ def text(left: float, top: float, lines: list[str], color: str) -> str:
     )
 
 
-def edge_arrow(v: View, place: Point, lines: list[str], labels: Labels) -> str:
+def edge_arrow(
+    v: View, place: Point, lines: list[str], labels: Labels, color: str = ORANGE
+) -> str:
     """Point at someone off the map from its edge."""
     x, y = v.at(*place)
     cx, cy = v.width / 2, v.height / 2
@@ -215,8 +230,8 @@ def edge_arrow(v: View, place: Point, lines: list[str], labels: Labels) -> str:
     turn = math.degrees(math.atan2(dy, dx))
     return (
         f'<path transform="translate({ax:.0f} {ay:.0f}) rotate({turn:.0f})" '
-        f'd="M10 0L-7 -8V8z" fill="{ORANGE}" stroke="{HALO}" stroke-width="2"/>'
-        + labels.put((ax, ay), lines, ORANGE, gap=13)
+        f'd="M10 0L-7 -8V8z" fill="{color}" stroke="{HALO}" stroke-width="2"/>'
+        + labels.put((ax, ay), lines, color, gap=13)
     )
 
 
@@ -310,7 +325,10 @@ def draw(s: dict[str, Any], width: int, height: int, asked: View | None = None) 
     people = [
         {**p, "quiet": p["uid"] in silent}
         for p in s["people"]
-        if p["point"] and p["uid"] not in raised and not p["blocked"]
+        if p["point"]
+        and p["uid"] not in raised
+        and not p["blocked"]
+        and (p["age"] or 0) <= words.GONE_S
     ]
     mules = [m for m in s["mules"] if m["point"]]
     fixed = [(x["point"][0], x["point"][1]) for x in (*mules, *alerts)]
@@ -326,20 +344,20 @@ def draw(s: dict[str, Any], width: int, height: int, asked: View | None = None) 
     sos = [(v.at(*a["point"]), a) for a in alerts]
     labels = Labels(v, [*spots, *(at for at, _ in crowd), *(at for at, _ in sos)])
     lines, link_names = link_lines(v, mules, s["links"], old)
-    dots, names = "", ""
+    dots, names, red = "", "", ""
     # Names are placed in order of importance: the first find room most easily.
     for (x, y), a in sos:
         label = [a["callsign"] or "Unknown sender", "emergency"]
         if v.holds((x, y)):
-            dots += (
+            red += (
                 f'<path d="M{x:.0f} {y - 14:.0f}l14 14l-14 14l-14 -14z" fill="{RED}" '
                 f'stroke="{HALO}" stroke-width="3"/><path d="M{x:.0f} {y - 7:.0f}v8m0 '
                 f'4v.5" stroke="{HALO}" stroke-width="3" stroke-linecap="round"/>'
             )
-            names += labels.put((x, y), label, RED, gap=18)
+            red += labels.put((x, y), label, RED, gap=18)
         else:
             far = distance(metres((v.lat, v.lon), a["point"]))
-            names += edge_arrow(v, a["point"], [*label, far], labels)
+            red += edge_arrow(v, a["point"], [*label, far], labels, RED)
     for (x, y), m in zip(spots, mules, strict=True):
         number = m["name"].rsplit("-", 1)[-1][:2]
         color = GREEN if m["here"] and not old else ORANGE
@@ -349,21 +367,22 @@ def draw(s: dict[str, Any], width: int, height: int, asked: View | None = None) 
             f'fill="{INK}" text-anchor="middle" font-weight="700">'
             f"{html.escape(number)}</text>"
         )
-        how = "set by hand" if m["how"] == "hand" else "from its phones"
-        names += labels.put((x, y), [m["name"], how], color, gap=17)
+        label = [m["name"], *(["set by hand"] if m["how"] == "hand" else [])]
+        names += labels.put((x, y), label, color, gap=17)
     for (x, y), who in sorted(crowd, key=lambda g: not g[1][0]["quiet"]):
         first, rest = who[0], len(who) - 1
         color = ORANGE if first["quiet"] else INK
-        fill = HALO if first["quiet"] or old else INK
+        fill = HALO if first["quiet"] else INK
         label = [first["callsign"][:14] + (f" +{rest}" if rest else "")]
         oldest = max(p["point_age"] or 0 for p in who)
-        if oldest > 60:
+        if oldest > OLD_S:
             label.append(words.ago(oldest))
         dots += (
             f'<circle cx="{x:.0f}" cy="{y:.0f}" r="{8 if rest else 6}" fill="{fill}" '
             f'stroke="{color if fill == HALO else HALO}" stroke-width="2.5"/>'
         )
-        names += labels.put((x, y), label, color)
+        reach = 56 if first["quiet"] else 14
+        names += labels.put((x, y), label, color, reach=reach)
     for p in sorted(people, key=lambda p: not p["quiet"]):
         if p["uid"] in out:
             far = distance(metres((v.lat, v.lon), p["point"]))
@@ -375,8 +394,9 @@ def draw(s: dict[str, Any], width: int, height: int, asked: View | None = None) 
         f'<svg id="opsmap" viewBox="0 0 {v.width} {v.height}" role="img" '
         f'aria-label="Map of the mules and people" data-z="{v.zoom}" '
         f'data-lat="{v.lat:.6f}" data-lon="{v.lon:.6f}">'
-        f'<rect width="100%" height="100%" fill="#e2eae5"/>{pictures(v)}'
-        f'<g fill="none">{lines}</g>{dots}<g class="names">{names}</g>{scale_bar(v)}'
+        f'<g class="live"><rect width="100%" height="100%" fill="#e2eae5"/>'
+        f'{pictures(v)}<g fill="none">{lines}</g>{dots}<g class="names">{names}'
+        f'{scale_bar(v)}</g></g><g class="names">{red}</g>'
         "</svg>"
     )
 

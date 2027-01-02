@@ -24,6 +24,8 @@ OLD_ALERT_S = 24 * 3600.0
 GONE_S = 24 * 3600.0
 #: After a takeover, what came after the copy may be missing. Said for this long.
 TAKEOVER_S = 12 * 3600.0
+#: With one of these failed on the host, a new message may not be kept at all.
+RECORDING = ("Storage", "TAK messages being recorded", "TAK server process")
 #: What to do about a failed check whose name does not say it.
 ADVICE = {
     "Storage": "its storage is nearly full. Delete nothing; ask support",
@@ -160,10 +162,38 @@ def emergency_line(e: dict[str, Any], s: dict[str, Any]) -> str:
             f"{name}: emergency, not canceled when last seen at {last_read(s)}. "
             f"{call} Other emergencies since {last_read(s)}: unknown."
         )
+    if not s["recording"]:
+        return (
+            f"{name} raised an emergency {ago(e['raised_age'])} ago. No cancel "
+            f"recorded, but new messages may not be kept. This did not call 911. {call}"
+        )
     return (
         f"{name} raised an emergency {ago(e['raised_age'])} ago. Not canceled. "
         f"This did not call 911. {call}"
     )
+
+
+def _stops_record(f: dict[str, Any], s: dict[str, Any]) -> bool:
+    """Whether a failed check on this node may keep new messages from being kept."""
+    return f["mule"] == s["node"] and f["label"] in RECORDING
+
+
+def _fault_line(f: dict[str, Any]) -> str:
+    """Say which check failed, or what to do when that is known."""
+    if advice := ADVICE.get(f["label"]):
+        return f"{f['mule']}: {advice}."
+    note = f" ({f['note']})" if f["note"] else ""
+    return f'{f["mule"]}: failed check "{f["label"]}"{note}.'
+
+
+def nowhere_line(e: dict[str, Any], s: dict[str, Any]) -> str:
+    """Say what is known of where someone is who sent no position."""
+    uid = who(e, s["people"])
+    p = next((p for p in s["people"] if p["uid"] == uid), None)
+    if p is None or p["age"] is None:
+        return "Position unknown."
+    by = f" on the Wi-Fi of {p['wifi']}" if p["wifi"] else ""
+    return f"Position unknown. Last heard {ago(p['age'])} ago{by}."
 
 
 def last_read(s: dict[str, Any]) -> str:
@@ -213,12 +243,12 @@ def link_line(link: dict[str, Any], is_stale: bool = False) -> str:
             "Check both mules."
         )
     if state == "none":
-        return f"No direct {radio} link between {a} and {b}."
+        return f"{a} and {b} have not heard each other on {radio} since {a} started."
     if state == "lost":
         first = (
             f"{radio} link lost for {ago(link['for'])}."
             if link["ever"]
-            else f"{radio} link has not worked yet."
+            else f"{radio} link down. Not heard since {a} started."
         )
         if link["missing"]:
             who_ = " and ".join(link["missing"])
@@ -258,10 +288,14 @@ def needs(s: dict[str, Any]) -> list[str]:
     if stale(s):
         return []
     found = []
+    # If nothing is recorded everyone will soon look quiet: say the reason first.
+    causes = [f for f in s["faults"] if not s["recording"] and _stops_record(f, s)]
+    found += [_fault_line(f) for f in causes]
     people = quiet(s)
     timed = [p for p in people if p["age"] is not None]
     if timed:
-        found.append(quiet_line(timed))
+        doubt = "" if s["recording"] else " Last-heard times may be wrong."
+        found.append(quiet_line(timed) + doubt)
     found += [
         f"{p['callsign']}: time last heard is unknown. Check by voice radio."
         for p in people
@@ -276,12 +310,7 @@ def needs(s: dict[str, Any]) -> list[str]:
         if x["state"] in ("lost", "one-way")
         and not (away & {x["a"], x["b"]} and not x["missing"])
     ]
-    for f in s["faults"]:
-        note = f" ({f['note']})" if f["note"] else ""
-        if advice := ADVICE.get(f["label"]):
-            found.append(f"{f['mule']}: {advice}.")
-        else:
-            found.append(f'{f["mule"]}: failed check "{f["label"]}"{note}.')
+    found += [_fault_line(f) for f in s["faults"] if f not in causes]
     return found
 
 
@@ -293,7 +322,9 @@ def not_known(s: dict[str, Any]) -> list[str]:
     found += [
         f"{x['a']} to {x['b']}: {RADIOS[x['kind']]} link"
         for x in s["links"]
-        if x["state"] == "unknown"
+        # Heard by one end, with the other end's reading missing: half known.
+        if x["state"] == "unknown" or (x["state"] == "ok" and not x["both"])
+        if x["kind"] != "lora" or x["state"] == "unknown"
     ]
     return found + list(s["unknown"])
 
@@ -336,6 +367,8 @@ def headline(s: dict[str, Any]) -> str:
                 f"Emergency: {names}. People and new emergencies: unknown since "
                 f"{last_read(s)}."
             )
+        if not s["recording"]:
+            return f"Emergency: {names}. New messages may not be kept."
         return f"Emergency: {names}"
     if stale(s):
         return f"{old_line(s)} Use voice radio until it is current."
@@ -375,21 +408,19 @@ def no_emergency_line(s: dict[str, Any]) -> str:
         return f"Emergencies: unknown since {last_read(s)}. Use voice radio."
     if not s["recording"]:
         return "New emergencies may not be recorded. Use voice radio."
-    left = emergencies(s)[1]
-    if left:
+    said = NO_EMERGENCY
+    deaf = [x["b"] for x in s["links"] if x["kind"] == "lora" and x["state"] == "lost"]
+    away = [m["name"] for m in s["mules"] if not m["here"]]
+    if cut := list(dict.fromkeys([*away, *deaf])):
+        said = (
+            f"No emergency received here. One from near {' or '.join(cut)} may not "
+            "arrive. Check the people there by voice radio."
+        )
+    if left := emergencies(s)[1]:
         named = ", ".join(
             f"{e['callsign'] or 'name not known'}, {ago(e['latest_age'])} ago"
             for e in left
         )
-        return (
-            f"No new emergency received. Never canceled: {named}. Ask by voice radio "
-            "whether it is over."
-        )
-    deaf = [x["b"] for x in s["links"] if x["kind"] == "lora" and x["state"] == "lost"]
-    away = [m["name"] for m in s["mules"] if not m["here"]]
-    if cut := list(dict.fromkeys([*away, *deaf])):
-        return (
-            f"No emergency received here. One from near {' or '.join(cut)} may not "
-            "arrive. Check the people there by voice radio."
-        )
-    return f"{NO_EMERGENCY} {after_takeover(s)}".strip()
+        said = said.replace("No emergency", "No new emergency", 1)
+        said += f" Never canceled: {named}. Ask by voice radio whether it is over."
+    return f"{said} {after_takeover(s)}".strip()

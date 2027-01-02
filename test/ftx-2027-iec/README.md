@@ -27,6 +27,12 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   repeats the map taps under it. Its own CI job, inside a network namespace
   with only loopback. No map download or real phone is involved. The installed login check
   runs separately.
+- `operations_layout.py` draws the Operations page for an administrator with 20
+  made-up people: calm, two emergencies at once (one without a position) with a
+  quiet person far away, mule 2 away, old data, and nobody yet. On two phone widths
+  and a PC, light and dark, it makes the checks above. Then it zooms, drags, sets a
+  place and loses the MULE through the real page server. `SIMULATED`. It runs in the
+  same CI job. `--out DIR` keeps the pictures.
 - `soak.py` runs a compressed exercise day on the lab host: eight
   synthetic phones stay connected for 30 minutes, send a position every 10
   seconds and take turns at All Chat. Six faults are spread through it: the
