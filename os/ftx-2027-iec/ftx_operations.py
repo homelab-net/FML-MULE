@@ -52,6 +52,8 @@ AT_LEAST_S = 12 * 3600.0
 #: The most rows read at once; the rest come in the next passes.
 MOST_ROWS = 5000
 QUERY_TIMEOUT_S = 15
+#: Printed between the answers of one query(): no row of JSON looks like it.
+NEXT = "--next--"
 
 #: The nodes' own TAK clients and markers: not people.
 OURS = ("fml-ftx-gw-", "fml-bench-", "fml-mule-")
@@ -87,14 +89,22 @@ SELECT id, uid, sender_uid, type,
 """
 
 
-def query(sql: str) -> list[dict[str, Any]]:
-    """Run one read-only query on the TAK database; return its rows."""
-    text = f"SELECT row_to_json(t) FROM ({' '.join(sql.split())}) t"  # noqa: S608
+def query(*sql: str) -> list[list[dict[str, Any]]]:
+    """Run read-only queries on the TAK database in one go; return each one's rows.
+
+    With setpriv, not runuser: that opens a login session, three lines in the log
+    each time, which at every pass would fill it.
+    """
+    asked: list[str] = []
+    for one in sql:
+        text = f"SELECT row_to_json(t) FROM ({' '.join(one.split())}) t"  # noqa: S608
+        asked += ["-c", text, "-c", f"\\echo {NEXT}"]
     done = subprocess.run(  # noqa: S603 - fixed queries; the one value is an int
         [
-            *("/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-d", "ots"),
+            *("/usr/bin/setpriv", "--reuid=postgres", "--regid=postgres"),
+            *("--init-groups", "/usr/bin/psql", "-d", "ots"),
             *("-qAt", "-v", "ON_ERROR_STOP=1"),
-            *("-c", "SET default_transaction_read_only = on", "-c", text),
+            *("-c", "SET default_transaction_read_only = on", *asked),
         ],
         check=True,
         capture_output=True,
@@ -102,7 +112,8 @@ def query(sql: str) -> list[dict[str, Any]]:
         cwd="/",
         timeout=QUERY_TIMEOUT_S,
     )
-    return [json.loads(line) for line in done.stdout.splitlines() if line]
+    parts = done.stdout.split(NEXT + "\n")[:-1]
+    return [[json.loads(x) for x in part.splitlines() if x] for part in parts]
 
 
 def event(xml: str) -> ET.Element | None:
@@ -209,7 +220,7 @@ class Alerts:
 class People:
     """Who was heard, when and where, by any route."""
 
-    def __init__(self, ask: Callable[[str], list[dict[str, Any]]] = query) -> None:
+    def __init__(self, ask: Callable[..., list[list[dict[str, Any]]]] = query) -> None:
         """Start with nobody: the first read takes each device's last position."""
         self.ask = ask
         self.top: int | None = None
@@ -237,17 +248,18 @@ class People:
 
     def read(self, now: float) -> list[dict[str, Any]]:
         """Read what is new; return every device with an account or a callsign."""
-        devices = self.ask(DEVICES_SQL)
+        devices, newest = self.ask(DEVICES_SQL, TOP_SQL)
         uids = {d["uid"] for d in devices}
-        top = int(self.ask(TOP_SQL)[0]["id"])
+        top = int(newest[0]["id"])
         if self.top is None or top < self.top:  # first read, or another database
             self.known = {}
-            for row in self.ask(LAST_SQL):
+            for row in self.ask(LAST_SQL)[0]:
                 self._position(row, now, live=False)
             self.top = top
         else:
             sql = SINCE_SQL.format(after=int(self.top), most=MOST_ROWS)
-            for row in self.ask(sql):
+            # Most passes have nothing new: then nothing more is asked.
+            for row in self.ask(sql)[0] if top > self.top else []:
                 self.top = max(self.top, int(row["id"]))
                 if row["uid"] in uids:
                     self._position(row, now, live=True)
@@ -388,7 +400,7 @@ class Collector:
     def read_database(self, now: float, mono: float) -> bool:
         """Read people and emergencies; keep the last ones when that fails."""
         try:
-            alerts = self.alerts.active(self.people.ask(ALERTS_SQL), now)
+            alerts = self.alerts.active(self.people.ask(ALERTS_SQL)[0], now)
             people = self.people.read(now)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError):
             return False

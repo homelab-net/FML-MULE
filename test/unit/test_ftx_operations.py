@@ -59,8 +59,12 @@ class Db:
         """Start with these devices and no messages."""
         self.uids, self.rows = uids, []  # type: ignore[var-annotated]
 
-    def __call__(self, sql: str) -> list[dict[str, Any]]:
-        """Answer the four queries."""
+    def __call__(self, *sql: str) -> list[list[dict[str, Any]]]:
+        """Answer each query."""
+        return [self.one(x) for x in sql]
+
+    def one(self, sql: str) -> list[dict[str, Any]]:
+        """Answer one of the four queries."""
         if sql == ops.DEVICES_SQL:
             return [
                 {"uid": u, "callsign": u.upper(), "username": u, "active": True}
@@ -291,6 +295,29 @@ def test_a_node_never_heard_from_is_listed() -> None:
     assert got[1] == {"id": "10.0.0.2", "name": "mule-2", "here": False, "age": None}
 
 
+def test_after_a_takeover_the_missing_node_does_not_get_this_ones_name() -> None:
+    links = net.Links({})
+    links.heard_from([("mule-1", "10.0.0.2")], [None], 0.0)
+    assert links.mules(host(*GOOD), 5.0)[1]["name"] == "The other mule"
+
+
+def test_the_database_is_asked_without_a_login_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Runuser wrote three lines to the log each time: virtual node, 2027-01-01."""
+    asked = []
+
+    def run(cmd: list[str], **_k: object) -> Any:  # noqa: ANN401
+        asked.append(cmd)
+        out = f'{{"id": 1}}\n{ops.NEXT}\n{ops.NEXT}\n'
+        return ops.subprocess.CompletedProcess(cmd, 0, stdout=out)
+
+    monkeypatch.setattr(ops.subprocess, "run", run)
+    assert ops.query(ops.TOP_SQL, ops.DEVICES_SQL) == [[{"id": 1}], []]
+    assert len(asked) == 1 and not any("runuser" in x for x in asked[0])
+    assert "SET default_transaction_read_only = on" in asked[0]
+
+
 def test_a_restart_remembers_the_other_node() -> None:
     links = net.Links(json.loads(json.dumps({"known": met().memory()})))
     links.heard_from(PEER, [None], 100.0)
@@ -379,11 +406,28 @@ def test_an_old_page_still_shouts_the_emergency() -> None:
     )
 
 
+def test_a_node_that_is_away_is_said_once_with_both_reasons() -> None:
+    gone = {"a": "mule-1", "b": "mule-2", "missing": [], "for": 60.0, "state": "lost"}
+    there = {"id": "2", "name": "mule-2", "here": False, "age": 90.0}
+    links = [{**gone, "kind": "wifi"}, {**gone, "kind": "halow"}]
+    got = words.needs(words.aged(summary(mules=[there], links=links), 1001.0))
+    assert len(got) == 1 and "off, or out of range" in got[0]
+
+
+def test_an_old_page_calls_no_link_working_and_nobody_quiet() -> None:
+    link = {"a": "m", "b": "n", "kind": "wifi", "state": "ok", "missing": []}
+    s = words.aged(summary(people=[person("H", 9000.0)]), 1100.0)
+    assert words.needs(s) == [] and words.unsure(s)
+    assert words.link_line(link, words.stale(s)) == "Wi-Fi link: unknown."
+
+
 def test_an_emergency_from_days_ago_is_listed_apart() -> None:
     s = words.aged(summary(emergencies=[raised(60.0), raised(2e5, "OLD")]), 1001.0)
     new, old = words.emergencies(s)
     assert [e["callsign"] for e in new] == ["BRAVO"]
     assert [e["callsign"] for e in old] == ["OLD"]
+    only_old = words.aged(summary(emergencies=[raised(2e5, "OLD")]), 1001.0)
+    assert words.headline(only_old) != words.CLEAR
 
 
 @pytest.mark.parametrize(

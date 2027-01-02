@@ -119,10 +119,12 @@ def emergency_line(e: dict[str, Any], clock: str = "", is_stale: bool = False) -
     return f"{who}: emergency{kind}, {ago(e['raised_age'])} ago, not canceled."
 
 
-def link_line(link: dict[str, Any]) -> str:
+def link_line(link: dict[str, Any], is_stale: bool = False) -> str:
     """Say what one link does, and its cause only when it is known."""
     radio = RADIOS[link["kind"]]
     a, b, state = link["a"], link["b"], link["state"]
+    if is_stale:  # what it did then says nothing about now
+        state = "unknown"
     if link["kind"] == "lora":
         if state == "ok":
             return f"{b} hears {a} on LoRa. The other way is not known."
@@ -146,19 +148,29 @@ def link_line(link: dict[str, Any]) -> str:
 
 
 def needs(s: dict[str, Any]) -> list[str]:
-    """Return what needs the administrator, most urgent first; emergencies apart."""
+    """Return what needs the administrator, most urgent first; emergencies apart.
+
+    Nothing when the page is old: old_line() is then the one thing to act on.
+    """
+    if stale(s):
+        return []
     found = []
     people = quiet(s)
     if people:
         found.append(quiet_line(people))
     for m in s["mules"]:
         if not m["here"]:
-            how = "" if m["age"] is None else f" for {ago(m['age'])}"
-            found.append(f"{m['name']} can't be reached by Wi-Fi or HaLow{how}.")
+            how = "" if m["age"] is None else f" Last reached {ago(m['age'])} ago."
+            found.append(
+                f"{m['name']} can't be reached by Wi-Fi or HaLow.{how} "
+                "It may be off, or out of range and still on LoRa. Check both mules."
+            )
+    away = {m["name"] for m in s["mules"] if not m["here"]}
     found += [
         f"{x['a']} to {x['b']}: {link_line(x)}"
         for x in s["links"]
-        if x["state"] == "lost"
+        # A node that is away has lost every link: that is said once, above.
+        if x["state"] == "lost" and not (away & {x["a"], x["b"]} and not x["missing"])
     ]
     for f in s["faults"]:
         note = f" ({f['note']})" if f["note"] else ""
@@ -177,6 +189,11 @@ def not_known(s: dict[str, Any]) -> list[str]:
     return found + list(s["unknown"])
 
 
+def unsure(s: dict[str, Any]) -> bool:
+    """Whether the emergencies shown are only the last ones known."""
+    return stale(s) or not s["database"]
+
+
 def old_line(s: dict[str, Any]) -> str:
     """Say how old what is shown is."""
     if s["late"] == float("inf"):
@@ -188,7 +205,7 @@ def headline(s: dict[str, Any]) -> str:
     """Return the one line at the top: CLEAR only when all of it was read and good."""
     if stale(s):
         return f"{old_line(s)} Use voice radio until it is current."
-    active, _old = emergencies(s)
+    active, left = emergencies(s)
     if active:
         names = ", ".join(e["callsign"] or "unknown sender" for e in active)
         return f"Emergency: {names}"
@@ -196,11 +213,15 @@ def headline(s: dict[str, Any]) -> str:
         return needs(s)[0]
     if not_known(s):
         return "Some of this could not be read. See what is unknown."
+    if left:
+        return "An old emergency was never canceled. Check it below."
     return CLEAR
 
 
 def no_emergency_line(s: dict[str, Any]) -> str:
     """Say that none was received, only when that was read just now."""
-    if stale(s) or not s["database"]:
+    if stale(s):
+        return "Emergencies: unknown. This page is not current."
+    if not s["database"]:
         return "Emergencies: unknown. The TAK data could not be read."
     return NO_EMERGENCY

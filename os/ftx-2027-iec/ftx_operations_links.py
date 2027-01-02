@@ -105,7 +105,10 @@ class Links:
             age = max(0.0, mono - float(n.get("seen", mono)))
             here = self._file(box, mono) is not None
             found.append({"id": box, "name": n["name"], "here": here, "age": age})
-        for name, address in self.expected:
+        for listed, address in self.expected:
+            # After a takeover the list gives this node's old place, and so its
+            # name, to the node that is away.
+            name = "The other mule" if listed == own["node"] else listed
             if address not in known:
                 found.append({"id": address, "name": name, "here": False, "age": None})
         return found
