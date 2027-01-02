@@ -88,6 +88,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-194 | Serious | A LoRa radio left at low power counted as set up |
 | [x] | BB-195 | Blocking | On a fresh card the setup page never opened |
 | [x] | BB-196 | Serious | The one-line install stopped while a fresh Debian updated itself |
+| [x] | BB-197 | Minor | Places came without one of their lists |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1530,3 +1531,13 @@ and "7 h ago" beside their names.
   once when another one is running.
 - **Fix:** `bootstrap.sh` and `install.sh` say that they wait, for up to 10 minutes.
 - **Retest:** `ftx_install_apt.bats`, which fails without the fix.
+
+## BB-197: Places came without one of their lists
+
+- **What the person would see:** under Places, "a usual list did not answer (Overture Maps: HTTP
+  Error 410: Gone)", and fewer clinics, pharmacies and fire stations on the map.
+- **Evidence:** a virtual node's first map download, 2027-01-02.
+- **Cause:** Overture Maps moved its map tiles; `tiles.overturemaps.org` answers 410.
+- **Fix:** the address where they are now, in Overture's own storage.
+- **Retest:** the new address answers for the release in force. All the Places' newest file was
+  not a PMTiles file that day; the other lists stood in, and the page says so.
