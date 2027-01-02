@@ -14,6 +14,17 @@ this program needs them visible:
 
 ## Unreleased
 
+### A fresh card rehearsal on virtual machines
+
+- `docs/experiments/ftx-2027-iec/FRESH-CARD-REHEARSAL.md`: a step-by-step run from two blank
+  Debian 13 virtual machines, through the one-line install, the setup page, the exercise area
+  and its maps, the second MULE joining, ATAK in the Android emulator and synthetic phones,
+  an emergency and its end, the Operations page, and the teardown. The real area is read at
+  run time from a file outside the repository. Not yet run; its results will be `SIMULATED`.
+- `test/ftx-2027-iec/fresh-card-rehearsal.sh` drives the install, the area and the teardown,
+  and refuses any machine that is not a marked rehearsal VM, a Raspberry Pi, or a node
+  address. `test/unit/ftx_fresh_card_rehearsal.bats` tests the refusals with a fake `ssh`.
+
 ### One address for people, and a menu
 
 - `mule.local` opens setup, joining, the browser map and live video on the TAK host, from either
