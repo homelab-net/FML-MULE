@@ -103,6 +103,10 @@ POSITION_EVERY_S = 3600
 #: firmware's own defaults (PositionModule.cpp, Default.h), set so that a radio
 #: used before is put right.
 MOVED_M, MOVED_EVERY_S = 100, 300
+#: The most a RAK4631 sends, in dBm. In the US a radio set below it is one that
+#: somebody turned down, and it does not reach far (BB-194). 0 is the firmware's
+#: own word for the region's limit, which is lower than this in some other regions.
+FULL_POWER_DBM = 22
 #: The firmware every radio runs (DEPLOYMENT-GUIDE.md section 7). The role,
 #: TAK packet and position behaviour this file and the gateway rely on were
 #: read from its source; from 2.8.0 the apps send TAK traffic in a format the
@@ -226,6 +230,7 @@ def apply(node: Any, want: Wanted) -> None:  # noqa: ANN401 - meshtastic is unty
     lora.override_frequency = 0
     lora.frequency_offset = 0
     lora.tx_enabled = True
+    lora.tx_power = 0
     node.writeConfig("lora")
     time.sleep(ADMIN_GAP_S)
     node.localConfig.device.role = config_pb2.Config.DeviceConfig.Role.Value(
@@ -298,6 +303,7 @@ def mismatches(node: Any, want: Wanted) -> list[str]:  # noqa: ANN401 - as apply
     lora, dev = node.localConfig.lora, node.localConfig.device
     where = node.localConfig.position
     ch = node.channels[0].settings if node.channels else None
+    weak = want.region == "US" and lora.tx_power < FULL_POWER_DBM
     checks = [
         ("region", lora_t.RegionCode.Name(lora.region), want.region),
         ("modem preset", lora_t.ModemPreset.Name(lora.modem_preset), MODEM_PRESET),
@@ -306,6 +312,7 @@ def mismatches(node: Any, want: Wanted) -> list[str]:  # noqa: ANN401 - as apply
         ("exact frequency", lora.override_frequency, 0),
         ("frequency offset", lora.frequency_offset, 0),
         ("transmit", lora.tx_enabled, True),
+        ("transmit power", lora.tx_power, 0 if weak else lora.tx_power),
         (
             "role",
             config_pb2.Config.DeviceConfig.Role.Name(dev.role),
