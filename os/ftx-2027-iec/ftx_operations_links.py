@@ -209,6 +209,22 @@ class Links:
         good = said["age"] is not None and said["age"] <= LORA_S
         return self._step(key, OK if good else LOST, far["stamp"], now, more)
 
+    def _cable(
+        self, a: dict[str, Any], b: dict[str, Any], now: float
+    ) -> dict[str, Any] | None:
+        """Judge the link to a node when neither has a radio for the mesh.
+
+        Then only a cable joins them (ftx_setup.py), and the other node's own file
+        came over it. That says nothing when a radio could have carried it.
+        """
+        key = "|".join((*sorted((a["id"], b["id"])), "cable"))
+        if b["radios"] is None and key not in self.state:
+            return None
+        more = {"a": a["name"], "b": b["name"], "kind": "cable", "missing": []}
+        more |= {"deaf": None, "both": True, "dbm": None, "age": None}
+        state = LOST if b["radios"] is None else OK
+        return self._step(key, state, a["stamp"], now, more)
+
     def judge(
         self, own: dict[str, Any], mono: float, now: float
     ) -> list[dict[str, Any]]:
@@ -252,6 +268,9 @@ class Links:
             for kind in ("wifi", "halow"):
                 if kind in kinds:
                     out.append(self._mesh(a, b, kind, now, len(far) > 1))
+            if a["own"] and not (kinds or a["radios"] or b["radios"]):
+                if link := self._cable(a, b, now):
+                    out.append(link)
             if a["own"] and (link := self._lora(a, b, now)):
                 out.append(link)
         return out

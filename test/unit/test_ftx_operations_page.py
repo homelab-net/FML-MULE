@@ -63,6 +63,15 @@ def test_the_map_fits_everyone_and_is_never_closer_than_its_pictures() -> None:
     assert ">A</text>" in wide and ">B</text>" in wide
 
 
+def test_someone_never_heard_is_not_silent_for_a_day() -> None:
+    """Found on a server an hour old, with someone who opened the browser map."""
+    new = {**person("NEW", None), "never": True, "age": None, "web": True}
+    old = person("OLD", None, age=90000.0)
+    got = page.part(summary([person("A", 0.001), new, old]), 400)
+    assert "1 not heard for over a day" in got
+    assert "1 joined, never heard" in got
+
+
 def test_someone_far_away_becomes_an_arrow_with_distance_and_age() -> None:
     people = [*near(6), person("FAR", 0.5, age=3000.0)]
     svg = chart.draw(summary(people), 400, 400)

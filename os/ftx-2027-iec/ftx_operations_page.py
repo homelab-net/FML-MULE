@@ -232,12 +232,10 @@ def _people(s: dict[str, Any]) -> str:
     raised = [p for p in s["people"] if p["uid"] in alarm]
     silent = [p for p in words.quiet(s) if p["uid"] not in alarm]
     tone = {p["uid"]: "q" for p in silent} | {p["uid"]: "e" for p in raised}
-    gone = [
-        p
-        for p in s["people"]
-        if p["uid"] not in alarm and (p["never"] or (p["age"] or 0) > words.GONE_S)
-    ]
-    left = {p["uid"] for p in gone}
+    apart = [p for p in s["people"] if p["uid"] not in alarm]
+    never = [p for p in apart if p["never"]]
+    gone = [p for p in apart if not p["never"] and (p["age"] or 0) > words.GONE_S]
+    left = {p["uid"] for p in [*never, *gone]}
     rest = sorted(
         (p for p in s["people"] if p["uid"] not in left and p["uid"] not in tone),
         key=lambda p: -(p["age"] or 0),
@@ -256,12 +254,15 @@ def _people(s: dict[str, Any]) -> str:
             f"<details id=everyone><summary>{len(rows) - FIRST} more</summary>"
             f"<ul class=who>{''.join(rows[FIRST:])}</ul></details>"
         )
-    if gone:
-        body += (
-            f"<details id=gone><summary>{len(gone)} not heard for over a day"
-            f"</summary><ul class=who>{''.join(_row(p, '') for p in gone)}</ul>"
-            "</details>"
-        )
+    for key, said, them in (
+        ("gone", "not heard for over a day", gone),
+        ("never", "joined, never heard", never),
+    ):
+        if them:
+            body += (
+                f"<details id={key}><summary>{len(them)} {said}</summary>"
+                f"<ul class=who>{''.join(_row(p, '') for p in them)}</ul></details>"
+            )
     if note := words.untracked(s):
         body += f"<p class=hint>{html.escape(note)}</p>"
     body += (

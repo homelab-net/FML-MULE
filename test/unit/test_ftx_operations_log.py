@@ -66,7 +66,7 @@ def test_what_changes_is_logged_once(tmp_path: Path) -> None:
         "BRAVO was heard for the first time",
         "Wi-Fi from mule-1 to mule-2: lost",
         "BRAVO raised an emergency",
-        "mule-2 can't be reached by Wi-Fi or HaLow",
+        "mule-2 can't be reached",
         "BRAVO's emergency ended",
         "ALPHA was heard again",
         "mule-2 can be reached again",

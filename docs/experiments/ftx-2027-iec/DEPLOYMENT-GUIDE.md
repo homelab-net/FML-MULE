@@ -1825,7 +1825,8 @@ It is laid out for a phone screen too.
   LoRa radio, in the browser map, or blocked) and how old their position is. Someone not heard
   for over a day is folded away under its own line.
 - **Links between MULEs**: each as working, one way only, lost or unknown. A good Wi-Fi link
-  carries video; a good HaLow link carries messages and positions, not video.
+  carries video; a good HaLow link carries messages and positions, not video. Two MULEs with
+  only a cable between them show that cable.
 
 **What the words mean.**
 

@@ -307,14 +307,14 @@ def link_lines(
         if pair[0] not in places or pair[1] not in places:
             continue
         found = {x["kind"]: x["state"] for x in links if (x["a"], x["b"]) == pair}
-        ok = [k for k in ("wifi", "halow", "lora") if found.get(k) == "ok"]
+        ok = [k for k in ("cable", "wifi", "halow", "lora") if found.get(k) == "ok"]
         if set(found.values()) <= {"none"}:
             continue  # no direct link, and none expected
         lost = bool({"lost", "one-way"} & set(found.values()))
         if old:
             color, dash, name = "#5b6b63", "3 8", "unknown"
         elif ok:
-            dash = {"wifi": "", "halow": "13 7", "lora": "2 9"}[ok[0]]
+            dash = {"cable": "", "wifi": "", "halow": "13 7", "lora": "2 9"}[ok[0]]
             name = words.RADIOS[ok[0]] + (" only" if len(ok) == 1 and lost else "")
             color = GREEN if ok[0] != "lora" else ORANGE
         else:

@@ -93,7 +93,7 @@ def _mules(old: dict[str, Any], new: dict[str, Any]) -> list[Event]:
         if was.get(m["id"]) is False and m["here"]:
             said.append(f"{m['name']} can be reached again")
         elif was.get(m["id"]) and not m["here"]:
-            said.append(f"{m['name']} can't be reached by Wi-Fi or HaLow")
+            said.append(f"{m['name']} can't be reached")
     links = {(x["a"], x["b"], x["kind"]): x["state"] for x in old["links"]}
     for x in new["links"]:
         before = links.get((x["a"], x["b"], x["kind"]))

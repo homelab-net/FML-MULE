@@ -33,7 +33,7 @@ ADVICE = {
     "TAK server process": "its TAK server stopped. Use voice radio",
     "Clock confirmed": "its clock is not confirmed. Set it on the setup page",
 }
-RADIOS = {"wifi": "Wi-Fi", "halow": "HaLow", "lora": "LoRa"}
+RADIOS = {"wifi": "Wi-Fi", "halow": "HaLow", "lora": "LoRa", "cable": "Cable"}
 #: What a good link of each kind carries. Hearing a neighbor does not prove it does.
 CARRIES = {
     "wifi": "a good one carries video",
@@ -230,7 +230,7 @@ def heard_on(name: str, s: dict[str, Any]) -> list[str]:
         RADIOS[x["kind"]]
         for x in s["links"]
         if name in (x["a"], x["b"])
-        and x["kind"] != "lora"
+        and x["kind"] in ("wifi", "halow")
         and x["state"] in ("ok", "one-way")
     ]
 
@@ -242,6 +242,11 @@ def away_line(m: dict[str, Any], s: dict[str, Any]) -> str:
         return (
             f"{m['name']} is heard on {' and '.join(radios)}, but its readings "
             f"stopped.{how} Its programs may have failed. Check {m['name']}."
+        )
+    if any(x["kind"] == "cable" and m["name"] in (x["a"], x["b"]) for x in s["links"]):
+        return (
+            f"{m['name']} can't be reached by cable.{how} It may be off, or the cable "
+            "may be out. Check both ends."
         )
     return (
         f"{m['name']} can't be reached by Wi-Fi or HaLow.{how} It may be off, or out "
@@ -278,6 +283,8 @@ def link_line(link: dict[str, Any], is_stale: bool = False) -> str:
     if state != "ok":
         return f"{radio} link: unknown."
     signal = "" if link["dbm"] is None else f", {link['dbm']} dBm"
+    if link["kind"] == "cable":
+        return "Cable link up. It carries everything, video too."
     if not link["both"]:
         return f"{radio}: one way heard{signal}. The other way is not known."
     return f"{radio} link up{signal}. Speed not measured; {CARRIES[link['kind']]}."

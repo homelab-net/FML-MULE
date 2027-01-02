@@ -281,6 +281,29 @@ def test_working_links_are_ok() -> None:
     assert got[0]["dbm"] == -60
 
 
+def test_two_nodes_joined_by_a_cable_have_a_link() -> None:
+    """With no radio for the mesh, the page said no other mule was known (BB-198)."""
+    links = net.Links({})
+    links.heard_from(PEER, [far(lora=None)], 0.0)
+    up = links.judge(host(), 0.0, NOW)
+    assert states(up)["cable"] == "ok"
+    assert words.link_line(up[0]).startswith("Cable link up.")
+    for at in (100.0, 110.0):
+        links.heard_from(PEER, [None], at)
+        down = links.judge(host(), at, NOW + at)
+    assert states(down)["cable"] == "lost"
+    there = links.mules(host(), 110.0)[1:]
+    got = words.needs(words.aged(summary(mules=there, links=down), 1001.0))
+    assert len(got) == 1 and "can't be reached by cable." in got[0]
+
+
+def test_a_node_with_a_mesh_radio_is_not_called_cabled() -> None:
+    links = net.Links({})
+    links.heard_from(PEER, [far(*FAR)], 0.0)
+    assert "cable" not in states(links.judge(host(), 0.0, NOW))
+    assert "cable" not in states(met().judge(host(*GOOD), 1.0, NOW))
+
+
 def test_a_link_is_lost_at_the_second_fresh_reading_without_the_other() -> None:
     links = met()
     gone = host(radio("wifi", A), GOOD[1])
