@@ -171,13 +171,15 @@ def test_only_the_tak_host_runs_the_tak_health_check(tmp_path: Path) -> None:
         r.render(dep(), node(name), r.read_secrets(secrets_file(tmp_path)), out)
         timer = out / "etc/systemd/system/ftx-heal.timer"
         assert timer.exists() == wanted
+        # So is the Operations page's summary: it reads the TAK database (B-116).
+        assert (timer.parent / "ftx-operations.service").exists() == wanted
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
     assert 'install -m 0755 "$HERE/ftx_heal.py"' in install
     host_units = (
         "ftx-heal.timer ftx-clock.timer ftx-replica-export.timer ftx-join-copy.path"
         " ftx-failover.timer ftx-host-gate ftx-peer"
     )
-    assert f'ftx-setup {host_units}"' in install
+    assert f'ftx-setup ftx-operations {host_units}"' in install
 
 
 def test_only_the_tak_host_sets_its_clock_from_phones(tmp_path: Path) -> None:
@@ -1156,6 +1158,7 @@ def test_role_guard_precedes_host_and_takeover(tmp_path: Path, name: str) -> Non
                 "eud_handler_ssl",
                 "ftx-ots-bootstrap",
                 "ftx-setup",
+                "ftx-operations",
                 "ftx-replica-export",
                 "ftx-heal",
             ]

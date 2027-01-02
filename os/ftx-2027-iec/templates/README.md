@@ -24,6 +24,8 @@ and keeps its recordings while those are on too (B-90).
 the password for ATAK's Vx plugin.
 `units/ftx-web-name.service` keeps `mule.local` answering while the TAK host is away
 (B-115).
+`units/ftx-operations.service` puts who was heard, where, and which links between the
+nodes work in one summary every 10 s, for the setup pages only (B-116).
 `units/ftx-leases.service` keeps one address record for each phone (BB-83).
 `units/ftx-peer.service` compares takeover numbers with another host (BB-68).
 `units/ftx-ap-health.service` and its timer check every node's access point every

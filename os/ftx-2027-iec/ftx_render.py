@@ -1008,6 +1008,10 @@ def plan(
                 "units/ftx-ots-bootstrap.service"
             ),
             "etc/systemd/system/ftx-setup.service": "units/ftx-setup.service",
+            # Who, where and which links work, for the Operations page (B-116).
+            "etc/systemd/system/ftx-operations.service": (
+                "units/ftx-operations.service"
+            ),
             # Gives the administrator's starting points to connected phones.
             "etc/systemd/system/ftx-start-points.service": (
                 "units/ftx-start-points.service"
@@ -1077,6 +1081,7 @@ def plan(
         "eud_handler_ssl",
         "ftx-ots-bootstrap",
         "ftx-setup",
+        "ftx-operations",
         "ftx-heal",
         "ftx-replica-export",
         "ftx-replica-pull",

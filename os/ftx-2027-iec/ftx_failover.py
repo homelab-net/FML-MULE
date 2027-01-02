@@ -1131,6 +1131,7 @@ def main(argv: list[str] | None = None) -> int:
         services = [
             "nginx",
             "ftx-setup",
+            "ftx-operations",
             "ftx-heal.timer",
             "ftx-replica-export.timer",
             "opentakserver",
