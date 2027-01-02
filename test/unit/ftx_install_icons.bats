@@ -13,15 +13,19 @@ setup() {
     while [ "$1" != -o ]; do shift; done
     [ -n "$sent" ] && printf '%s' "$sent" >"$2"
   }
-  eval "$(sed -n '/^icons() {$/,/^}$/p' "$repo/os/ftx-2027-iec/install.sh")"
+  eval "$(sed -n '/^download() {$/,/^}$/p; /^icons() {$/,/^}$/p' "$repo/os/ftx-2027-iec/install.sh")"
 }
 
-@test "they are fetched once, with a time limit" {
+@test "they are fetched once, and not from a connection that stands still" {
   icons
   icons
   [ "$(cat "$PREFIX/iconsets.sqlite")" = pictures ]
   [ "$(wc -l <"$BATS_TEST_TMPDIR/calls")" -eq 1 ]
-  grep -q -- "--max-time" "$BATS_TEST_TMPDIR/calls"
+  grep -q -- "--speed-time .*--retry" "$BATS_TEST_TMPDIR/calls"
+}
+
+@test "no download can stand still" {
+  [ "$(grep -cE "^ *curl " "$repo/os/ftx-2027-iec/install.sh")" -eq 1 ]
 }
 
 @test "without internet the install goes on" {

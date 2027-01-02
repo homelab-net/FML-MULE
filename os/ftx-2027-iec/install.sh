@@ -313,6 +313,13 @@ apt_update() {
   ! printf '%s' "$said" | grep -q "^E: "
 }
 
+# On a weak internet link one connection can slow to almost nothing and stay there,
+# while a new one is fast: give up below 20 kB/s for 20 s, and try again (BB-195).
+download() {
+  curl -fsSL --connect-timeout 15 --speed-limit 20000 --speed-time 20 \
+    --retry 5 --retry-delay 2 --retry-all-errors -o "$1" "$2"
+}
+
 # The node works without the pictures, so this never stops an install, and it does
 # not run during a takeover (--configure).
 icons() {
@@ -321,7 +328,7 @@ icons() {
   if [ -n "$KIT" ]; then
     cp "$KIT/iconsets.sqlite" "$tmp/iconsets.sqlite" || true
   else
-    curl -fsSL --connect-timeout 10 --max-time 60 --retry 2 -o "$tmp/iconsets.sqlite" \
+    download "$tmp/iconsets.sqlite" \
       "https://github.com/brian7704/OpenTAKServer-Installer/raw/$ICONS_COMMIT/iconsets.sqlite" || true
   fi
   if echo "$ICONS_SHA256  $tmp/iconsets.sqlite" | sha256sum --check --status 2>/dev/null; then
@@ -653,7 +660,7 @@ if ! "$PREFIX/bin/martin" --version 2>/dev/null | grep -q "$MARTIN_VERSION"; the
   if [ -n "$KIT" ]; then
     cp "$KIT/martin-$ARCH-unknown-linux-gnu.tar.gz" "$tmp/martin.tgz"
   else
-    curl -fsSL -o "$tmp/martin.tgz" \
+    download "$tmp/martin.tgz" \
       "https://github.com/maplibre/martin/releases/download/martin-v$MARTIN_VERSION/martin-$ARCH-unknown-linux-gnu.tar.gz"
   fi
   echo "$MARTIN_SHA256  $tmp/martin.tgz" | sha256sum -c -
@@ -664,7 +671,7 @@ if [ "$("$PREFIX/bin/mediamtx" --version 2>/dev/null)" != "v$MEDIAMTX_VERSION" ]
   if [ -n "$KIT" ]; then
     cp "$KIT/$MEDIAMTX_FILE" "$tmp/mediamtx.tgz"
   else
-    curl -fsSL -o "$tmp/mediamtx.tgz" \
+    download "$tmp/mediamtx.tgz" \
       "https://github.com/bluenviron/mediamtx/releases/download/v$MEDIAMTX_VERSION/$MEDIAMTX_FILE"
   fi
   echo "$MEDIAMTX_SHA256  $tmp/mediamtx.tgz" | sha256sum -c -
@@ -826,7 +833,7 @@ if [ "$SOFT_ROLE" = authority ]; then
   elif [ -n "$KIT" ]; then
     install_ui "$KIT/$FTX_UI.zip" "$FTX_UI_SHA256"
   elif [ "$OFFLINE" -eq 0 ]; then
-    curl -fsSL -o "$tmp/ui.zip" "$FTX_UI_URL/$FTX_UI/$FTX_UI.zip"
+    download "$tmp/ui.zip" "$FTX_UI_URL/$FTX_UI/$FTX_UI.zip"
     install_ui "$tmp/ui.zip" "$FTX_UI_SHA256"
   elif [ -f "$ui/index.html" ]; then
     # A takeover or a change of settings must not stop for this.
