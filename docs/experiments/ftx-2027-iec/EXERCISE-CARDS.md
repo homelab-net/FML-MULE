@@ -135,6 +135,8 @@ anything that matters.
   file.
 - **Nothing works:** use the exercise's normal radio procedure and tell the
   administrator.
+- **Not sure what to do:** open **Menu**, then **What you can do**, on any page at
+  `mule.local`. It starts with how to get help now.
 
 **After the exercise:** delete the server entry and its certificate from
 your TAK app, delete the exercise channel from your Meshtastic radio, and
@@ -174,7 +176,9 @@ True` in its `defaultconfig.py`); `ftx_replica.py` (the copy, every 5
 minutes); nginx's access log, dnsmasq's leases and the system journal (hostapd
 and dnsmasq); the LoRa gateway's `log()` lines in `test/bench/fml-lora-gw.py`,
 which name sender, recipient and kind but never message text;
-`ftx_recordings.py` (the live camera, only while recordings are on). If the
+`ftx_recordings.py` (the live camera, only while recordings are on); the Operations log
+(`ftx_operations_log.py`), which names who wrote to whom and each pin, never a message's
+text, on the host only. If the
 Program Owner, 2026-12-18: "Keep alive / stored on primary host for 30 days
 after endex", so the record for the 2027-01-23 exercise is kept on the host
 until 2027-02-22. This build does not delete it by itself: run the teardown
@@ -242,6 +246,11 @@ Check a fresh position and chat. Record any repair or missing change.
 
 ### During
 
+- **Name one person to watch the Operations page** (setup page, **Operations**). Quiet
+  may only mean out of range: call that person by voice radio. "Not current since" means
+  the page is old: use voice radio. It never says that everyone is accounted for; count
+  people by voice against the paper roster. **Log** under it lists what happened
+  (`DEPLOYMENT-GUIDE.md` section 10). *Simulated only.*
 - Check reachability, interface presence and the expected driver
   separately. Investigate a mismatch before relying on that path.
   Confirm the peer and test delivery. Another path can hide a failure.
