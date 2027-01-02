@@ -34,13 +34,28 @@ die() {
 
 [ "$(id -u)" -eq 0 ] || die "run as root: curl ... | sudo sh"
 
+# Debian updates itself just after its first start, and apt stops at once while it does
+# (BB-196). apt-get(8) can wait for dpkg's lock, but "update" does not wait for its own.
+apt_update() {
+  tries=0
+  until said=$(LC_ALL=C apt-get update -q 2>&1); do
+    printf '%s' "$said" | grep -q "Could not get lock" || break
+    [ "$tries" -lt 60 ] || break
+    [ "$tries" -gt 0 ] || echo "Debian is updating itself. Waiting for it, up to 10 minutes."
+    tries=$((tries + 1))
+    sleep "${APT_WAIT:-10}"
+  done
+  printf '%s\n' "$said"
+  ! printf '%s' "$said" | grep -q "^E: "
+}
+
 # git to fetch the software; Python and its YAML reader because install.sh
 # writes the setup-mode files before it installs anything else. A minimal
 # Ubuntu image has neither (laboratory run, 2026-12-14).
 if ! command -v git >/dev/null 2>&1 || ! python3 -c 'import yaml' 2>/dev/null; then
   say "installing git and Python"
-  apt-get update -q
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q git ca-certificates \
+  apt_update
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q git ca-certificates \
     python3 python3-yaml
 fi
 
