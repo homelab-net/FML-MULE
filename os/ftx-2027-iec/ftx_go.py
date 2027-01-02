@@ -433,8 +433,10 @@ def home_page(*, server: bool, tak: str) -> str:
     joined = tak != "never"
     if not server:
         first = (
-            "<section class=card><h2>TAK is not answering</h2><p>It may be starting, "
-            "or another MULE may be taking over, which takes some minutes.</p>"
+            "<section class=card><h2>TAK is not answering</h2><p>The main MULE may "
+            "be starting, or another one may be taking over. Allow about 6 minutes. "
+            "<b>Use your voice radio until then.</b></p><p>Your TAK app connects "
+            "again by itself.</p>"
             '<div class=next><a class=button href="/">Try again</a></div></section>'
         )
     elif joined:

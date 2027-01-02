@@ -21,7 +21,7 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
 ### Before you start
 
 - Your callsign: ______ (yours alone: a second device with the same callsign
-  silently never appears)
+  may never appear, and its messages reach nobody)
 - Wi-Fi name: ______ Passphrase: from the exercise administrator, read out
   once
 - **Your normal radio or phone for emergencies stays on and with you.** This
@@ -128,7 +128,7 @@ anything that matters.
 
 ### When something goes wrong
 
-- **Server shows disconnected:** wait five minutes. The app reconnects by
+- **Server shows disconnected:** wait six minutes. The app reconnects by
   itself, including after the backup node takes over as host. Still
   disconnected: move to the other node's Wi-Fi, or use your own radio.
 - **Map blank:** you are probably out of Wi-Fi range; use the offline map
@@ -192,11 +192,12 @@ Changing versions does not invalidate previously issued credentials.
 
 ### Before participants arrive
 
-1. Power the TAK host first and wait until its status page is green. Then power
-   node 2 and any others. After a takeover, the host is the node that took
-   over, not the one that started as host. Plug each node's Meshtastic radio in
-   before power. A node's Wi-Fi appears about a minute before its pages open: if
-   one does not open, wait a minute and try again.
+1. Power the TAK host first and wait until its status page shows **TAK server
+   reachable** in green. **Clock confirmed** and the link to the other node stay red
+   until a TAK phone and that node are there. Then power node 2 and any others. After
+   a takeover, the host is the node that took over, not the one that started as host.
+   Plug each node's Meshtastic radio in before power. A node's Wi-Fi appears about a
+   minute before its pages open: if one does not open, wait a minute and try again.
 2. The host sets its clock from the first TAK phone that connects. Check that the
    status page shows **Clock confirmed** within a few minutes. If not, use the setup
    page (**Clock**, "Set the clock from this phone"). Once three phones
@@ -204,7 +205,8 @@ Changing versions does not invalidate previously issued credentials.
    (`DEPLOYMENT-GUIDE.md` section 6).
 3. Disconnect the provisioning cable. Demonstrate HaLow, Alfa and LoRa
    using [nominal cases N1–N9](BEARER-ACCEPTANCE.md).
-4. `http://status.ftx.lan/` on each node: every line green, clock plausible.
+4. `http://status.ftx.lan/` on each node: every line green, once a TAK
+   phone is connected and every node is on.
 5. Two test phones on different nodes see each other and exchange a chat.
 6. Leave the gateway radio connected. On `https://mule.local/setup/`, open **Set
    up radios by USB**. Plug in the team's radios, one at a time or through a USB
@@ -226,7 +228,7 @@ Use independent communications until the [O-11 recovery
 checks](DEPLOYMENT-GUIDE.md#battery-swap-trial) pass. Confirm the active
 host, time, last accepted changes and denied access before resuming.
 If both nodes lost power, start the node that was host last, on its own, and
-wait until its status page is green before you power the other (BB-68).
+wait until its status page shows **TAK server reachable** in green before you power the other (BB-68).
 Check a fresh position and chat. Record any repair or missing change.
 
 ### At enrollment
@@ -406,11 +408,12 @@ Everyone has to join again, so allow time. How long is *not known yet*.
 
 1. If the lost mule was the host, wait until the other one's status page says it
    is the host. That takes about 3 minutes, and both need their LoRa radio.
-2. **Save the record and copy it off the mule first.** The next step deletes it.
-   Use `ftx_record.py`, `DEPLOYMENT-GUIDE.md` section 13.
-3. Clear the mule with `ftx_teardown.py`, same section. It keeps the maps.
-4. Set it up again from its setup page. That makes a new Wi-Fi password, radio
-   key, administrator password and TAK accounts.
+2. On its setup page open **A mule is lost**, then **Review starting again**. Write
+   down the new Wi-Fi password it shows: the Wi-Fi goes off right after.
+3. Choose a new administrator password and press **Start again now**. It saves the
+   record on the mule first, and keeps the maps. Positions, chat, pins and accounts
+   go. Copy the record off later (`DEPLOYMENT-GUIDE.md` section 13).
+4. Join the new Wi-Fi and add the people again.
 5. Everyone deletes the old server from their TAK app, joins the new Wi-Fi and
    gets a new file. Radios scan the new channel code and choose **Replace**.
 

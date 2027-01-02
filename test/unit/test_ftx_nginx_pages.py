@@ -103,6 +103,7 @@ class Nginx:
         self.tmp, self.https, self.http = tmp, _free_port(), _free_port()
         self.setup_mode = tmp / "setup-mode"
         self.seen = tmp / "ftx-seen.log"
+        self.web_here = tmp / "web-here"
         ui, www = tmp / "ui", tmp / "www"
         for d in (ui, www, tmp / "cache", tmp / "logs"):
             d.mkdir()
@@ -110,6 +111,7 @@ class Nginx:
         (ui / "assets").mkdir()
         (ui / "assets" / "app.js").write_text("// the built map")
         (www / "join.html").write_text("ours: join")
+        (www / "index.html").write_text("ours: this node")
         (tmp / "blocked.map").write_text("")
         subprocess.run(  # noqa: S603 (a throwaway certificate for loopback)
             [
@@ -136,6 +138,7 @@ class Nginx:
             "/var/www/html/opentakserver": str(ui),
             "/var/lib/fml-ftx/www": str(www),
             "/etc/fml-ftx/setup-mode": str(self.setup_mode),
+            "/run/fml-ftx/web-here": str(self.web_here),
             "/var/lib/nginx/ftx-tiles": str(tmp / "cache"),
             "/var/log/nginx/ftx-seen.log": str(self.seen),
             # This machine may have less free than the node keeps for tiles.
@@ -362,3 +365,33 @@ def test_only_a_tak_app_s_map_and_layer_fetches_are_written_down(
     ]
     # The usual log still has every request.
     assert len((nginx.tmp / "logs" / "access.log").read_text().splitlines()) == 6
+
+
+def test_mule_local_says_what_is_happening_while_the_host_is_away(
+    nginx: Nginx,
+) -> None:
+    """The standby answers for the name then, and has none of the https pages.
+
+    Nothing listens on 8092 here, so the page is the one that stands in for it.
+    """
+
+    def get(path: str, host: str = "mule.local") -> tuple[int, str, bytes]:
+        return nginx.get(path, host=host, secure=False)
+
+    assert get("/")[:2] == (302, "https://mule.local/")
+    nginx.web_here.touch()
+    for path in ("/", "/join.html", "/map?participant=1", "/setup/", "/setup"):
+        assert get(path) == (200, "", b"ours: this node"), path
+    # Only that name moved: the others lead where they always do.
+    assert get("/map", host="go.ftx.lan")[:2] == (
+        302,
+        "https://ots.ftx.lan/map?participant=1",
+    )
+    nginx.web_here.unlink()
+    assert get("/map")[:2] == (302, "https://mule.local/map?participant=1")
+
+
+def test_the_status_address_opens_the_nodes_own_page(nginx: Nginx) -> None:
+    """The cards print it without a path; it opened the join page (2027-01-01)."""
+    status, where, _ = nginx.get("/", host="status.ftx.lan", secure=False)
+    assert status == 302 and where.endswith("/index.html")

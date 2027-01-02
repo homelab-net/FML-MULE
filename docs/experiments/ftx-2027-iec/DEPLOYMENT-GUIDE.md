@@ -962,7 +962,9 @@ participant is out of Wi-Fi range.
    **`mule.local` is the one address for people** (Program Owner, 2027-01-01;
    *simulated only*): joining, the browser map, live video and `/setup/`. It is the
    TAK host's address on every node, so it opens from either Wi-Fi and moves with the
-   host at a takeover. Its start page sends nobody on by itself. Every page, the
+   host at a takeover. While the host is away, the node whose Wi-Fi the phone is on
+   answers for the name after about 20 seconds, with a page that says what is
+   happening (`ftx_web_name.py`). Its start page sends nobody on by itself. Every page, the
    browser map included, has a **Menu** with the same places, for when a page did not
    send someone on. Two other addresses stay:
    - `http://go.<domain>`, for a phone that does not open names ending in `.local`,
@@ -1781,7 +1783,8 @@ or your radio for an emergency.
 
 ## 10. Day-of checks
 
-- `http://status.<domain>/` on each node: every line green, clock plausible.
+- `http://status.<domain>/` on each node: every line green, once a TAK phone is
+  connected and every node is on.
 - Two phones on different nodes see each other's positions and exchange a chat
   in All Chat Rooms.
 - A message typed in a phone's Meshtastic app on the deployment channel appears
@@ -2052,9 +2055,9 @@ with synthetic accounts and use the independent communications plan.
 
 ### Starting both nodes after a takeover
 
-Start the node that was host last, on its own. Wait until its status page is
-green, then power the other node. It finds the running host and becomes the
-standby.
+Start the node that was host last, on its own. Wait until its status page
+shows **TAK server reachable** in green, then power the other node. It finds the
+running host and becomes the standby.
 
 This is a precaution. The nodes now tell each other their takeover numbers
 during the start-up check, and the one with the newer records becomes the host

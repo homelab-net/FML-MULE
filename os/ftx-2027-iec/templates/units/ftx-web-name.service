@@ -1,0 +1,18 @@
+# FTX 2027 experimental node ${node_name}: keep mule.local answering while the TAK
+# host is away (os/ftx-2027-iec/ftx_web_name.py, B-115). Root, because it writes the
+# address file and has both name services read it again.
+[Unit]
+Description=Answer for mule.local while the TAK host is away
+ConditionPathExists=!/etc/fml-ftx/setup-mode
+After=avahi-daemon.service dnsmasq.service
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_web_name.py
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

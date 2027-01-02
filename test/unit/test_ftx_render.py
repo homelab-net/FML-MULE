@@ -1706,7 +1706,7 @@ def test_every_node_runs_the_access_point_check(tmp_path: Path) -> None:
         assert manifest["ap_interface"] == node(name).get("ap_interface", "wlan0")
     install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
     assert 'units="systemd-networkd ftx-hostapd ftx-ap-health.timer ftx-go ' in install
-    assert " dnsmasq ftx-leases nginx " in install
+    assert " dnsmasq ftx-leases ftx-web-name nginx " in install
 
 
 def test_a_phone_s_internet_check_reaches_the_common_page(tmp_path: Path) -> None:
@@ -1993,7 +1993,13 @@ def test_every_node_answers_mule_local_on_its_phones_side_only(
     assert "Before=network-pre.target avahi-daemon.service" in filt
     # And a phone that asks the node's name server is answered too.
     dns = (out / "etc/dnsmasq.d/ftx.conf").read_text()
-    assert "address=/mule.local/10.77.0.1\nlocal=/mule.local/" in dns
+    assert "addn-hosts=/etc/fml-ftx/avahi-hosts\nlocal=/mule.local/" in dns
+    # A fixed answer too would stay the host's while it is away (ftx_web_name.py).
+    assert "address=/mule.local/" not in dns
+    service = (out / "etc/systemd/system/ftx-web-name.service").read_text()
+    assert "ftx_web_name.py" in service
+    install = (ROOT / "os" / "ftx-2027-iec" / "install.sh").read_text()
+    assert " ftx-web-name " in install
 
 
 def test_the_bridge_rule_keeps_phones_out_of_the_node_join_range(

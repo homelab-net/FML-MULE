@@ -977,6 +977,8 @@ def plan(
         "etc/systemd/system/ftx-voice.service": "units/ftx-voice.service",
         # A phone has one address, whichever node it walks to (BB-83).
         "etc/systemd/system/ftx-leases.service": "units/ftx-leases.service",
+        # mule.local while the TAK host is away (ftx_web_name.py, B-115).
+        "etc/systemd/system/ftx-web-name.service": "units/ftx-web-name.service",
         "var/lib/fml-ftx/www/browser-check.html": "browser-check.html",
         "etc/systemd/system/ftx-maps-apply.path": "units/ftx-maps-apply.path",
         "etc/systemd/system/ftx-maps-apply.service": "units/ftx-maps-apply.service",
@@ -1104,12 +1106,12 @@ def values_for(
     # local= answers a phone's other record types for the same name as "none".
     # With address= alone dnsmasq said the name did not exist, and refused them
     # for the phones' own internet checks (dnsmasq 2.90, 2026-12-19).
-    # mule.local as well, for a phone that asks the name server for it rather
-    # than the phones around it by multicast DNS (avahi-daemon.conf).
+    # mule.local is not here: dnsmasq reads avahi-hosts for it, for a phone that
+    # asks the name server rather than by multicast DNS, and ftx_web_name.py
+    # changes that one file for both.
     answers = {
         **service_names(domain, n),
         **dict.fromkeys(PROBE_HOSTS, str(n.address)),
-        ftx_look.WEB: str(n.authority),
     }
     names = "\n".join(
         f"address=/{name}/{address}\nlocal=/{name}/"

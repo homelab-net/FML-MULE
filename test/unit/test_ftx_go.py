@@ -228,6 +228,7 @@ def test_the_start_page_says_what_is_next_and_sends_nobody_on(
         assert 'class=button href="/map?participant=1"' in home() and said in home()
     seen["server"] = False
     assert "TAK is not answering" in home() and "Try again" in home()
+    assert "Use your voice radio until then." in home()
 
 
 def test_the_common_page_redirects(ask: Ask, bench: Bench) -> None:

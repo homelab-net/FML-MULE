@@ -616,13 +616,14 @@ one fault at a time. Host loss, which changes which node is host, goes last but 
 
 ### V-62. `mule.local` on two nodes, and the join range off the phones' Wi-Fi
 
-- **Do:** a phone on each node opens `mule.local`, then again after V-51. Then give a
-  phone a fixed address in
-  the node join range and try to reach its node (B-95, B-25).
+- **Do:** a phone on each node opens `mule.local`, then again a minute after the
+  host is switched off, and after V-51. Then give a phone a fixed address in the node
+  join range and try to reach its node (B-95, B-25).
 - **Expect:** both phones get the TAK host's start page and can sign in to the browser map. With
-  the host off, and before a takeover, `http://go.<domain>` still opens on the standby's
-  Wi-Fi. After the takeover `mule.local` opens again (B-115). The phone with the join range
-  address reaches nothing.
+  the host off, and before a takeover, `mule.local` says on the standby's Wi-Fi that TAK is not
+  answering, and `http://go.<domain>` opens the standby's own page. After the takeover
+  `mule.local` opens again (B-115). The phone with the join range address reaches
+  nothing.
 - **Pass:** both.
 - **Result:** (date, PASS or FAIL, note)
 
@@ -900,7 +901,7 @@ checks that every item has a row and that every file, test and step named here e
 | B-85 One path after the join form | `os/ftx-2027-iec/ftx_person.py::path`, `os/ftx-2027-iec/templates/phone-check.js` | `test/unit/test_ftx_person.py`, `test/ftx-2027-iec/phone-check.test.mjs` | V-2, V-11, V-71, V-73 |
 | B-90 Recordings | `os/ftx-2027-iec/ftx_recordings.py` | `test/unit/test_ftx_recordings.py` | V-3, V-9, V-24, V-63, V-64 |
 | B-95 `mule.local` | `os/ftx-2027-iec/templates/avahi-daemon.conf`, `os/ftx-2027-iec/templates/bridge-filter.nft` | `test/unit/test_ftx_render.py` | V-13, V-62 |
-| B-115 One address and the menu | `os/ftx-2027-iec/ftx_look.py`, `os/ftx-2027-iec/ftx_go.py`, `os/ftx-2027-iec/templates/nginx-ots.conf`, `os/ftx-2027-iec/templates/map-menu.js` | `test/unit/test_ftx_nginx_pages.py`, `test/unit/test_ftx_go.py`, `test/unit/ftx_browser_tls.bats` | V-13, V-62 |
+| B-115 One address and the menu | `os/ftx-2027-iec/ftx_look.py`, `os/ftx-2027-iec/ftx_web_name.py`, `os/ftx-2027-iec/ftx_go.py`, `os/ftx-2027-iec/templates/nginx-ots.conf`, `os/ftx-2027-iec/templates/map-menu.js` | `test/unit/test_ftx_nginx_pages.py`, `test/unit/test_ftx_go.py`, `test/unit/test_ftx_web_name.py`, `test/unit/ftx_browser_tls.bats` | V-13, V-62 |
 | B-96 The administrator's own package | `os/ftx-2027-iec/ftx_own_package.py` | `test/unit/test_ftx_own_package.py` | V-4, V-22, V-63, V-71 |
 | B-100 ATAK voice | `os/ftx-2027-iec/ftx_voice.py`, `os/ftx-2027-iec/templates/units/ftx-voice.service` | `test/unit/test_ftx_voice.py`, `test/ftx-2027-iec/voice_run.py` | V-5, V-72 |
 | B-101 Voice settings in the Android file | None: not built, waits for O-23 | None: not built | V-72 |

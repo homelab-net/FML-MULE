@@ -394,7 +394,7 @@ def parse_usernames(text: str) -> list[str]:
         (names if USERNAME_PATTERN.fullmatch(name) else bad).append(name)
     if bad:
         raise SetupError(
-            "user names may use letters, digits, underscores and periods only: "
+            "callsigns may use letters, digits, underscores and periods only: "
             + ", ".join(bad)
         )
     if len(set(n.lower() for n in names)) != len(names):
