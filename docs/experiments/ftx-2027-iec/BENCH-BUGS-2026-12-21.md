@@ -84,6 +84,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-190 | Serious | An update gave the new browser map to the host only, so a takeover brought the old one back |
 | [x] | BB-191 | Minor | The validation test could not tell which version a node runs |
 | [x] | BB-192 | Minor | A switch on the setup page still showed its old state after it was pressed |
+| [x] | BB-193 | Minor | The onboarding test called two correct refusals faults |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1474,3 +1475,15 @@ and "7 h ago" beside their names.
 - **Fix:** the page waits for the new state, at most 4 seconds (`Wizard.wait_switch`).
 - **Retest:** `test_a_switch_shows_its_new_state_on_the_next_page`, which fails without the fix.
   `SIMULATED`.
+
+## BB-193: The onboarding test called two correct refusals faults
+
+- **What the person would see:** nothing wrong. The join page says "That exercise code is not
+  right" as it should. `onboarding_run.py` said FAIL for a wrong code and a callsign in use.
+- **Evidence:** the run against a virtual node, 2027-01-01: 34 passed, 3 failed. The third was
+  the tester's own address, which was already on TAK.
+- **Cause:** the message got `role=alert` for screen readers, and the run looked for the exact
+  old tag.
+- **Fix:** the run accepts attributes on the message.
+- **Retest:** `test_it_reads_why_the_join_form_said_no`, which uses the page's own code and
+  fails without the fix. `SIMULATED`.

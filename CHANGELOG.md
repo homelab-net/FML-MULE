@@ -28,6 +28,10 @@ this program needs them visible:
 
 - TAK-style map, live video, recordings and voice: the page that follows the button waits for
   the change, at most 4 seconds, so its card no longer shows the old state (BB-192).
+
+### The onboarding test reads a refusal again
+
+- `onboarding_run.py` reads the join page's reason with its `role=alert` (BB-193).
   `SIMULATED`: a virtual node.
 
 ### The TAK-style browser map
