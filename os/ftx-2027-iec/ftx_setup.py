@@ -1236,12 +1236,17 @@ def write_tak_map(conf: Path, on: object) -> None:
     publish_record(conf / TAK_MAP_FILE, json.dumps({"on": on}) + "\n", public=True)
 
 
+def tak_map_on(conf: Path) -> bool:
+    """Say whether the TAK-style browser map is on. Never chosen is off."""
+    try:
+        return json.loads((conf / TAK_MAP_FILE).read_text("utf-8")) == {"on": True}
+    except (OSError, ValueError):
+        return False
+
+
 def tak_map_card(conf: Path, csrf: str) -> str:
     """Return the administrator page's switch for the TAK-style browser map."""
-    try:
-        on = json.loads((conf / TAK_MAP_FILE).read_text("utf-8")) == {"on": True}
-    except (OSError, ValueError):
-        on = False
+    on = tak_map_on(conf)
     token = f"<input type=hidden name=csrf value={csrf}>"
     return (
         f"<details><summary>TAK-style map: {'on' if on else 'off'}</summary>"
@@ -1831,6 +1836,7 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
 
 sys.path.insert(0, str(HERE))
 import ftx_again  # noqa: E402
+import ftx_before  # noqa: E402
 import ftx_handover  # noqa: E402
 import ftx_hardware  # noqa: E402
 import ftx_join  # noqa: E402
@@ -4156,6 +4162,8 @@ class Wizard:
         parts.append(
             "<a class=choice href=operations><b>Operations</b><span>Who was heard, "
             "where, emergencies and links between mules</span></a>"
+            "<a class=choice href=before><b>Before the exercise</b><span>What you can "
+            "turn on, and whether it is on now</span></a>"
         )
         if needs:
             parts.append(
@@ -4190,9 +4198,10 @@ class Wizard:
         if sharper := self.sharper.status(csrf):
             parts.append(card(sharper))
         if places := self._places_html(csrf):
-            parts.append(card(places))
+            parts.append(card(ftx_before.part("places", places)))
         parts.append(card(self.start_page.summary()))
-        parts.append(card(self._own_package_html(csrf)))
+        package = self._own_package_html(csrf)
+        parts.append(card(ftx_before.part("package", package)))
         added = (
             "<p class=hint>Added since the node started: "
             + html.escape(", ".join(self.added))
@@ -4203,7 +4212,7 @@ class Wizard:
         parts.append(
             card(
                 "<h2>People</h2>"
-                + self._sign_up_html(csrf)
+                + ftx_before.part("joining", self._sign_up_html(csrf))
                 + "<details><summary>Add people</summary>"
                 "<form method=post action=users>"
                 f"<input type=hidden name=csrf value={csrf}>"
@@ -4262,7 +4271,7 @@ class Wizard:
         )
         parts.append(card(self._radios_html(csrf)))
         if internet := ftx_wan.card_html(self.conf, csrf):
-            parts.append(card(internet))
+            parts.append(card(ftx_before.part("internet", internet)))
         parts.append(
             card(
                 "<details><summary>More: Wi-Fi password"
@@ -4295,7 +4304,7 @@ class Wizard:
                 "<button>Review starting again</button></form></details>"
             )
         )
-        parts.append(card(OTS_PAGES))
+        parts.append(card(OTS_PAGES) + ftx_before.OPEN_JS)
         title, sub = self._heading()
         return page(title, "".join(parts), refresh=self._running(), sub=sub)
 
@@ -4352,11 +4361,15 @@ class Wizard:
             )
         out.append(self._heard_html(csrf))
         out.append(self._pins_for_html(csrf))
-        out.append(ftx_team.card(self.conf, csrf) if self.conf else "")
-        out.append(ftx_video.card(self.conf, csrf) if self.conf else "")
-        out.append(self._recordings_card(csrf))
-        out.append(ftx_voice.card(self.conf, csrf) if self.conf else "")
-        out.append(tak_map_card(self.conf, csrf) if self.conf else "")
+        if self.conf:
+            for name, switch in (
+                ("team", ftx_team.card(self.conf, csrf)),
+                ("video", ftx_video.card(self.conf, csrf)),
+                ("recordings", self._recordings_card(csrf)),
+                ("voice", ftx_voice.card(self.conf, csrf)),
+                ("tak-map", tak_map_card(self.conf, csrf)),
+            ):
+                out.append(ftx_before.part(name, switch))
         out.append('<a class=go href="radios">Set up radios by USB</a>')
         return "".join(out)
 
@@ -4464,6 +4477,87 @@ class Wizard:
             + ftx_operations_page.place_form(summary, csrf)
             + ftx_operations_page.script(),
             link=SETUP_LINK,
+        )
+
+    def features(self) -> list[ftx_before.Feature]:
+        """Return everything that is off until the administrator turns it on."""
+        feature, conf = ftx_before.Feature, self.conf or Path()
+        film = ftx_video.installed()
+        found = [
+            feature(
+                "Joining with a code",
+                "People add themselves. Turn it off once everyone is in.",
+                "joining",
+                lambda: self.sign_up.code() is not None,
+            ),
+            feature(
+                "Live video",
+                "One person at a time shares their camera, and anyone here can watch."
+                if film
+                else "Its program is not installed on this MULE.",
+                "video",
+                lambda: film and ftx_video.is_on(conf),
+            ),
+            feature(
+                "Voice in the browser",
+                "Push to talk on the map page. Use your normal radio for what matters.",
+                "voice",
+                lambda: ftx_voice.is_on(conf),
+            ),
+            feature(
+                "Voice for ATAK",
+                "The same voice in ATAK's Vx plugin. Not yet tried with it.",
+                "voice",
+                lambda: ftx_voice.atak_on(conf),
+            ),
+            feature(
+                "TAK-style map",
+                "The browser map looks more like a TAK app.",
+                "tak-map",
+                lambda: tak_map_on(conf),
+            ),
+            feature(
+                "One marker for a team on LoRa",
+                "People with only LoRa see a team, not each person in it.",
+                "team",
+                lambda: ftx_team.current(conf).on,
+            ),
+            feature(
+                "Your own TAK package",
+                "Everyone who joins is offered a package you uploaded.",
+                "package",
+                lambda: bool(ftx_own_package.about(self.own_package)),
+            ),
+            feature(
+                "Internet for phones",
+                "Phones share this MULE's internet. It is slow and uses its data plan.",
+                "internet",
+                lambda: (conf / ftx_wan.SHARE).exists(),
+            ),
+        ]
+        if film:
+            recordings = feature(
+                "Recordings",
+                "Shared cameras are recorded and kept 30 days. People are told first.",
+                "recordings",
+                lambda: ftx_recordings.is_on(conf),
+            )
+            found.insert(2, recordings)
+        listed = ftx_places.read_set(self.places) or {}
+        if listed.get("layers"):
+            notes = feature(
+                "Places with notes",
+                "In ATAK and WinTAK each place can take a note. Not yet tried there.",
+                "places",
+                lambda: listed.get("notes") is True,
+            )
+            found.append(notes)
+        return found
+
+    def before_page(self) -> bytes:
+        """Show which optional features are on, with a way to each switch."""
+        return page(
+            "Before the exercise", ftx_before.body(self.features()), link=SETUP_LINK
         )
 
     def operations_log(self, kind: str = "") -> bytes:
@@ -5951,6 +6045,8 @@ def make_handler(wiz: Wizard) -> type:
                 re.escape(SETUP_PREFIX) + r"operations-log(\?kind=([a-z]*))?", self.path
             ):
                 return self._send(wiz.operations_log(asked_log[2] or ""))
+            if self.path == SETUP_PREFIX + "before":
+                return self._send(wiz.before_page())
             if self.path == SETUP_PREFIX + "operations":
                 return self._host(wiz.operations_page(csrf))
             topo = re.fullmatch(

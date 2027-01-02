@@ -1796,6 +1796,12 @@ or your radio for an emergency.
 - A message typed in a phone's Meshtastic app on the deployment channel appears
   in TAK chat from the gateway, and a TAK chat reaches the Meshtastic app.
 
+### Before the exercise: what is on (*simulated only*, B-117)
+
+On the setup page, open **Before the exercise**. It lists every feature that is off until you
+turn it on, says which are on now, and leads to each switch. Off is a good answer: turn on only
+what the exercise needs, and try it on one phone first.
+
 ### The Operations page and the log (*simulated only*, B-116)
 
 **Name one person to watch the Operations page on exercise day.** It shows who was heard,

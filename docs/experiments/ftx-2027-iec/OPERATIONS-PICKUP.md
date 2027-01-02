@@ -55,7 +55,7 @@ two real nodes, a radio or a phone.
    a private two-VM network for the cable, the area file, the ATAK APK and two emulators, and
    the rehearsal passwords. Push the branch first: the one-line install fetches from GitHub.
    Report each step as real Debian, emulated Android or simulated.
-4. **"Before the exercise"** page, the first item the plan drops.
+4. **"Before the exercise"** page: built 2027-01-02 (`ftx_before.py`, B-117).
 5. **Full lint once on the final code**, then take PR #443 out of draft when its checks pass.
    Merging it needs the Program Owner's yes (the lab plan allows new draft pull requests only;
    "You can merge that and other open PRs that are done" was about finished PRs into

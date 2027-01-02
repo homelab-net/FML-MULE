@@ -25,6 +25,14 @@ this program needs them visible:
   and refuses any machine that is not a marked rehearsal VM, a Raspberry Pi, or a node
   address. `test/unit/ftx_fresh_card_rehearsal.bats` tests the refusals with a fake `ssh`.
 
+### One list of what can be turned on
+
+- **Before the exercise** on the setup page (`/setup/before`, B-117): every optional feature in
+  one place, each on or off, with a link to its switch: joining with a code, live video,
+  recordings, voice, ATAK voice, the TAK-style map, one marker for a team on LoRa, the
+  administrator's own TAK package, internet for phones, and places with notes once places are
+  here. A setting that cannot be read says "Not known". It changes nothing itself. `SIMULATED`.
+
 ### The Operations page, the exercise log and "What you can do"
 
 - **Operations** on the setup page (`/setup/operations`, B-116): one summary of who was heard,
