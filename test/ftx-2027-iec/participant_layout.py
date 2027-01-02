@@ -197,6 +197,7 @@ def pages(files: dict[str, bytes]) -> dict[str, tuple[str, bytes]]:
         ),
         "node page": ("/index.html", files["/index.html"]),
         "out of range": ("/away.html", files["/away.html"]),
+        "what you can do": ("/do.html", files["/do.html"]),
         "browser check": ("/browser-check.html", files["/browser-check.html"]),
     }
 
@@ -209,7 +210,8 @@ def status() -> bytes:
         {"label": "Clock", "state": "unknown", "note": "not set"},
     ]
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return json.dumps({"checked_at": now, "checks": checks}).encode()
+    extras = {"video": True, "voice": False, "recordings": True}
+    return json.dumps({"checked_at": now, "checks": checks, "extras": extras}).encode()
 
 
 def answer(files: dict[str, bytes], told: dict[str, Any]) -> Callable[[Route], None]:

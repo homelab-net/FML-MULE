@@ -29,6 +29,7 @@ WEB = "mule.local"
 MENU = (
     ("/", "Start page"),
     ("/join.html", "Join with a TAK app"),
+    ("/do.html", "What you can do"),
     ("/map?participant=1", "Map in the browser"),
     ("/map?participant=1#live", "Live video"),
     ("/places", "Places and layers"),
@@ -248,6 +249,11 @@ STYLE = (
     # The four steps after joining (ftx_person.py): done when the MULE sees it or the
     # person says so (phone-check.js).
     ".confirm{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:.8rem}"
+    # What you can do (templates/do.html): help first, and what is on now.
+    ".help{border-left:6px solid var(--bad)}.does{font-weight:600;margin:.2rem 0 .6rem}"
+    ".does.ok::before,.does.off::before{content:'';display:inline-block;width:10px;"
+    "height:10px;border-radius:50%;margin-right:8px;background:var(--ok)}"
+    ".does.off::before{background:var(--sub)}"
     ".confirm p{flex-basis:100%;margin:0}.step.done{border:2px solid var(--ok)}"
 )
 

@@ -968,6 +968,7 @@ def plan(
         # The common page and the join steps it leads to (B-34).
         "var/lib/fml-ftx/www/join.html": "join.html",
         "var/lib/fml-ftx/www/away.html": "away.html",
+        "var/lib/fml-ftx/www/do.html": "do.html",
         "var/lib/fml-ftx/www/phone-check.js": "phone-check.js",
         "var/lib/fml-ftx/www/map-menu.js": "map-menu.js",
         "etc/systemd/system/ftx-go.service": "units/ftx-go.service",

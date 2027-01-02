@@ -772,6 +772,19 @@ def evaluate(checks: list[tuple[str, Check]]) -> list[dict[str, str]]:
     return results
 
 
+def extras(conf: Path = Path("/etc/fml-ftx")) -> dict[str, bool]:
+    """Say which extras the administrator has on, for templates/do.html."""
+    import ftx_recordings
+    import ftx_video
+    import ftx_voice
+
+    return {
+        "video": ftx_video.is_on(conf),
+        "voice": ftx_voice.is_on(conf),
+        "recordings": ftx_recordings.is_on(conf),
+    }
+
+
 def write(node: dict[str, Any], results: list[dict[str, str]], out: Path) -> Path:
     """Write status.json atomically, so the page never reads half a file."""
     doc = {
@@ -781,6 +794,8 @@ def write(node: dict[str, Any], results: list[dict[str, str]], out: Path) -> Pat
         "age_note": time.strftime("%H:%M:%S node time"),
         "checks": results,
     }
+    if node.get("role") == "authority":
+        doc["extras"] = extras()
     out.mkdir(parents=True, exist_ok=True)
     tmp = out / ".status.json.tmp"
     tmp.write_text(json.dumps(doc, indent=2) + "\n", "utf-8")

@@ -513,3 +513,14 @@ def test_a_node_whose_radio_hears_nothing_is_warned(tmp_path: Path) -> None:
     # The host takes over from nobody, and may hear nobody on LoRa.
     assert st.radio_hears({"role": "authority", "lora": True}, path) == []
     assert st.radio_hears({"role": "access", "lora": False}, path) == []
+
+
+def test_the_host_says_which_extras_are_on_and_an_access_node_does_not(
+    tmp_path: Path,
+) -> None:
+    """templates/do.html tells a person that a feature is off, not their phone."""
+    (tmp_path / "video.json").write_text('{"on": true}')
+    assert st.extras(tmp_path)["voice"] is False
+    for role, said in (("authority", True), ("access", False)):
+        out = st.write({"node": "x", "role": role}, [], tmp_path / role)
+        assert ("extras" in json.loads(out.read_text())) is said

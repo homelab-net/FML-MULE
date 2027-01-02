@@ -38,7 +38,7 @@ def test_every_page_has_the_menu_once_the_mule_is_set_up(
     assert "<nav" not in ftx_look.document("Hi", "", with_menu=False)
     (tmp_path / "setup-mode").touch()
     assert "<nav" not in ftx_look.document("Hi", "")
-    for name in ("join.html", "away.html", "portal-index.html"):
+    for name in ("join.html", "away.html", "do.html", "portal-index.html"):
         assert "${menu}</header>" in (TEMPLATES / name).read_text("utf-8")
 
 
@@ -53,7 +53,8 @@ def test_the_signal_line_says_each_stop_aloud() -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["join.html", "away.html", "portal-index.html", "browser-check.html"]
+    "name",
+    ["join.html", "away.html", "do.html", "portal-index.html", "browser-check.html"],
 )
 def test_every_page_from_a_template_has_the_shared_look(name: str) -> None:
     text = (TEMPLATES / name).read_text("utf-8")
@@ -93,3 +94,13 @@ def test_the_browser_map_uses_the_same_colours() -> None:
         assert len(names) >= 8
         for name, colour in names:
             assert f"--{name}:{colour}" in look, (name, colour)
+
+
+def test_what_you_can_do_starts_with_help_and_promises_nothing() -> None:
+    text = (TEMPLATES / "do.html").read_text("utf-8")
+    assert text.index('id="help"') < text.index("Talk to people")
+    assert text.index("Use your voice radio first") < text.index("In ATAK")
+    for part in ("Nothing here calls 911", "not a promise of", "Save this page now"):
+        assert part in text
+    # Nobody has pressed iTAK's emergency button on a real iPhone yet (V-list).
+    assert "not yet confirmed on a real iPhone" in text
