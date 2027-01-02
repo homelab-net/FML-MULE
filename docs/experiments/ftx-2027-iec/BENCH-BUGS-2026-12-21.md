@@ -1513,9 +1513,9 @@ and "7 h ago" beside their names.
   with no time limit, before it listens. That download stood still at 2.5 MB, while the same
   file took 1.7 s by curl on the same node. With no internet it fails at once, so nodes set up
   offline never showed it.
-  The test network slows about one connection in six to a crawl, as a weak hotspot can.
+  The network it ran on slows many connections to GitHub to a crawl, as a weak hotspot can.
 - **Fix:** `install.sh` fetches the file, pinned, and goes on without it. OpenTAKServer only
-  reads that copy. The offline kit holds it too. Every file `install.sh` downloads is now tried
-  again on a new connection when one stays below 20 kB/s for 20 s.
+  reads that copy. The offline kit holds it too. Every file `install.sh` downloads now
+  goes on from where it stood, on a new connection, when one stays below 30 kB/s for 10 s.
 - **Retest:** `test_the_server_starts_without_downloading_anything` and
   `ftx_install_icons.bats`, which fail without the fix, and the same fresh install again.
