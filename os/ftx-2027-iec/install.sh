@@ -58,6 +58,10 @@ PYTAK_VERSION=7.6.1
 MEDIAMTX_VERSION=1.23.0
 MEDIAMTX_SHA256_X86_64=cd82c51ba450f2a495a54e3a2780c63cfe06fc2686ef453171b71759f1c30bbc
 MEDIAMTX_SHA256_AARCH64=012019f4a4b63f3b6a0fded157ec849b0731e16a650e074ce0111f6769dbb8ef
+# OpenTAKServer's marker pictures, which it would fetch itself at its first start
+# and make the setup page wait for (BB-195). From its own installer's repository.
+ICONS_COMMIT=60db00e1ac40d9ee0182a0c029ac329e9bb73921
+ICONS_SHA256=7733ac2d1959d2ab68b1e23d5b886b2847a5551f121110be59e6ef9a0299ce3a
 # An offline rebuild kit (ftx_freeze.py kit; Program Owner, 2026-12-18): when
 # set, every download above comes from the kit instead of the internet, still
 # checked against the same versions and hashes.
@@ -292,6 +296,42 @@ ots_patch() {
   "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-video.py" "$site"
   find "$site" "$HERE/patch-ots-position.py" "$HERE/patch-ots-files.py" "$HERE/patch-ots-video.py" -type f -name '*.py' -exec sha256sum {} + >"$sums.new"
   mv "$sums.new" "$sums"
+}
+
+# download FILE ADDRESS [SECONDS]. On a weak internet link one connection can slow to
+# almost nothing and stay there, while a new one is fast: below 30 kB/s for 10 s, go on
+# from there on a new one (BB-195). With no progress three times, or after 30 minutes,
+# it gives up.
+download() {
+  rm -f "$1"
+  until=$((SECONDS + ${3:-1800})) stuck=0 had=0
+  while [ "$stuck" -lt 3 ] && [ "$SECONDS" -lt "$until" ]; do
+    curl -fsSL --connect-timeout 15 --speed-limit 30000 --speed-time 10 -C - -o "$1" "$2" && return 0
+    have=$(stat -c %s "$1" 2>/dev/null || echo 0)
+    if [ "$have" -gt "$had" ]; then stuck=0; else stuck=$((stuck + 1)); fi
+    had=$have
+    sleep "${RETRY_WAIT:-2}"
+  done
+  echo "install.sh: could not download ${2##*/}. Check the internet, then run the same line again." >&2
+  return 1
+}
+
+# The node works without the pictures, so this never stops an install, and it does
+# not run during a takeover (--configure).
+icons() {
+  [ "$OFFLINE" -eq 0 ] || return 0
+  echo "$ICONS_SHA256  $PREFIX/iconsets.sqlite" | sha256sum --check --status 2>/dev/null && return 0
+  if [ -n "$KIT" ]; then
+    cp "$KIT/iconsets.sqlite" "$tmp/iconsets.sqlite" || true
+  else
+    download "$tmp/iconsets.sqlite" \
+      "https://github.com/brian7704/OpenTAKServer-Installer/raw/$ICONS_COMMIT/iconsets.sqlite" 300 || true
+  fi
+  if echo "$ICONS_SHA256  $tmp/iconsets.sqlite" | sha256sum --check --status 2>/dev/null; then
+    install -m 0644 "$tmp/iconsets.sqlite" "$PREFIX/iconsets.sqlite"
+  else
+    echo "install.sh: no marker pictures for the browser map; run this again with internet to get them" >&2
+  fi
 }
 
 # Whether the gateway's certificate can stay: from this CA, good for another
@@ -616,7 +656,7 @@ if ! "$PREFIX/bin/martin" --version 2>/dev/null | grep -q "$MARTIN_VERSION"; the
   if [ -n "$KIT" ]; then
     cp "$KIT/martin-$ARCH-unknown-linux-gnu.tar.gz" "$tmp/martin.tgz"
   else
-    curl -fsSL -o "$tmp/martin.tgz" \
+    download "$tmp/martin.tgz" \
       "https://github.com/maplibre/martin/releases/download/martin-v$MARTIN_VERSION/martin-$ARCH-unknown-linux-gnu.tar.gz"
   fi
   echo "$MARTIN_SHA256  $tmp/martin.tgz" | sha256sum -c -
@@ -627,13 +667,14 @@ if [ "$("$PREFIX/bin/mediamtx" --version 2>/dev/null)" != "v$MEDIAMTX_VERSION" ]
   if [ -n "$KIT" ]; then
     cp "$KIT/$MEDIAMTX_FILE" "$tmp/mediamtx.tgz"
   else
-    curl -fsSL -o "$tmp/mediamtx.tgz" \
+    download "$tmp/mediamtx.tgz" \
       "https://github.com/bluenviron/mediamtx/releases/download/v$MEDIAMTX_VERSION/$MEDIAMTX_FILE"
   fi
   echo "$MEDIAMTX_SHA256  $tmp/mediamtx.tgz" | sha256sum -c -
   tar -xzf "$tmp/mediamtx.tgz" -C "$tmp" mediamtx
   install -m 0755 "$tmp/mediamtx" "$PREFIX/bin/mediamtx"
 fi
+icons
 if [ -n "$MAPS" ]; then
   for f in "$MAPS"/*.mbtiles; do
     [ -e "$f" ] || continue
@@ -788,7 +829,7 @@ if [ "$SOFT_ROLE" = authority ]; then
   elif [ -n "$KIT" ]; then
     install_ui "$KIT/$FTX_UI.zip" "$FTX_UI_SHA256"
   elif [ "$OFFLINE" -eq 0 ]; then
-    curl -fsSL -o "$tmp/ui.zip" "$FTX_UI_URL/$FTX_UI/$FTX_UI.zip"
+    download "$tmp/ui.zip" "$FTX_UI_URL/$FTX_UI/$FTX_UI.zip"
     install_ui "$tmp/ui.zip" "$FTX_UI_SHA256"
   elif [ -f "$ui/index.html" ]; then
     # A takeover or a change of settings must not stop for this.

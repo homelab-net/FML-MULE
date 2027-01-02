@@ -56,6 +56,7 @@ def test_the_kit_holds_what_install_sh_reads_from_it() -> None:
             assert re.fullmatch(r"[0-9a-f]{64}", digest) and digest in INSTALL
         assert f"martin-{arch}-unknown-linux-gnu.tar.gz" in names
     assert '"$KIT/martin-$ARCH-unknown-linux-gnu.tar.gz"' in INSTALL
+    assert '"$KIT/iconsets.sqlite"' in INSTALL and "iconsets.sqlite" in names
     assert '"$KIT/$FTX_UI.zip"' in INSTALL
     assert '--find-links "$KIT/wheels"' in INSTALL
     assert '--find-links "$KIT/wheels-lora"' in INSTALL
@@ -91,7 +92,7 @@ def ui_step(tmp_path: Path, installed: str, *, offline: int, kit: str = "") -> s
     step = step.replace("/var/www/html/opentakserver", str(ui))
     script = (
         'set -eu\nsay() { echo "$*"; }\ndie() { echo "DIE $*"; exit 1; }\n'
-        'install_ui() { echo "INSTALL $1"; }\ncurl() { echo CURL; }\n'
+        'install_ui() { echo "INSTALL $1"; }\ndownload() { echo CURL; }\n'
         f"FTX_UI=map-9 FTX_UI_SHA256=x FTX_UI_URL=u BROWSER_UI= BROWSER_UI_SHA256= "
         f"KIT={kit} OFFLINE={offline} tmp=/t\n{step}"
     )
