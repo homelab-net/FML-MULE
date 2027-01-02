@@ -14,6 +14,11 @@ this program needs them visible:
 
 ## Unreleased
 
+### A LoRa radio left at low power is set right
+
+- The radio setup names a transmit power below 22 dBm in the US and sets it to the region's
+  limit (BB-194). `SIMULATED`.
+
 ### The standby takes the browser map of an update
 
 - `install.sh --configure` installs the map given with `--browser-ui` on a standby too. Before,

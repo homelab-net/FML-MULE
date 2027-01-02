@@ -136,6 +136,31 @@ def test_each_wrong_setting_is_named_and_the_key_is_not_shown() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("region", "dbm", "said"),
+    [
+        ("US", -3, ["transmit power: -3"]),
+        ("US", 21, ["transmit power: 21"]),
+        ("US", 22, []),
+        ("US", 30, []),
+        ("US", 0, []),
+        ("EU_868", 14, []),
+    ],
+)
+def test_a_radio_turned_down_is_named_and_set_to_full_power_again(
+    region: str, dbm: int, said: list[str]
+) -> None:
+    """BB-194: both nodes' radios, left at -3 dBm, counted as set up."""
+    wanted = fr.Wanted("WINTER", KEY, region)
+    node = FakeNode()
+    fr.apply(node, wanted)
+    node.localConfig.lora.tx_power = dbm
+    assert fr.mismatches(node, wanted) == said
+    fr.apply(node, wanted)
+    assert node.localConfig.lora.tx_power == 0
+    assert fr.mismatches(node, wanted) == []
+
+
 NODES_PSK = bytes(range(32, 64))
 
 

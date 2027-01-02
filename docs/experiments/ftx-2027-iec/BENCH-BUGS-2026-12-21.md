@@ -85,6 +85,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-191 | Minor | The validation test could not tell which version a node runs |
 | [x] | BB-192 | Minor | A switch on the setup page still showed its old state after it was pressed |
 | [x] | BB-193 | Minor | The onboarding test called two correct refusals faults |
+| [x] | BB-194 | Serious | A LoRa radio left at low power counted as set up |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1487,3 +1488,15 @@ and "7 h ago" beside their names.
 - **Fix:** the run accepts attributes on the message.
 - **Retest:** `test_it_reads_why_the_join_form_said_no`, which uses the page's own code and
   fails without the fix. `SIMULATED`.
+
+## BB-194: A LoRa radio left at low power counted as set up
+
+- **What the person would see:** LoRa that reaches only a short way, with nothing saying why.
+- **Evidence:** both real radios (RAK4631) were set to -3 dBm for a bench test, 2027-01-01. The
+  setup does not look at the power, so it would call them "already set up".
+- **Cause:** `ftx_radio.py` neither sets nor compares the transmit power.
+- **Fix:** in the US, less than 22 dBm is a wrong setting. Setting a radio up asks for 0, the
+  firmware's word for the region's limit. Other regions are not compared, as some allow less.
+- **Retest:** `test_a_radio_turned_down_is_named_and_set_to_full_power_again`, which fails
+  without the fix. `SIMULATED`. On the next start of the two nodes with this version, each
+  radio is set again and reads back 0 or 30.
