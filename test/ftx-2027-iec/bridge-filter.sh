@@ -77,6 +77,8 @@ for n in ftxna ftxnb; do
   ip -n "$n" link set lo up
   for l in bat0 "$ap" br0; do ip -n "$n" link set "$l" up; done
   ip -n "$n" addr add "10.77.0.$i/16" dev br0
+  # Or the kernel's own source check may drop what the bridge rule should.
+  for c in all br0; do ip netns exec "$n" sysctl -qw "net.ipv4.conf.$c.rp_filter=0"; done
   i=$((i + 1))
 done
 ip -n ftxpa link set lo up
@@ -95,6 +97,12 @@ avahi_start() { # node letter
     'mount --bind "$2" /etc/avahi/hosts && { mount -t tmpfs none /run/avahi-daemon 2>/dev/null || { mkdir -p /run/avahi-daemon && mount -t tmpfs none /run/avahi-daemon; }; } && exec "$0" --no-drop-root --no-chroot --no-rlimits -f "$1"' \
     "$AVAHI" "$conf" "$work/mule-$1/etc/fml-ftx/avahi-hosts" >"$work/avahi-$1.log" 2>&1 &
   echo $! >"$work/avahi-$1.pid"
+  # It asks whether the name is taken before it answers: wait until it says so.
+  for _ in $(seq 20); do
+    if grep -q 'mule.local" successfully established' "$work/avahi-$1.log"; then break; fi
+    sleep 1
+  done
+  sleep 2
 }
 avahi_stop() {
   for n in a b; do
@@ -138,7 +146,6 @@ not() { ! "$@"; }
 
 echo "without the bridge rules:"
 avahi_start a
-sleep 4
 check "without the rules, node A answers the phone on node B" ask ftxpb 10.77.2.10 10.77.0.1
 ip -n ftxpa addr add "$joiner/16" dev eth0
 check "without the rules, a phone with a join-range address reaches its node" reaches ftxpa "$joiner" ftxna 10.77.0.1
@@ -154,11 +161,9 @@ for n in a b; do
 done
 check "the rules load a second time over themselves" ip netns exec ftxna nft -f "$work/mule-a/etc/fml-ftx/bridge-filter.nft"
 avahi_start a
-sleep 4
 check "the phone on node A is answered with the TAK host's address" ask ftxpa 10.77.1.10 10.77.0.1
 check "node A does not answer the phone on node B" not hears ftxpb 10.77.2.10
 avahi_start b
-sleep 4
 check "node B answers its own phone, with the TAK host's address too" ask ftxpb 10.77.2.10 10.77.0.1
 check "both answering, the phone on node A still gets that one address" ask ftxpa 10.77.1.10 10.77.0.1
 check "ordinary multicast (TAK's 239.2.3.1) still crosses the mesh" crosses ftxpa 10.77.1.10 ftxpb 239.2.3.1 10.77.2.10
