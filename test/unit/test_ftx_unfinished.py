@@ -96,6 +96,18 @@ def test_after_a_power_cut_only_the_rest_is_downloaded(tmp_path: Path) -> None:
     )
 
 
+def test_the_size_in_all_counts_only_what_was_fetched_now(tmp_path: Path) -> None:
+    wiz = wizard(tmp_path, Net(), [])
+    wiz.unfinished.save(planned())
+    wiz.go_on()
+    finish(wiz)
+    assert wiz.pull
+    seen = su.PROJECTION_SAMPLE_TILES
+    wiz.pull.state.update(total=10 * seen, done=9 * seen, fetched=seen)
+    wiz.pull.state["bytes"] = 1024**3
+    assert "about 10.0 GB in all" in wiz._pull_html("c")
+
+
 def test_stop_holds_until_someone_goes_on(tmp_path: Path) -> None:
     wiz = wizard(tmp_path, Net(), [])
     wiz.unfinished.save(planned())

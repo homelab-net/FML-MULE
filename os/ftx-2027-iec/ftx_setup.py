@@ -4928,8 +4928,9 @@ class Wizard:
             f"<p>{html.escape(s['map'])}: {s['done']:,} of {s['total']:,} tiles "
             f"({pct:.1f} %), {s['bytes'] / 1024**3:.2f} GB fetched"
         )
-        if s["done"] >= PROJECTION_SAMPLE_TILES and s["bytes"]:
-            est = s["total"] * s["bytes"] / max(s["done"], 1) / 1024**3
+        # Tiles here before a power cut are done, but are no sample of size.
+        if s["fetched"] >= PROJECTION_SAMPLE_TILES and s["bytes"]:
+            est = s["total"] * s["bytes"] / s["fetched"] / 1024**3
             out += f", about {est:.1f} GB in all"
         out += "</p>"
         if s["removed"]:
