@@ -54,11 +54,10 @@ def body(features: list[Feature]) -> str:
     rows = []
     for feature in features:
         now = state(feature)
-        mark = "bad" if now is None else "ok" if now else ""
         rows.append(
             f"<a class=choice href='./#{ANCHOR}{feature.part}'><b>"
-            f'<span class="dot {mark}"></span>{html.escape(feature.title)}: '
-            f"{WORDS[now]}</b><span>{html.escape(feature.does)}</span></a>"
+            f"{html.escape(feature.title)}: {WORDS[now]}</b>"
+            f"<span>{html.escape(feature.does)}</span></a>"
         )
     return (
         "<p>Each of these is your choice, and off is a good answer. Turn on only what "

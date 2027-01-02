@@ -40,7 +40,7 @@ def wiz(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> su.Wizard:
 def rows(wiz: su.Wizard) -> dict[str, str]:
     """Return what the page says of each feature."""
     text = wiz.before_page().decode()
-    return dict(re.findall(r"</span>([^<:]+): ([^<]+)</b>", text))
+    return dict(re.findall(r"<b>([^<:]+): ([^<]+)</b>", text))
 
 
 def test_everything_is_off_until_it_is_turned_on(wiz: su.Wizard) -> None:

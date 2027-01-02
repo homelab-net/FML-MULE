@@ -23,6 +23,11 @@ def test_a_page_escapes_its_title_and_fetches_nothing() -> None:
     assert not re.search(r"(src|href)=|url\(|@import", page)
 
 
+def test_the_menu_button_stays_on_one_line() -> None:
+    """Beside a link back, a phone showed it as "Men" and "u"."""
+    assert ".menu summary{white-space:nowrap;" in ftx_look.document("Hi", "")
+
+
 def test_every_page_has_the_menu_once_the_mule_is_set_up(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
