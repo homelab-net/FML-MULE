@@ -813,6 +813,60 @@ A day outside with both nodes. Record the configuration of every reading first, 
 - **Pass:** no chat late by more than 15 s, the emergency on every phone.
 - **Result:** (date, PASS or FAIL, note)
 
+### V-85. The Operations page
+
+V-85 to V-87 came with the Operations page (B-116). They need both nodes, their LoRa radios
+and two phones, and can be run on the day of V-84.
+
+- **Do:** on a laptop signed in to the host's setup page, open **Operations**
+  (`https://mule.local/setup/operations`), and the same page on a phone at 320 pixels wide,
+  in light and in dark. ALPHA (iTAK) joins on the host's Wi-Fi and BRAVO (ATAK) on the
+  standby's. ALPHA sends an emergency, then cancels it. BRAVO walks out of Wi-Fi range for
+  15 minutes, with no LoRa radio. Switch the standby off for 2 minutes, then on. Then, on the
+  host, run `sudo systemctl stop ftx-operations` for 2 minutes and
+  `sudo systemctl start ftx-operations`.
+- **Expect:** both people listed with the node they are on and the age of their position;
+  the map fits both nodes and both people, on the topographic pictures; ALPHA's emergency at
+  the top within about 30 s, with coordinates and distance and direction from a node, and gone
+  after the cancel; BRAVO "Quiet" about 10 minutes after leaving, with the line that quiet may
+  only mean out of range; the link to the standby lost or unknown while it is off, and working
+  again after; "Not current since" and a time within a minute of the stop, and gone after the
+  start. Nowhere does the page say that everyone is accounted for.
+- **Pass:** each item seen on the laptop and the phone, nothing cut off at 320 pixels, and
+  the times written down. WinTAK, TAK Aware, TAKX and the browser map are not covered here
+  (V-73 to V-76).
+- **Result:** (date, PASS or FAIL, seconds to the emergency, note)
+
+### V-86. The exercise log
+
+- **Do:** after V-85, choose **Log** on the Operations page. ALPHA writes to BRAVO and to
+  everyone, and drops a pin with a name. Open the log again, then choose **Emergencies** under
+  **Show**. Then, on the host, run `sudo systemctl restart ftx-operations` and open the log.
+  Last, on the host, search the log file for one word of ALPHA's message:
+  `sudo grep -c WORD /var/lib/fml-ftx/operations/log.jsonl`.
+- **Expect:** newest first: ALPHA's emergency and its end, BRAVO going
+  quiet and heard again, the standby unreachable and reachable again, "ALPHA wrote to BRAVO",
+  "ALPHA wrote to everyone" and the pin by its name. **Emergencies** shows only those. After
+  the restart, a line says that the host started again and that anything after a time may be
+  missing. The search prints 0.
+- **Pass:** each line seen, and no message text in the log.
+- **Result:** (date, PASS or FAIL, note)
+
+### V-87. The standby's rows about a takeover
+
+- **Do:** open the standby's status page (`http://status.<domain>/` on its Wi-Fi) with both
+  nodes up and both LoRa radios in. Interrupt both IP links for 5 minutes, as in V-35, then
+  restore them. Then switch the host off, as in V-51, and watch the page until the takeover
+  has finished. Switch the old host on again only as V-51 says.
+- **Expect:** with both up, two rows: **Main MULE heard on LoRa** with a time, and **Able to
+  take over** with the age of its copy. With the IP links down, two more: **Takeover** "not
+  now: the main MULE is still heard on LoRa", and **People and emergencies** saying it can't
+  be shown until the takeover finishes. With the host off: **Main MULE heard on LoRa** red
+  after about 3 minutes, and **Takeover** saying in about how many minutes it starts. No name
+  or position on the page at any time.
+- **Pass:** each row seen with that state, and the takeover as in V-51.
+- **Result:** (date, PASS or FAIL, minutes to the takeover, note)
+
 ## What each step covers
 
 Each open item of the [backlog](VERIFICATION-AND-BACKLOG.md), section 7, and each gap the iPhone
@@ -902,6 +956,7 @@ checks that every item has a row and that every file, test and step named here e
 | B-90 Recordings | `os/ftx-2027-iec/ftx_recordings.py` | `test/unit/test_ftx_recordings.py` | V-3, V-9, V-24, V-63, V-64 |
 | B-95 `mule.local` | `os/ftx-2027-iec/templates/avahi-daemon.conf`, `os/ftx-2027-iec/templates/bridge-filter.nft` | `test/unit/test_ftx_render.py` | V-13, V-62 |
 | B-115 One address and the menu | `os/ftx-2027-iec/ftx_look.py`, `os/ftx-2027-iec/ftx_web_name.py`, `os/ftx-2027-iec/ftx_go.py`, `os/ftx-2027-iec/templates/nginx-ots.conf`, `os/ftx-2027-iec/templates/map-menu.js` | `test/unit/test_ftx_nginx_pages.py`, `test/unit/test_ftx_go.py`, `test/unit/test_ftx_web_name.py`, `test/unit/ftx_browser_tls.bats` | V-13, V-62 |
+| B-116 The Operations page, the log and the standby's rows | `os/ftx-2027-iec/ftx_operations.py`, `os/ftx-2027-iec/ftx_operations_words.py`, `os/ftx-2027-iec/ftx_operations_page.py`, `os/ftx-2027-iec/ftx_operations_map.py`, `os/ftx-2027-iec/ftx_operations_links.py`, `os/ftx-2027-iec/ftx_operations_log.py`, `os/ftx-2027-iec/ftx_radios.py`, `os/ftx-2027-iec/ftx_standby.py`, `os/ftx-2027-iec/templates/do.html`, `os/ftx-2027-iec/templates/units/ftx-operations.service` | `test/unit/test_ftx_operations.py`, `test/unit/test_ftx_operations_page.py`, `test/unit/test_ftx_operations_log.py`, `test/unit/test_ftx_standby.py`, `test/ftx-2027-iec/operations_layout.py` | V-85, V-86, V-87 |
 | B-96 The administrator's own package | `os/ftx-2027-iec/ftx_own_package.py` | `test/unit/test_ftx_own_package.py` | V-4, V-22, V-63, V-71 |
 | B-100 ATAK voice | `os/ftx-2027-iec/ftx_voice.py`, `os/ftx-2027-iec/templates/units/ftx-voice.service` | `test/unit/test_ftx_voice.py`, `test/ftx-2027-iec/voice_run.py` | V-5, V-72 |
 | B-101 Voice settings in the Android file | None: not built, waits for O-23 | None: not built | V-72 |

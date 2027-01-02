@@ -14,7 +14,8 @@ wizard, the root map install it requests, and access nodes' map copy timer.
 `units/ftx-go.service` runs the common page on every node (B-34); `phone-check.js` shows
 the steps one at a time and asks it how far the phone has come; `away.html` is for
 someone going out of Wi-Fi range; `join.html` is the
-join page it leads to.
+join page it leads to. `do.html` is **What you can do**, in every page's menu: help
+first, and which of voice, video and recordings are on (B-116).
 `units/ftx-closeup.service` enlarges the deepest map tiles for close-up views (BB-87);
 nginx keeps the ones already made on the card, up to 512 MB (B-63).
 `units/ftx-video.service` runs live video while the administrator has it on (B-51),

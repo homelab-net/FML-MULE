@@ -966,7 +966,10 @@ participant is out of Wi-Fi range.
    answers for the name after about 20 seconds, with a page that says what is
    happening (`ftx_web_name.py`). Its start page sends nobody on by itself. Every page, the
    browser map included, has a **Menu** with the same places, for when a page did not
-   send someone on. Two other addresses stay:
+   send someone on. One of them is **What you can do** (`https://mule.local/do.html`): how to
+   get help now, then talking, video, pins, leaving the Wi-Fi, and what to do when something
+   does not work, with a line on whether voice, video and recordings are on (B-116,
+   *simulated only*). Two other addresses stay:
    - `http://go.<domain>`, for a phone that does not open names ending in `.local`,
      or while the host is out of reach: the node whose Wi-Fi the phone is on answers.
      It leads to `https://ots.<domain>`, with the same pages.
@@ -977,8 +980,11 @@ participant is out of Wi-Fi range.
    name ending in `.local` on other networks; reach it by its address or by the
    administration cable.
 4. They type their callsign and the exercise code, and tick that they know the
-   exercise records positions and messages (CONOPS section 57). Their account is
-   made and the page shows the steps for their device:
+   exercise records positions and messages (CONOPS section 57). A notice beside the
+   **Join** button says what administrators can see: where they are, when they were last
+   heard, which MULE they are on, their pins and who they message, that administrators can
+   get the text of private messages, and that it is kept 30 days after the exercise (B-116,
+   *simulated only*). Their account is made and the page shows the steps for their device:
    - **iTAK:** Settings, Network, Servers, the plus sign, Upload Server Package,
      and pick the file from Downloads.
    - **ATAK:** two buttons. **Get ATAK ready** opens ATAK and gives it this
@@ -1789,6 +1795,68 @@ or your radio for an emergency.
   in All Chat Rooms.
 - A message typed in a phone's Meshtastic app on the deployment channel appears
   in TAK chat from the gateway, and a TAK chat reaches the Meshtastic app.
+
+### The Operations page and the log (*simulated only*, B-116)
+
+**Name one person to watch the Operations page on exercise day.** It shows who was heard,
+where, and which links between the MULEs work, in one place. It does not call anyone, and
+nobody is told when it changes, so it helps only while someone looks at it.
+
+**Open it.** On a laptop or phone, sign in to the TAK host's setup page
+(`https://mule.local/setup/`) and choose **Operations** (`https://mule.local/setup/operations`).
+Only an administrator signed in there sees it; no phone is given any of it. It reads the TAK
+server's records and the MULEs' radios, changes nothing, and updates itself every 10 seconds.
+It is laid out for a phone screen too.
+
+**Read it from the top.**
+
+- **An emergency** comes first: who raised it, how long ago, where (coordinates, then the
+  distance and direction from the nearest MULE, to read out by radio), and "Call them by
+  voice radio now". It did not call 911.
+- **Needs you** lists what to act on: a MULE that can't be reached, a link lost or one way,
+  a check that failed on the host, with what to do. "Nothing needs you" when there is
+  nothing. "Not known" names what could not be read, which is never counted as working.
+- **The map** is the topographic map, fitted to the MULEs, every emergency and everyone's
+  last place today. **+** and **−** zoom by hand, to 19 at most; **Fit everyone** goes back.
+  A hollow dot is someone quiet. Someone far from the rest is an arrow at the edge with name,
+  distance and age. Lines are links between MULEs, not how far a signal reaches. A MULE is
+  drawn at its nearest phone unless its place is set by hand, under the map.
+- **People**, longest silence first: when each was last heard, how (on a MULE's Wi-Fi, by
+  LoRa radio, in the browser map, or blocked) and how old their position is. Someone not heard
+  for over a day is folded away under its own line.
+- **Links between MULEs**: each as working, one way only, lost or unknown. A good Wi-Fi link
+  carries video; a good HaLow link carries messages and positions, not video.
+
+**What the words mean.**
+
+- **Quiet:** nothing was heard from that person, by any route, for 10 minutes.
+- **Quiet may only mean out of range.** A quiet person may have walked out of range, or their
+  phone may be asleep. Call them by voice radio before anything else.
+- **Not current since** and a time, on top: the page has had nothing new for over 45 seconds,
+  and what is below it is old. Use voice radio until it goes. If it stays, look at the host's
+  status page.
+- **It never says that everyone is accounted for.** There is no list of who is expected
+  (Program Owner, 2027-01-01: "No list"), so it lists only who was heard. Count people by
+  voice against the paper roster.
+- After a takeover, the new host says when it took over, and that what was sent in the minutes
+  before may be missing.
+
+**The log.** **Log**, under the Operations page (`https://mule.local/setup/operations-log`),
+lists what happened, newest first, at most 300 lines: emergencies and their end, people heard
+for the first time, going quiet and heard again, MULEs and links lost and back, then who wrote
+to whom and who sent which pin. It never holds the text of a message. **Show** picks one kind.
+Times are when the host learned of it, by its own clock. Its first line says when it began; a
+line saying that the host "started again" marks a time where something may be missing, and so
+does "TAK data can't be read". It is kept on the host that wrote it
+(`/var/lib/fml-ftx/operations/log.jsonl`, about 2 MB, then the older half goes), so after a
+takeover the new host starts one of its own. The host's teardown deletes it with the rest of
+the record (section 13).
+
+**On the standby's status page** (`http://status.<domain>/` on its Wi-Fi) two rows say whether
+it still hears the main MULE on LoRa and whether it could take over, with the age of its copy.
+While it cannot reach the host by Wi-Fi or HaLow, two more say whether and when a takeover
+would start, and that people and emergencies can't be shown until it finishes: use the paper
+roster and voice radio then. It shows no names or positions.
 
 ### What recovers by itself (*simulated only*)
 

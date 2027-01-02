@@ -14,11 +14,50 @@ this program needs them visible:
 
 ## Unreleased
 
+### The Operations page, the exercise log and "What you can do"
+
+- **Operations** on the setup page (`/setup/operations`, B-116): one summary of who was heard,
+  where, and which links between the nodes work. `ftx-operations.service` on the TAK host
+  writes it every 10 s from the TAK database, read in a read-only session, and the node's own
+  radios (`ftx_operations.py`, `ftx_radios.py`, `ftx_operations_links.py`). Nothing of it is
+  given to phones. The page shows each emergency first, with its coordinates and its distance
+  and direction from the nearest node, then what needs the administrator, the map, the people
+  with the longest silence first, and each link between nodes as working, one way, lost or
+  unknown. Someone heard by no route for 10 minutes is "Quiet", and the page says that quiet
+  may only mean out of range. A summary older than 45 s puts "Not current since" and the time
+  on top, with "use voice radio". There is no list of expected people, so the page never says
+  that everyone is accounted for (Program Owner, 2027-01-01: "No list"). `SIMULATED`.
+- Its map is always the topographic one. It fits itself to the nodes, every emergency and
+  everyone's last place today, at zoom 16 at most, and goes to 19 by hand with the deepest
+  picture enlarged. Someone far from the rest is an arrow at the edge with name, distance and
+  age. A node's place can be set by hand (`ftx_operations_map.py`). `SIMULATED`.
+- The standby's status page says **Main MULE heard on LoRa** and **Able to take over** (how
+  old its copy is). While it cannot reach the host by Wi-Fi or HaLow it adds **Takeover**
+  (whether and when one would start) and **People and emergencies**, which it cannot show
+  until a takeover finishes. It shows no names or positions (`ftx_standby.py`). `SIMULATED`:
+  unit tests only, as the virtual nodes have no LoRa radio.
+- **Log**, beside the Operations page (`/setup/operations-log`): emergencies, people who join
+  or go quiet, nodes and links that come and go, then pins and messages, who to whom and never
+  the text. It says when it began and where it may have a hole, shows the newest 300 lines,
+  keeps about 2 MB on the host and is deleted by the teardown (`ftx_operations_log.py`).
+  `SIMULATED`.
+- **What you can do** (`do.html`), in every page's menu: how to get help now, then talking,
+  video, pins, leaving the Wi-Fi and what to do when something does not work. A line about
+  voice, video or recordings says whether the administrator has it on. `SIMULATED`.
+- Beside the Join button, and on each person's connection page, a notice says what the
+  administrators can see: where someone is, when they were last heard, which node they are
+  on, their pins, who they message, and that they can get the text of private messages, kept
+  30 days after the exercise. `SIMULATED`.
+- ATAK, iTAK, WinTAK, TAK Aware, TAKX and the browser map are unchanged. What the page reads
+  from each of them is untested with a real phone, and no page here was opened on a real node.
+  The validation test has 87 steps now: V-85 to V-87 are these.
+
 ### One address for people, and a menu
 
 - `mule.local` opens setup, joining, the browser map and live video on the TAK host, from either
   node's Wi-Fi. `ots.<domain>` and `go.<domain>` still work (B-115). While the
-  TAK host is away, each node answers for the name itself and says what is happening.
+  TAK host is away, each node answers for the name itself and says what is happening
+  (`ftx_web_name.py`), and gives the name back at the host's first answer.
   `status.<domain>` opens the node's status page again, not the join page. `SIMULATED`.
 - Every page and the browser map have a menu, for when a page does not lead someone on.
 
