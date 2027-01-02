@@ -11,6 +11,7 @@ It never says that everyone is accounted for: no list of expected people exists
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 #: Nothing heard for longer than this, by any route, is quiet. Plan, 2027-01-01.
@@ -19,10 +20,22 @@ QUIET_S = 600.0
 STALE_S = 45.0
 #: An emergency nobody canceled for a day is listed apart, not as one of today's.
 OLD_ALERT_S = 24 * 3600.0
+#: Someone silent this long is counted, not listed as quiet: most left the exercise.
+GONE_S = 24 * 3600.0
+#: After a takeover, what came after the copy may be missing. Said for this long.
+TAKEOVER_S = 12 * 3600.0
+#: What to do about a failed check whose name does not say it.
+ADVICE = {
+    "Storage": "its storage is nearly full. Delete nothing; ask support",
+    "TAK messages being recorded": "new messages are not being kept. Use voice radio",
+    "TAK server process": "its TAK server stopped. Use voice radio",
+    "Clock confirmed": "its clock is not confirmed. Set it on the setup page",
+}
 RADIOS = {"wifi": "Wi-Fi", "halow": "HaLow", "lora": "LoRa"}
+#: What a good link of each kind carries. Hearing a neighbor does not prove it does.
 CARRIES = {
-    "wifi": "normally carries video",
-    "halow": "normally carries messages and positions, not video",
+    "wifi": "a good one carries video",
+    "halow": "a good one carries messages and positions, not video",
 }
 NO_EMERGENCY = "No emergency received. Someone out of range may not get through."
 CLEAR = "Nothing needs you."
@@ -75,14 +88,18 @@ def quiet(s: dict[str, Any]) -> Rows:
     """Return who has not been heard for too long, longest first.
 
     A browser that is closed is not a person in the field, and someone blocked is
-    meant to be silent. Not knowing when someone was heard counts as quiet.
+    meant to be silent. Not knowing when someone was heard counts as quiet. When the
+    TAK data cannot be read nobody is called quiet: not hearing is then our fault.
     """
+    if not s["database"]:
+        return []
     found = [
         p
         for p in s["people"]
         if not p["web"]
         and not p["blocked"]
-        and (p["age"] is None or p["age"] > QUIET_S)
+        and not p["never"]
+        and (p["age"] is None or QUIET_S < p["age"] <= GONE_S)
     ]
     return sorted(
         found, key=lambda p: -(float("inf") if p["age"] is None else p["age"])
@@ -95,28 +112,90 @@ def emergencies(s: dict[str, Any]) -> tuple[Rows, Rows]:
     return new, [e for e in s["emergencies"] if e not in new]
 
 
+def who(e: dict[str, Any], people: Rows) -> str | None:
+    """Return the identity of the person who raised an emergency, if known.
+
+    The alert's own id starts with that of the app that raised it. One that came by
+    LoRa may not, so its callsign is compared last.
+    """
+    for p in people:
+        if p["uid"] == e["sender"] or e["uid"].startswith(p["uid"]):
+            return str(p["uid"])
+    same = [
+        p["uid"] for p in people if e["callsign"] and p["callsign"] == e["callsign"]
+    ]
+    return str(same[0]) if len(same) == 1 else None
+
+
+def emergency_place(
+    e: dict[str, Any], people: Rows
+) -> tuple[list[float] | None, float | None]:
+    """Return the newest place known for an emergency, and its age."""
+    uid = who(e, people)
+    person = next((p for p in people if p["uid"] == uid and p["point"]), None)
+    at, age = e["point"], e["latest_age"] if e["point"] else None
+    if person and (age is None or (person["point_age"] or 0) < age):
+        return person["point"], person["point_age"]
+    return at, age
+
+
 def quiet_line(people: Rows) -> str:
-    """Say how many are quiet, who longest, and what to do."""
-    first = people[0]
-    what = "time not known" if first["age"] is None else ago(first["age"])
-    if len(people) == 1:
-        return f"{first['callsign']} is quiet: {what}. Call by voice radio."
+    """Say who is quiet, longest first, and what to do."""
+    count = "1 person" if len(people) == 1 else f"{len(people)} people"
+    named = ", ".join(f"{p['callsign']} {ago(p['age'])}" for p in people[:3])
+    more = f" and {len(people) - 3} more" if len(people) > 3 else ""
+    them = people[0]["callsign"] if len(people) == 1 else "them"
+    return f"{count} quiet: {named}{more}. Call {them} by voice radio."
+
+
+def emergency_line(e: dict[str, Any], s: dict[str, Any]) -> str:
+    """Say who raised it, since when, and what to do.
+
+    The TAK apps call one kind "911 Alert", and it reaches nobody but this exercise.
+    """
+    name = e["callsign"] or "Someone whose name is not known"
+    call = f"Call {e['callsign'] or 'everyone'} by voice radio now."
+    if unsure(s):
+        return (
+            f"{name}: emergency, not canceled when last seen at {last_read(s)}. "
+            f"{call} Other emergencies since {last_read(s)}: unknown."
+        )
     return (
-        f"{len(people)} people quiet. Longest: {first['callsign']}, {what}. "
-        "Call them by voice radio."
+        f"{name} raised an emergency {ago(e['raised_age'])} ago. Not canceled. "
+        f"This did not call 911. {call}"
     )
 
 
-def emergency_line(e: dict[str, Any], clock: str = "", is_stale: bool = False) -> str:
-    """Say who raised it and since when; with the time when it is not the present."""
-    who = e["callsign"] or "Unknown sender"
-    if is_stale:
+def last_read(s: dict[str, Any]) -> str:
+    """Return the time of day the TAK data was last read."""
+    if s["database_age"] is None:
+        return "an unknown time"
+    return time.strftime("%H:%M", time.localtime(s["at"] - s["database_age"]))
+
+
+def heard_on(name: str, s: dict[str, Any]) -> list[str]:
+    """Return the radios on which a node is heard now."""
+    return [
+        RADIOS[x["kind"]]
+        for x in s["links"]
+        if name in (x["a"], x["b"])
+        and x["kind"] != "lora"
+        and x["state"] in ("ok", "one-way")
+    ]
+
+
+def away_line(m: dict[str, Any], s: dict[str, Any]) -> str:
+    """Say what is known of a node whose readings do not arrive."""
+    how = "" if m["age"] is None else f" Last reached {ago(m['age'])} ago."
+    if radios := heard_on(m["name"], s):
         return (
-            f"{who}: emergency, not canceled when last seen at {clock}. "
-            "Check by voice radio now."
+            f"{m['name']} is heard on {' and '.join(radios)}, but its readings "
+            f"stopped.{how} Its programs may have failed. Check {m['name']}."
         )
-    kind = f" ({e['kind']})" if e["kind"] else ""
-    return f"{who}: emergency{kind}, {ago(e['raised_age'])} ago, not canceled."
+    return (
+        f"{m['name']} can't be reached by Wi-Fi or HaLow.{how} It may be off, or out "
+        "of range and still on LoRa. Check both mules."
+    )
 
 
 def link_line(link: dict[str, Any], is_stale: bool = False) -> str:
@@ -126,25 +205,49 @@ def link_line(link: dict[str, Any], is_stale: bool = False) -> str:
     if is_stale:  # what it did then says nothing about now
         state = "unknown"
     if link["kind"] == "lora":
-        if state == "ok":
-            return f"{b} hears {a} on LoRa. The other way is not known."
-        if state == "lost":
-            when = (
-                f"for {ago(link['age'])}"
-                if link["age"] is not None
-                else "since its LoRa program started"
-            )
-            return f"{b} has not heard {a} on LoRa {when}. Check both mules."
-        return f"LoRa between {a} and {b}: unknown."
-    if state == "ok":
-        return f"{radio} link working; {CARRIES[link['kind']]}."
+        return _lora_line(link, state)
+    if state == "one-way":
+        other = a if link["deaf"] == b else b
+        return (
+            f"{radio} works one way only: {link['deaf']} does not hear {other}. "
+            "Check both mules."
+        )
+    if state == "none":
+        return f"No direct {radio} link between {a} and {b}."
     if state == "lost":
-        for_how_long = f"{radio} link lost for {ago(link['for'])}."
+        first = (
+            f"{radio} link lost for {ago(link['for'])}."
+            if link["ever"]
+            else f"{radio} link has not worked yet."
+        )
         if link["missing"]:
-            who = " and ".join(link["missing"])
-            return f"{for_how_long} The {radio} radio on {who} is missing."
-        return f"{for_how_long} Check both mules."
-    return f"{radio} link: unknown."
+            who_ = " and ".join(link["missing"])
+            return f"{first} The {radio} radio on {who_} is missing."
+        return f"{first} Check both mules."
+    if state != "ok":
+        return f"{radio} link: unknown."
+    signal = "" if link["dbm"] is None else f", {link['dbm']} dBm"
+    if not link["both"]:
+        return f"{radio}: one way heard{signal}. The other way is not known."
+    return f"{radio} link up{signal}. Speed not measured; {CARRIES[link['kind']]}."
+
+
+def _lora_line(link: dict[str, Any], state: str) -> str:
+    """Say what is known of LoRa: only whether the far node hears the host."""
+    a, b = link["a"], link["b"]
+    if state == "ok":
+        return f"LoRa: {b} hears {a}. The other way is not known."
+    if state == "lost":
+        when = (
+            f"since {b} started" if link["age"] is None else f"for {ago(link['age'])}"
+        )
+        return (
+            f"LoRa: {b} has not heard {a} {when}. {b} may not be able to take over, "
+            "and may miss emergencies sent by LoRa. Check both mules."
+        )
+    if link.get("waiting"):
+        return f"LoRa: unknown. {b} is waiting for its first message from {a}."
+    return f"LoRa between {a} and {b}: unknown."
 
 
 def needs(s: dict[str, Any]) -> list[str]:
@@ -156,31 +259,37 @@ def needs(s: dict[str, Any]) -> list[str]:
         return []
     found = []
     people = quiet(s)
-    if people:
-        found.append(quiet_line(people))
-    for m in s["mules"]:
-        if not m["here"]:
-            how = "" if m["age"] is None else f" Last reached {ago(m['age'])} ago."
-            found.append(
-                f"{m['name']} can't be reached by Wi-Fi or HaLow.{how} "
-                "It may be off, or out of range and still on LoRa. Check both mules."
-            )
+    timed = [p for p in people if p["age"] is not None]
+    if timed:
+        found.append(quiet_line(timed))
+    found += [
+        f"{p['callsign']}: time last heard is unknown. Check by voice radio."
+        for p in people
+        if p["age"] is None
+    ]
+    found += [away_line(m, s) for m in s["mules"] if not m["here"]]
     away = {m["name"] for m in s["mules"] if not m["here"]}
     found += [
         f"{x['a']} to {x['b']}: {link_line(x)}"
         for x in s["links"]
         # A node that is away has lost every link: that is said once, above.
-        if x["state"] == "lost" and not (away & {x["a"], x["b"]} and not x["missing"])
+        if x["state"] in ("lost", "one-way")
+        and not (away & {x["a"], x["b"]} and not x["missing"])
     ]
     for f in s["faults"]:
         note = f" ({f['note']})" if f["note"] else ""
-        found.append(f'{f["mule"]}: failed check "{f["label"]}"{note}.')
+        if advice := ADVICE.get(f["label"]):
+            found.append(f"{f['mule']}: {advice}.")
+        else:
+            found.append(f'{f["mule"]}: failed check "{f["label"]}"{note}.')
     return found
 
 
 def not_known(s: dict[str, Any]) -> list[str]:
     """Return what could not be read: with any of it, nothing is called clear."""
     found = [] if s["database"] else ["People and emergencies: the TAK data"]
+    if not s["listed"]:
+        found.append("The list of mules")
     found += [
         f"{x['a']} to {x['b']}: {RADIOS[x['kind']]} link"
         for x in s["links"]
@@ -201,27 +310,86 @@ def old_line(s: dict[str, Any]) -> str:
     return f"This page is {ago(s['late'])} old."
 
 
+def untracked(s: dict[str, Any]) -> str:
+    """Say who is not checked for silence, or ""."""
+    blocked = sum(1 for p in s["people"] if p["blocked"])
+    web = sum(1 for p in s["people"] if p["web"] and not p["blocked"])
+    kinds = [f"{blocked} blocked"] if blocked else []
+    kinds += [f"{web} in the browser only"] if web else []
+    others = [p for p in s["people"] if not p["blocked"] and not p["web"]]
+    never = sum(1 for p in others if p["never"])
+    gone = sum(1 for p in others if p["age"] is not None and p["age"] > GONE_S)
+    kinds += [f"{gone} not heard for over a day"] if gone else []
+    kinds += [f"{never} never heard"] if never else []
+    return f"Not checked for silence: {', '.join(kinds)}." if kinds else ""
+
+
 def headline(s: dict[str, Any]) -> str:
     """Return the one line at the top: CLEAR only when all of it was read and good."""
-    if stale(s):
-        return f"{old_line(s)} Use voice radio until it is current."
     active, left = emergencies(s)
     if active:
-        names = ", ".join(e["callsign"] or "unknown sender" for e in active)
+        names = ", ".join(e["callsign"] or "name not known" for e in active)
+        if stale(s):
+            return f"Emergency: {names}, when last seen. {old_line(s)}"
+        if not s["database"]:
+            return (
+                f"Emergency: {names}. People and new emergencies: unknown since "
+                f"{last_read(s)}."
+            )
         return f"Emergency: {names}"
+    if stale(s):
+        return f"{old_line(s)} Use voice radio until it is current."
+    if not s["database"]:
+        return (
+            f"People and emergencies: unknown since {last_read(s)}. "
+            "Use voice radio and the paper roster."
+        )
     if needs(s):
         return needs(s)[0]
     if not_known(s):
         return "Some of this could not be read. See what is unknown."
     if left:
         return "An old emergency was never canceled. Check it below."
+    if untracked(s) or after_takeover(s):
+        return f"No alerts. {after_takeover(s)} {untracked(s)}".replace(
+            "  ", " "
+        ).strip()
     return CLEAR
+
+
+def after_takeover(s: dict[str, Any]) -> str:
+    """Say what may be missing since this node took over from a copy, or ""."""
+    age = s["takeover_age"]
+    if age is None or age > TAKEOVER_S:
+        return ""
+    at = time.strftime("%H:%M", time.localtime(s["at"] - age))
+    return (
+        f"{s['node']} took over at {at} from a copy. What was sent in the minutes "
+        "before that may be missing."
+    )
 
 
 def no_emergency_line(s: dict[str, Any]) -> str:
     """Say that none was received, only when that was read just now."""
-    if stale(s):
-        return "Emergencies: unknown. This page is not current."
-    if not s["database"]:
-        return "Emergencies: unknown. The TAK data could not be read."
-    return NO_EMERGENCY
+    if unsure(s):
+        return f"Emergencies: unknown since {last_read(s)}. Use voice radio."
+    if not s["recording"]:
+        return "New emergencies may not be recorded. Use voice radio."
+    left = emergencies(s)[1]
+    if left:
+        named = ", ".join(
+            f"{e['callsign'] or 'name not known'}, {ago(e['latest_age'])} ago"
+            for e in left
+        )
+        return (
+            f"No new emergency received. Never canceled: {named}. Ask by voice radio "
+            "whether it is over."
+        )
+    deaf = [x["b"] for x in s["links"] if x["kind"] == "lora" and x["state"] == "lost"]
+    away = [m["name"] for m in s["mules"] if not m["here"]]
+    if cut := list(dict.fromkeys([*away, *deaf])):
+        return (
+            f"No emergency received here. One from near {' or '.join(cut)} may not "
+            "arrive. Check the people there by voice radio."
+        )
+    return f"{NO_EMERGENCY} {after_takeover(s)}".strip()

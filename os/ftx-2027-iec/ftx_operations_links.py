@@ -5,8 +5,10 @@ EXPERIMENTAL TRACK (``docs/experiments/ftx-2027-iec/``). Used by ftx_operations.
 on the TAK host. Its own radios say most: they are read every time. The other nodes'
 files (ftx_where.py) add what those hear, and who they are.
 
-A link is lost after two fresh readings in which neither end heard the other. A
-reading that is old or missing says nothing, so the link is then "unknown".
+A link is lost after two fresh readings in which this end did not hear the other, and
+works one way only when just one end hears. A reading that is old or missing says
+nothing, so the link is then "unknown". With three nodes or more, two that never heard
+each other have no direct link: that is no fault.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ FRESH_S = 75.0
 LORA_S = 180.0
 MISSES = 2
 OK, LOST, UNKNOWN = "ok", "lost", "unknown"
+ONE_WAY, NONE = "one-way", "none"
 
 
 def _radio(radios: Iterable[dict[str, Any]] | None, kind: str) -> dict[str, Any] | None:
@@ -51,6 +54,8 @@ class Links:
         self.state: dict[str, dict[str, Any]] = links if isinstance(links, dict) else {}
         #: By box: its last file and when it was fetched here.
         self.files: dict[str, tuple[float, dict[str, Any]]] = {}
+        #: Since when this node's own radio has not heard the other, by link.
+        self.silent: dict[str, float] = {}
         #: Nodes that should be there, as (name, address).
         self.expected: list[tuple[str, str]] = []
 
@@ -116,58 +121,72 @@ class Links:
     def _step(
         self, key: str, state: str, stamp: float, now: float, more: dict[str, Any]
     ) -> dict[str, Any]:
-        """Move one link to its new state; LOST only at the second fresh miss."""
+        """Move one link to its new state; a fault only at the second fresh reading."""
         old = self.state.get(key, {"state": UNKNOWN, "since": now})
         misses = 0
-        if state == LOST:
+        if state in (LOST, ONE_WAY):
             new = stamp != old.get("stamp")
             misses = int(old.get("misses", 0)) + (1 if new else 0)
             if misses < MISSES:
                 state = old["state"]
         since = old["since"] if state == old["state"] else now
+        ever = bool(old.get("ever")) or state in (OK, ONE_WAY)
         new_state = {"state": state, "since": since, "misses": misses, "stamp": stamp}
+        new_state["ever"] = ever
         self.state = {**self.state, key: new_state}
-        return {"state": state, "for": max(0.0, now - since), **more}
+        return {"state": state, "for": max(0.0, now - since), "ever": ever, **more}
+
+    def _deaf(
+        self, a: dict[str, Any], b: dict[str, Any], kind: str, key: str
+    ) -> tuple[dict[str, Any] | None, str | None, bool]:
+        """Return the best hearing, who does not hear the other, and if both are known.
+
+        The far node's reading may be a minute old. So what it heard counts only from
+        after this node's radio fell silent, or a link just lost would look one-way.
+        """
+        ra, rb = _radio(a["radios"], kind), _radio(b["radios"], kind)
+        mac_a, mac_b = a["macs"].get(kind, ""), b["macs"].get(kind, "")
+        near = HEARD_S if a["own"] else HEARD_FAR_S
+        mine, theirs = heard(ra, mac_b), heard(rb, mac_a)
+        mine = mine if mine and mine["age"] <= near else None
+        theirs = theirs if theirs and theirs["age"] <= HEARD_FAR_S else None
+        knows_a = bool(ra and ra["read"] and mac_b)
+        knows_b = bool(rb and rb["read"] and mac_a)
+        if mine or not knows_a:
+            self.silent = {k: t for k, t in self.silent.items() if k != key}
+        elif key not in self.silent:
+            self.silent = {**self.silent, key: a["stamp"]}
+        if theirs and key in self.silent:
+            if b["stamp"] - theirs["age"] <= self.silent[key]:
+                theirs = None
+        both = knows_a and knows_b
+        deaf = None
+        if both and bool(mine) != bool(theirs):
+            deaf = b["name"] if mine else a["name"]
+        return mine or theirs, deaf, both
 
     def _mesh(
-        self, a: dict[str, Any], b: dict[str, Any], kind: str, now: float
-    ) -> dict[str, Any] | None:
+        self, a: dict[str, Any], b: dict[str, Any], kind: str, now: float, many: bool
+    ) -> dict[str, Any]:
         """Judge one radio link between two nodes."""
-        ra, rb = _radio(a["radios"], kind), _radio(b["radios"], kind)
-        mac_a = a["macs"].get(kind, "")
-        mac_b = b["macs"].get(kind, "")
-        limit = HEARD_S if a["own"] else HEARD_FAR_S
-        found = [
-            p
-            for p in (heard(ra, mac_b), heard(rb, mac_a))
-            if p is not None
-            and p["age"] <= (limit if p is heard(ra, mac_b) else HEARD_FAR_S)
-        ]
-        # The node's own radio is read now; the far one's reading may be a minute
-        # old, so it does not overrule a fresh "not heard" here.
-        mine = heard(ra, mac_b)
-        if a["own"] and ra and ra["read"] and (mine is None or mine["age"] > limit):
-            found = []
-        missing = [
-            n["name"] for n, r in ((a, ra), (b, rb)) if r and r["present"] is False
-        ]
-        readings = [n["stamp"] for n, r in ((a, ra), (b, rb)) if r and r["read"]]
         key = "|".join((*sorted((a["id"], b["id"])), kind))
-        about = {"a": a["name"], "b": b["name"], "kind": kind, "missing": missing}
-        if found and not missing:
-            best = max(found, key=lambda p: (p["dbm"] is not None, -p["age"]))
-            more = {**about, "dbm": best["dbm"], "age": best["age"]}
-            return self._step(key, OK, max(readings, default=0.0), now, more)
-        more = {**about, "dbm": None, "age": None}
-        if missing or (readings and mac_a and mac_b):
-            stamp = max([*readings, *(n["stamp"] for n in (a, b) if n["radios"])])
-            # Three nodes or more need not all hear each other: a pair that never
-            # did is not a link.
-            if not a["own"] and not missing and key not in self.state:
-                return None
-            return self._step(key, LOST, stamp, now, more)
-        if not a["own"] and key not in self.state:
-            return None
+        best, deaf, both = self._deaf(a, b, kind, key)
+        ra, rb = _radio(a["radios"], kind), _radio(b["radios"], kind)
+        ends = ((a, ra), (b, rb))
+        missing = [n["name"] for n, r in ends if r and r["present"] is False]
+        readings = [n["stamp"] for n, r in ends if r]
+        more = {"a": a["name"], "b": b["name"], "kind": kind, "missing": missing}
+        more |= {"deaf": None, "both": both, "dbm": None, "age": None}
+        if best and not missing:
+            more |= {"dbm": best["dbm"], "age": best["age"], "deaf": deaf}
+            # A fault of the far node's reading needs two of its readings.
+            stamp = b["stamp"] if deaf == b["name"] else a["stamp"]
+            return self._step(key, ONE_WAY if deaf else OK, stamp, now, more)
+        known = a["macs"].get(kind) and b["macs"].get(kind)
+        if missing or (known and any(r and r["read"] for _n, r in ends)):
+            if many and not missing and not self.state.get(key, {}).get("ever"):
+                return self._step(key, NONE, 0.0, now, more)
+            return self._step(key, LOST, max(readings, default=0.0), now, more)
         return self._step(key, UNKNOWN, 0.0, now, more)
 
     def _lora(
@@ -178,14 +197,15 @@ class Links:
             return None
         key = f"{host['id']}>{far['id']}|lora"
         more = {"a": host["name"], "b": far["name"], "kind": "lora", "missing": []}
+        more |= {"deaf": None, "both": False, "dbm": None, "age": None}
         said = far["lora"]
         if said is None:
-            return self._step(
-                key, UNKNOWN, 0.0, now, {**more, "dbm": None, "age": None}
-            )
+            return self._step(key, UNKNOWN, 0.0, now, more)
         if not said["fitted"]:
             return None
-        more = {**more, "dbm": None, "age": said["age"]}
+        if said["age"] is None and (said["up"] is None or said["up"] < LORA_S):
+            return self._step(key, UNKNOWN, 0.0, now, {**more, "waiting": True})
+        more = {**more, "age": said["age"]}
         good = said["age"] is not None and said["age"] <= LORA_S
         return self._step(key, OK if good else LOST, far["stamp"], now, more)
 
@@ -230,8 +250,8 @@ class Links:
         for a, b in pairs:
             kinds = {*a["macs"], *b["macs"]}
             for kind in ("wifi", "halow"):
-                if kind in kinds and (link := self._mesh(a, b, kind, now)):
-                    out.append(link)
+                if kind in kinds:
+                    out.append(self._mesh(a, b, kind, now, len(far) > 1))
             if a["own"] and (link := self._lora(a, b, now)):
                 out.append(link)
         return out

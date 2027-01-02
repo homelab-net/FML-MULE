@@ -100,14 +100,17 @@ def lora(
     """Return how long ago this node heard the TAK host on LoRa, None if never.
 
     Only a node that is not the host hears that: the host's heartbeat goes one way.
+    ``up`` is how long this node has been on. The reading is gone after a restart,
+    and a heartbeat comes once a minute, so "never" means nothing at first.
     """
     if not node.get("lora"):
-        return {"fitted": False, "age": None}
+        return {"fitted": False, "age": None, "up": now()}
     try:
         age = now() - float(json.loads(path.read_text("utf-8"))["heard_monotonic"])
     except (OSError, ValueError, KeyError, TypeError):
-        return {"fitted": True, "age": None}
-    return {"fitted": True, "age": round(age, 1) if age >= 0 else None}
+        return {"fitted": True, "age": None, "up": now()}
+    age = round(age, 1) if age >= 0 else None
+    return {"fitted": True, "age": age, "up": now()}
 
 
 def _peer(value: Any) -> dict[str, Any] | None:  # noqa: ANN401
@@ -148,9 +151,13 @@ def read_lora(value: Any) -> dict[str, Any] | None:  # noqa: ANN401
     """Check another node's LoRa reading; None when it sent none."""
     if not isinstance(value, dict) or not isinstance(value.get("fitted"), bool):
         return None
-    age = value.get("age")
-    good = isinstance(age, int | float) and not isinstance(age, bool) and age >= 0
-    return {"fitted": value["fitted"], "age": float(age) if good else None}
+
+    def seconds(key: str) -> float | None:
+        got = value.get(key)
+        good = isinstance(got, int | float) and not isinstance(got, bool) and got >= 0
+        return float(got) if good else None
+
+    return {"fitted": value["fitted"], "age": seconds("age"), "up": seconds("up")}
 
 
 def older(radios: list[dict[str, Any]], by: float) -> list[dict[str, Any]]:

@@ -117,6 +117,47 @@ def test_a_message_without_a_place_keeps_the_last_place_and_its_age() -> None:
     assert got["point"] == [1.0, 2.0] and got["placed"] == NOW - 900
 
 
+def test_setting_the_clock_changes_nobodys_silence() -> None:
+    db = Db("h", "k")
+    db.rows = [pos(1, "k", NOW - 60)]
+    c = ops.Collector(Path("/nonexistent"))
+    c.people = ops.People(db)
+    c.follow_clock(NOW, 1000.0)
+    c.people.read(NOW)
+    db.rows.append(pos(2, "h", NOW))
+    c.people.read(NOW)
+    # Half an hour later someone sets the clock back by an hour.
+    c.follow_clock(NOW - 1800, 2800.0)
+    got = c.people.read(NOW - 1800)
+    assert (NOW - 1800) - one(got, "h")["heard"] == 1800
+    assert one(got, "k")["heard"] == NOW - 60  # the phone's own time
+
+
+def test_a_restored_copy_makes_no_old_emergency_new() -> None:
+    db = Db("h")
+    db.rows = [pos(50, "h", NOW)]
+    old = alert(7, "x", NOW - 3000)
+
+    def ask(*sql: str) -> list[list[dict[str, Any]]]:
+        return [[old] if x == ops.ALERTS_SQL else db.one(x) for x in sql]
+
+    c = ops.Collector(Path("/nonexistent"))
+    c.people = ops.People(ask)
+    c.alerts.active([], NOW)
+    assert c.read_database(NOW, 1.0)
+    db.rows = [pos(9, "h", NOW - 700)]
+    assert c.read_database(NOW + 10, 11.0)
+    assert c.last_alerts is not None
+    assert c.last_alerts[0]["raised"] == NOW - 3000
+
+
+def test_a_device_without_a_message_is_never_heard_not_quiet() -> None:
+    db = Db("h")
+    assert one(ops.People(db).read(NOW), "h")["never"] is True
+    db.rows = [pos(1, "h", NOW + 9000)]  # heard, at a time nobody knows
+    assert one(ops.People(db).read(NOW), "h")["never"] is False
+
+
 def test_another_database_starts_over() -> None:
     db = Db("h")
     db.rows = [pos(50, "h", NOW)]
@@ -207,9 +248,12 @@ def host(*found: dict[str, Any], box: str = "1") -> dict[str, Any]:
     return {"id": box, "node": "mule-1", "radios": list(found), "lora": lora}
 
 
-def far(*found: dict[str, Any], lora: float | None = 20.0) -> dict[str, Any]:
+def far(
+    *found: dict[str, Any], lora: float | None = 20.0, up: float = 9000.0
+) -> dict[str, Any]:
     """Build the other node's file."""
-    heard = {"fitted": True, "age": lora}
+    heard: dict[str, Any] = {"fitted": True, "age": lora}
+    heard["up"] = up
     return {"id": "2", "node": "mule-2", "radios": list(found), "lora": heard}
 
 
@@ -288,6 +332,68 @@ def test_lora_not_heard_is_lost_and_says_only_one_way_is_known() -> None:
     assert got[2]["state"] == "lost"
 
 
+def two_readings(own: dict[str, Any], file: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the links after two more readings of both nodes, a minute apart."""
+    links = met()
+    for at in (100.0, 130.0):
+        links.heard_from(PEER, [file], at)
+        got = links.judge(own, at, NOW + at)
+    return got
+
+
+def test_a_link_that_works_one_way_is_a_fault_and_says_which() -> None:
+    """Review B, 2027-01-01: it was called working, and nothing needed anyone."""
+    got = two_readings(host(*GOOD), far(radio("wifi", B), FAR[1]))
+    assert states(got)["wifi"] == "one-way" and states(got)["halow"] == "ok"
+    assert "mule-2 does not hear mule-1" in words.link_line(got[0])
+    got = two_readings(host(radio("wifi", A), GOOD[1]), far(*FAR))
+    assert "mule-1 does not hear mule-2" in words.link_line(got[0])
+
+
+def test_a_link_just_lost_is_not_called_one_way() -> None:
+    """The far node's file still says it heard this one, before the loss."""
+    links = met()
+    gone = host(radio("wifi", A), GOOD[1])
+    links.heard_from(PEER, [far(radio("wifi", B, (A, 25.0)), FAR[1])], 20.0)
+    for at in (20.0, 30.0, 40.0):
+        got = links.judge(gone, at, NOW + at)
+    assert states(got)["wifi"] == "lost"
+
+
+def test_without_the_far_reading_only_one_way_is_claimed() -> None:
+    got = met().judge(host(*GOOD), 200.0, NOW)
+    assert "other way is not known" in words.link_line(got[0])
+
+
+def test_three_in_a_row_have_no_direct_link_and_no_alarm() -> None:
+    """Review B: 1 and 3 of a chain read "lost" for ever, as the top line."""
+    links = net.Links({})
+    third = {**far(radio("wifi", "02:00:00:00:00:03", (B, 1.0))), "id": "3"}
+    peers = [*PEER, ("mule-3", "10.0.0.3")]
+    for at in (0.0, 30.0, 60.0):
+        files = [far(FAR[0]), {**third, "node": "mule-3"}]
+        links.heard_from(peers, files, at)
+        got = links.judge(host(GOOD[0]), at, NOW + at)
+    direct = next(x for x in got if x["b"] == "mule-3" and x["kind"] == "wifi")
+    assert direct["state"] == "none"
+    assert words.link_line(direct) == "No direct Wi-Fi link between mule-1 and mule-3."
+    links.judge(host(radio("wifi", A)), 70.0, NOW)
+    got = links.judge(host(radio("wifi", A)), 80.0, NOW)
+    assert got[0]["b"] == "mule-2" and got[0]["state"] == "lost"  # that one worked
+
+
+def test_a_node_that_just_started_has_not_lost_lora() -> None:
+    links = met()
+    for at, up, wanted in ((100.0, 30.0, "unknown"), (130.0, 60.0, "unknown")):
+        links.heard_from(PEER, [far(*FAR, lora=None, up=up)], at)
+        got = links.judge(host(*GOOD), at, NOW + at)
+        assert got[2]["state"] == wanted and "waiting" in words.link_line(got[2])
+    for at in (300.0, 330.0):
+        links.heard_from(PEER, [far(*FAR, lora=None, up=at)], at)
+        got = links.judge(host(*GOOD), at, NOW + at)
+    assert "since mule-2 started" in words.link_line(got[2])
+
+
 def test_a_node_never_heard_from_is_listed() -> None:
     links = net.Links({})
     links.heard_from(PEER, [None], 0.0)
@@ -332,6 +438,7 @@ def test_a_restart_remembers_the_other_node() -> None:
 def person(name: str, age: float | None, **more: Any) -> dict[str, Any]:  # noqa: ANN401
     """Build one person of the summary."""
     base = {"callsign": name, "age": age, "web": False, "blocked": False}
+    base["never"] = False
     return {"uid": name, "point": None, "point_age": None, **base, **more}
 
 
@@ -347,6 +454,12 @@ def summary(**more: Any) -> dict[str, Any]:  # noqa: ANN401
         "faults": [],
         "unknown": [],
         "database": True,
+        "database_age": 0.0,
+        "listed": True,
+        "recording": True,
+        "takeover_age": None,
+        "node": "mule-1",
+        "at": NOW,
     }
     return {**good, **more}
 
@@ -360,6 +473,7 @@ def raised(age: float, who: str = "BRAVO") -> dict[str, Any]:
 def test_all_clear_needs_everything_read_and_good() -> None:
     assert words.headline(words.aged(summary(), 1005.0)) == words.CLEAR
     lost = {"a": "mule-1", "b": "mule-2", "kind": "wifi", "missing": [], "for": 60.0}
+    lost |= {"ever": True, "both": True, "dbm": None, "age": None}
     for worse in (
         {"people": [person("HOTEL", 2280.0)]},
         {"people": [person("HOTEL", None)]},
@@ -369,6 +483,11 @@ def test_all_clear_needs_everything_read_and_good() -> None:
         {"unknown": ["mule-1: Storage"]},
         {"faults": [{"mule": "mule-1", "label": "Storage", "note": ""}]},
         {"database": False},
+        {"listed": False},
+        {"takeover_age": 600.0},
+        {"people": [person("GONE", 90000.0)]},
+        {"people": [person("NEW", None, never=True)]},
+        {"people": [person("WEB", 1.0, web=True)]},
         {"mules": [{"name": "mule-2", "here": False, "age": 90.0}]},
     ):
         assert words.headline(words.aged(summary(**worse), 1005.0)) != words.CLEAR
@@ -381,7 +500,7 @@ def test_quiet_grows_while_nobody_writes_a_new_summary() -> None:
     assert [p["callsign"] for p in words.quiet(words.aged(s, 1005.0))] == ["KILO"]
     got = words.quiet(words.aged(s, 1020.0))
     assert words.quiet_line(got) == (
-        "2 people quiet. Longest: KILO, 38 min. Call them by voice radio."
+        "2 people quiet: KILO 38 min, HOTEL 10 min. Call them by voice radio."
     )
 
 
@@ -400,14 +519,79 @@ def test_no_emergency_is_said_only_when_that_was_read() -> None:
 
 
 def test_an_old_page_still_shouts_the_emergency() -> None:
-    assert words.emergency_line(raised(60.0), "14:32", is_stale=True) == (
-        "BRAVO: emergency, not canceled when last seen at 14:32. "
-        "Check by voice radio now."
+    s = words.aged(summary(emergencies=[raised(60.0)]), 1100.0)
+    got = words.emergency_line(s["emergencies"][0], s)
+    clock = time.strftime("%H:%M", time.localtime(NOW))
+    assert f"BRAVO: emergency, not canceled when last seen at {clock}." in got
+    assert "Call BRAVO by voice radio now." in got and "since" in got
+    assert words.headline(s).startswith("Emergency: BRAVO, when last seen.")
+    unread = words.aged(summary(emergencies=[raised(60.0)], database=False), 1001.0)
+    assert "unknown since" in words.headline(unread)
+
+
+def test_someone_silent_all_night_is_still_quiet() -> None:
+    """Review B: after 12 hours off Wi-Fi they left the list, and all was clear."""
+    s = words.aged(summary(people=[person("HOTEL", 13 * 3600.0)]), 1001.0)
+    assert words.headline(s).startswith("1 person quiet: HOTEL 13 h.")
+    gone = words.aged(summary(people=[person("HOTEL", 90000.0)]), 1001.0)
+    assert "1 not heard for over a day" in words.headline(gone)
+
+
+def test_nobody_is_called_quiet_because_the_data_cannot_be_read() -> None:
+    people = [person(f"P{i}", 900.0) for i in range(20)]
+    s = words.aged(summary(people=people, database=False), 1001.0)
+    assert words.needs(s) == []
+    assert words.headline(s).startswith("People and emergencies: unknown since")
+
+
+def test_a_recorder_that_stopped_is_not_no_emergency() -> None:
+    fault = {"mule": "mule-1", "label": "TAK messages being recorded", "note": ""}
+    s = words.aged(summary(recording=False, faults=[fault]), 1001.0)
+    assert words.no_emergency_line(s) == (
+        "New emergencies may not be recorded. Use voice radio."
+    )
+    assert fault["label"] == ops.ftx_status.PARSER_ROW in ops.RECORDING
+    assert words.headline(s) != words.CLEAR
+
+
+def test_after_a_takeover_it_says_what_may_be_missing() -> None:
+    s = words.aged(summary(takeover_age=600.0), 1001.0)
+    assert "may be missing" in words.no_emergency_line(s)
+    assert words.headline(s).startswith("No alerts. mule-1 took over at")
+    late = words.aged(summary(takeover_age=50000.0), 1001.0)
+    assert words.headline(late) == words.CLEAR
+
+
+def test_an_emergency_says_that_911_was_not_called() -> None:
+    s = words.aged(summary(emergencies=[raised(240.0)]), 1001.0)
+    assert "This did not call 911." in words.emergency_line(s["emergencies"][0], s)
+
+
+def test_no_emergency_warns_about_a_node_that_is_cut_off() -> None:
+    there = {"id": "2", "name": "mule-2", "here": False, "age": 90.0}
+    s = words.aged(summary(mules=[there]), 1001.0)
+    assert "near mule-2 may not arrive" in words.no_emergency_line(s)
+
+
+def test_a_node_still_heard_by_radio_is_not_called_off() -> None:
+    there = {"id": "2", "name": "mule-2", "here": False, "age": 90.0}
+    link = {"a": "mule-1", "b": "mule-2", "kind": "wifi", "state": "ok", "for": 1.0}
+    link |= {"missing": [], "both": False, "dbm": -60, "age": 1.0, "ever": True}
+    got = words.needs(words.aged(summary(mules=[there], links=[link]), 1001.0))
+    assert "is heard on Wi-Fi, but its readings stopped" in got[0]
+
+
+def test_who_is_not_checked_for_silence_is_said() -> None:
+    people = [person("W", 1.0, web=True), person("X", 1.0, blocked=True)]
+    got = words.headline(words.aged(summary(people=people), 1001.0))
+    assert got == (
+        "No alerts. Not checked for silence: 1 blocked, 1 in the browser only."
     )
 
 
 def test_a_node_that_is_away_is_said_once_with_both_reasons() -> None:
     gone = {"a": "mule-1", "b": "mule-2", "missing": [], "for": 60.0, "state": "lost"}
+    gone |= {"ever": True}
     there = {"id": "2", "name": "mule-2", "here": False, "age": 90.0}
     links = [{**gone, "kind": "wifi"}, {**gone, "kind": "halow"}]
     got = words.needs(words.aged(summary(mules=[there], links=links), 1001.0))
@@ -428,6 +612,7 @@ def test_an_emergency_from_days_ago_is_listed_apart() -> None:
     assert [e["callsign"] for e in old] == ["OLD"]
     only_old = words.aged(summary(emergencies=[raised(2e5, "OLD")]), 1001.0)
     assert words.headline(only_old) != words.CLEAR
+    assert "Never canceled: OLD" in words.no_emergency_line(only_old)
 
 
 @pytest.mark.parametrize(
@@ -468,6 +653,7 @@ def test_what_another_node_sends_is_checked_and_grows_older() -> None:
     assert radios.read_lora({"fitted": True, "age": "x"}) == {
         "fitted": True,
         "age": None,
+        "up": None,
     }
 
 

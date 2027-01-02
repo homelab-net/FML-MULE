@@ -450,6 +450,7 @@ def radio_hears(
 
 
 STANDBY_COPY = "Standby holds a copy of the host"
+PARSER_ROW = "TAK messages being recorded"
 MAPS_ROW = "Maps on this node"
 MAPS_DIR = Path("/var/lib/fml-ftx/maps")
 
@@ -566,6 +567,8 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
     ]
     if node.get("role") == "authority":
         out.insert(2, ("TAK server process", unit_active("opentakserver.service")))
+        # Without these phones stay connected, but nothing new is kept (B-116).
+        out.insert(3, (PARSER_ROW, unit_active("cot_parser.service")))
         out.append(("No TAK restarts in the last hour", no_recent_restarts()))
         out.append(("Clock confirmed", clock_confirmed()))
         out.append(("No callsign used by two devices", callsigns_unique()))

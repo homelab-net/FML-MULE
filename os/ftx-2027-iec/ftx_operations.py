@@ -47,11 +47,13 @@ READER = "ftx-setup"
 EVERY_S = 10.0
 #: The other nodes write their files every 30 s.
 PEERS_EVERY_S = 30.0
-#: Someone last heard before today stays listed this long past midnight.
-AT_LEAST_S = 12 * 3600.0
+#: A clock that moved by more than this was set: what it timed moves along.
+CLOCK_JUMP_S = 5.0
 #: The most rows read at once; the rest come in the next passes.
 MOST_ROWS = 5000
 QUERY_TIMEOUT_S = 15
+#: With one of these failed, a new message may not reach the database at all.
+RECORDING = ("Storage", ftx_status.PARSER_ROW, "TAK server process")
 #: Printed between the answers of one query(): no row of JSON looks like it.
 NEXT = "--next--"
 
@@ -170,6 +172,10 @@ class Alerts:
         self.arrived: dict[int, float] = {}
         self.first = True
 
+    def shift(self, by: float) -> None:
+        """Move the times counted here along with a clock that was set."""
+        self.arrived = {n: t if t < 0 else t + by for n, t in self.arrived.items()}
+
     def active(self, rows: Iterable[dict[str, Any]], now: float) -> list[dict]:
         """Return the emergencies not canceled, newest first."""
         known: dict[str, dict[str, Any]] = {}
@@ -224,6 +230,8 @@ class People:
         """Start with nobody: the first read takes each device's last position."""
         self.ask = ask
         self.top: int | None = None
+        #: Whether the last read found another database than the one before.
+        self.replaced = False
         #: By device: when it was heard, its message's own time, its last place.
         self.known: dict[str, dict[str, Any]] = {}
 
@@ -241,17 +249,37 @@ class People:
             heard = min(heard, now)
         was = old.get("heard")
         newest = max((t for t in (heard, was) if t is not None), default=None)
+        # Timed by this node's clock, and so moved with it: see shift().
+        mine = heard is not None and (live or REPEATED in row["xml"])
         new = {**old, "heard": newest}
+        new["ours"] = mine if newest == heard else old.get("ours", False)
         if place and (heard or 0) >= (old.get("placed") or 0):
-            new |= {"point": place, "placed": heard}
+            new |= {"point": place, "placed": heard, "placed_ours": mine}
         self.known[row["uid"]] = new
+
+    def shift(self, by: float) -> None:
+        """Move the times counted here along with a clock that was set.
+
+        Otherwise someone silent for an hour reads as just heard. A phone's own time
+        for its message does not change with this node's clock.
+        """
+
+        def moved(p: dict[str, Any]) -> dict[str, Any]:
+            new = dict(p)
+            for key, ours in (("heard", "ours"), ("placed", "placed_ours")):
+                if p.get(ours) and p.get(key) is not None:
+                    new[key] = p[key] + by
+            return new
+
+        self.known = {uid: moved(p) for uid, p in self.known.items()}
 
     def read(self, now: float) -> list[dict[str, Any]]:
         """Read what is new; return every device with an account or a callsign."""
         devices, newest = self.ask(DEVICES_SQL, TOP_SQL)
         uids = {d["uid"] for d in devices}
         top = int(newest[0]["id"])
-        if self.top is None or top < self.top:  # first read, or another database
+        self.replaced = self.top is not None and top < self.top
+        if self.top is None or self.replaced:
             self.known = {}
             for row in self.ask(LAST_SQL)[0]:
                 self._position(row, now, live=False)
@@ -266,7 +294,7 @@ class People:
                 elif row["sender_uid"] in uids:
                     # A chat or a pin: its sender is there, without a new place.
                     old = self.known.get(row["sender_uid"], {})
-                    self.known[row["sender_uid"]] = {**old, "heard": now}
+                    self.known[row["sender_uid"]] = {**old, "heard": now, "ours": True}
         return [
             {
                 "uid": d["uid"],
@@ -274,6 +302,8 @@ class People:
                 "user": d["username"],
                 "blocked": d["active"] is False,
                 "web": d["uid"].startswith(WEB),
+                # Known only as an account's device: no message of it is kept.
+                "never": d["uid"] not in self.known,
                 **{"heard": None, "point": None, "placed": None},
                 **self.known.get(d["uid"], {}),
             }
@@ -303,19 +333,15 @@ def with_lora(people: list[dict[str, Any]], heard: Any) -> list[dict[str, Any]]:
     for p in people:
         _name, at = times.pop(p["uid"], ("", 0.0))
         newer = at > 0 and at >= (p["heard"] or 0)
-        out.append({**p, "heard": at if newer else p["heard"], "lora": at or None})
+        never = p["never"] and not at
+        heard_at = at if newer else p["heard"]
+        out.append({**p, "heard": heard_at, "lora": at or None, "never": never})
     for uid, (name, at) in times.items():
         if uid and not uid.startswith(OURS):
-            blank = {"user": None, "blocked": False, "web": False}
+            blank = {"user": None, "blocked": False, "web": False, "never": False}
             where = {"point": None, "placed": None, "heard": at, "lora": at}
             out.append({"uid": uid, "callsign": name or uid, **blank, **where})
     return out
-
-
-def since(now: float) -> float:
-    """Return when today began here, or AT_LEAST_S ago if that is longer."""
-    day = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
-    return min(day.timestamp(), now - AT_LEAST_S)
 
 
 def on_wifi(phones: Any, mono: float) -> dict[str, str]:  # noqa: ANN401
@@ -371,14 +397,23 @@ class Collector:
         old = load(summary)
         self.links = ftx_operations_links.Links(old if isinstance(old, dict) else {})
         self.asked = float("-inf")
+        self.listed = True
         self.status: dict[str, Any] = {}
         self.last_people: list[dict[str, Any]] | None = None
         self.last_alerts: list[dict[str, Any]] | None = None
         self.read_at: float | None = None
+        #: Wall clock less the time since boot: changes only when the clock is set.
+        self.offset: float | None = None
 
     def ask_nodes(self, node: dict[str, Any], mono: float) -> None:
         """Read the other nodes' own files, all at once."""
         peers = ftx_status.peers(node)
+        # peers() gives an empty list for one it cannot read: that is not "no mules".
+        self.listed = bool(peers) or not ftx_status.REGISTRY.exists()
+        if not self.listed:
+            self.listed = isinstance(
+                (load(ftx_status.REGISTRY) or {}).get("nodes"), dict
+            )
         addresses = [a for _n, a in peers if a != node["address"]]
         with ThreadPoolExecutor(max_workers=8) as pool:
             files = list(pool.map(ftx_where.fetch, addresses))
@@ -400,12 +435,24 @@ class Collector:
     def read_database(self, now: float, mono: float) -> bool:
         """Read people and emergencies; keep the last ones when that fails."""
         try:
-            alerts = self.alerts.active(self.people.ask(ALERTS_SQL)[0], now)
             people = self.people.read(now)
+            if self.people.replaced:  # a copy was restored: nothing in it is new
+                self.alerts = Alerts()
+            alerts = self.alerts.active(self.people.ask(ALERTS_SQL)[0], now)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError):
             return False
         self.last_alerts, self.last_people, self.read_at = alerts, people, mono
         return True
+
+    def follow_clock(self, now: float, mono: float) -> None:
+        """Move what this node timed when its clock is set."""
+        offset = now - mono
+        by = 0.0 if self.offset is None else offset - self.offset
+        if abs(by) > CLOCK_JUMP_S:
+            self.people.shift(by)
+            self.alerts.shift(by)
+        if self.offset is None or abs(by) > CLOCK_JUMP_S:
+            self.offset = offset
 
     def summarize(self) -> dict[str, Any]:
         """Make one summary."""
@@ -421,11 +468,11 @@ class Collector:
             "radios": ftx_radios.measure(node),
             "lora": {"fitted": bool(node.get("lora")), "age": None},
         }
+        self.follow_clock(now, mono)
         links = self.links.judge(own, mono, now)
         fresh = self.read_database(now, mono)
         people = with_lora(self.last_people or [], load(HEARD))
         wifi = on_wifi(load(ftx_where.PHONES), mono)
-        start = since(now)
 
         def age(at: float | None) -> float | None:
             return None if at is None else max(0.0, now - at)
@@ -450,6 +497,7 @@ class Collector:
             "clock": ftx_status.evaluate([("c", ftx_status.clock_confirmed())])[0][
                 "state"
             ],
+            "listed": self.listed,
             "database": fresh,
             "database_age": None if self.read_at is None else mono - self.read_at,
             "people": [
@@ -459,6 +507,7 @@ class Collector:
                     "user": p["user"],
                     "blocked": p["blocked"],
                     "web": p["web"],
+                    "never": p["never"],
                     "age": age(p["heard"]),
                     "lora_age": age(p["lora"]),
                     "point": p["point"],
@@ -466,7 +515,6 @@ class Collector:
                     "wifi": wifi.get(p["uid"]),
                 }
                 for p in people
-                if (p["heard"] is not None and p["heard"] >= start) or p["uid"] in wifi
             ],
             "emergencies": [
                 {
@@ -491,10 +539,22 @@ class Collector:
                 for m in mules
             ],
             "links": links,
+            "recording": not any(
+                f["mule"] == node["node"] and f["label"] in RECORDING for f in bad
+            ),
+            "takeover_age": took_over(now),
             "faults": bad,
             "unknown": unknown,
             "known": self.links.memory(),
         }
+
+
+def took_over(now: float, path: Path = ftx_status.TAKEOVER) -> float | None:
+    """Return how long ago this node took over as TAK host from a copy, if it did."""
+    try:
+        return max(0.0, now - path.stat().st_mtime)
+    except OSError:
+        return None
 
 
 def _recent(path: Path, now: float) -> bool:
