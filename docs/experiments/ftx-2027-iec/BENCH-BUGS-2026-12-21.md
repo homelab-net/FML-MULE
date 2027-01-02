@@ -86,6 +86,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-192 | Minor | A switch on the setup page still showed its old state after it was pressed |
 | [x] | BB-193 | Minor | The onboarding test called two correct refusals faults |
 | [x] | BB-194 | Serious | A LoRa radio left at low power counted as set up |
+| [x] | BB-195 | Blocking | On a fresh card the setup page never opened |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1500,3 +1501,19 @@ and "7 h ago" beside their names.
 - **Retest:** `test_a_radio_turned_down_is_named_and_set_to_full_power_again`, which fails
   without the fix. `SIMULATED`. On the next start of the two nodes with this version, each
   radio is set again and reads back 0 or 30.
+
+## BB-195: On a fresh card the setup page never opened
+
+- **What the person would see:** the setup Wi-Fi appears, the phone joins it, and
+  `https://mule.local/setup/` does not open, however long they wait.
+- **Evidence:** a virtual node, from an untouched Debian 13 image with the one-line install,
+  2027-01-02. After 7 minutes OpenTAKServer had not answered, `ftx-ots-bootstrap` had given up,
+  and nginx, which needs it, never started.
+- **Cause:** at its first start OpenTAKServer downloads 10 MB of marker pictures from GitHub,
+  with no time limit, before it listens. That download stood still at 2.5 MB, while the same
+  file took 1.7 s by curl on the same node. With no internet it fails at once, so nodes set up
+  offline never showed it.
+- **Fix:** `install.sh` fetches the file, pinned, for 60 s at most a try, and goes on without
+  it. OpenTAKServer only reads that copy. The offline kit holds it too.
+- **Retest:** `test_the_server_starts_without_downloading_anything` and
+  `ftx_install_icons.bats`, which fail without the fix, and the same fresh install again.

@@ -128,8 +128,37 @@ PACKAGES: tuple[Change, ...] = (
 """,
     ),
 )
+#: app.py: at its first start OpenTAKServer downloads 10 MB of marker pictures, with
+#: no time limit, before it answers. On a fresh node with internet that download
+#: stood still, so the setup page never opened (BB-195). install.sh fetches the file,
+#: and a start only reads it; without it, markers have no picture.
+ICONS: tuple[Change, ...] = (
+    (
+        """                r = requests.get(
+                    "https://github.com/brian7704/OpenTAKServer-Installer/raw/master/iconsets.sqlite",
+                    stream=True,
+                )
+                with open(
+                    os.path.join(app.config.get("OTS_DATA_FOLDER"), "icons.sqlite"), "wb"
+                ) as f:
+                    f.write(r.content)
+""",  # noqa: E501 - the pinned text
+        "                # FTX: install.sh fetched the pictures; see ICONS.\n",
+    ),
+    (
+        """                con = sqlite3.connect(
+                    os.path.join(app.config.get("OTS_DATA_FOLDER"), "icons.sqlite")
+                )
+""",
+        """                con = sqlite3.connect(
+                    "file:/opt/fml-ftx/iconsets.sqlite?mode=ro", uri=True
+                )
+""",
+    ),
+)
 #: What to change in which of OpenTAKServer's files.
 CHANGES: dict[str, tuple[Change, ...]] = {
+    "app.py": ICONS,
     "cot_parser/cot_parser.py": LINES,
     "models/RBLine.py": UNITS,
     "blueprints/marti_api/mission_marti_api.py": MISSION_FILES,

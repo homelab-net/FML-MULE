@@ -193,6 +193,12 @@ def release_files(install_sh: str, arch: str) -> list[tuple[str, str, str]]:
             f"v{v['MEDIAMTX_VERSION']}/{video}",
             v[f"MEDIAMTX_SHA256_{arch.upper()}"],
         ),
+        (
+            "iconsets.sqlite",
+            "https://github.com/brian7704/OpenTAKServer-Installer/raw/"
+            f"{v['ICONS_COMMIT']}/iconsets.sqlite",
+            v["ICONS_SHA256"],
+        ),
     ]
 
 
