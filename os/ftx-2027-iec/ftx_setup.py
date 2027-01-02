@@ -919,8 +919,10 @@ class Pull:
         workers: int = PULL_WORKERS,
         fetch: Callable[[str], bytes] | None = None,
         free_bytes: Callable[[], int] | None = None,
+        handed_over: Callable[[], None] = lambda: None,
     ) -> None:
-        """Set up; start() runs it."""
+        """Set up; start() runs it. ``handed_over`` is called once it is finished."""
+        self.handed_over = handed_over
         self.mb, self.staging, self.maps_dir = mb, staging, maps_dir
         self.maps, self.bbox, self.request, self.workers = maps, bbox, request, workers
         self.fetch = fetch or mb.fetch_http
@@ -937,6 +939,7 @@ class Pull:
             "failed": 0,
             "removed": [],
             "error": "",
+            "full": False,
             "finished": False,
         }
         self._stop = threading.Event()
@@ -970,6 +973,7 @@ class Pull:
             remove.append(store.stem)
             short -= store.stat().st_size
         if short > 0:
+            self.state["full"] = True
             self.state["error"] = (
                 f"not enough space: about {need / 1024**3:.1f} GB more is needed "
                 "even with the older maps removed. Lower the zooms, then start again."
@@ -1024,8 +1028,8 @@ class Pull:
                 return
             if self.state["failed"]:
                 self.state["error"] = (
-                    f"{self.state['failed']} tiles failed to download. Start the pull "
-                    "again to retry them; finished tiles are kept."
+                    f"{self.state['failed']:,} tiles failed to download. Those that "
+                    "came are kept."
                 )
                 return
             self.request(
@@ -1035,6 +1039,7 @@ class Pull:
                 }
             )
             self.state["finished"] = True
+            self.handed_over()
         except Exception as e:
             self.state["error"] = f"pull failed: {e}"
         finally:
@@ -1848,6 +1853,7 @@ import ftx_sharper  # noqa: E402
 import ftx_sharper_page  # noqa: E402
 import ftx_start_page  # noqa: E402
 import ftx_team  # noqa: E402
+import ftx_unfinished  # noqa: E402
 import ftx_video  # noqa: E402
 import ftx_voice  # noqa: E402
 import ftx_wan  # noqa: E402
@@ -3293,6 +3299,7 @@ class Wizard:
         self.request = request or request_apply(staging)
         self.join_throttle = join_throttle or Throttle(JOIN_LIMIT, JOIN_WINDOW_S)
         self.pull: Pull | None = None
+        self.unfinished = ftx_unfinished.Unfinished(staging.parent)
         #: Held from the running check to the new pull's start, so two taps
         #: on Start cannot both pass the check (finding setup-3).
         self.pull_lock = threading.Lock()
@@ -4178,8 +4185,8 @@ class Wizard:
             )
             + "</div>"
         )
-        if self.pull:
-            parts.append(card(self._pull_html(csrf)))
+        if pull := self._pull_html(csrf):
+            parts.append(card(pull))
         if sharper := self.sharper.status(csrf):
             parts.append(card(sharper))
         if places := self._places_html(csrf):
@@ -4988,8 +4995,9 @@ class Wizard:
         return "Disconnect requested. Verify service restart and client reconnection."
 
     def _pull_html(self, csrf: str) -> str:
+        kept = self.unfinished.read()
         if not self.pull:
-            return ""
+            return self._go_on_html(csrf, kept)
         s = self.pull.state
         pct = 100 * s["done"] / s["total"] if s["total"] else 0
         out = (
@@ -5024,7 +5032,57 @@ class Wizard:
                 f"<input type=hidden name=csrf value={csrf}>"
                 "<button>Stop (finished tiles are kept)</button></form>"
             )
+        elif not s["finished"]:
+            out += self._go_on_html(csrf, kept, title=False)
         return out
+
+    def _go_on_html(
+        self, csrf: str, kept: dict[str, Any] | None, *, title: bool = True
+    ) -> str:
+        """Offer to go on with a download that is not finished."""
+        if kept is None:
+            return ""
+        what = html.escape(" and ".join(m["title"] for m in kept["maps"]))
+        by_itself = not kept["stopped"] and self.unfinished.hope
+        return (
+            (f"<h2>Map pull</h2><p>Not finished: {what}.</p>" if title else "")
+            + "<p>"
+            + (
+                "It goes on by itself when this MULE has internet."
+                if by_itself
+                else "It is stopped. What came is kept."
+            )
+            + "</p><form method=post action=go-on>"
+            f"<input type=hidden name=csrf value={csrf}>"
+            "<button>Go on with the map pull</button></form>"
+        )
+
+    def go_on(self) -> str:
+        """Go on with the unfinished download, or say why not."""
+        kept = self.unfinished.read()
+        if kept is None:
+            return "No map pull is waiting."
+        here = [(self.maps_dir / f"{m['id']}{STORE_SUFFIX}") for m in kept["maps"]]
+        if request_waiting(self.staging) or all(p.exists() for p in here):
+            self.unfinished.forget()  # the power went just after it was handed over
+            return "The maps are here already."
+        note = self.start(kept, kept.get("sharper"))
+        if kept.get("sharper") and self.pull and self.pull.maps is kept["maps"]:
+            first = next(m["id"] for m in kept["maps"] if "imagery" in m["id"])
+            self.sharper.after(first, kept["bbox"], *kept["sharper"], self._downloading)
+        return note
+
+    def watch_pull(self, every_s: float = ftx_unfinished.EVERY_S) -> None:
+        """Go on with an unfinished download whenever that can help. Never returns."""
+        while True:
+            try:
+                if self.unfinished.read():
+                    last = self.pull.state if self.pull else None
+                    if self.unfinished.due(last, online=self.online()):
+                        print("map pull:", self.go_on(), flush=True)
+            except Exception as e:  # the next look may do better
+                print(f"map pull: could not go on: {e}", file=sys.stderr, flush=True)
+            time.sleep(every_s)
 
     def _own_package_html(self, csrf: str, note: str = "") -> str:
         """Say what package of the administrator's is offered, and take a new one."""
@@ -5150,7 +5208,8 @@ class Wizard:
         typed, limit = form.get("matter", ""), form.get("sharper_gb", "")
         if sharper:
             ftx_sharper_page.checked(typed, limit)  # refused before any download
-        notes = [] if only_places else [self.start()]
+        after = [typed, limit] if sharper else None
+        notes = [] if only_places else [self.start(sharper=after)]
         notes.append(self.start_places(form))
         if not only_places and plan and self.pull and self.pull.maps is plan["maps"]:
             self.sharper.halt()  # it was for the area before
@@ -5197,6 +5256,16 @@ class Wizard:
             int(form.get("topo_max", TOPO_MAX_ZOOM)),
         )
         self.plan = {"bbox": bbox, "maps": maps}
+        dropped = ""
+        if kept := self.unfinished.same(self.plan):
+            self.plan = {"bbox": kept["bbox"], "maps": kept["maps"]}
+            maps = kept["maps"]
+        elif kept := self.unfinished.read():
+            what = " and ".join(m["title"] for m in kept["maps"])
+            dropped = (
+                f"<p class=bad>Not finished: {html.escape(what)}. Starting this map "
+                "pull deletes what came of it.</p>"
+            )
         est = self._estimate_html(maps, bbox)
         rows = "".join(
             f"<tr><td>{html.escape(m['title'])}</td><td>{zoom_cell(m)}</td>"
@@ -5209,7 +5278,7 @@ class Wizard:
                 f"<p>Centre {lat:.5f}, {lon:.5f}. Corners {s:.4f}, {w:.4f} to "
                 f"{n:.4f}, {e:.4f}.</p>"
                 f"<table><tr><th>Map</th><th>Zooms</th><th>Tiles</th></tr>{rows}</table>"
-                f"{est}"
+                f"{est}{dropped}"
                 f"<p class=hint>The topographic map also covers "
                 f"{REGION_SIDE_MILES:g} miles a side round the area to zoom "
                 f"{REGION_MAX_ZOOM}, for finding the way to places outside it.</p>"
@@ -5267,12 +5336,17 @@ class Wizard:
             )
         return out
 
-    def start(self) -> str:
-        """Start the planned pull, or say why not; one pull at a time."""
+    def start(
+        self, plan: dict[str, Any] | None = None, sharper: list[str] | None = None
+    ) -> str:
+        """Start the planned pull, or say why not; one pull at a time.
+
+        ``plan`` is one kept from before; else the one the page made last.
+        """
         with self.pull_lock:
             if self.pull and self.pull.state["running"]:
                 return "A pull is already running."
-            plan = self.plan
+            plan = plan or self.plan
             if not plan:
                 return "Pick the area first."
             if not self.online():
@@ -5284,9 +5358,18 @@ class Wizard:
                 plan["maps"],
                 plan["bbox"],
                 self.request,
+                handed_over=self.unfinished.forget,
             )
+            self.unfinished.save(plan, sharper)
             self.pull.start()
             return "Map pull started."
+
+    def stop_pull(self) -> None:
+        """Stop the download until someone asks to go on."""
+        if kept := self.unfinished.read():
+            self.unfinished.save(kept, kept.get("sharper"), stopped=True)
+        if self.pull:
+            self.pull.stop()
 
     def start_places(self, form: dict[str, str]) -> str:
         """Download the ticked kinds for the planned area, or say why not."""
@@ -6037,8 +6120,10 @@ def make_handler(wiz: Wizard) -> type:
                 if action == "sharper-stop":
                     wiz.sharper.halt()
                     return self._redirect()
+                if action == "go-on":
+                    return self._host(wiz.home(csrf, html.escape(wiz.go_on())))
                 if action == "stop" and wiz.pull:
-                    wiz.pull.stop()
+                    wiz.stop_pull()
                     return self._redirect()
                 if action == "users":
                     return self._send(wiz.users(form))
@@ -6562,6 +6647,7 @@ def main(argv: list[str]) -> int:
     )
     if wiz.sharper.resume():
         print("going on with the sharper pictures", flush=True)
+    threading.Thread(target=wiz.watch_pull, daemon=True).start()
     host, _, port = a.listen.rpartition(":")
     server = http.server.ThreadingHTTPServer((host, int(port)), make_handler(wiz))
     print(f"setup wizard on {a.listen}", flush=True)
