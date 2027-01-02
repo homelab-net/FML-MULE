@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import ftx_operations_log as logbook
 import ftx_operations_map as chart
 import ftx_operations_words as words
 
@@ -363,6 +364,32 @@ def place_form(s: dict[str, Any] | None, csrf: str) -> str:
         "<button class=primary name=do value=set>Put it here</button>"
         "<button name=do value=clear formnovalidate>Use its phones' place again"
         "</button></form></details></div>"
+    )
+
+
+def log_body(events: list[dict[str, Any]], kind: str) -> str:
+    """Return the log, newest first, with a choice of what to show."""
+    picks = "".join(
+        f"<option value={k}{' selected' if k == kind else ''}>{v}</option>"
+        for k, v in logbook.KINDS.items()
+    )
+    choose = (
+        "<form class=card action=operations-log><label>Show<select name=kind "
+        f"onchange='this.form.submit()'><option value=''>Everything</option>{picks}"
+        "</select></label><noscript><button>Show</button></noscript></form>"
+    )
+    rows = "".join(
+        f"<li class={'e' if e.get('kind') == 'emergency' else 'on'}>"
+        f"<b>{html.escape(e['text'])}</b>"
+        f"<span>{words.clock_time(e['at'])}</span></li>"
+        for e in events
+    )
+    body = f"<ul class=who>{rows}</ul>" if rows else "<p>Nothing is in it yet.</p>"
+    return (
+        f"{CSS}{choose}<div class=card><p class=hint>Newest first, at most "
+        f"{logbook.SHOWN}. Times are when this mule learned of it, by its clock. For "
+        "messages it shows who wrote to whom, not the text.</p>"
+        f"{body}</div>"
     )
 
 

@@ -1832,6 +1832,7 @@ import ftx_join  # noqa: E402
 import ftx_lend  # noqa: E402
 import ftx_look  # noqa: E402
 import ftx_operations  # noqa: E402
+import ftx_operations_log  # noqa: E402
 import ftx_operations_map  # noqa: E402
 import ftx_operations_page  # noqa: E402
 import ftx_own_package  # noqa: E402
@@ -3259,6 +3260,7 @@ class Wizard:
         #: What the Operations page shows, and the places an administrator sets.
         self.summary = ftx_operations.SUMMARY
         self.by_hand = ftx_operations.BY_HAND
+        self.events = ftx_operations_log.LOG
         self.lately_online = ftx_pick.recent(online)
         self.places_fetch: ftx_places.Fetch | None = None
         self.clock, self.clock_state = clock, clock_state
@@ -4450,9 +4452,20 @@ class Wizard:
             ftx_operations_page.CSS
             + note
             + f"<div id=ops>{ftx_operations_page.part(summary)}</div>"
+            + "<a class=choice href=operations-log><b>Log</b><span>Emergencies, who "
+            "joined or went quiet, mules, pins and messages</span></a>"
             + ftx_operations_page.place_form(summary, csrf)
             + ftx_operations_page.script(),
             link=SETUP_LINK,
+        )
+
+    def operations_log(self, kind: str = "") -> bytes:
+        """Show what happened, newest first (ftx_operations_log.py)."""
+        events = ftx_operations_log.read(self.events, kind=kind)
+        return page(
+            "Log",
+            ftx_operations_page.log_body(events, kind),
+            link="<a href=operations>Back to Operations</a>",
         )
 
     def topo_tile(self, z: int, x: int, y: int) -> bytes | None:
@@ -5850,6 +5863,10 @@ def make_handler(wiz: Wizard) -> type:
                 return self._host(wiz.radios_page(csrf))
             if self.path == SETUP_PREFIX + "add-mule":
                 return self._host(wiz.mules_page(csrf))
+            if asked_log := re.fullmatch(
+                re.escape(SETUP_PREFIX) + r"operations-log(\?kind=([a-z]*))?", self.path
+            ):
+                return self._send(wiz.operations_log(asked_log[2] or ""))
             if self.path == SETUP_PREFIX + "operations":
                 return self._host(wiz.operations_page(csrf))
             topo = re.fullmatch(

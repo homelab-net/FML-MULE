@@ -210,6 +210,13 @@ def nowhere_line(e: dict[str, Any], s: dict[str, Any]) -> str:
     return "Position unknown. Ask by voice radio who saw them last."
 
 
+def clock_time(at: float) -> str:
+    """Return a time of day, with the day when it is not today."""
+    then, today = time.localtime(at), time.localtime()
+    day = "" if then[:3] == today[:3] else time.strftime("%b %d ", then)
+    return day + time.strftime("%H:%M", then)
+
+
 def last_read(s: dict[str, Any]) -> str:
     """Return the time of day the TAK data was last read."""
     if s["database_age"] is None:

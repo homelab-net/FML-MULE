@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import ftx_operations_links
+import ftx_operations_log as logbook
 import ftx_operations_words as words
 import ftx_radios
 import ftx_status
@@ -401,6 +402,8 @@ class Collector:
         self.last_people: list[dict[str, Any]] | None = None
         self.last_alerts: list[dict[str, Any]] | None = None
         self.read_at: float | None = None
+        #: The newest message of the TAK database in the log; None until read once.
+        self.logged: int | None = None
         #: The node whose Wi-Fi each person was last seen on, since this started.
         self.was_on: dict[str, str] = {}
         #: Wall clock less the time since boot: changes only when the clock is set.
@@ -444,6 +447,28 @@ class Collector:
             return False
         self.last_alerts, self.last_people, self.read_at = alerts, people, mono
         return True
+
+    def sent(self) -> list[dict[str, Any]]:
+        """Return who sent pins and messages to whom since the last pass."""
+        top = self.people.top
+        if self.logged is None or top is None or top < self.logged:
+            self.logged = top  # first pass, or a restored copy: none of it is new
+            return []
+        if top == self.logged:
+            return []
+        limits = {"after": int(self.logged), "most": logbook.MOST_SENT}
+        try:
+            chats, pins = self.people.ask(
+                logbook.CHAT_SQL.format(**limits), logbook.PINS_SQL.format(**limits)
+            )
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return []  # asked again at the next pass
+        self.logged = top
+        names = {p["uid"]: p["callsign"] for p in self.last_people or []}
+        ours = (*OURS, WEB)
+        chats = [c for c in chats if not c["sender_uid"].startswith(OURS)]
+        pins = [p for p in pins if not (p["sender_uid"] or "").startswith(ours)]
+        return logbook.sent(chats, pins, names)
 
     def follow_clock(self, now: float, mono: float) -> None:
         """Move what this node timed when its clock is set."""
@@ -590,10 +615,15 @@ def write(summary: dict[str, Any], path: Path = SUMMARY) -> None:
 
 def main() -> int:
     """Write a summary every EVERY_S until stopped."""
-    collector = Collector()
+    collector, log = Collector(), logbook.Log()
     while True:
         began = time.monotonic()
-        write(collector.summarize())
+        summary = collector.summarize()
+        write(summary)
+        try:
+            log.follow(summary, collector.sent())
+        except OSError as e:  # a full disk stops the log, never the page
+            print(f"operations: the log could not be written: {e}", flush=True)
         time.sleep(max(1.0, EVERY_S - (time.monotonic() - began)))
 
 

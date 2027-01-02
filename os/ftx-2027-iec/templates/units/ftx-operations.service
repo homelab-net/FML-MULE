@@ -13,6 +13,8 @@ NoNewPrivileges=yes
 ProtectHome=yes
 ProtectSystem=strict
 ReadWritePaths=/run/fml-ftx
+# The log (ftx_operations_log.py): root's, read by the setup pages, never for phones.
+StateDirectory=fml-ftx/operations
 PrivateTmp=yes
 Restart=always
 RestartSec=10s
