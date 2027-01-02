@@ -183,6 +183,8 @@ ATAK, WinTAK, TAK Aware and TAKX are part E.
 - **Expect:** `mule.local` opens the start page, with the next step for this phone (B-95, B-115).
   Every place in both menus opens. **Live video** opens its panel on the map. `go.<domain>` offers
   **Open the map** and **Join, or join as someone else** (BB-131).
+  Then, signed in to the setup page, **Before the exercise** lists each feature as on or off as
+  you left it, and a tap on one opens its switch (B-117).
 - **Pass:** all of it as described. Write down any certificate warning on the secure pages.
 - **Result:** (date, PASS or FAIL, note)
 
@@ -957,6 +959,8 @@ checks that every item has a row and that every file, test and step named here e
 | B-95 `mule.local` | `os/ftx-2027-iec/templates/avahi-daemon.conf`, `os/ftx-2027-iec/templates/bridge-filter.nft` | `test/unit/test_ftx_render.py` | V-13, V-62 |
 | B-115 One address and the menu | `os/ftx-2027-iec/ftx_look.py`, `os/ftx-2027-iec/ftx_web_name.py`, `os/ftx-2027-iec/ftx_go.py`, `os/ftx-2027-iec/templates/nginx-ots.conf`, `os/ftx-2027-iec/templates/map-menu.js` | `test/unit/test_ftx_nginx_pages.py`, `test/unit/test_ftx_go.py`, `test/unit/test_ftx_web_name.py`, `test/unit/ftx_browser_tls.bats` | V-13, V-62 |
 | B-116 The Operations page, the log and the standby's rows | `os/ftx-2027-iec/ftx_operations.py`, `os/ftx-2027-iec/ftx_operations_words.py`, `os/ftx-2027-iec/ftx_operations_page.py`, `os/ftx-2027-iec/ftx_operations_map.py`, `os/ftx-2027-iec/ftx_operations_links.py`, `os/ftx-2027-iec/ftx_operations_log.py`, `os/ftx-2027-iec/ftx_radios.py`, `os/ftx-2027-iec/ftx_standby.py`, `os/ftx-2027-iec/templates/do.html`, `os/ftx-2027-iec/templates/units/ftx-operations.service` | `test/unit/test_ftx_operations.py`, `test/unit/test_ftx_operations_page.py`, `test/unit/test_ftx_operations_log.py`, `test/unit/test_ftx_standby.py`, `test/ftx-2027-iec/operations_layout.py` | V-85, V-86, V-87 |
+| B-117 One list of what is on | `os/ftx-2027-iec/ftx_before.py` | `test/unit/test_ftx_before.py` | V-13 |
+| B-118 Ideas left out of the Operations page | None: not built | None: not built | V-85 |
 | B-96 The administrator's own package | `os/ftx-2027-iec/ftx_own_package.py` | `test/unit/test_ftx_own_package.py` | V-4, V-22, V-63, V-71 |
 | B-100 ATAK voice | `os/ftx-2027-iec/ftx_voice.py`, `os/ftx-2027-iec/templates/units/ftx-voice.service` | `test/unit/test_ftx_voice.py`, `test/ftx-2027-iec/voice_run.py` | V-5, V-72 |
 | B-101 Voice settings in the Android file | None: not built, waits for O-23 | None: not built | V-72 |

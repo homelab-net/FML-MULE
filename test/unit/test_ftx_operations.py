@@ -330,6 +330,17 @@ def test_a_link_is_lost_at_the_second_fresh_reading_without_the_other() -> None:
     assert states(back)["wifi"] == "ok"
 
 
+def test_a_link_is_lost_since_it_was_last_heard() -> None:
+    """Review D's rig: cut for 100 s, it said "lost for less than 1 min"."""
+    links = met()
+    links.judge(host(radio("wifi", A, (B, 4.0)), GOOD[1]), 5.0, NOW + 5)
+    gone = host(radio("wifi", A), GOOD[1])
+    links.judge(gone, 60.0, NOW + 60)
+    got = links.judge(gone, 101.0, NOW + 101)
+    assert got[0]["state"] == "lost" and got[0]["for"] == 100.0
+    assert links.judge(gone, 111.0, NOW + 111)[0]["for"] == 110.0
+
+
 def test_a_missing_radio_is_named() -> None:
     links = met()
     links.heard_from(PEER, [far(radio("wifi", "", present=False), FAR[1])], 10.0)

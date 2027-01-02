@@ -123,16 +123,19 @@ class Links:
     ) -> dict[str, Any]:
         """Move one link to its new state; a fault only at the second fresh reading."""
         old = self.state.get(key, {"state": UNKNOWN, "since": now})
-        misses = 0
+        misses, working = 0, state == OK
         if state in (LOST, ONE_WAY):
             new = stamp != old.get("stamp")
             misses = int(old.get("misses", 0)) + (1 if new else 0)
             if misses < MISSES:
                 state = old["state"]
-        since = old["since"] if state == old["state"] else now
+        heard = old.get("heard") if not working else now - float(more["age"] or 0.0)
+        # Lost since it was last heard, not since the second reading made it sure.
+        begun = heard if state == LOST and heard is not None else now
+        since = old["since"] if state == old["state"] else begun
         ever = bool(old.get("ever")) or state in (OK, ONE_WAY)
         new_state = {"state": state, "since": since, "misses": misses, "stamp": stamp}
-        new_state["ever"] = ever
+        new_state |= {"ever": ever, "heard": heard}
         self.state = {**self.state, key: new_state}
         return {"state": state, "for": max(0.0, now - since), "ever": ever, **more}
 
