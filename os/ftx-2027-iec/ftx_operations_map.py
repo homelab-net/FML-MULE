@@ -31,6 +31,8 @@ FIT_ZOOM, CLOSEST, WIDEST = 16, 19, 3
 EDGE = 46
 #: Leaving the farthest people out must show the rest this many times closer.
 WORTH_ZOOMS = 2
+#: A map this close can still be read, about 3 km across on a phone: everyone is on it.
+READABLE = 14
 #: Never leave out more than this share of the places.
 MOST_OUT = 1 / 3
 #: Dots nearer than this, in pixels, are drawn as one.
@@ -130,6 +132,8 @@ def far_away(
         sorted(p[1] for p in every)[len(every) // 2],
     )
     now = fit(every, width, height).zoom
+    if now >= READABLE:
+        return set()
     order = sorted(places, key=lambda u: -metres(places[u], middle))
     for count in range(1, int(len(every) * MOST_OUT) + 1):
         out = set(order[:count])
