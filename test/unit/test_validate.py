@@ -127,7 +127,7 @@ class FakeNode:
                 (0, "") if path in ("/dev/watchdog0", "/usr/sbin/usbmuxd") else (1, "")
             )
         if head == "git":
-            return 0, "abc1234567\n"
+            return 128, ""  # the installed copy has no .git (install.sh)
         if head == "journalctl":
             return 0, "".join(json.dumps(r) + "\n" for r in self.journal)
         if head == "systemctl":
@@ -141,6 +141,7 @@ class FakeNode:
             v.STATUS_JSON: self.status_json(),
             v.AP_STATE: json.dumps(self.ap),
             "/proc/sys/kernel/random/boot_id": self.boot_id + "\n",
+            f"{v.REPO}/COMMIT": "abc1234567" + "0" * 30 + "\n",
             **self.files,
         }
         return (0, files[path]) if path in files else (1, "")
@@ -196,12 +197,15 @@ def test_a_healthy_node_passes_and_every_command_only_reads() -> None:
         "unit avahi-daemon",
     }
     assert node.seen, "the fake saw no commands"
+    # BB-191: the report names the version the node really runs.
+    assert [f.detail for f in found if f.name == "version"] == ["abc1234567"]
 
 
 @pytest.mark.parametrize(
     ("break_it", "expected"),
     [
         (lambda n: n.gateway.update(WatchdogUSec="3min"), "gateway WatchdogUSec"),
+        (lambda n: n.files.update({f"{v.REPO}/COMMIT": "unknown\n"}), "version"),
         (lambda n: setattr(n, "runtime_watchdog", "0"), "hardware watchdog"),
         (lambda n: n.rows.append({"label": "Meshtastic gateway", "state": "bad"}),
          "row Meshtastic gateway"),

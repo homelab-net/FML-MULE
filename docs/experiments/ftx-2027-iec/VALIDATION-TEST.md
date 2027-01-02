@@ -11,12 +11,13 @@ and each step says what to do, what should happen, the pass mark and where the r
 ## Before you start
 
 - **The version.** Every node runs the same commit, the one the report names. On each node,
-  `git -C /opt/fml-ftx/repo rev-parse --short=10 HEAD` prints it. Run the program from a
+  `cut -c1-10 /opt/fml-ftx/repo/COMMIT` prints it. Run the program from a
   checkout of that same commit on a laptop.
 - **Where it runs.** `validate.py` here is short for `python3 test/ftx-2027-iec/validate.py`,
   run from the top of the checkout. It runs on a laptop with SSH to both nodes. `--host mule-1` is
   the SSH name of a node, as in `ssh mule-1`; `--local` runs it on the node itself, from
-  `/opt/fml-ftx/repo`. `--sudo` reads files that only root can read, by `sudo -n`, so the SSH
+  `/opt/fml-ftx/src`, where the install was run from (`/opt/fml-ftx/repo` has no tests).
+  `--sudo` reads files that only root can read, by `sudo -n`, so the SSH
   user needs sudo without a password prompt, or the checks that need root say FAIL with
   "not readable".
 - **What the program does to a node.** `mule` and every `watch` only read. Every command they

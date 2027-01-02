@@ -19,6 +19,11 @@ this program needs them visible:
 - `install.sh --configure` installs the map given with `--browser-ui` on a standby too. Before,
   a takeover served the old map (BB-190). `SIMULATED`: two virtual nodes.
 
+### The validation test names the version a node runs
+
+- `validate.py mule` reads the `COMMIT` file, because an installed node has no `.git`
+  (BB-191). `SIMULATED`: a virtual node.
+
 ### The TAK-style browser map
 
 - A switch on the setup page, **TAK-style map**, off by default (Program Owner, 2027-01-01:
