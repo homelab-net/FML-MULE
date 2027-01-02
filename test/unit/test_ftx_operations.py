@@ -213,6 +213,20 @@ def test_lora_counts_as_being_heard_and_adds_who_is_only_there() -> None:
     assert one(got, "r")["callsign"] == "R"
 
 
+def test_a_deleted_account_is_nobody_to_call() -> None:
+    """Practice accounts that were deleted were about to be called quiet."""
+    row = {"user": None, "lora": None, "heard": NOW - 700}
+    gone = {**row, "uid": "gone"}
+    kept = [
+        {**row, "uid": "account", "user": "hotel"},
+        {**row, "uid": "radio", "lora": NOW - 700},
+        {**row, "uid": "talks", "heard": NOW - 60},
+        {**row, "uid": "alarm"},
+    ]
+    got = ops.still_here([gone, *kept], [{"sender": "alarm"}], NOW)
+    assert got == kept
+
+
 def test_a_place_set_by_hand_wins_over_the_phones() -> None:
     auto = {"b": {"point": [1, 2, 0], "at": NOW - 5}, "c": {"name": "no place"}}
     hand = {"b": {"point": [3, 4], "at": NOW - 60}}

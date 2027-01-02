@@ -344,6 +344,25 @@ def with_lora(people: list[dict[str, Any]], heard: Any) -> list[dict[str, Any]]:
     return out
 
 
+def still_here(
+    people: list[dict[str, Any]], alerts: list[dict[str, Any]], now: float
+) -> list[dict[str, Any]]:
+    """Leave out a device whose account was deleted, once it is silent (BB-198).
+
+    The TAK server keeps the device. It is no one to call, unless it is still heard,
+    is known on LoRa, or raised an emergency.
+    """
+    raised = {a["sender"] for a in alerts}
+    return [
+        p
+        for p in people
+        if p["user"]
+        or p["lora"]
+        or p["uid"] in raised
+        or (p["heard"] is not None and now - p["heard"] <= words.QUIET_S)
+    ]
+
+
 def on_wifi(phones: Any, mono: float) -> dict[str, str]:  # noqa: ANN401
     """Return which node's Wi-Fi each device is on now, by TAK identity."""
     try:
@@ -515,6 +534,7 @@ class Collector:
                 more, less = faults(self.status[m["id"]], m["name"])
                 bad, unknown = bad + more, unknown + less
         alerts = self.last_alerts or []
+        people = still_here(people, alerts, now)
         return {
             "mono": mono,
             "at": now,

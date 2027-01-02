@@ -1553,7 +1553,8 @@ and "7 h ago" beside their names.
 - **Evidence:** two virtual nodes set up from blank cards, 2027-01-02 (SIMULATED).
 - **Cause:** only radios were counted as links; and never heard was counted as a day.
 - **Fix:** a cable is a link of its own when neither node has a radio for the mesh.
-  "Joined, never heard" has its own line.
+  "Joined, never heard" has its own line. Someone whose account was deleted leaves the list
+  once silent, where they would have been called quiet.
 - **Retest:** tests fail without each fix; then the same two virtual nodes.
 
 ## BB-199: A power cut or Stop threw a map download away
