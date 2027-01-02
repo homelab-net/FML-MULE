@@ -55,7 +55,7 @@ apt_update() {
 if ! command -v git >/dev/null 2>&1 || ! python3 -c 'import yaml' 2>/dev/null; then
   say "installing git and Python"
   apt_update
-  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q git ca-certificates \
+  DEBIAN_FRONTEND=noninteractive apt-get install -oDPkg::Lock::Timeout=600 -y -q git ca-certificates \
     python3 python3-yaml
 fi
 

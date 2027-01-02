@@ -44,6 +44,7 @@ take() {
 }
 
 @test "every install waits for dpkg" {
-  ! grep -hE "^[^#]*apt-get (install|update)" "$repo"/os/ftx-2027-iec/{install,bootstrap}.sh |
-    grep -v "said="
+  grep -q "^echo 'DPkg::Lock::Timeout \"600\";' >/etc/apt/apt.conf.d/" "$repo/os/ftx-2027-iec/install.sh"
+  grep -q "apt-get install -oDPkg::Lock::Timeout=600" "$repo/os/ftx-2027-iec/bootstrap.sh"
+  ! grep -hE "^[^#]*apt-get update" "$repo"/os/ftx-2027-iec/{install,bootstrap}.sh | grep -v "said="
 }

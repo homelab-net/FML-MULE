@@ -411,6 +411,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ "$(id -u)" -eq 0 ] || die "run as root"
+# For every apt-get below: wait for dpkg's lock, 10 minutes at most (BB-196).
+echo 'DPkg::Lock::Timeout "600";' >/etc/apt/apt.conf.d/90fml-ftx
 if [ -n "$HALOW" ]; then
   # Wrong files stop the install here, before it changes anything.
   [ "$LAB$OFFLINE" = 00 ] || die "FML_FTX_HALOW does not go with --lab or --configure"
@@ -432,7 +434,7 @@ if [ "$STANDARD" -eq 1 ]; then
   if [ -z "$KIT" ] && ! command -v iw >/dev/null 2>&1; then
     apt_update || true
     # One package list a line: ftx_freeze.py reads the names from here for the kit.
-    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q iw ||
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q iw ||
       printf 'iw could not be installed: going by the parts already known\n' >&2
   fi
   python3 "$HERE/ftx_setup.py" setup-mode --conf "$CONF"
@@ -473,7 +475,7 @@ if [ "$OFFLINE" -eq 0 ]; then
   # With a kit, the packages were installed from its debs/ and apt has no
   # network to update from; installing what is installed needs none.
   [ -n "$KIT" ] || apt_update
-  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q python3 python3-yaml \
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3 python3-yaml \
     python3-venv python3-qrcode python3-pil curl ca-certificates openssl unzip nginx
 fi
 
@@ -702,10 +704,10 @@ fi
 if [ "$SOFT_ROLE" = authority ]; then
   say "OpenTAKServer $OTS_VERSION"
   if [ "$OFFLINE" -eq 0 ]; then
-    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q postgresql postgis \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql postgis \
       rabbitmq-server python3-dev gcc libnginx-mod-stream
     PG=$(pg_config --version | grep -oE '[0-9]+' | head -1)
-    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q "postgresql-$PG-postgis-3"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q "postgresql-$PG-postgis-3"
   fi
   PG=$(pg_config --version | grep -oE '[0-9]+' | head -1)
   id ots >/dev/null 2>&1 || useradd --system --home-dir "$OTS_HOME" --create-home \
@@ -1021,7 +1023,7 @@ fi
 
 say "network and services"
 [ "$OFFLINE" -eq 1 ] ||
-  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q hostapd dnsmasq rfkill iw chrony \
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony \
     wpasupplicant batctl iproute2 nftables usbmuxd avahi-daemon mumble-server
 no_cloud_init
 # Keep NetworkManager (Raspberry Pi OS default) off the interfaces networkd owns.
