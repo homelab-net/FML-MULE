@@ -44,6 +44,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ftx_ap_left
 import ftx_mesh
+import ftx_radios
 import ftx_render
 import ftx_status
 
@@ -182,31 +183,44 @@ def read_node(value: Any) -> dict[str, Any] | None:  # noqa: ANN401
         "id": box,
         "phones": [p for p in phones if MAC.fullmatch(p[0])],
         "link": link if isinstance(link, str) else None,
+        "radios": ftx_radios.read_radios(value.get("radios")),
+        "lora": ftx_radios.read_lora(value.get("lora")),
     }
 
 
-def fetch(address: str) -> dict[str, Any] | None:
-    """Read another node's file; None if it is out of reach or old.
+def fetch_json(address: str, name: str) -> tuple[Any, float] | None:
+    """Read a file another node wrote lately, and how many seconds ago it did.
 
     The age is that node's own clock against itself (Date, Last-Modified), so a
-    node whose clock is wrong still counts.
+    node whose clock is wrong still counts. None if it is out of reach or old.
     """
     try:
         with urllib.request.urlopen(
-            f"http://{address}/nearest.json", timeout=FETCH_TIMEOUT_S
+            f"http://{address}/{name}", timeout=FETCH_TIMEOUT_S
         ) as reply:
             sent, written = (
-                email.utils.parsedate_to_datetime(reply.headers[name])
-                for name in ("Date", "Last-Modified")
+                email.utils.parsedate_to_datetime(reply.headers[header])
+                for header in ("Date", "Last-Modified")
             )
             age = (sent - written).total_seconds()
             if age > STALE_S:
                 return None
-            node = read_node(json.loads(reply.read(FILE_LIMIT)))
+            return json.loads(reply.read(FILE_LIMIT)), max(0.0, age)
     except (OSError, ValueError, TypeError):
         return None
-    if node:
-        node["phones"] = [(m, d, s + max(0.0, age)) for m, d, s in node["phones"]]
+
+
+def fetch(address: str) -> dict[str, Any] | None:
+    """Read which phones and radios another node hears; None if not known."""
+    got = fetch_json(address, NEAREST.name)
+    node = read_node(got[0]) if got else None
+    if got and node:
+        late = got[1]
+        node["phones"] = [(m, d, s + late) for m, d, s in node["phones"]]
+        if node["radios"] is not None:
+            node["radios"] = ftx_radios.older(node["radios"], late)
+        if node["lora"] and node["lora"]["age"] is not None:
+            node["lora"] = {**node["lora"], "age": node["lora"]["age"] + late}
     return node
 
 
@@ -332,6 +346,8 @@ def main(argv: list[str]) -> int:
         "id": identity() or node["node"],
         "phones": heard(node["ap_interface"]),
         "link": link_to_host(node),
+        "radios": ftx_radios.measure(node),
+        "lora": ftx_radios.lora(node),
     }
     write(NEAREST, own)
     if node["role"] != "authority":
@@ -344,7 +360,8 @@ def main(argv: list[str]) -> int:
     found = by_user(list(seen.values()), macs, tak_users())
     rest = [n for i, n in seen.items() if i != own["id"]]
     write(LINKS, by_link(own, rest, macs, len(peers)))
-    write(PHONES, {"mono": time.monotonic(), "nodes": found})
+    near = [{k: v for k, v in n.items() if k not in ("radios", "lora")} for n in found]
+    write(PHONES, {"mono": time.monotonic(), "nodes": near})
     print(
         json.dumps(
             {"ev": "phones near", "nodes": {n["id"]: len(n["phones"]) for n in found}}

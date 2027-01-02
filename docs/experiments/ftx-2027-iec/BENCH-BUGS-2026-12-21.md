@@ -89,6 +89,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-195 | Blocking | On a fresh card the setup page never opened |
 | [x] | BB-196 | Serious | The one-line install stopped while a fresh Debian updated itself |
 | [x] | BB-197 | Minor | Places came without one of their lists |
+| [x] | BB-198 | Minor | Operations knew no other MULE when a cable joins them |
 | [x] | BB-199 | Serious | A power cut or Stop threw a map download away |
 | [x] | BB-200 | Serious | After a start, a MULE's Wi-Fi may answer no names |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
@@ -1543,6 +1544,18 @@ and "7 h ago" beside their names.
 - **Fix:** the address where they are now, in Overture's own storage.
 - **Retest:** the new address answers for the release in force. All the Places' newest file was
   not a PMTiles file that day; the other lists stood in, and the page says so.
+
+## BB-198: Operations knew no other MULE when a cable joins them
+
+- **What the person would see:** "No other mule is known here yet" under **Links between
+  mules**, with mule-2 connected and named above it. And "1 not heard for over a day" on a
+  server an hour old, for someone who had only opened the browser map.
+- **Evidence:** two virtual nodes set up from blank cards, 2027-01-02 (SIMULATED).
+- **Cause:** only radios were counted as links; and never heard was counted as a day.
+- **Fix:** a cable is a link of its own when neither node has a radio for the mesh.
+  "Joined, never heard" has its own line. Someone whose account was deleted leaves the list
+  once silent, where they would have been called quiet.
+- **Retest:** tests fail without each fix; then the same two virtual nodes.
 
 ## BB-199: A power cut or Stop threw a map download away
 

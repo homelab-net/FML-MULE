@@ -1,0 +1,23 @@
+# FTX 2027 experimental node ${node_name}: who was heard, where, and which links
+# work, every 10 s for the Operations page (os/ftx-2027-iec/ftx_operations.py,
+# B-116). Root, because it reads the TAK database as its owner and asks the radios.
+# It only reads, and it gives way to the TAK server.
+[Unit]
+Description=Summary for the Operations page (FTX experimental)
+After=postgresql.service opentakserver.service
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/fml-ftx/repo/os/ftx-2027-iec/ftx_operations.py
+Nice=10
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/run/fml-ftx
+# The log (ftx_operations_log.py): root's, read by the setup pages, never for phones.
+StateDirectory=fml-ftx/operations
+PrivateTmp=yes
+Restart=always
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

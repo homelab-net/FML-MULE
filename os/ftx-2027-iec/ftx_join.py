@@ -109,7 +109,7 @@ def form(once: str, callsign: str = "", code: str = "") -> str:
         "spellcheck=false></label>"
         "<label class=agree><input type=checkbox name=notice value=yes required>"
         "<span>I know that this exercise records my position, my messages and when I "
-        "was connected.</span></label>"
+        f"was connected.</span></label><p class=note>{ftx_look.NOTICE}</p>"
         "<button class=primary>Join</button></form>"
         "<p class=hint>The administrator gives out the code. Letters, digits, spaces "
         "and dashes are fine in a callsign. It must be yours alone.</p>" + FROM_CARD

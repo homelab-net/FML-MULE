@@ -27,6 +27,12 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   repeats the map taps under it. Its own CI job, inside a network namespace
   with only loopback. No map download or real phone is involved. The installed login check
   runs separately.
+- `operations_layout.py` draws the Operations page for an administrator with 20
+  made-up people: calm, two emergencies at once (one without a position) with a
+  quiet person far away, mule 2 away, old data, and nobody yet. On two phone widths
+  and a PC, light and dark, it makes the checks above. Then it zooms, drags, sets a
+  place and loses the MULE through the real page server. `SIMULATED`. It runs in the
+  same CI job. `--out DIR` keeps the pictures.
 - `soak.py` runs a compressed exercise day on the lab host: eight
   synthetic phones stay connected for 30 minutes, send a position every 10
   seconds and take turns at All Chat. Six faults are spread through it: the
@@ -52,6 +58,14 @@ The end to end check of an FTX node on an ordinary Linux machine, after
   records how strongly it hears another of ours being carried around it. It then estimates where
   the one that stayed is, and how far off that was. It records only the radios named, never
   content, and sends nothing. The file holds real places: keep it out of the repository.
+- `fresh-card-rehearsal.sh` drives the fresh card rehearsal
+  (`docs/experiments/ftx-2027-iec/FRESH-CARD-REHEARSAL.md`) from the PC that runs the
+  virtual machines: `check`, `install` (the Quick start's one line), `area` (reads the
+  exercise area from a file outside the repository) and `teardown`. Before it runs anything
+  on a machine it checks over SSH that the machine is a virtual machine, not a Raspberry
+  Pi, not named by a node address, and carries `/etc/fml-rehearsal-vm`, and refuses
+  otherwise. `test/unit/ftx_fresh_card_rehearsal.bats` tests those refusals with a fake
+  `ssh`. Not CI, never a node.
 - `lab_smoke.py` drives the node the way a phone does, with synthetic clients:
   administrator password replacement, enrollment over 8446, mutual-TLS CoT on
   8089, chat between two clients, tile and offline-map delivery. Stage at

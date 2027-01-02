@@ -36,6 +36,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "repo" if (HERE / "repo").is_dir() else HERE.parents[1]))
 from mule.sysfs import NETWORK_ROOT, network_modules  # noqa: E402
 
+# install.sh puts this file alone in /opt/fml-ftx; the others stay in the repo there.
+OTHERS = HERE / "repo/os/ftx-2027-iec"
+sys.path.insert(1, str(OTHERS if OTHERS.is_dir() else HERE))
+
 #: The OpenTAKServer SSL CoT port participants connect to (OTS default,
 #: OTS_SSL_STREAMING_PORT in opentakserver/defaultconfig.py at 1.8.4).
 OTS_SSL_PORT = 8089
@@ -388,6 +392,21 @@ def cut_off(
     ]
 
 
+def standby_rows(
+    node: dict[str, Any], links: list[dict[str, str]]
+) -> list[dict[str, str]]:
+    """Return what the standby says about a takeover (B-116); elsewhere nothing."""
+    if node.get("role") == "authority" or not (
+        node.get("lora") and PULL_TIMER.exists()
+    ):
+        return []
+    import ftx_failover
+    import ftx_standby
+
+    gone = any(x["state"] == "bad" for x in links)
+    return ftx_standby.rows(gone, listening=ftx_failover.gateway_listening_since())
+
+
 #: Written by the LoRa gateway's ExecStopPost when systemd stopped it because it
 #: stood still or its radio stopped answering (BB-121; fml-lora-gw.py note_stop).
 GW_STOPPED = Path("/var/lib/fml-ftx/gw/stopped.json")
@@ -466,6 +485,7 @@ def radio_hears(
 
 
 STANDBY_COPY = "Standby holds a copy of the host"
+PARSER_ROW = "TAK messages being recorded"
 MAPS_ROW = "Maps on this node"
 MAPS_DIR = Path("/var/lib/fml-ftx/maps")
 
@@ -585,6 +605,8 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
     ]
     if node.get("role") == "authority":
         out.insert(2, ("TAK server process", unit_active("opentakserver.service")))
+        # Without these phones stay connected, but nothing new is kept (B-116).
+        out.insert(3, (PARSER_ROW, unit_active("cot_parser.service")))
         out.append(("No TAK restarts in the last hour", no_recent_restarts()))
         out.append(("Clock confirmed", clock_confirmed()))
         out.append(("No callsign used by two devices", callsigns_unique()))
@@ -773,6 +795,19 @@ def evaluate(checks: list[tuple[str, Check]]) -> list[dict[str, str]]:
     return results
 
 
+def extras(conf: Path = Path("/etc/fml-ftx")) -> dict[str, bool]:
+    """Say which extras the administrator has on, for templates/do.html."""
+    import ftx_recordings
+    import ftx_video
+    import ftx_voice
+
+    return {
+        "video": ftx_video.is_on(conf),
+        "voice": ftx_voice.is_on(conf),
+        "recordings": ftx_recordings.is_on(conf),
+    }
+
+
 def write(node: dict[str, Any], results: list[dict[str, str]], out: Path) -> Path:
     """Write status.json atomically, so the page never reads half a file."""
     doc = {
@@ -782,6 +817,8 @@ def write(node: dict[str, Any], results: list[dict[str, str]], out: Path) -> Pat
         "age_note": time.strftime("%H:%M:%S node time"),
         "checks": results,
     }
+    if node.get("role") == "authority":
+        doc["extras"] = extras()
     out.mkdir(parents=True, exist_ok=True)
     tmp = out / ".status.json.tmp"
     tmp.write_text(json.dumps(doc, indent=2) + "\n", "utf-8")
@@ -807,6 +844,7 @@ def main(argv: list[str]) -> int:
     flags = output([VCGENCMD, "get_throttled"])
     results += power_row(flags) + temperature_row(thermometer(), flags)
     links = link_checks(peers(node))
+    results = standby_rows(node, links) + results
     results += cut_off(node, links) + mesh_state(node) + links
     if node.get("lora"):
         results += gateway_stops() + radio_hears(node)

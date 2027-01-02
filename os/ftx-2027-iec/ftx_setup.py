@@ -1236,12 +1236,17 @@ def write_tak_map(conf: Path, on: object) -> None:
     publish_record(conf / TAK_MAP_FILE, json.dumps({"on": on}) + "\n", public=True)
 
 
+def tak_map_on(conf: Path) -> bool:
+    """Say whether the TAK-style browser map is on. Never chosen is off."""
+    try:
+        return json.loads((conf / TAK_MAP_FILE).read_text("utf-8")) == {"on": True}
+    except (OSError, ValueError):
+        return False
+
+
 def tak_map_card(conf: Path, csrf: str) -> str:
     """Return the administrator page's switch for the TAK-style browser map."""
-    try:
-        on = json.loads((conf / TAK_MAP_FILE).read_text("utf-8")) == {"on": True}
-    except (OSError, ValueError):
-        on = False
+    on = tak_map_on(conf)
     token = f"<input type=hidden name=csrf value={csrf}>"
     return (
         f"<details><summary>TAK-style map: {'on' if on else 'off'}</summary>"
@@ -1831,11 +1836,16 @@ def node_for(index: int, prefix: str = DEFAULT_PREFIX) -> dict[str, Any]:
 
 sys.path.insert(0, str(HERE))
 import ftx_again  # noqa: E402
+import ftx_before  # noqa: E402
 import ftx_handover  # noqa: E402
 import ftx_hardware  # noqa: E402
 import ftx_join  # noqa: E402
 import ftx_lend  # noqa: E402
 import ftx_look  # noqa: E402
+import ftx_operations  # noqa: E402
+import ftx_operations_log  # noqa: E402
+import ftx_operations_map  # noqa: E402
+import ftx_operations_page  # noqa: E402
 import ftx_own_package  # noqa: E402
 import ftx_parts  # noqa: E402
 import ftx_people  # noqa: E402
@@ -3259,6 +3269,10 @@ class Wizard:
         )
         self.finder = ftx_pick.Finder(parse_position, online)
         self.tiles = ftx_pick.Kept(ftx_pick.KEEP_TILES)
+        #: What the Operations page shows, and the places an administrator sets.
+        self.summary = ftx_operations.SUMMARY
+        self.by_hand = ftx_operations.BY_HAND
+        self.events = ftx_operations_log.LOG
         self.lately_online = ftx_pick.recent(online)
         self.places_fetch: ftx_places.Fetch | None = None
         self.clock, self.clock_state = clock, clock_state
@@ -4145,6 +4159,12 @@ class Wizard:
             )
         needs = [n for n in needs if n]
         parts = [f"<p class=note>{note}</p>" if note else ""]
+        parts.append(
+            "<a class=choice href=operations><b>Operations</b><span>Who was heard, "
+            "where, emergencies and links between mules</span></a>"
+            "<a class=choice href=before><b>Before the exercise</b><span>What you can "
+            "turn on, and whether it is on now</span></a>"
+        )
         if needs:
             parts.append(
                 card(f"<h2>Needs you ({len(needs)})</h2>" + "".join(needs), warn=True)
@@ -4178,9 +4198,10 @@ class Wizard:
         if sharper := self.sharper.status(csrf):
             parts.append(card(sharper))
         if places := self._places_html(csrf):
-            parts.append(card(places))
+            parts.append(card(ftx_before.part("places", places)))
         parts.append(card(self.start_page.summary()))
-        parts.append(card(self._own_package_html(csrf)))
+        package = self._own_package_html(csrf)
+        parts.append(card(ftx_before.part("package", package)))
         added = (
             "<p class=hint>Added since the node started: "
             + html.escape(", ".join(self.added))
@@ -4191,7 +4212,7 @@ class Wizard:
         parts.append(
             card(
                 "<h2>People</h2>"
-                + self._sign_up_html(csrf)
+                + ftx_before.part("joining", self._sign_up_html(csrf))
                 + "<details><summary>Add people</summary>"
                 "<form method=post action=users>"
                 f"<input type=hidden name=csrf value={csrf}>"
@@ -4250,7 +4271,7 @@ class Wizard:
         )
         parts.append(card(self._radios_html(csrf)))
         if internet := ftx_wan.card_html(self.conf, csrf):
-            parts.append(card(internet))
+            parts.append(card(ftx_before.part("internet", internet)))
         parts.append(
             card(
                 "<details><summary>More: Wi-Fi password"
@@ -4283,7 +4304,7 @@ class Wizard:
                 "<button>Review starting again</button></form></details>"
             )
         )
-        parts.append(card(OTS_PAGES))
+        parts.append(card(OTS_PAGES) + ftx_before.OPEN_JS)
         title, sub = self._heading()
         return page(title, "".join(parts), refresh=self._running(), sub=sub)
 
@@ -4340,11 +4361,15 @@ class Wizard:
             )
         out.append(self._heard_html(csrf))
         out.append(self._pins_for_html(csrf))
-        out.append(ftx_team.card(self.conf, csrf) if self.conf else "")
-        out.append(ftx_video.card(self.conf, csrf) if self.conf else "")
-        out.append(self._recordings_card(csrf))
-        out.append(ftx_voice.card(self.conf, csrf) if self.conf else "")
-        out.append(tak_map_card(self.conf, csrf) if self.conf else "")
+        if self.conf:
+            for name, switch in (
+                ("team", ftx_team.card(self.conf, csrf)),
+                ("video", ftx_video.card(self.conf, csrf)),
+                ("recordings", self._recordings_card(csrf)),
+                ("voice", ftx_voice.card(self.conf, csrf)),
+                ("tak-map", tak_map_card(self.conf, csrf)),
+            ):
+                out.append(ftx_before.part(name, switch))
         out.append('<a class=go href="radios">Set up radios by USB</a>')
         return "".join(out)
 
@@ -4431,6 +4456,152 @@ class Wizard:
         theirs = [d for d in self.radios() if not reserved_radio(d, gateway or "")]
         return ftx_again.radios_part(
             self.staging, theirs, gateway, request_waiting(self.staging), csrf
+        )
+
+    def operations_part(self, asked: str = "") -> str:
+        """Return the part of the Operations page that changes."""
+        query = urllib.parse.parse_qs(asked, keep_blank_values=True)
+        summary = ftx_operations_page.read(self.summary)
+        return ftx_operations_page.part(summary, *ftx_operations_map.asked_view(query))
+
+    def operations_page(self, csrf: str, note: str = "") -> bytes:
+        """Show who was heard, where, and which links work (B-116)."""
+        summary = ftx_operations_page.read(self.summary)
+        return page(
+            "Operations",
+            ftx_operations_page.CSS
+            + note
+            + f"<div id=ops>{ftx_operations_page.part(summary)}</div>"
+            + "<a class=choice href=operations-log><b>Log</b><span>Emergencies, who "
+            "joined or went quiet, mules, pins and messages</span></a>"
+            + ftx_operations_page.place_form(summary, csrf)
+            + ftx_operations_page.script(),
+            link=SETUP_LINK,
+        )
+
+    def features(self) -> list[ftx_before.Feature]:
+        """Return everything that is off until the administrator turns it on."""
+        feature, conf = ftx_before.Feature, self.conf or Path()
+        film = ftx_video.installed()
+        found = [
+            feature(
+                "Joining with a code",
+                "People add themselves. Turn it off once everyone is in.",
+                "joining",
+                lambda: self.sign_up.code() is not None,
+            ),
+            feature(
+                "Live video",
+                "One person at a time shares their camera, and anyone here can watch."
+                if film
+                else "Its program is not installed on this MULE.",
+                "video",
+                lambda: film and ftx_video.is_on(conf),
+            ),
+            feature(
+                "Voice in the browser",
+                "Push to talk on the map page. Use your normal radio for what matters.",
+                "voice",
+                lambda: ftx_voice.is_on(conf),
+            ),
+            feature(
+                "Voice for ATAK",
+                "The same voice in ATAK's Vx plugin. Not yet tried with it.",
+                "voice",
+                lambda: ftx_voice.atak_on(conf),
+            ),
+            feature(
+                "TAK-style map",
+                "The browser map looks more like a TAK app.",
+                "tak-map",
+                lambda: tak_map_on(conf),
+            ),
+            feature(
+                "One marker for a team on LoRa",
+                "People with only LoRa see a team, not each person in it.",
+                "team",
+                lambda: ftx_team.current(conf).on,
+            ),
+            feature(
+                "Your own TAK package",
+                "Everyone who joins is offered a package you uploaded.",
+                "package",
+                lambda: bool(ftx_own_package.about(self.own_package)),
+            ),
+            feature(
+                "Internet for phones",
+                "Phones share this MULE's internet. It is slow and uses its data plan.",
+                "internet",
+                lambda: (conf / ftx_wan.SHARE).exists(),
+            ),
+        ]
+        if film:
+            recordings = feature(
+                "Recordings",
+                "Shared cameras are recorded and kept 30 days. People are told first.",
+                "recordings",
+                lambda: ftx_recordings.is_on(conf),
+            )
+            found.insert(2, recordings)
+        listed = ftx_places.read_set(self.places) or {}
+        if listed.get("layers"):
+            notes = feature(
+                "Places with notes",
+                "In ATAK and WinTAK each place can take a note. Not yet tried there.",
+                "places",
+                lambda: listed.get("notes") is True,
+            )
+            found.append(notes)
+        return found
+
+    def before_page(self) -> bytes:
+        """Show which optional features are on, with a way to each switch."""
+        return page(
+            "Before the exercise", ftx_before.body(self.features()), link=SETUP_LINK
+        )
+
+    def operations_log(self, kind: str = "") -> bytes:
+        """Show what happened, newest first (ftx_operations_log.py)."""
+        events = ftx_operations_log.read(self.events, kind=kind)
+        return page(
+            "Log",
+            ftx_operations_page.log_body(events, kind),
+            link="<a href=operations>Back to Operations</a>",
+        )
+
+    def topo_tile(self, z: int, x: int, y: int) -> bytes | None:
+        """Return a topo picture for the Operations page, enlarged when close."""
+        key = (z, x, y)
+        if z <= PICKER_MAX_ZOOM and (kept := self.tiles.get(key)):
+            return kept
+        local = local_tile(self.maps_dir)
+
+        def stored(z: int, x: int, y: int) -> bytes | None:
+            return self.tiles.get((z, x, y)) or local(z, x, y)
+
+        data = ftx_operations_map.tile_at(z, x, y, stored)
+        if data is None and z <= PICKER_MAX_ZOOM:  # outside this mule's maps
+            data = basemap_tile(z, x, y, self.lately_online, self.mb, local)
+            if data is not None:
+                self.tiles.put(key, data)
+        return data
+
+    def set_place(self, form: dict[str, str], csrf: str) -> bytes:
+        """Put a mule on the map by hand, or let its phones place it again."""
+        try:
+            known = json.loads(self.by_hand.read_text("utf-8"))
+        except (OSError, ValueError):
+            known = {}
+        known = known if isinstance(known, dict) else {}
+        try:
+            new = ftx_operations_page.placed(form, known, time.time())
+        except ValueError as e:
+            return self.operations_page(csrf, problem(str(e)))
+        tmp = self.by_hand.with_suffix(".new")
+        tmp.write_text(json.dumps(new) + "\n", "utf-8")
+        tmp.replace(self.by_hand)
+        return self.operations_page(
+            csrf, "<p class=note role=status>Saved. The map follows in 10 s.</p>"
         )
 
     def radios_page(self, csrf: str, note: str = "") -> bytes:
@@ -5460,6 +5631,9 @@ def make_handler(wiz: Wizard) -> type:
         server_version = "ftx-setup"
 
         def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
+            # An open Operations page asks every 10 s: that would fill the log.
+            if code == 200 and self.path.startswith(SETUP_PREFIX + "operations"):
+                return
             # Older clients put grants in the path. Record the outcome only.
             self.log_message("HTTP %s", code)
 
@@ -5480,10 +5654,11 @@ def make_handler(wiz: Wizard) -> type:
             cookie: str = "",
             ctype: str = "text/html; charset=utf-8",
             csp: str = PAGE_CSP,
+            cache: str = "no-store",
         ) -> None:
             self.send_response(status)
             self.send_header("Content-Type", ctype)
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache)
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Security-Policy", csp)
             if cookie:
@@ -5849,6 +6024,11 @@ def make_handler(wiz: Wizard) -> type:
                 SETUP_PREFIX + "radios?part": wiz.radios_part,
                 SETUP_PREFIX + "add-mule?part": wiz.mules_part,
             }
+            if self.path.startswith(SETUP_PREFIX + "operations?part"):
+                if csrf is None:
+                    return self._send(b"", 403, ctype="text/plain")
+                asked = urllib.parse.urlsplit(self.path).query
+                return self._send(wiz.operations_part(asked).encode())
             if self.path in parts:
                 if csrf is None:
                     return self._send(b"", 403, ctype="text/plain")
@@ -5861,6 +6041,27 @@ def make_handler(wiz: Wizard) -> type:
                 return self._host(wiz.radios_page(csrf))
             if self.path == SETUP_PREFIX + "add-mule":
                 return self._host(wiz.mules_page(csrf))
+            if asked_log := re.fullmatch(
+                re.escape(SETUP_PREFIX) + r"operations-log(\?kind=([a-z]*))?", self.path
+            ):
+                return self._send(wiz.operations_log(asked_log[2] or ""))
+            if self.path == SETUP_PREFIX + "before":
+                return self._send(wiz.before_page())
+            if self.path == SETUP_PREFIX + "operations":
+                return self._host(wiz.operations_page(csrf))
+            topo = re.fullmatch(
+                re.escape(SETUP_PREFIX) + r"operations/topo/(\d{1,2})/(\d+)/(\d+)",
+                self.path,
+            )
+            if topo:
+                z, x, y = (int(v) for v in topo.groups())
+                data = wiz.topo_tile(z, x, y)
+                if data is None:
+                    return self._send(b"", 404, ctype="image/png")
+                kind = "png" if data[:4] == b"\x89PNG" else "jpeg"
+                # The page asks for the same pictures every few seconds.
+                keep = "private, max-age=3600"
+                return self._send(data, ctype=f"image/{kind}", cache=keep)
             tile = re.fullmatch(
                 re.escape(SETUP_PREFIX) + r"basemap/(\d+)/(\d+)/(\d+)", self.path
             )
@@ -6035,6 +6236,8 @@ def make_handler(wiz: Wizard) -> type:
                     ftx_own_package.remove(wiz.own_package)
                     note = "The package is no longer offered."
                     return self._host(wiz.home(csrf, note))
+                if action == "operations-place":
+                    return self._host(wiz.set_place(form, csrf))
                 if action == "signup":
                     if form.get("set") == "on":
                         wiz.sign_up.turn_on()

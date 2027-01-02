@@ -29,6 +29,7 @@ WEB = "mule.local"
 MENU = (
     ("/", "Start page"),
     ("/join.html", "Join with a TAK app"),
+    ("/do.html", "What you can do"),
     ("/map?participant=1", "Map in the browser"),
     ("/map?participant=1#live", "Live video"),
     ("/places", "Places and layers"),
@@ -71,8 +72,9 @@ STYLE = (
     "letter-spacing:.02em;color:var(--acc)}.mark{width:26px;height:26px;flex:none}"
     # The menu: a list over the page, opened by hand. No script, so it always works.
     ".menu{position:relative;border:0;margin-left:auto;order:2}.menu[open]{padding:0}"
-    ".menu summary{min-height:44px;padding:0 .9rem;gap:8px;border:1.5px solid "
-    "var(--line);border-radius:12px;background:var(--card)}.menu summary::after,"
+    ".menu summary{white-space:nowrap;min-height:44px;padding:0 .9rem;gap:8px;"
+    "border:1.5px solid var(--line);border-radius:12px;background:var(--card)}"
+    ".menu summary::after,"
     ".menu[open] summary::after{display:none}.menu summary::before{content:'';"
     "width:18px;height:12px;border:solid currentColor;border-width:2px 0;"
     "background:linear-gradient(currentColor,currentColor) center/100% 2px no-repeat}"
@@ -248,6 +250,11 @@ STYLE = (
     # The four steps after joining (ftx_person.py): done when the MULE sees it or the
     # person says so (phone-check.js).
     ".confirm{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:.8rem}"
+    # What you can do (templates/do.html): help first, and what is on now.
+    ".help{border-left:6px solid var(--bad)}.does{font-weight:600;margin:.2rem 0 .6rem}"
+    ".does.ok::before,.does.off::before{content:'';display:inline-block;width:10px;"
+    "height:10px;border-radius:50%;margin-right:8px;background:var(--ok)}"
+    ".does.off::before{background:var(--sub)}"
     ".confirm p{flex-basis:100%;margin:0}.step.done{border:2px solid var(--ok)}"
 )
 
@@ -256,6 +263,13 @@ STATES = {"done": "done", "now": "next", "stop": "not working", "": "not yet"}
 #: A person's way in: the Wi-Fi, the TAK app, and the others seeing them.
 STOPS = ("This Wi-Fi", "TAK app", "On the map")
 
+
+#: Said beside every way in (Program Owner, 2027-01-01, with the Operations page).
+NOTICE = (
+    "Administrators can see where you are, when you were last heard, which MULE you "
+    "are on, your pins and who you message. They can also get the text of private "
+    "messages. Kept 30 days after the exercise."
+)
 
 BRAND = f"<span class=brand>{MARK}{PRODUCT}</span>"
 

@@ -40,7 +40,7 @@ def test_a_broken_settings_file_costs_no_page(tmp_path: Path, text: str) -> None
 
 def test_every_page_template_has_a_place_for_it() -> None:
     pages = [p for p in (TRACK / "templates").glob("*.html")]
-    assert len(pages) == 4
+    assert len(pages) == 5  # portal, join, away, browser check, what you can do
     for p in pages:
         assert "<body>\n${marking}<header" in p.read_text(encoding="utf-8"), p.name
 

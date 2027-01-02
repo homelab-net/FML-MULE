@@ -968,6 +968,7 @@ def plan(
         # The common page and the join steps it leads to (B-34).
         "var/lib/fml-ftx/www/join.html": "join.html",
         "var/lib/fml-ftx/www/away.html": "away.html",
+        "var/lib/fml-ftx/www/do.html": "do.html",
         "var/lib/fml-ftx/www/phone-check.js": "phone-check.js",
         "var/lib/fml-ftx/www/map-menu.js": "map-menu.js",
         "etc/systemd/system/ftx-go.service": "units/ftx-go.service",
@@ -1008,6 +1009,10 @@ def plan(
                 "units/ftx-ots-bootstrap.service"
             ),
             "etc/systemd/system/ftx-setup.service": "units/ftx-setup.service",
+            # Who, where and which links work, for the Operations page (B-116).
+            "etc/systemd/system/ftx-operations.service": (
+                "units/ftx-operations.service"
+            ),
             # Gives the administrator's starting points to connected phones.
             "etc/systemd/system/ftx-start-points.service": (
                 "units/ftx-start-points.service"
@@ -1077,6 +1082,7 @@ def plan(
         "eud_handler_ssl",
         "ftx-ots-bootstrap",
         "ftx-setup",
+        "ftx-operations",
         "ftx-heal",
         "ftx-replica-export",
         "ftx-replica-pull",

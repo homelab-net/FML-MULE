@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What you can do</title>
+<style>${style}</style>
+</head>
+<body>
+${marking}<header class="top">${brand}${menu}</header>
+<main>
+<h1>What you can do</h1>
+
+<section class="card help" id="help">
+<h2>Need help now?</h2>
+<ol>
+<li><b>Use your voice radio first.</b> If someone may be badly hurt, call 911 if you have
+signal. Nothing here calls 911.</li>
+<li><b>Then send an emergency from your TAK app,</b> so the others see where you are.
+<details id="sos-atak"><summary>In ATAK</summary><p>Tap the menu, then <b>Emergency
+Tool</b>. Choose the kind, turn on both switches and tap <b>OK</b>. To end it, open the
+same tool, turn the switches off and tap <b>OK</b>.</p></details>
+<details id="sos-itak"><summary>In iTAK</summary><p>Look for <b>Emergency</b> in iTAK's
+menu. These taps are not yet confirmed on a real iPhone, so try it with the administrator
+before you need it.</p></details></li>
+<li><b>Out of Wi-Fi, with your own radio:</b> a MULE that hears you answers "received your
+emergency. This is not a promise of help." <b>No answer in 30 seconds: send it again and
+use your voice radio.</b></li>
+</ol>
+<p class="hint">The browser map has no emergency button.</p>
+</section>
+
+<section class="card">
+<h2>Talk to people</h2>
+<details id="chat"><summary>Write to everyone, or to one person</summary>
+<p>In your TAK app, open chat and choose <b>All Chat Rooms</b>, or one person. In the
+browser map, tap <b>Chat</b>: it goes to everyone.</p>
+<p>If someone is away you get one answer: they see it when they are back. If it cannot
+wait, use your voice radio. Administrators can get the text of private messages.</p>
+</details>
+<details id="voice"><summary>Talk with your voice</summary>
+<p class="does" data-switch="voice">Only when the administrator has turned voice on.</p>
+<ol>
+<li>Open the <a href="/map?participant=1">map in your browser</a> and tap
+<b>Voice</b>.</li>
+<li>Tap <b>Listen</b> to hear the others.</li>
+<li>Hold <b>Hold to talk</b>, speak, let go. One person at a time, 30 seconds at
+most.</li>
+</ol>
+<p class="hint">It does not reach handheld radios, and nothing is recorded. An iPhone needs
+iOS 26 or later. Keep the page open. In ATAK it needs the Vx add-on: ask the
+administrator.</p>
+</details>
+</section>
+
+<section class="card">
+<h2>Show and watch video</h2>
+<p class="does" data-switch="video">Only when the administrator has turned live video on.</p>
+<details id="watch"><summary>Watch</summary>
+<ul>
+<li><b>iTAK:</b> <b>Video Streams</b>, the plus sign, <b>Download from Server</b>, then
+<b>Live camera</b>.</li>
+<li><b>ATAK:</b> menu, <b>Video</b>, the download button, the server, tick <b>Live
+camera</b>, <b>OK</b>. Then tap it.</li>
+<li><b>WinTAK:</b> the video list, from the server.</li>
+<li><b>Browser:</b> open the <a href="/map?participant=1#live">map with live video</a> and
+tap <b>Watch</b>.</li>
+</ul>
+<p class="hint">Eight people can watch at once.</p>
+</details>
+<details id="share"><summary>Share your camera</summary>
+<p>This works only from the browser map, not from a TAK app.</p>
+<ol>
+<li>Open the <a href="/map?participant=1#live">map with live video</a>.</li>
+<li>Tap <b>Share my camera</b>, then <b>Start</b>. One person shares at a time.</li>
+<li>Keep the page open and the phone unlocked. Tap <b>Stop</b> when you are done.</li>
+</ol>
+<p class="note">Everyone on this Wi-Fi can watch. Do not film anyone who has not agreed.
+<span data-switch="recordings">If it is recorded, the page says so before you
+start.</span></p>
+</details>
+</section>
+
+<section class="card">
+<h2>Mark things on the map</h2>
+<details id="pin"><summary>Put a pin everyone sees</summary>
+<p><b>iTAK:</b> place the pin, open it and tap <b>Broadcast</b>. Until you do, it stays on
+your phone. Drawings need <b>Broadcast</b> too.</p>
+<p><b>ATAK:</b> place the pin, open it, tap <b>Send</b> and choose <b>Broadcast</b>.</p>
+</details>
+<details id="photo"><summary>Send a photo</summary>
+<p><b>iTAK:</b> chat has no photo button. Save the photo to Files, put a pin, add the photo
+to it and tap <b>Broadcast</b>. It works on the Wi-Fi only.</p>
+<p><b>ATAK:</b> put a pin, open it, add the photo as an attachment, then tap
+<b>Send</b>.</p>
+</details>
+<details id="find"><summary>Places: water, fuel, hospitals</summary>
+<p>Open <a href="/places">Places and layers</a> and take the ones you want.</p>
+</details>
+</section>
+
+<section class="card">
+<h2>Leave the Wi-Fi</h2>
+<details id="leave"><summary>Before you walk out of range</summary>
+<ol>
+<li><b>Save this page now.</b> It will not open once you leave the Wi-Fi. A screenshot of
+"Need help now?" will do.</li>
+<li><b>With your own Meshtastic radio:</b> turn <b>Read-Only Mode off</b> in the Meshtastic
+app. Turn the phone's Wi-Fi off, send a message to <b>All Chat Rooms</b> and <b>wait for an
+answer</b>. <a href="/away.html">All the steps</a>.</li>
+<li><b>Without one:</b> your TAK app sends nothing out there. Tell someone where you are
+going and take a voice radio.</li>
+<li><a href="/join.html">Keep a copy of the map</a> on your phone.</li>
+</ol>
+</details>
+</section>
+
+<section class="card">
+<h2>When something does not work</h2>
+<details id="lost"><summary>My TAK app says disconnected</summary>
+<p>Wait six minutes: it connects again by itself, also when another MULE takes over. Still
+nothing? Move closer to the other MULE, or use your voice radio.</p></details>
+<details id="still"><summary>Someone on the map does not move</summary>
+<p>Their phone may have lost its signal. That looks the same as standing still. Ask them
+before you rely on where they are.</p></details>
+</section>
+</main>
+
+<script>
+// Which extras are on now, as this MULE last wrote it (ftx_status.py, each 30 s).
+const say = {
+  video: ["Live video: on.", "Live video: off now. The administrator turned it off; " +
+    "your phone is fine."],
+  voice: ["Voice: on.", "Voice: off now. The administrator turned it off; your phone is fine."],
+  recordings: ["Recordings are on: your turn is kept 30 days.", "Recordings are off."],
+};
+fetch("/status.json", { cache: "no-store" }).then(r => r.json()).then(status => {
+  for (const line of document.querySelectorAll("[data-switch]")) {
+    const on = (status.extras || {})[line.dataset.switch];
+    if (typeof on !== "boolean") continue;
+    line.textContent = say[line.dataset.switch][on ? 0 : 1];
+    line.classList.add(on ? "ok" : "off");
+  }
+}).catch(() => {});
+function opened() {
+  const wanted = document.getElementById(location.hash.slice(1));
+  if (wanted && wanted.tagName === "DETAILS") {
+    wanted.open = true;
+    wanted.scrollIntoView();
+  }
+}
+addEventListener("hashchange", opened);
+opened();
+</script>
+</body>
+</html>

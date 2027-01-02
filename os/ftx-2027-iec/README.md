@@ -45,7 +45,16 @@ change any production decision. Every place it departs from one is listed in
 | `ftx_leases.py` | On every node, compares phones' address records with the other nodes and drops this node's older one, so a phone keeps its address when it walks between nodes (BB-83). |
 | `ftx_ap_health.py` | On every node, every 30 s: is the access point's radio up, does hostapd answer, is the access point enabled. Restarts it after about a minute bad (at most three times in 15 minutes) and feeds the status page's "Wi-Fi taking phones" row (BB-42). |
 | `ftx_ap_left.py` | On every node, every 30 s: removes phones that left without a word from the access point's list, or it refuses them when they come back (BB-74). |
-| `ftx_where.py` | On every node, every 30 s: how strongly the access point hears each phone. The TAK host puts the nodes' lists together so the LoRa gateway can show each node on the TAK map at its strongest phone, or where it was last. |
+| `ftx_where.py` | On every node, every 30 s: how strongly the access point hears each phone. The TAK host puts the nodes' lists together so the LoRa gateway can show each node on the TAK map at its strongest phone, or where it was last. It also writes what this node's mesh radios and LoRa radio hear of the other nodes, for the Operations page (B-116). |
+| `ftx_before.py` | "Before the exercise": every optional feature, on or off, with a link to its switch. |
+| `ftx_operations.py` | On the TAK host, run by `templates/units/ftx-operations.service`: every 10 s, one summary of who was heard, where, and which links between the nodes work, from the TAK database read only and the radios, for the Operations page (B-116). Nothing of it is given to phones. |
+| `ftx_operations_words.py` | What a summary means, in words: quiet after 10 minutes, not current after 45 s, what needs the administrator. It never says that everyone is accounted for (B-116). |
+| `ftx_operations_page.py` | The Operations page at `/setup/operations` and its log page, for `ftx_setup.py` (B-116). |
+| `ftx_operations_map.py` | The Operations page's topographic map: fits itself to the nodes, every emergency and everyone's last place, and says where an emergency is from the nearest node (B-116). |
+| `ftx_operations_links.py` | Decides whether each link between two nodes works, works one way, is lost or is unknown (B-116). |
+| `ftx_operations_log.py` | The exercise log beside the Operations page: emergencies, people, nodes and links, and who sent pins and messages to whom, never the text (B-116). |
+| `ftx_radios.py` | Reads what this node's mesh radios hear of the other nodes (`batctl meshif bat0 neighbors`, `iw station dump`), and changes nothing (B-116). |
+| `ftx_standby.py` | The standby's rows on its status page: whether it hears the main node on LoRa, whether it could take over, and when a takeover would start. No names or positions (B-116). |
 | `ftx_heal.py` | On the TAK host, restarts an OpenTAKServer process that is running but has stopped answering on its port, and restarts OpenTAKServer after RabbitMQ restarts, because its connection handler does not reconnect to it. |
 | `ftx_mesh.py` | On both nodes the status timer also requests a separate check of configured mesh radio membership. A down member can be detached when another has carrier. A returned, unassigned radio with carrier can rejoin. Interface presence alone does not prove connectivity. |
 | `ots_config.py` | Sets the few OpenTAKServer options an offline node needs. |
