@@ -178,10 +178,12 @@ ATAK, WinTAK, TAK Aware and TAKX are part E.
 
 ### V-13. `mule.local` and `go.<domain>`
 
-- **Do:** in Safari, open `http://mule.local`, then `http://go.<domain>` with iTAK connected.
-- **Expect:** `mule.local` opens the start page of this node (B-95). `go.<domain>` offers
+- **Do:** in Safari, type `mule.local`. From its **Menu**, open every place, then open the browser
+  map and use the **Menu** there. Then open `http://go.<domain>` with iTAK connected.
+- **Expect:** `mule.local` opens the start page, with the next step for this phone (B-95, B-115).
+  Every place in both menus opens. **Live video** opens its panel on the map. `go.<domain>` offers
   **Open the map** and **Join, or join as someone else** (BB-131).
-- **Pass:** both pages as described. Write down any certificate warning on the secure pages.
+- **Pass:** all of it as described. Write down any certificate warning on the secure pages.
 - **Result:** (date, PASS or FAIL, note)
 
 ### V-14. OpenTAKServer's own pages
@@ -614,10 +616,13 @@ one fault at a time. Host loss, which changes which node is host, goes last but 
 
 ### V-62. `mule.local` on two nodes, and the join range off the phones' Wi-Fi
 
-- **Do:** a phone on each node opens `http://mule.local`. Then give a phone a fixed address in
+- **Do:** a phone on each node opens `mule.local`, then again after V-51. Then give a
+  phone a fixed address in
   the node join range and try to reach its node (B-95, B-25).
-- **Expect:** each phone gets its own node's page, and neither node renames itself; the phone
-  with the join range address reaches nothing.
+- **Expect:** both phones get the TAK host's start page and can sign in to the browser map. With
+  the host off, and before a takeover, `http://go.<domain>` still opens on the standby's
+  Wi-Fi. After the takeover `mule.local` opens again (B-115). The phone with the join range
+  address reaches nothing.
 - **Pass:** both.
 - **Result:** (date, PASS or FAIL, note)
 
@@ -895,6 +900,7 @@ checks that every item has a row and that every file, test and step named here e
 | B-85 One path after the join form | `os/ftx-2027-iec/ftx_person.py::path`, `os/ftx-2027-iec/templates/phone-check.js` | `test/unit/test_ftx_person.py`, `test/ftx-2027-iec/phone-check.test.mjs` | V-2, V-11, V-71, V-73 |
 | B-90 Recordings | `os/ftx-2027-iec/ftx_recordings.py` | `test/unit/test_ftx_recordings.py` | V-3, V-9, V-24, V-63, V-64 |
 | B-95 `mule.local` | `os/ftx-2027-iec/templates/avahi-daemon.conf`, `os/ftx-2027-iec/templates/bridge-filter.nft` | `test/unit/test_ftx_render.py` | V-13, V-62 |
+| B-115 One address and the menu | `os/ftx-2027-iec/ftx_look.py`, `os/ftx-2027-iec/ftx_go.py`, `os/ftx-2027-iec/templates/nginx-ots.conf`, `os/ftx-2027-iec/templates/map-menu.js` | `test/unit/test_ftx_nginx_pages.py`, `test/unit/test_ftx_go.py`, `test/unit/ftx_browser_tls.bats` | V-13, V-62 |
 | B-96 The administrator's own package | `os/ftx-2027-iec/ftx_own_package.py` | `test/unit/test_ftx_own_package.py` | V-4, V-22, V-63, V-71 |
 | B-100 ATAK voice | `os/ftx-2027-iec/ftx_voice.py`, `os/ftx-2027-iec/templates/units/ftx-voice.service` | `test/unit/test_ftx_voice.py`, `test/ftx-2027-iec/voice_run.py` | V-5, V-72 |
 | B-101 Voice settings in the Android file | None: not built, waits for O-23 | None: not built | V-72 |

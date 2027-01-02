@@ -18,9 +18,28 @@ TEMPLATES = FTX / "templates"
 
 
 def test_a_page_escapes_its_title_and_fetches_nothing() -> None:
-    page = ftx_look.document("<b>Winter</b>", "<h1>Hi</h1>")
+    page = ftx_look.document("<b>Winter</b>", "<h1>Hi</h1>", with_menu=False)
     assert "<title>&lt;b&gt;Winter&lt;/b&gt;</title>" in page
     assert not re.search(r"(src|href)=|url\(|@import", page)
+
+
+def test_every_page_has_the_menu_once_the_mule_is_set_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Program Owner, 2027-01-01: a way on by hand when a page sends nobody on."""
+    monkeypatch.setattr(ftx_look, "SETUP_MODE", tmp_path / "setup-mode")
+    page = ftx_look.document("Hi", "")
+    for to, name in ftx_look.MENU:
+        assert f'<a href="{to}">{name}</a>' in page
+        assert to.startswith("/")  # on the address the person came by
+    assert "<summary>Menu</summary>" in page and "<script" not in page
+    # A phone's own sign-in window cannot open the https pages, and during the first
+    # setup every address leads to setup.
+    assert "<nav" not in ftx_look.document("Hi", "", with_menu=False)
+    (tmp_path / "setup-mode").touch()
+    assert "<nav" not in ftx_look.document("Hi", "")
+    for name in ("join.html", "away.html", "portal-index.html"):
+        assert "${menu}</header>" in (TEMPLATES / name).read_text("utf-8")
 
 
 def test_the_signal_line_says_each_stop_aloud() -> None:

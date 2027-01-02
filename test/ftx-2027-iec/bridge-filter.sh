@@ -10,11 +10,11 @@
 # Four network namespaces: two nodes, each a bridge br0 with its access point
 # port and its mesh port bat0, the two bat0 ports cabled to each other as the
 # mesh would join them, and a phone on each access point. Each node gets the
-# rendered bridge-filter.nft and avahi-daemon.conf of the example mule-a or
-# mule-b. The checks run twice: first without the rules, where the two nodes
-# meet each other's name, then with them. WHAT A PASS SHOWS: each phone is
-# answered for mule.local by its own node only, the nodes keep the name
-# mule.local, ordinary multicast still crosses the mesh, and a phone that gives
+# rendered bridge-filter.nft, avahi-daemon.conf and avahi-hosts of the example
+# mule-a or mule-b. The checks run twice: first without the rules, where a node
+# answers the other's phones, then with them. WHAT A PASS SHOWS: each phone is
+# answered for mule.local by its own node only, always with the TAK host's
+# address (B-115), ordinary multicast still crosses the mesh, and a phone that gives
 # itself an address in the node join range, or the administration cable's,
 # reaches nothing. `SIMULATED`: veth
 # pairs, not a radio; no batman-adv; no real phone's resolver.
@@ -92,8 +92,8 @@ avahi_start() { # node letter
   # Only what a namespace without D-Bus needs: the rendered file, and no D-Bus.
   sed 's/^\[server\]$/[server]\nenable-dbus=no/' "$work/mule-$1/etc/fml-ftx/avahi-daemon.conf" >"$conf"
   ip netns exec "ftxn$1" unshare -m sh -c \
-    'mount -t tmpfs none /run/avahi-daemon 2>/dev/null || { mkdir -p /run/avahi-daemon && mount -t tmpfs none /run/avahi-daemon; }; exec "$0" --no-drop-root --no-chroot --no-rlimits -f "$1"' \
-    "$AVAHI" "$conf" >"$work/avahi-$1.log" 2>&1 &
+    'mount --bind "$2" /etc/avahi/hosts && { mount -t tmpfs none /run/avahi-daemon 2>/dev/null || { mkdir -p /run/avahi-daemon && mount -t tmpfs none /run/avahi-daemon; }; } && exec "$0" --no-drop-root --no-chroot --no-rlimits -f "$1"' \
+    "$AVAHI" "$conf" "$work/mule-$1/etc/fml-ftx/avahi-hosts" >"$work/avahi-$1.log" 2>&1 &
   echo $! >"$work/avahi-$1.pid"
 }
 avahi_stop() {
@@ -108,17 +108,8 @@ ask() { # phone namespace, own address, expected answer
   printf '    %s asked mule.local: %s\n' "$1" "${got:-nothing}" >&2
   [ "$got" = "$3 " ]
 }
-named_mule() { # node letter
-  grep -q 'Server startup complete. Host name is mule.local' "$work/avahi-$1.log"
-}
-renamed() { # node letter
-  grep -q 'Host name is mule-2.local' "$work/avahi-$1.log"
-}
-hears() { # phone namespace, own address, an address that should be among the answers
-  got=$(ip netns exec "$1" "$PYTHON" "$HERE/mdns_ask.py" mule.local "$2" 3 | tr '\n' ' ')
-  printf '    %s asked mule.local: %s\n' "$1" "${got:-nothing}" >&2
-  case " $got" in *" $3 "*) return 0 ;; esac
-  return 1
+hears() { # phone namespace, own address: is the name answered at all
+  [ -n "$(ip netns exec "$1" "$PYTHON" "$HERE/mdns_ask.py" mule.local "$2" 3)" ]
 }
 crosses() { # from namespace, from address, to namespace, group, to address
   ip netns exec "$3" "$PYTHON" -c 'import socket,struct,sys
@@ -147,12 +138,8 @@ not() { ! "$@"; }
 
 echo "without the bridge rules:"
 avahi_start a
-sleep 3
-avahi_start b
 sleep 4
-check "without the rules, node A takes the name mule.local" named_mule a
-check "without the rules, node B meets node A's name and becomes mule-2.local" renamed b
-check "without the rules, the phone on node B is answered by node A" hears ftxpb 10.77.2.10 10.77.0.1
+check "without the rules, node A answers the phone on node B" ask ftxpb 10.77.2.10 10.77.0.1
 ip -n ftxpa addr add "$joiner/16" dev eth0
 check "without the rules, a phone with a join-range address reaches its node" reaches ftxpa "$joiner" ftxna 10.77.0.1
 ip -n ftxpa addr del "$joiner/16" dev eth0
@@ -167,13 +154,13 @@ for n in a b; do
 done
 check "the rules load a second time over themselves" ip netns exec ftxna nft -f "$work/mule-a/etc/fml-ftx/bridge-filter.nft"
 avahi_start a
-sleep 3
+sleep 4
+check "the phone on node A is answered with the TAK host's address" ask ftxpa 10.77.1.10 10.77.0.1
+check "node A does not answer the phone on node B" not hears ftxpb 10.77.2.10
 avahi_start b
 sleep 4
-check "node A keeps the name mule.local" named_mule a
-check "node B keeps the name mule.local" named_mule b
-check "the phone on node A is answered with node A's address only" ask ftxpa 10.77.1.10 10.77.0.1
-check "the phone on node B is answered with node B's address only" ask ftxpb 10.77.2.10 10.77.0.2
+check "node B answers its own phone, with the TAK host's address too" ask ftxpb 10.77.2.10 10.77.0.1
+check "both answering, the phone on node A still gets that one address" ask ftxpa 10.77.1.10 10.77.0.1
 check "ordinary multicast (TAK's 239.2.3.1) still crosses the mesh" crosses ftxpa 10.77.1.10 ftxpb 239.2.3.1 10.77.2.10
 check "a phone still reaches the other node" reaches ftxpa 10.77.1.10 ftxnb 10.77.0.2
 ip -n ftxpa addr add "$joiner/16" dev eth0

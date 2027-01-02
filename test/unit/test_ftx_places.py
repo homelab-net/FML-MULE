@@ -526,7 +526,8 @@ def test_ticks_become_layers_on_the_page_and_on_a_second_node(
         c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
         c.request("GET", "/points/current/")
         text = c.getresponse().read().decode()
-        for link in re.findall(r'href="([^"]+)"', text):
+        # The files; the menu's links are other pages' (ftx_look.MENU).
+        for link in re.findall(r'href="([^"/][^"]*)"', text):
             c.request("GET", f"/points/current/{link}")
             r = c.getresponse()
             assert r.status == 200 and r.read()

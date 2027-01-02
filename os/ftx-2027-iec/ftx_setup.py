@@ -3627,7 +3627,7 @@ class Wizard:
             card(
                 "<p>The MULE is configuring itself and will restart in a few "
                 "minutes. Then join this Wi-Fi and open "
-                f"<b>https://ots.{html.escape(deployment['domain'])}/setup/</b>, "
+                f"<b>https://{ftx_look.WEB}/setup/</b>, "
                 "signed in with your administrator password, to pick the area and "
                 "approve other MULEs.</p>"
                 f"<p>Wi-Fi <b>{html.escape(deployment['wifi']['ssid'])}</b>, with "
@@ -3734,7 +3734,7 @@ class Wizard:
                 )
                 + card(
                     ftx_again.way_back(
-                        f"ots.{body['deployment'].get('domain', DEFAULT_DOMAIN)}",
+                        ftx_look.WEB,
                         str(body["deployment"]["wifi"]["ssid"]),
                     )
                     + "<p>There you can set up another MULE, or radios.</p>"
@@ -3751,7 +3751,7 @@ class Wizard:
                 "finishes the join by itself once it is approved, so this page can "
                 "be closed.</p>"
             )
-            + card(ftx_again.way_back(f"ots.{DEFAULT_DOMAIN}")),
+            + card(ftx_again.way_back(ftx_look.WEB)),
             refresh=True,
             step=3,
         )
@@ -4454,11 +4454,8 @@ class Wizard:
         return page("Set up another MULE", note + body, link=SETUP_LINK)
 
     def told_host(self) -> str:
-        """Return the address people are given, this exercise's or the usual one."""
-        try:
-            return self.service_host()
-        except (OSError, ValueError, KeyError, TypeError):
-            return f"ots.{DEFAULT_DOMAIN}"
+        """Return the address people are given: the same on every MULE."""
+        return ftx_look.WEB
 
     def _heard_html(self, csrf: str) -> str:
         refused = refused_radios(self.conf) if self.conf else set()

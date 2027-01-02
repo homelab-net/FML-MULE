@@ -7,7 +7,7 @@
 <style>${style}</style>
 </head>
 <body>
-${marking}<header class="top">${brand}</header>
+${marking}<header class="top">${brand}${menu}</header>
 <main>
 <h1>${deployment_name}</h1>
 <p>You are connected to <b>${node_name}</b>. Nothing here uses the internet.</p>
@@ -16,9 +16,9 @@ radio, 911, or any emergency communications plan.</p>
 
 <section class="card">
 <h2>New here?</h2>
-<div class="next"><a class="button" href="http://go.${domain}/join.html">Join with your phone</a></div>
+<div class="next"><a class="button" href="/join.html">Join with your phone</a></div>
 <p class="hint">Your browser warns <b>once</b> that the connection is not private, because
-this network has its own certificate. Check that the address is <b>ots.${domain}</b>,
+this network has its own certificate. Check that the address is <b>${web}</b>,
 then continue. Stop at any other warning and ask the administrator.</p>
 </section>
 
@@ -32,20 +32,20 @@ then continue. Stop at any other warning and ask the administrator.</p>
 <h2>Ways to take part</h2>
 <details id="itak"><summary>iPhone or iPad</summary>
 <p>Use <b>iTAK</b>, already installed: there is no app store here. Then
-<a href="http://go.${domain}/join.html#iphone">join with your iPhone</a>.</p></details>
+<a href="/join.html#iphone">join with your iPhone</a>.</p></details>
 <details id="atak"><summary>Android phone or tablet</summary>
 <p>Use <b>ATAK</b>, already installed: there is no app store here. Then
-<a href="http://go.${domain}/join.html#android">join with your Android phone</a>. If
+<a href="/join.html#android">join with your Android phone</a>. If
 Android says this Wi-Fi has no internet, choose to stay connected.</p></details>
 <details id="wintak"><summary>Windows computer</summary>
 <p>Use <b>WinTAK</b>, already installed. Open
-<a href="http://go.${domain}/join.html">the join page</a> and choose <b>Joining with a
+<a href="/join.html">the join page</a> and choose <b>Joining with a
 computer</b>. The next page gives you your file and says where to open it.</p></details>
 <details id="browser"><summary>No TAK app: the browser map</summary>
 <p>It shows people on a map, and does less than a TAK app. Join first, then
-<a href="https://ots.${domain}/map?participant=1">open the browser map</a>. If it asks you
+<a href="/map?participant=1">open the browser map</a>. If it asks you
 to sign in, use the name and password from the page that gave you your file.</p>
-<p><a href="https://ots.${domain}/browser-check.html">Check whether this browser can show
+<p><a href="https://${web}/browser-check.html">Check whether this browser can show
 your location</a>.</p></details>
 <details id="radio"><summary>Your own Meshtastic radio</summary>
 <p>It carries short messages and your position when you are too far for this Wi-Fi.

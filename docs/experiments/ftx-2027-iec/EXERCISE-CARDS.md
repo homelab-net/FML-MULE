@@ -34,10 +34,11 @@ section 53). The teardown it ends with is `DEPLOYMENT-GUIDE.md` section 13.
    connected" when it warns there is no internet. iPhone: allow ATAK or iTAK
    "Local Network" access when asked.
 2. Point the camera at the second QR code, or open Safari or Chrome and go to
-   `http://go.ftx.lan` (or `http://mule.local`, which some Android phones cannot
-   open). Your browser says **once** that the connection is not
-   private. Check that the address is `ots.ftx.lan`, then continue. **Stop at any
-   other certificate warning** and ask the administrator.
+   `mule.local`. Your browser says **once** that the connection is not private.
+   Check that the address is `mule.local`, then continue. **Stop at any other
+   certificate warning** and ask the administrator. If `mule.local` does not open, go to
+   `http://go.ftx.lan`; the address is then `ots.ftx.lan`. If a page does not lead
+   you on, open **Menu** at its top.
    Select **Get your iTAK file** (or ATAK). Type your callsign and the exercise
    code: ______
 3. Your file downloads. Open it in your app:
@@ -205,7 +206,7 @@ Changing versions does not invalidate previously issued credentials.
    using [nominal cases N1–N9](BEARER-ACCEPTANCE.md).
 4. `http://status.ftx.lan/` on each node: every line green, clock plausible.
 5. Two test phones on different nodes see each other and exchange a chat.
-6. Leave the gateway radio connected. On `https://ots.ftx.lan/setup/`, open **Set
+6. Leave the gateway radio connected. On `https://mule.local/setup/`, open **Set
    up radios by USB**. Plug in the team's radios, one at a time or through a USB
    hub, tick them and press **Set up**. Unplug each when the page says **Ready**.
    Confirm delivery separately.

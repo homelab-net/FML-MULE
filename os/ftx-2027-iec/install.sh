@@ -1025,7 +1025,7 @@ if [ -e /usr/lib/systemd/system/avahi-daemon.service ] ||
   [ -e /lib/systemd/system/avahi-daemon.service ]; then
   units="$units avahi-daemon"
 else
-  say "avahi-daemon is not installed: mule.local does not open the start page on this node"
+  say "avahi-daemon is not installed: phones that look mule.local up by multicast DNS cannot open it on this node"
 fi
 # Each radio mesh link's association, by the distribution's own template unit
 # (os/config/systemd-units.template); ftx_mesh.py adds the link to bat0 once it
@@ -1092,7 +1092,7 @@ if [ "$STANDARD" -eq 1 ] && [ -s "$CONF/no-setup-wifi.txt" ]; then
   printf '  From a computer on the same network: ssh -L 9443:10.78.0.1:443 USER@THIS-NODE\n'
   printf '  and open https://localhost:9443/setup/ there.\n'
 elif [ "$STANDARD" -eq 1 ]; then
-  printf 'After a reboot, join the Wi-Fi below and open https://ots.ftx.lan/setup/\n'
+  printf 'After a reboot, join the Wi-Fi below and open https://mule.local/setup/\n'
   [ ! -e "$CONF/ap-open" ] ||
     printf 'It is OPEN until you set its password there: do that first, at once.\n'
   sed -n 's/^SETUP_/  /p' "$CONF/setup-wifi.txt"

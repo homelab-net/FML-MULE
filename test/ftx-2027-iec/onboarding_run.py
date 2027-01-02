@@ -51,6 +51,8 @@ from typing import Any
 #: Apple, "Requirements for trusted certificates in iOS 13 and macOS 10.15"
 #: (support 103769): a TLS server certificate must be valid 825 days or fewer.
 APPLE_MAX_DAYS = 825
+#: The address people are given (ftx_look.WEB).
+WEB = "mule.local"
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)"
 ANDROID = "Mozilla/5.0 (Linux; Android 16)"
 RECORDS = {"IPv4": 1, "IPv6": 28, "HTTPS": 65}
@@ -273,8 +275,8 @@ class Phone:
 def check_names(report: Report, domain: str, servers: list[str]) -> None:
     """Look up every name a person is told, the way an iPhone does."""
     for server in servers:
-        for name in ("go", "ots", "enroll"):
-            host, bad = f"{name}.{domain}", []
+        for host in (WEB, *(f"{n}.{domain}" for n in ("go", "ots", "enroll"))):
+            bad = []
             for label, record in RECORDS.items():
                 try:
                     code, answers = lookup(server, host, record)
@@ -343,9 +345,11 @@ def on_tak_already() -> bool:
     return any(r[2].endswith(f":{8089:04X}") and r[3] == "01" for r in rows)
 
 
-def check_certificates(report: Report, host: str) -> None:
+def check_certificates(
+    report: Report, host: str, ports: dict[str, int] = PORTS
+) -> None:
     """Check each certificate against what was typed."""
-    for label, port in PORTS.items():
+    for label, port in ports.items():
 
         def run(port: int = port) -> str:
             got = certificate(host, port)
@@ -390,10 +394,10 @@ def join_link(go: str, base: str) -> str:
     _, url, page = Browser(base).ask(go + "join.html")
     if not url.startswith("https://"):
         raise RuntimeError(f"the join page is not https: {url}")
-    link = re.search(r'class="button" href="([^"]+/join/)">Get your', page.decode())
+    link = re.search(r'class="button" href="([^"]*/join/)">Get your', page.decode())
     if not link:
         raise RuntimeError("the join page has no button to get a file")
-    return link[1]
+    return urllib.parse.urljoin(url, link[1])
 
 
 def map_file(base: str, go: str) -> str:
@@ -556,9 +560,22 @@ def clean_up(base: str, password: str, prefix: str) -> str:
     return ""
 
 
+def start_page(base: str) -> str:
+    """Type the one address people are given; its page leads to joining (B-115)."""
+    _, url, page = Browser(base).ask(f"http://{WEB}/")
+    if url != f"https://{WEB}/" or b"Start here" not in page:
+        raise RuntimeError(f"opened {url}")
+    if b'href="/join.html"' not in page or b"<summary>Menu" not in page:
+        raise RuntimeError("no way to join, or no menu")
+    return url
+
+
 def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
     """Two people, from the page on their phone to a message between them."""
-    base, go = f"https://ots.{domain}", f"http://go.{domain}/"
+    base, go = f"https://{WEB}", f"http://go.{domain}/"
+    report.attempt(
+        "the address people type opens the start page", lambda: start_page(base)
+    )
     prefix = f"run_{secrets.token_hex(3)}_"
     typed = [prefix + "ann", prefix + "bo"]
     made: dict[str, str] = {}
@@ -593,7 +610,7 @@ def onboard(report: Report, domain: str, password: str, folder: Path) -> None:
     def turn_on() -> str:
         exercise["before"] = shown_code(admin_page(base, password)[2])
         exercise["code"] = exercise["before"] or set_joining(base, password, True)
-        exercise["link"] = join_link(go, base)
+        exercise["link"] = join_link(f"{base}/", base)
         if not exercise["code"]:
             raise RuntimeError("no code is shown")
         return "already on" if exercise["before"] else "off before"
@@ -746,7 +763,8 @@ def main() -> int:
         check_internet_test(report, server)
     check_one_visit(report, servers)
     check_certificates(report, f"ots.{a.domain}")
-    note_warning(report, f"ots.{a.domain}")
+    check_certificates(report, WEB, {"web": PORTS["web"]})
+    note_warning(report, WEB)
     with tempfile.TemporaryDirectory() as folder:
         onboard(report, a.domain, password, Path(folder))
     failed = [r for r in report.rows if not r["ok"]]

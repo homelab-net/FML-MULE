@@ -14,6 +14,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "os" / "ftx-2027-iec"))
+import ftx_look  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location(
     "ftx_go", ROOT / "os" / "ftx-2027-iec" / "ftx_go.py"
 )
@@ -133,7 +136,8 @@ def test_an_iphone_passes_once_the_page_was_shown(ask: Ask) -> None:
     assert ask(APPLE, "CaptiveNetworkSupport")[:2] == (302, "http://10.77.0.1/welcome")
     status, _, body = ask("/welcome", IPHONE)
     # That window cannot open https with this certificate: it only says where to go.
-    assert status == 200 and b"<b>go.ftx.lan</b>" in body and b"<b>Done</b>" in body
+    assert status == 200 and b"<b>mule.local</b>" in body and b"<b>Done</b>" in body
+    assert b"<b>go.ftx.lan</b>" in body and b"<nav" not in body
     assert b"href" not in body
     status, _, body = ask(APPLE, "CaptiveNetworkSupport")
     assert status == 200 and b"<TITLE>Success</TITLE>" in body
@@ -193,8 +197,37 @@ def test_setup_mode_tells_the_address_and_lets_the_phone_through(
 ) -> None:
     bench.marker.touch()
     status, _, body = ask("/welcome", ANDROID)
-    assert status == 200 and b"https://ots.ftx.lan/setup/" in body
+    assert status == 200 and b"https://mule.local/setup/" in body
+    assert b"https://ots.ftx.lan/setup/" in body  # should that name not open
     assert ask(GOOGLE, ANDROID)[0] == 204
+
+
+def test_the_start_page_says_what_is_next_and_sends_nobody_on(
+    ask: Ask, bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """mule.local opens it, for everyone (Program Owner, 2027-01-01)."""
+    seen = {"server": True, "tak": "never"}
+    monkeypatch.setattr(bench.go, "phone", lambda _address: dict(seen))
+
+    def home() -> str:
+        status, to, body = ask("/home", IPHONE)
+        assert status == 200 and not to
+        page = body.decode()
+        assert "does <b>not</b> replace your radio or 911" in page
+        for path, name in ftx_look.MENU:
+            assert page.count(f'<a href="{path}">{name}</a>') == 2  # menu and list
+        return page.split("Everything on this MULE")[0]
+
+    assert 'class=button href="/join.html"' in home()
+    for tak, said in (
+        ("on", "is on TAK"),
+        ("recent", "is on TAK"),
+        ("before", "joined"),
+    ):
+        seen["tak"] = tak
+        assert 'class=button href="/map?participant=1"' in home() and said in home()
+    seen["server"] = False
+    assert "TAK is not answering" in home() and "Try again" in home()
 
 
 def test_the_common_page_redirects(ask: Ask, bench: Bench) -> None:

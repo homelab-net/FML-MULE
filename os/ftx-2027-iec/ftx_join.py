@@ -20,6 +20,7 @@ import secrets
 from collections.abc import Callable
 from pathlib import Path
 
+import ftx_look
 from ftx_durable import publish_record
 
 #: Capitals and digits, with none that read alike (no I, O, 0 or 1).
@@ -177,8 +178,8 @@ def invite(
     else:
         # After the #, so the code is in no request and no log (FROM_CARD).
         join = (
-            (draw(f"https://ots.{domain}/join/#code={code}") or missing)
-            + f"<p>Or go to <b>http://go.{safe}</b><br>Exercise code "
+            (draw(f"https://{ftx_look.WEB}/join/#code={code}") or missing)
+            + f"<p>Or go to <b>{ftx_look.WEB}</b><br>Exercise code "
             f"<code>{shown(code)}</code></p>"
         )
     return (
@@ -195,8 +196,10 @@ def invite(
         f"{card_steps()}"
         "<p class=note>The browser warns <b>once</b> that the connection is not "
         "private, because this network has its own certificate. Check that the "
-        f"address is <b>ots.{safe}</b>, then continue. Stop at any other warning and "
-        "ask the administrator.</p>"
+        f"address is <b>{ftx_look.WEB}</b>, then continue. Stop at any other warning "
+        "and ask the administrator.</p><p class=note>If "
+        f"<b>{ftx_look.WEB}</b> does not open on a phone, go to "
+        f"<b>http://go.{safe}</b> there. The address is then <b>ots.{safe}</b>.</p>"
     )
 
 

@@ -34,7 +34,7 @@ import ftx_setup as setup  # noqa: E402
 
 EXAMPLES = ROOT / "os/ftx-2027-iec/examples"
 WWW = "var/lib/fml-ftx/www"
-ORIGIN = "https://ots.ftx.lan"
+ORIGIN = f"https://{ftx_look.WEB}"
 
 #: WCAG 2.2 success criterion 1.4.3, Contrast (Minimum), level AA: "a contrast
 #: ratio of at least 4.5:1", and for large text "at least 3:1". Large is "at least
@@ -163,8 +163,17 @@ def pages(files: dict[str, bytes]) -> dict[str, tuple[str, bytes]]:
         "welcome, iPhone": ("/welcome", welcome(ftx_go.CLOSE)),
         "welcome, Android": ("/welcome", welcome(ftx_go.STAY)),
         "welcome, kept": ("/stay", welcome(ftx_go.KEPT)),
-        "not set up yet": ("/welcome", ftx_go.setup_mode_page("ots.ftx.lan").encode()),
+        "not set up yet": (
+            "/welcome",
+            ftx_go.setup_mode_page(ftx_look.WEB, "ots.ftx.lan").encode(),
+        ),
         "joining not ready": ("/join.html", ftx_go.away_page().encode()),
+        "start page, new": ("/", ftx_go.home_page(server=True, tak="never").encode()),
+        "start page, on TAK": ("/", ftx_go.home_page(server=True, tak="on").encode()),
+        "start page, no TAK": (
+            "/",
+            ftx_go.home_page(server=False, tak="never").encode(),
+        ),
         "on TAK already": ("/", ftx_go.choice_page("ots.ftx.lan").encode()),
         "join, iPhone": ("/join.html#iphone", files["/join.html"]),
         "join, Android": ("/join.html#android", files["/join.html"]),

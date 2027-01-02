@@ -41,7 +41,6 @@ pytestmark = pytest.mark.skipif(
 #: OpenTAKServer-UI's own pages at the pinned commit (patch-ots-map.mjs,
 #: upstreamCommit), src/routes.tsx and src/App.tsx, but the map.
 OTS_PAGES = (
-    "/",
     "/login",
     "/404",
     "/dashboard",
@@ -69,6 +68,7 @@ OTS_PAGES = (
 )
 VIDEO_PAGES = ("/video_streams", "/video_recordings")
 UI = b"<!doctype html><title>OpenTAKServer</title>"
+MENU = b'<script src="/map-menu.js" defer></script>'
 ADMIN = "ftxots=1"
 
 
@@ -252,6 +252,52 @@ def test_a_participant_is_sent_from_every_opentakserver_page_to_ours(
     assert nginx.get("/map?participant=1")[::2] == (200, UI)
     assert nginx.get("/assets/app.js")[0] == 200
     assert nginx.get("/join.html")[::2] == (200, b"ours: join")
+
+
+def test_mule_local_serves_everything_ots_does(nginx: Nginx) -> None:
+    """One address for setup, the map and video (Program Owner, 2027-01-01)."""
+    web = "mule.local"
+    assert nginx.get("/join.html", host=web)[::2] == (200, b"ours: join")
+    assert nginx.get("/map?participant=1", host=web)[0] == 200
+    assert nginx.get("/dashboard", host=web)[:2] == (302, "https://mule.local/join/")
+    assert nginx.get("/dashboard", ADMIN, host=web)[::2] == (200, UI)
+    # Its start page is ftx_go.py's; without that service, still a page of ours.
+    for name in (web, "ots.ftx.lan"):
+        assert nginx.get("/", host=name)[:2] == (302, f"https://{name}/join.html")
+        # The menu's two places that belong to the node whose Wi-Fi this is.
+        places = (302, "http://go.ftx.lan/points/current/")
+        assert nginx.get("/places", host=name)[:2] == places
+        health = (302, "http://go.ftx.lan/index.html")
+        assert nginx.get("/health", host=name)[:2] == health
+    # Typed without https, and the menu on a page that came without it.
+    for page, to in (
+        ("/", "/"),
+        ("/join.html", "/join.html"),
+        ("/map?participant=1", "/map?participant=1"),
+        ("/setup/", "/setup/"),
+    ):
+        got = nginx.get(page, host=web, secure=False)[:2]
+        assert got == (302, f"https://mule.local{to}"), page
+    # A phone that came by the other name may be one that cannot open .local.
+    for page in ("/map", "/setup/"):
+        where = nginx.get(page, host="go.ftx.lan", secure=False)[1]
+        assert where.startswith("https://ots.ftx.lan/"), page
+    nginx.setup_mode.touch()
+    for page in ("/", "/join.html", "/no-page"):
+        where = nginx.get(page, host=web, secure=False)[1]
+        assert where in ("https://mule.local/setup/", "https://mule.local/join.html")
+        assert nginx.get(page, host=web)[:2] == (302, "https://mule.local/setup/")
+
+
+def test_only_the_map_page_gets_the_menu(nginx: Nginx) -> None:
+    """OpenTAKServer's page has no menu of ours, so nginx adds one (map-menu.js)."""
+    index = nginx.tmp / "ui" / "index.html"
+    index.write_bytes(b"<html><body>map</body></html>")
+    got = nginx.get("/map?participant=1")[2]
+    assert got == b"<html><body>map" + MENU + b"</body></html>"
+    assert MENU not in nginx.get("/dashboard", ADMIN)[2]
+    (nginx.tmp / "www" / "map-menu.js").write_text("// menu")
+    assert nginx.get("/map-menu.js")[::2] == (200, b"// menu")
 
 
 #: OpenTAKServer-UI's router matches a path whatever its case, with more after it or

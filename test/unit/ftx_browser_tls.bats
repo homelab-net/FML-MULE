@@ -48,6 +48,25 @@ setup() {
   [ ! -e "$ca/ftx-browser" ]
 }
 
+# Program Owner, 2027-01-01: people are given mule.local, for everything.
+@test "a browser leaf names mule.local too, and renew replaces one that does not" {
+  named() { openssl verify -CAfile "$ca/ca.pem" -verify_hostname "$1" "$ca/ftx-browser/server.pem"; }
+  leaf_ending_in 80
+  run named mule.local
+  [ "$status" -ne 0 ]
+  # A standby that takes over with an older copy still serves it.
+  run sh "$helper" select "$ca" "$host"
+  [ "$status" -eq 0 ]
+  run sh "$helper" renew "$ca" "$host"
+  [ "$status" -eq 0 ]
+  named mule.local
+  named "$host"
+  cp "$ca/ftx-browser/server.pem" "$ca/kept.pem"
+  run sh "$helper" renew "$ca" "$host"
+  [ "$status" -eq 0 ]
+  cmp "$ca/kept.pem" "$ca/ftx-browser/server.pem"
+}
+
 # A pair as an earlier issue made it, but ending in DAYS days.
 leaf_ending_in() {
   mkdir -p "$ca/ftx-browser"
