@@ -313,11 +313,22 @@ apt_update() {
   ! printf '%s' "$said" | grep -q "^E: "
 }
 
-# On a weak internet link one connection can slow to almost nothing and stay there,
-# while a new one is fast: give up below 20 kB/s for 20 s, and try again (BB-195).
+# download FILE ADDRESS [SECONDS]. On a weak internet link one connection can slow to
+# almost nothing and stay there, while a new one is fast: below 30 kB/s for 10 s, go on
+# from there on a new one (BB-195). With no progress three times, or after 30 minutes,
+# it gives up.
 download() {
-  curl -fsSL --connect-timeout 15 --speed-limit 20000 --speed-time 20 \
-    --retry 5 --retry-delay 2 --retry-all-errors -o "$1" "$2"
+  rm -f "$1"
+  until=$((SECONDS + ${3:-1800})) stuck=0 had=0
+  while [ "$stuck" -lt 3 ] && [ "$SECONDS" -lt "$until" ]; do
+    curl -fsSL --connect-timeout 15 --speed-limit 30000 --speed-time 10 -C - -o "$1" "$2" && return 0
+    have=$(stat -c %s "$1" 2>/dev/null || echo 0)
+    if [ "$have" -gt "$had" ]; then stuck=0; else stuck=$((stuck + 1)); fi
+    had=$have
+    sleep "${RETRY_WAIT:-2}"
+  done
+  echo "install.sh: could not download ${2##*/}. Check the internet, then run the same line again." >&2
+  return 1
 }
 
 # The node works without the pictures, so this never stops an install, and it does
@@ -329,7 +340,7 @@ icons() {
     cp "$KIT/iconsets.sqlite" "$tmp/iconsets.sqlite" || true
   else
     download "$tmp/iconsets.sqlite" \
-      "https://github.com/brian7704/OpenTAKServer-Installer/raw/$ICONS_COMMIT/iconsets.sqlite" || true
+      "https://github.com/brian7704/OpenTAKServer-Installer/raw/$ICONS_COMMIT/iconsets.sqlite" 300 || true
   fi
   if echo "$ICONS_SHA256  $tmp/iconsets.sqlite" | sha256sum --check --status 2>/dev/null; then
     install -m 0644 "$tmp/iconsets.sqlite" "$PREFIX/iconsets.sqlite"
