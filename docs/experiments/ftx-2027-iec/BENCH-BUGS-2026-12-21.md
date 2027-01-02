@@ -89,6 +89,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-195 | Blocking | On a fresh card the setup page never opened |
 | [x] | BB-196 | Serious | The one-line install stopped while a fresh Debian updated itself |
 | [x] | BB-197 | Minor | Places came without one of their lists |
+| [x] | BB-199 | Serious | A power cut or Stop threw a map download away |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1541,3 +1542,16 @@ and "7 h ago" beside their names.
 - **Fix:** the address where they are now, in Overture's own storage.
 - **Retest:** the new address answers for the release in force. All the Places' newest file was
   not a PMTiles file that day; the other lists stood in, and the page says so.
+
+## BB-199: A power cut or Stop threw a map download away
+
+- **What the person would see:** hours into a map download the power goes. After the start the
+  setup page says "No maps on this MULE yet" and nothing of the download. Starting it again
+  deletes what had come. "Stop (finished tiles are kept)" had no way to go on either.
+- **Evidence:** a virtual node set up from a blank card, 0.2 GB into its first map (SIMULATED).
+- **Cause:** the plan was kept in memory only, and a new plan has a new name.
+- **Fix:** the plan is kept in a file until its maps are handed over (`ftx_unfinished.py`).
+  The MULE goes on by itself after a start and when internet comes back; after Stop, with
+  **Go on with the map pull**. The same area again keeps what came; another area says what
+  it deletes.
+- **Retest:** `test_ftx_unfinished.py`; then a power cut on the virtual node.
