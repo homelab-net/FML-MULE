@@ -141,3 +141,12 @@ def test_two_mission_files_with_one_name_are_both_on_disk(tmp_path: Path) -> Non
         stored = tmp_path / f"{hashlib.sha256(data).hexdigest()}.jpg"
         assert stored.read_bytes() == data
     assert len(list(tmp_path.iterdir())) == 2
+
+
+def test_the_server_starts_without_downloading_anything() -> None:
+    """BB-195: it waited for GitHub before it answered, without a time limit."""
+    (_old, fetch), (_old2, read) = files.ICONS
+    assert "requests" not in fetch + read
+    installer = (SCRIPT.parent / "install.sh").read_text("utf-8")
+    assert "$PREFIX/iconsets.sqlite" in installer and "PREFIX=/opt/fml-ftx" in installer
+    assert "/opt/fml-ftx/iconsets.sqlite?mode=ro" in read

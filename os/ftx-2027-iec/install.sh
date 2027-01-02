@@ -58,6 +58,10 @@ PYTAK_VERSION=7.6.1
 MEDIAMTX_VERSION=1.23.0
 MEDIAMTX_SHA256_X86_64=cd82c51ba450f2a495a54e3a2780c63cfe06fc2686ef453171b71759f1c30bbc
 MEDIAMTX_SHA256_AARCH64=012019f4a4b63f3b6a0fded157ec849b0731e16a650e074ce0111f6769dbb8ef
+# OpenTAKServer's marker pictures, which it would fetch itself at its first start
+# and make the setup page wait for (BB-195). From its own installer's repository.
+ICONS_COMMIT=60db00e1ac40d9ee0182a0c029ac329e9bb73921
+ICONS_SHA256=7733ac2d1959d2ab68b1e23d5b886b2847a5551f121110be59e6ef9a0299ce3a
 # An offline rebuild kit (ftx_freeze.py kit; Program Owner, 2026-12-18): when
 # set, every download above comes from the kit instead of the internet, still
 # checked against the same versions and hashes.
@@ -292,6 +296,24 @@ ots_patch() {
   "$PREFIX/ots-venv/bin/python" "$HERE/patch-ots-video.py" "$site"
   find "$site" "$HERE/patch-ots-position.py" "$HERE/patch-ots-files.py" "$HERE/patch-ots-video.py" -type f -name '*.py' -exec sha256sum {} + >"$sums.new"
   mv "$sums.new" "$sums"
+}
+
+# The node works without the pictures, so this never stops an install, and it does
+# not run during a takeover (--configure).
+icons() {
+  [ "$OFFLINE" -eq 0 ] || return 0
+  echo "$ICONS_SHA256  $PREFIX/iconsets.sqlite" | sha256sum --check --status 2>/dev/null && return 0
+  if [ -n "$KIT" ]; then
+    cp "$KIT/iconsets.sqlite" "$tmp/iconsets.sqlite" || true
+  else
+    curl -fsSL --connect-timeout 10 --max-time 60 --retry 2 -o "$tmp/iconsets.sqlite" \
+      "https://github.com/brian7704/OpenTAKServer-Installer/raw/$ICONS_COMMIT/iconsets.sqlite" || true
+  fi
+  if echo "$ICONS_SHA256  $tmp/iconsets.sqlite" | sha256sum --check --status 2>/dev/null; then
+    install -m 0644 "$tmp/iconsets.sqlite" "$PREFIX/iconsets.sqlite"
+  else
+    echo "install.sh: no marker pictures for the browser map; run this again with internet to get them" >&2
+  fi
 }
 
 # Whether the gateway's certificate can stay: from this CA, good for another
@@ -634,6 +656,7 @@ if [ "$("$PREFIX/bin/mediamtx" --version 2>/dev/null)" != "v$MEDIAMTX_VERSION" ]
   tar -xzf "$tmp/mediamtx.tgz" -C "$tmp" mediamtx
   install -m 0755 "$tmp/mediamtx" "$PREFIX/bin/mediamtx"
 fi
+icons
 if [ -n "$MAPS" ]; then
   for f in "$MAPS"/*.mbtiles; do
     [ -e "$f" ] || continue

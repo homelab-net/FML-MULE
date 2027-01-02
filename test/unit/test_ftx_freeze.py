@@ -56,6 +56,7 @@ def test_the_kit_holds_what_install_sh_reads_from_it() -> None:
             assert re.fullmatch(r"[0-9a-f]{64}", digest) and digest in INSTALL
         assert f"martin-{arch}-unknown-linux-gnu.tar.gz" in names
     assert '"$KIT/martin-$ARCH-unknown-linux-gnu.tar.gz"' in INSTALL
+    assert '"$KIT/iconsets.sqlite"' in INSTALL and "iconsets.sqlite" in names
     assert '"$KIT/$FTX_UI.zip"' in INSTALL
     assert '--find-links "$KIT/wheels"' in INSTALL
     assert '--find-links "$KIT/wheels-lora"' in INSTALL
