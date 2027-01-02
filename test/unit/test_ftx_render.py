@@ -2053,3 +2053,10 @@ def test_a_maps_tilejson_names_the_address_phones_use(tmp_path: Path) -> None:
     assert not re.search(
         r"location ~ \"\^/tiles/\(\[a-z0-9\]\[a-z0-9-\]\{0,40\}\)\$", snippet
     )
+
+
+def test_names_are_answered_on_an_address_that_comes_late() -> None:
+    """BB-200: with bind-interfaces a phone got an address and no names."""
+    text = (ROOT / "os/ftx-2027-iec/templates/dnsmasq.conf").read_text()
+    set_ = [x for x in text.splitlines() if x.startswith("bind-")]
+    assert set_ == ["bind-dynamic"]

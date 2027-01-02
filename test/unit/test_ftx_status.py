@@ -543,3 +543,12 @@ def test_it_runs_where_install_sh_puts_it(tmp_path: Path, role: str) -> None:
     found = json.loads((tmp_path / "out/status.json").read_text())
     assert ("extras" in found) is (role == "authority")
     assert bool(found["checks"]) is (role == "access")
+
+
+def test_names_need_an_answer_on_the_nodes_own_address() -> None:
+    """Dnsmasq ran, but not on the node's address: phones got no names (BB-200)."""
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+        assert st.names_answered("127.0.0.1", lambda: "ok", port)() == "ok"
+        assert st.names_answered("127.0.0.1", lambda: "bad", port)() == "bad"
+    assert st.names_answered("127.0.0.1", lambda: "ok", port)() == "bad"

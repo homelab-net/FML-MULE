@@ -91,6 +91,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-197 | Minor | Places came without one of their lists |
 | [x] | BB-198 | Minor | Operations knew no other MULE when a cable joins them |
 | [x] | BB-199 | Serious | A power cut or Stop threw a map download away |
+| [x] | BB-200 | Serious | After a start, a MULE's Wi-Fi may answer no names |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1567,3 +1568,17 @@ and "7 h ago" beside their names.
   **Go on with the map pull**. The same area again keeps what came; another area says what
   it deletes.
 - **Retest:** `test_ftx_unfinished.py`; then a power cut on the virtual node.
+
+## BB-200: After a start, a MULE's Wi-Fi may answer no names
+
+- **What the person would see:** a phone joins the second MULE's Wi-Fi and gets an address, but
+  `mule.local`, the join page and every other name fail until that MULE starts again. Its
+  status page says "Addresses and names for phones: OK".
+- **Evidence:** `onboarding_run.py` on two virtual nodes, 5 of 41 steps (SIMULATED). dnsmasq
+  listened on 127.0.0.1 only: it started 3 s before br0 got 10.77.0.2. Both real nodes
+  listened on their own address when looked at the same day.
+- **Cause:** `bind-interfaces` takes the addresses there are at the start. The check looked
+  only whether the program runs.
+- **Fix:** `bind-dynamic`, and the check asks on the node's own address.
+- **Retest:** the two tests. On the virtual node, no names after 2 of 2 starts without the fix,
+  names after 3 of 3 with it (SIMULATED).
