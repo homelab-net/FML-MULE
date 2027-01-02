@@ -87,6 +87,7 @@ them. A **minor** one is an annoyance.
 | [x] | BB-193 | Minor | The onboarding test called two correct refusals faults |
 | [x] | BB-194 | Serious | A LoRa radio left at low power counted as set up |
 | [x] | BB-195 | Blocking | On a fresh card the setup page never opened |
+| [x] | BB-196 | Serious | The one-line install stopped while a fresh Debian updated itself |
 | [ ] | BB-93 | Minor | A starting point taken off the list may stay on an iPhone |
 | [x] | BB-98 | Serious | An Android phone shows up under a name nobody knows |
 | [ ] | BB-99 | Serious | The Android steps name a menu that ATAK does not have |
@@ -1517,3 +1518,13 @@ and "7 h ago" beside their names.
   it. OpenTAKServer only reads that copy. The offline kit holds it too.
 - **Retest:** `test_the_server_starts_without_downloading_anything` and
   `ftx_install_icons.bats`, which fail without the fix, and the same fresh install again.
+
+## BB-196: The one-line install stopped while a fresh Debian updated itself
+
+- **What the person would see:** "Could not get lock /var/lib/apt/lists/lock. It is held by
+  process 829 (apt-get)", and nothing installed. The same line worked two minutes later.
+- **Evidence:** two virtual nodes from an untouched Debian 13 image, 2027-01-02.
+- **Cause:** Debian updates its own packages just after its first start, and apt-get stops at
+  once when another one is running.
+- **Fix:** `bootstrap.sh` and `install.sh` say that they wait, for up to 10 minutes.
+- **Retest:** `ftx_install_apt.bats`, which fails without the fix.

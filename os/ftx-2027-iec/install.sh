@@ -298,6 +298,21 @@ ots_patch() {
   mv "$sums.new" "$sums"
 }
 
+# Debian updates itself just after its first start, and apt stops at once while it does
+# (BB-196). apt-get(8) can wait for dpkg's lock, but "update" does not wait for its own.
+apt_update() {
+  tries=0
+  until said=$(LC_ALL=C apt-get update -q 2>&1); do
+    printf '%s' "$said" | grep -q "Could not get lock" || break
+    [ "$tries" -lt 60 ] || break
+    [ "$tries" -gt 0 ] || echo "Debian is updating itself. Waiting for it, up to 10 minutes."
+    tries=$((tries + 1))
+    sleep "${APT_WAIT:-10}"
+  done
+  printf '%s\n' "$said"
+  ! printf '%s' "$said" | grep -q "^E: "
+}
+
 # The node works without the pictures, so this never stops an install, and it does
 # not run during a takeover (--configure).
 icons() {
@@ -397,9 +412,9 @@ if [ "$STANDARD" -eq 1 ]; then
   # ftx_hardware.py asks iw which adapter can make the setup Wi-Fi. A kit has
   # installed it already; with no network it goes by the parts it knows.
   if [ -z "$KIT" ] && ! command -v iw >/dev/null 2>&1; then
-    apt-get update -q || true
+    apt_update || true
     # One package list a line: ftx_freeze.py reads the names from here for the kit.
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -q iw ||
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q iw ||
       printf 'iw could not be installed: going by the parts already known\n' >&2
   fi
   python3 "$HERE/ftx_setup.py" setup-mode --conf "$CONF"
@@ -439,8 +454,8 @@ esac
 if [ "$OFFLINE" -eq 0 ]; then
   # With a kit, the packages were installed from its debs/ and apt has no
   # network to update from; installing what is installed needs none.
-  [ -n "$KIT" ] || apt-get update -q
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3 python3-yaml \
+  [ -n "$KIT" ] || apt_update
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q python3 python3-yaml \
     python3-venv python3-qrcode python3-pil curl ca-certificates openssl unzip nginx
 fi
 
@@ -669,10 +684,10 @@ fi
 if [ "$SOFT_ROLE" = authority ]; then
   say "OpenTAKServer $OTS_VERSION"
   if [ "$OFFLINE" -eq 0 ]; then
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql postgis \
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q postgresql postgis \
       rabbitmq-server python3-dev gcc libnginx-mod-stream
     PG=$(pg_config --version | grep -oE '[0-9]+' | head -1)
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -q "postgresql-$PG-postgis-3"
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q "postgresql-$PG-postgis-3"
   fi
   PG=$(pg_config --version | grep -oE '[0-9]+' | head -1)
   id ots >/dev/null 2>&1 || useradd --system --home-dir "$OTS_HOME" --create-home \
@@ -988,7 +1003,7 @@ fi
 
 say "network and services"
 [ "$OFFLINE" -eq 1 ] ||
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q hostapd dnsmasq rfkill iw chrony \
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q hostapd dnsmasq rfkill iw chrony \
     wpasupplicant batctl iproute2 nftables usbmuxd avahi-daemon mumble-server
 no_cloud_init
 # Keep NetworkManager (Raspberry Pi OS default) off the interfaces networkd owns.
