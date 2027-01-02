@@ -21,6 +21,7 @@ life-safety communications.
 | [FINAL-SPRINT-RESULT.md](FINAL-SPRINT-RESULT.md) | What the sprint built, the checks and their results, the decisions for the Program Owner, and the steps for the local session. |
 | [VALIDATION-TEST.md](VALIDATION-TEST.md) | The validation test of the final sprint on real equipment, parts A to G, steps V-1 onwards, and what each step covers. `test/ftx-2027-iec/validate.py` runs, watches and reports it. |
 | [FRESH-CARD-REHEARSAL.md](FRESH-CARD-REHEARSAL.md) | A run for the desktop session: two blank Debian 13 virtual machines set up as MULEs from the one line, the area and its maps, ATAK in the emulator and synthetic phones, the Operations page, then the teardown. `SIMULATED` only. |
+| [OPERATIONS-PICKUP.md](OPERATIONS-PICKUP.md) | Where the Operations branch stood when a cloud session handed it back to the desktop lab session on 2027-01-02, and what is left. |
 | [FULL-DESIGN-GAPS.md](FULL-DESIGN-GAPS.md) | What the full design has and this track does not, read against the CONOPS on 2026-12-28, in a proposed order of work. |
 | [BENCH-CHECKLIST.md](BENCH-CHECKLIST.md) | One page for the first real-hardware session: what to bring, the order of the tests, and what to send back after each. |
 | [VOICE-BENCH.md](VOICE-BENCH.md) | Stretch goal: the first bench test of push-to-talk voice in ATAK, on one phone and a PC. |
