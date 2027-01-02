@@ -717,4 +717,5 @@ def steps(
     body += '<script src="/phone-check.js"></script>'
     if password:
         body += BROWSER.format(name=html.escape(name), password=html.escape(password))
-    return body + WARNING
+    # Whoever got a file from the administrator never saw the join form.
+    return body + f"<p class=note>{ftx_look.NOTICE}</p>" + WARNING

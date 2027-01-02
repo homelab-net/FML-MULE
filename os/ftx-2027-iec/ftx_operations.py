@@ -401,6 +401,8 @@ class Collector:
         self.last_people: list[dict[str, Any]] | None = None
         self.last_alerts: list[dict[str, Any]] | None = None
         self.read_at: float | None = None
+        #: The node whose Wi-Fi each person was last seen on, since this started.
+        self.was_on: dict[str, str] = {}
         #: Wall clock less the time since boot: changes only when the clock is set.
         self.offset: float | None = None
 
@@ -472,6 +474,7 @@ class Collector:
         fresh = self.read_database(now, mono)
         people = with_lora(self.last_people or [], load(HEARD))
         wifi = on_wifi(load(ftx_where.PHONES), mono)
+        self.was_on = {**self.was_on, **wifi}
 
         def age(at: float | None) -> float | None:
             return None if at is None else max(0.0, now - at)
@@ -512,6 +515,7 @@ class Collector:
                     "point": p["point"],
                     "point_age": age(p["placed"]),
                     "wifi": wifi.get(p["uid"]),
+                    "was_on": self.was_on.get(p["uid"]),
                 }
                 for p in people
             ],

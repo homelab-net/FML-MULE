@@ -372,6 +372,21 @@ def cut_off(
     ]
 
 
+def standby_rows(
+    node: dict[str, Any], links: list[dict[str, str]]
+) -> list[dict[str, str]]:
+    """Return what the standby says about a takeover (B-116); elsewhere nothing."""
+    if node.get("role") == "authority" or not (
+        node.get("lora") and PULL_TIMER.exists()
+    ):
+        return []
+    import ftx_failover
+    import ftx_standby
+
+    gone = any(x["state"] == "bad" for x in links)
+    return ftx_standby.rows(gone, listening=ftx_failover.gateway_listening_since())
+
+
 #: Written by the LoRa gateway's ExecStopPost when systemd stopped it because it
 #: stood still or its radio stopped answering (BB-121; fml-lora-gw.py note_stop).
 GW_STOPPED = Path("/var/lib/fml-ftx/gw/stopped.json")
@@ -791,6 +806,7 @@ def main(argv: list[str]) -> int:
     flags = output([VCGENCMD, "get_throttled"])
     results += power_row(flags) + temperature_row(thermometer(), flags)
     links = link_checks(peers(node))
+    results = standby_rows(node, links) + results
     results += cut_off(node, links) + mesh_state(node) + links
     if node.get("lora"):
         results += gateway_stops() + radio_hears(node)

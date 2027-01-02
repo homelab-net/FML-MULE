@@ -78,7 +78,17 @@ def aged(summary: dict[str, Any], mono: float) -> dict[str, Any]:
         ]
 
     lists = ("people", "emergencies", "mules", "links")
-    return {**summary, **{k: grow(summary[k]) for k in lists}, "late": late}
+    grown = {k: grow(summary[k]) for k in lists}
+    # An emergency is also a sign of life: its sender was heard then.
+    for e in grown["emergencies"]:
+        uid = who(e, grown["people"])
+        grown["people"] = [
+            {**p, "age": min(e["latest_age"], p["age"] or e["latest_age"])}
+            if p["uid"] == uid and e["latest_age"] is not None
+            else p
+            for p in grown["people"]
+        ]
+    return {**summary, **grown, "late": late}
 
 
 def stale(s: dict[str, Any]) -> bool:
@@ -190,10 +200,14 @@ def nowhere_line(e: dict[str, Any], s: dict[str, Any]) -> str:
     """Say what is known of where someone is who sent no position."""
     uid = who(e, s["people"])
     p = next((p for p in s["people"] if p["uid"] == uid), None)
-    if p is None or p["age"] is None:
-        return "Position unknown."
-    by = f" on the Wi-Fi of {p['wifi']}" if p["wifi"] else ""
-    return f"Position unknown. Last heard {ago(p['age'])} ago{by}."
+    if p and p["wifi"]:
+        return f"Position unknown. On the Wi-Fi of {p['wifi']}: start looking there."
+    if p and p["was_on"]:
+        return (
+            f"Position unknown. Last on the Wi-Fi of {p['was_on']}: start looking "
+            "there."
+        )
+    return "Position unknown. Ask by voice radio who saw them last."
 
 
 def last_read(s: dict[str, Any]) -> str:

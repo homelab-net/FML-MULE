@@ -49,7 +49,7 @@ def person(name: str, age: float | None, **more: Any) -> dict[str, Any]:  # noqa
     usual: dict[str, Any] = {"user": name.lower(), "blocked": False, "web": False}
     usual |= {"never": False, "lora_age": None, "wifi": "mule-1", "point": None}
     row = {"uid": name, "callsign": name, "age": age, "point_age": age, **usual}
-    return {**row, **more}
+    return {**row, "was_on": (row | more)["wifi"], **more}
 
 
 def link(kind: str, state: str = "ok", **more: Any) -> dict[str, Any]:  # noqa: ANN401

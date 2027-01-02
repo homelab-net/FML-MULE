@@ -467,7 +467,8 @@ def summary(**more: Any) -> dict[str, Any]:  # noqa: ANN401
 def raised(age: float, who: str = "BRAVO") -> dict[str, Any]:
     """Build one emergency of the summary."""
     times = {"raised_age": age, "latest_age": age}
-    return {"uid": who, "callsign": who, "kind": "911 Alert", "point": None, **times}
+    row = {"uid": who, "sender": who, "callsign": who, "kind": "911 Alert"}
+    return {**row, "point": None, **times}
 
 
 def test_all_clear_needs_everything_read_and_good() -> None:

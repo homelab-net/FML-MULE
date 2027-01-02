@@ -497,3 +497,13 @@ def test_a_synthetic_phone_follows_the_path_from_the_form_to_the_layers(
     assert told["tak"] == "on" and told["position"] and told["map"] and told["layers"]
     # 4. is the person's: the page asks them to say that someone answered.
     assert "Someone answered" in page
+
+
+def test_the_notice_says_what_administrators_see_before_the_join_button() -> None:
+    page = su.ftx_join.form("once")
+    notice = page.index("Administrators can see where you are")
+    assert notice < page.index("<button class=primary>Join")
+    for part in ("text of private messages", "who you message", "30 days"):
+        assert part in page
+    # A file from the administrator skips that form: the steps say it too.
+    assert su.ftx_join.ftx_look.NOTICE in su.ftx_person.steps("t", "someone")

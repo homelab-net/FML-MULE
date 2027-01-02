@@ -257,6 +257,13 @@ STATES = {"done": "done", "now": "next", "stop": "not working", "": "not yet"}
 STOPS = ("This Wi-Fi", "TAK app", "On the map")
 
 
+#: Said beside every way in (Program Owner, 2027-01-01, with the Operations page).
+NOTICE = (
+    "Administrators can see where you are, when you were last heard, which MULE you "
+    "are on, your pins and who you message. They can also get the text of private "
+    "messages. Kept 30 days after the exercise."
+)
+
 BRAND = f"<span class=brand>{MARK}{PRODUCT}</span>"
 
 

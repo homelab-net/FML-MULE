@@ -94,6 +94,29 @@ def metres(a: Point, b: Point) -> float:
     return 2 * 6_371_000 * math.asin(math.sqrt(half))
 
 
+COMPASS = ("north", "northeast", "east", "southeast", "south", "southwest", "west")
+
+
+def direction(a: Point, b: Point) -> str:
+    """Say in which direction b is from a."""
+    east = (b[1] - a[1]) * math.cos(math.radians(a[0]))
+    turn = math.degrees(math.atan2(east, b[0] - a[0])) % 360
+    return (*COMPASS, "northwest")[round(turn / 45) % 8]
+
+
+def where_line(place: Point, mules: list[dict[str, Any]]) -> str:
+    """Say where a place is, to read out: coordinates, and from the nearest node."""
+    at = f"{place[0]:.5f}, {place[1]:.5f}"
+    known = [m for m in mules if m["point"]]
+    if not known:
+        return at
+    m = min(known, key=lambda m: metres(m["point"], place))
+    far = metres(m["point"], place)
+    if far < 30:
+        return f"{at}, at {m['name']}"
+    return f"{at}, {distance(far)} {direction(m['point'], place)} of {m['name']}"
+
+
 def far_away(
     fixed: list[Point], people: list[dict[str, Any]], width: int, height: int
 ) -> set[str]:
@@ -154,10 +177,11 @@ def pictures(v: View) -> str:
 class Labels:
     """Puts each name where it covers no other name and no dot."""
 
-    def __init__(self, v: View, dots: list[Point]) -> None:
-        """Keep these dots free."""
+    def __init__(self, v: View, dots: list[Point], mules: list[Point]) -> None:
+        """Keep these dots free, and the larger ones of the nodes."""
         self.v = v
         self.taken = [(x - 7, y - 7, x + 7, y + 7) for x, y in dots]
+        self.taken += [(x - 15, y - 15, x + 15, y + 15) for x, y in mules]
 
     def put(
         self,
@@ -342,19 +366,28 @@ def draw(s: dict[str, Any], width: int, height: int, asked: View | None = None) 
     spots = [v.at(*m["point"]) for m in mules]
     crowd = [g for g in groups(v, near, spots) if v.holds(g[0], -4)]
     sos = [(v.at(*a["point"]), a) for a in alerts]
-    labels = Labels(v, [*spots, *(at for at, _ in crowd), *(at for at, _ in sos)])
+    labels = Labels(v, [*(at for at, _ in crowd), *(at for at, _ in sos)], spots)
     lines, link_names = link_lines(v, mules, s["links"], old)
     dots, names, red = "", "", ""
     # Names are placed in order of importance: the first find room most easily.
     for (x, y), a in sos:
         label = [a["callsign"] or "Unknown sender", "emergency"]
         if v.holds((x, y)):
+            tip = (x, y)
+            if any(math.dist(tip, m) < 27 for m in spots):
+                # Above the node, so that both can be read, with a line to its place.
+                y = y - 36 if y > 60 else y + 36
+                red += (
+                    f'<path d="M{x:.0f} {y:.0f}L{tip[0]:.0f} {tip[1]:.0f}" '
+                    f'stroke="{RED}" stroke-width="3"/>'
+                )
+            labels.taken.append((x - 15, y - 15, x + 15, y + 15))
             red += (
                 f'<path d="M{x:.0f} {y - 14:.0f}l14 14l-14 14l-14 -14z" fill="{RED}" '
                 f'stroke="{HALO}" stroke-width="3"/><path d="M{x:.0f} {y - 7:.0f}v8m0 '
                 f'4v.5" stroke="{HALO}" stroke-width="3" stroke-linecap="round"/>'
             )
-            red += labels.put((x, y), label, RED, gap=18)
+            red += labels.put((x, y), label, RED, gap=19)
         else:
             far = distance(metres((v.lat, v.lon), a["point"]))
             red += edge_arrow(v, a["point"], [*label, far], labels, RED)

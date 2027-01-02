@@ -41,7 +41,8 @@ color:var(--sub);font-size:.95rem;margin:0 0 14px}.fresh b{color:var(--ink)}
 .sos{background:#b3261e;color:#fff;border-radius:18px;padding:16px 18px;
 margin:0 0 14px}.sos h2{font-size:1.5rem;margin:0;color:#fff}.sos p{margin:.4rem 0 0}
 .calm{margin:0 0 14px}.old{display:none;background:#14211b;color:#fff;
-border-radius:18px;padding:16px 18px;margin:0 0 14px;font-weight:600}
+border:3px solid #ffb35c;border-radius:18px;padding:16px 18px;margin:0 0 14px;
+font-weight:600}
 .stale .old{display:block}.stale .big{display:none}
 .stale .card:not(.g-map),.stale .live{filter:grayscale(1);
 opacity:.6}
@@ -50,6 +51,7 @@ border-top:1px solid var(--line)}.todo li:first-child{border:0;padding-top:.1rem
 .big{display:flex;gap:22px;margin:.2rem 0 .8rem;color:var(--sub);font-size:.95rem;
 line-height:1.2}.big b{display:block;font-size:2rem;color:var(--ink);
 font-variant-numeric:tabular-nums}.big .q b,.who .q b{color:var(--warn)}
+.who .e b{color:var(--bad)}
 .who{list-style:none;margin:0;padding:0}.who li{display:grid;margin:0;gap:0 12px;
 grid-template-columns:minmax(0,1fr) auto;padding:.55rem 0;
 border-top:1px solid var(--line)}.who li>*{overflow-wrap:anywhere}
@@ -142,7 +144,10 @@ def script() -> str:
 def read(path: Path) -> dict[str, Any] | None:
     """Return the summary as it is now, or None when there is none."""
     try:
-        return words.aged(json.loads(path.read_text("utf-8")), time.monotonic())
+        found = json.loads(path.read_text("utf-8"))
+        if "recording" not in found:  # an earlier version's, just after an update
+            return None
+        return words.aged(found, time.monotonic())
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -163,7 +168,10 @@ def _emergencies(s: dict[str, Any]) -> str:
     out = ""
     for e in active:
         place, age = words.emergency_place(e, s["people"])
-        where = f"Position {words.ago(age)} old." if place else words.nowhere_line(e, s)
+        where = words.nowhere_line(e, s)
+        if place:
+            spot = chart.where_line((place[0], place[1]), s["mules"])
+            where = f"Position {words.ago(age)} old: {spot}."
         old = html.escape(words.emergency_line(e, then), quote=True)
         out += (
             f"<section class=sos><h2>Emergency: "
@@ -184,7 +192,11 @@ def _needs(s: dict[str, Any]) -> str:
     if rows:
         return _card("needs", "Needs you", f"<ul class=todo>{rows}</ul>", warn=True)
     top = html.escape(words.headline(s))
-    return _card("needs", "Needs you", f"<p>{top}</p>")
+    was = ""
+    if words.stale(s) and (silent := words.quiet(s)):
+        names = ", ".join(p["callsign"] for p in silent)
+        was = f"<p>Quiet when last seen: {html.escape(names)}.</p>"
+    return _card("needs", "Needs you", f"<p>{top}</p>{was}")
 
 
 def route(p: dict[str, Any]) -> str:
@@ -197,37 +209,46 @@ def route(p: dict[str, Any]) -> str:
         return f"On the Wi-Fi of {p['wifi']}"
     if p["lora_age"] is not None and p["lora_age"] <= (p["age"] or 0) + 60:
         return "By LoRa radio"
+    if p["was_on"]:
+        return f"Last on the Wi-Fi of {p['was_on']}"
     return "Not on a mule's Wi-Fi now"
 
 
-def _row(p: dict[str, Any], silent: bool) -> str:
+def _row(p: dict[str, Any], tone: str) -> str:
     heard = "never heard" if p["never"] else f"{words.ago(p['age'])} ago"
     if p["age"] is None and not p["never"]:
         heard = "time unknown"
     place = f"position {words.ago(p['point_age'])} old" if p["point"] else "no position"
     return (
-        f"<li{' class=q' if silent else ''}><b>{html.escape(p['callsign'])}</b>"
+        f"<li class={tone or 'on'}><b>{html.escape(p['callsign'])}"
+        f"{', emergency' if tone == 'e' else ''}</b>"
         f"<b>{heard}</b><span>{html.escape(route(p))}</span><span>{place}</span></li>"
     )
 
 
 def _people(s: dict[str, Any]) -> str:
-    silent = words.quiet(s)
-    first = {p["uid"] for p in silent}
-    gone = [p for p in s["people"] if p["never"] or (p["age"] or 0) > words.GONE_S]
+    alarm = {words.who(e, s["people"]) for e in words.emergencies(s)[0]}
+    raised = [p for p in s["people"] if p["uid"] in alarm]
+    silent = [p for p in words.quiet(s) if p["uid"] not in alarm]
+    tone = {p["uid"]: "q" for p in silent} | {p["uid"]: "e" for p in raised}
+    gone = [
+        p
+        for p in s["people"]
+        if p["uid"] not in alarm and (p["never"] or (p["age"] or 0) > words.GONE_S)
+    ]
     left = {p["uid"] for p in gone}
     rest = sorted(
-        (p for p in s["people"] if p["uid"] not in first | left),
+        (p for p in s["people"] if p["uid"] not in left and p["uid"] not in tone),
         key=lambda p: -(p["age"] or 0),
     )
-    today = [*silent, *rest]
+    today = [*raised, *silent, *rest]
     lately = sum(1 for p in today if p["age"] is not None and p["age"] <= words.QUIET_S)
     counts = (
         f"<div class=big><div><b>{len(today)}</b>heard in 24 h</div>"
         f"<div><b>{lately}</b>in the last 10 min</div>"
         f"<div{' class=q' if silent else ''}><b>{len(silent)}</b>quiet</div></div>"
     )
-    rows = [_row(p, p["uid"] in first) for p in today]
+    rows = [_row(p, tone.get(p["uid"], "")) for p in today]
     body = counts + f"<ul class=who>{''.join(rows[:FIRST])}</ul>"
     if len(rows) > FIRST:
         body += (
@@ -237,12 +258,15 @@ def _people(s: dict[str, Any]) -> str:
     if gone:
         body += (
             f"<details id=gone><summary>{len(gone)} not heard for over a day"
-            f"</summary><ul class=who>{''.join(_row(p, False) for p in gone)}</ul>"
+            f"</summary><ul class=who>{''.join(_row(p, '') for p in gone)}</ul>"
             "</details>"
         )
     if note := words.untracked(s):
         body += f"<p class=hint>{html.escape(note)}</p>"
-    body += "<p class=hint>Only who was heard is listed. Count people by voice.</p>"
+    body += (
+        "<p class=hint>Quiet may only mean out of range. Only who was heard is listed: "
+        "count people by voice.</p>"
+    )
     return _card("people", "People, longest silence first", body)
 
 

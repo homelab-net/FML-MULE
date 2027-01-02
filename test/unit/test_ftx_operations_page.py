@@ -27,6 +27,7 @@ def person(name: str, north: float | None, age: float = 5.0) -> dict[str, Any]:
     place = None if north is None else [MID[0] + north, MID[1]]
     row = {"uid": name, "callsign": name, "user": name, "blocked": False, "web": False}
     row |= {"never": False, "age": age, "lora_age": None, "wifi": "mule-1"}
+    row["was_on"] = row["wifi"]
     return {**row, "point": place, "point_age": age}
 
 
@@ -108,8 +109,30 @@ def test_a_close_view_enlarges_the_deepest_picture_there_is() -> None:
 def test_the_page_says_where_an_emergency_without_a_position_was_heard() -> None:
     someone = {**person("B", None, age=120.0), "wifi": "mule-2"}
     got = page.part(summary([someone], emergencies=[raised("B", None)]))
-    assert "Position unknown. Last heard 2 min ago on the Wi-Fi of mule-2." in got
+    assert "Position unknown. On the Wi-Fi of mule-2: start looking there." in got
+    gone = {**someone, "wifi": None, "was_on": "mule-2"}
+    got = page.part(summary([gone], emergencies=[raised("B", None)]))
+    assert "Last on the Wi-Fi of mule-2: start looking there." in got
+    # The emergency itself is a sign of life, 5 s ago.
+    assert "B, emergency</b><b>less than 1 min ago</b>" in got
     assert "data-old=" in got and "when last seen at" in got
+
+
+def test_an_emergency_says_where_it_is_from_the_nearest_mule() -> None:
+    place = [MID[0] + 0.009, MID[1] + 0.0114]
+    got = page.part(summary(near(2), emergencies=[raised("P0", place)]))
+    assert "38.00900, -97.98860, 1.4 km northeast of mule-1." in got
+    assert chart.where_line((38.0, -98.0), summary([])["mules"]).endswith("at mule-1")
+    assert chart.direction((0, 0), (-1, 0)) == "south"
+    assert chart.direction((0, 0), (0, -1)) == "west"
+    assert chart.direction((0, 0), (1, -1)) == "northwest"
+
+
+def test_who_raised_an_emergency_is_first_in_the_list() -> None:
+    people = [*near(12), person("HUSH", 0.001, age=900.0)]
+    got = page.part(summary(people, emergencies=[raised("P7", None)]))
+    rows = re.findall(r"<li class=(\w+)><b>([^<]+)</b>", got)
+    assert rows[:2] == [("e", "P7, emergency"), ("q", "HUSH")]
 
 
 def test_names_from_phones_cannot_add_to_the_page() -> None:
@@ -120,6 +143,8 @@ def test_names_from_phones_cannot_add_to_the_page() -> None:
 
 
 def test_no_reading_at_all_is_said_and_stale() -> None:
+    s = words.aged(summary([person("HUSH", 0.1, age=900.0)]), time.monotonic() + 99)
+    assert "Quiet when last seen: HUSH." in page.part(s)
     assert "Use voice radio" in page.part(None) and "data-stale" in page.part(None)
 
 
