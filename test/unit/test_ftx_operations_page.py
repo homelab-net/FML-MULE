@@ -74,7 +74,8 @@ def test_someone_never_heard_is_not_silent_for_a_day() -> None:
 
 def test_a_team_spread_over_a_mile_is_all_on_the_map() -> None:
     """Review D's rig: three of eleven, 600 m to 1.3 km out, were only arrows."""
-    people = [*near(8), person("ONE", 0.006), person("TWO", -0.006)]
+    together = [person(f"P{i}", 0.0002 * i) for i in range(8)]
+    people = [*together, person("ONE", 0.006), person("TWO", -0.006)]
     svg = chart.draw(summary(people), 360, 420)
     shown = re.search(r'data-z="(\d+)" data-lat="([-.\d]+)" data-lon="([-.\d]+)"', svg)
     assert shown
