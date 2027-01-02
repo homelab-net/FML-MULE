@@ -69,6 +69,7 @@ RESTART_LOOP = 3
 IP = "/usr/sbin/ip"
 IW = "/usr/sbin/iw"
 BATCTL = "/usr/sbin/batctl"
+DNS_PORT = 53
 VCGENCMD = "/usr/bin/vcgencmd"
 #: The longest any command may run. Each answers in well under a second; one
 #: that hangs reads as ``unknown`` instead of holding the page.
@@ -120,6 +121,21 @@ def tcp_open(host: str, port: int) -> Check:
                 return "ok"
         except OSError:
             return "bad"
+
+    return run
+
+
+def names_answered(
+    address: str, service: Check | None = None, port: int = DNS_PORT
+) -> Check:
+    """Check that phones get names here: the service runs, and answers them.
+
+    It ran without this node's own address once, and phones found nothing (BB-200).
+    """
+
+    def run() -> str:
+        state = (service or unit_active("dnsmasq.service"))()
+        return tcp_open(address, port)() if state == "ok" else state
 
     return run
 
@@ -554,7 +570,10 @@ def checks_for(node: dict[str, Any], authority: str) -> list[tuple[str, Check]]:
     """Return the checks one node runs, from its manifest."""
     out: list[tuple[str, Check]] = [
         (AP_ROW, ap_taking_phones()),
-        ("Addresses and names for phones", unit_active("dnsmasq.service")),
+        (
+            "Addresses and names for phones",
+            names_answered(node.get("address", "127.0.0.1")),
+        ),
         (MAPS_ROW, maps_served()),
         (
             "TAK server reachable",

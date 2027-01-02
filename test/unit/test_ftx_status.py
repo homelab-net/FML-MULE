@@ -513,3 +513,12 @@ def test_a_node_whose_radio_hears_nothing_is_warned(tmp_path: Path) -> None:
     # The host takes over from nobody, and may hear nobody on LoRa.
     assert st.radio_hears({"role": "authority", "lora": True}, path) == []
     assert st.radio_hears({"role": "access", "lora": False}, path) == []
+
+
+def test_names_need_an_answer_on_the_nodes_own_address() -> None:
+    """Dnsmasq ran, but not on the node's address: phones got no names (BB-200)."""
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+        assert st.names_answered("127.0.0.1", lambda: "ok", port)() == "ok"
+        assert st.names_answered("127.0.0.1", lambda: "bad", port)() == "bad"
+    assert st.names_answered("127.0.0.1", lambda: "ok", port)() == "bad"
